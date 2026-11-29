@@ -454,8 +454,8 @@ pub struct Violation {
     /// Human-readable detail (position of the offending byte, segment,
     /// etc.). Empty string when the check name alone is sufficient.
     pub detail: String,
-    /// The key that names the document, on a row of the derived path (E4d-R3); absent on every
-    /// old-path and catalog-only row, so those serialize byte for byte as they did before the
+    /// The key that names the document, on a row about a derived document (E4d-R3); absent on every
+    /// catalog-only row, so those serialize byte for byte as they did before the
     /// field existed. `Deserialize` is derived too, hence the `default`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
@@ -521,7 +521,7 @@ impl Violation {
     }
 
     /// This row, its `path` relative to the member checkout `checkout` names (`None`: the
-    /// session's own checkout, or an old-path row).
+    /// session's own checkout, or a catalog row).
     pub(super) fn in_checkout(mut self, checkout: Option<String>) -> Self {
         self.checkout = checkout;
         self
@@ -1541,9 +1541,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // catalog), the exemption is inert, and R3 established that link_scan *can* create
     // a cross-root edge — but only for a bare artifact id or an unqualified entry token
     // resolving uniquely inside a declared [[umbrella]]; a repo-qualified `<repo>:TOKEN`
-    // citation is designed to never become one ("edges do not span workspaces" —
-    // src/librarian/tools/link_scan/resolve.rs). Naming a hint that cannot actually
-    // help is the defect this repo has already measured once; this hint names the form
+    // citation is designed to never become one ("edges do not span workspaces"). Naming a hint
+    // that cannot actually help is the defect this repo has already measured once; this hint
+    // names the form
     // that works. The count reads the derived `cross_repo` edges (`DocSource::cross_root_cites`),
     // not the catalog tables. It is `None` only at `Scope::All`, which a call reaches with no
     // current project alone, and that call is refused.
@@ -3775,7 +3775,7 @@ struct RepoCopy {
 }
 
 /// The [`RepoCopy`] of a corpus row, when it belongs to a member checkout of the session's
-/// repository; `None` for every other row, and on the old path.
+/// repository; `None` for every other row, a catalog row included.
 fn repo_copy(docs: &DocSource, doc: &ScanDoc) -> Option<RepoCopy> {
     let checkout = doc.member?;
     let member = docs.member(checkout)?;
@@ -3797,15 +3797,15 @@ fn repo_copy(docs: &DocSource, doc: &ScanDoc) -> Option<RepoCopy> {
 
 /// [`entry_indegree`] over the corpus `rows`, each `(abs_path, status, copy)`, in `abs_path`
 /// order. `copy` names a row that is one copy of a document of the session's repository
-/// ([`RepoCopy`]; `None` on the old path).
+/// ([`RepoCopy`]; `None` for a catalog row).
 ///
 /// Copies of one document are one definer (E4d Task 3c, review I2): a linked worktree and its
 /// main checkout define the same entries, and counting both copies would make every shared entry
 /// Ambiguous, for a citer in either copy and for a citer in another repository alike. Among the
 /// copies of one `rel_path` that define a token, the citer's own copy counts, else the session's,
 /// else the first. Definers in different repositories are left as they are: two repositories
-/// defining a token stay Ambiguous, as on the old path, whatever the citer's repository or
-/// qualifier. The old path carries no copies and resolves exactly as before.
+/// defining a token stay Ambiguous, as for catalog rows, whatever the citer's repository or
+/// qualifier. A catalog row carries no copies.
 fn entry_indegree_over(
     door: &crate::librarian::read_door::ReadDoor,
     rows: Vec<(String, String, Option<RepoCopy>)>,
@@ -3834,7 +3834,7 @@ fn entry_indegree_over(
     // (path, text, citable) — `citable` is false for archived rows, so a citation FROM
     // one of them is gathered here but never counted below.
     let mut bodies: Vec<(String, String, bool)> = Vec::new();
-    // Path -> the copy of a session-repository document it is (empty on the old path).
+    // Path -> the copy of a session-repository document it is (empty when every row is a catalog row).
     let mut copy_of: std::collections::HashMap<String, RepoCopy> = Default::default();
     for (path, status, copy) in rows {
         if let Some(copy) = copy {
@@ -3895,7 +3895,7 @@ fn entry_indegree_over(
             return None; // the local definition wins — SelfCite, never exposure
         }
         // Copies of one session-repository document are one definer (see the doc comment);
-        // the old path has no copies and keeps every definer.
+        // a catalog row has no copies and keeps every definer.
         let collapsed: std::collections::BTreeSet<String>;
         let defs = if copy_of.is_empty() {
             all
@@ -5009,7 +5009,7 @@ fn scan_cited_prefix_with_no_definer(
         }
 
         // The report's own test for a document (a member the report takes whole counts at
-        // `scope=repo`); on the old path this is `scope.contains`.
+        // `scope=repo`); for a catalog row this is `scope.contains`.
         let reported = by_path
             .get(path.as_str())
             .map_or_else(|| scope.contains(Path::new(path)), |d| scope.reports(d));
@@ -5433,7 +5433,7 @@ fn tracked_home(caveat: &str) -> Option<Option<&str>> {
 
 /// The word a `TRACKED` caveat names its home by, whatever its shape: `None` when the caveat is
 /// not a `TRACKED` one or names nothing. Trimmed as [`tracked_home`] trims it. On the derived path
-/// a word that is not a 16-hex id is tried as a key (ruling P14); the old path reads ids only.
+/// a word that is not a 16-hex id is tried as a key (ruling P14); the catalog reads ids only.
 fn tracked_word(caveat: &str) -> Option<&str> {
     let mut words = caveat.split_whitespace();
     let first = words
@@ -5574,10 +5574,10 @@ fn scan_terminal_status_with_caveat(
                 // resolves first to the document with that old id (`OldIds`) in the record's own
                 // checkout (`doc.member`; in a worktree session both copies of a document have one
                 // old id), then in another member, and failing that through the old catalog by
-                // id, which is all the old path asks (a home in another checkout, or a row whose
+                // id, which is all the catalog asks (a home in another checkout, or a row whose
                 // id is not its path's). Found by neither, the home is gone on both paths.
                 // A home found among the derived documents is named by its key too, beside the
-                // hex the caveat holds (the old path names it by the hex alone).
+                // hex the caveat holds (the catalog names it by the hex alone).
                 let mut home_key = String::new();
                 let home_status: Option<Option<String>> = match derived
                     .doc_of_old_id(home, doc.member)
@@ -10116,7 +10116,8 @@ mod tests {
             .build()
     }
 
-    /// A context whose session is the opted-in checkout at `root` ([`opt_in_in_place`](crate::librarian::tools::testfixture::opt_in_in_place)), reading
+    /// A context whose session is the opted-in checkout at `root`
+    /// ([`opt_in_in_place`](crate::librarian::tools::testfixture::opt_in_in_place)), reading
     /// derived, in an umbrella that keeps the checkout's old-catalog rows (E6b-R18), so the
     /// row-upkeep checks run on it; its old catalog is `cat`. The doctor tests that seed catalog
     /// rows run on this (E7e-5): `doctor` reads no catalog row of a context with no checkout.
@@ -14702,7 +14703,7 @@ mod tests {
         let production_src = &src[..test_mod_start];
 
         // `admit_doc` is the same gate for a scan 25-44 row about a document (E4d Task 3b): it
-        // calls `admit` on the old path and `admit_rel` on the derived one, under its literal.
+        // calls `admit` for a catalog row and `admit_rel` for a derived one, under its literal.
         let literal_re = regex::Regex::new(r#"scope\.admit(?:_doc)?\(\s*"([a-z_]+)""#).unwrap();
         let mut admitting: std::collections::BTreeSet<String> = literal_re
             .captures_iter(production_src)

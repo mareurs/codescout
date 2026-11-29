@@ -17,8 +17,9 @@ pub(crate) const ROWS_NOT_MAINTAINED: &str = "this checkout's old-catalog rows a
 /// Whether the old catalog's rows of the checkout at `git_root` are still kept: `false` exactly
 /// when the checkout has opted in and every member of every umbrella of `ctx.workspace.umbrellas`
 /// that contains the checkout (a member at or above it, or inside it) has a git root that has
-/// opted in. A linked worktree uses its main checkout's umbrellas. A checkout in no umbrella needs only its own opt-in. An opt-in git cannot
-/// read, and a member with no git repository, keep the rows maintained.
+/// opted in. A linked worktree uses its main checkout's umbrellas. A checkout in no umbrella needs
+/// only its own opt-in. An opt-in git cannot read, and a member with no git repository, keep the
+/// rows maintained.
 ///
 /// Unlike `scope::derived_members`, which reads the session's first umbrella only and refuses when
 /// an opt-in cannot be read, this reads every umbrella and never refuses. Takes no catalog lock.

@@ -3,7 +3,7 @@
 //! current repo, declared umbrella, or the whole workspace.
 //!
 //! Tools also surface `ScopeApplied` so they can render progressive-disclosure
-//! hints ("N more in repo, M more in workspace — pass scope=...").
+//! hints (`widen_to_umbrella` names the wider scope to pass).
 //!
 //! Defaults — when scope is omitted on a listing tool — should be
 //! `Scope::Project`. Callers must explicitly pass `all` to get the
@@ -245,9 +245,10 @@ pub(crate) struct Members {
 /// The checkouts `scope` covers (E4b2-R9). `Project` is the current git root with the project's
 /// subdirectory as its prefix, `Repo` the current git root whole. `Umbrella` (and `All`, which
 /// [`resolve_scope`] aliases to it when the project has an umbrella and refuses otherwise) maps
-/// each member of the project's umbrella in `ws` to its git root and its subdirectory there; a session in a linked worktree
-/// reads its own checkout for its main checkout's member; members of one git root are one
-/// checkout with the union of their prefixes. The umbrella refusals are [`apply_scope`]'s.
+/// each member of the project's umbrella in `ws` to its git root and its subdirectory there; a
+/// session in a linked worktree reads its own checkout for its main checkout's member; members of
+/// one git root are one checkout with the union of their prefixes. The umbrella refusals are
+/// [`apply_scope`]'s.
 ///
 /// Each checkout's opt-in is read from git ([`opted_in`]); a git failure there is its refusal, which
 /// at an umbrella scope names the member by [`checkout_name`] ([`member_opted_in`]).
@@ -1253,9 +1254,9 @@ mod tests {
         assert!(err.to_string().contains("no project is active"), "{err:#}");
     }
 
-    /// One scope check for four callers: `Checkout` at `project`, `Members` at `umbrella`; and `all`
-    /// with no umbrella is a refusal for `Require` (`find`) and the own checkout, umbrella members
-    /// and `[[roots]]` for `Literal` (`context`).
+    /// One scope check for four callers: `Checkout` at `project`, `Members` at `umbrella`; and
+    /// `all` with no umbrella is a refusal for `Require` (`find`) and the own checkout, umbrella
+    /// members and `[[roots]]` for `Literal` (`context`).
     // mutation: give `Literal` the umbrella reading of `all`; return `Checkout` at `umbrella`; drop
     // the empty-members refusal.
     #[test]

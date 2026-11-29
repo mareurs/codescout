@@ -19,9 +19,9 @@ use crate::librarian::lifecycle::log::LogItem;
 pub(crate) struct ReplayedState {
     pub(crate) status: Value,
     pub(crate) frontmatter: Map<String, Value>,
-    /// The fields of `frontmatter` that no event up to the cutoff set. Their value is the one the
-    /// artifact row holds now, so it says nothing about the cutoff: a change after the cutoff, or a
-    /// change that no event recorded, is not undone in it.
+    /// Always empty: the derived index replays the cutoff's own blob (or entry log), so no field
+    /// is seeded from a current row. The field and its wire key stay until the response shape
+    /// changes (bug `2026-11-29-scope-fallback-is-always-false-in-find-context-workspace`).
     pub(crate) seeded_from_current_row: Vec<String>,
     pub(crate) freshness_at_as_of: crate::librarian::freshness::Freshness,
     pub(crate) latest_event_summary: Option<Value>,
@@ -743,7 +743,7 @@ mod derived_tests {
         oid.to_string()[..10].to_owned()
     }
 
-    /// `doc(state_at)` through the real dispatch (`resolve_doc_refs` runs first).
+    /// `doc(state_at)` through the real dispatch (`refuse_read_with_no_index` runs first).
     async fn state(ctx: &ToolContext, mut args: Value) -> anyhow::Result<Value> {
         args["action"] = json!("state_at");
         Artifact.call(ctx, args).await

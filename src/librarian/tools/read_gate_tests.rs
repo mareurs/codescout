@@ -330,8 +330,8 @@ async fn a_semantic_find_on_a_checkout_that_has_not_opted_in_refuses() {
 }
 
 /// A document key (not a 16-hex id) in a read's `id` is refused with the same text: the door that
-/// turns a key into an id (`doc_ref::resolve_doc_refs`) does not read the old catalog first.
-/// Mutation: drop the `derived_checkout_for_read` call of `resolve_doc_refs`.
+/// turns a key into an id (`doc_ref::refuse_read_with_no_index`) does not read the old catalog
+/// first. Mutation: drop the `derived_checkout_for_read` call of `refuse_read_with_no_index`.
 #[tokio::test]
 async fn a_key_in_the_id_of_a_read_is_refused_before_the_old_catalog_resolves_it() {
     let (_tmp, _root, ctx, _id) = not_opted_in();
@@ -599,7 +599,7 @@ fn a_read_with_no_project_is_refused() {
     let write = message(derived_checkout_for_write(&ctx).unwrap_err(), "write");
 
     assert_no_project_refusal("read", &read);
-    assert_eq!(write.replace("`doc` write", "`doc` read"), read);
+    assert_eq!(write.replace("this write", "this read"), read);
     assert_ne!(write, read);
 }
 

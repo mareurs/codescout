@@ -1,7 +1,7 @@
 //! The subject of a derived read that takes a document key (E4b-2 Task 3).
 //!
 //! The actions listed in `DERIVED_READ_ACTIONS` take a document `id` that is a 16-hex id or a key, and
-//! `resolve_doc_refs` leaves it as given when the call reads the checkout's derived index
+//! `refuse_read_with_no_index` leaves it as given when the call reads the checkout's derived index
 //! (E4a-R14). [`with_subject`] is where those actions resolve it: one door that
 //! opens the index once, resolves the id over it ([`resolve_for_read`], E4b2-R3), and runs the
 //! tool's read over the open index with the subject and the old ids.
@@ -537,9 +537,9 @@ mod tests {
         );
     }
 
-    /// A 16-hex id follows `resolve_for_read`: over the index a hex id with no old row and no derived
-    /// match, a row inside the checkout the index neither holds nor skips, or a row outside both
-    /// roots is refused naming the checkout; a row of a document of the index resolves with
+    /// A 16-hex id follows `resolve_for_read`: over the index a hex id with no old row and no
+    /// derived match, a row inside the checkout the index neither holds nor skips, or a row outside
+    /// both roots is refused naming the checkout; a row of a document of the index resolves with
     /// `hex_input` set.
     #[tokio::test]
     async fn a_hex_id_follows_resolve_for_read() {

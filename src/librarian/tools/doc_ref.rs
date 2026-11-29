@@ -6,7 +6,8 @@
 //! Every verb resolves its own key field over the checkout's derived index: the derived-read
 //! actions' `id` ([`DERIVED_READ_ACTIONS`]) through [`resolve_for_read`] (E4a-R14, E4b2-R3), the
 //! write actions' key fields (`DERIVED_WRITE_ACTIONS`) in `write_target`.
-//! [`resolve_doc_refs`] is the door that refuses a derived-read call with no index to read.
+//! [`refuse_read_with_no_index`] is the door that refuses a derived-read call with no index to
+//! read.
 //!
 //! [`resolve_for_read`] resolves a key field over a checkout's derived index instead, and
 //! [`old_id_for`] gives the id by which the old catalog's facts about a derived document are read
@@ -32,8 +33,8 @@ use std::path::{Path, PathBuf};
 
 /// The actions that read the checkout's derived index (E4a-R14, E4b2-R3): their `id` is resolved
 /// over the index by the action (`get` in `get_derived::subject`, the others through
-/// `derived_read::with_subject`), and [`resolve_doc_refs`] refuses a call of theirs that has no
-/// index to read.
+/// `derived_read::with_subject`), and [`refuse_read_with_no_index`] refuses a call of theirs that
+/// has no index to read.
 const DERIVED_READ_ACTIONS: [&str; 4] = ["get", "event_list", "graph", "state_at"];
 
 /// The actions whose verb resolves its own key fields ([`key_fields`]) over the checkout's derived
@@ -65,7 +66,8 @@ pub(crate) fn key_fields(action: &str) -> &'static [&'static str] {
     }
 }
 
-/// The door of the key fields of `args["action"]` ([`key_fields`]): `args` is left as given.
+/// The gate of a derived-read call: it refuses one that names a document and has no index to read.
+/// `args` is only read.
 ///
 /// A derived-read action ([`DERIVED_READ_ACTIONS`]) resolves its own `id` over the checkout's
 /// derived index (E4a-R14, E4b2-R3), and a derived-write action (`DERIVED_WRITE_ACTIONS`) its own
@@ -74,7 +76,7 @@ pub(crate) fn key_fields(action: &str) -> &'static [&'static str] {
 /// call with no project, or a checkout that has not opted in
 /// ([`derived_checkout_for_read`](super::derived_checkout_for_read)'s refusals). A field is read
 /// only when it is a non-empty string; any other value is left for the verb's own error.
-pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()> {
+pub(crate) fn refuse_read_with_no_index(ctx: &ToolContext, args: &Value) -> Result<()> {
     let Some(fields) = args.as_object() else {
         return Ok(());
     };
@@ -582,13 +584,13 @@ mod tests {
         }
     }
 
-    fn resolved(ctx: &ToolContext, mut args: Value) -> Result<Value> {
-        resolve_doc_refs(ctx, &mut args).map(|()| args)
+    fn gated(ctx: &ToolContext, args: Value) -> Result<Value> {
+        refuse_read_with_no_index(ctx, &args).map(|()| args)
     }
 
-    /// The message of the recoverable refusal `resolve_doc_refs` gave.
+    /// The message of the recoverable refusal `refuse_read_with_no_index` gave.
     fn refusal(ctx: &ToolContext, args: Value) -> String {
-        let err = resolved(ctx, args).expect_err("the reference must be refused");
+        let err = gated(ctx, args).expect_err("the reference must be refused");
         err.downcast::<LibrarianRecoverableError>()
             .unwrap_or_else(|e| panic!("a refusal must be recoverable, got: {e:#}"))
             .message
@@ -602,8 +604,8 @@ mod tests {
             .message
     }
 
-    /// A 16-hex id is read as it is, trimmed of outer whitespace: `classify` reads no catalog and no
-    /// project.
+    /// A 16-hex id is read as it is, trimmed of outer whitespace: `classify` reads no catalog and
+    /// no project.
     #[test]
     fn hex_passes_through_without_a_catalog_read() {
         for text in [HEX.to_string(), format!(" {HEX}\n"), format!("\t{HEX} ")] {
@@ -698,7 +700,7 @@ mod tests {
             json!({"action": "get", "id": ["conventions"]}),
             json!("not an object"),
         ] {
-            assert_eq!(resolved(&ctx, args.clone()).unwrap(), args);
+            assert_eq!(gated(&ctx, args.clone()).unwrap(), args);
         }
     }
 
@@ -736,7 +738,7 @@ mod tests {
             json!({"action": "link", "id": "nothing-has-this-key", "src_id": HEX, "dst_id": HEX}),
             json!({"id": "conventions"}),
         ] {
-            assert_eq!(resolved(&ctx, args.clone()).unwrap(), args);
+            assert_eq!(gated(&ctx, args.clone()).unwrap(), args);
         }
         // A `get` is a read: a checkout with no index to read refuses it, a stray field beside its
         // `id` or not.
@@ -1134,7 +1136,7 @@ mod tests {
                              "payload": {"target_artifact_id": "conventions"},
                              "also_mutates": ["conventions"]}}),
         ] {
-            assert_eq!(resolved(&ctx, args.clone()).unwrap(), args, "{args}");
+            assert_eq!(gated(&ctx, args.clone()).unwrap(), args, "{args}");
         }
 
         // Through `doc`, the verb's own refusals answer.
@@ -1510,7 +1512,7 @@ mod tests {
                     let mut args = json!({"action": action});
                     args[field] = json!("plan");
                     assert_eq!(
-                        resolved(ctx, args).unwrap()[field],
+                        gated(ctx, args).unwrap()[field],
                         json!("plan"),
                         "{action} {field}: reaches the verb unresolved"
                     );
@@ -1539,7 +1541,7 @@ mod tests {
         for action in DERIVED_WRITE_ACTIONS {
             for &field in key_fields(action) {
                 for typed in ["plan", "[[plan]]", " plan ", live.as_str()] {
-                    let args = resolved(&open, args_of(action, field, typed)).unwrap();
+                    let args = gated(&open, args_of(action, field, typed)).unwrap();
                     assert_eq!(
                         args[field],
                         json!(typed),
@@ -1549,7 +1551,7 @@ mod tests {
                 // No row at all: the door still has nothing to refuse.
                 let no_row = ctx_at(&root, &[]);
                 assert_eq!(
-                    resolved(&no_row, args_of(action, field, "plan")).unwrap()[field],
+                    gated(&no_row, args_of(action, field, "plan")).unwrap()[field],
                     json!("plan"),
                     "{action} {field}"
                 );
@@ -1581,15 +1583,14 @@ mod tests {
 
         for ctx in [ctx_at(&root, &rows), ctx_at(&root, &[])] {
             for typed in ["log", "[[log]]", " log ", live.as_str()] {
-                let args = resolved(&ctx, json!({"action": "append_entry", "id": typed})).unwrap();
+                let args = gated(&ctx, json!({"action": "append_entry", "id": typed})).unwrap();
                 assert_eq!(args["id"], json!(typed), "{typed}: left as typed");
             }
         }
     }
 
     /// E6b Task 10, R26: `event_create`'s `id`, each `also_mutates` item and a `superseded_by`
-    /// target reach the verb as typed, with or without an old row, and in a context that does not
-    /// read the derived index.
+    /// target reach the verb as typed, with or without an old row, on a checkout that has opted in.
     #[test]
     fn event_create_nested_keys_reach_the_verb_unresolved() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n"), ("docs/other.md", "# O\n")]);
@@ -1608,11 +1609,7 @@ mod tests {
 
         for ctx in [ctx_at(&root, &rows), ctx_at(&root, &[])] {
             let typed = args("[[plan]]", "other", ["[[other]]", plan.as_str()]);
-            assert_eq!(
-                resolved(&ctx, typed.clone()).unwrap(),
-                typed,
-                "left as typed"
-            );
+            assert_eq!(gated(&ctx, typed.clone()).unwrap(), typed, "left as typed");
         }
     }
 
@@ -1636,11 +1633,7 @@ mod tests {
                 (plan.as_str(), "other"),
             ] {
                 let typed = args(src, dst);
-                assert_eq!(
-                    resolved(&ctx, typed.clone()).unwrap(),
-                    typed,
-                    "left as typed"
-                );
+                assert_eq!(gated(&ctx, typed.clone()).unwrap(), typed, "left as typed");
             }
         }
     }
@@ -1941,11 +1934,11 @@ mod tests {
         );
     }
 
-    /// E4a-R14: `get` resolves its own `id` over the derived index, so `resolve_doc_refs` leaves it
-    /// as given (and the key of `update` and `append_entry`, which have a derived arm), and refuses
-    /// a `get` that has no index to read: a repository that has not opted in.
+    /// E4a-R14: `get` resolves its own `id` over the derived index, so `refuse_read_with_no_index`
+    /// leaves it as given (and the key of `update` and `append_entry`, which have a derived arm),
+    /// and refuses a `get` that has no index to read: a repository that has not opted in.
     #[test]
-    fn resolve_doc_refs_leaves_ids_as_given_and_refuses_a_get_with_no_index_to_read() {
+    fn refuse_read_with_no_index_leaves_ids_as_given_and_refuses_a_get_with_no_index_to_read() {
         use crate::librarian::derived::testkit::committed_checkout;
 
         let (_tmp, root) = opted_in(&[("docs/conventions.md", "# C\n")]);
@@ -1956,15 +1949,15 @@ mod tests {
             "precondition: the context reads this checkout's derived index"
         );
         for text in ["conventions", " [[conventions]]", "nothing"] {
-            let out = resolved(&derived, json!({"action": "get", "id": text})).unwrap();
+            let out = gated(&derived, json!({"action": "get", "id": text})).unwrap();
             assert_eq!(out["id"], text, "get's id is left as given: {text:?}");
         }
         // `update` and `append_entry` have a derived arm: their key is left to the verb (E6a-R2,
         // E6b Task 9).
         for text in ["conventions", " [[conventions]]"] {
-            let out = resolved(&derived, json!({"action": "update", "id": text})).unwrap();
+            let out = gated(&derived, json!({"action": "update", "id": text})).unwrap();
             assert_eq!(out["id"], text, "update {text:?}");
-            let out = resolved(&derived, json!({"action": "append_entry", "id": text})).unwrap();
+            let out = gated(&derived, json!({"action": "append_entry", "id": text})).unwrap();
             assert_eq!(out["id"], text, "append_entry {text:?}");
         }
 
@@ -1981,7 +1974,7 @@ mod tests {
             derived_checkout(&not_opted_in).unwrap().is_none(),
             "precondition: the repository has not opted in"
         );
-        let refusal = resolved(&not_opted_in, json!({"action": "get", "id": "conventions"}))
+        let refusal = gated(&not_opted_in, json!({"action": "get", "id": "conventions"}))
             .unwrap_err()
             .to_string();
         assert!(
@@ -1989,10 +1982,11 @@ mod tests {
             "{refusal}"
         );
     }
-    /// `artifact_id` ([`id_aliases`]) is read as `id` is: with the derived read active,
+    /// `artifact_id` ([`id_aliases`]) is read as `id` is: on a checkout that has opted in,
     /// `event_list` and `state_at` leave it as given (`with_subject` resolves it over the index),
-    /// and without it they are refused.
-    // mutation: drop the `id_aliases(action)` half of the field list of `resolve_doc_refs`.
+    /// and on one that has not they are refused.
+    // mutation: drop the `id_aliases(action)` half of the field list of
+    // `refuse_read_with_no_index`.
     #[test]
     fn artifact_id_is_left_as_given_only_when_the_derived_read_is_active() {
         let (_tmp, root) = opted_in(&[("docs/conventions.md", "# C\n")]);
@@ -2005,8 +1999,7 @@ mod tests {
         let (_tmp2, not_opted_in) = not_opted_in_ctx();
         for action in ["event_list", "state_at"] {
             for text in ["conventions", "[[conventions]]", "nothing"] {
-                let out =
-                    resolved(&derived, json!({"action": action, "artifact_id": text})).unwrap();
+                let out = gated(&derived, json!({"action": action, "artifact_id": text})).unwrap();
                 assert_eq!(out["artifact_id"], text, "{action} {text:?}");
             }
             let msg = refusal(
@@ -2037,7 +2030,7 @@ mod tests {
 
         for action in DERIVED_READ_ACTIONS {
             for text in ["plan", " [[plan]]"] {
-                let out = resolved(&derived, json!({"action": action, "id": text})).unwrap();
+                let out = gated(&derived, json!({"action": action, "id": text})).unwrap();
                 assert_eq!(out["id"], text, "{action}: the key is left as given");
 
                 let msg = refusal(&old, json!({"action": action, "id": text}));
@@ -2047,7 +2040,7 @@ mod tests {
                 );
             }
             // A missing `id` is left for the verb's own error.
-            let out = resolved(&derived, json!({"action": action})).unwrap();
+            let out = gated(&derived, json!({"action": action})).unwrap();
             assert!(out.get("id").is_none(), "{action}");
         }
 
@@ -2143,7 +2136,7 @@ mod tests {
     /// ignores the four names, or a near miss of the line does not opt it in. None of these cases
     /// asks libgit2's ignore rules, so the answer does not depend on the machine's global excludes.
     // mutation: decide by `is_path_ignored`; read the working-tree `.gitignore`; compare a line
-    // untrimmed; refuse an unborn `HEAD` instead of reading the old catalog.
+    // untrimmed; count an unborn `HEAD` as opted in.
     #[test]
     fn a_repository_opts_in_only_by_the_line_committed_in_its_gitignore() {
         use crate::librarian::derived::guard::IGNORE_LINE;
@@ -2224,7 +2217,7 @@ mod tests {
         std::fs::write(root.join(".gitignore"), format!("{IGNORE_LINE}\n")).unwrap();
         assert!(
             !opted(&root),
-            "an unborn HEAD has no committed .gitignore: the old catalog answers"
+            "an unborn HEAD has no committed .gitignore: the checkout has not opted in"
         );
     }
 

@@ -403,7 +403,7 @@ async fn the_agent_texts_on_the_derived_path_send_no_caller_to_a_write_mode_link
 
 /// E4d Task 5: the guide text a `link_scan` call is delivered (librarian) says what a derived-index
 /// checkout does, read from the code: `write=true` is refused there (a real call's refusal), and the
-/// reference names every top-level field of the report beyond the ones the other librarian reads share.
+/// reference names every top-level field of the report beyond the exempt ones (`COMMON` below).
 // mutation: drop the derived-index clause from the section.
 #[tokio::test]
 async fn the_guide_delivered_to_link_scan_says_what_the_derived_path_does() {
@@ -422,8 +422,10 @@ async fn the_guide_delivered_to_link_scan_says_what_the_derived_path_does() {
     let refused = refusal(super::call(&ctx, json!({"write": true})).await.unwrap_err());
     assert!(refused.contains("write=true is refused"), "{refused}");
 
-    // The top-level fields the report shares with the other librarian reads; any other field of
-    // the report is the link_scan reference's to name.
+    // The top-level fields this test does not require the reference to name: `scope`, `write`,
+    // `counts` and `hint` (shared with the other librarian reads) and this report's own finding
+    // lists `dangling`, `ambiguous` and `cross_repo`; any other field of the report is the
+    // link_scan reference's to name.
     const COMMON: [&str; 7] = [
         "scope",
         "write",
@@ -678,8 +680,9 @@ async fn a_stem_token_is_lint_and_a_bare_token_no_finding_on_a_derived_index() {
     );
 }
 
-/// An opted-in checkout whose `docs/a.md` cites `count` entries `Z-2..Z-(count+1)` of `docs/target.md`,
-/// which defines only `Z-1`: each citation is one `undefined_token` edge, so one dangling finding.
+/// An opted-in checkout whose `docs/a.md` cites `count` entries `Z-2..Z-(count+1)` of
+/// `docs/target.md`, which defines only `Z-1`: each citation is one `undefined_token` edge, so one
+/// dangling finding.
 ///
 /// The target defines `Z-1`, so the other tokens are dangling in a document that exists.
 fn dangling_checkout(count: usize) -> (tempfile::TempDir, std::path::PathBuf) {
@@ -818,8 +821,9 @@ async fn the_window_never_changes_the_totals_or_the_per_kind_distribution() {
 /// at `F-1`. Reads the LIVE template file off disk, so a regression to
 /// citations that bind across documents fails here, not on an empty corpus.
 ///
-/// A bare token binds only inside the document that writes it, so the copy makes no finding of
-/// any kind.
+/// A bare token binds only inside the document that writes it, so the copy makes no `ambiguous`,
+/// `cross_repo` or `malformed` finding; its citations of ledgers the copy does not hold are
+/// `unknown_key` danglings.
 // mutation: bind a bare or stem-qualified token to a same-numbered entry of another document.
 #[tokio::test]
 async fn session_log_template_citations_never_bind_to_a_foreign_repos_namesakes() {

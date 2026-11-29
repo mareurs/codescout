@@ -349,18 +349,17 @@ impl DocSource {
 }
 
 /// One document a file-grain scan (25-44) reads: its old id (empty where the scan's query selects
-/// none), the file (`abs_path`, also the old path's `path`), its `status` (empty where the query
+/// none), the file (`abs_path`, also a catalog row's `path`), its `status` (empty where the query
 /// selects none), and, for a document of the derived index, the names a row about it carries
-/// (E4d-R3). Every row a scan emits about a document is built here, so the two paths name it each
-/// their own way and the scans do not branch.
+/// (E4d-R3). Every row a scan emits about a document is built here, so a catalog row and a derived
+/// document name it each their own way and the scans do not branch.
 #[derive(Debug, Clone)]
 pub(super) struct ScanDoc {
     pub(super) id: String,
     pub(super) abs_path: String,
     pub(super) status: String,
     pub(super) names: Option<DocNames>,
-    /// The member checkout it belongs to, on the derived path (`None` on the old path, and for a
-    /// catalog row of no member).
+    /// The member checkout it belongs to (`None` for a catalog row of no member).
     pub(super) member: Option<usize>,
     /// The member's name, on a derived document of a member that is not the session's own
     /// checkout: a row about it says which checkout its `path` is relative to.
@@ -368,7 +367,7 @@ pub(super) struct ScanDoc {
 }
 
 impl ScanDoc {
-    /// A row about this document: the old path's `artifact_id` = the catalog id and `path` =
+    /// A row about this document: a catalog row's `artifact_id` = the catalog id and `path` =
     /// `abs_path`; the derived path's [`Violation::derived`] (`path` = `rel_path`, `key`, the old
     /// id only where the key cannot address the document, and `checkout` off the session's own).
     pub(super) fn violation(&self, check: &str, detail: impl Into<String>) -> Violation {
@@ -388,9 +387,9 @@ impl ScanDoc {
         }
     }
 
-    /// How a detail names this document: `rel_path` on the derived path (G6: never an absolute
-    /// path), `<rel_path> in <checkout>` for a document of another member, `abs_path` on the old
-    /// path, as it did.
+    /// How a detail names this document: `rel_path` for a derived document (G6: never an absolute
+    /// path), `<rel_path> in <checkout>` for a document of another member, `abs_path` for a
+    /// catalog row.
     pub(super) fn shown_path(&self) -> std::borrow::Cow<'_, str> {
         match (&self.names, &self.checkout) {
             (None, _) => self.abs_path.as_str().into(),
@@ -628,12 +627,12 @@ fn member_docs(
 ///
 /// A repository that has not opted in is a member of the plan served by nothing
 /// ([`Source::NotOptedIn`]), whatever its umbrella's members have done; a context with no project
-/// is refused ([`refuse_no_project`](crate::librarian::tools::refuse_no_project)). Otherwise every member of
-/// [`plan_members`] is served from its own derived index (E4d-R16): the members that opted in are
-/// read by one fan-out against one deadline ([`read_members`], half the tool timeout), and a member
-/// that is pending at the deadline, whose index cannot be read, or whose opt-in git cannot read is
-/// named in `served` with that state and served by nothing: its rows get no check and no old
-/// catalog row under it is read. A refusal of
+/// is refused ([`refuse_no_project`](crate::librarian::tools::refuse_no_project)). Otherwise every
+/// member of [`plan_members`] is served from its own derived index (E4d-R16): the members that
+/// opted in are read by one fan-out against one deadline ([`read_members`], half the tool timeout),
+/// and a member that is pending at the deadline, whose index cannot be read, or whose opt-in git
+/// cannot read is named in `served` with that state and served by nothing: its rows get no check
+/// and no old catalog row under it is read. A refusal of
 /// [`derived_checkout`](crate::librarian::tools::derived_checkout) is the session's own member
 /// failing: whether the repository opted in is not known, and a quiet answer would hide that its
 /// key checks did not run.
@@ -661,23 +660,22 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Resu
         .filter(|c| c.is_row_upkeep())
         .collect();
     crate::librarian::tools::refuse_no_project(ctx)?;
+    // Past the refusal a project is current: the `else` is the let-else's own, never taken.
+    let Some(session_cp) = ctx.current_project.as_deref() else {
+        anyhow::bail!("internal: no current project after the no-project refusal");
+    };
     let (cp, session_opt_in) = match crate::librarian::tools::derived_checkout(ctx) {
         // A checkout that has not opted in (E7e-1) is a member like the others: served by nothing,
         // named in `served`, its rows not checked.
-        Ok(None) => match (
-            crate::librarian::tools::unopted_session(ctx),
-            ctx.current_project.as_deref(),
-        ) {
-            (Some((_, no_git)), Some(cp)) => (cp, Ok(OptIn::NotOptedIn { no_git })),
-            _ => anyhow::bail!("internal: a session that has not opted in has no checkout to name"),
-        },
+        Ok(None) => (
+            session_cp,
+            Ok(OptIn::NotOptedIn {
+                no_git: crate::librarian::tools::project_has_no_repository(ctx),
+            }),
+        ),
         Ok(Some(project)) => (project, Ok(OptIn::Read)),
-        // `derived_checkout` refuses only with a current project (it answers `None` first
-        // without one), so the checkout to name is there.
-        Err(e) => match ctx.current_project.as_deref() {
-            Some(cp) => (cp, Err(e)),
-            None => return Err(e),
-        },
+        // `derived_checkout` refused: the session's own member cannot be judged, and is named.
+        Err(e) => (session_cp, Err(e)),
     };
     let planned = plan_members(ctx, cp, scope, session_opt_in);
 

@@ -1146,7 +1146,7 @@ async fn cross_root_cites_come_from_the_derived_cross_repo_edges() {
 /// E4d Task 5 (t3cm7): on the derived path the zero-case hint of `cross_root_cites_edges` names
 /// what that count reads there, the derived `cross_repo` edges (`[[repo/key]]`), and neither the
 /// catalog tables nor a write-mode `link_scan`, which that path refuses.
-// mutation: give the derived path the old path's hint.
+// mutation: give the derived path the catalog's hint.
 #[tokio::test]
 async fn the_zero_cross_root_cites_hint_names_the_derived_edges_on_the_derived_path() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1317,8 +1317,8 @@ async fn a_sibling_citing_an_entry_of_a_worktree_sessions_repository_still_price
 
 /// Review I2b (fix round 1): a citation qualified with another repository's name
 /// (`sib:XE-1` written in `alpha`) is not credited to the citer's own definer when that
-/// repository defines the token too: two repositories define it, and that stays Ambiguous, as on
-/// the old path. The control, a sibling of that name that does not define the token, shows the
+/// repository defines the token too: two repositories define it, and that stays Ambiguous, as for
+/// catalog rows. The control, a sibling of that name that does not define the token, shows the
 /// fixture prices the entry otherwise.
 // mutation: resolve a bare token within the citer's own checkout first.
 #[tokio::test]

@@ -553,8 +553,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // `old_phase_skipped`; the commit backfill and the derived phase still run for it. A target
     // that has not opted in (E7e-1) is skipped too, with what to commit as its reason, and gets
     // no commit backfill: it writes nothing to the old catalog. A target with no git repository
-    // has no checkout to ask about and is indexed as before. Asked once per target, with no catalog lock held: the rule opens umbrella members
-    // with git.
+    // is skipped the same way (`unopted_targets`; its reason says it is not a git repository).
+    // Asked once per target, with no catalog lock held: the rule opens umbrella members with git.
     let mut old_phase_skipped: Vec<Value> = Vec::new();
     let mut old_phase_runs: Vec<bool> = Vec::with_capacity(targets.len());
     for (target, unopted) in targets.iter().zip(&unopted) {

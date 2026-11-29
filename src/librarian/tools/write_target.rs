@@ -131,9 +131,9 @@ pub(crate) fn name_answer(
 ///   disk, with or without a key;
 /// - a hex id that the index does not hold is refused, led by the field, with the text of its case
 ///   ([`resolve_for_read`]): a row under neither root, or no row, says to repeat the call in the
-///   checkout that holds it (the call's own document) or that the call cannot name it (any other
-///   field); a file the key space keeps out, a link or a file that is not UTF-8 says the index
-///   holds no document for it;
+///   checkout that holds it (the field names the call's own document: this resolves as
+///   [`FieldRole::Subject`], and every caller passes `id`); a file the key space keeps out, a link
+///   or a file that is not UTF-8 says the index holds no document for it;
 /// - a key that names no document of the checkout, several, or a document the working tree
 ///   deleted is refused naming the cause.
 ///
@@ -162,9 +162,8 @@ pub(crate) enum FieldRole {
     Reference,
 }
 
-/// Resolve each `(field, role, text)` of `refs` as [`resolve_for_write`] resolves one (a
-/// [`FieldRole::Subject`] field), over one index
-/// read, and hand that read back for the caller's further lookups. Every text is classified before
+/// Resolve each `(field, role, text)` of `refs` as [`resolve_in`] does, over one index read, and
+/// hand that read back for the caller's further lookups. Every text is classified before
 /// the index is read; a refusal is the first refused ref's, led by its field (a refusal of the
 /// classification comes before one of the index).
 pub(crate) async fn resolve_many(
@@ -805,7 +804,8 @@ mod tests {
     /// The role the caller passes decides whether a field is the call's own document, not the
     /// field's name: a field named `id` that only refers is rewritten; a field named `dst_id` that
     /// is the subject is not.
-    /// Mutation: decide by the field name again (`id` subject, `dst_id` not): both assertions go red.
+    /// Mutation: decide by the field name again (`id` subject, `dst_id` not): both assertions go
+    /// red.
     #[test]
     fn a_field_role_not_a_field_name_decides_the_subject() {
         let id = "0123456789abcdef";

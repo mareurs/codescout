@@ -7,7 +7,6 @@ use crate::librarian::catalog::{augmentation, observations};
 
 use crate::librarian::frontmatter;
 use crate::librarian::preview::headings;
-use std::path::PathBuf;
 
 use crate::librarian::filter::{eval, FilterNode};
 
@@ -15,13 +14,6 @@ use crate::librarian::filter::{eval, FilterNode};
 const SOFT_CAP_LINES: usize = 500;
 // cap-class: RESULT_CAP artifact.get_overflow_headings — probed
 const OVERFLOW_HEADING_LIMIT: usize = 10;
-
-fn resolve_file_path(
-    _ctx: &ToolContext,
-    row: &crate::librarian::catalog::artifact::ArtifactRow,
-) -> Option<PathBuf> {
-    Some(row.abs_path.clone())
-}
 
 /// Resolve one heading to its section text.
 ///
@@ -549,42 +541,31 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         (None, None) => Value::Null,
     };
 
-    let file_path = resolve_file_path(ctx, &row);
-
-    let file_content = match &file_path {
-        // Through the read door (`read_door`): a row whose file resolves outside its repository,
-        // or into a deny-listed location, returns its refusal in `body_error` and nothing read
-        // from the file, not even the title an older walk stored from it.
-        Some(p) => {
-            let door = crate::librarian::read_door::ReadDoor::new(super::managed_roots(ctx));
-            // The predicate first: it refuses what a read cannot (a dangling link, a lossy
-            // stored path), so those rows withhold their stored fields too (review round 2, R2-4).
-            let read = match door.refusal(p) {
-                Some(why) => Err(crate::librarian::read_door::ReadError::Refused(why)),
-                None => door.text(p),
-            };
-            match read {
-                Ok(c) => Some(c),
-                Err(e) => {
-                    if e.is_refusal() {
-                        // What an older walk stored FROM the file: withheld with the body.
-                        for key in crate::librarian::read_door::ROW_FIELDS_FROM_FILE {
-                            out[*key] = Value::Null;
-                        }
+    // Through the read door (`read_door`): a row whose file resolves outside its repository, or
+    // into a deny-listed location, returns its refusal in `body_error` and nothing read from the
+    // file, not even the title an older walk stored from it.
+    let file_content = {
+        let p = &row.abs_path;
+        let door = crate::librarian::read_door::ReadDoor::new(super::managed_roots(ctx));
+        // The predicate first: it refuses what a read cannot (a dangling link, a lossy stored
+        // path), so those rows withhold their stored fields too (review round 2, R2-4).
+        let read = match door.refusal(p) {
+            Some(why) => Err(crate::librarian::read_door::ReadError::Refused(why)),
+            None => door.text(p),
+        };
+        match read {
+            Ok(c) => Some(c),
+            Err(e) => {
+                if e.is_refusal() {
+                    // What an older walk stored FROM the file: withheld with the body.
+                    for key in crate::librarian::read_door::ROW_FIELDS_FROM_FILE {
+                        out[*key] = Value::Null;
                     }
-                    out["preview"] = Value::Null;
-                    out["body_error"] = json!(e.to_string());
-                    None
                 }
+                out["preview"] = Value::Null;
+                out["body_error"] = json!(e.to_string());
+                None
             }
-        }
-        None => {
-            out["preview"] = Value::Null;
-            out["body_error"] = json!(format!(
-                "file not found on disk: {}",
-                row.abs_path.display()
-            ));
-            None
         }
     };
 

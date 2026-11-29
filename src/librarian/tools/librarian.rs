@@ -453,13 +453,13 @@ mod tests {
             // Floor is **action/key pairs**, not keys, and measured not chosen: 35 pairs, read
             // 2026-11-29 from the sweep's own coverage line (with the floor raised past it the
             // assertion reports `covered 35`). Was 36 before `limit` left `link_scan` (its
-            // label is `legibility_scan/doctor/audit_log` now); 39 before `merge_worktree` left the schema; 30
-            // before five prose-labelled keys were
-            // re-labelled (`write`, `root`, `old_root`, `new_root`, `confirm`) and `limit` was
-            // labelled for all four actions that read it; 28 on 2026-09-09, and 15 before
-            // that, a figure derived when `sweep` probed only a shared key's first action — see
-            // `crate::tools::param_probe::assert_all_honored` for why the margin between
-            // floor and count is the number of labels that can go missing in silence.
+            // label is `legibility_scan/doctor/audit_log` now); 39 before `merge_worktree` left the
+            // schema; 30 before five prose-labelled keys were re-labelled (`write`, `root`,
+            // `old_root`, `new_root`, `confirm`) and `limit` was labelled for all four actions that
+            // read it; 28 on 2026-09-09, and 15 before that, a figure derived when `sweep` probed
+            // only a shared key's first action — see
+            // `crate::tools::param_probe::assert_all_honored` for why the margin between floor and
+            // count is the number of labels that can go missing in silence.
             35,
             // Pinned from `sweep`'s own `unlabelled`, read 2026-10-10: EIGHT keys are not probed,
             // all labelled `audit_log:` while `audit_log` is NOT in `spec.actions`, on purpose.

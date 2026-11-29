@@ -46,7 +46,7 @@ pub(super) fn readme_table(ctx: &ToolContext, full: &Path) -> Result<Option<Read
         _ => return Ok(None),
     };
     let loaded = load_collection_dir(&root, &placement.collection_dir)
-        .map_err(|e| load_refusal(&e, &placement, &rel_path, &root))?;
+        .map_err(|e| load_refusal(&e, &placement, &root))?;
     let entries = rows(&loaded.tree, &loaded.address, true).ok_or_else(|| {
         anyhow::anyhow!(
             "load_collection_dir returned a tree without its collection {}",
@@ -65,28 +65,17 @@ pub(super) fn readme_table(ctx: &ToolContext, full: &Path) -> Result<Option<Read
     }))
 }
 
-/// The refusal for a collection that does not load, as `<problem>; <remedy>`. The table needs the
-/// readme in the session's checkout, so a missing one names that checkout and the call that still
-/// reads the catalogued file (`full=true`, which builds no table); a broken one names the same
-/// call as the way to read what to fix. An entry file that cannot be read refuses the table on
+/// The refusal for a collection that does not load, as `<problem>; <remedy>`. A broken readme
+/// names the call that reads what to fix (`full=true` with no `entry_filter`); any other load
+/// error carries its own remedy. An entry file that cannot be read refuses the table on
 /// purpose (a program that reads rows never gets a partial population without knowing); for a
 /// live collection that the box verbs can read, the remedy names `box <collection> list`, which
 /// reads the rest and names the file. The guard loads the bare collection name the remedy names,
 /// as the verb does (`load_collection_lenient`), so a name that the verb refuses (two boxes hold
 /// a collection of that name, or an unreadable readme or folder) gets the plain text.
 /// `TreeProblem` texts carry no `; ` of their own.
-fn load_refusal(
-    e: &CollectionLoadError,
-    placement: &Placement,
-    rel_path: &str,
-    root: &Path,
-) -> anyhow::Error {
+fn load_refusal(e: &CollectionLoadError, placement: &Placement, root: &Path) -> anyhow::Error {
     let text = match e {
-        CollectionLoadError::NotACollectionDir(_) => format!(
-            "{rel_path} has no readme in this session's checkout {}, so no entry table can be \
-             built; pass full=true without entry_filter to read the catalogued file",
-            root.display()
-        ),
         CollectionLoadError::Broken(_) => {
             format!("{e}, reading the readme with full=true and no entry_filter")
         }

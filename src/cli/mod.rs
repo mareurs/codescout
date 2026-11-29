@@ -86,8 +86,9 @@ pub async fn open_ctx(opts: &CommonOpts) -> Result<crate::librarian::tools::Tool
 }
 
 /// The CLI's context for `env`: the shared bootstrap's, as the MCP server builds it, so the CLI
-/// reads a checkout's derived index in a repository that has opted in (E4c1-R7) and the old catalog
-/// elsewhere. Three things differ from a server call and are the CLI's own: `current_project` is
+/// reads a checkout's derived index in a repository that has opted in (E4c1-R7) and refuses a read
+/// elsewhere as the server does. Three things differ from a server call and are the CLI's own:
+/// `current_project` is
 /// resolved from the process's canonicalised `cwd` (or `--project`) rather than the host's active
 /// project, with umbrellas from the global registry only (the server also reads the project's own
 /// `.codescout/workspace.toml`); `tool_timeout_secs` is the default; and `write_lock_timeout_secs`

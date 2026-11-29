@@ -287,7 +287,8 @@ impl DoctorScope {
         self.stopped = roots;
     }
 
-    /// Read no old-catalog row under `roots` from here on (the checkouts that have not opted in).
+    /// Read no old-catalog row under `roots` from here on (the checkouts that no derived index
+    /// serves: not opted in, pending, failed or unreadable).
     pub(super) fn serve_nothing_under(&mut self, roots: Vec<PathBuf>) {
         self.unserved = roots;
     }
@@ -324,7 +325,7 @@ impl DoctorScope {
     }
 
     /// Whether `doc` belongs to a member checkout the report takes whole (a checkout of the
-    /// repository at `scope=repo`, E4d-R4), whatever `roots` say. Never on the old path.
+    /// repository at `scope=repo`, E4d-R4), whatever `roots` say. Never for a catalog row.
     fn whole(&self, doc: &super::ScanDoc) -> bool {
         doc.member
             .and_then(|index| self.docs.member(index))

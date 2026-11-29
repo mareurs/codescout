@@ -240,8 +240,8 @@ pub struct DocExtract {
     /// Not a definition and not a citation — a third, orthogonal channel, and the only
     /// one that can tell a wholly-undefined ledger apart from an acronym in prose. It
     /// rides on `DocExtract` rather than being threaded through its consumers' arguments
-    /// precisely so no caller has to remember to pass it: `extract` already holds the whole file text, frontmatter
-    /// included, so the wire cannot be forgotten.
+    /// precisely so no caller has to remember to pass it: `extract` already holds the whole file
+    /// text, frontmatter included, so the wire cannot be forgotten.
     /// docs/issues/archive/2026-08-18-link-scan-dangling-count-is-prefix-gated-so-a-whole-namespace-reads-as-healthy.md
     pub declared_prefixes: Vec<String>,
 }

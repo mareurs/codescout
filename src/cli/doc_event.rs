@@ -198,9 +198,9 @@ mod tests {
 
     // `event_create_call` goes through `Artifact::call`, which stamps `doc.<action>` into
     // `audit_ctx`; the MCP action is `event_create`, so the exact verb is `doc.event_create`.
-    // See the same test family in `src/cli/doc.rs`. The id is 16-hex so `resolve_doc_refs`
-    // returns it without a catalog lookup (a key or any other text needs an active project and
-    // is refused before the stamp: that case is pinned in `tests/cli_doc.rs`).
+    // See the same test family in `src/cli/doc.rs`. A write is not gated by
+    // `refuse_read_with_no_index`; a read with no project is refused before the stamp (pinned in
+    // `tests/cli_doc.rs`).
     #[tokio::test]
     async fn event_create_stamps_the_same_audit_verb_as_the_mcp_path() {
         let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();

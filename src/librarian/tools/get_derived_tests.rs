@@ -29,7 +29,7 @@ fn old_row(id: &str, root: &Path, rel: &str, title: &str) -> ArtifactRow {
         .build()
 }
 
-/// `doc(get)` through the real dispatch (`Artifact::call`: `resolve_doc_refs` runs first).
+/// `doc(get)` through the real dispatch (`Artifact::call`: `refuse_read_with_no_index` runs first).
 async fn get(ctx: &ToolContext, args: Value) -> anyhow::Result<Value> {
     let mut args = args;
     args["action"] = json!("get");

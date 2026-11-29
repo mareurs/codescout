@@ -544,8 +544,8 @@ fn build_create_tool_args(args: &CreateArgs) -> Result<Value> {
 }
 
 /// Run `doc(action=<action>)` through the dispatcher the MCP tool and the door use, so the CLI
-/// verbs get what only `Artifact::call` gives: a key in the `id` field (`resolve_doc_refs`), the
-/// `doc.<action>` audit stamp (after the key resolves, so a refused key leaves no row). One
+/// verbs get what only `Artifact::call` gives: the read door (`refuse_read_with_no_index`), the
+/// `doc.<action>` audit stamp (after the door, so a refused call leaves no row). One
 /// operation, one path, from any door. `doc get`,
 /// `find`, `create` and `update` reach the same dispatcher by the door's recorded path instead
 /// ([`through_the_door`]), which adds the usage row, the write lock and the guide.
@@ -793,16 +793,16 @@ mod tests {
     // The CLI verbs go through `Artifact::call` (`src/librarian/tools/artifact.rs`): `get`,
     // `find`, `create` and `update` by `through_the_door` (the door's recorded path), the others by
     // `via_artifact`. It stamps `doc.<action>` into `audit_ctx` before dispatch (and after
-    // `resolve_doc_refs`, so a refused key leaves no stamp). A CLI write recorded with a NULL verb
+    // `refuse_read_with_no_index`, so a refused read leaves no stamp). A CLI write recorded with a
+    // NULL verb
     // would be the same operation under no name from the CLI and `doc.create` from the MCP tool
     // and the door. The exact VALUE is the assertion, not non-nullness: it must equal what
     // `Artifact::call` stamps for the action.
     // `docs/issues/2026-11-17-cli-doc-verbs-skip-the-audit-verb-stamp-that-the-mcp-doc-tool-sets.md`
     //
-    // The id of each call is 16-hex, so `resolve_doc_refs` returns it without a catalog lookup (any
-    // other text is a key, needs an active project, and a refused one leaves no stamp). The target
-    // does not need to exist: the stamp lands at dispatch, before the tool looks anything up, so a
-    // failure below it does not hide the bug.
+    // The target does not need to exist: the stamp lands at dispatch, before the tool looks
+    // anything up (a read with no project, or no index to read, is refused first and leaves no
+    // stamp), so a failure below it does not hide the bug.
     fn audit_ctx_verb(ctx: &crate::librarian::tools::ToolContext) -> Option<String> {
         ctx.catalog
             .lock()
@@ -1030,9 +1030,9 @@ mod tests {
         .await;
         assert_eq!(audit_ctx_verb(&ctx).as_deref(), Some("doc.link"));
     }
-    // The dispatcher stamps AFTER `resolve_doc_refs`, so a key it refuses leaves `audit_ctx`
-    // untouched, as on the MCP path. The `mk_ctx` ctx has no active project, so every key is
-    // refused ("no active project"). One call per verb whose key the door resolves (`get`,
+    // The dispatcher stamps AFTER `refuse_read_with_no_index`, so a read it refuses leaves
+    // `audit_ctx` untouched, as on the MCP path. The `mk_ctx` ctx has no active project, so every
+    // key is refused ("no active project"). One call per verb whose key the door resolves (`get`,
     // `event_list`): the writers (`update`, `move`, `link`, `event_create`, `augment`, ...) leave
     // their keys to the verb, which resolves them over the derived index. The stamp is shared
     // state, so each starts from a fresh ctx.

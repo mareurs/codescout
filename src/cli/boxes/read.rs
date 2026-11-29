@@ -4623,8 +4623,8 @@ mod tests {
     }
 
     /// The real `doc` tool behind the real `LibrarianDoor`, with an embedder and a derived vector
-    /// store that hold every entry of two boxes: the query lists the entries of the box asked for and no
-    /// entry of the other, each with its status, as `memory(box=…, query=…)` lists them.
+    /// store that hold every entry of two boxes: the query lists the entries of the box asked for
+    /// and no entry of the other, each with its status, as `memory(box=…, query=…)` lists them.
     #[tokio::test]
     async fn find_meaning_through_the_librarian_door_ranks_the_entries_of_a_real_index() {
         use super::super::door::LibrarianDoor;

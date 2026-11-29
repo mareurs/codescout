@@ -411,9 +411,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // grounds as the inverted-leaf fix above: one unambiguous reading, so repair it and
     // say so. `contains`, not `eq` — the catalog stores absolute paths while responses
     // display the relative form, so `eq` on a path as displayed matches nothing (U-35).
-    // Lifting here, before `is_cold_call` and before `rel_path_hint`, is deliberate: the
-    // call stops counting as a cold call (it is a filtered query), and it inherits the
-    // unindexed-file disk scan that a rel_path filter already triggers on an empty page.
+    // Lifting here, before `is_cold_call`, is deliberate: the
+    // call stops counting as a cold call (it is a filtered query).
     let mut lift_corrections: Vec<String> = Vec::new();
     if let Some(rp) = a.rel_path.take() {
         let leaf = FilterNode::Leaf(

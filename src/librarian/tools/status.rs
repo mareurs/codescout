@@ -55,9 +55,9 @@ struct DerivedRows {
     error: Option<String>,
 }
 
-/// The derived rows of the session's checkout, read-only. `None` when there is no project or its checkout has not
-/// opted in. Takes no catalog lock and no sidecar write lock; an error becomes the `error` field,
-/// never a failure of `status`.
+/// The derived rows of the session's checkout, read-only. `None` when there is no project or its
+/// checkout has not opted in. Takes no catalog lock and no sidecar write lock; an error becomes the
+/// `error` field, never a failure of `status`.
 fn derived_rows(ctx: &ToolContext) -> Option<DerivedRows> {
     let project = match super::derived_checkout(ctx) {
         Ok(Some(project)) => project,
@@ -377,7 +377,8 @@ mod tests {
         // The one addition (E7e-1): the checkout is named with its remedy.
         assert!(got["not_opted_in_remedy"].is_string(), "{got:#}");
         got.as_object_mut().unwrap().remove("not_opted_in_remedy");
-        // The answer over the old catalog's rows alone, which `assemble` gives with no derived rows.
+        // The answer over the old catalog's rows alone, which `assemble` gives with no derived
+        // rows.
         let want = {
             let ctx = ctx_with(&rows);
             let snap = reindex_progress::read_all(&ctx.catalog.lock().conn).unwrap();

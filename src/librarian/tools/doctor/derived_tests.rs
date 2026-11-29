@@ -304,12 +304,12 @@ async fn doctor_reports_a_hex_shaped_file_name_as_invalid_key() {
     assert_eq!(report["summary"]["by_check"]["duplicate_key"], 0);
 }
 
-/// E4d Task 2, R10: the key checks are defects of the derived path, absent on the old one. The
-/// same collision and bad name in a repository that has not opted in give no row and no
+/// E4d Task 2, R10: the key checks are defects of a derived index, absent on a checkout that has
+/// not opted in. The same collision and bad name in such a repository give no row and no
 /// `by_check` key.
 // mutation: seed `by_check` from `Check::ALL` whatever the path.
 #[tokio::test]
-async fn doctor_key_checks_are_absent_from_rows_and_by_check_on_the_old_path() {
+async fn doctor_key_checks_are_absent_from_rows_and_by_check_on_a_checkout_that_has_not_opted_in() {
     use crate::librarian::derived::testkit::committed_checkout;
 
     let tmp = tempfile::tempdir().unwrap();
@@ -347,7 +347,7 @@ async fn doctor_key_checks_are_absent_from_rows_and_by_check_on_the_old_path() {
         assert!(rows_of(&report, check).is_empty(), "{check}");
         assert!(
             report["summary"]["by_check"].get(check).is_none(),
-            "{check} must not be a by_check key on the old path"
+            "{check} must not be a by_check key on a checkout that has not opted in"
         );
     }
     assert_eq!(
@@ -390,11 +390,11 @@ async fn doctor_by_check_carries_the_key_checks_with_zero_on_a_clean_opted_in_re
     );
 }
 
-/// E4d Task 2, R3: `key` is skipped when absent, so every old-path and catalog-only row is
+/// E4d Task 2, R3: `key` is skipped when absent, so every catalog-only row is
 /// byte-identical, and a row an older writer made (no `key`) still deserializes.
 // mutation: drop `skip_serializing_if` from `Violation.key`.
 #[test]
-fn an_old_path_violation_serializes_without_a_key_field() {
+fn a_catalog_violation_serializes_without_a_key_field() {
     let old = Violation::new("missing_file", Some("a".into()), "/x/y.md", "d");
     assert_eq!(
         serde_json::to_string(&old).unwrap(),
@@ -507,10 +507,10 @@ async fn doctor_key_rows_in_a_worktree_session_carry_the_worktrees_old_id() {
     );
 }
 
-// ---- E4d Task 3: the file-grain fixture and the old-path snapshot ------------------------
+// ---- E4d Task 3: the file-grain fixture and the catalog-row snapshot -----------------------
 
 /// The rows of the file-grain fixture: (id, rel_path, kind, status). Fixed ids, so the
-/// old path's rows do not depend on the machine.
+/// catalog rows do not depend on the machine.
 const FG_ROWS: &[(&str, &str, &str, &str)] = &[
     (
         "f000000000000001",
@@ -1082,7 +1082,7 @@ async fn doctor_reports_not_run_when_git_cannot_open_an_opted_in_repository() {
 }
 
 /// The same broken repository, NOT opted in at its commit (Task 2 review I1): doctor gave a
-/// report here before E4d and must still give one. The old path's `by_check` key set is kept
+/// report here before E4d and must still give one. The `by_check` key set of the catalog checks is kept
 /// (the key checks did not run, so they are not keys); `not_run` says they were not run,
 /// because whether the repository opted in could not be read.
 #[tokio::test]
@@ -2036,7 +2036,7 @@ async fn terminal_status_with_caveat_resolves_a_tracked_home_by_old_id_and_by_ke
         );
         rows
     };
-    // The old catalog holds the bug records (the old path reads no other) and none of the
+    // The old catalog holds the bug records (no other row is read) and none of the
     // homes of this checkout.
     let bug_rows: Vec<(&str, &str, &str, &str)> = [
         ("e000000000000001", "docs/issues/2026-02-01-by-id-open.md"),
@@ -2222,9 +2222,10 @@ async fn the_guide_a_doctor_call_is_delivered_names_the_derived_report_the_code_
 /// E7e-1 Task 3 (R2): doctor on a checkout that has not opted in reports the state instead of
 /// checking the old catalog: `summary.served` has the checkout as `not_opted_in`, one remedy line
 /// names the line to commit, and no row-upkeep check runs: the old row of a file that is gone
-/// (which `missing_file` would report on the old path) is in no violation, no `by_check` key and no
+/// (which `missing_file` would report from a catalog row) is in no violation, no `by_check` key and no
 /// `not_run` entry.
-// mutation: refuse a Checkout context that has not opted in; leave the checkout out of `stopped`; leave `summary.not_opted_in_remedy` out.
+// mutation: refuse a Checkout context that has not opted in; leave the checkout out of `stopped`;
+// leave `summary.not_opted_in_remedy` out.
 #[tokio::test]
 async fn doctor_on_a_checkout_that_has_not_opted_in_reports_the_line_to_commit_and_runs_no_row_check(
 ) {

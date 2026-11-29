@@ -754,16 +754,17 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
     // -- src/librarian/tools/context.rs --
     ProbeRow {
         // The qualitative claim — "none of the omitting fixtures approach the ceiling" — does
-        // NOT hold for one test: `a_neighbourhood_that_does_not_fit_whole_is_excerpted_rather_than_dropped`
+        // NOT hold for one test:
+        // `a_neighbourhood_that_does_not_fit_whole_is_excerpted_rather_than_dropped`
         // (`context_derived_tests.rs`, no `max_tokens` override) seeds six ~3000-byte neighbours
         // (18000 bytes total) against the 16000-byte default `char_cap` (`max_tokens * 4`) threaded
-        // straight into the entry pack, and asserts `v["overflow"]["packing"] == "excerpted"` —
-        // a value `assemble_entry_pack` itself writes (`if excerpted { "excerpted" } else
-        // { "whole" }`), not a test-side reconstruction. If DEFAULT_MAX_TOKENS were raised enough
-        // to fit 18000 bytes under budget, or the cap bypassed, `packing` would read "whole" and
-        // this assertion would fail — so the default value is caller-visibly mutation-sensitive
-        // through this one fixture. The other omitting call sites build content far under the
-        // 16000-byte ceiling — this is the one exception, not the rule.
+        // straight into the entry pack, and asserts `v["overflow"]["packing"] == "excerpted"` — a
+        // value `assemble_entry_pack` itself writes (`if excerpted { "excerpted" } else { "whole"
+        // }`), not a test-side reconstruction. If DEFAULT_MAX_TOKENS were raised enough to fit
+        // 18000 bytes under budget, or the cap bypassed, `packing` would read "whole" and this
+        // assertion would fail — so the default value is caller-visibly mutation-sensitive through
+        // this one fixture. The other omitting call sites build content far under the 16000-byte
+        // ceiling — this is the one exception, not the rule.
         id: "context.max_tokens",
         coverage: Coverage::Probed {
             marker: Marker::JsonPath("$.overflow.packing"),

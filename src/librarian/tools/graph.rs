@@ -376,7 +376,7 @@ mod derived_tests {
         (tmp, root, ctx)
     }
 
-    /// `doc(graph)` through the real dispatch (`resolve_doc_refs` runs first).
+    /// `doc(graph)` through the real dispatch (`refuse_read_with_no_index` runs first).
     async fn graph(ctx: &ToolContext, mut args: Value) -> anyhow::Result<Value> {
         args["action"] = json!("graph");
         Artifact.call(ctx, args).await

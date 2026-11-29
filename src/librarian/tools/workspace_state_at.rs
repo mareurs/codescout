@@ -317,9 +317,10 @@ fn read_checkout(fresh: &Fresh, plan: &CheckoutPlan, filters: &Filters) -> Resul
         names.put(&mut item);
         item.insert("kind".into(), json!(meta.kind));
         item.insert("status_at_as_of".into(), state.status.clone());
-        // The old path's field, for one item shape: the derived status is the cutoff blob's (or its
-        // entry log's), never the current row's, so this is `false` (`seeded_from_current_row` is
-        // empty on the derived path).
+        // Always `false` (the bug
+        // `2026-11-29-scope-fallback-is-always-false-in-find-context-workspace` keeps the key): the
+        // derived status is the cutoff blob's (or its entry log's), never the current row's, and
+        // `seeded_from_current_row` is empty.
         item.insert(
             "status_from_current_row".into(),
             json!(state.seeded_from_current_row.iter().any(|f| f == "status")),

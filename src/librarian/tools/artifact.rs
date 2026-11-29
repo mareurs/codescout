@@ -450,7 +450,7 @@ impl Tool for Artifact {
         })
     }
 
-    async fn call(&self, ctx: &ToolContext, mut args: Value) -> Result<Value> {
+    async fn call(&self, ctx: &ToolContext, args: Value) -> Result<Value> {
         let action = args["action"]
             .as_str()
             .ok_or_else(|| super::action_required_error(callable_actions()))?
@@ -462,11 +462,11 @@ impl Tool for Artifact {
         }
         // Before anything is stamped or dispatched: a refused call must leave no trace.
         refuse_dry_run(action, &args)?;
-        // A key (`conventions`, `[[conventions]]`) in the `id`/`src_id`/`dst_id` the action reads
-        // becomes the document's id here, so the flatteners and every verb below
-        // read ids only. Before the audit stamp, so a refused key leaves no trace; the catalog lock
-        // is not held past it.
-        super::doc_ref::resolve_doc_refs(ctx, &mut args)?;
+        // A derived-read action that names a document in its `id`/`src_id`/`dst_id` is refused
+        // here when there is no index to read (no project, or a checkout that has not opted in);
+        // the verb resolves a key itself. Before the audit stamp, so a refused call leaves no
+        // trace; the catalog lock is not held past it.
+        super::doc_ref::refuse_read_with_no_index(ctx, &args)?;
         // E6b-R22, R27: every document write of an opted-in checkout holds the checkout write lock
         // of its git root for the rest of the call, after the route's project lock and before the
         // catalog. A read takes none, and so does a write whose opt-in cannot be read or is absent

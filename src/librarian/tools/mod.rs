@@ -55,7 +55,8 @@ pub struct LibrarianRecoverableError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefusalKind {
     /// The id names no document of this checkout's derived index, and the document may be held by
-    /// another checkout: the remedy is to repeat the call there (`doc_ref::hex_not_held_where_instead`).
+    /// another checkout: the remedy is to repeat the call there
+    /// (`doc_ref::hex_not_held_where_instead`).
     HexNotHeld,
     /// The id names no document of this checkout's derived index, and no other checkout is the
     /// remedy (a file the index skips, or one it does not hold).
@@ -171,14 +172,14 @@ pub struct ToolContext {
 }
 
 /// The current project, when a read of `ctx` comes from its checkout's derived index: there is a
-/// current project, its `git_root` opens as a git repository, and the root `.gitignore` committed at `HEAD` has a line equal to
-/// [`IGNORE_LINE`] once its trailing whitespace is trimmed (E4a-R4, E4a-R17). Otherwise `None`
-/// (no project, or a checkout that has not opted in): a
-/// repository that has not committed the line (no cutover has run there) has not opted in, and
-/// neither has one with an unborn `HEAD`, no `.gitignore` at `HEAD`, or one that is not UTF-8. A
-/// `git_root` with no repository at it (git2's `NotFound`; the repository is not searched for
-/// upward) is no checkout. A read tells a checkout that has not opted in from the other two
-/// through [`derived_checkout_for_read`], which refuses it.
+/// current project, its `git_root` opens as a git repository, and the root `.gitignore` committed
+/// at `HEAD` has a line equal to [`IGNORE_LINE`] once its trailing whitespace is trimmed (E4a-R4,
+/// E4a-R17). Otherwise `None` (no project, or a checkout that has not opted in): a repository that
+/// has not committed the line (no cutover has run there) has not opted in, and neither has one with
+/// an unborn `HEAD`, no `.gitignore` at `HEAD`, or one that is not UTF-8. A `git_root` with no
+/// repository at it (git2's `NotFound`; the repository is not searched for upward) is no checkout.
+/// A read tells a checkout that has not opted in from the other two through
+/// [`derived_checkout_for_read`], which refuses it.
 ///
 /// The opt-in is the committed line, not what git ignores: libgit2's ignore rules also read the
 /// repository's `info/exclude` and the machine's global excludes, so two clones at one commit
@@ -323,12 +324,15 @@ impl TestToolContextBuilder {
         self
     }
 
-    /// Run the test as a checkout that reads its derived index and keeps its old-catalog rows: every
-    /// root and the session's git root (the ones already set, so call this after them) becomes a git
-    /// checkout that has opted in (`opt_in_in_place`), in an umbrella whose other member has no git
-    /// repository (`rows_kept_umbrella`, so `old_rows_maintained` holds), and the context reads
-    /// derived. For a test of the old catalog's writers, which a checkout whose rows are not kept
-    /// does not run.
+    /// Run the test as a checkout that reads its derived index and keeps its old-catalog rows:
+    /// every root and the session's git root (the ones already set, so call this after them)
+    /// becomes a git checkout that has opted in (`opt_in_in_place`), in an umbrella whose other
+    /// member has no git repository (`rows_kept_umbrella`, so `old_rows_maintained` holds), and the
+    /// context reads derived. For a test of the old catalog's writers, which a checkout whose rows
+    /// are not kept does not run.
+    ///
+    /// Precondition: every root is a temporary directory outside any other listed root, since
+    /// `opt_in_in_place` tests the root's own `.git` and would `git init` a root nested in another.
     pub(crate) fn with_kept_checkouts(mut self) -> Self {
         let mut checkouts: Vec<std::path::PathBuf> =
             self.roots.iter().map(|r| r.path.clone()).collect();
@@ -712,12 +716,13 @@ pub(crate) fn derived_checkout_for_write(
     ))
 }
 
-/// The refusal of a `doc` call (`what`: "write" or "read") of a context with no current project:
-/// the one text the write door ([`derived_checkout_for_write`]) and the read door
-/// ([`refuse_no_project`]) share. One line, no absolute path, ending with what to do.
+/// The refusal of a call (`what`: "write" or "read") of a context with no current project: the
+/// one text the write door ([`derived_checkout_for_write`]) and the read door
+/// ([`refuse_no_project`]) share, which differ only in the verb. One line, no absolute path,
+/// ending with what to do.
 fn no_project_refusal(what: &str) -> String {
     format!(
-        "no project is active, so there is no checkout for this `doc` {what}; run it in a project \
+        "no project is active, so there is no checkout for this {what}; run it in a project \
          (activate one, or pass `workspace=<repository>`; {CLI_PROJECT_REMEDY}), then repeat the call"
     )
 }

@@ -1,6 +1,6 @@
 //! What `doc(get)` reads when the call reads the checkout's derived index (E4a Task 5).
 //!
-//! [`subject`] resolves `get`'s `id` itself (`resolve_doc_refs` leaves it as given there,
+//! [`subject`] resolves `get`'s `id` itself (`refuse_read_with_no_index` leaves it as given there,
 //! E4a-R14). A document of the index gives the answer's head block and an [`ArtifactRow`] built
 //! from the index, so the rest of `get::call` (the body through the read door, `freshness`,
 //! `preview::extract`, `readme_table`) runs unchanged; the old catalog's facts (augmentation,
@@ -145,10 +145,10 @@ fn links_of(
 /// The checkout's index is opened and refreshed ([`read_fresh`], on a blocking thread and with no
 /// catalog lock held, E4a-R20) and `id` is resolved over it ([`resolve_for_read`], whose refusals
 /// never name `reindex`, E4a-R10). A call with no checkout that has opted in is refused
-/// ([`derived_checkout_for_read`](super::derived_checkout_for_read)). A refusal of the open is passed on;
-/// any other error of it becomes a recoverable refusal that carries its outermost message only (an
-/// inner git message can name an absolute path). With `links`, the document's links are read over
-/// the same open index ([`links_of`]).
+/// ([`derived_checkout_for_read`](super::derived_checkout_for_read)). A refusal of the open is
+/// passed on; any other error of it becomes a recoverable refusal that carries its outermost
+/// message only (an inner git message can name an absolute path). With `links`, the document's
+/// links are read over the same open index ([`links_of`]).
 pub(super) async fn subject(
     ctx: &ToolContext,
     id: &str,

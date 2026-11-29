@@ -148,11 +148,11 @@ async fn create_artifact(
 }
 
 // PARKED until E8: the reads below go through `ctx`, which has no project and reads the old
-// catalog, and the point readers have no old-catalog arm. The tracker is a root `CLAUDE.md`, whose events are
-// recorded in rows only (no text twin): those rows go with the old catalog in E8, and the events
-// have no derived home, so the same reads through `writer` find nothing. Reading this chain over
-// the derived index needs a tracker whose events are sections of its file, and then the `fresh`
-// answers below meet the open bug
+// catalog, and the point readers have no old-catalog arm. The tracker is a root `CLAUDE.md`, whose
+// events are recorded in rows only (no text twin): those rows go with the old catalog in E8, and
+// the events have no derived home, so the same reads through `writer` find nothing. Reading this
+// chain over the derived index needs a tracker whose events are sections of its file, and then the
+// `fresh` answers below meet the open bug
 // 2026-11-24-freshness-reads-a-reviewed-event-as-stale-when-the-event-is.
 #[tokio::test]
 #[ignore = "reads the old catalog through a context with no project, which the point readers refuse; waits for E8"]

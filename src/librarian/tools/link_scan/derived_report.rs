@@ -49,8 +49,8 @@ use crate::librarian::tools::get_derived::read_fresh;
 use crate::librarian::tools::{managed_roots, ToolContext};
 
 /// The refusal of `write=true` on a checkout that reads its derived index (E4d-R5).
-pub(super) const WRITE_REFUSAL: &str = "link_scan write=true is refused on this checkout: it \
-     reads its derived index, which derives every citation edge from the files on each read, so \
+pub(super) const WRITE_REFUSAL: &str = "link_scan write=true is refused: the derived index \
+      derives every citation edge from the files on each read, so \
      there are no rows to materialize or prune. To change an edge, edit the citing file (cite a \
      document as [[key]], an entry as [[key:TOKEN]]); for the report, omit write.";
 

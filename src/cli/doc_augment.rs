@@ -152,10 +152,9 @@ mod tests {
     // for the same action (`format!("doc.{action}")`), and a merely non-null verb would leave the
     // audit trail split by ORIGIN, one operation under two names.
     //
-    // The id is 16-hex so `resolve_doc_refs` returns it without a catalog lookup; any other text
-    // is a key and needs an active project (a refused key leaves no stamp, pinned in
-    // `tests/cli_doc.rs`). The target need not exist: the stamp lands at dispatch, before the tool
-    // looks anything up, so a failure below it does not hide the bug.
+    // A write is not gated by `refuse_read_with_no_index`; a read with no project is refused
+    // before the stamp (pinned in `tests/cli_doc.rs`). The target need not exist: the stamp lands
+    // at dispatch, before the tool looks anything up, so a failure below it does not hide the bug.
     #[tokio::test]
     async fn cli_path_stamps_the_same_audit_verb_as_the_mcp_path() {
         let ctx = mk_ctx();

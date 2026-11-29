@@ -170,7 +170,7 @@ mod derived_tests {
         (tmp, root, ctx)
     }
 
-    /// `doc(event_list)` through the real dispatch (`resolve_doc_refs` runs first).
+    /// `doc(event_list)` through the real dispatch (`refuse_read_with_no_index` runs first).
     async fn list(ctx: &ToolContext, mut args: Value) -> anyhow::Result<Value> {
         args["action"] = json!("event_list");
         Artifact.call(ctx, args).await

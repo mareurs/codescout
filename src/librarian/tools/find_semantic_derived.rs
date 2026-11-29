@@ -1770,10 +1770,10 @@ mod tests {
         assert!(!text.contains("beta store down"), "{text}");
     }
 
-    /// A context that does not meet the opt-in or has no derived vector store is refused: an opted-in
-    /// checkout without a derived store is refused for the missing backend (the text a configured
-    /// but unreachable vector backend leaves), and a derived store over a checkout that has not
-    /// opted in is refused with the line to commit, the store never asked (E7e-1, R2).
+    /// A context that does not meet the opt-in or has no derived vector store is refused: an
+    /// opted-in checkout without a derived store is refused for the missing backend (the text a
+    /// configured but unreachable vector backend leaves), and a derived store over a checkout that
+    /// has not opted in is refused with the line to commit, the store never asked (E7e-1, R2).
     // mutation: route on `derived_checkout` alone (ignore a missing store); route on the store alone
     // (ignore the opt-in).
     #[tokio::test]
@@ -2036,8 +2036,8 @@ mod tests {
         assert!(retrieve.contains("heading=\"W-2\""), "{retrieve}");
     }
 
-    /// A page whose documents each contributed one chunk suppresses nothing, so the field is absent:
-    /// a hint on every query would be ignored.
+    /// A page whose documents each contributed one chunk suppresses nothing, so the field is
+    /// absent: a hint on every query would be ignored.
     // mutation: report `cap_suppressed: 0`.
     #[tokio::test]
     async fn a_page_with_nothing_suppressed_says_nothing() {
