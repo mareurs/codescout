@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: A plain doc create with a rel_path into a collection folder writes an entry without entry_mode, so no lifecycle check and no ref gate runs
 anchors:
 - src/librarian/tools/create.rs sha256:f0ca9554505c4897c5eb55c89210a7529426e2b953e8325305d2350946f4bd1e
+closed: 2026-11-29
 created: 2026-11-28
 entry_kind: bug
 log:
 - '2026-11-28 open created codescout:956feba5-1f1c-4deb-ad8f-b7a718466dd4'
 - '2026-11-29 open -> landed codescout:anonymous'
+- '2026-11-29 landed -> fixed codescout:956feba5-1f1c-4deb-ad8f-b7a718466dd4'
 severity: low
 status_since: 2026-11-29
 ---
@@ -57,3 +59,7 @@ Not covered, from that review: a plain create whose path places with an error (`
 - **patch-id:** `4de0cba586afb811655eb22d0895653d0bda73cb`
 
 Decide refuse or route, then add a test in `create_lifecycle_tests.rs` beside `entry_mode_refuses_a_ref_that_names_no_entry_and_writes_nothing`.
+
+## Closed
+
+Verified on a debug build of experiments at 2739d90fd, 2026-11-29. A plain `doc create` with rel_path docs/boxes/quality/bugs/<file>.md is refused with the remedy `pass collection="quality/bugs" and no rel_path`, and no file is written. A plain create of docs/plans/<file>.md still succeeds. Fix cd0eec791, patch-id 4de0cba586af. 6816 lib tests pass (librarian::, cli::, tools::memory).
