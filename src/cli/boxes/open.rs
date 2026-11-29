@@ -1530,7 +1530,10 @@ fn root_text(f: &RootFacts, root: &Path) -> String {
     // The batched paths that wait: the bounded lines, or, when they do not fit, one line.
     // The streams that can end or stall come first in that part; they give way the same way.
     let can_end = f.can_end();
-    // What the sweep of the scratch boxes did is never summarised away: a removal is not undone.
+    // The scratch lines stand in both pending variants, before the pending lines, so no box line
+    // outranks them: every removed or kept box has its line (a removal is not undone), and the
+    // listed boxes are bounded by `scratch_text`. Only the final cut to the cap, when even the bare
+    // view passes it, can shorten them.
     let scratch_lines = scratch::scratch_text(&f.scratch);
     let pending_full = format!(
         "{}{}{}",
@@ -2314,6 +2317,101 @@ mod tests {
             .unwrap()
             .stdout;
         assert!(lines_with(&none, "scratch: ").is_empty(), "{none}");
+    }
+
+    /// Every file below `dir` last changed at `at`.
+    fn set_mtimes(dir: &Path, at: SystemTime) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                set_mtimes(&path, at);
+            } else {
+                std::fs::File::options()
+                    .write(true)
+                    .open(&path)
+                    .unwrap()
+                    .set_modified(at)
+                    .unwrap();
+            }
+        }
+    }
+
+    /// Remove every entry file below `dir`, the readme kept: a box whose entries are all gone.
+    fn drop_entries(dir: &Path) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                drop_entries(&path);
+            } else if path.file_name().is_some_and(|n| n != "readme.md") {
+                std::fs::remove_file(&path).unwrap();
+            }
+        }
+    }
+
+    // mutation: print every listed box, or let a listed line push an action line or the box lines
+    // out of the capped view.
+    #[test]
+    fn many_listed_scratch_boxes_stay_bounded_and_every_action_line_shows() {
+        let t = batched();
+        let boxes = tempfile::tempdir().unwrap();
+        let now = SystemTime::now();
+        let day = std::time::Duration::from_secs(86_400);
+        let sid = |kind: &str, n: usize| format!("{kind}{n:07}-aaaa-bbbb-cccc-dddddddddddd");
+        for n in 0..50 {
+            let id = sid("l", n);
+            let dir = boxes.path().join(&id);
+            scratch::add_for_test(&dir, &id, "Open");
+            // Each a day apart in age within the 14 days, so their expiries differ.
+            set_mtimes(&dir, now - day * (1 + (n as u32 % 12)));
+        }
+        for n in 0..2 {
+            let id = sid("t", n);
+            let dir = boxes.path().join(&id);
+            scratch::add_for_test(&dir, &id, "Gone");
+            drop_entries(&dir);
+            set_mtimes(&dir, now - day * 2);
+            let id = sid("x", n);
+            let dir = boxes.path().join(&id);
+            scratch::add_for_test(&dir, &id, "Old");
+            set_mtimes(&dir, now - day * 20);
+        }
+        let dead = |_: &str| Liveness::Dead;
+        let sweep = ScratchSweep {
+            boxes_dir: boxes.path(),
+            own: None,
+            liveness: &dead,
+            now,
+        };
+        let text = open_root_in(t.repo.path(), Err("none"), today(), false, Some(&sweep))
+            .unwrap()
+            .stdout;
+        assert!(text.len() <= ROOT_VIEW_CAP, "{} bytes: {text}", text.len());
+        assert!(
+            text.lines().any(|l| l.starts_with("  l")) && !text.contains("more boxes (codescout"),
+            "the box lines of the root are shown: {text}"
+        );
+        assert_eq!(lines_with(&text, "scratch: removed t").len(), 2, "{text}");
+        assert_eq!(lines_with(&text, "scratch: removed x").len(), 2, "{text}");
+        let listed: Vec<&str> = text
+            .lines()
+            .filter(|l| l.starts_with("scratch: l") && l.contains(" open, expires "))
+            .collect();
+        assert_eq!(listed.len(), 3, "{text}");
+        assert_eq!(
+            lines_with(&text, "scratch: 47 more"),
+            ["scratch: 47 more boxes of other sessions with open entries (codescout box --json)"],
+            "{text}"
+        );
+        // The sweep ran once and removed its boxes; the next view lists the same 50, all in JSON.
+        let v: Value = serde_json::from_str(
+            &open_root_in(t.repo.path(), Err("none"), today(), true, Some(&sweep))
+                .unwrap()
+                .stdout,
+        )
+        .unwrap();
+        let all = v["scratch"].as_array().unwrap();
+        assert_eq!(all.len(), 50, "{v}");
+        assert!(all.iter().all(|s| s["action"] == "listed"), "{v}");
     }
 
     // mutation: count the records of all sessions together, or print the whole session id.

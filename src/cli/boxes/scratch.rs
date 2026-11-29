@@ -11,6 +11,7 @@
 //! The session is [`Session::id`]; `--session <id>` on any verb but `add` addresses the box of another
 //! session (to close or promote what a finished session left).
 
+use std::fmt::Write as _;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -829,6 +830,9 @@ pub(super) const SCRATCH_TTL_DAYS: u64 = 14;
 /// A box with a file changed less than this long ago is never removed.
 pub(super) const SCRATCH_FRESH_GUARD_SECS: u64 = 3600;
 
+/// The most listed boxes the root view's text shows, soonest expiry first; the rest are counted.
+const SCRATCH_LISTED_SHOWN: usize = 3;
+
 /// What the root view says of the scratch box of one other session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ScratchLine {
@@ -1029,17 +1033,20 @@ fn flat(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The root view's lines of the scratch boxes of other sessions, one per box.
+/// The root view's lines of the scratch boxes of other sessions: every line of a box the sweep
+/// removed or kept, in the order given, then the [`SCRATCH_LISTED_SHOWN`] listed boxes that expire
+/// soonest and one line that counts the rest (`--json` lists them all).
 pub(super) fn scratch_text(lines: &[ScratchLine]) -> String {
+    let mut listed: Vec<(&ScratchLine, NaiveDate)> = Vec::new();
     let mut text = String::new();
     for line in lines {
         let id = &line.session;
         let id8: String = id.chars().take(8).collect();
         let said = match &line.action {
-            ScratchAction::Listed { expires } => format!(
-                "{id8} {} open, expires {expires} (codescout box scratch --session {id} list)",
-                line.open
-            ),
+            ScratchAction::Listed { expires } => {
+                listed.push((line, *expires));
+                continue;
+            }
             ScratchAction::RemovedTerminal => format!("removed {id8} (every entry was terminal)"),
             ScratchAction::Expired { dropped } => format!(
                 "removed {id8}, dropped {dropped} open entries (named in boxes/{EXPIRED_LOG})"
@@ -1057,11 +1064,49 @@ pub(super) fn scratch_text(lines: &[ScratchLine]) -> String {
                 flat(why)
             ),
         };
-        text.push_str("scratch: ");
-        text.push_str(&said);
-        text.push('\n');
+        let _ = writeln!(text, "scratch: {said}");
+    }
+    listed.sort_by(|(a, a_expires), (b, b_expires)| {
+        a_expires
+            .cmp(b_expires)
+            .then_with(|| a.session.cmp(&b.session))
+    });
+    for (line, expires) in listed.iter().take(SCRATCH_LISTED_SHOWN) {
+        let id = &line.session;
+        let id8: String = id.chars().take(8).collect();
+        let _ = writeln!(
+            text,
+            "scratch: {id8} {} open, expires {expires} (codescout box scratch --session {id} list)",
+            line.open
+        );
+    }
+    if let Some(more) = listed
+        .len()
+        .checked_sub(SCRATCH_LISTED_SHOWN)
+        .filter(|n| *n > 0)
+    {
+        let _ = writeln!(
+            text,
+            "scratch: {more} more boxes of other sessions with open entries (codescout box --json)"
+        );
     }
     text
+}
+
+/// A box of the session `id` in its folder `dir` with one open entry `title`, made by the real
+/// `add`: for the tests of the views that report scratch boxes.
+#[cfg(test)]
+pub(super) fn add_for_test(dir: &Path, id: &str, title: &str) {
+    let scratch = Scratch {
+        dir,
+        id,
+        own: true,
+        json: false,
+        today: Utc::now().date_naive(),
+    };
+    let args = ["--title".to_string(), title.to_string()];
+    let out = scratch.add(&args, &mut "".as_bytes()).unwrap();
+    assert_eq!(out.code, 0, "{out:?}");
 }
 
 #[cfg(test)]
@@ -1969,33 +2014,77 @@ mod expiry_tests {
         ]);
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 6, "{text}");
+        // The removed and kept boxes first, then the listed ones.
         assert_eq!(
-            lines[0],
+            lines[5],
             "scratch: abcdef01 2 open, expires 2026-12-13 (codescout box scratch --session abcdef0123456789 list)"
         );
         assert_eq!(
-            lines[1],
+            lines[0],
             "scratch: removed bbbbbbbb (every entry was terminal)"
         );
         assert_eq!(
-            lines[2],
+            lines[1],
             "scratch: removed cccccccc, dropped 3 open entries (named in boxes/expired.log)"
         );
         assert_eq!(
-            lines[3],
+            lines[2],
             "scratch: kept dddddddd: cannot write expired.log (Is a directory)"
         );
         assert!(
-            lines[4].starts_with("scratch: kept eeeeeeee: cannot read it (no readme); "),
+            lines[3].starts_with("scratch: kept eeeeeeee: cannot read it (no readme); "),
+            "{}",
+            lines[3]
+        );
+        assert!(
+            lines[4].starts_with("scratch: kept ffffffff: cannot remove it (Permission denied); "),
             "{}",
             lines[4]
         );
-        assert!(
-            lines[5].starts_with("scratch: kept ffffffff: cannot remove it (Permission denied); "),
-            "{}",
-            lines[5]
-        );
         assert!(text.ends_with('\n'));
         assert_eq!(scratch_text(&[]), "");
+    }
+
+    // mutation: show every listed box, show them in the sweep's order instead of the soonest
+    // expiry first, or drop an action line with the listed ones.
+    #[test]
+    fn scratch_text_shows_the_three_soonest_expiries_and_counts_the_rest() {
+        let day = |d| NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+        let listed = |session: &str, d| ScratchLine {
+            session: session.into(),
+            open: 1,
+            action: ScratchAction::Listed { expires: day(d) },
+        };
+        let gone = |session: &str| ScratchLine {
+            session: session.into(),
+            open: 0,
+            action: ScratchAction::RemovedTerminal,
+        };
+        let text = scratch_text(&[
+            listed("a-late", 20),
+            gone("g-1"),
+            listed("b-soon", 2),
+            listed("c-mid", 9),
+            listed("d-soonest", 1),
+            gone("g-2"),
+            listed("e-later", 25),
+        ]);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines,
+            [
+                "scratch: removed g-1 (every entry was terminal)",
+                "scratch: removed g-2 (every entry was terminal)",
+                "scratch: d-soones 1 open, expires 2026-12-01 (codescout box scratch --session d-soonest list)",
+                "scratch: b-soon 1 open, expires 2026-12-02 (codescout box scratch --session b-soon list)",
+                "scratch: c-mid 1 open, expires 2026-12-09 (codescout box scratch --session c-mid list)",
+                "scratch: 2 more boxes of other sessions with open entries (codescout box --json)",
+            ],
+            "{text}"
+        );
+        // Three or fewer: no count line.
+        let three = scratch_text(&[listed("a", 3), listed("b", 2), listed("c", 1)]);
+        assert_eq!(three.lines().count(), 3, "{three}");
+        assert!(!three.contains("more boxes"), "{three}");
     }
 }
