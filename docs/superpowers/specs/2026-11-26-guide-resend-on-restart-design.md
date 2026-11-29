@@ -1,3 +1,10 @@
+---
+anchors:
+- src/engines/emitters.rs#emit_session_opener sha256:eae97e80ee6921b68bced8ea67d42c6d70c9a76a28d4508740876c9b7a83ad80
+- src/tools/core/guide_emit.rs#GuideDeliveryShape sha256:16bfbac2111cde401c2461315526c26e6fdbdfe21625aca9467dc9e8db2fc4c9
+- src/tools/config/mod.rs#impl Tool for ActivateProject/call sha256:78e4d330be06398c144c485ae6beea5c2b8911232ff84b818e7b47c951cf6d6a
+---
+
 # Stop re-sending the bootstrap guide on restart and return-home (short design)
 
 ## Intent and why
