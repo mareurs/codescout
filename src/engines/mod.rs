@@ -25,7 +25,7 @@
 //! | `tools::guide` (explicit fetch) | `<topic>` | `guide-sections`, **pull** |
 //! | `engines::emitters::emit_session_opener` | `project-activation-bootstrap` | `session-opener` |
 //! | `engines::emitters::emit_operator_rules` | `op:OP-N` | `operator-rules` |
-//! | `engines::emitters::emit_anchored_entries` | `anchored:<box>/<collection>/<key>` | `anchored-entries` |
+//! | `engines::emitters::emit_anchored_entries` | `anchored:<box>/<collection>/<key>`, `anchored:<doc path>` | `anchored-entries` |
 //! | `engines::emitters::emit_stale_anchors` | `stale-anchors:<doc>\|<target>,<target>…` | `stale-anchors` |
 //!
 //! `session-opener` writes a **bare topic name**, which `guide-sections` also
@@ -109,8 +109,8 @@ pub enum Corpus {
     OperatorLedger,
     /// `SKILL.md` files and buddy specialists, loaded by the harness.
     SkillFiles,
-    /// The live entries of every box under `docs/boxes/<box>/<collection>/`, read from
-    /// disk by `lifecycle::anchored::anchored_at`.
+    /// The live entries of every box under `docs/boxes/<box>/<collection>/`, and the live specs
+    /// and plans under `docs/superpowers/`, read from disk by `lifecycle::anchored::anchored_at`.
     BoxEntries,
     /// The anchors of the live specs and plans under `docs/superpowers/`, judged from disk by
     /// `lifecycle::anchor::drift::doc_drift`.
@@ -313,6 +313,7 @@ mod tests {
         // The box corpus lives on disk, not in the binary, so one key in the shape
         // `emit_anchored_entries` stamps stands in for it.
         keys.push("anchored:laws/x".to_string());
+        keys.push("anchored:docs/superpowers/specs/s.md".to_string());
         // The key `emit_stale_anchors` stamps stands in for the stale-anchors corpus.
         keys.push("stale-anchors:docs/superpowers/specs/s.md|src/a.rs#f".to_string());
         keys
@@ -341,6 +342,15 @@ mod tests {
             anchored,
             ["anchored-entries"],
             "an anchored-entry key has exactly one owner"
+        );
+        let document: Vec<&str> = owners_of("anchored:docs/superpowers/specs/s.md")
+            .iter()
+            .map(|e| e.id)
+            .collect();
+        assert_eq!(
+            document,
+            ["anchored-entries"],
+            "an anchored-document key has exactly one owner"
         );
     }
 

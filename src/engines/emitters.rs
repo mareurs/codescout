@@ -205,42 +205,115 @@ pub(crate) fn emit_operator_rules(ctx: &PostCtx<'_>, ledger: &mut GuideLedger) -
 /// that names the file.
 pub(crate) const ANCHORED_SHOWN: usize = 3;
 
-/// Engine `anchored-entries`. The live box entries anchored at the file the call names
-/// (`PostCtx::anchored`, looked up by `call_content` before the ledger lock) arrive as one
-/// trailing block, each once per ledger under `anchored:<box>/<collection>/<key>`, at most
-/// [`ANCHORED_SHOWN`] per answer. Declines when no entry is left to show. Never sets a hint.
+/// The most bytes the documents block of one answer may take, its leading newline included. A
+/// document whose path alone does not fit still arrives, on a line of its own.
+pub(crate) const DOCS_BLOCK_MAX: usize = 400;
+
+/// The most bytes of a document's title that the documents block keeps.
+const DOCS_TITLE_MAX: usize = 50;
+
+/// Engine `anchored-entries`. What rests on the file the call names (`PostCtx::anchored`, looked
+/// up by `call_content` before the ledger lock) arrives once per ledger, in up to two trailing
+/// blocks. The live box entries come first, under `anchored:<box>/<collection>/<key>`, at most
+/// [`ANCHORED_SHOWN`] per answer. The live specs and plans come second, under
+/// `anchored:<doc path>`, as many as fit within [`DOCS_BLOCK_MAX`] (at least one). An entry or
+/// document not shown is not stamped and arrives on the next call that names the file. Declines
+/// when nothing is left to show. Never sets a hint.
 pub(crate) fn emit_anchored_entries(ctx: &PostCtx<'_>, ledger: &mut GuideLedger) -> Emitted {
     let Some(path) = ctx.anchored_path else {
         return Emitted::Declined;
     };
-    let fresh: Vec<(&AnchoredEntry, String)> = ctx
-        .anchored
-        .iter()
+    let (documents, entries): (Vec<&AnchoredEntry>, Vec<&AnchoredEntry>) =
+        ctx.anchored.iter().partition(|e| e.is_document());
+    let fresh: Vec<(&AnchoredEntry, String)> = entries
+        .into_iter()
         .map(|e| (e, format!("anchored:{}/{}", e.box_key, e.key)))
         .filter(|(_, key)| !ledger.contains(key))
         .collect();
-    if fresh.is_empty() {
+    let fresh_docs: Vec<(&str, &str, String)> = documents
+        .into_iter()
+        .filter_map(|e| {
+            let doc = e.doc.as_deref()?;
+            Some((doc, e.title.as_str(), format!("anchored:{doc}")))
+        })
+        .filter(|(_, _, key)| !ledger.contains(key))
+        .collect();
+    let mut blocks = Vec::new();
+    if !fresh.is_empty() {
+        let mut text = format!(
+            "<!-- box entries anchored at {path}, once per agent; \
+             read one: codescout box <box> show <key> --full -->"
+        );
+        for (e, key) in fresh.iter().take(ANCHORED_SHOWN) {
+            ledger.insert(key.clone());
+            text.push_str(&format!("\n- {} {}: {}", e.box_key, e.key, e.title));
+        }
+        let rest = fresh.len().saturating_sub(ANCHORED_SHOWN);
+        if rest > 0 {
+            text.push_str(&format!(
+                "\n+{rest} more arrive on the next call that names this file"
+            ));
+        }
+        blocks.push(crate::tools::guide_emit::trailing_block(text));
+    }
+    if !fresh_docs.is_empty() {
+        let (text, shown) = documents_block_text(path, &fresh_docs);
+        for (_, _, key) in &fresh_docs[..shown] {
+            ledger.insert(key.clone());
+        }
+        blocks.push(crate::tools::guide_emit::trailing_block(text));
+    }
+    if blocks.is_empty() {
         return Emitted::Declined;
-    }
-    let mut text = format!(
-        "<!-- box entries anchored at {path}, once per agent; \
-         read one: codescout box <box> show <key> --full -->"
-    );
-    for (e, key) in fresh.iter().take(ANCHORED_SHOWN) {
-        ledger.insert(key.clone());
-        text.push_str(&format!("\n- {} {}: {}", e.box_key, e.key, e.title));
-    }
-    let rest = fresh.len().saturating_sub(ANCHORED_SHOWN);
-    if rest > 0 {
-        text.push_str(&format!(
-            "\n+{rest} more arrive on the next call that names this file"
-        ));
     }
     Emitted::Claimed(Emission {
         hint: None,
-        blocks: vec![crate::tools::guide_emit::trailing_block(text)],
+        blocks,
         ..Default::default()
     })
+}
+
+/// The text of the documents block for `path` and how many of `docs` (`(path, title, key)`) it
+/// shows. It shows the most documents whose block, with the line that counts the rest, fits within
+/// [`DOCS_BLOCK_MAX`], and at least one. A title is cut to [`DOCS_TITLE_MAX`]. When even the first
+/// document does not fit, its line keeps the whole path and drops the title: a cut path names no
+/// file.
+fn documents_block_text(path: &str, docs: &[(&str, &str, String)]) -> (String, usize) {
+    let head = format!(
+        "<!-- documents that rest on {path}, once per agent. \
+         If your change alters what one states, amend it in the same commit -->"
+    );
+    let line = |(doc, title, _): &(&str, &str, String)| {
+        format!("\n- {doc}: {}", cut_to(title, DOCS_TITLE_MAX))
+    };
+    let compose = |n: usize| {
+        let mut text = head.clone();
+        for d in &docs[..n] {
+            text.push_str(&line(d));
+        }
+        if n < docs.len() {
+            text.push_str(&format!(
+                "\n+{} more arrive on the next call that names this file",
+                docs.len() - n
+            ));
+        }
+        text
+    };
+    for n in (1..=docs.len()).rev() {
+        let text = compose(n);
+        // `trailing_block` puts one newline before the text; the limit counts it.
+        if text.len() + 1 <= DOCS_BLOCK_MAX {
+            return (text, n);
+        }
+    }
+    let mut text = format!("{head}\n- {}", docs[0].0);
+    if docs.len() > 1 {
+        text.push_str(&format!(
+            "\n+{} more arrive on the next call that names this file",
+            docs.len() - 1
+        ));
+    }
+    (text, 1)
 }
 
 /// The most bytes one `stale-anchors` block may take, its leading newline included.
@@ -790,6 +863,212 @@ mod tests {
             emit_anchored_entries(&anchored_ctx(&v, &entries), &mut ledger),
             Emitted::Declined
         ));
+    }
+
+    // ---- anchored-entries: the documents block ----
+
+    fn documents_titled(n: usize, title: &str) -> Vec<AnchoredEntry> {
+        (1..=n)
+            .map(|i| AnchoredEntry::document(&format!("docs/superpowers/specs/d{i:02}.md"), title))
+            .collect()
+    }
+
+    fn documents(n: usize) -> Vec<AnchoredEntry> {
+        (1..=n)
+            .map(|i| {
+                AnchoredEntry::document(
+                    &format!("docs/superpowers/specs/d{i:02}.md"),
+                    &format!("Spec {i:02}"),
+                )
+            })
+            .collect()
+    }
+
+    /// The text of every trailing block, or a panic on `Declined`.
+    fn block_texts(e: Emitted) -> Vec<String> {
+        let Emitted::Claimed(e) = e else {
+            panic!("expected a claim, got Declined");
+        };
+        assert!(e.hint.is_none(), "the anchored engine never sets a hint");
+        e.blocks
+            .iter()
+            .map(|b| b.as_text().map(|t| t.text.clone()).unwrap())
+            .collect()
+    }
+
+    const DOCS_HEADER: &str = "<!-- documents that rest on src/a.rs, once per agent. \
+                               If your change alters what one states, amend it in the same commit -->";
+
+    #[test]
+    fn a_document_arrives_in_its_own_block_after_the_box_block() {
+        let v = json!({});
+        let mut entries = anchored(1);
+        entries.extend(documents(1));
+        let mut ledger = GuideLedger::default();
+        let blocks = block_texts(emit_anchored_entries(
+            &anchored_ctx(&v, &entries),
+            &mut ledger,
+        ));
+        assert_eq!(
+            blocks,
+            [
+                format!("\n{ANCHORED_HEADER}\n- laws e01: Title 1"),
+                format!("\n{DOCS_HEADER}\n- docs/superpowers/specs/d01.md: Spec 01"),
+            ]
+        );
+        assert!(ledger.contains("anchored:laws/e01"));
+        assert!(ledger.contains("anchored:docs/superpowers/specs/d01.md"));
+    }
+
+    #[test]
+    fn a_document_is_shown_once_per_ledger() {
+        let v = json!({});
+        let mut entries = documents(1);
+        let mut ledger = GuideLedger::default();
+        block_texts(emit_anchored_entries(
+            &anchored_ctx(&v, &entries),
+            &mut ledger,
+        ));
+        assert!(matches!(
+            emit_anchored_entries(&anchored_ctx(&v, &entries), &mut ledger),
+            Emitted::Declined
+        ));
+        entries.push(AnchoredEntry::document(
+            "docs/superpowers/plans/p.md",
+            "Plan",
+        ));
+        let blocks = block_texts(emit_anchored_entries(
+            &anchored_ctx(&v, &entries),
+            &mut ledger,
+        ));
+        assert_eq!(
+            blocks,
+            [format!(
+                "\n{DOCS_HEADER}\n- docs/superpowers/plans/p.md: Plan"
+            )]
+        );
+    }
+
+    #[test]
+    fn only_documents_give_one_block_and_no_box_block() {
+        let v = json!({});
+        let entries = documents(1);
+        let mut ledger = GuideLedger::default();
+        let blocks = block_texts(emit_anchored_entries(
+            &anchored_ctx(&v, &entries),
+            &mut ledger,
+        ));
+        assert_eq!(blocks.len(), 1);
+        assert!(blocks[0].starts_with("\n<!-- documents that rest on"));
+    }
+
+    #[test]
+    fn a_crowd_of_documents_stays_within_the_block_and_drains() {
+        let v = json!({});
+        let entries = documents_titled(8, &"t".repeat(60));
+        let mut ledger = GuideLedger::default();
+        let mut shown = 0;
+        for round in 0..8 {
+            let Emitted::Claimed(_) =
+                emit_anchored_entries(&anchored_ctx(&v, &entries), &mut GuideLedger::default())
+            else {
+                panic!("a fresh ledger must claim");
+            };
+            let e = emit_anchored_entries(&anchored_ctx(&v, &entries), &mut ledger);
+            if matches!(e, Emitted::Declined) {
+                break;
+            }
+            let blocks = block_texts(e);
+            assert_eq!(blocks.len(), 1, "round {round}");
+            assert!(
+                blocks[0].len() <= DOCS_BLOCK_MAX,
+                "round {round}: {} bytes",
+                blocks[0].len()
+            );
+            let lines = blocks[0].lines().filter(|l| l.starts_with("- ")).count();
+            assert!(lines >= 1, "round {round}: at least one document");
+            shown += lines;
+            let stamped = (1..=8)
+                .filter(|i| ledger.contains(&format!("anchored:docs/superpowers/specs/d{i:02}.md")))
+                .count();
+            assert_eq!(stamped, shown, "only a shown document is stamped");
+        }
+        assert_eq!(shown, 8, "every document arrives in the end");
+        assert!(matches!(
+            emit_anchored_entries(&anchored_ctx(&v, &entries), &mut ledger),
+            Emitted::Declined
+        ));
+    }
+
+    #[test]
+    fn a_crowd_block_says_how_many_are_left() {
+        let v = json!({});
+        let entries = documents_titled(8, &"t".repeat(60));
+        let blocks = block_texts(emit_anchored_entries(
+            &anchored_ctx(&v, &entries),
+            &mut GuideLedger::default(),
+        ));
+        assert!(
+            blocks[0].contains("more arrive on the next call that names this file"),
+            "{}",
+            blocks[0]
+        );
+    }
+
+    #[test]
+    fn a_long_title_is_cut() {
+        let v = json!({});
+        let entries = documents_titled(1, &"x".repeat(200));
+        let blocks = block_texts(emit_anchored_entries(
+            &anchored_ctx(&v, &entries),
+            &mut GuideLedger::default(),
+        ));
+        let line = blocks[0].lines().last().unwrap();
+        let title = line.split_once(": ").unwrap().1;
+        assert!(title.len() <= DOCS_TITLE_MAX, "{title:?}");
+        assert!(title.ends_with('…'), "{title:?}");
+    }
+
+    #[test]
+    fn two_documents_with_long_titles_arrive_in_one_block() {
+        let v = json!({});
+        let entries: Vec<AnchoredEntry> = ["a", "b"]
+            .iter()
+            .map(|n| {
+                AnchoredEntry::document(&format!("docs/superpowers/specs/{n}.md"), &"t".repeat(50))
+            })
+            .collect();
+        assert_eq!(entries[0].doc.as_deref().unwrap().len(), 27);
+        let blocks = block_texts(emit_anchored_entries(
+            &anchored_ctx(&v, &entries),
+            &mut GuideLedger::default(),
+        ));
+        assert_eq!(blocks.len(), 1);
+        assert!(
+            blocks[0].len() <= DOCS_BLOCK_MAX,
+            "{} bytes",
+            blocks[0].len()
+        );
+        assert!(blocks[0].contains("specs/a.md") && blocks[0].contains("specs/b.md"));
+        assert!(!blocks[0].contains("more arrive"));
+    }
+
+    #[test]
+    fn a_document_whose_path_alone_exceeds_the_block_keeps_its_whole_path_and_loses_its_title() {
+        let v = json!({});
+        let path = format!("docs/superpowers/specs/{}.md", "p".repeat(300));
+        let entries = vec![AnchoredEntry::document(&path, "A title")];
+        let mut ledger = GuideLedger::default();
+        let blocks = block_texts(emit_anchored_entries(
+            &anchored_ctx(&v, &entries),
+            &mut ledger,
+        ));
+        assert!(
+            blocks[0].contains(&format!("\n- {path}")),
+            "a cut path names no file"
+        );
+        assert!(!blocks[0].contains("A title"), "the title is what goes");
+        assert!(ledger.contains(&format!("anchored:{path}")));
     }
 
     /// Review focus 4: 20 entries on one file (20 is the most entries the replay delivered to one
