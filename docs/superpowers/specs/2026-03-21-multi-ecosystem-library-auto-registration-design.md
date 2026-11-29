@@ -1,3 +1,12 @@
+---
+anchors:
+- src/library/auto_register.rs#auto_register_deps sha256:d137af1b8d262e068111f6e14338eadd4f0178235cb534200c22b6659e8a7f21
+- src/library/auto_register.rs#normalize_python_name sha256:20df03c0e2453cbf9cbf53012a5faba724b97a5ccb2239e7b327ab5f7e9035fa
+- src/library/auto_register.rs#go_encode_module_path sha256:4691499afbd3c673e3ca3eee622d34e3e4fc5b739476f71416ceb002b36b3140
+- src/library/registry.rs#DiscoveryMethod sha256:588fcca5ff5f49e485c000ab9f203dcadf1bb1474aabcfd9a7eb0000c416265a
+- src/library/registry.rs#LibraryEntry sha256:27ec0790862708c9147b4cc30fbab878b1b23402429514a76fcf77d58a88e3eb
+---
+
 # Multi-Ecosystem Library Auto-Registration
 
 **Date:** 2026-03-21
