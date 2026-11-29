@@ -1,3 +1,12 @@
+---
+anchors:
+- src/cli/boxes/templates.rs#read_bundle sha256:280233a0219ad17f8f0d6c1346f4bd16d1e24cdd73cdb7f78724df5d5a2d5dcb
+- src/cli/boxes/templates.rs#load sha256:259cff7df005898bb76c3d3d5514447ac01386c27cf059477adf5349b1665080
+- src/cli/boxes/templates.rs#take_version sha256:18181cd1586d87350991aff1cc40e6d4a40b72dc79aa2f7e023c7edfd79ed3be
+- src/cli/boxes/new.rs#resolve sha256:c94f42a5f998bffab89523d779659072c7d9f309123d391e212baf79ec2a7b0d
+- src/librarian/lifecycle/schema.rs#SCHEMA_KEYS sha256:aa636533937b46240805c09b86349a20a285a4be42b8b203617fcec693ff1e13
+---
+
 # Box template bundles: a skill or a user brings the shape of a box
 
 **Date:** 2026-11-24
