@@ -1,3 +1,11 @@
+---
+anchors:
+- src/symbol/edit.rs#find_parent_symbol sha256:4ce3b7e8c2bdb1d87eca4d87b673ab441890d09b4cfb729a6c1f44257c319320
+- src/symbol/edit.rs#editing_start_line sha256:46c3713eae7700743caa0f803a43ff5ede3a204dbb570243e13c843431d00b19
+- src/symbol/edit.rs#editing_end_line sha256:f5c147e4c1e63852feffa6c7d45c9828a0999e8f96f363784eeb1b33138a480e
+- src/symbol/edit.rs#clamp_range_to_parent sha256:0bd5199d5ec92d399fc4e97041562ad3fd9a9a16936f5e6525a3f708f5b49d79
+---
+
 # Nested-Symbol & Container-Block Editing — Cluster Fix Design
 
 **Date:** 2026-04-20
