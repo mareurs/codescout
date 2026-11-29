@@ -1,3 +1,9 @@
+---
+anchors:
+- src/config/global.rs#load_startup_env sha256:18ec31cada0c9f1085da4ebb123ccf7ec93c120887abc1844dd515917e01674e
+- src/config/global.rs#global_env_path sha256:5158a5304c9dc20a0d73d4a83048cd701b96927263c8afe73a0d0ef7fd569fe4
+---
+
 # Design — codescout self-loads a startup dotenv (retire the MCP launch wrapper)
 
 **Date:** 2026-07-10
