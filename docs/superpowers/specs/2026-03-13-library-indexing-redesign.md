@@ -1,3 +1,10 @@
+---
+anchors:
+- src/library/versions.rs#resolve_dependency_versions sha256:f734ef4a0e574a3051fd4057baada2c1d51af2482b4b0797efb4bf6f161ddf8b
+- src/library/versions.rs#ResolvedVersion sha256:d3b46e8665bdd7ddbbd43753475d353825ea9b519615f69f6d19280177a5890a
+- src/agent/mod.rs#LibraryIndexState sha256:ec906ba4279534b5e0391ab4ebb5905beb3cb58d976b694b897eb289379ba2cf
+---
+
 # Library Indexing Redesign
 
 **Date:** 2026-03-13
