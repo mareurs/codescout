@@ -1,3 +1,7 @@
+---
+status: superseded
+---
+
 # Diff-aware structural guard for `edit_file`
 
 **Date:** 2026-06-16
