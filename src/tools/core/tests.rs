@@ -4401,7 +4401,12 @@ async fn teach_project() -> (tempfile::TempDir, ToolContext) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     };
-    let hash = "c".repeat(64);
+    // The real hash of the target, so the document has no drift: the line stays away because of
+    // its anchors, not because `stale-anchors` claimed the corpus first.
+    let target = crate::librarian::lifecycle::anchor::parse_target("src/a.rs#a").unwrap();
+    let hash = crate::librarian::lifecycle::anchor::hash_text(
+        &crate::librarian::lifecycle::anchor::target_text("fn a() {}\n", &target).unwrap(),
+    );
     write("src/a.rs", "fn a() {}\n");
     write(
         "docs/superpowers/specs/s.md",

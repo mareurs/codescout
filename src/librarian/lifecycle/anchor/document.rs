@@ -68,6 +68,13 @@ pub fn read_doc_anchors(text: &str) -> DocAnchors {
                 None => out.unread.push(text),
             }
         }
+    } else if let Some(value) = fm.extra.get(KEY_ANCHORS).filter(|v| !v.is_null()) {
+        // The key holds one value that is not a list: not an anchor, and not nothing.
+        out.unread.push(
+            value
+                .as_str()
+                .map_or_else(|| value.to_string(), str::to_string),
+        );
     }
     out
 }
@@ -83,6 +90,11 @@ pub fn lacks_anchors(root: &Path, rel_path: &str) -> bool {
     let Ok(text) = door.text(&root.join(rel_path)) else {
         return false;
     };
+    // A frontmatter that cannot be judged (a BOM before it, or a block that does not parse) may
+    // hold anchors or an ended status: say nothing.
+    if text.starts_with('\u{FEFF}') || frontmatter::parse(&text).is_err() {
+        return false;
+    }
     let doc = read_doc_anchors(&text);
     doc.live && doc.anchors.is_empty() && doc.unread.is_empty()
 }
@@ -190,6 +202,36 @@ mod tests {
         }
         let empty = tempfile::tempdir().unwrap();
         assert!(!lacks_anchors(empty.path(), SPEC), "a missing file");
+    }
+
+    #[test]
+    fn lacks_anchors_is_false_when_the_frontmatter_cannot_be_judged() {
+        let hash = "0".repeat(64);
+        let anchored = format!("status: draft\nanchors:\n- src/a.rs#f sha256:{hash}\n");
+        for (what, text) in [
+            ("a BOM", format!("\u{FEFF}---\n{anchored}---\n")),
+            (
+                "a typed field of the wrong type",
+                format!("---\ntags: foo\n{anchored}---\n"),
+            ),
+        ] {
+            let dir = repo_with_doc(SPEC, &text);
+            assert!(!lacks_anchors(dir.path(), SPEC), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_scalar_anchors_value_is_an_unread_item_not_nothing() {
+        let hash = "0".repeat(64);
+        let text = format!("---\nstatus: draft\nanchors: src/a.rs#f sha256:{hash}\n---\n");
+        let d = read_doc_anchors(&text);
+        assert!(d.anchors.is_empty());
+        assert_eq!(d.unread.len(), 1, "{:?}", d.unread);
+        let dir = repo_with_doc(SPEC, &text);
+        assert!(!lacks_anchors(dir.path(), SPEC));
+        // The control: an empty key is nothing, and is taught.
+        let empty = repo_with_doc(SPEC, "---\nstatus: draft\nanchors:\n---\n");
+        assert!(lacks_anchors(empty.path(), SPEC));
     }
 
     #[test]
