@@ -1,3 +1,9 @@
+---
+anchors:
+- src/tools/run_command/mod.rs#parse_timeout_input sha256:9a143ce5d67fb98a292155cc9262436d06ec015acedddac2ef5608e8e790732b
+- src/tools/run_command/output.rs#format_run_command sha256:469bb432b6f804d43ccd6a497f903dbca4918090b9c1d376fee2e24a9842cce5
+---
+
 # run_command Timeout Parameter Leniency — Design Spec
 
 **Date:** 2026-03-15
