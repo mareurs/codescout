@@ -3,6 +3,12 @@ id: '6c547e9e22911ae2'
 kind: spec
 status: active
 title: 'Bugs box: a built-in issues template, a box for new bugs, legacy docs/issues kept: design'
+anchors:
+- src/librarian/tools/doctor.rs#is_bug_record sha256:8e550f3b0b5a5336a90a4694e1b9d36a84db8914dc2c07fc30211638057cc018
+- src/librarian/tools/doctor.rs#closing_advisory sha256:b68cb82bd17e1b4d2f2f09fc454248b29703294058108d38042af6fa3c8ab57b
+- src/librarian/tools/doctor.rs#refuse_unanchored_archive sha256:8f2854e072afbb6195a6ebcefe3fdbe4d7c1dfe1e4f11e32d6807356c28439c5
+- src/cli/boxes/templates/issues/readme.md sha256:c7fc05098f6acb0705541c2cbd803e5e0ab15d505554f608b932fe5ece857a92
+- src/cli/boxes/templates.rs#builtin sha256:1cd729a5551327b4ad4463060208510792b58157c2bb071c5e12e4c5971479e9
 ---
 
 # Bugs box: design
