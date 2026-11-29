@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: open
+status: landed
 title: A plain doc create with a rel_path into a collection folder writes an entry without entry_mode, so no lifecycle check and no ref gate runs
 anchors:
 - src/librarian/tools/create.rs sha256:f0ca9554505c4897c5eb55c89210a7529426e2b953e8325305d2350946f4bd1e
@@ -8,8 +8,9 @@ created: 2026-11-28
 entry_kind: bug
 log:
 - '2026-11-28 open created codescout:956feba5-1f1c-4deb-ad8f-b7a718466dd4'
+- '2026-11-29 open -> landed codescout:anonymous'
 severity: low
-status_since: 2026-11-28
+status_since: 2026-11-29
 ---
 
 ## Summary
@@ -40,12 +41,19 @@ The probe output above, run 2026-11-28.
 
 ## Fix
 
-Route or refuse by path, as `update` does: a plain create whose `rel_path` places as an entry is refused with the remedy `pass collection="<box>/<collection>" and no rel_path`, or is routed to `entry_mode`.
+A plain create whose `rel_path` places as an entry is refused in `create::parse_args` (`refuse_entry_path`), with the remedy `pass collection="<box>/<collection>" and no rel_path`, as `update` routes by path. Refusing was chosen over routing to `entry_mode`: a call by path would then have two ways to name the same entry.
 
 ## Tests added
 
-None; the probe was removed.
+`src/librarian/tools/create.rs`: `a_plain_create_into_a_collection_folder_is_refused_with_the_collection_call`, `an_entry_call_by_path_without_a_body_gets_the_collection_refusal_first` (red with the refusal after the missing-field check) and `a_plain_create_elsewhere_passes_preflight` (a plan, a box readme and a collection readme stay plain creates). An Opus review found the placement correct and no caller of `create::call` that creates into a collection folder by path.
 
 ## Resume
+
+Not covered, from that review: a plain create whose path places with an error (`docs/boxes/<box>/<collection>/archive/x.md`, a bad box key) is still written, and a plain create of a collection or box readme skips the checks of `collection_mode` and `box_mode`. File each if it recurs. Verify on `experiments` with the probe above, then close this entry `fixed`.
+
+## Fix provenance
+
+- **SHA:** `984d77d67cec00226e9dab9d5c86fc9950e0c98a` (`bug/create-by-path-entry-20261128`)
+- **patch-id:** `4de0cba586afb811655eb22d0895653d0bda73cb`
 
 Decide refuse or route, then add a test in `create_lifecycle_tests.rs` beside `entry_mode_refuses_a_ref_that_names_no_entry_and_writes_nothing`.
