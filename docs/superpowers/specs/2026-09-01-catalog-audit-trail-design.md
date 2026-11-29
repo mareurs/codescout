@@ -1,3 +1,12 @@
+---
+anchors:
+- src/librarian/catalog/audit/mod.rs#install sha256:db857b1e2b81df57b3464eba134be91c0438f7d5e24cbdee20baca1fac9f8c40
+- src/librarian/catalog/audit/mod.rs#install_session sha256:fbbe385d199e0201d4c1d485f948cf533c32f07efd59451445e8fc696c7d8977
+- src/librarian/catalog/audit/shard.rs#watermark_key sha256:d9d0f0ab2dc5c0e6522014080d9086b2110c39de9e007329d90f687fc94a12e5
+- src/librarian/catalog/audit/host.rs#resolve_host_id sha256:5454c09c6737ac523911c62eae69664088e8cb6d89c79fb48fe19f94d53784c1
+- src/librarian/tools/audit_log.rs#call sha256:735870f9c265b891c56b48979924a647fd81272d246102419f3d3f3e4c06bf53
+---
+
 # Catalog Audit Trail — Design
 
 **Date:** 2026-09-01 · **Status:** approved-pending-review · **Tracker:** `system-retrospective-improvements` [[2026-11-25-sri-1-catalog-append-only-audit-trail-wal-of-mutations:SRI-1]] (local WAL) + export phase (committed shards)
