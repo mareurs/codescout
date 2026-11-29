@@ -1,3 +1,7 @@
+---
+status: done
+---
+
 # A write is not refused because a worktree exists
 
 **Status:** design, 2026-11-27. Follows IL-1 and IL-2 (`2026-11-26-il1-serve-the-range-design.md`, `2026-11-26-il2-apply-structural-edits-design.md`).
