@@ -1,3 +1,11 @@
+---
+anchors:
+- src/usage/db.rs#write_lsp_event sha256:460948cad005deb38f4a72f1488cb9c9e4d68993b8a5cf7bb8a48c028321f04c
+- src/usage/db.rs#query_lsp_stats sha256:d4aa9a91c7bb01651cb23e7372de1be65974705ba89aaddbce88e18c34b82655
+- src/lsp/manager.rs#LspManager/record_first_response_inner sha256:6841d7fe42c5c00ee7d677f772b4b9a57aab48e3d02189cbbee9e5d3f1ecff38
+- src/lsp/ops.rs#LspProvider/record_first_response sha256:59ce52ab7f3d33aeb414a59359410eb36d94560d72a3e886685719d064cab2ef
+---
+
 # LSP Startup Statistics — Design Spec
 
 **Date:** 2026-03-15  
