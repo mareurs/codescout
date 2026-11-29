@@ -809,16 +809,9 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
     },
     // -- src/librarian/tools/link_scan/mod.rs --
     ProbeRow {
-        id: "link_scan.artifacts",
-        coverage: Coverage::Untested(
-            "no test references the artifact-scan cap by name; only the definition and \
-             one production use site exist",
-        ),
-    },
-    ProbeRow {
         // BOUND (the condition `probed_rows_cite_a_real_test` cannot check): the cited
         // test seeds 51 findings against `FINDINGS_CAP` 50. Marker written by production
-        // at `src/librarian/tools/link_scan/mod.rs:960`.
+        // in `src/librarian/tools/link_scan/derived_report.rs` (`counts.truncated`).
         id: "link_scan.findings",
         coverage: Coverage::Probed {
             marker: Marker::JsonPath("$.counts.truncated.dangling"),
@@ -1042,14 +1035,6 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
         coverage: Coverage::Untested(
             "no test references the summary character cap or seeds a summary paragraph \
              long enough to reach it",
-        ),
-    },
-    // -- src/librarian/tools/link_scan/resolve.rs --
-    ProbeRow {
-        id: "link_scan.ambiguous_candidates",
-        coverage: Coverage::Untested(
-            "no test references the ambiguous-candidate cap by name or drives a \
-             resolution past it",
         ),
     },
     // -- src/librarian/tools/tracker_design.rs --

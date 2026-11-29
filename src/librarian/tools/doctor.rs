@@ -3665,10 +3665,8 @@ fn retired_where_it_lies(abs_path: &str, text: &str) -> bool {
 /// its specific definer — and what unblocked it was Layer 3b building the `by_stem`
 /// vocabulary this now mirrors.
 ///
-/// **Resolution mirrors [`link_scan::resolve::resolve`](crate::librarian::tools::link_scan::resolve::resolve)
-/// arm for arm**, and must keep doing so: one materializes the edge, this one prices it,
-/// and a disagreement means an entry is gated on exposure it does not have (or vice
-/// versa).
+/// **A citation counts toward the definer it resolves to, by the table below**, so an entry
+/// is gated on the exposure it has.
 ///
 /// | citation | counts toward |
 /// |---|---|
@@ -3908,7 +3906,7 @@ fn entry_indegree_over(
         let mut it = defs.iter();
         match (it.next(), it.next()) {
             // Exactly one definer resolves even when archived — archived is not
-            // nonexistent (`link_scan::resolve::resolve` applies the same rule).
+            // nonexistent.
             (Some(only), None) => Some(only.clone()),
             (Some(_), Some(_)) => {
                 let mut act = defs.iter().filter(|p| active_paths.contains(*p));
@@ -17330,8 +17328,7 @@ root = "work/elsewhere/ghost"
         let citer = tmp.path().join("citer.md");
 
         // Two RAW definers for the same token: one archived, one active. Per
-        // `link_scan::resolve::resolve`'s tie-break (`resolve.rs`, the `_ =>` arm of
-        // `match definers.len()`), the sole ACTIVE
+        // the tie-break of `entry_indegree_over`, the sole ACTIVE
         // definer wins and the token is
         // NOT ambiguous — an archived co-definer never creates ambiguity. This is
         // mutation MR-5's target: the OLD rule ("ambiguous whenever raw definer count > 1")

@@ -358,13 +358,7 @@ fn read_checkout(fresh: &Fresh, plan: &CheckoutPlan, filters: &Filters) -> Resul
 
 /// The `scope` block of the answer, as the old path gives it.
 fn applied_scope(ctx: &ToolContext, scope: Scope) -> Result<Value> {
-    let (_, applied) = apply_scope(
-        None,
-        scope,
-        &ctx.workspace,
-        ctx.current_project.as_deref(),
-        &[],
-    )?;
+    let (_, applied) = apply_scope(None, scope, &ctx.workspace, ctx.current_project.as_deref())?;
     Ok(applied.to_json())
 }
 

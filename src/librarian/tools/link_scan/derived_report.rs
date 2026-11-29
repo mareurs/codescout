@@ -305,9 +305,8 @@ fn build(
     }))
 }
 
-/// The findings of `items` that fall in `window`, rendered, and the total: the windowing of
-/// [`push_windowed`](super::push_windowed), with only the shown findings rendered (naming a
-/// document reads the index).
+/// The findings of `items` that fall in `window`, rendered, and the total: only the shown
+/// findings are rendered (naming a document reads the index).
 fn windowed<T>(
     window: FindingWindow,
     items: impl Iterator<Item = T>,

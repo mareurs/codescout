@@ -1,47 +1,24 @@
 //! `librarian(action="link_scan")` on a checkout that reads its derived index (E4d-R5): `write=true`
 //! is refused, because the index derives every citation edge from the files and holds no row to
 //! materialize; the report counts the index's `edge` kinds and the legacy forms the closed grammar
-//! does not take. A repository that has not opted in keeps the old scanner, byte for byte.
+//! does not take. A repository that has not opted in is refused.
 //!
 //! Every test builds a temp project that is its own git repository, so no read touches the
 //! developer's checkout.
 
 use serde_json::{json, Value};
 use std::path::Path;
-use std::sync::Arc;
 
 use crate::librarian::catalog::artifact::{ArtifactRow, TestArtifactRowBuilder};
-use crate::librarian::catalog::Catalog;
-use crate::librarian::derived::testkit::{committed_checkout, opted_in};
+use crate::librarian::derived::testkit::opted_in;
 use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
-use crate::librarian::tools::{
-    derived_checkout, LibrarianRecoverableError, TestToolContextBuilder, ToolContext,
-};
-use crate::librarian::workspace::Root;
+use crate::librarian::tools::{LibrarianRecoverableError, ToolContext};
 
 /// The old catalog's row of `rel` under `root`, at the id E3's rule gives it.
 fn row(root: &Path, rel: &str) -> ArtifactRow {
     TestArtifactRowBuilder::new(&id_at(root, rel))
         .with_abs_path(root.join(rel))
         .with_kind("tracker")
-        .build()
-}
-
-/// A context over `root` that does not read the derived index (`DerivedSource::Absent`), its old
-/// catalog holding `rows`: the old scanner's context, which no production context is (a checkout
-/// that has not opted in is refused, `derived_checkout_for_read`). The old scanner goes with
-/// `DerivedSource::Absent`.
-fn old_scanner_ctx(root: &Path, rows: &[ArtifactRow]) -> ToolContext {
-    let cat = Catalog::open_in_memory().unwrap();
-    for r in rows {
-        crate::librarian::catalog::artifact::upsert(&cat, r).unwrap();
-    }
-    TestToolContextBuilder::new(cat)
-        .with_root(Root {
-            name: "r".into(),
-            path: root.to_path_buf(),
-        })
-        .with_current_project(Arc::new(plain(root)))
         .build()
 }
 
@@ -89,34 +66,10 @@ fn refusal(err: anyhow::Error) -> String {
 }
 
 /// E4d-R5: on an opted-in repository `write=true` is refused with the remedy, and the old catalog
-/// gains no scanner row. The control is the same two files under a context that does not read the
-/// derived index (the old scanner), where the same call writes the edge, so the absence of rows
-/// is the refusal's doing.
+/// gains no scanner row.
 // mutation (required): skip the refusal; the call answers and this test reds.
 #[tokio::test]
 async fn link_scan_write_is_refused_on_the_derived_path_with_the_remedy_and_writes_no_row() {
-    // The control first: the old path writes rows from these files.
-    let tmp = tempfile::tempdir().unwrap();
-    let old_root = std::fs::canonicalize(tmp.path()).unwrap().join("old");
-    let pair = scanned_pair(&old_root);
-    let files: Vec<(&str, &str)> = pair.iter().map(|(r, t)| (r.as_str(), t.as_str())).collect();
-    committed_checkout(&old_root, &files);
-    let old_ctx = old_scanner_ctx(
-        &old_root,
-        &[row(&old_root, "docs/a.md"), row(&old_root, "docs/b.md")],
-    );
-    assert!(
-        derived_checkout(&old_ctx).unwrap().is_none(),
-        "precondition"
-    );
-    super::call(&old_ctx, json!({"write": true})).await.unwrap();
-    assert_eq!(
-        scanner_rows(&old_ctx).0,
-        1,
-        "control: the old scanner writes the b -> a edge"
-    );
-
-    // The derived path: the same files in an opted-in repository.
     let (_tmp, root) = opted_in(&[]);
     let pair = scanned_pair(&root);
     for (rel, text) in &pair {
@@ -401,78 +354,6 @@ async fn link_scan_on_the_derived_path_refuses_a_scope_wider_than_the_checkout()
     assert_eq!(ok["counts"]["dangling"], json!(2), "{ok:#}");
 }
 
-/// The old-path pin (Global Constraint 1), written and run green BEFORE Task 4's code: a
-/// repository that has not opted in keeps the old scanner's report and writer. The report and the
-/// write run are compared whole, the temp root written `$ROOT`.
-#[tokio::test]
-async fn link_scan_on_the_old_path_is_unchanged() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(tmp.path()).unwrap().join("old");
-    let pair = scanned_pair(&root);
-    let files: Vec<(&str, &str)> = pair.iter().map(|(r, t)| (r.as_str(), t.as_str())).collect();
-    committed_checkout(&root, &files);
-    let ctx = old_scanner_ctx(&root, &[row(&root, "docs/a.md"), row(&root, "docs/b.md")]);
-    assert!(derived_checkout(&ctx).unwrap().is_none(), "precondition");
-    let rooted = |v: &Value| {
-        serde_json::to_string(v)
-            .unwrap()
-            .replace(&root.display().to_string(), "$ROOT")
-            .replace(&id_at(&root, "docs/a.md"), "$A")
-            .replace(&id_at(&root, "docs/b.md"), "$B")
-    };
-
-    let report = super::call(&ctx, json!({})).await.unwrap();
-    assert_eq!(rooted(&report), OLD_REPORT, "the old report changed");
-    let written = super::call(&ctx, json!({"write": true})).await.unwrap();
-    assert_eq!(rooted(&written), OLD_WRITE, "the old write run changed");
-    assert_eq!(
-        scanner_rows(&ctx).0,
-        1,
-        "the old writer wrote the b -> a edge"
-    );
-}
-
-const OLD_REPORT: &str = concat!(
-    r#"{"scope":{"applied":"project","abs_path":"$ROOT","git_root":"$ROOT","umbrella":null},"#,
-    r#""write":false,"counts":{"artifacts_scanned":2,"scan_truncated":false,"unreadable":0,"#,
-    r#""citations":2,"self_cites":0,"entry_edges":{"attributed":0,"outside_any_entry":2,"#,
-    r#""derived":0,"written":0,"skipped_existing":0,"pruned":0,"rests_on_derived":0,"#,
-    r#""rests_on_unresolvable":0},"edges_desired":1,"edges_unchanged":0,"edges_missing":1,"#,
-    r#""edges_stale":0,"edges_added":0,"edges_pruned":0,"ambiguous":0,"dangling":0,"#,
-    r#""cross_repo":0,"malformed_qualifier":0,"cross_repo_file_qualified":0,"#,
-    r#""prefix_conflicts":0,"prefix_conflicts_live":0,"findings_window":{"offset":0,"#,
-    r#""limit":50},"truncated":{"rests_on_unresolvable":false,"ambiguous":false,"#,
-    r#""dangling":false,"cross_repo":false,"malformed_qualifier":false,"#,
-    r#""cross_repo_file_qualified":false}},"edges_missing":[{"src_id":"$B","dst_id":"$A","#,
-    r#""src":"docs/b.md","dst":"docs/a.md"}],"edges_stale":[],"rests_on_unresolvable":[],"#,
-    r#""ambiguous":[],"dangling":[],"cross_repo":[],"malformed_qualifier":[],"#,
-    r#""cross_repo_file_qualified":[],"ambiguous_by_source":{},"dangling_by_source":{},"#,
-    r#""cross_repo_by_source":{},"malformed_qualifier_by_source":{},"#,
-    r#""cross_repo_file_qualified_by_source":{},"prefix_conflicts":[],"unreadable":[],"#,
-    r#""hint":"report only — pass write=true to materialize/prune the cites edges above."}"#,
-);
-const OLD_WRITE: &str = concat!(
-    r#"{"scope":{"applied":"project","abs_path":"$ROOT","git_root":"$ROOT","umbrella":null},"#,
-    r#""write":true,"counts":{"artifacts_scanned":2,"scan_truncated":false,"unreadable":0,"#,
-    r#""citations":2,"self_cites":0,"entry_edges":{"attributed":0,"outside_any_entry":2,"#,
-    r#""derived":0,"written":0,"skipped_existing":0,"pruned":0,"rests_on_derived":0,"#,
-    r#""rests_on_unresolvable":0},"edges_desired":1,"edges_unchanged":0,"edges_missing":1,"#,
-    r#""edges_stale":0,"edges_added":1,"edges_pruned":0,"ambiguous":0,"dangling":0,"#,
-    r#""cross_repo":0,"malformed_qualifier":0,"cross_repo_file_qualified":0,"#,
-    r#""prefix_conflicts":0,"prefix_conflicts_live":0,"findings_window":{"offset":0,"#,
-    r#""limit":50},"truncated":{"rests_on_unresolvable":false,"ambiguous":false,"#,
-    r#""dangling":false,"cross_repo":false,"malformed_qualifier":false,"#,
-    r#""cross_repo_file_qualified":false}},"edges_missing":[{"src_id":"$B","dst_id":"$A","#,
-    r#""src":"docs/b.md","dst":"docs/a.md"}],"edges_stale":[],"rests_on_unresolvable":[],"#,
-    r#""ambiguous":[],"dangling":[],"cross_repo":[],"malformed_qualifier":[],"#,
-    r#""cross_repo_file_qualified":[],"ambiguous_by_source":{},"dangling_by_source":{},"#,
-    r#""cross_repo_by_source":{},"malformed_qualifier_by_source":{},"#,
-    r#""cross_repo_file_qualified_by_source":{},"prefix_conflicts":[],"unreadable":[],"#,
-    r#""hint":"edges written as rel=\"cites\" (scanner-owned). Re-running with the SAME scope "#,
-    r#"and limit adds nothing new; a wider run can add and prune more, since both ends of an "#,
-    r#"edge must be scanned for it to be judged."}"#,
-);
-
 /// A ledger that `rekey_prefix` can re-key, and a document `delete` can preview.
 const LEDGER: &str = "---\nkind: tracker\nentry_prefix: T\n---\n\n## T-1 — a\n\nsee T-1\n";
 
@@ -522,12 +403,11 @@ async fn the_agent_texts_on_the_derived_path_send_no_caller_to_a_write_mode_link
 
 /// E4d Task 5: the guide text a `link_scan` call is delivered (librarian) says what a derived-index
 /// checkout does, read from the code: `write=true` is refused there (a real call's refusal), and the
-/// reference names every top-level field the derived report gives that the old report does not.
+/// reference names every top-level field of the report beyond the ones the other librarian reads share.
 // mutation: drop the derived-index clause from the section.
 #[tokio::test]
 async fn the_guide_delivered_to_link_scan_says_what_the_derived_path_does() {
     use crate::prompts::guide_index::GUIDE_INDEX;
-    use std::collections::BTreeSet;
 
     let reference: String = GUIDE_INDEX
         .match_sections("librarian", Some("librarian.link_scan"), &json!({}))
@@ -542,18 +422,24 @@ async fn the_guide_delivered_to_link_scan_says_what_the_derived_path_does() {
     let refused = refusal(super::call(&ctx, json!({"write": true})).await.unwrap_err());
     assert!(refused.contains("write=true is refused"), "{refused}");
 
-    let tmp = tempfile::tempdir().unwrap();
-    let old_root = std::fs::canonicalize(tmp.path()).unwrap().join("old");
-    committed_checkout(&old_root, &[("docs/a.md", "# A\n\nSee Z-1.\n")]);
-    let old_ctx = old_scanner_ctx(&old_root, &[row(&old_root, "docs/a.md")]);
-    assert!(
-        derived_checkout(&old_ctx).unwrap().is_none(),
-        "precondition"
-    );
-    let old = super::call(&old_ctx, json!({})).await.unwrap();
-
-    let keys = |r: &Value| -> BTreeSet<String> { r.as_object().unwrap().keys().cloned().collect() };
-    let added: Vec<String> = keys(&derived).difference(&keys(&old)).cloned().collect();
+    // The top-level fields the report shares with the other librarian reads; any other field of
+    // the report is the link_scan reference's to name.
+    const COMMON: [&str; 7] = [
+        "scope",
+        "write",
+        "counts",
+        "dangling",
+        "ambiguous",
+        "cross_repo",
+        "hint",
+    ];
+    let added: Vec<String> = derived
+        .as_object()
+        .unwrap()
+        .keys()
+        .filter(|k| !COMMON.contains(&k.as_str()))
+        .cloned()
+        .collect();
     assert!(!added.is_empty(), "{derived:#}");
     for field in &added {
         assert!(
@@ -789,5 +675,203 @@ async fn a_stem_token_is_lint_and_a_bare_token_no_finding_on_a_derived_index() {
             Some(json!("[[target:F-9]]"))
         )]),
         "{out:#}"
+    );
+}
+
+/// An opted-in checkout whose `docs/a.md` cites `count` entries `Z-2..Z-(count+1)` of `docs/target.md`,
+/// which defines only `Z-1`: each citation is one `undefined_token` edge, so one dangling finding.
+///
+/// The target defines `Z-1`, so the other tokens are dangling in a document that exists.
+fn dangling_checkout(count: usize) -> (tempfile::TempDir, std::path::PathBuf) {
+    let mut body = String::from("# A\n\n");
+    for n in 2..=(count + 1) {
+        body.push_str(&format!("See [[target:Z-{n}]].\n"));
+    }
+    opted_in(&[
+        ("docs/a.md", body.as_str()),
+        ("docs/target.md", "# Target\n\n## Z-1 — anchor entry\n"),
+    ])
+}
+
+/// The `cited` text of every finding in one array of `out`.
+fn cited_of(out: &Value, array: &str) -> Vec<String> {
+    out[array]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["cited"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn counts_flags_truncation_per_finding_array_when_the_cap_is_exceeded() {
+    // `FINDINGS_CAP` (50) caps every finding array; without a `truncated` flag,
+    // `len(dangling) == 50` reads identically whether the true count is 50 or 5000.
+    let (_tmp, root) = dangling_checkout(51);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let out = super::call(&ctx, json!({"write": false})).await.unwrap();
+
+    assert_eq!(out["counts"]["dangling"], json!(51), "{out:#?}");
+    assert_eq!(
+        out["dangling"].as_array().unwrap().len(),
+        50,
+        "the array itself stays capped: {out:#?}"
+    );
+    assert_eq!(
+        out["counts"]["truncated"]["dangling"],
+        json!(true),
+        "51 > the 50-entry cap must be visible without comparing two fields: {out:#?}"
+    );
+    assert_eq!(
+        out["counts"]["truncated"]["ambiguous"],
+        json!(false),
+        "an array at or under its cap (here: empty) must not read as truncated: {out:#?}"
+    );
+}
+
+#[tokio::test]
+async fn findings_offset_pages_the_whole_population_without_repeats() {
+    let (_tmp, root) = dangling_checkout(51);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let mut seen: Vec<String> = Vec::new();
+    let mut last_truncated = true;
+    for page in 0..6 {
+        let out = super::call(
+            &ctx,
+            json!({"write": false, "findings_offset": page * 10, "findings_limit": 10}),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            out["counts"]["findings_window"],
+            json!({"offset": page * 10, "limit": 10}),
+            "the response echoes the window it applied: {out:#?}"
+        );
+        seen.extend(cited_of(&out, "dangling"));
+        last_truncated = out["counts"]["truncated"]["dangling"].as_bool().unwrap();
+    }
+
+    let unique: std::collections::BTreeSet<&String> = seen.iter().collect();
+    assert_eq!(
+        unique.len(),
+        51,
+        "every dangling finding must be reachable by paging: {} distinct of 51: {seen:?}",
+        unique.len()
+    );
+    assert_eq!(
+        seen.len(),
+        51,
+        "pages must PARTITION the population, not overlap: {} rows for {} distinct",
+        seen.len(),
+        unique.len()
+    );
+    assert!(
+        !last_truncated,
+        "the page that reaches the end must report truncated=false, or a caller who paged all \
+         the way is told the list is still cut"
+    );
+}
+
+/// The window changes what is SHOWN and never what is COUNTED: the total and the per-kind
+/// distribution (`counts.by_kind`, the one complete view) are those of the whole index.
+// mutation: count only the findings the window keeps (`windowed`'s `total += 1` inside the `if`).
+#[tokio::test]
+async fn the_window_never_changes_the_totals_or_the_per_kind_distribution() {
+    let (_tmp, root) = dangling_checkout(51);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let full = super::call(&ctx, json!({"write": false})).await.unwrap();
+    let paged = super::call(
+        &ctx,
+        json!({"write": false, "findings_offset": 40, "findings_limit": 5}),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(full["counts"]["dangling"], json!(51));
+    assert_eq!(
+        paged["counts"]["dangling"], full["counts"]["dangling"],
+        "the total is a fact about the index, not about the page: {paged:#?}"
+    );
+    assert_eq!(
+        paged["counts"]["by_kind"], full["counts"]["by_kind"],
+        "`by_kind` is the denominator and is not windowed: {paged:#?}"
+    );
+    assert_eq!(
+        paged["dangling"].as_array().unwrap().len(),
+        5,
+        "the page itself is windowed: {paged:#?}"
+    );
+    assert_eq!(
+        paged["counts"]["truncated"]["dangling"],
+        json!(true),
+        "40 + 5 < 51, so more remains beyond this window: {paged:#?}"
+    );
+}
+
+/// The session-log template every reconnaissance pass copies cites its numbers by the key of the
+/// ledger that defines them, so a copy never has somewhere wrong to bind: a ledger under another
+/// key defines every number the template cites, and the copying repo's own session log restarts
+/// at `F-1`. Reads the LIVE template file off disk, so a regression to
+/// citations that bind across documents fails here, not on an empty corpus.
+///
+/// A bare token binds only inside the document that writes it, so the copy makes no finding of
+/// any kind.
+// mutation: bind a bare or stem-qualified token to a same-numbered entry of another document.
+#[tokio::test]
+async fn session_log_template_citations_never_bind_to_a_foreign_repos_namesakes() {
+    let template = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/docs/templates/session-log.md"
+    ))
+    .unwrap();
+    let (_tmp, root) = opted_in(&[
+        (
+            "docs/trackers/other-patterns.md",
+            "## R-1 — unrelated local entry\n## R-7 — unrelated local entry\n## R-89 — unrelated local entry\n",
+        ),
+        (
+            "docs/trackers/local-session-log.md",
+            "## F-1 — unrelated\n## F-2 — unrelated\n## F-3 — unrelated\n## W-1 — unrelated\n## W-3 — unrelated\n## W-4 — unrelated\n",
+        ),
+        ("docs/trackers/topic-session-log.md", template.as_str()),
+    ]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let out = super::call(&ctx, json!({})).await.unwrap();
+
+    let counts = &out["counts"];
+    assert_eq!(
+        (
+            &counts["ambiguous"],
+            &counts["cross_repo"],
+            &counts["malformed"]
+        ),
+        (&json!(0), &json!(0), &json!(0)),
+        "{out:#}"
+    );
+    assert_eq!(
+        counts["dangling"],
+        json!(2),
+        "the template's two citations of ledgers the copy does not hold: {out:#}"
+    );
+    // The citations of the copy name ledgers (`reconnaissance-patterns`, its archived entries) the
+    // copying repo does not hold under those keys: they are dangling, never bound to a document
+    // under another key that happens to define the same number.
+    assert!(
+        out["dangling"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["kind"] == json!("unknown_key")),
+        "{out:#}"
+    );
+    let kinds = counts["by_kind"].as_object().unwrap();
+    assert!(
+        kinds.keys().all(|k| k == "local" || k == "unknown_key"),
+        "no citation of the template binds to another document (`file`, `entry`): {out:#}"
     );
 }

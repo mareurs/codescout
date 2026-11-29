@@ -148,9 +148,8 @@ surfaces `entry_cite` edges alongside artifact-level links.
 ## Relationship to `link_scan`
 
 `cites` is the *write-time* path: you know the reference as you create the
-entry. [`link_scan`](link-scan.md) is the *derive* path: it reads prose that
-already cites tokens and materializes the same class of edge after the fact.
-Both are appropriate; neither should be hand-created via
+entry. [`link_scan`](link-scan.md) is the *report* path: it lists the citations in
+prose that do not resolve. Do not create these edges by hand with
 `doc(action="link")`.
 
 ## Where this lives

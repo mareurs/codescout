@@ -145,14 +145,15 @@ const WALK_DUP: (&str, &str) = (
      reaches by its real path (indexer `is_symlink` block), before the door is asked",
 );
 
-/// With no active project `link_scan` reports no finding carrying the probe's cross-repository
-/// token (observed on R13, a plain file), so it cannot show the marker either way, and `doctor`
-/// refuses the call (E7e-5), so it reads nothing.
+const LINK_SPELLING: (&str, &str) = (
+    "link_scan",
+    "the derived index lists a file by its real path, so a link spelling inside the repository is \
+     no document of it and the report cannot name it; the target is reported as its own file",
+);
+
+/// With no active project `link_scan` and `doctor` refuse the call (E7e-5), so they read nothing.
 const NO_PROJECT: &[(&str, &str)] = &[
-    (
-        "link_scan",
-        "no active project: the probe's cross-repo token is not reported",
-    ),
+    ("link_scan", "no active project: link_scan refuses the call"),
     ("doctor", "no active project: doctor refuses the call"),
 ];
 
@@ -240,7 +241,7 @@ pub(super) fn layouts() -> Vec<Layout> {
             verdict: Verdict::Admit,
             comparable: true,
             why_not_comparable: "",
-            skip: &[WALK_DUP],
+            skip: &[WALK_DUP, LINK_SPELLING],
             build: |b| {
                 let p = project(b);
                 target(&p.join("real"));
@@ -253,7 +254,7 @@ pub(super) fn layouts() -> Vec<Layout> {
             verdict: Verdict::Admit,
             comparable: true,
             why_not_comparable: "",
-            skip: &[],
+            skip: &[LINK_SPELLING],
             build: |b| {
                 let p = project(b);
                 target(&p.join("real"));
@@ -266,7 +267,7 @@ pub(super) fn layouts() -> Vec<Layout> {
             verdict: Verdict::Admit,
             comparable: true,
             why_not_comparable: "",
-            skip: &[],
+            skip: &[LINK_SPELLING],
             build: |b| {
                 let g = b.join("g");
                 git(&g);
@@ -673,9 +674,45 @@ async fn site_doctor(fx: &Fx) -> bool {
 }
 
 async fn site_link_scan(fx: &Fx) -> bool {
-    let (ctx, _) = ctx_for(fx, None);
-    seed(&ctx, &fx.md, None);
-    out_anyhow(link_scan::call(&ctx, json!({})).await)
+    // `link_scan` reads a checkout's derived index and refuses a context with no checkout: the
+    // layout's project becomes a real opted-in repository (its empty `.git` marker directory makes
+    // way for one), as for the doctor site. The probe's `<stem>:TOKEN` is a legacy form of the
+    // report, found in the file through the read door. The index lists every readable file of the
+    // repository, so the marker came out of THIS layout's file only when the report names that
+    // file: the marker of another file (the target of a link) is not this site's.
+    let (p, g) = fx
+        .project
+        .clone()
+        .expect("a layout with no project skips the link_scan site");
+    let rel = fx
+        .md
+        .strip_prefix(&g)
+        .map(|r| r.to_string_lossy().replace('\\', "/"))
+        .expect("the layout's file is under its git root");
+    let _ = std::fs::remove_dir_all(g.join(".git"));
+    super::testfixture::opt_in_in_place(&g);
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_rules(rules())
+        .with_current_project(Arc::new(
+            crate::librarian::current_project::CurrentProject {
+                abs_path: p,
+                git_root: g,
+                main_root: None,
+                umbrella: None,
+            },
+        ))
+        .with_derived_reads()
+        .build();
+    match link_scan::call(&ctx, json!({})).await {
+        Ok(out) => out["legacy_forms"]["items"]
+            .as_array()
+            .is_some_and(|items| {
+                items.iter().any(|i| {
+                    i["rel_path"] == rel && i["raw"].as_str().is_some_and(|r| r.contains(MARK))
+                })
+            }),
+        Err(_) => false,
+    }
 }
 
 async fn site_requirements(fx: &Fx) -> bool {

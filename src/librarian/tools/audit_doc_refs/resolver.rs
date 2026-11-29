@@ -131,8 +131,7 @@ pub fn resolve_ref(c: &RefCandidate, ctx: &ResolveCtx<'_>) -> Resolution {
 /// path now, so its hash changed. Asking the filesystem would answer the wrong
 /// question and answer it reassuringly.
 ///
-/// Mirrors `link_scan::resolve::resolve`'s `CitationKind::ArtifactId` arm, including
-/// the self-citation carve-out: a document that quotes its OWN id is labelling itself,
+/// Includes the self-citation carve-out: a document that quotes its OWN id is labelling itself,
 /// not pointing at something missing, and every tracker that records its artifact id in
 /// its own header would otherwise report as broken.
 fn resolve_artifact_id(c: &RefCandidate, ctx: &ResolveCtx<'_>) -> Resolution {

@@ -1,4 +1,4 @@
-# `link_scan` — Citation Edges Derived From Prose
+# `link_scan` — The Citations That Do Not Resolve
 
 > ⚠ **Unreleased — on the `experiments` branch only.** Not in v0.15.0 and not on
 > crates.io; the API may change without notice. The full cohort is listed under
@@ -6,71 +6,57 @@
 > [CHANGELOG.md](https://github.com/mareurs/codescout/blob/experiments/CHANGELOG.md).
 
 ```text
-librarian(action="link_scan")              # report only (default)
-librarian(action="link_scan", write=true)  # materialize and prune edges
+librarian(action="link_scan")   # the report; write=true is refused
 ```
 
-`link_scan` reads artifact bodies, resolves the citation tokens it finds, and
-maintains scanner-owned `rel="cites"` edges to match.
+`link_scan` reports what is wrong with the citations of the project's checkout. Its
+derived index holds every citation edge, derived from the files on each read, so
+there is nothing to write: `write=true` is refused, and so is a `scope` wider than
+`project`. To change an edge, edit the citing file.
 
-## Why derive rather than declare
+## What the report holds
 
-The link graph pays off in three places: `doc(action="get",
-include_links=true)`, `doc(action="graph")`, and
-`librarian(action="context", anchor_id=…)`, which packs an artifact's
-neighbourhood into a context bundle. All three are only as good as the edges.
+Each finding names its citing document by `key` and `rel_path`, with the `line`, the
+`kind` of edge and the citation as written (`cited`).
 
-Asking authors to hand-create an edge for every reference does not survive
-contact with reality — people cite `F-3` in a sentence and move on. So prose is
-treated as the **only** write surface for citations, and the scanner keeps the
-graph in step. First live run on the codescout repo: 755 artifacts, 430 edges
-where there had been none.
+| Array | Edge kinds it reads |
+|---|---|
+| `dangling` | `unknown_key`, `undefined_token`, and a 16-hex id the old catalog does not hold (`dead_id`) |
+| `ambiguous` | `ambiguous_token`, `key_collision` |
+| `cross_repo` | `cross_repo` |
+| `malformed` | `malformed` |
+| `legacy_forms` | per form: `hex_id`, `dead_id`, `path_link`, `stem_token`, `double_qualified`, each item with the grammar form to use (`cite_as`) where the form names a keyed document |
+
+`counts` gives each total, `by_kind` (every citation the index holds, by edge kind) and
+`truncated` per array. Each array carries up to 50 findings: page with
+`findings_offset` and `findings_limit` until `counts.truncated` is false. The totals and
+`by_kind` never depend on the window.
 
 ## What counts as a citation
 
-Stable ids, in their own namespace:
+The closed grammar: `[[key]]` for a document, `[[key:TOKEN]]` for an entry, and a bare
+local token for an entry of the document that writes it. A bare token that names another
+document's entry makes no edge and no finding. The forms the grammar does not take (a
+16-hex id, a link to a document of the index, a `<stem>:TOKEN`, a `<a>:<b>:TOKEN`) are
+`legacy_forms`. Code is literal: no form in code is counted.
 
-| Form | Resolves to |
-|---|---|
-| `A-11`, `F-3`, `BUG-40` | The entry whose defining heading claims that token |
-| 16-hex id | That artifact |
-| `rel_path` | That artifact |
-| `<repo>:<ID>` | Cross-repo reference |
-
-Resolution rules that matter:
-
-- An **archived** definer loses ties to an active one, so citing `F-3` resolves
-  to the live tracker rather than the retired copy of it.
-- **Ambiguous** tokens are reported, never guessed. `F-N` ids are locally scoped
-  per tracker, so the same token legitimately exists in several — the scan
-  declines to pick one.
-- Tokens that exist only as augmented-artifact `params` rows (a `T-N` with no
-  heading of its own) are invisible to a heading-based detector by design, and
-  show up as dangling.
-
-## Idempotent, and the repair path
-
-Re-running is safe: the scan converges to a fixpoint, materializing missing
-edges and pruning ones whose prose no longer supports them.
-
-That property makes it the repair path after moves and reindexes. The catalog's
-`abs_path` pre-clean cascade-drops a moved artifact's links; a re-scan heals
-them. Run it after any bulk move, and before a docs-heavy merge.
+- **Ambiguous** citations are reported, never guessed.
+- A citation of an entry that exists only as an augmented-artifact `params` row (a `T-N`
+  with no heading of its own) is dangling.
 
 ## Frontmatter is not a metadata block
 
-The extractor originally enabled pulldown_cmark's
-`ENABLE_YAML_STYLE_METADATA_BLOCKS`, which pairs *any* two bare `---` lines in a
-document as a YAML metadata block. Session-log trackers separate every entry
-with a bare `---`, so roughly every other entry heading was silently swallowed
-and never registered as a definition. Frontmatter is now skipped by an explicit
-byte-offset guard instead. If you write a custom extractor against these
-documents, this is the trap.
+The extractor skips frontmatter by an explicit byte-offset guard rather than
+pulldown_cmark's `ENABLE_YAML_STYLE_METADATA_BLOCKS`, which pairs *any* two bare `---`
+lines in a document as a YAML metadata block. Session-log trackers separate every entry
+with a bare `---`, so roughly every other entry heading would be swallowed and never
+register as a definition. If you write a custom extractor against these documents, this
+is the trap.
 
 ## Where this lives
 
-`src/librarian/tools/link_scan/` — `extract.rs` for token and definition
-detection, `diff.rs` for the materialize/prune decision.
+`src/librarian/tools/link_scan/` — `derived_report.rs` for the report, `extract.rs` for
+token and definition detection.
 
 ## Related
 

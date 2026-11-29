@@ -573,7 +573,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // about the project you are in, and widening is a `scope` param away — the
     // response's `more_in_repo` hint names the next rung.
     let current = ctx.current_project.as_deref();
-    let (_, applied) = apply_scope(base.clone(), effective_scope, &ctx.workspace, current, &[])?;
+    let (_, applied) = apply_scope(base.clone(), effective_scope, &ctx.workspace, current)?;
 
     // E4a-R9: a structured `find` at effective scope `project` lists the checkout's committed
     // files and working tree from its derived index; at scope `repo` it lists the whole checkout

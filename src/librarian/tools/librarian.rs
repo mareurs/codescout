@@ -54,8 +54,8 @@ impl Tool for Librarian {
          `audit_issues` tracker. \
          legibility_scan: rank refactor candidates from tool-call friction and the symbol index; \
          write=true is refused. \
-         link_scan: citation report (dangling, ambiguous, cross-repo; legacy forms on a \
-         derived-index checkout); write=true syncs rel=\"cites\" edges, refused there. \
+         link_scan: citation report (dangling, ambiguous, cross-repo, malformed; legacy forms); \
+         write=true is refused. \
          doctor: catalog health report, read-only; `fix` repairs. \
          audit_log: the catalog audit trail, newest first; prune_before_ms + confirm prunes."
     }
@@ -81,7 +81,7 @@ impl Tool for Librarian {
                     "type": "string",
                     "enum": ["project", "repo", "umbrella", "all"],
                     "default": "project",
-                    "description": "context/reindex/workspace_state_at/link_scan/doctor: scope. audit_doc_refs: project-scoped only — any other value is rejected. link_scan on a derived-index checkout: project only. Defaults to the active project on every action; `reindex` alone widens to `all` when no project is active, since there is then no project to re-scan."
+                    "description": "context/reindex/workspace_state_at/link_scan/doctor: scope. audit_doc_refs: project-scoped only — any other value is rejected. link_scan: project only. Defaults to the active project on every action; `reindex` alone widens to `all` when no project is active, since there is then no project to re-scan."
                 },
                 "repo": { "type": "string", "description": "reindex: restrict to a specific workspace root" },
                 "force": { "type": "boolean", "description": "reindex: ignore cached file hashes and re-walk every file (re-classification; does NOT by itself force re-embedding — see reembed)" },
@@ -116,7 +116,7 @@ impl Tool for Librarian {
                 "emit_tracker": { "type": "boolean", "default": true, "description": "audit_doc_refs: create/update an audit_issues tracker artifact with results" },
                 "tracker_id": { "type": "string", "description": "audit_doc_refs: existing tracker id to update (creates new if omitted)" },
                 "fail_on": { "type": "string", "default": "never", "description": "audit_doc_refs: exit_code 1 when findings reach this severity (high | med | low | never)" },
-                "write": { "type": "boolean", "description": "legibility_scan/link_scan: legibility_scan refuses true, link_scan (default false) materializes/prunes cites edges (refused on a derived-index checkout); false = report only." },
+                "write": { "type": "boolean", "description": "legibility_scan/link_scan: both refuse true; false = report only." },
                 "offset": { "type": "integer", "description": "doctor: skip this many abs_path_outside_managed_roots rows before the window (default 0); ordered by abs_path, so pages are stable and disjoint." },
                 "findings_offset": { "type": "integer", "description": "link_scan: skip N findings per array (default 0); page with findings_limit until counts.truncated is false." },
                 "findings_limit": { "type": "integer", "description": "link_scan: findings per array (default 50)." },
@@ -130,7 +130,7 @@ impl Tool for Librarian {
                 "op": { "type": "string", "enum": ["insert", "update", "delete"], "description": "audit_log: filter to one operation kind." },
                 "since": { "type": "integer", "format": "int64", "description": "audit_log: only rows at_ms >= this epoch-ms UTC timestamp." },
                 "until": { "type": "integer", "format": "int64", "description": "audit_log: only rows at_ms <= this epoch-ms UTC timestamp." },
-                "limit": { "type": "integer", "description": "legibility_scan/link_scan/doctor/audit_log: legibility_scan: max candidates. link_scan: max artifacts walked (default 10000); findings use findings_limit. doctor: rows per window (default 10; page with offset). audit_log: max rows, newest first (default 50, max 500)." },
+                "limit": { "type": "integer", "description": "legibility_scan/doctor/audit_log: legibility_scan: max candidates. doctor: rows per window (default 10; page with offset). audit_log: max rows, newest first (default 50, max 500)." },
                 "prune_before_ms": { "type": "integer", "format": "int64", "description": "audit_log: delete audit rows with at_ms strictly less than this epoch-ms UTC cutoff. Dry-run by default (returns would_delete); pass confirm=true to apply — the apply always leaves one self-describing marker row explaining the resulting seq gap." },
                 "confirm": { "type": "boolean", "description": "doctor/audit_log: fix=prune_missing batch mode / fix=rehome / prune_before_ms: pass true to apply; omitted/false = dry-run." },
                 "export": { "type": "boolean", "description": "audit_log: export unexported rows to this host's shard." }
@@ -278,10 +278,7 @@ fn ignored_params_hint(action: &str, keys: &[String]) -> String {
             "reindex" => {
                 " reindex has no per-file scope; `repo` restricts it to one workspace root."
             }
-            "link_scan" => {
-                " link_scan has no per-file scope; `scope` and `limit` bound it, except on a \
-                 derived-index checkout, which takes scope=\"project\" only and leaves `limit` unused."
-            }
+            "link_scan" => " link_scan has no per-file scope; `scope` takes \"project\" only.",
             _ => "",
         });
     }
@@ -442,16 +439,17 @@ mod tests {
             "librarian",
             &Librarian.input_schema(),
             &spec,
-            // Floor is **action/key pairs**, not keys, and measured not chosen: 36 pairs, read
-            // 2026-11-27 from the sweep's own coverage line (with the floor raised past it the
-            // assertion reports `covered 36`). Was 39 before `merge_worktree` left the schema; 30
+            // Floor is **action/key pairs**, not keys, and measured not chosen: 35 pairs, read
+            // 2026-11-29 from the sweep's own coverage line (with the floor raised past it the
+            // assertion reports `covered 35`). Was 36 before `limit` left `link_scan` (its
+            // label is `legibility_scan/doctor/audit_log` now); 39 before `merge_worktree` left the schema; 30
             // before five prose-labelled keys were
             // re-labelled (`write`, `root`, `old_root`, `new_root`, `confirm`) and `limit` was
             // labelled for all four actions that read it; 28 on 2026-09-09, and 15 before
             // that, a figure derived when `sweep` probed only a shared key's first action — see
             // `crate::tools::param_probe::assert_all_honored` for why the margin between
             // floor and count is the number of labels that can go missing in silence.
-            36,
+            35,
             // Pinned from `sweep`'s own `unlabelled`, read 2026-10-10: EIGHT keys are not probed,
             // all labelled `audit_log:` while `audit_log` is NOT in `spec.actions`, on purpose.
             // This generic sweep decides "honored" by whether a call's outcome changes when the
@@ -547,21 +545,21 @@ mod tests {
         assert!(ignored_params_hint("audit_doc_refs", &keys).contains("paths=["));
         assert!(ignored_params_hint("reindex", &keys).contains("`repo`"));
         assert!(ignored_params_hint("link_scan", &keys).contains("`scope`"));
-        // E4d Task 5 (t4m2): on a derived-index checkout `limit` is unused and `scope` is
-        // `project` only, so the hint must not say both bound the scan there.
-        // mutation: drop the derived-index clause from the link_scan hint.
+        // `scope` is `project` only and `limit` is no parameter of link_scan, so the hint must
+        // not say either bounds the scan.
+        // mutation: say `scope` and `limit` bound the scan again.
         let link_scan = ignored_params_hint("link_scan", &keys);
         assert!(
-            link_scan.contains("derived-index checkout") && link_scan.contains("unused"),
+            link_scan.contains("`scope` takes \"project\" only") && !link_scan.contains("`limit`"),
             "{link_scan}"
         );
     }
 
-    /// E4d Task 5 (t4m3): `legacy_forms` exists only in the derived report, so the description
-    /// names legacy forms only for a derived-index checkout; the old report has no such field.
-    // mutation: list "legacy forms" among the findings of both paths again.
+    /// `legacy_forms` is a field of the report, so the description names legacy forms once, among
+    /// the findings, and says `write=true` is refused.
+    // mutation: say `write=true` syncs edges again.
     #[test]
-    fn the_description_names_legacy_forms_only_for_a_derived_index_checkout() {
+    fn the_description_names_legacy_forms_once_and_says_write_is_refused() {
         let desc = Librarian.description();
         let clause = desc
             .split("link_scan:")
@@ -569,7 +567,7 @@ mod tests {
             .and_then(|rest| rest.split("doctor:").next())
             .unwrap();
         assert!(
-            clause.contains("legacy forms on a derived-index checkout"),
+            clause.contains("legacy forms") && clause.contains("write=true is refused"),
             "{clause}"
         );
         assert_eq!(clause.matches("legacy forms").count(), 1, "{clause}");

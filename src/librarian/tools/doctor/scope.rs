@@ -195,13 +195,8 @@ impl DoctorScope {
         // umbrella scope with no active project must still error) is wanted,
         // which `apply_scope` performs regardless of what the caller does
         // with the returned filter.
-        let (_filter, _applied) = apply_scope(
-            None,
-            scope,
-            &ctx.workspace,
-            ctx.current_project.as_deref(),
-            &[],
-        )?;
+        let (_filter, _applied) =
+            apply_scope(None, scope, &ctx.workspace, ctx.current_project.as_deref())?;
 
         // Computed unconditionally, regardless of `scope` — see the
         // `umbrella_roots` field doc (2026-09-09 review round 1, Important 5) for

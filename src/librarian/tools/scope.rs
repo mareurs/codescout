@@ -196,19 +196,14 @@ pub fn apply_scope(
     scope: Scope,
     ws: &WorkspaceConfig,
     current: Option<&CurrentProject>,
-    exclude_worktrees: &[String],
 ) -> Result<(Option<FilterNode>, ScopeApplied)> {
     let scope_clause = match scope {
         Scope::All => None,
         Scope::Project => {
             let cp = require(current, "project")?;
             Some(match &cp.main_root {
-                // Overlay: a worktree session sees its own rows AND the main
-                // checkout's rows. This clause deliberately over-selects; the
-                // CALLER owes the shadow-vs-main dedup, via
-                // `worktree::shadowed_main_ids`. No caller may opt out
-                // silently — an unlabelled duplicate is worse than either
-                // dropping or labelling it.
+                // A worktree session's scope covers its own checkout AND the main
+                // checkout.
                 Some(main) => FilterNode::Or {
                     or: vec![path_prefix_clause(&cp.abs_path), path_prefix_clause(main)],
                 },
@@ -218,8 +213,7 @@ pub fn apply_scope(
         Scope::Repo => {
             let cp = require(current, "repo")?;
             Some(match &cp.main_root {
-                // Same over-selection as Scope::Project above, same caller
-                // obligation: dedup via `worktree::shadowed_main_ids`.
+                // Same union as Scope::Project above.
                 Some(main) => FilterNode::Or {
                     or: vec![path_prefix_clause(&cp.git_root), path_prefix_clause(main)],
                 },
@@ -230,21 +224,6 @@ pub fn apply_scope(
             let cp = require(current, "umbrella")?;
             Some(or_of_prefixes(&umbrella_of(ws, cp)?.members))
         }
-    };
-
-    // Shadow rows belong to their worktree's overlay: every other session
-    // excludes them. (In-repo layouts like <main>/.worktrees/<n> would
-    // otherwise match the main prefix.)
-    let scope_clause = match (scope_clause, exclude_worktrees.is_empty()) {
-        (Some(sc), false) => Some(FilterNode::And {
-            and: vec![
-                sc,
-                FilterNode::Not {
-                    not: Box::new(or_of_prefix_strings(exclude_worktrees)),
-                },
-            ],
-        }),
-        (sc, _) => sc,
     };
 
     let combined = match (user_filter, scope_clause) {
@@ -289,18 +268,6 @@ fn path_prefix_clause(p: &std::path::Path) -> FilterNode {
 fn or_of_prefixes(members: &[std::path::PathBuf]) -> FilterNode {
     FilterNode::Or {
         or: members.iter().map(|m| path_prefix_clause(m)).collect(),
-    }
-}
-
-// Sibling of `or_of_prefixes` over `&[String]` — `exclude_worktrees` carries
-// forward-slash root strings (from `worktree::active_roots`), not the
-// `PathBuf` umbrella-member list `or_of_prefixes` takes.
-fn or_of_prefix_strings(roots: &[String]) -> FilterNode {
-    FilterNode::Or {
-        or: roots
-            .iter()
-            .map(|s| path_prefix_clause(std::path::Path::new(s)))
-            .collect(),
     }
 }
 
@@ -555,7 +522,7 @@ mod tests {
     #[test]
     fn project_scope_without_current_project_errors() {
         let w = ws(vec![], vec![]);
-        let err = apply_scope(None, Scope::Project, &w, None, &[]).unwrap_err();
+        let err = apply_scope(None, Scope::Project, &w, None).unwrap_err();
         assert!(err.to_string().contains("scope=project"));
     }
 
@@ -567,7 +534,7 @@ mod tests {
                 .into_iter()
                 .collect(),
         );
-        let (filter, applied) = apply_scope(Some(user.clone()), Scope::All, &w, None, &[]).unwrap();
+        let (filter, applied) = apply_scope(Some(user.clone()), Scope::All, &w, None).unwrap();
         assert!(matches!(filter, Some(FilterNode::Leaf(_))));
         assert_eq!(applied.scope, Scope::All);
     }
@@ -582,7 +549,7 @@ mod tests {
             }],
         );
         let cur = cp("infra", "svc-a", Some("platform"));
-        let (filter, _) = apply_scope(None, Scope::Umbrella, &w, Some(&cur), &[]).unwrap();
+        let (filter, _) = apply_scope(None, Scope::Umbrella, &w, Some(&cur)).unwrap();
         match filter.unwrap() {
             FilterNode::Or { or } => assert_eq!(or.len(), 2),
             f => panic!("expected Or, got {f:?}"),
@@ -593,7 +560,7 @@ mod tests {
     fn umbrella_scope_without_umbrella_errors() {
         let w = ws(vec![], vec![]);
         let cur = cp("infra", "svc-a", None);
-        let err = apply_scope(None, Scope::Umbrella, &w, Some(&cur), &[]).unwrap_err();
+        let err = apply_scope(None, Scope::Umbrella, &w, Some(&cur)).unwrap_err();
         assert!(err.to_string().contains("umbrella"));
     }
 
@@ -606,7 +573,7 @@ mod tests {
                 .into_iter()
                 .collect(),
         );
-        let (filter, _) = apply_scope(Some(user), Scope::Project, &w, Some(&cur), &[]).unwrap();
+        let (filter, _) = apply_scope(Some(user), Scope::Project, &w, Some(&cur)).unwrap();
         // Outer And combines user + scope
         match filter.unwrap() {
             FilterNode::And { and } => assert_eq!(and.len(), 2),
@@ -618,7 +585,7 @@ mod tests {
     fn worktree_project_scope_unions_worktree_and_main_prefixes() {
         let ws = ws(vec![], vec![]);
         let current = cp_wt("/repo/.worktrees/feat", "/repo/.worktrees/feat", "/repo");
-        let (f, _) = apply_scope(None, Scope::Project, &ws, Some(&current), &[]).unwrap();
+        let (f, _) = apply_scope(None, Scope::Project, &ws, Some(&current)).unwrap();
         let s = serde_json::to_string(&f.unwrap()).unwrap();
         assert!(
             s.contains("/repo/.worktrees/feat/"),
@@ -634,7 +601,7 @@ mod tests {
     fn worktree_repo_scope_unions_worktree_and_main_prefixes() {
         let ws = ws(vec![], vec![]);
         let current = cp_wt("/repo/.worktrees/feat", "/repo/.worktrees/feat", "/repo");
-        let (f, _) = apply_scope(None, Scope::Repo, &ws, Some(&current), &[]).unwrap();
+        let (f, _) = apply_scope(None, Scope::Repo, &ws, Some(&current)).unwrap();
         let s = serde_json::to_string(&f.unwrap()).unwrap();
         assert!(
             s.contains("/repo/.worktrees/feat/"),
@@ -643,26 +610,6 @@ mod tests {
         assert!(
             s.contains(r#""prefix":"/repo/""#),
             "main prefix present: {s}"
-        );
-    }
-
-    #[test]
-    fn exclusion_wraps_scope_with_not_prefix() {
-        let ws = ws(vec![], vec![]);
-        let current = cp("/repo", "/repo", None);
-        let (f, _) = apply_scope(
-            None,
-            Scope::Project,
-            &ws,
-            Some(&current),
-            &["/repo/.worktrees/feat".to_string()],
-        )
-        .unwrap();
-        let s = serde_json::to_string(&f.unwrap()).unwrap();
-        assert!(s.contains(r#""not""#), "NOT clause present: {s}");
-        assert!(
-            s.contains("/repo/.worktrees/feat/"),
-            "excluded prefix present: {s}"
         );
     }
 
@@ -1216,10 +1163,10 @@ mod tests {
     }
 
     #[test]
-    fn no_exclusion_clause_when_list_empty() {
+    fn no_exclusion_clause_in_a_project_scope() {
         let ws = ws(vec![], vec![]);
         let current = cp("/repo", "/repo", None);
-        let (f, _) = apply_scope(None, Scope::Project, &ws, Some(&current), &[]).unwrap();
+        let (f, _) = apply_scope(None, Scope::Project, &ws, Some(&current)).unwrap();
         assert!(!serde_json::to_string(&f.unwrap())
             .unwrap()
             .contains(r#""not""#));
@@ -1305,7 +1252,7 @@ mod tests {
         let err = members_of(&w, None, Scope::Project).unwrap_err();
         assert_eq!(
             err.to_string(),
-            apply_scope(None, Scope::Project, &w, None, &[])
+            apply_scope(None, Scope::Project, &w, None)
                 .unwrap_err()
                 .to_string()
         );
@@ -1584,7 +1531,7 @@ mod tests {
             (&empty, Some(&in_umbrella(&a, &a))),
             (&w, None),
         ] {
-            let old = apply_scope(None, Scope::Umbrella, w, cp, &[]).unwrap_err();
+            let old = apply_scope(None, Scope::Umbrella, w, cp).unwrap_err();
             let new = members_of(w, cp, Scope::Umbrella).unwrap_err();
             assert_eq!(new.to_string(), old.to_string());
             assert!(new.downcast_ref::<LibrarianRecoverableError>().is_some());
