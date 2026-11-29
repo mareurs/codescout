@@ -1,0 +1,192 @@
+//! Anchors on a document that is not a box entry: a spec or a plan under `docs/superpowers/`.
+//! This module knows which documents are in scope, whether one is still live, which anchors it
+//! holds, and how a `path:line` target becomes a `path#name_path` one. It reads text and the
+//! working tree only; it writes nothing.
+
+use std::path::Path;
+
+use super::{parse_target, target_text, Anchor, KEY_ANCHORS};
+use crate::librarian::frontmatter;
+use crate::lsp::symbols::SymbolInfo;
+
+/// The folders whose Markdown files may carry anchors.
+pub const DOC_ROOTS: [&str; 2] = ["docs/superpowers/specs", "docs/superpowers/plans"];
+
+/// A document whose frontmatter `status:` is one of these no longer rests on the code it names.
+pub const ENDED_STATUSES: [&str; 6] = [
+    "archived",
+    "done",
+    "complete",
+    "shipped",
+    "superseded",
+    "validated",
+];
+
+/// Whether `rel_path` (repo-relative, `/`-separated) is a Markdown file under a [`DOC_ROOTS`]
+/// folder with no path component that starts with `.`.
+pub fn in_scope(rel_path: &str) -> bool {
+    rel_path.ends_with(".md")
+        && DOC_ROOTS.iter().any(|root| {
+            rel_path
+                .strip_prefix(root)
+                .is_some_and(|r| r.starts_with('/'))
+        })
+        && !rel_path.split('/').any(|c| c.starts_with('.'))
+}
+
+/// What a document holds in its frontmatter, as far as anchors go.
+#[derive(Debug, Clone, Default)]
+pub struct DocAnchors {
+    /// The anchors that read.
+    pub anchors: Vec<Anchor>,
+    /// `false` when `status:` is one of [`ENDED_STATUSES`].
+    pub live: bool,
+    /// Anchor items that do not read, as written.
+    pub unread: Vec<String>,
+}
+
+/// Read the anchors and the liveness of `text`. It never fails: no frontmatter, a frontmatter that
+/// does not parse, or a missing `status:` gives no anchors (or none that read) and `live: true`.
+pub fn read_doc_anchors(text: &str) -> DocAnchors {
+    let mut out = DocAnchors {
+        live: true,
+        ..DocAnchors::default()
+    };
+    let Ok((Some(fm), _)) = frontmatter::parse(text) else {
+        return out;
+    };
+    if let Some(status) = fm.status.as_deref() {
+        out.live = !ENDED_STATUSES.contains(&status.trim());
+    }
+    if let Some(items) = fm.extra.get(KEY_ANCHORS).and_then(|v| v.as_array()) {
+        for item in items {
+            let text = item
+                .as_str()
+                .map_or_else(|| item.to_string(), str::to_string);
+            match Anchor::parse(&text) {
+                Some(a) => out.anchors.push(a),
+                None => out.unread.push(text),
+            }
+        }
+    }
+    out
+}
+
+/// Turn a `path:N` target (`N` a 1-based line) into `path#<name_path>` of the innermost symbol
+/// that holds line `N` in the working-tree file, with the one-line note saying so. Any other
+/// `raw` passes through unchanged with no note. A line inside no symbol is refused with the line
+/// and the file: the whole file is never anchored by accident.
+pub fn resolve_target(root: &Path, raw: &str) -> Result<(String, Option<String>), String> {
+    let Some((path, line)) = split_path_line(raw) else {
+        return Ok((raw.to_string(), None));
+    };
+    let text = std::fs::read_to_string(root.join(path))
+        .map_err(|e| format!("cannot read {path} for {raw}: {e}"))?;
+    let nowhere = || {
+        format!("{raw}: line {line} of {path} is inside no symbol; give path#symbol to anchor one")
+    };
+    let symbols = crate::ast::extract_symbols_from_text(&text, Path::new(path))
+        .map_err(|e| format!("{raw}: cannot read the symbols of {path}: {e}"))?;
+    let name_path = innermost(&symbols, line - 1).ok_or_else(nowhere)?;
+    let target = format!("{path}#{name_path}");
+    // The name must cut: two symbols with one name path cannot be told apart.
+    let parsed = parse_target(&target).map_err(|e| format!("{raw}: {e}"))?;
+    target_text(&text, &parsed).map_err(|e| format!("{raw}: {e}"))?;
+    let note = format!("understood {raw} as {target}");
+    Ok((target, Some(note)))
+}
+
+/// `path:N` with a path that holds no `#` and an `N` of 1 or more.
+fn split_path_line(raw: &str) -> Option<(&str, u32)> {
+    let (path, n) = raw.rsplit_once(':')?;
+    let line: u32 = n.parse().ok().filter(|n| *n >= 1)?;
+    (!path.is_empty() && !path.contains('#')).then_some((path, line))
+}
+
+/// The `name_path` of the deepest symbol whose lines hold `line` (0-based, as `SymbolInfo`).
+fn innermost(symbols: &[SymbolInfo], line: u32) -> Option<&str> {
+    let outer = symbols
+        .iter()
+        .find(|s| s.start_line <= line && line <= s.end_line)?;
+    Some(innermost(&outer.children, line).unwrap_or(&outer.name_path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::librarian::lifecycle::anchor::{parse_target, target_text};
+
+    const A_RS: &str = "struct S;\nimpl S {\n    fn f() {\n        let x = 1;\n    }\n}\n";
+
+    fn repo_with_a_rs() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/a.rs"), A_RS).unwrap();
+        dir
+    }
+
+    #[test]
+    fn scope_is_the_two_folders_without_hidden_parts() {
+        assert!(in_scope("docs/superpowers/specs/2026-11-21-x-design.md"));
+        assert!(in_scope("docs/superpowers/plans/2026-11-21-x.md"));
+        assert!(!in_scope("docs/superpowers/plans/.claude/notes.md"));
+        assert!(!in_scope("docs/boxes/quality/bugs/x.md"));
+        assert!(!in_scope("docs/superpowers/specs/x.txt"));
+    }
+
+    #[test]
+    fn liveness_follows_the_status_and_a_missing_status_is_live() {
+        assert!(read_doc_anchors("# no frontmatter\n").live);
+        assert!(read_doc_anchors("---\ntitle: T\n---\n").live);
+        assert!(read_doc_anchors("---\nstatus: draft\n---\n").live);
+        assert!(!read_doc_anchors("---\nstatus: archived\n---\n").live);
+        assert!(!read_doc_anchors("---\nstatus: validated\n---\n").live);
+    }
+
+    #[test]
+    fn anchors_are_read_and_a_bad_item_is_kept_as_unread() {
+        let good = format!("src/a.rs#f sha256:{}", "0".repeat(64));
+        let doc = format!("---\nanchors:\n- {good}\n- nonsense\n---\n");
+        let d = read_doc_anchors(&doc);
+        assert_eq!(d.anchors.len(), 1);
+        assert_eq!(d.unread, vec!["nonsense".to_string()]);
+    }
+
+    #[test]
+    fn a_path_line_becomes_the_innermost_symbol() {
+        let dir = repo_with_a_rs();
+        let (t, note) = resolve_target(dir.path(), "src/a.rs:4").unwrap();
+        // the form must be one the cutter resolves, to the method and not the impl block
+        let cut = target_text(A_RS, &parse_target(&t).unwrap()).unwrap();
+        assert!(cut.starts_with("    fn f()"), "{t} cut {cut:?}");
+        assert_eq!(
+            note.as_deref(),
+            Some(format!("understood src/a.rs:4 as {t}").as_str())
+        );
+    }
+
+    #[test]
+    fn a_target_without_a_line_passes_through() {
+        let dir = repo_with_a_rs();
+        let (t, note) = resolve_target(dir.path(), "src/a.rs#S/f").unwrap();
+        assert_eq!((t.as_str(), note), ("src/a.rs#S/f", None));
+        let (t, note) = resolve_target(dir.path(), "docs/x.md#Head:1").unwrap();
+        assert_eq!((t.as_str(), note), ("docs/x.md#Head:1", None));
+    }
+
+    #[test]
+    fn a_path_line_outside_every_symbol_is_refused() {
+        let dir = repo_with_a_rs();
+        let err = resolve_target(dir.path(), "src/a.rs:99").unwrap_err();
+        assert!(err.contains("src/a.rs:99"), "{err}");
+    }
+
+    #[test]
+    fn a_path_line_on_a_blank_line_between_symbols_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/b.rs"), "fn a() {}\n\nfn b() {}\n").unwrap();
+        let err = resolve_target(dir.path(), "src/b.rs:2").unwrap_err();
+        assert!(err.contains("src/b.rs:2"), "{err}");
+    }
+}

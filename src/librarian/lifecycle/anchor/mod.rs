@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use crate::librarian::preview::headings;
 use crate::lsp::symbols::SymbolInfo;
 
+pub mod document;
 mod prepare;
 pub use prepare::{prepare, PrepareError};
 
