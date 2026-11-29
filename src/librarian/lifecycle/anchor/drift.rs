@@ -28,7 +28,8 @@ pub fn doc_drift(root: &Path, rel_path: &str) -> Option<DocDrift> {
     if !in_scope(rel_path) {
         return None;
     }
-    let text = std::fs::read_to_string(root.join(rel_path)).ok()?;
+    let door = crate::librarian::read_door::for_project(root);
+    let text = door.text(&root.join(rel_path)).ok()?;
     let doc = read_doc_anchors(&text);
     if !doc.live || doc.anchors.is_empty() {
         return None;
