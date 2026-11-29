@@ -1,3 +1,10 @@
+---
+anchors:
+- src/prompts/builders.rs#build_subagent_preamble sha256:68cf8fc229f86fe159ed354ce1946a5dd369414c498f02c131bca44927af0708
+- src/prompts/builders.rs#build_subagent_epilogue sha256:187537c9b6982579f35442877ed34ffa8ff7448ef600128c3d99dfb90520ad5f
+- src/prompts/builders.rs#build_buffered_onboarding_instructions sha256:b099f6f82b81b6c04bc0124b6cc9443dafe48ed11e6790945044c29942104866
+---
+
 # Onboarding Subagent Delegation
 
 **Date:** 2026-03-26
