@@ -1,3 +1,12 @@
+---
+anchors:
+- src/fs/mod.rs#get_lsp_client sha256:0665959266600e042e2eb336cdd24f2465a076e8f856b3c1d15e319037884008
+- src/fs/mod.rs#retry_on_mux_disconnect sha256:9e60b20e38c02830ce41b1aa1bb2db4b9a9a27bb8fcdd676f106af8d463d1a79
+- src/fs/mod.rs#resolve_read_path_for sha256:e62ef9f8f054aae536bcbe2fa5a2f0e4f5c7881ac68e8f955ce2a75d9cacde25
+- src/fs/mod.rs#resolve_library_roots sha256:23218809918a68f1bd191f27c83433e50e5bb2af42a2d752b5d4a3b46e3c2787
+- src/fs/mod.rs#tag_external_path sha256:abeed181143dd1b68fa145f733c1a014a995ccc8bb01f06142838333b77cdb94
+---
+
 # Design: Phase 6.2 — `src/fs/` Provider Lift
 
 **Date:** 2026-05-02
