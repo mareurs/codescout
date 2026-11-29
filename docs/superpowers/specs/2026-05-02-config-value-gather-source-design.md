@@ -1,3 +1,7 @@
+---
+status: archived
+---
+
 # Design: `GatherSource::ConfigValue`
 
 **Date:** 2026-05-02
