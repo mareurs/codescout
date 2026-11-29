@@ -295,7 +295,7 @@ fn target_problems(m: &Mapping, problems: &mut Vec<String>) {
         ),
         "ledger" | "stream" => {}
         other => problems.push(format!(
-            "target.lifetime \"{other}\" is not a lifetime. Use ledger or stream."
+            "target.lifetime \"{other}\" is not a lifetime a migration targets; use ledger or stream"
         )),
     }
     if t.ended && t.existing {
@@ -1140,7 +1140,7 @@ F-2 = "A short body."
                 r#"source docs/trackers/y.md has kind "sections" but no level"#.to_string(),
                 r#"source docs/trackers/z.md has a level, but only kind "sections" takes one"#
                     .to_string(),
-                r#"target.lifetime "ledgers" is not a lifetime. Use ledger or stream."#
+                r#"target.lifetime "ledgers" is not a lifetime a migration targets; use ledger or stream"#
                     .to_string(),
                 r#"the sections entry at line 3 of docs/trackers/x.md has to = "keep". Use readme or drop."#
                     .to_string(),
@@ -1200,7 +1200,7 @@ F-2 = "A short body."
             assert_eq!(
                 parse_err(&text),
                 vec![format!(
-                    "target.lifetime \"{bad}\" is not a lifetime. Use ledger or stream."
+                    "target.lifetime \"{bad}\" is not a lifetime a migration targets; use ledger or stream"
                 )]
             );
         }

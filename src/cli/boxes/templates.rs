@@ -5,7 +5,7 @@
 //! scripts folder of the box it makes, with `readme.md` added. The frontmatter of the readme holds
 //! the header keys `lifetime`, `singleton`, `summary` and `version`, then the schema keys of a
 //! collection readme; its body is the readme body, which may hold `{title}`. The binary ships
-//! `constitution`, `issues`, `runtime` and `worklog`; a repository adds its own as
+//! `constitution`, `issues`, `runtime`, `scratch` and `worklog`; a repository adds its own as
 //! `.codescout/box/templates/<name>/readme.md`, and a repository folder replaces a built-in one of the
 //! same name. The name of a template is the folder name and is a key.
 //!

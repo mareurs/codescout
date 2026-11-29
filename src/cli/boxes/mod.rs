@@ -2929,6 +2929,25 @@ mod tests {
         assert!(out.stdout.contains("worklog"));
     }
 
+    // mutation: list the scratch template as `one per repository` under the header of `box new`, which
+    // refuses it.
+    #[test]
+    fn box_new_lists_scratch_as_one_per_session_made_by_scratch_add() {
+        let r = Repo::new();
+        let out = call(&r, Some("new"), None, &[], false, false);
+        assert_eq!(out.code, 0, "{out:?}");
+        let scratch = out
+            .stdout
+            .lines()
+            .find(|l| l.trim_start().starts_with("scratch"))
+            .unwrap();
+        assert!(
+            scratch.contains("one per session, made by codescout box scratch add"),
+            "{scratch}"
+        );
+        assert!(!scratch.contains("one per repository"), "{scratch}");
+    }
+
     #[test]
     fn box_new_under_json_is_one_object() {
         let r = Repo::new();

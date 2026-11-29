@@ -106,7 +106,10 @@ pub fn list(root: &Path, json: bool) -> Outcome {
                 if t.origin == Origin::Repo {
                     cell.push_str(" (repo)");
                 }
-                if t.singleton {
+                if t.lifetime == Lifetime::Scratch {
+                    // `box new` refuses a scratch template: the first `scratch add` makes the box.
+                    cell.push_str(" one per session, made by codescout box scratch add");
+                } else if t.singleton {
                     cell.push_str(" one per repository");
                 }
                 cell

@@ -1,7 +1,7 @@
 ---
 lifetime: scratch
 singleton: true
-summary: notes of one agent session, outside git; removed 14 days after the session ends
+summary: session notes, outside git; removed within 14 days of its last change once the session stops
 version: 1
 entry_kinds:
 - note
@@ -19,7 +19,7 @@ key_style: dated
 
 # Scratch: session {title}
 
-Notes of one agent session, outside git. Nothing here is committed. When the session is gone and nothing has changed here for 14 days, the box is removed, and each open entry is named in `expired.log`.
+Notes of one agent session, outside git. Nothing here is committed. While the session runs, the box stays. Otherwise the `codescout box` of another session removes it 14 days after its newest file changed and names each open entry in `expired.log`; a box with no open entry goes 1 hour after its newest change. A Codex session never counts as running, so its box expires this way while the thread runs too.
 
 - `note`: a fact or a measurement you need later in this session.
 - `todo`: work you will do or hand over.
