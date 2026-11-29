@@ -1,3 +1,7 @@
+---
+status: superseded
+---
+
 # librarian-mcp — Design Spec
 
 **Date:** 2026-04-19
