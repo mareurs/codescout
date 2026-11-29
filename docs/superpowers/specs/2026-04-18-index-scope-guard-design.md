@@ -1,3 +1,11 @@
+---
+anchors:
+- src/embed/preflight.rs#check_index_scope sha256:a36fe7748f51c3afcbddc2a56962db3cbbb6bf6a15e9756fd811c24d95e5705b
+- src/embed/preflight.rs#classify_path sha256:9abdcce415d59f1a8c252aaec8e3f0e83eedc4949727fe931271dd56a34ae04b
+- src/embed/preflight.rs#PreflightVerdict sha256:1097af5c78a4e6b8f4e3b9399cf1344eb20c693c8c0bd2ac30022210fc1fe7dd
+- src/embed/preflight.rs#SuspiciousReason sha256:3b51e46232471d816238ca1561be9b0f68fe1529b551a71f53ee9ebe1d760fef
+---
+
 # Design: Index Scope Guard
 
 **Status:** Approved
