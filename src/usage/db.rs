@@ -537,16 +537,13 @@ fn lock_hold_log_threshold_ms() -> u128 {
     }
 }
 
-/// Record that a write statement held `usage.db` for `ms` milliseconds, when that is long
-/// enough to matter. Best-effort, like every write around the recorder: a failure here
-/// never reaches the caller.
+/// Log a slow database write. The elapsed time includes both lock wait and statement work.
+/// Logging is best-effort.
 ///
-/// The line is `started_at` (UTC, the shape of `usage-dropped-rows.log`), pid, build, `kind`
-/// (`backfill`, `insert` or `retention_sweep`), `ms`, then free `detail`. A waiter that gave
-/// up shows `started_at` of its attempt and a `wait_ms` near 5000 in `usage-dropped-rows.log`;
-/// the holder is the line here whose interval `[started_at, started_at + ms]` covers that
-/// attempt. The file lives beside the database, found from `conn.path()`, so a pinned
-/// project's holds land in that project's `.codescout/`.
+/// The line is UTC start time, pid, build, kind (`backfill`, `insert` or `retention_sweep`),
+/// elapsed milliseconds, then detail. Compare that interval with the database attempt time
+/// in the dropped-row error chain to find overlapping writes.
+/// The log lives beside the database identified by `conn.path()`.
 /// docs/boxes/quality/bugs/2026-11-22-concurrent-calls-that-carry-a-workspace-pin-leave-no-usage.md
 fn note_lock_hold(conn: &Connection, kind: &str, started_at: &str, ms: u128, detail: &str) {
     use std::io::Write;
@@ -728,18 +725,23 @@ pub fn write_record<'a, B: Into<BuildProvenance<'a>>>(
         .unwrap_or(false);
     let sweep_started_at = now_timestamp();
     let sweep_timer = std::time::Instant::now();
-    let deleted = if has_pika_observations {
-        conn.execute(RETENTION_SWEEP_SPARING_PIKA_SQL, [])?
+    let sweep = if has_pika_observations {
+        conn.execute(RETENTION_SWEEP_SPARING_PIKA_SQL, [])
     } else {
-        conn.execute(RETENTION_SWEEP_SQL, [])?
+        conn.execute(RETENTION_SWEEP_SQL, [])
     };
-    note_lock_hold(
-        conn,
-        "retention_sweep",
-        &sweep_started_at,
-        sweep_timer.elapsed().as_millis(),
-        &format!("deleted={deleted}"),
-    );
+    match sweep {
+        Ok(deleted) => note_lock_hold(
+            conn,
+            "retention_sweep",
+            &sweep_started_at,
+            sweep_timer.elapsed().as_millis(),
+            &format!("deleted={deleted}"),
+        ),
+        // The INSERT above was committed. Returning this error would turn a saved
+        // row into a reported drop and make a retry write the same row twice.
+        Err(error) => tracing::warn!(%error, "usage retention sweep failed"),
+    }
     Ok(())
 }
 

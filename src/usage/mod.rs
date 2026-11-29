@@ -256,9 +256,8 @@ impl UsageRecorder {
     /// read when the database is the thing that failed. The line is `started_at`, tool, pin
     /// (`-` when none), the error chain with its newlines folded, then three fields that name
     /// the writer: the process id, the build (`sha`, with `+dirty` when the tree was not
-    /// clean) and `wait_ms`, how long the write attempt ran before it failed. A lock that
-    /// outlasts the 5 s `busy_timeout` shows as a `wait_ms` near 5000; the build and the pid
-    /// say which server process was waiting, which is the half of a lock the log can name.
+    /// clean) and `wait_ms`, the total elapsed recording time, including any retry.
+    /// A database error includes the failed attempt's start time and stage in its chain.
     /// docs/boxes/quality/bugs/2026-11-22-concurrent-calls-that-carry-a-workspace-pin-leave-no-usage.md
     async fn note_dropped_row(
         &self,
@@ -336,7 +335,6 @@ impl UsageRecorder {
         // docs/issues/archive/2026-08-20-worktree-removal-deletes-its-usage-telemetry.md
         let db_root = crate::util::path_security::worktree_main_root(&project_root)
             .unwrap_or_else(|| project_root.clone());
-        let conn = db::open_db(&db_root)?;
         let (outcome, overflowed, error_msg) = classify_content_result(result);
 
         // Friction fields (Phase 1 of the legibility probe).
@@ -389,63 +387,93 @@ impl UsageRecorder {
         // caller received and, for `run_command`, its stated exit code and timeout.
         let facts = result_facts(tool_name, result);
 
-        db::write_record(
-            &conn,
-            tool_name,
-            latency_ms,
-            outcome,
-            overflowed,
-            error_msg.as_deref(),
-            // The sha AND its dirty bit, as one value. Passing the bare sha env var here
-            // is what BL-24 was: a lone sha is not an identity, and a `&str` routes
-            // through `From<&str>`, which assumes the tree was clean. Pinned by
-            // `db::tests::the_recorder_never_assumes_a_clean_build`, which scans this
-            // file — so do not name that env var here, even in a comment.
-            db::BuildProvenance::current(),
-            head_sha.as_deref(),
-            &self.session_id,
-            input_json.as_deref(),
-            output_json.as_deref(),
-            cc_session_id,
-            friction_target.as_deref(),
-            overflow_tokens,
-            err_family,
-            Some(project_root_str.as_str()),
-            Some(started_at),
-            // Resolved once by the server from the companion's principal stamp, exactly
-            // as `cc_session_id` above and for the reason its doc names — a second
-            // resolution site is the defect that field already paid for.
-            self.agent_id.as_deref(),
-            db::BufferLinkage {
-                emitted: emitted_output_id.as_deref(),
-                reads: read_output_ids.as_deref(),
-            },
-            // Keyed on the TOOL, not on the presence of an `effect` key: another tool's
-            // input carrying one declares nothing. Shares `declared_effect` with the tool's
-            // own validation, so the recorder and the refusal agree on what a class is.
-            (tool_name == "run_command")
-                .then(|| crate::tools::run_command::declared_effect(input))
-                .flatten(),
-            // Extracted unconditionally, never behind `self.debug` — same rationale as
-            // the buffer linkage above: this is a column, not something a debug-only
-            // query could derive after the fact.
-            db::MeasurementLinkage {
-                tool_use_id: self.tool_use_id.as_deref(),
-                // Drained from the task-local sink by `record_content`, never
-                // behind `self.debug`, for the same reason as `tool_use_id`.
-                deliveries_json,
-                observed_changed,
-                // Drained from the task-local attribution sink by `record_content`, never
-                // behind `self.debug`, for the same reason: a column, not a debug-only fact.
-                attribution_outcome: attribution.map(|r| r.outcome.as_column()),
-                attribution_ms: attribution.map(|r| r.elapsed_ms),
-                output_bytes: facts.output_bytes,
-                command_exit: facts.command_exit,
-                command_timed_out: facts.command_timed_out,
-                command_held: facts.command_held,
-                client_name: self.client_name.as_deref(),
-            },
-        )?;
+        use anyhow::Context as _;
+
+        let write = || -> Result<_> {
+            let attempt_started_at = db::now_timestamp();
+            let conn = db::open_db(&db_root).with_context(|| {
+                format!("opening usage database (attempt started {attempt_started_at} UTC)")
+            })?;
+            db::write_record(
+                &conn,
+                tool_name,
+                latency_ms,
+                outcome,
+                overflowed,
+                error_msg.as_deref(),
+                // The sha AND its dirty bit, as one value. Passing the bare sha env var here
+                // is what BL-24 was: a lone sha is not an identity, and a `&str` routes
+                // through `From<&str>`, which assumes the tree was clean. Pinned by
+                // `db::tests::the_recorder_never_assumes_a_clean_build`, which scans this
+                // file — so do not name that env var here, even in a comment.
+                db::BuildProvenance::current(),
+                head_sha.as_deref(),
+                &self.session_id,
+                input_json.as_deref(),
+                output_json.as_deref(),
+                cc_session_id,
+                friction_target.as_deref(),
+                overflow_tokens,
+                err_family,
+                Some(project_root_str.as_str()),
+                Some(started_at),
+                // Resolved once by the server from the companion's principal stamp, exactly
+                // as `cc_session_id` above and for the reason its doc names — a second
+                // resolution site is the defect that field already paid for.
+                self.agent_id.as_deref(),
+                db::BufferLinkage {
+                    emitted: emitted_output_id.as_deref(),
+                    reads: read_output_ids.as_deref(),
+                },
+                // Keyed on the TOOL, not on the presence of an `effect` key: another tool's
+                // input carrying one declares nothing. Shares `declared_effect` with the tool's
+                // own validation, so the recorder and the refusal agree on what a class is.
+                (tool_name == "run_command")
+                    .then(|| crate::tools::run_command::declared_effect(input))
+                    .flatten(),
+                // Extracted unconditionally, never behind `self.debug` — same rationale as
+                // the buffer linkage above: this is a column, not something a debug-only
+                // query could derive after the fact.
+                db::MeasurementLinkage {
+                    tool_use_id: self.tool_use_id.as_deref(),
+                    // Drained from the task-local sink by `record_content`, never
+                    // behind `self.debug`, for the same reason as `tool_use_id`.
+                    deliveries_json,
+                    observed_changed,
+                    // Drained from the task-local attribution sink by `record_content`, never
+                    // behind `self.debug`, for the same reason: a column, not a debug-only fact.
+                    attribution_outcome: attribution.map(|r| r.outcome.as_column()),
+                    attribution_ms: attribution.map(|r| r.elapsed_ms),
+                    output_bytes: facts.output_bytes,
+                    command_exit: facts.command_exit,
+                    command_timed_out: facts.command_timed_out,
+                    command_held: facts.command_held,
+                    client_name: self.client_name.as_deref(),
+                },
+            )
+            .with_context(|| {
+                format!("inserting usage row (attempt started {attempt_started_at} UTC)")
+            })?;
+            Ok(conn)
+        };
+        let conn = match write() {
+            Err(error)
+                if matches!(
+                    error.downcast_ref::<rusqlite::Error>(),
+                    Some(rusqlite::Error::SqliteFailure(code, _))
+                        if matches!(
+                            code.code,
+                            rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+                        )
+                ) =>
+            {
+                // The row was not inserted. Give a competing writer a chance to release
+                // the lock before allowing one more attempt, without re-running the tool.
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                write()?
+            }
+            result => result?,
+        };
         // A background start: the job ends later, so its row cannot hold the exit now. Hand the
         // row to `job_ends`, which writes the exit when the supervisor reports it, or now when
         // the job has already ended.
@@ -1385,6 +1413,97 @@ mod content_tests {
             "wait_ms is a whole number: {log:?}"
         );
         assert_eq!(log.lines().count(), 1, "one dropped row, one line: {log:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn recorder_retries_a_busy_usage_write_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let recorder = UsageRecorder::new(
+            crate::agent::Agent::new(Some(dir.path().to_path_buf()))
+                .await
+                .unwrap(),
+            false,
+            "mcp-session".into(),
+            "my-cc-session".into(),
+            None,
+            None,
+        );
+        let locker = db::open_db(dir.path()).unwrap();
+        locker.execute_batch("BEGIN IMMEDIATE").unwrap();
+        // The current-thread runtime cannot release the lock while SQLite is
+        // synchronously waiting. The retry's timer gives the peer a turn.
+        let unlock = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            locker.execute_batch("ROLLBACK").unwrap();
+        });
+        tokio::task::yield_now().await;
+
+        let answer = recorder
+            .record_content(
+                "symbols",
+                &serde_json::json!({"name": "marker"}),
+                None,
+                || async { Ok(vec![Content::text("ok")]) },
+            )
+            .await
+            .unwrap();
+        unlock.await.unwrap();
+
+        assert_eq!(answer.len(), 1);
+        let conn = db::open_db(dir.path()).unwrap();
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tool_calls", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1, "the successful retry records one row");
+        assert!(!dir
+            .path()
+            .join(".codescout/usage-dropped-rows.log")
+            .exists());
+    }
+
+    #[tokio::test]
+    async fn recorder_keeps_a_saved_row_when_retention_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let recorder = UsageRecorder::new(
+            crate::agent::Agent::new(Some(dir.path().to_path_buf()))
+                .await
+                .unwrap(),
+            false,
+            "mcp-session".into(),
+            "my-cc-session".into(),
+            None,
+            None,
+        );
+        let conn = db::open_db(dir.path()).unwrap();
+        conn.execute_batch(
+            "INSERT INTO tool_calls (tool_name, called_at, latency_ms, outcome)
+         VALUES ('expired', '2000-01-01', 0, 'success');
+         CREATE TRIGGER refuse_retention BEFORE DELETE ON tool_calls
+         BEGIN SELECT RAISE(ABORT, 'retention refused'); END;",
+        )
+        .unwrap();
+
+        recorder
+            .record_content("symbols", &serde_json::json!({}), None, || async {
+                Ok(vec![Content::text("ok")])
+            })
+            .await
+            .unwrap();
+
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM tool_calls WHERE tool_name = 'symbols'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1, "the new row is committed");
+        assert!(
+            !dir.path()
+                .join(".codescout/usage-dropped-rows.log")
+                .exists(),
+            "a cleanup failure cannot report the committed row as dropped"
+        );
     }
 
     #[tokio::test]
