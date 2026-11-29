@@ -30,7 +30,6 @@ fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_with_the_line_to_commi
     committed_checkout(&root, &[("docs/plan.md", "# Plan\n")]);
     let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
         .with_current_project(Arc::new(plain(&root)))
-        .with_derived_reads()
         .build();
     assert!(
         derived_checkout(&ctx).unwrap().is_none(),
@@ -55,9 +54,7 @@ fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_with_the_line_to_commi
 
 #[test]
 fn a_write_with_no_project_is_refused() {
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_derived_reads()
-        .build();
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
     assert!(ctx.current_project.is_none());
 
     let msg = refusal(&ctx);
@@ -86,25 +83,6 @@ fn an_opted_in_checkout_gives_its_project() {
     let project = derived_checkout_for_write(&ctx).unwrap();
 
     assert_eq!(project.git_root, root);
-}
-
-#[test]
-fn a_context_that_does_not_read_the_derived_index_is_refused_with_the_line_to_commit() {
-    // The MCP server and the command line build every context with `DerivedSource::Checkout`
-    // (`build_tool_context_with`), so this state is a test context's. The guard asks
-    // `derived_checkout`, which answers `None` for it whatever the checkout holds, and the one
-    // refusal for a `None` is the "has not opted in" text: this test pins that the guard does not
-    // let such a context write. It goes with `DerivedSource::Absent` (E7e).
-    let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_current_project(Arc::new(plain(&root)))
-        .build();
-    assert_eq!(ctx.derived, super::DerivedSource::Absent, "precondition");
-
-    let msg = refusal(&ctx);
-
-    assert!(msg.contains("has not opted in"), "{msg}");
-    assert!(msg.contains(IGNORE_LINE), "{msg}");
 }
 
 #[test]
@@ -242,7 +220,6 @@ async fn every_guarded_write_action_of_doc_is_refused_where_the_checkout_has_not
     for (leg, root) in [("plain", &plain_root), ("info/exclude", &excluded_root)] {
         let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_current_project(Arc::new(plain(root)))
-            .with_derived_reads()
             .build();
         assert!(
             derived_checkout(&ctx).unwrap().is_none(),
@@ -322,7 +299,6 @@ async fn a_create_with_bad_arguments_on_a_checkout_that_has_not_opted_in_gets_th
     committed_checkout(&root, &[("docs/plan.md", "# Plan\n")]);
     let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
         .with_current_project(Arc::new(plain(&root)))
-        .with_derived_reads()
         .build();
     assert!(derived_checkout(&ctx).unwrap().is_none(), "precondition");
 

@@ -1311,12 +1311,10 @@ mod tests {
             &[(".gitignore", &format!("{IGNORE_LINE}\n"))],
         );
         let mut project = crate::librarian::tools::testfixture::plain(&root);
-        let mut builder = TestToolContextBuilder::new(catalog)
-            .with_root(Root {
-                name: "r".into(),
-                path: root.clone(),
-            })
-            .with_derived_reads();
+        let mut builder = TestToolContextBuilder::new(catalog).with_root(Root {
+            name: "r".into(),
+            path: root.clone(),
+        });
         if rows_kept {
             project.umbrella = Some("u".into());
             builder = builder.with_umbrellas(

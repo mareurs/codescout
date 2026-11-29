@@ -126,7 +126,7 @@ async fn doctor_scope_project_corpus_is_the_sessions_checkout() {
     let base = base_of(&tmp);
     let alpha = member(&base, "alpha", "alpha", &[("docs/notes/fence.md", FENCE)]);
     let sib = member(&base, "sib", "sib", &[("docs/notes/sib-fence.md", FENCE)]);
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[], true);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[]);
 
     let report = call(&ctx, json!({"scope": "project"})).await.unwrap();
 
@@ -216,7 +216,7 @@ async fn doctor_scope_umbrella_corpus_is_every_member() {
     let base = base_of(&tmp);
     let alpha = member(&base, "alpha", "alpha", &[("docs/notes/fence.md", FENCE)]);
     let sib = member(&base, "sib", "sib", &[("docs/notes/sib-fence.md", FENCE)]);
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[], true);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[]);
 
     let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
 
@@ -334,7 +334,7 @@ async fn doctor_umbrella_serves_each_member_from_its_own_store_and_says_so() {
             .with_abs_path(dsib.join("docs/notes/d-fence.md"))
             .build(),
     ];
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &dsib, &osib], &catalog, true);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &dsib, &osib], &catalog);
 
     let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
 
@@ -411,7 +411,6 @@ async fn doctor_umbrella_reports_a_pending_and_a_failed_member() {
         in_umbrella(&alpha),
         &[&alpha, &broken, &badgit, &slow],
         &[],
-        true,
         Some(2),
     );
 
@@ -489,13 +488,7 @@ async fn doctor_names_a_pending_and_a_failed_member_and_reads_none_of_their_rows
     let slow = member(&base, "slow", "slow", &fence);
     open_fresh(&alpha).unwrap();
     // 2 s: a fan-out budget of 1 s.
-    let ctx = umbrella_ctx_with(
-        in_umbrella(&alpha),
-        &[&alpha, &badgit, &slow],
-        &[],
-        true,
-        Some(2),
-    );
+    let ctx = umbrella_ctx_with(in_umbrella(&alpha), &[&alpha, &badgit, &slow], &[], Some(2));
     let file_row = |id: &str, root: &Path, rel: &str| {
         TestArtifactRowBuilder::new(id)
             .with_abs_path(root.join(rel))
@@ -588,7 +581,7 @@ async fn a_checkout_that_has_not_opted_in_is_in_served_and_not_in_not_run() {
         &[("docs/a/dup.md", KEY_DOC), ("docs/b/dup.md", KEY_DOC)],
     );
     let osib = member_not_opted_in(&base, "osib", "osib");
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &osib], &[], true);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &osib], &[]);
 
     let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
 
@@ -709,7 +702,6 @@ async fn a_report_with_one_stopped_member_keys_the_row_checks_and_names_that_mem
             name: "m1".into(),
             path: sib.clone(),
         })
-        .with_derived_reads()
         .build();
     assert!(!old_rows_maintained(&ctx, &alpha), "precondition: alpha");
     assert!(old_rows_maintained(&ctx, &sib), "precondition: sib");
@@ -792,7 +784,6 @@ fn cited_sibling_ctx(sib_kept: bool) -> (tempfile::TempDir, PathBuf, PathBuf, To
             name: "m1".into(),
             path: sib.clone(),
         })
-        .with_derived_reads()
         .build();
     (tmp, alpha, sib, ctx)
 }
@@ -897,7 +888,7 @@ async fn doctor_umbrella_runs_the_key_checks_per_checkout() {
         "sib",
         &[("docs/a/twin.md", KEY_DOC), ("docs/b/twin.md", KEY_DOC)],
     );
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[], true);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[]);
 
     let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
 
@@ -985,13 +976,13 @@ async fn the_validity_exposure_counts_citations_across_the_umbrella() {
         .build()];
 
     let across = call(
-        &umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &ledger_row, true),
+        &umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &ledger_row),
         json!({"scope": "project"}),
     )
     .await
     .unwrap();
     let alone = call(
-        &umbrella_ctx(in_umbrella(&alpha), &[&alpha], &ledger_row, true),
+        &umbrella_ctx(in_umbrella(&alpha), &[&alpha], &ledger_row),
         json!({"scope": "project"}),
     )
     .await
@@ -1113,7 +1104,7 @@ async fn served_names_an_opted_in_checkout_and_one_that_has_not_opted_in() {
         &[(".gitignore", "target/\n"), ("docs/n.md", KEY_DOC)],
     );
     let not_opted_in = call(
-        &umbrella_ctx(plain(&old_root), &[&old_root], &[], true),
+        &umbrella_ctx(plain(&old_root), &[&old_root], &[]),
         json!({}),
     )
     .await
@@ -1143,7 +1134,7 @@ async fn cross_root_cites_come_from_the_derived_cross_repo_edges() {
         &[("docs/notes/a.md", cites.as_str())],
     );
     let sib = member(&base, "sib", "sib", &[("docs/notes/target.md", KEY_DOC)]);
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[], true);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[]);
 
     let project = call(&ctx, json!({"scope": "project"})).await.unwrap();
     let umbrella = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
@@ -1168,7 +1159,7 @@ async fn the_zero_cross_root_cites_hint_names_the_derived_edges_on_the_derived_p
         &[("docs/notes/a.md", cites.as_str())],
     );
     let sib = member(&base, "sib", "sib", &[("docs/notes/target.md", KEY_DOC)]);
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[], true);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[]);
 
     let umbrella = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
 
@@ -1223,7 +1214,7 @@ async fn a_cited_document_of_a_derived_sibling_is_admitted_at_scope_project() {
             ("docs/notes/other.md", FENCE),
         ],
     );
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[], true);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[]);
 
     let report = call(&ctx, json!({"scope": "project"})).await.unwrap();
 
@@ -1262,7 +1253,7 @@ async fn a_sibling_that_has_not_opted_in_reports_no_finding_even_when_cited() {
             .with_abs_path(osib.join("docs/notes/other.md"))
             .build(),
     ];
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &osib], &catalog, true);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &osib], &catalog);
 
     let report = call(&ctx, json!({"scope": "project"})).await.unwrap();
 
@@ -1313,7 +1304,7 @@ async fn a_sibling_citing_an_entry_of_a_worktree_sessions_repository_still_price
         umbrella: Some("u".into()),
         ..project
     };
-    let ctx = umbrella_ctx(project, &[&main, &sib], &[], true);
+    let ctx = umbrella_ctx(project, &[&main, &sib], &[]);
 
     let report = call(&ctx, json!({})).await.unwrap();
 
@@ -1360,13 +1351,13 @@ async fn a_qualified_citation_of_another_repository_is_not_credited_to_the_citer
     let silent = member(&base, "sib-empty", "sib", &[("docs/notes/n.md", KEY_DOC)]);
 
     let both = call(
-        &umbrella_ctx(in_umbrella(&alpha), &[&alpha, &defining], &[], true),
+        &umbrella_ctx(in_umbrella(&alpha), &[&alpha, &defining], &[]),
         json!({"scope": "project"}),
     )
     .await
     .unwrap();
     let control = call(
-        &umbrella_ctx(in_umbrella(&alpha), &[&alpha, &silent], &[], true),
+        &umbrella_ctx(in_umbrella(&alpha), &[&alpha, &silent], &[]),
         json!({"scope": "project"}),
     )
     .await
@@ -1453,7 +1444,7 @@ async fn a_tracked_home_in_a_member_that_has_not_opted_in_yields_no_finding() {
         .with_abs_path(osib.join("docs/plan.md"))
         .with_status("fixed")
         .build();
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &osib], &[in_osib], true);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &osib], &[in_osib]);
 
     let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
 
@@ -1466,7 +1457,7 @@ async fn a_tracked_home_in_a_member_that_has_not_opted_in_yields_no_finding() {
         .with_abs_path(base.join("elsewhere/plan.md"))
         .with_status("fixed")
         .build();
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &osib], &[elsewhere], true);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &osib], &[elsewhere]);
     let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
     assert_eq!(
         rows(&report, "terminal_status_with_caveat").len(),
@@ -1485,7 +1476,7 @@ async fn an_admit_only_old_row_of_a_member_that_has_not_opted_in_is_not_reported
     let base = base_of(&tmp);
     let alpha = member(&base, "alpha", "alpha", &[("docs/notes/a.md", KEY_DOC)]);
     let osib = member_not_opted_in(&base, "osib", "osib");
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &osib], &[], true);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &osib], &[]);
     let commit = |hash: &str, root: &std::path::Path| {
         ctx.catalog
             .lock()

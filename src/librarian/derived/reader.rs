@@ -1378,8 +1378,7 @@ mod tests {
                 .with_current_project(Arc::new(CurrentProject {
                     umbrella: Some(name),
                     ..plain(&root)
-                }))
-                .with_derived_reads();
+                }));
             for (n, m) in member_roots.into_iter().enumerate() {
                 builder = builder.with_root(Root {
                     name: format!("m{n}"),

@@ -568,7 +568,6 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
             path: root.clone(),
         })
         .with_current_project(Arc::new(plain(&root)))
-        .with_derived_reads()
         .build();
     let id = id_at(&root, ALPHA);
     let file_before = std::fs::read(root.join(ALPHA)).unwrap();
@@ -616,7 +615,6 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
             path: root.clone(),
         })
         .with_current_project(Arc::new(plain(&root)))
-        .with_derived_reads()
         .build();
     let file_before = std::fs::read(root.join(ALPHA)).unwrap();
     let catalog_before = catalog_snapshot(&ctx, &root);
@@ -663,7 +661,6 @@ fn ctx_with_rules(project: CurrentProject, rows: &[ArtifactRow]) -> ToolContext 
             path: project.git_root.clone(),
         })
         .with_current_project(Arc::new(project))
-        .with_derived_reads()
         .with_rules(crate::librarian::classify::load_rules(RULES).unwrap())
         .build()
 }

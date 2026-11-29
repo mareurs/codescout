@@ -2773,7 +2773,6 @@ mod tests {
                 members: vec![ws.clone(), sibling],
             }])
             .with_current_project(Arc::new(plain(&ws)))
-            .with_derived_reads()
             .with_temp_guard(env)
             .build();
         assert!(

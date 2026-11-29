@@ -627,8 +627,8 @@ fn member_docs(
 /// (E4d-R17), and never refuse the report for them (E4d-R14).
 ///
 /// A repository that has not opted in is a member of the plan served by nothing
-/// ([`Source::NotOptedIn`]), whatever its umbrella's members have done; a context that does not
-/// read derived is refused ([`no_derived_read_refusal`]). Otherwise every member of
+/// ([`Source::NotOptedIn`]), whatever its umbrella's members have done; a context with no project
+/// is refused ([`refuse_no_project`](crate::librarian::tools::refuse_no_project)). Otherwise every member of
 /// [`plan_members`] is served from its own derived index (E4d-R16): the members that opted in are
 /// read by one fan-out against one deadline ([`read_members`], half the tool timeout), and a member
 /// that is pending at the deadline, whose index cannot be read, or whose opt-in git cannot read is
@@ -660,16 +660,16 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Resu
         .copied()
         .filter(|c| c.is_row_upkeep())
         .collect();
+    crate::librarian::tools::refuse_no_project(ctx)?;
     let (cp, session_opt_in) = match crate::librarian::tools::derived_checkout(ctx) {
         // A checkout that has not opted in (E7e-1) is a member like the others: served by nothing,
-        // named in `served`, its rows not checked. A context that does not read derived (a test's)
-        // has no member to name.
+        // named in `served`, its rows not checked.
         Ok(None) => match (
             crate::librarian::tools::unopted_session(ctx),
             ctx.current_project.as_deref(),
         ) {
             (Some((_, no_git)), Some(cp)) => (cp, Ok(OptIn::NotOptedIn { no_git })),
-            _ => return Err(crate::librarian::tools::no_derived_read_refusal()),
+            _ => anyhow::bail!("internal: a session that has not opted in has no checkout to name"),
         },
         Ok(Some(project)) => (project, Ok(OptIn::Read)),
         // `derived_checkout` refuses only with a current project (it answers `None` first

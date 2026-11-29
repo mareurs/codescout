@@ -661,7 +661,6 @@ async fn site_doctor(fx: &Fx) -> bool {
             },
         ))
         .with_umbrellas(super::testfixture::rows_kept_umbrella(&g))
-        .with_derived_reads()
         .build();
     seed(&ctx, &fx.md, None);
     // A terminal bug row, so `terminal_status_with_caveat` (a scan that reads through the scope's
@@ -708,7 +707,6 @@ async fn site_link_scan(fx: &Fx) -> bool {
                 umbrella: None,
             },
         ))
-        .with_derived_reads()
         .build();
     match link_scan::call(&ctx, json!({})).await {
         Ok(out) => out["legacy_forms"]["items"]

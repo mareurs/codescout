@@ -683,7 +683,6 @@ async fn a_monorepo_subproject_create_rows_its_path_below_the_git_root() {
             })
             .with_umbrellas(umbrellas)
             .with_current_project(Arc::new(project))
-            .with_derived_reads()
             .with_rules(crate::librarian::classify::load_rules(SUB_RULES).unwrap())
             .build()
     };
@@ -931,7 +930,6 @@ async fn a_derived_create_on_a_stopped_checkout_asks_the_temp_guard_only_for_a_r
             path: root.clone(),
         })
         .with_current_project(Arc::new(plain(&root)))
-        .with_derived_reads()
         .with_temp_guard(env)
         .build();
     assert!(!old_rows_maintained(&ctx, &root), "precondition");
@@ -1051,7 +1049,6 @@ fn not_opted_ctx(root: &Path, rows: &[&str]) -> ToolContext {
             path: root.to_path_buf(),
         })
         .with_current_project(Arc::new(plain(root)))
-        .with_derived_reads()
         .build()
 }
 
@@ -1210,7 +1207,6 @@ fn two_root_ctx(root: &Path, other_path: &Path) -> ToolContext {
             path: other_path.to_path_buf(),
         })
         .with_current_project(Arc::new(plain(root)))
-        .with_derived_reads()
         .build()
 }
 
@@ -1337,7 +1333,6 @@ async fn a_repo_naming_the_git_root_of_a_subproject_session_is_refused_with_the_
             abs_path: root.join("sub"),
             ..plain(&root)
         }))
-        .with_derived_reads()
         .build();
     let before = tree_listing(&root);
 

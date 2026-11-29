@@ -85,28 +85,26 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     )?;
     match scope {
         Scope::Project | Scope::Repo => {
-            let project = super::require_derived_read(ctx)?;
+            let project = super::derived_checkout_for_read(ctx)?;
             derived_checkout_state(ctx, &a, project, scope, scope_fallback).await
         }
-        Scope::Umbrella | Scope::All => match derived_members(ctx, scope)? {
-            Some(members) if members.checkouts.is_empty() => {
+        Scope::Umbrella | Scope::All => {
+            let members = derived_members(ctx, scope)?;
+            if members.checkouts.is_empty() {
                 let name = if scope == Scope::All {
                     "all"
                 } else {
                     "umbrella"
                 };
-                Err(super::umbrella_refusal(name, &members))
+                return Err(super::umbrella_refusal(name, &members));
             }
-            Some(members) => {
-                let mut response =
-                    derived_members_state(ctx, &a, &members, scope, scope_fallback).await?;
-                if !members.not_opted_in.is_empty() {
-                    mark_skipped_members(&mut response, &members.not_opted_in, &members.no_git);
-                }
-                Ok(response)
+            let mut response =
+                derived_members_state(ctx, &a, &members, scope, scope_fallback).await?;
+            if !members.not_opted_in.is_empty() {
+                mark_skipped_members(&mut response, &members.not_opted_in, &members.no_git);
             }
-            None => Err(super::no_derived_read_refusal()),
-        },
+            Ok(response)
+        }
     }
 }
 
@@ -358,7 +356,7 @@ fn read_checkout(fresh: &Fresh, plan: &CheckoutPlan, filters: &Filters) -> Resul
 
 /// The `scope` block of the answer, as the old path gives it.
 fn applied_scope(ctx: &ToolContext, scope: Scope) -> Result<Value> {
-    let (_, applied) = apply_scope(None, scope, &ctx.workspace, ctx.current_project.as_deref())?;
+    let applied = apply_scope(scope, &ctx.workspace, ctx.current_project.as_deref())?;
     Ok(applied.to_json())
 }
 
@@ -1056,7 +1054,7 @@ mod tests {
         let text = doc("spec", "active");
         let alpha = fdt::member(&base, "alpha", "alpha", &[("docs/a.md", &text)]);
         let beta = fdt::member(&base, "beta-dir", "beta", &[("notes/b.md", &text)]);
-        let ctx = fdt::umbrella_ctx(fdt::in_umbrella(&alpha), &[&alpha, &beta], &[], true);
+        let ctx = fdt::umbrella_ctx(fdt::in_umbrella(&alpha), &[&alpha, &beta], &[]);
 
         let v = state(&ctx, json!({"scope": "umbrella", "timestamp": i64::MAX})).await;
         let a = artifact(&v, &alpha, "docs/a.md");
@@ -1353,7 +1351,7 @@ mod tests {
             "beta",
             &[("notes/b.md", &b), ("notes/b2.md", &text)],
         );
-        let ctx = fdt::umbrella_ctx(fdt::in_umbrella(&alpha), &[&alpha, &beta], &[], true);
+        let ctx = fdt::umbrella_ctx(fdt::in_umbrella(&alpha), &[&alpha, &beta], &[]);
 
         let v = state(&ctx, json!({"scope": "umbrella", "timestamp": i64::MAX})).await;
         assert_eq!(
@@ -1514,7 +1512,7 @@ mod tests {
         fdt::commit_at(&beta, &[("docs/a.md", &text)], T1);
         fdt::commit_at(&beta, &[("docs/c.md", &text)], T2);
         let beta_c2 = head_of(&beta);
-        let ctx = fdt::umbrella_ctx(fdt::in_umbrella(&alpha), &[&alpha, &beta], &[], true);
+        let ctx = fdt::umbrella_ctx(fdt::in_umbrella(&alpha), &[&alpha, &beta], &[]);
 
         let v = state(
             &ctx,
@@ -1584,13 +1582,7 @@ mod tests {
         let slow = fdt::member(&base, "slow", "slow", &[("docs/s.md", &text)]);
         open_fresh(&alpha).unwrap();
         // 4 s: a budget of 2 s, ample for the current index of `alpha`.
-        let ctx = fdt::umbrella_ctx_with(
-            fdt::in_umbrella(&alpha),
-            &[&alpha, &slow],
-            &[],
-            true,
-            Some(4),
-        );
+        let ctx = fdt::umbrella_ctx_with(fdt::in_umbrella(&alpha), &[&alpha, &slow], &[], Some(4));
         let started = std::time::Instant::now();
         let v = MEMBER_OPENER
             .scope(
@@ -1645,7 +1637,6 @@ mod tests {
             fdt::in_umbrella(&alpha),
             &[&alpha, &beta, &gamma, &notes],
             &[fdt::old_row(&gamma, "docs/old-only.md", "Old only")],
-            true,
         );
 
         let v = state(
@@ -1691,7 +1682,6 @@ mod tests {
             fdt::in_umbrella(&beta),
             &[&beta, &gamma],
             &[fdt::old_row(&gamma, "docs/old-only.md", "Old only")],
-            true,
         );
 
         let e = call(&ctx, json!({"scope": "umbrella", "timestamp": 12345}))
@@ -1722,7 +1712,7 @@ mod tests {
         let alpha = fdt::member(&base, "alpha", "alpha", &[("docs/plan.md", fdt::PLAN)]);
         let broken = fdt::member(&base, "broken", "broken", &[("docs/x.md", fdt::PLAN)]);
         std::fs::write(broken.join(".git/HEAD"), "not a reference\n").unwrap();
-        let ctx = fdt::umbrella_ctx(fdt::in_umbrella(&alpha), &[&alpha, &broken], &[], true);
+        let ctx = fdt::umbrella_ctx(fdt::in_umbrella(&alpha), &[&alpha, &broken], &[]);
 
         let e = call(
             &ctx,
@@ -1790,7 +1780,7 @@ mod tests {
             umbrella: Some("u".into()),
             ..project
         };
-        let ctx = fdt::umbrella_ctx(project, &[&main, &beta], &[], true);
+        let ctx = fdt::umbrella_ctx(project, &[&main, &beta], &[]);
         let v = state(&ctx, json!({"scope": "umbrella", "timestamp": i64::MAX})).await;
         assert_eq!(
             artifact(&v, &wt, "docs/A_Doc.md")["id"],

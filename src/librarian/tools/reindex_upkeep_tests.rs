@@ -87,7 +87,6 @@ fn session(project: CurrentProject, umbrellas: Vec<Umbrella>) -> ToolContext {
         })
         .with_umbrellas(umbrellas)
         .with_current_project(Arc::new(project))
-        .with_derived_reads()
         .with_embedding(Arc::new(EmbeddingService::new(CountingEmbedder::new(4))))
         .with_derived_vectors(Arc::new(InMemoryDerivedFactory::new(store)))
         .build()
@@ -260,7 +259,6 @@ async fn a_target_with_no_git_repository_is_refused_as_not_a_git_repository() {
             name: "r".into(),
             path: dir.clone(),
         })
-        .with_derived_reads()
         .build();
     let err = super::reindex::call(&ctx, json!({"scope": "all"}))
         .await

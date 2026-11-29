@@ -507,8 +507,8 @@ pub struct UmbrellaEmbedReport {
 /// The derived phase over every opted-in member of the session's umbrella, one after another (the
 /// embedder is the bottleneck, so there is nothing to win by overlapping them).
 ///
-/// `None` when the call does not read derived or no member has opted in: the output is then the
-/// old phase's alone. A member whose phase cannot start is its entry's `errors`; the others still
+/// `None` when there is no current project or no member has opted in: the output is then the old
+/// phase's alone. A member whose phase cannot start is its entry's `errors`; the others still
 /// run. Each member is run as a project of its own, rooted at its git root: a linked-worktree
 /// session's own checkout is already the member ([`derived_members`](super::scope::derived_members)).
 /// No catalog lock is held here or across a member's run.
@@ -517,9 +517,9 @@ pub async fn run_umbrella(
     svc: &EmbeddingService,
     reembed: bool,
 ) -> Option<UmbrellaEmbedReport> {
+    let current = ctx.current_project.as_deref()?;
     let members = match super::scope::derived_members(ctx, super::scope::Scope::Umbrella) {
-        Ok(Some(members)) => members,
-        Ok(None) => return None,
+        Ok(members) => members,
         Err(e) => {
             return Some(UmbrellaEmbedReport {
                 errors: vec![format!("the derived embed did not run: {e}")],
@@ -527,7 +527,6 @@ pub async fn run_umbrella(
             })
         }
     };
-    let current = ctx.current_project.as_deref()?;
     if members.checkouts.is_empty() {
         return None;
     }
@@ -621,7 +620,6 @@ mod tests {
                 path: project.git_root.clone(),
             })
             .with_current_project(Arc::new(project))
-            .with_derived_reads()
             .with_embedding(Arc::new(svc));
         if let Some(store) = store {
             b = b.with_derived_vectors(Arc::new(InMemoryDerivedFactory::new(store)));
@@ -1510,7 +1508,6 @@ mod tests {
             self.catalog_rows.lock().push(rows);
             let reader = TestToolContextBuilder::new(cat)
                 .with_current_project(Arc::new(plain(&self.root)))
-                .with_derived_reads()
                 .build();
             let status = super::super::status::call(&reader, json!({}))
                 .await
@@ -1595,7 +1592,6 @@ mod tests {
 
         let reader = TestToolContextBuilder::new(Catalog::open(&db).unwrap())
             .with_current_project(Arc::new(plain(&root)))
-            .with_derived_reads()
             .build();
         let after = super::super::status::call(&reader, json!({}))
             .await

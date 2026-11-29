@@ -577,7 +577,6 @@ pub async fn build_tool_context_with(
         // Every MCP context reads a checkout's derived index where its repository has opted
         // in (E4a-R4, E4a-R17). No switch: the integration branch is not released before the
         // cutover window (E4a-R22).
-        derived: tools::DerivedSource::Checkout,
         // The boot context answers no call; `derive_ctx` sets each call's from its project.
         tool_timeout_secs: crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
         // Likewise: `derive_ctx` sets each MCP call's, and the CLI sets its own from the project

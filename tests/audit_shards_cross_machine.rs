@@ -56,7 +56,6 @@ fn ctx_for(
         rules: Arc::new(vec![]),
         temp_guard: codescout::librarian::tools::TempGuardEnv::from_env(),
         progress: None,
-        derived: codescout::librarian::tools::DerivedSource::Absent,
         tool_timeout_secs: codescout::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
         write_lock_timeout_secs: codescout::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
         embedding: None,

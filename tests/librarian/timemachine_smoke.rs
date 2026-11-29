@@ -25,7 +25,6 @@ fn mk_ctx(tmp_root: std::path::PathBuf) -> ToolContext {
     ctx_over(
         Arc::new(parking_lot::Mutex::new(Catalog::open_in_memory().unwrap())),
         tmp_root,
-        codescout::librarian::tools::DerivedSource::Absent,
         None,
         vec![],
     )
@@ -35,7 +34,6 @@ fn mk_ctx(tmp_root: std::path::PathBuf) -> ToolContext {
 fn ctx_over(
     catalog: Arc<parking_lot::Mutex<Catalog>>,
     tmp_root: std::path::PathBuf,
-    derived: codescout::librarian::tools::DerivedSource,
     current_project: Option<Arc<codescout::librarian::current_project::CurrentProject>>,
     umbrellas: Vec<codescout::librarian::workspace::Umbrella>,
 ) -> ToolContext {
@@ -64,7 +62,6 @@ fn ctx_over(
         // env is correct here because this test writes only under its own TempDir.
         temp_guard: codescout::librarian::tools::TempGuardEnv::from_env(),
         progress: None,
-        derived,
         tool_timeout_secs: codescout::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
         write_lock_timeout_secs: codescout::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
     }
@@ -73,11 +70,11 @@ fn ctx_over(
 /// Opt the checkout at `root` in to the derived index: a git repository whose committed root
 /// `.gitignore` holds the derived catalog's line, with the files made so far committed. Returns a
 /// session of that checkout over `ctx`'s catalog, as production builds one
-/// (`DerivedSource::Checkout` and a current project): what `create`, `event_create` and `link`
+/// (a current project): what `create`, `event_create` and `link`
 /// need to write (E7c-1). Its workspace holds an umbrella with a member that has no git
 /// repository, so the checkout's old-catalog rows are kept (`old_rows_maintained`) and a
-/// `create` rows its document, which the reads below find. They stay on `ctx`, which reads the
-/// old catalog this test asserts on.
+/// `create` rows its document, which the reads below find. They stay on `ctx`, which has no
+/// project and whose old catalog this test asserts on.
 fn opted_in_session(ctx: &ToolContext, root: &std::path::Path) -> ToolContext {
     let git = |args: &[&str]| {
         let out = std::process::Command::new("git")
@@ -110,7 +107,6 @@ fn opted_in_session(ctx: &ToolContext, root: &std::path::Path) -> ToolContext {
     ctx_over(
         ctx.catalog.clone(),
         root.to_path_buf(),
-        codescout::librarian::tools::DerivedSource::Checkout,
         Some(Arc::new(
             codescout::librarian::current_project::CurrentProject {
                 abs_path: root.to_path_buf(),
@@ -151,15 +147,15 @@ async fn create_artifact(
     codescout::librarian::ids::artifact_id_from_abs(&root.join(rel_path))
 }
 
-// PARKED until E8: the reads below go through `ctx`, which reads the old catalog, and the point
-// readers have no old-catalog arm any more. The tracker is a root `CLAUDE.md`, whose events are
+// PARKED until E8: the reads below go through `ctx`, which has no project and reads the old
+// catalog, and the point readers have no old-catalog arm. The tracker is a root `CLAUDE.md`, whose events are
 // recorded in rows only (no text twin): those rows go with the old catalog in E8, and the events
 // have no derived home, so the same reads through `writer` find nothing. Reading this chain over
 // the derived index needs a tracker whose events are sections of its file, and then the `fresh`
 // answers below meet the open bug
 // 2026-11-24-freshness-reads-a-reviewed-event-as-stale-when-the-event-is.
 #[tokio::test]
-#[ignore = "reads the old catalog through an Absent context, which the point readers refuse; waits for E8"]
+#[ignore = "reads the old catalog through a context with no project, which the point readers refuse; waits for E8"]
 async fn timemachine_full_chain() {
     let tmp = TempDir::new().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap();

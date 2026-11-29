@@ -455,18 +455,17 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let (read_checkout, opted_in_members, skipped_members) = match read_scope {
         super::DerivedScope::Checkout(project) => (Some(project), None, None),
         // E4b2-R9: at scope `umbrella` (which `all` is aliased to when the project has one) a call
-        // of a context that reads derived reads the indexes of the umbrella's member checkouts that
+        // reads the indexes of the umbrella's member checkouts that
         // have opted in. A member that has not (no git, an unborn `HEAD`, no committed ignore line)
         // is skipped and named in the response (E7e-1 R5); with no member opted in the call is
         // refused. E5c-R1: a semantic call reads them too, through the members' vector stores, when
-        // the context has a derived vector store and an embedder. Decided here, before the old
-        // catalog is read and the query embedded: it reads `workspace.toml` and git only.
+        // the context has a derived vector store and an embedder. Decided here, before the query
+        // is embedded: it reads `workspace.toml` and git only.
         super::DerivedScope::Members(members) => {
             let skipped = (!members.not_opted_in.is_empty())
                 .then(|| (members.not_opted_in.clone(), members.no_git.clone()));
             (None, Some(members), skipped)
         }
-        super::DerivedScope::Absent => return Err(super::no_derived_read_refusal()),
     };
 
     // Resolve semantic query → embedding vector (if requested and available). A semantic page is
@@ -573,7 +572,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // about the project you are in, and widening is a `scope` param away — the
     // response's `more_in_repo` hint names the next rung.
     let current = ctx.current_project.as_deref();
-    let (_, applied) = apply_scope(base.clone(), effective_scope, &ctx.workspace, current)?;
+    let applied = apply_scope(effective_scope, &ctx.workspace, current)?;
 
     // E4a-R9: a structured `find` at effective scope `project` lists the checkout's committed
     // files and working tree from its derived index; at scope `repo` it lists the whole checkout

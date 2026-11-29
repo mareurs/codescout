@@ -71,9 +71,8 @@ pub(crate) fn key_fields(action: &str) -> &'static [&'static str] {
 /// derived index (E4a-R14, E4b2-R3), and a derived-write action (`DERIVED_WRITE_ACTIONS`) its own
 /// key fields, with `event_create`'s nested document fields (E6a-R2, E6b-R26). What this door does
 /// is refuse a derived-read call that has no index to read, before the verb opens anything: a
-/// call with no project, a checkout that has not opted in
-/// ([`derived_checkout_for_read`](super::derived_checkout_for_read)'s refusals), or a context that
-/// does not read the index ([`require_derived_read`](super::require_derived_read)). A field is read
+/// call with no project, or a checkout that has not opted in
+/// ([`derived_checkout_for_read`](super::derived_checkout_for_read)'s refusals). A field is read
 /// only when it is a non-empty string; any other value is left for the verb's own error.
 pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()> {
     let Some(fields) = args.as_object() else {
@@ -96,7 +95,7 @@ pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()
                 .is_some_and(|text| !text.is_empty())
         });
     if names_a_document {
-        super::require_derived_read(ctx)?;
+        super::derived_checkout_for_read(ctx)?;
     }
     Ok(())
 }
@@ -739,13 +738,16 @@ mod tests {
         ] {
             assert_eq!(resolved(&ctx, args.clone()).unwrap(), args);
         }
-        // A `get` is a read: a context with no index to read refuses it, a stray field beside its
+        // A `get` is a read: a checkout with no index to read refuses it, a stray field beside its
         // `id` or not.
         let msg = refusal(
             &ctx,
             json!({"action": "get", "id": "conventions", "dst_id": "conventions"}),
         );
-        assert!(msg.contains("does not read the derived index"), "{msg}");
+        assert!(
+            msg.contains("`doc` reads come from its derived index"),
+            "{msg}"
+        );
     }
 
     /// The actions that read a key in `id` are exactly the ones the schema's `id` description
@@ -1379,9 +1381,18 @@ mod tests {
 
     use crate::librarian::derived::testkit::{linked_worktree, opted_in};
 
-    /// A context plain in `root` whose old catalog holds `rows` (`id`, stored `abs_path`); it reads
-    /// the derived index when `derived` is true.
-    fn ctx_at(root: &Path, rows: &[(&str, String)], derived: bool) -> ToolContext {
+    /// A context plain in a committed repository that has not opted in, and its temp directory.
+    fn not_opted_in_ctx() -> (tempfile::TempDir, ToolContext) {
+        use crate::librarian::derived::testkit::committed_checkout;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+        committed_checkout(&repo, &[("docs/conventions.md", "# C\n")]);
+        let ctx = ctx_at(&repo, &[]);
+        (tmp, ctx)
+    }
+
+    /// A context plain in `root` whose old catalog holds `rows` (`id`, stored `abs_path`).
+    fn ctx_at(root: &Path, rows: &[(&str, String)]) -> ToolContext {
         let cat = Catalog::open_in_memory().unwrap();
         for (id, abs_path) in rows {
             upsert(
@@ -1392,12 +1403,9 @@ mod tests {
             )
             .unwrap();
         }
-        let builder = TestToolContextBuilder::new(cat).with_current_project(Arc::new(plain(root)));
-        if derived {
-            builder.with_derived_reads().build()
-        } else {
-            builder.build()
-        }
+        TestToolContextBuilder::new(cat)
+            .with_current_project(Arc::new(plain(root)))
+            .build()
     }
 
     /// The stored path of `rel` under `root`, spelled as the indexer stores it.
@@ -1451,7 +1459,7 @@ mod tests {
     fn a_key_resolves_to_a_committed_document_the_old_catalog_lacks() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
         std::fs::write(root.join("docs/draft.md"), "# Draft\n").unwrap();
-        let ctx = ctx_at(&root, &[], true);
+        let ctx = ctx_at(&root, &[]);
         let fresh = fresh_of(&root);
 
         for text in ["plan", "[[plan]]", " [[plan]]\n"] {
@@ -1487,10 +1495,9 @@ mod tests {
                 (&live, abs(&root, "docs/plan.md")),
                 (&stale, abs(&root, "docs/old/plan.md")),
             ],
-            true,
         );
-        let no_row = ctx_at(&root, &[], true);
-        let lone_stale = ctx_at(&root, &[(&stale, abs(&root, "docs/old/plan.md"))], true);
+        let no_row = ctx_at(&root, &[]);
+        let lone_stale = ctx_at(&root, &[(&stale, abs(&root, "docs/old/plan.md"))]);
         for ctx in [&with_stale, &no_row, &lone_stale] {
             assert!(derived_checkout(ctx).unwrap().is_some(), "precondition");
             assert_eq!(
@@ -1514,15 +1521,14 @@ mod tests {
 
     /// E6a-R2: a key (or a bracketed key, or a hex id) in the key fields of every write action of
     /// `DERIVED_WRITE_ACTIONS` reaches the verb as typed, with no old row to resolve it, on an
-    /// opted-in checkout and in a context that does not read the derived index (the verb refuses
-    /// that one, `derived_checkout_for_write`); a read action is refused by the door there.
+    /// opted-in checkout.
     #[test]
     fn a_write_by_key_reaches_the_verb_unresolved() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
         let live = id_at(&root, "docs/plan.md");
         let rows = [(live.as_str(), abs(&root, "docs/plan.md"))];
 
-        let open = ctx_at(&root, &rows, true);
+        let open = ctx_at(&root, &rows);
         assert!(derived_checkout(&open).unwrap().is_some());
         // Each action's key fields: `id`, or `link`'s `src_id` and `dst_id`.
         let args_of = |action: &str, field: &str, typed: &str| {
@@ -1541,7 +1547,7 @@ mod tests {
                     );
                 }
                 // No row at all: the door still has nothing to refuse.
-                let no_row = ctx_at(&root, &[], true);
+                let no_row = ctx_at(&root, &[]);
                 assert_eq!(
                     resolved(&no_row, args_of(action, field, "plan")).unwrap()[field],
                     json!("plan"),
@@ -1563,35 +1569,17 @@ mod tests {
                 "rekey_prefix"
             ]
         );
-        // A context that does not read the derived index leaves them to the verb too, and the door
-        // refuses a `get` there.
-        let reads_old = ctx_at(&root, &rows, false);
-        assert!(refusal(&reads_old, json!({"action": "get", "id": "plan"}))
-            .contains("does not read the derived index"));
-        for action in DERIVED_WRITE_ACTIONS {
-            for &field in key_fields(action) {
-                assert_eq!(
-                    resolved(&reads_old, args_of(action, field, "plan")).unwrap()[field],
-                    json!("plan"),
-                    "{action} {field}"
-                );
-            }
-        }
     }
 
     /// E6b Task 9, R26: `append_entry`'s `id` reaches the verb as typed (a key, a bracketed key, a
-    /// hex id), with or without an old row, and in a context that does not read the derived index.
+    /// hex id), with or without an old row.
     #[test]
     fn append_entry_keys_reach_the_verb_unresolved() {
         let (_tmp, root) = opted_in(&[("docs/log.md", "# Log\n")]);
         let live = id_at(&root, "docs/log.md");
         let rows = [(live.as_str(), abs(&root, "docs/log.md"))];
 
-        for ctx in [
-            ctx_at(&root, &rows, true),
-            ctx_at(&root, &[], true),
-            ctx_at(&root, &rows, false),
-        ] {
+        for ctx in [ctx_at(&root, &rows), ctx_at(&root, &[])] {
             for typed in ["log", "[[log]]", " log ", live.as_str()] {
                 let args = resolved(&ctx, json!({"action": "append_entry", "id": typed})).unwrap();
                 assert_eq!(args["id"], json!(typed), "{typed}: left as typed");
@@ -1618,11 +1606,7 @@ mod tests {
                              "also_mutates": mutates}})
         };
 
-        for ctx in [
-            ctx_at(&root, &rows, true),
-            ctx_at(&root, &[], true),
-            ctx_at(&root, &rows, false),
-        ] {
+        for ctx in [ctx_at(&root, &rows), ctx_at(&root, &[])] {
             let typed = args("[[plan]]", "other", ["[[other]]", plan.as_str()]);
             assert_eq!(
                 resolved(&ctx, typed.clone()).unwrap(),
@@ -1633,8 +1617,7 @@ mod tests {
     }
 
     /// E6b Task 11, R26: both of `link`'s key fields (`src_id` and `dst_id`, not only `id`) reach
-    /// the verb as typed, with or without an old row, and in a context that does not read the
-    /// derived index.
+    /// the verb as typed, with or without an old row.
     #[test]
     fn link_keys_reach_the_verb_unresolved() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n"), ("docs/other.md", "# O\n")]);
@@ -1646,11 +1629,7 @@ mod tests {
         ];
         let args = |src: &str, dst: &str| json!({"action": "link", "src_id": src, "dst_id": dst, "rel": "supersedes"});
 
-        for ctx in [
-            ctx_at(&root, &rows, true),
-            ctx_at(&root, &[], true),
-            ctx_at(&root, &rows, false),
-        ] {
+        for ctx in [ctx_at(&root, &rows), ctx_at(&root, &[])] {
             for (src, dst) in [
                 ("plan", "[[other]]"),
                 (" [[plan]] ", other.as_str()),
@@ -1669,7 +1648,7 @@ mod tests {
     #[test]
     fn a_key_two_documents_share_is_refused_naming_both_and_not_reindex() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# A\n"), ("notes/plan.md", "# B\n")]);
-        let ctx = ctx_at(&root, &[], true);
+        let ctx = ctx_at(&root, &[]);
         let fresh = fresh_of(&root);
 
         let msg = read_refusal(&ctx, &fresh, "[[plan]]");
@@ -1684,7 +1663,7 @@ mod tests {
     #[test]
     fn an_unknown_key_is_refused_naming_the_checkout() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-        let ctx = ctx_at(&root, &[], true);
+        let ctx = ctx_at(&root, &[]);
         let fresh = fresh_of(&root);
 
         assert_eq!(
@@ -1703,7 +1682,7 @@ mod tests {
             ("contrib/vendor.md", "# Vendor\n"),
             ("docs/plan.md", "# Plan\n"),
         ]);
-        let ctx = ctx_at(&root, &[], true);
+        let ctx = ctx_at(&root, &[]);
         let fresh = fresh_of(&root);
 
         assert_eq!(
@@ -1728,7 +1707,7 @@ mod tests {
             ("docs/plan.md", "# Plan\n"),
         ]);
         let hex = id_at(&root, "contrib/vendor.md");
-        let ctx = ctx_at(&root, &[(&hex, abs(&root, "contrib/vendor.md"))], true);
+        let ctx = ctx_at(&root, &[(&hex, abs(&root, "contrib/vendor.md"))]);
         let fresh = fresh_of(&root);
 
         let by_key = read_refusal(&ctx, &fresh, "vendor");
@@ -1749,7 +1728,7 @@ mod tests {
             (".codescout/repo.toml", "name = \"home\"\n"),
             ("docs/plan.md", "# Plan\n"),
         ]);
-        let ctx = ctx_at(&root, &[], true);
+        let ctx = ctx_at(&root, &[]);
         let fresh = fresh_of(&root);
 
         assert_eq!(
@@ -1764,7 +1743,7 @@ mod tests {
 
         // With no committed name the index calls the repository `repo`, which names nothing.
         let (_tmp2, unnamed) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-        let ctx = ctx_at(&unnamed, &[], true);
+        let ctx = ctx_at(&unnamed, &[]);
         let fresh = fresh_of(&unnamed);
         assert!(
             read_refusal(&ctx, &fresh, "[[repo/plan]]").contains("names another repository"),
@@ -1779,11 +1758,7 @@ mod tests {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
         let hex = id_at(&root, "docs/plan.md");
         let doubled = format!("{}//docs/plan.md", root.display());
-        let ctx = ctx_at(
-            &root,
-            &[(&hex, abs(&root, "docs/plan.md")), (HEX, doubled)],
-            true,
-        );
+        let ctx = ctx_at(&root, &[(&hex, abs(&root, "docs/plan.md")), (HEX, doubled)]);
         let fresh = fresh_of(&root);
 
         assert_eq!(
@@ -1809,7 +1784,7 @@ mod tests {
     fn a_hex_id_this_checkout_does_not_hold_is_refused() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
         let gone = id_at(&root, "docs/gone.md");
-        let ctx = ctx_at(&root, &[(&gone, abs(&root, "docs/gone.md"))], true);
+        let ctx = ctx_at(&root, &[(&gone, abs(&root, "docs/gone.md"))]);
         let fresh = fresh_of(&root);
 
         // An id naming no file of the checkout: a key, or the checkout that holds it. A row for a
@@ -1875,7 +1850,7 @@ mod tests {
             .collect();
         let borrowed: Vec<(&str, String)> =
             rows.iter().map(|(i, a)| (i.as_str(), a.clone())).collect();
-        let ctx = ctx_at(&root, &borrowed, true);
+        let ctx = ctx_at(&root, &borrowed);
         let fresh = fresh_of(&root);
         for ((id, _), rel) in rows.iter().zip(rels) {
             assert_eq!(
@@ -1968,15 +1943,14 @@ mod tests {
 
     /// E4a-R14: `get` resolves its own `id` over the derived index, so `resolve_doc_refs` leaves it
     /// as given (and the key of `update` and `append_entry`, which have a derived arm), and refuses
-    /// a `get` that has no index to read: a context that does not read the derived index, or a
-    /// repository that has not opted in.
+    /// a `get` that has no index to read: a repository that has not opted in.
     #[test]
     fn resolve_doc_refs_leaves_ids_as_given_and_refuses_a_get_with_no_index_to_read() {
         use crate::librarian::derived::testkit::committed_checkout;
 
         let (_tmp, root) = opted_in(&[("docs/conventions.md", "# C\n")]);
         let rows = [("id-conv", abs(&root, "docs/conventions.md"))];
-        let derived = ctx_at(&root, &rows, true);
+        let derived = ctx_at(&root, &rows);
         assert!(
             derived_checkout(&derived).unwrap().is_some(),
             "precondition: the context reads this checkout's derived index"
@@ -1994,15 +1968,6 @@ mod tests {
             assert_eq!(out["id"], text, "append_entry {text:?}");
         }
 
-        // Without the derived read, the same repository is refused: a point read has no other
-        // source.
-        let old = ctx_at(&root, &rows, false);
-        let refusal_text = refusal(&old, json!({"action": "get", "id": "conventions"}));
-        assert!(
-            refusal_text.contains("does not read the derived index"),
-            "{refusal_text}"
-        );
-
         // A repository that has not opted in is refused at the door, before the verb opens
         // anything (E7e-1).
         let tmp = tempfile::tempdir().unwrap();
@@ -2011,7 +1976,6 @@ mod tests {
         let not_opted_in = ctx_at(
             &plain_repo,
             &[("id-conv", abs(&plain_repo, "docs/conventions.md"))],
-            true,
         );
         assert!(
             derived_checkout(&not_opted_in).unwrap().is_none(),
@@ -2033,12 +1997,12 @@ mod tests {
     fn artifact_id_is_left_as_given_only_when_the_derived_read_is_active() {
         let (_tmp, root) = opted_in(&[("docs/conventions.md", "# C\n")]);
         let rows = [("id-conv", abs(&root, "docs/conventions.md"))];
-        let derived = ctx_at(&root, &rows, true);
+        let derived = ctx_at(&root, &rows);
         assert!(
             derived_checkout(&derived).unwrap().is_some(),
             "precondition: the context reads this checkout's derived index"
         );
-        let old = ctx_at(&root, &rows, false);
+        let (_tmp2, not_opted_in) = not_opted_in_ctx();
         for action in ["event_list", "state_at"] {
             for text in ["conventions", "[[conventions]]", "nothing"] {
                 let out =
@@ -2046,29 +2010,29 @@ mod tests {
                 assert_eq!(out["artifact_id"], text, "{action} {text:?}");
             }
             let msg = refusal(
-                &old,
+                &not_opted_in,
                 json!({"action": action, "artifact_id": "conventions"}),
             );
             assert!(
-                msg.contains("does not read the derived index"),
+                msg.contains("`doc` reads come from its derived index"),
                 "{action}: {msg}"
             );
         }
     }
 
     /// E4b2-R3: every action of `DERIVED_READ_ACTIONS` takes its `id` as given when the call reads
-    /// the derived index, and is refused when the context does not read it. An action that reads
+    /// the derived index, and is refused when the checkout has not opted in. An action that reads
     /// a key is in this list or in `DERIVED_WRITE_ACTIONS`, so none is left without a derived
     /// reader.
     #[test]
     fn only_the_listed_actions_keep_their_id_as_given_in_a_derived_context() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-        let derived = ctx_at(&root, &[], true);
-        let old = ctx_at(&root, &[], false);
+        let derived = ctx_at(&root, &[]);
+        let (_tmp2, old) = not_opted_in_ctx();
         assert!(
             derived_checkout(&derived).unwrap().is_some()
                 && derived_checkout(&old).unwrap().is_none(),
-            "precondition: one context reads the derived index, the other does not"
+            "precondition: one checkout has opted in, the other has not"
         );
 
         for action in DERIVED_READ_ACTIONS {
@@ -2078,8 +2042,8 @@ mod tests {
 
                 let msg = refusal(&old, json!({"action": action, "id": text}));
                 assert!(
-                    msg.contains("does not read the derived index"),
-                    "{action} {text:?}: a context that does not read the index is refused: {msg}"
+                    msg.contains("`doc` reads come from its derived index"),
+                    "{action} {text:?}: a checkout that has not opted in is refused: {msg}"
                 );
             }
             // A missing `id` is left for the verb's own error.
@@ -2117,7 +2081,7 @@ mod tests {
         use crate::librarian::tools::derived_read::with_subject;
 
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-        let derived = ctx_at(&root, &[], true);
+        let derived = ctx_at(&root, &[]);
         for text in ["plan", "[[plan]]"] {
             let target = with_subject(&derived, text, |_, target, _| Ok(target.clone()))
                 .await
@@ -2138,31 +2102,26 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(tmp.path()).unwrap().join("plain");
         std::fs::create_dir_all(&root).unwrap();
-        let ctx = ctx_at(&root, &[], true);
+        let ctx = ctx_at(&root, &[]);
         assert!(derived_checkout(&ctx).unwrap().is_none());
 
         // A `.git` directory that holds no repository, the shape of the old-path fixtures: git2
-        // reports it as not found, so it reads the old catalog rather than failing the call.
+        // reports it as not found, so it is no checkout rather than a failed call.
         std::fs::create_dir_all(root.join(".git")).unwrap();
         assert!(derived_checkout(&ctx).unwrap().is_none());
 
         // No current project at all.
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-            .with_derived_reads()
-            .build();
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
         assert!(derived_checkout(&ctx).unwrap().is_none());
 
-        // An opted-in repository, read by a context built without the derived read.
+        // An opted-in repository is a checkout.
         let (_tmp2, repo) = opted_in(&[("docs/a.md", "# A\n")]);
-        assert!(derived_checkout(&ctx_at(&repo, &[], false))
-            .unwrap()
-            .is_none());
         assert_eq!(
-            derived_checkout(&ctx_at(&repo, &[], true))
+            derived_checkout(&ctx_at(&repo, &[]))
                 .unwrap()
                 .map(|p| p.git_root.clone()),
             Some(repo),
-            "positive control: the same repository with the derived read"
+            "positive control: an opted-in repository"
         );
     }
 
@@ -2192,11 +2151,7 @@ mod tests {
 
         let tmp = tempfile::tempdir().unwrap();
         let base = std::fs::canonicalize(tmp.path()).unwrap();
-        let opted = |root: &Path| {
-            derived_checkout(&ctx_at(root, &[], true))
-                .unwrap()
-                .is_some()
-        };
+        let opted = |root: &Path| derived_checkout(&ctx_at(root, &[])).unwrap().is_some();
         let commit_gitignore = |root: &Path, text: &str| {
             std::fs::write(root.join(".gitignore"), text).unwrap();
             git(root, &["add", ".gitignore"]);
@@ -2278,7 +2233,7 @@ mod tests {
     #[test]
     fn a_hex_id_with_no_old_row_resolves_through_old_id_for() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n"), ("docs/other.md", "# O\n")]);
-        let ctx = ctx_at(&root, &[], true);
+        let ctx = ctx_at(&root, &[]);
         let fresh = fresh_of(&root);
 
         let hex = id_at(&root, "docs/plan.md");
@@ -2303,7 +2258,6 @@ mod tests {
                 (HEX, abs(&elsewhere, "docs/plan.md")),
                 (wt_id, abs(&other_worktree, "docs/plan.md")),
             ],
-            true,
         );
         let fresh = fresh_of(&root);
 
@@ -2361,7 +2315,7 @@ mod tests {
             .iter()
             .map(|(id, p)| (id.as_str(), p.clone()))
             .collect();
-        let ctx = ctx_at(&root, &rows, true);
+        let ctx = ctx_at(&root, &rows);
         let fresh = fresh_of(&root);
 
         for rel in skipped {
@@ -2400,7 +2354,6 @@ mod tests {
         }
         TestToolContextBuilder::new(cat)
             .with_current_project(Arc::new(project.clone()))
-            .with_derived_reads()
             .build()
     }
 
@@ -2475,7 +2428,7 @@ mod tests {
             "[core\n\trepositoryformatversion = x\n",
         )
         .unwrap();
-        let ctx = ctx_at(&root, &[], true);
+        let ctx = ctx_at(&root, &[]);
 
         let err = derived_checkout(&ctx).expect_err("an unreadable repository is not the old path");
         let msg = err

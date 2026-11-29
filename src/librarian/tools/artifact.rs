@@ -630,7 +630,6 @@ pub(crate) mod tests {
         crate::librarian::catalog::artifact::upsert(&cat, &locked_row(&root)).unwrap();
         let ctx = TestToolContextBuilder::new(cat)
             .with_current_project(std::sync::Arc::new(plain(&root)))
-            .with_derived_reads()
             .with_write_lock_timeout_secs(1)
             .build();
         let _held = hold_checkout_lock(&root).await;

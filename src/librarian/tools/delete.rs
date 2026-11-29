@@ -616,8 +616,7 @@ mod tests {
                 name: "r".into(),
                 path: root.clone(),
             })
-            .with_current_project(Arc::new(crate::librarian::tools::testfixture::plain(&root)))
-            .with_derived_reads();
+            .with_current_project(Arc::new(crate::librarian::tools::testfixture::plain(&root)));
         let ctx = match store {
             Some(s) => builder.with_artifact_store(s).build(),
             None => builder.build(),

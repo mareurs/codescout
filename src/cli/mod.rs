@@ -173,7 +173,7 @@ mod tests {
     async fn open_ctx_yields_checkout() {
         use crate::librarian::derived::guard::IGNORE_LINE;
         use crate::librarian::derived::testkit::committed_checkout;
-        use crate::librarian::tools::{derived_checkout, DerivedSource};
+        use crate::librarian::tools::derived_checkout;
 
         let tmp = tempfile::tempdir().unwrap();
         let base = std::fs::canonicalize(tmp.path()).unwrap();
@@ -193,14 +193,12 @@ mod tests {
             crate::librarian::build_tool_context_with(crate::lsp::LspManager::new_arc(), &env)
                 .await
                 .unwrap();
-        assert_eq!(server.derived, DerivedSource::Checkout);
         assert!(
             derived_checkout(&server).unwrap().is_some(),
             "precondition: the MCP context reads this project's checkout"
         );
 
         let cli = open_ctx_with(&env).await.unwrap();
-        assert_eq!(cli.derived, DerivedSource::Checkout);
         assert!(
             derived_checkout(&cli).unwrap().is_some(),
             "the CLI reads the checkout's derived index in an opted-in repository"

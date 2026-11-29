@@ -97,7 +97,6 @@ mod tests {
         TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_umbrellas(umbrellas)
             .with_current_project(Arc::new(project))
-            .with_derived_reads()
             .build()
     }
 

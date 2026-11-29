@@ -699,7 +699,6 @@ fn cite_checkout() -> (tempfile::TempDir, PathBuf, ToolContext, String) {
             path: root.clone(),
         })
         .with_current_project(Arc::new(plain(&root)))
-        .with_derived_reads()
         .build();
     assert!(
         super::derived_checkout_for_write(&ctx).is_ok(),
@@ -1225,7 +1224,6 @@ fn ctx_with_rows(root: &Path, rows: &[&str]) -> ToolContext {
             path: root.to_path_buf(),
         })
         .with_current_project(Arc::new(plain(root)))
-        .with_derived_reads()
         .build()
 }
 

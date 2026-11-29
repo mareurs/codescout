@@ -77,7 +77,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             "see librarian(action=\"link_scan\") input schema",
         )
     })?;
-    let project = super::require_derived_read(ctx)?;
+    let project = super::derived_checkout_for_read(ctx)?;
     if args.write {
         return Err(LibrarianRecoverableError::new(
             derived_report::WRITE_REFUSAL,

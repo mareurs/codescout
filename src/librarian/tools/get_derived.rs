@@ -144,8 +144,8 @@ fn links_of(
 ///
 /// The checkout's index is opened and refreshed ([`read_fresh`], on a blocking thread and with no
 /// catalog lock held, E4a-R20) and `id` is resolved over it ([`resolve_for_read`], whose refusals
-/// never name `reindex`, E4a-R10). A context that does not read the derived index is refused
-/// ([`require_derived_read`](super::require_derived_read)). A refusal of the open is passed on;
+/// never name `reindex`, E4a-R10). A call with no checkout that has opted in is refused
+/// ([`derived_checkout_for_read`](super::derived_checkout_for_read)). A refusal of the open is passed on;
 /// any other error of it becomes a recoverable refusal that carries its outermost message only (an
 /// inner git message can name an absolute path). With `links`, the document's links are read over
 /// the same open index ([`links_of`]).
@@ -154,7 +154,7 @@ pub(super) async fn subject(
     id: &str,
     links: Option<&LinkQuery>,
 ) -> Result<Derived> {
-    let project = super::require_derived_read(ctx)?;
+    let project = super::derived_checkout_for_read(ctx)?;
     let fresh = read_fresh(project, Ok).await?;
     let ReadResolution::Checkout(target) = resolve_for_read(ctx, project, &fresh, "id", id)?;
     let Some(document) = query::document_at(&fresh.conn, &target.rel_path)? else {

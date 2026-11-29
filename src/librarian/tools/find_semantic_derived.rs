@@ -743,7 +743,6 @@ mod tests {
                 path: project.git_root.clone(),
             })
             .with_current_project(Arc::new(project))
-            .with_derived_reads()
             .with_embedding(Arc::new(EmbeddingService::new(Arc::new(AxisEmbedder))));
         if let Some(store) = store {
             b = b.with_derived_vectors(Arc::new(InMemoryDerivedFactory::new(store)));
@@ -1403,11 +1402,10 @@ mod tests {
     }
 
     /// A context of the umbrella `u` over `roots`, the session in the first. `stores`, when given,
-    /// are the members' derived stores in member order; `derived` makes the context read derived.
+    /// are the members' derived stores in member order.
     fn umbrella_ctx_over(
         roots: &[PathBuf],
         stores: Option<Vec<Arc<dyn DerivedVectorStore>>>,
-        derived: bool,
         tool_timeout_secs: Option<u64>,
     ) -> ToolContext {
         let mut b = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
@@ -1422,9 +1420,6 @@ mod tests {
                 name: format!("m{n}"),
                 path: root.clone(),
             });
-        }
-        if derived {
-            b = b.with_derived_reads();
         }
         if let Some(stores) = stores {
             let pairs = roots.iter().cloned().zip(stores).collect();
@@ -1461,7 +1456,7 @@ mod tests {
         let (a, b) = (Double::l2(), Double::l2());
         stage_at(&a, &roots[0], "docs/alpha1.md", 0.2).await;
         stage_at(&b, &roots[1], "docs/beta1.md", 0.1).await;
-        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, None);
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), None);
         let (ea, eb) = (embeddable(&roots[0]), embeddable(&roots[1]));
 
         for scope in ["umbrella", "all"] {
@@ -1511,7 +1506,7 @@ mod tests {
         let (sa, sb) = (Double::l2(), Double::l2());
         stage_at(&sa, &alpha, "docs/a.md", 0.1).await;
 
-        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&sa, &sb])), true, None);
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&sa, &sb])), None);
         let v = semantic(&ctx, json!({"scope": "umbrella"})).await;
         assert_eq!(rel_paths(&v), ["docs/a.md"], "{v}");
         assert_eq!(repos(&v), ["alpha"], "{v}");
@@ -1548,7 +1543,7 @@ mod tests {
             member_not_opted_in(&base, "beta", "beta"),
         ];
         let (sa, sb) = (Double::l2(), Double::l2());
-        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&sa, &sb])), true, None);
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&sa, &sb])), None);
         ctx.catalog
             .lock()
             .conn
@@ -1593,7 +1588,6 @@ mod tests {
         let ctx = umbrella_ctx_over(
             &roots,
             Some(vec![stale as Arc<dyn DerivedVectorStore>, b]),
-            true,
             None,
         );
 
@@ -1630,7 +1624,7 @@ mod tests {
             stage_at(&a, &roots[0], "docs/alpha2.md", 0.2).await;
             stage_at(&b, &roots[1], "docs/beta1.md", 0.3).await;
             stage_at(&b, &roots[1], "docs/beta2.md", 0.4).await;
-            let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, None);
+            let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), None);
             let v = semantic(&ctx, json!({"scope": "umbrella"})).await;
             if mixed {
                 assert_eq!(
@@ -1672,7 +1666,7 @@ mod tests {
         stage_at(&a, &roots[0], "docs/alpha1.md", 0.2).await;
         stage_at(&b, &roots[1], "docs/beta1.md", 0.1).await;
         stage_at(&g, &roots[2], "docs/gamma1.md", 0.3).await;
-        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b, &g])), true, None);
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b, &g])), None);
 
         let v = semantic(&ctx, json!({"scope": "umbrella", "limit": 2, "offset": 1})).await;
         assert_eq!(rel_paths(&v), ["docs/alpha1.md", "docs/gamma1.md"], "{v}");
@@ -1690,7 +1684,7 @@ mod tests {
         stage_at(&a, &roots[0], "docs/alpha1.md", 0.2).await;
         stage_at(&b, &roots[1], "docs/beta1.md", 0.1).await;
         // A tool timeout of 4 s: the fan-out waits 2 s, so the fast member is not squeezed under load.
-        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, Some(4));
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), Some(4));
 
         let started = std::time::Instant::now();
         let v = semantic(&ctx, json!({"scope": "umbrella"})).await;
@@ -1721,7 +1715,7 @@ mod tests {
         let (a, b) = (Double::blocking(hold), Double::blocking(hold));
         stage_at(&a, &roots[0], "docs/alpha1.md", 0.2).await;
         stage_at(&b, &roots[1], "docs/beta1.md", 0.1).await;
-        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, Some(30));
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), Some(30));
 
         let started = std::time::Instant::now();
         let v = semantic(&ctx, json!({"scope": "umbrella"})).await;
@@ -1744,7 +1738,7 @@ mod tests {
         stage_at(&a, &roots[0], "docs/alpha1.md", 0.2).await;
         stage_at(&b, &roots[1], "docs/beta1.md", 0.1).await;
         // A tool timeout of 2 s: the fan-out waits 1 s.
-        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, Some(2));
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), Some(2));
 
         let started = std::time::Instant::now();
         let v = semantic(&ctx, json!({"scope": "umbrella"})).await;
@@ -1766,7 +1760,7 @@ mod tests {
             Double::failing("alpha store down"),
             Double::failing("beta store down"),
         );
-        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, None);
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), None);
 
         let err = super::super::find::call(&ctx, json!({"semantic": "alpha", "scope": "umbrella"}))
             .await

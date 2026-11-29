@@ -679,9 +679,6 @@ impl LibrarianAdapter {
             // context types meet, and the progress reporter is per-call state that only
             // the core side receives. `None` when the client sent no progress token.
             progress,
-            // Carried over like `temp_guard`: a per-call context rebuilt without it would read
-            // the old catalog on every MCP call while every test of the constructor passed.
-            derived: self.ctx.derived,
             tool_timeout_secs,
             write_lock_timeout_secs,
         }
@@ -2809,63 +2806,6 @@ mod tests {
         );
     }
 
-    /// `derive_ctx` rebuilds the context for every MCP call, so the boot context's `derived` must
-    /// reach it: dropped there, every call would read the old catalog while every test of the
-    /// constructor stayed green. Both values are checked, so a constant in `derive_ctx` fails one.
-    #[test]
-    fn derive_ctx_carries_the_boot_contexts_derived_source() {
-        use crate::librarian::tools::DerivedSource;
-
-        let tmp = tempfile::TempDir::new().unwrap();
-        for (builder, expected) in [
-            (
-                crate::librarian::tools::TestToolContextBuilder::new(
-                    crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
-                )
-                .with_derived_reads(),
-                DerivedSource::Checkout,
-            ),
-            (
-                crate::librarian::tools::TestToolContextBuilder::new(
-                    crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
-                ),
-                DerivedSource::Absent,
-            ),
-        ] {
-            let adapter = LibrarianAdapter {
-                inner: lib_all_tools()
-                    .into_iter()
-                    .next()
-                    .expect("at least one librarian tool registered"),
-                ctx: Arc::new(builder.build()),
-            };
-            assert_eq!(adapter.ctx.derived, expected);
-            assert_eq!(
-                adapter
-                    .derive_ctx(
-                        Some(tmp.path()),
-                        None,
-                        DEFAULT_TOOL_TIMEOUT_SECS,
-                        DEFAULT_WRITE_LOCK_TIMEOUT_SECS
-                    )
-                    .derived,
-                expected,
-                "the per-call context carries the boot context's source"
-            );
-            assert_eq!(
-                adapter
-                    .derive_ctx(
-                        None,
-                        None,
-                        DEFAULT_TOOL_TIMEOUT_SECS,
-                        DEFAULT_WRITE_LOCK_TIMEOUT_SECS
-                    )
-                    .derived,
-                expected
-            );
-        }
-    }
-
     #[test]
     fn derive_ctx_resolves_umbrella_via_main_root() {
         // Task 2's fix made derive_ctx resolve umbrella membership against
@@ -2987,18 +2927,12 @@ mod tests {
     /// `LibrarianAdapter::new_for_test` constructor — this mirrors the construction
     /// the `derive_ctx_*` tests above already use.
     fn adapter_for_test() -> LibrarianAdapter {
-        adapter_over(false)
-    }
-
-    fn adapter_over(derived: bool) -> LibrarianAdapter {
-        let builder = crate::librarian::tools::TestToolContextBuilder::new(
-            crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
+        let ctx = Arc::new(
+            crate::librarian::tools::TestToolContextBuilder::new(
+                crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
+            )
+            .build(),
         );
-        let ctx = Arc::new(if derived {
-            builder.with_derived_reads().build()
-        } else {
-            builder.build()
-        });
         LibrarianAdapter {
             inner: lib_all_tools()
                 .into_iter()
@@ -3205,7 +3139,6 @@ mod tests {
                     name: "u".into(),
                     members: vec![alpha.clone(), slow.clone()],
                 }])
-                .with_derived_reads()
                 .build(),
             ),
         };

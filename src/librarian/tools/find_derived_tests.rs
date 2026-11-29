@@ -121,8 +121,8 @@ fn augment(ctx: &ToolContext, id: &str) {
     .unwrap();
 }
 
-/// A context on the OLD catalog (`DerivedSource::Absent`) for `project`, its catalog holding
-/// `rows`, with the git root as the catalog root `name`.
+/// A context for `project` whose old catalog holds `rows`, with the git root as the catalog root
+/// `name`.
 pub(crate) fn old_ctx(project: CurrentProject, rows: &[ArtifactRow], name: &str) -> ToolContext {
     let cat = Catalog::open_in_memory().unwrap();
     for row in rows {
@@ -304,7 +304,7 @@ async fn find_derived_rel_path_at_scope_umbrella_is_relative_to_the_items_repo()
     let beta = member(&base, "beta-dir", "beta", &[]);
     commit_at(&alpha, &[("docs/z.md", PLAN)], LATE);
     commit_at(&beta, &[("deep/er/a.md", PLAN)], LATE);
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[], true);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[]);
 
     for scope in ["umbrella", "all"] {
         let v = found(&ctx, json!({"scope": scope})).await;
@@ -408,7 +408,7 @@ async fn find_derived_at_scope_umbrella_keeps_id_on_items_of_another_repository(
         "beta",
         &[("docs/b.md", PLAN), ("notes/a.md", PLAN)],
     );
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[], true);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[]);
 
     for scope in ["umbrella", "all"] {
         let v = found(&ctx, json!({"scope": scope})).await;
@@ -444,7 +444,7 @@ async fn find_derived_at_scope_umbrella_drops_id_on_items_of_the_sessions_own_re
         ],
     );
     let beta = member(&base, "beta-dir", "beta", &[("notes/a.md", PLAN)]);
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[], true);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[]);
 
     for scope in ["umbrella", "all"] {
         let v = found(&ctx, json!({"scope": scope})).await;
@@ -494,7 +494,7 @@ async fn find_derived_in_a_linked_worktree_session_at_umbrella_scope_follows_the
         umbrella: Some("u".into()),
         ..project
     };
-    let ctx = umbrella_ctx(project, &[&main, &beta], &[], true);
+    let ctx = umbrella_ctx(project, &[&main, &beta], &[]);
 
     let v = found(&ctx, json!({"scope": "umbrella"})).await;
     for rel in ["docs/a.md", "docs/w.md"] {
@@ -749,7 +749,6 @@ async fn rel_path_filters_match_and_a_range_op_has_the_old_message_and_the_deriv
             path: root.clone(),
         })
         .with_current_project(Arc::new(plain(&root)))
-        .with_derived_reads()
         .build();
     let v = found(&named, json!({"filter": empty})).await;
     assert_eq!(v["count"], 0, "{v}");
@@ -1584,14 +1583,13 @@ pub(crate) fn in_umbrella(root: &Path) -> CurrentProject {
 }
 
 /// A context for `project` whose workspace declares the umbrella `u` of `members` (each also a
-/// catalog root), its old catalog holding `rows`; it reads derived when `derived` is set.
+/// catalog root), its old catalog holding `rows`.
 pub(crate) fn umbrella_ctx(
     project: CurrentProject,
     members: &[&Path],
     rows: &[ArtifactRow],
-    derived: bool,
 ) -> ToolContext {
-    umbrella_ctx_with(project, members, rows, derived, None)
+    umbrella_ctx_with(project, members, rows, None)
 }
 
 /// [`umbrella_ctx`] with the project's `tool_timeout_secs` set (`None`: the default).
@@ -1599,7 +1597,6 @@ pub(crate) fn umbrella_ctx_with(
     project: CurrentProject,
     members: &[&Path],
     rows: &[ArtifactRow],
-    derived: bool,
     tool_timeout_secs: Option<u64>,
 ) -> ToolContext {
     let cat = Catalog::open_in_memory().unwrap();
@@ -1617,9 +1614,6 @@ pub(crate) fn umbrella_ctx_with(
             name: format!("m{n}"),
             path: m.to_path_buf(),
         });
-    }
-    if derived {
-        builder = builder.with_derived_reads();
     }
     if let Some(secs) = tool_timeout_secs {
         builder = builder.with_tool_timeout_secs(secs);
@@ -1672,7 +1666,7 @@ async fn find_scope_umbrella_merges_checkouts_in_the_total_order_with_repo_on_ea
     commit_at(&alpha, &[("docs/old.md", PLAN)], LATE - 100);
     commit_at(&beta, &[("docs/a.md", PLAN)], LATE);
     std::fs::write(beta.join("docs/u.md"), PLAN).unwrap();
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[], true);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[]);
 
     let v = found(&ctx, json!({"scope": "umbrella"})).await;
     assert_eq!(
@@ -1738,7 +1732,6 @@ async fn an_umbrella_find_skips_a_member_that_has_not_opted_in_and_names_it() {
         in_umbrella(&alpha),
         &[&alpha, &beta, &gamma],
         &[old_row(&gamma, "docs/old-only.md", "Old only")],
-        true,
     );
 
     for scope in ["umbrella", "all"] {
@@ -1795,7 +1788,6 @@ async fn an_umbrella_of_unopted_members_refuses() {
         in_umbrella(&beta),
         &[&beta, &gamma, &notes],
         &[old_row(&gamma, "docs/old-only.md", "Old only")],
-        true,
     );
     ctx.catalog
         .lock()
@@ -1847,7 +1839,7 @@ async fn an_umbrella_whose_only_member_is_a_non_git_parent_of_the_opted_in_check
     let base = base_of(&tmp);
     let alpha = member(&base, "alpha", "alpha", &[("docs/plan.md", PLAN)]);
     let parent_name = base.file_name().unwrap().to_string_lossy().into_owned();
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&base], &[], true);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&base], &[]);
     assert!(
         derived_checkout(&ctx).unwrap().is_some(),
         "precondition: the session's own checkout has opted in"
@@ -1888,7 +1880,6 @@ async fn a_member_with_no_git_is_named_as_not_a_git_repository() {
         in_umbrella(&alpha),
         &[&alpha, &beta, &notes],
         &[old_row(&notes, "docs/n.md", "Notes")],
-        true,
     );
 
     let v = found(&ctx, json!({"scope": "umbrella"})).await;
@@ -1960,7 +1951,7 @@ async fn find_with_a_pending_member_is_partial_and_names_it() {
     commit_at(&slow, &[("docs/s.md", PLAN)], LATE - 10);
     open_fresh(&alpha).unwrap();
     // 4 s: a budget of 2 s, ample for the current index of `alpha`.
-    let ctx = umbrella_ctx_with(in_umbrella(&alpha), &[&alpha, &slow], &[], true, Some(4));
+    let ctx = umbrella_ctx_with(in_umbrella(&alpha), &[&alpha, &slow], &[], Some(4));
 
     let started = std::time::Instant::now();
     let v = super::MEMBER_OPENER
@@ -2014,7 +2005,7 @@ async fn find_with_a_failed_member_is_partial_and_names_it_with_its_message() {
     let alpha = member(&base, "alpha", "alpha", &[("docs/plan.md", PLAN)]);
     let beta = member(&base, "beta", "beta", &[("docs/b.md", PLAN)]);
     crate::librarian::tools::testfixture::break_derived_index(&beta);
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[], true);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[]);
 
     let v = found(&ctx, json!({"scope": "umbrella"})).await;
     assert_eq!(repo_paths(&v), [at("alpha", "docs/plan.md")], "{v}");
@@ -2051,7 +2042,7 @@ async fn find_offset_and_limit_page_over_the_merged_order() {
     commit_at(&alpha, &[("docs/a1.md", PLAN)], LATE - 10);
     commit_at(&beta, &[("docs/b2.md", PLAN)], LATE - 40);
     commit_at(&beta, &[("docs/b1.md", PLAN)], LATE - 20);
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[], true);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[]);
 
     let v = found(&ctx, json!({"scope": "umbrella", "offset": 1, "limit": 2})).await;
     assert_eq!(
@@ -2094,7 +2085,7 @@ async fn find_hidden_archived_counts_over_every_answering_member() {
             ("docs/z.md", PLAN),
         ],
     );
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[], true);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[]);
 
     let v = found(&ctx, json!({"scope": "umbrella"})).await;
     assert_eq!(v["count"], 2, "{v}");
@@ -2118,7 +2109,7 @@ async fn find_scope_all_aliases_umbrella_and_is_refused_without_one_as_today() {
     // Fixed times, `alpha`'s the later: the merged order is the times', not the wall clock's.
     commit_at(&alpha, &[("docs/plan.md", PLAN)], LATE);
     commit_at(&beta, &[("docs/b.md", PLAN)], LATE - 10);
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[], true);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[]);
 
     let v = found(&ctx, json!({"scope": "all"})).await;
     assert_eq!(v["scope"]["applied"], "umbrella", "{v}");
@@ -2128,7 +2119,7 @@ async fn find_scope_all_aliases_umbrella_and_is_refused_without_one_as_today() {
         "{v}"
     );
 
-    let ctx = umbrella_ctx(plain(&alpha), &[&alpha, &beta], &[], true);
+    let ctx = umbrella_ctx(plain(&alpha), &[&alpha, &beta], &[]);
     let e = find(&ctx, json!({"scope": "all"})).await.unwrap_err();
     assert!(
         e.downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
@@ -2162,7 +2153,7 @@ async fn find_scope_umbrella_in_a_linked_worktree_reads_its_own_checkout_with_th
         umbrella: Some("u".into()),
         ..project
     };
-    let ctx = umbrella_ctx(project, &[&main, &beta], &[], true);
+    let ctx = umbrella_ctx(project, &[&main, &beta], &[]);
 
     let v = found(&ctx, json!({"scope": "umbrella"})).await;
     let mut got = repo_paths(&v);
@@ -2209,7 +2200,7 @@ async fn find_scope_umbrella_keeps_only_the_documents_under_a_subdirectory_membe
         abs_path: alpha.join("sub"),
         ..in_umbrella(&alpha)
     };
-    let ctx = umbrella_ctx(project, &[&alpha.join("sub"), &beta], &[], true);
+    let ctx = umbrella_ctx(project, &[&alpha.join("sub"), &beta], &[]);
 
     let v = found(&ctx, json!({"scope": "umbrella"})).await;
     let mut got = repo_paths(&v);
@@ -2231,11 +2222,7 @@ async fn find_scope_umbrella_keeps_only_the_documents_under_a_subdirectory_membe
 /// that the derived index lacks, and one outside the umbrella: the old catalog's counts of the
 /// widening hints are 2 (`more_in_umbrella`) and 1 (`more_in_workspace`), neither of them the
 /// member count.
-fn three_member_umbrella(
-    tmp: &tempfile::TempDir,
-    derived: bool,
-    project_in_umbrella: bool,
-) -> ToolContext {
+fn three_member_umbrella(tmp: &tempfile::TempDir, project_in_umbrella: bool) -> ToolContext {
     let base = base_of(tmp);
     let alpha = member(
         &base,
@@ -2260,7 +2247,7 @@ fn three_member_umbrella(
     } else {
         plain(&alpha)
     };
-    umbrella_ctx(project, &[&alpha, &beta, &gamma], &rows, derived)
+    umbrella_ctx(project, &[&alpha, &beta, &gamma], &rows)
 }
 
 /// The widening hints the old catalog computes.
@@ -2283,7 +2270,7 @@ const OLD_WIDENING_HINTS: [&str; 3] = [
 async fn the_derived_path_omits_more_in_umbrella_and_more_in_workspace_and_adds_widen_to_umbrella_with_the_member_count(
 ) {
     let tmp = tempfile::tempdir().unwrap();
-    let ctx = three_member_umbrella(&tmp, true, true);
+    let ctx = three_member_umbrella(&tmp, true);
 
     for args in [
         json!({}),
@@ -2325,7 +2312,7 @@ async fn the_derived_path_omits_more_in_umbrella_and_more_in_workspace_and_adds_
     }
 
     let tmp = tempfile::tempdir().unwrap();
-    let no_umbrella = three_member_umbrella(&tmp, true, false);
+    let no_umbrella = three_member_umbrella(&tmp, false);
     let v = found(&no_umbrella, json!({})).await;
     assert_eq!(v["count"], 2, "{v}");
     assert!(
@@ -2345,7 +2332,7 @@ async fn the_derived_path_omits_more_in_umbrella_and_more_in_workspace_and_adds_
 #[tokio::test]
 async fn widen_to_umbrella_names_the_call_to_make() {
     let tmp = tempfile::tempdir().unwrap();
-    let ctx = three_member_umbrella(&tmp, true, true);
+    let ctx = three_member_umbrella(&tmp, true);
 
     let v = found(&ctx, json!({})).await;
     let call = v["hints"]["widen_to_umbrella"]["call"]
@@ -2381,12 +2368,7 @@ async fn widen_to_umbrella_counts_a_member_that_has_not_opted_in() {
     let gamma = member_not_opted_in(&base, "gamma", "gamma");
     let notes = base.join("notes");
     std::fs::create_dir_all(&notes).unwrap();
-    let ctx = umbrella_ctx(
-        in_umbrella(&alpha),
-        &[&alpha, &beta, &gamma, &notes],
-        &[],
-        true,
-    );
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta, &gamma, &notes], &[]);
 
     let v = found(&ctx, json!({})).await;
     assert_eq!(v["count"], 1, "{v}");
@@ -2406,12 +2388,7 @@ async fn widen_to_umbrella_survives_a_sibling_repository_git_cannot_read() {
     let gamma = member(&base, "gamma", "gamma", &[("docs/g.md", PLAN)]);
     let broken = member(&base, "broken", "broken", &[("docs/x.md", PLAN)]);
     std::fs::write(broken.join(".git/HEAD"), "not a reference\n").unwrap();
-    let ctx = umbrella_ctx(
-        in_umbrella(&alpha),
-        &[&alpha, &beta, &gamma, &broken],
-        &[],
-        true,
-    );
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta, &gamma, &broken], &[]);
 
     // The fixture is broken in the way that matters: the umbrella call, which reads every member's
     // opt-in, is refused.
@@ -2440,7 +2417,7 @@ async fn an_umbrella_find_refusal_for_a_member_git_cannot_read_names_that_member
     let alpha = member(&base, "alpha", "alpha", &[("docs/a.md", PLAN)]);
     let broken = member(&base, "broken", "broken", &[("docs/x.md", PLAN)]);
     std::fs::write(broken.join(".git/HEAD"), "not a reference\n").unwrap();
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &broken], &[], true);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &broken], &[]);
 
     let e = find(&ctx, json!({"scope": "umbrella"})).await.unwrap_err();
     assert!(
@@ -2482,7 +2459,6 @@ fn embedder_without_store(
             path: root.to_path_buf(),
         })
         .with_current_project(Arc::new(plain(root)))
-        .with_derived_reads()
         .with_embedding(Arc::new(
             crate::librarian::embedding::EmbeddingService::new(embedder.clone()),
         ))
@@ -2532,33 +2508,6 @@ async fn semantic_without_embedder_is_recoverable() {
         text.contains("Retry without the `semantic` param"),
         "{text}"
     );
-}
-
-/// A context that does not read the derived index is refused in one recoverable line, at every
-/// scope, and says what to do: a read has no other source.
-// mutation: answer an empty page for a context that does not read the derived index.
-#[tokio::test]
-async fn find_on_a_context_that_does_not_read_the_derived_index_is_refused() {
-    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
-    let ctx = old_ctx(plain(&root), &[old_row(&root, "docs/plan.md", "Old")], "r");
-    assert!(derived_checkout(&ctx).unwrap().is_none(), "precondition");
-
-    for args in [
-        json!({}),
-        json!({"scope": "repo"}),
-        json!({"semantic": "plan"}),
-    ] {
-        let e = find(&ctx, args.clone()).await.unwrap_err();
-        let text = librarian_refusal(&e);
-        assert!(
-            text.contains("does not read the derived index"),
-            "{args}: {text}"
-        );
-        assert!(
-            !text.contains(root.to_str().unwrap()),
-            "names no path: {text}"
-        );
-    }
 }
 
 /// A leaf written `{op: {field, value}` is repaired into `{field: {op: value}}`, the query runs as

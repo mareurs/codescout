@@ -2561,7 +2561,6 @@ mod door_table {
                 path: w.join("Z/../P"),
             })
             .with_current_project(cp(&w))
-            .with_derived_reads()
             .build();
         let _id = catalog_row(&ctx, &w.join("Z/../P/lq/x.md"));
 

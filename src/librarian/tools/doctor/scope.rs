@@ -187,16 +187,10 @@ impl DoctorScope {
         ctx: &ToolContext,
         conn: &rusqlite::Connection,
     ) -> Result<Self> {
-        // `apply_scope` owns the umbrella lookup and the worktree-overlay OR
-        // clause; re-deriving either here is how the two definitions of
-        // "project" diverged in the first place. Its `FilterNode` output is
-        // no longer consumed here (see the module doc) — only its umbrella
-        // validation (an unconfigured umbrella must still error, and an
-        // umbrella scope with no active project must still error) is wanted,
-        // which `apply_scope` performs regardless of what the caller does
-        // with the returned filter.
-        let (_filter, _applied) =
-            apply_scope(None, scope, &ctx.workspace, ctx.current_project.as_deref())?;
+        // `apply_scope` owns the umbrella lookup: only its refusals are wanted here (an
+        // unconfigured umbrella must still error, and a project, repo or umbrella scope with
+        // no active project must still error); the roots are built below.
+        apply_scope(scope, &ctx.workspace, ctx.current_project.as_deref())?;
 
         // Computed unconditionally, regardless of `scope` — see the
         // `umbrella_roots` field doc (2026-09-09 review round 1, Important 5) for
@@ -204,16 +198,13 @@ impl DoctorScope {
         // the `Scope::Umbrella` arm below folds it into `roots` itself.
         let umbrella_roots = umbrella_member_roots(ctx);
 
-        // What this builds: for `Project`/`Repo`, an exact lexical twin of
-        // `apply_scope`'s clause — `Scope::Project` over a linked worktree
-        // spans BOTH the worktree and its main checkout, matching
-        // `apply_scope`'s deliberate over-selection there.
+        // What this builds: for `Project`/`Repo`, `Scope::Project` over a linked
+        // worktree spans BOTH the worktree and its main checkout.
         //
-        // For `Umbrella`, this is deliberately WIDER than `apply_scope`'s
-        // clause (2026-09-09 review, Important 3). `apply_scope`'s Umbrella
-        // arm is `or_of_prefixes(&umb.members)` alone — nothing else — so it
-        // silently assumes the umbrella's own member list already includes
-        // the active project. `doctor` does not rely on that assumption:
+        // For `Umbrella`, the roots are the umbrella's own member list and
+        // more (2026-09-09 review, Important 3). A member list alone silently
+        // assumes the umbrella already includes the active project. `doctor`
+        // does not rely on that assumption:
         // `cp.abs_path` (and `main_root`, if any) are always included as a
         // floor before the umbrella members are unioned in, so a
         // workspace.toml that groups siblings without re-listing the active

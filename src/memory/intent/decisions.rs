@@ -874,7 +874,6 @@ mod tests {
                 path: root.clone(),
             })
             .with_current_project(Arc::new(project))
-            .with_derived_reads()
             .build();
         Checkout {
             _tmp: tmp,

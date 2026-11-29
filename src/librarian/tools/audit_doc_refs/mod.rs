@@ -648,7 +648,7 @@ async fn call_with_index_cap(
     // A 16-hex citation is linted as a legacy form of the derived index (E4d-R7), not judged by
     // the old catalog alone. A context with no checkout that has opted in is refused here, before
     // the old catalog is read.
-    let project = super::require_derived_read(ctx)?;
+    let project = super::derived_checkout_for_read(ctx)?;
     let repo_root = project.abs_path.clone();
 
     let (globs, excludes): (Vec<String>, Vec<String>) = match args.paths.clone() {
@@ -1716,7 +1716,6 @@ mod tests {
                 main_root: None,
                 umbrella: None,
             }))
-            .with_derived_reads()
             .build()
     }
 

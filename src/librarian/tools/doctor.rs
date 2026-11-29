@@ -10129,7 +10129,6 @@ mod tests {
             .with_umbrellas(crate::librarian::tools::testfixture::rows_kept_umbrella(
                 root,
             ))
-            .with_derived_reads()
             .build()
     }
 
@@ -13091,7 +13090,6 @@ mod tests {
                 &main,
             ))
             .with_current_project(std::sync::Arc::new(project))
-            .with_derived_reads()
             .build()
     }
 
@@ -15355,7 +15353,6 @@ mod tests {
         opt_in_in_place(&new_root_path);
         let ctx = TestToolContextBuilder::new(cat)
             .with_current_project(current_project)
-            .with_derived_reads()
             .build();
 
         let out = call(&ctx, json!({})).await.unwrap();
@@ -15444,7 +15441,6 @@ mod tests {
             opt_in_in_place(&new_root_path);
             let ctx = TestToolContextBuilder::new(cat)
                 .with_current_project(current_project)
-                .with_derived_reads()
                 .build();
 
             let out = call(&ctx, json!({})).await.unwrap();
@@ -16251,7 +16247,6 @@ mod tests {
         opt_in_in_place(&cp.git_root);
         TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_current_project(cp)
-            .with_derived_reads()
             .build()
     }
 
@@ -16414,7 +16409,6 @@ root = "work/elsewhere/ghost"
         opt_in_in_place(&cp.git_root);
         let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_current_project(cp)
-            .with_derived_reads()
             .build();
 
         let out = call(&ctx, json!({})).await.unwrap();
@@ -16622,7 +16616,6 @@ root = "work/elsewhere/ghost"
         opt_in_in_place(&own);
         let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_current_project(cp)
-            .with_derived_reads()
             .build();
 
         let out = call(&ctx, json!({})).await.unwrap();

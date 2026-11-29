@@ -182,7 +182,6 @@ async fn assert_reindex_concurrency(set_to: Option<usize>, expected_peak: usize)
         lsp: codescout::lsp::MockLspProvider::with_client(codescout::lsp::MockLspClient::default()),
         temp_guard: TempGuardEnv::from_env(),
         progress: None,
-        derived: codescout::librarian::tools::DerivedSource::Checkout,
         tool_timeout_secs: codescout::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
         write_lock_timeout_secs: codescout::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
     };

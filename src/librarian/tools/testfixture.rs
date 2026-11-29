@@ -74,7 +74,6 @@ pub(crate) fn derived_ctx(
             path: project.git_root.clone(),
         })
         .with_current_project(std::sync::Arc::new(project))
-        .with_derived_reads()
         .build();
     assert!(
         super::derived_checkout(&ctx).unwrap().is_some(),
@@ -289,7 +288,6 @@ pub(crate) fn mixed_umbrella(files: &[(&str, &str)]) -> (TempDir, PathBuf, super
         members: vec![root.clone(), sibling],
     }])
     .with_current_project(std::sync::Arc::new(project))
-    .with_derived_reads()
     .build();
     (tmp, root, ctx)
 }
@@ -354,7 +352,6 @@ pub(crate) fn in_mixed_umbrella(
             members: vec![member, sibling],
         }])
         .with_current_project(std::sync::Arc::new(project))
-        .with_derived_reads()
         .build();
     assert!(
         super::row_upkeep::old_rows_maintained(&ctx, &git_root),

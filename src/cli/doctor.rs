@@ -482,7 +482,6 @@ mod tests {
                     umbrella: None,
                 },
             ))
-            .with_derived_reads()
             .build();
         let project_args = parse(&["--scope", "project"]).expect("accepted scope parses");
         let project =

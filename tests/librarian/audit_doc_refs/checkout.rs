@@ -9,7 +9,7 @@ use std::sync::Arc;
 use codescout::librarian::{
     catalog::Catalog,
     current_project::CurrentProject,
-    tools::{DerivedSource, ToolContext},
+    tools::ToolContext,
     workspace::{Root, WorkspaceConfig},
 };
 
@@ -99,7 +99,6 @@ pub fn checkout_ctx(root: PathBuf, name: &str) -> ToolContext {
         rules: Arc::new(vec![]),
         temp_guard: codescout::librarian::tools::TempGuardEnv::from_env(),
         progress: None,
-        derived: DerivedSource::Checkout,
         tool_timeout_secs: codescout::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
         write_lock_timeout_secs: codescout::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
         embedding: None,

@@ -122,7 +122,6 @@ async fn fx_with(
             path: root.clone(),
         })
         .with_current_project(Arc::new(plain(&root)))
-        .with_derived_reads()
         .with_embedding(embedding())
         .with_derived_vectors(Arc::new(InMemoryDerivedFactory::new(store)))
         .build();
@@ -299,7 +298,6 @@ async fn old_path_ctx(root: &Path, files: &[&str]) -> ToolContext {
         .with_current_project(Arc::new(plain(root)))
         .with_embedding(embedding())
         .with_artifact_store(Arc::new(store))
-        .with_derived_reads()
         .build()
 }
 
@@ -828,7 +826,6 @@ fn members_only_ctx(
             members: members.iter().map(|m| m.to_path_buf()).collect(),
         }])
         .with_current_project(Arc::new(project))
-        .with_derived_reads()
         .build()
 }
 
@@ -895,7 +892,7 @@ async fn an_umbrella_context_with_no_member_opted_in_refuses() {
     let base = base_of(&tmp);
     let beta = member_not_opted_in(&base, "beta", "beta");
     let gamma = member_not_opted_in(&base, "gamma", "gamma");
-    let ctx = umbrella_ctx(in_umbrella(&beta), &[&beta, &gamma], &[], true);
+    let ctx = umbrella_ctx(in_umbrella(&beta), &[&beta, &gamma], &[]);
 
     let msg = refusal_of(
         call(&ctx, json!({"scope": "umbrella", "topic": "x"}))
@@ -907,7 +904,6 @@ async fn an_umbrella_context_with_no_member_opted_in_refuses() {
         &ctx,
         crate::librarian::tools::scope::Scope::Umbrella,
     )
-    .unwrap()
     .unwrap();
     let expected = refusal_of(crate::librarian::tools::umbrella_refusal(
         "umbrella", &members,
@@ -945,7 +941,6 @@ async fn a_literal_all_reads_every_opted_in_project_without_an_umbrella() {
             path: beta.clone(),
         })
         .with_current_project(Arc::new(plain(&alpha)))
-        .with_derived_reads()
         .build();
 
     let v = call(
@@ -1009,7 +1004,6 @@ async fn a_literal_all_is_the_own_checkout_the_umbrella_members_and_the_roots_on
     // No root at all: the own checkout alone, then it and the umbrella member.
     let solo = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
         .with_current_project(Arc::new(plain(&alpha)))
-        .with_derived_reads()
         .build();
     let v = call(
         &solo,
@@ -1030,7 +1024,6 @@ async fn a_literal_all_is_the_own_checkout_the_umbrella_members_and_the_roots_on
             path: beta.clone(),
         })
         .with_current_project(Arc::new(in_umbrella(&alpha)))
-        .with_derived_reads()
         .build();
     let v = call(
         &ctx,
@@ -1661,40 +1654,5 @@ async fn a_neighbourhood_that_does_not_fit_whole_is_excerpted_rather_than_droppe
     );
     for i in 1..=6 {
         assert!(md.contains(&format!("## other:F-{i} ·")), "F-{i}: {md}");
-    }
-}
-
-/// A context that does not read the derived index is refused in one recoverable line, at every
-/// mode and scope: a read has no other source.
-// mutation: answer an empty pack for a context that does not read the derived index.
-#[tokio::test]
-async fn context_on_a_context_that_does_not_read_the_derived_index_is_refused() {
-    let (_tmp, root) = opted_in(&[("docs/a.md", &md("spec", "active", "A", ""))]);
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_root(Root {
-            name: "r".into(),
-            path: root.clone(),
-        })
-        .with_current_project(Arc::new(plain(&root)))
-        .build();
-
-    for args in [
-        json!({}),
-        json!({"topic": "A"}),
-        json!({"anchor_id": "a"}),
-        json!({"scope": "all"}),
-    ] {
-        let e = call(&ctx, args.clone()).await.unwrap_err();
-        e.downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
-            .unwrap_or_else(|| panic!("{args}: not a recoverable refusal: {e:#}"));
-        let text = format!("{e:#}");
-        assert!(
-            text.contains("does not read the derived index"),
-            "{args}: {text}"
-        );
-        assert!(
-            !text.contains(root.to_str().unwrap()),
-            "names no path: {text}"
-        );
     }
 }

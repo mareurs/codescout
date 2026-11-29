@@ -749,7 +749,6 @@ mod tests {
                 main_root: None,
                 umbrella: None,
             }))
-            .with_derived_reads()
             .build();
         let result = crate::librarian::tools::audit_doc_refs::call(&ctx, serde_json::json!({}))
             .await

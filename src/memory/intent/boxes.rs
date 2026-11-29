@@ -2121,7 +2121,7 @@ mod tests {
     /// addresses the document (E4c-2).
     async fn derived_fixture() -> Fixture {
         let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
-        assemble(tmp, root, true, true, vec![]).await
+        assemble(tmp, root, true, vec![]).await
     }
 
     /// [`derived_fixture`] in an umbrella whose other member has not opted in, so the checkout's
@@ -2137,13 +2137,12 @@ mod tests {
             name: "u".into(),
             members: vec![root.clone(), sibling],
         };
-        assemble(tmp, root, true, true, vec![umbrella]).await
+        assemble(tmp, root, true, vec![umbrella]).await
     }
 
     async fn assemble(
         tmp: TempDir,
         root: PathBuf,
-        derived: bool,
         vectors: bool,
         umbrellas: Vec<crate::librarian::workspace::Umbrella>,
     ) -> Fixture {
@@ -2159,9 +2158,6 @@ mod tests {
             let derived_store: Arc<dyn DerivedVectorStore> = store.clone();
             builder =
                 builder.with_derived_vectors(Arc::new(InMemoryDerivedFactory::new(derived_store)));
-        }
-        if derived {
-            builder = builder.with_derived_reads();
         }
         let lib = Arc::new(builder.build());
         let doc = adapters_for(lib.clone())
@@ -5971,7 +5967,7 @@ mod tests {
     #[tokio::test]
     async fn box_query_on_a_checkout_with_no_derived_vector_store_is_refused_for_the_backend() {
         let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
-        let fx = assemble(tmp, root, true, false, vec![]).await;
+        let fx = assemble(tmp, root, false, vec![]).await;
         make_box(&fx, "notes").await;
         add(&fx, "notes", "Alpha one", "alpha\n").await;
 

@@ -48,15 +48,15 @@ pub async fn call(ctx: &ToolContext, _args: Value) -> Result<Value> {
 }
 
 /// What a derived-reading checkout adds to the answer: the rows of its vectors sidecar, or why
-/// they could not be read (E5c-R3). Absent for a context that does not read derived and for a
-/// checkout that has not opted in, whose answer is then the base one.
+/// they could not be read (E5c-R3). Absent for a session with no project and for a checkout
+/// that has not opted in, whose answer is then the base one.
 struct DerivedRows {
     snap: reindex_progress::Snapshot,
     error: Option<String>,
 }
 
-/// The derived rows of the session's checkout, read-only. `None` when the checkout does not read
-/// derived. Takes no catalog lock and no sidecar write lock; an error becomes the `error` field,
+/// The derived rows of the session's checkout, read-only. `None` when there is no project or its checkout has not
+/// opted in. Takes no catalog lock and no sidecar write lock; an error becomes the `error` field,
 /// never a failure of `status`.
 fn derived_rows(ctx: &ToolContext) -> Option<DerivedRows> {
     let project = match super::derived_checkout(ctx) {
@@ -314,7 +314,6 @@ mod tests {
             .with_current_project(std::sync::Arc::new(
                 crate::librarian::tools::testfixture::plain(root),
             ))
-            .with_derived_reads()
             .build()
     }
 

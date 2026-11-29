@@ -1047,7 +1047,6 @@ fn ctx_with_rows(root: &Path, rows: &[&str]) -> ToolContext {
             path: root.to_path_buf(),
         })
         .with_current_project(Arc::new(plain(root)))
-        .with_derived_reads()
         .build()
 }
 

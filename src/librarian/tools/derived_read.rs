@@ -23,8 +23,8 @@ use crate::librarian::identity::grammar::{parse_target, Reference};
 /// lock held, E4a-R20), `id` is resolved over it ([`resolve_for_read`]; its refusals never name
 /// `reindex`) and the old ids are read ([`old_ids`]), both on this side of the second hop because
 /// they take `&ToolContext`, which is not `'static`. `read` then runs on a second blocking thread,
-/// which owns the open index. A context that does not read the derived index is refused
-/// ([`require_derived_read`](super::require_derived_read)) before anything is opened.
+/// which owns the open index. A call with no checkout that has opted in is refused
+/// ([`derived_checkout_for_read`](super::derived_checkout_for_read)) before anything is opened.
 ///
 /// A refusal of either hop is passed on; any other error of `read` becomes a recoverable refusal
 /// that carries its outermost message only, and its full chain is logged at `warn`. A panic of
@@ -34,7 +34,7 @@ pub(super) async fn with_subject<T: Send + 'static>(
     id: &str,
     read: impl FnOnce(&Fresh, &ReadTarget, &OldIds) -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    let project = super::require_derived_read(ctx)?;
+    let project = super::derived_checkout_for_read(ctx)?;
     let fresh = read_fresh(project, Ok).await?;
     let ReadResolution::Checkout(target) = resolve_for_read(ctx, project, &fresh, "id", id)?;
     let ids = old_ids(ctx, project)?;
@@ -268,13 +268,11 @@ impl<'c> NodeNames<'c> {
 mod tests {
     use super::*;
     use crate::librarian::catalog::artifact::TestArtifactRowBuilder;
-    use crate::librarian::catalog::Catalog;
     use crate::librarian::derived::testkit::{linked_worktree, opted_in};
     use crate::librarian::tools::get_derived::opens_of;
     use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
-    use crate::librarian::tools::{LibrarianRecoverableError, TestToolContextBuilder};
+    use crate::librarian::tools::LibrarianRecoverableError;
     use std::path::Path;
-    use std::sync::Arc;
 
     fn row(id: &str, abs_path: String) -> crate::librarian::catalog::artifact::ArtifactRow {
         TestArtifactRowBuilder::new(id)
@@ -428,45 +426,6 @@ mod tests {
                 want,
                 "{form}"
             );
-        }
-    }
-
-    /// A context in `root` that does NOT read the derived index, its old catalog holding `rows`.
-    fn old_only_ctx(root: &Path) -> ToolContext {
-        let cat = Catalog::open_in_memory().unwrap();
-        TestToolContextBuilder::new(cat)
-            .with_current_project(Arc::new(plain(root)))
-            .build()
-    }
-
-    /// A context that does not read the derived index is refused in one recoverable line, before
-    /// the index is opened and before the closure runs.
-    #[tokio::test]
-    async fn with_subject_with_no_derived_checkout_is_refused() {
-        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-        let ctx = old_only_ctx(&root);
-        assert!(
-            crate::librarian::tools::derived_checkout(&ctx)
-                .unwrap()
-                .is_none(),
-            "precondition: the context does not read the derived index"
-        );
-        for text in ["plan", " [[plan]]", "0123456789abcdef"] {
-            let before = opens_of(&root);
-            let err = with_subject(&ctx, text, |_, _, _| -> Result<()> {
-                panic!("the closure must not run for a context that does not read the index")
-            })
-            .await
-            .expect_err("a context that does not read the index is refused");
-            let refusal = err
-                .downcast_ref::<LibrarianRecoverableError>()
-                .unwrap_or_else(|| panic!("a recoverable refusal, got: {err:#}"));
-            assert!(
-                refusal.message.contains("does not read the derived index"),
-                "{text:?}: {}",
-                refusal.message
-            );
-            assert_eq!(opens_of(&root), before, "{text:?}: the index was opened");
         }
     }
 

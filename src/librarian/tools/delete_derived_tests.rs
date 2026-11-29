@@ -675,7 +675,6 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
         })
         .with_current_project(Arc::new(plain(&root)))
         .with_artifact_store(store.clone())
-        .with_derived_reads()
         .build();
     let file_before = std::fs::read(root.join(ALPHA)).unwrap();
     let catalog_before = catalog_snapshot(&ctx, &root);
@@ -726,7 +725,6 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
                 path: root.clone(),
             })
             .with_current_project(Arc::new(plain(&root)))
-            .with_derived_reads()
             .build();
     let file_before = std::fs::read(root.join(ALPHA)).unwrap();
     let catalog_before = catalog_snapshot(&ctx, &root);

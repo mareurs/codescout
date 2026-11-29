@@ -1,6 +1,6 @@
 //! The read gate `derived_checkout_for_read` (E7e-1, R1, R2): a librarian read in a checkout that
 //! has not opted in to the derived index is refused with what, why and where instead, before it
-//! reads the old catalog. Every test here builds a context with `with_derived_reads` over a git
+//! reads the old catalog. Every test here builds a context over a git
 //! checkout that has not committed the ignore line, and seeds the old catalog with the one
 //! document the checkout's file also is, under a title only the old catalog holds: an old-catalog
 //! answer would carry that title, a refusal carries none.
@@ -22,7 +22,7 @@ use crate::librarian::workspace::Root;
 /// The title the old catalog holds for the one document; no file and no derived index has it.
 const OLD_ONLY: &str = "OLD-CATALOG-ONLY-TITLE";
 
-/// A context over `root` that reads derived, its old catalog holding the row of `docs/plan.md`.
+/// A context over `root`, its old catalog holding the row of `docs/plan.md`.
 fn ctx_over(root: &std::path::Path) -> ToolContext {
     let cat = Catalog::open_in_memory().unwrap();
     artifact::upsert(
@@ -37,7 +37,6 @@ fn ctx_over(root: &std::path::Path) -> ToolContext {
             path: root.to_path_buf(),
         })
         .with_current_project(Arc::new(plain(root)))
-        .with_derived_reads()
         .with_embedding(Arc::new(
             crate::librarian::embedding::EmbeddingService::new(
                 crate::librarian::embedding::test_support::CountingEmbedder::new(768),
@@ -358,7 +357,7 @@ async fn a_checkout_with_the_line_still_answers() {
     let ctx = derived_ctx(plain(&root), &[]);
     let id = super::testfixture::id_at(&root, "docs/plan.md");
 
-    assert!(derived_checkout_for_read(&ctx).unwrap().is_some());
+    assert!(derived_checkout_for_read(&ctx).is_ok());
     let found = super::artifact::Artifact
         .call(&ctx, json!({"action": "find"}))
         .await
@@ -376,83 +375,6 @@ async fn a_checkout_with_the_line_still_answers() {
         .unwrap();
     assert_eq!(got["title"], "Plan", "{got}");
     let _ = id;
-}
-
-/// A context that does not read derived (`Absent`) is no refusal, with a project or with none: the
-/// caller keeps its own handling. A Checkout context with no project is refused
-/// (`a_read_with_no_project_is_refused`).
-#[test]
-fn a_context_without_derived_reads_is_not_refused() {
-    let (_tmp, root, _ctx, _id) = not_opted_in();
-    let absent = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_current_project(Arc::new(plain(&root)))
-        .build();
-    assert!(derived_checkout_for_read(&absent).unwrap().is_none());
-    let absent_no_project = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
-    assert!(derived_checkout_for_read(&absent_no_project)
-        .unwrap()
-        .is_none());
-}
-
-/// A context that does not read derived (`Absent`) is refused by the point readers (`get`, `graph`,
-/// `state_at`, `event_list`, `workspace_state_at`), in one recoverable line that names no path;
-/// none of them reads the old catalog (its row of `docs/plan.md` holds a title only the old
-/// catalog has, and the answer would carry it). The verbs are called directly, so the refusal is
-/// the verb's own and not the door's.
-/// Mutation: make a verb's `with_subject` / `subject` give an old-catalog answer back on `Ok(None)`.
-#[tokio::test]
-async fn a_context_that_does_not_read_derived_refuses_a_point_read() {
-    let (_tmp, root, _ctx, id) = not_opted_in();
-    let cat = Catalog::open_in_memory().unwrap();
-    artifact::upsert(
-        &cat,
-        &super::find_derived::find_derived_tests::old_row(&root, "docs/plan.md", OLD_ONLY),
-    )
-    .unwrap();
-    let absent = TestToolContextBuilder::new(cat)
-        .with_current_project(Arc::new(plain(&root)))
-        .build();
-    assert!(derived_checkout_for_read(&absent).unwrap().is_none());
-    let calls: Vec<(&str, anyhow::Result<Value>)> = vec![
-        ("get", super::get::call(&absent, json!({"id": id})).await),
-        (
-            "graph",
-            super::graph::call(&absent, json!({"id": id, "depth": 1})).await,
-        ),
-        (
-            "state_at",
-            super::state_at::call(
-                &absent,
-                json!({"artifact_id": id, "timestamp": 9_999_999_999_999i64}),
-            )
-            .await,
-        ),
-        (
-            "event_list",
-            super::timeline::call(&absent, json!({"artifact_id": id})).await,
-        ),
-        (
-            "workspace_state_at",
-            super::workspace_state_at::call(&absent, json!({"timestamp": 9_999_999_999_999i64}))
-                .await,
-        ),
-    ];
-    for (verb, got) in calls {
-        let text = match got {
-            Ok(answer) => panic!("{verb} answered a context that does not read derived: {answer}"),
-            Err(e) => message(e, verb),
-        };
-        assert!(
-            text.contains("does not read the derived index"),
-            "{verb}: {text}"
-        );
-        assert!(!text.contains('\n'), "{verb}: one line: {text}");
-        assert!(
-            !text.contains(root.to_str().unwrap()),
-            "{verb}: no absolute path: {text}"
-        );
-        assert!(!text.contains(OLD_ONLY), "{verb}: {text}");
-    }
 }
 
 /// The table of read verbs against what the code exposes, as `write_guard_tests.rs` pins the
@@ -629,7 +551,7 @@ fn a_project_with_no_repository_is_named_so_and_told_git_init_and_a_checkout_get
     }
 }
 
-/// A Checkout context that reads derived and has no current project, its old catalog seeded with
+/// A context with no current project, its old catalog seeded with
 /// the row of `docs/plan.md` under [`OLD_ONLY`] and every table then dropped on request.
 fn no_project_ctx() -> (tempfile::TempDir, ToolContext) {
     let tmp = tempfile::tempdir().unwrap();
@@ -640,9 +562,7 @@ fn no_project_ctx() -> (tempfile::TempDir, ToolContext) {
         &super::find_derived::find_derived_tests::old_row(&root, "docs/plan.md", OLD_ONLY),
     )
     .unwrap();
-    let ctx = TestToolContextBuilder::new(cat)
-        .with_derived_reads()
-        .build();
+    let ctx = TestToolContextBuilder::new(cat).build();
     assert!(ctx.current_project.is_none(), "precondition: no project");
     (tmp, ctx)
 }
@@ -683,9 +603,9 @@ fn a_read_with_no_project_is_refused() {
     assert_ne!(write, read);
 }
 
-/// Every gated verb refuses a Checkout context with no project before it touches the old catalog:
+/// Every gated verb refuses a context with no project before it touches the old catalog:
 /// every table is dropped, so a catalog read first would fail with "no such table".
-/// Mutation: make the door return `Ok(None)` for no project; or move one verb's gate below its
+/// Mutation: let the door pass a context with no project; or move one verb's gate below its
 /// first catalog read.
 #[tokio::test]
 async fn every_gated_read_refuses_with_no_project_before_it_touches_the_old_catalog() {
@@ -738,7 +658,7 @@ async fn an_umbrella_find_and_workspace_state_at_with_no_project_refuse() {
 }
 
 /// `link_scan write=true` with no project is refused and writes no old `cites` edge.
-/// Mutation: let `link_scan` fall to its old scanner for a Checkout context with no project.
+/// Mutation: let `link_scan` write for a context with no project.
 #[tokio::test]
 async fn link_scan_write_true_with_no_project_writes_no_old_edge() {
     let (tmp, ctx) = no_project_ctx();
@@ -757,7 +677,7 @@ async fn link_scan_write_true_with_no_project_writes_no_old_edge() {
     assert_eq!(catalog_snapshot(&ctx, tmp.path()), snapshot, "the catalog");
 }
 
-/// `status`, `reindex` and `audit_log` report the state: a Checkout context with no project does
+/// `status`, `reindex` and `audit_log` report the state: a context with no project does
 /// not get the no-project read refusal from any of them. `doctor` reads the checkout's documents
 /// and is refused (`doctor_with_no_current_project_refuses_in_one_line`).
 #[tokio::test]
@@ -779,33 +699,7 @@ async fn status_reindex_and_audit_log_with_no_project_are_not_gated() {
     }
 }
 
-/// A context that does not read derived (`Absent`) with no project gets no no-project refusal from
-/// the door; `find` refuses it as a context that does not read the derived index.
-#[tokio::test]
-async fn an_absent_context_with_no_project_is_refused_as_not_reading_the_index() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(tmp.path()).unwrap().join("plain");
-    let cat = Catalog::open_in_memory().unwrap();
-    artifact::upsert(
-        &cat,
-        &super::find_derived::find_derived_tests::old_row(&root, "docs/plan.md", OLD_ONLY),
-    )
-    .unwrap();
-    let ctx = TestToolContextBuilder::new(cat).build();
-    assert!(ctx.current_project.is_none());
-
-    assert!(derived_checkout_for_read(&ctx).unwrap().is_none());
-    let err = super::artifact::Artifact
-        .call(&ctx, json!({"action": "find", "scope": "all"}))
-        .await
-        .expect_err("a context that does not read the derived index is refused");
-    let text = format!("{err:#}");
-    assert!(text.contains("does not read the derived index"), "{text}");
-    assert!(!text.contains("no project is active"), "{text}");
-    assert!(!text.contains(OLD_ONLY), "{text}");
-}
-
-// E7e-2: a hex id the derived index does not hold refuses in a Checkout context.
+// E7e-2: a hex id the derived index does not hold is refused.
 
 /// The four verbs that take a hex id, each with the call that reaches it through the door.
 fn hex_id_reads(id: &str) -> Vec<(&'static str, Value)> {
@@ -872,7 +766,6 @@ async fn a_hex_id_of_a_row_under_neither_root_refuses_for_get_graph_state_at_and
     .unwrap();
     let ctx = TestToolContextBuilder::new(cat)
         .with_current_project(Arc::new(plain(&root)))
-        .with_derived_reads()
         .build();
     drop_every_table_but_artifact(&ctx);
 
@@ -913,7 +806,6 @@ async fn a_hex_id_of_a_skipped_file_refuses_with_the_not_indexed_text() {
     .unwrap();
     let ctx = TestToolContextBuilder::new(cat)
         .with_current_project(Arc::new(plain(&root)))
-        .with_derived_reads()
         .build();
 
     for (key, args) in hex_id_reads(&id) {

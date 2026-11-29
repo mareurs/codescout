@@ -63,7 +63,6 @@ fn not_opted_in() -> (tempfile::TempDir, std::path::PathBuf, ToolContext) {
     committed_checkout(&root, &[(PLAN, PLAN_TEXT), (CITER, CITER_TEXT)]);
     let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
         .with_current_project(Arc::new(plain(&root)))
-        .with_derived_reads()
         .build();
     (tmp, root, ctx)
 }

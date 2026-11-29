@@ -206,7 +206,6 @@ fn project_ctx(root: &std::path::Path) -> ToolContext {
         .with_current_project(std::sync::Arc::new(
             crate::librarian::tools::testfixture::plain(root),
         ))
-        .with_derived_reads()
         .build()
 }
 
@@ -786,8 +785,8 @@ fn file_grain_fixture_at(
 }
 
 /// The context of a session in the fixture's checkout at `root`, its old catalog holding
-/// `rows`, built as the MCP server builds it (`with_derived_reads`): whether the derived
-/// index is read is the repository's own opt-in.
+/// `rows`, built as the MCP server builds it: whether the derived index is read is the
+/// repository's own opt-in.
 fn file_grain_ctx(
     root: &std::path::Path,
     rows: &[crate::librarian::catalog::artifact::ArtifactRow],
@@ -822,8 +821,7 @@ fn file_grain_ctx_with(
         })
         .with_current_project(std::sync::Arc::new(
             crate::librarian::tools::testfixture::plain(root),
-        ))
-        .with_derived_reads();
+        ));
     if rows_kept {
         builder
             .with_umbrellas(crate::librarian::tools::testfixture::rows_kept_umbrella(
@@ -2327,9 +2325,7 @@ async fn doctor_with_no_current_project_refuses_in_one_line() {
 
     let cat = Catalog::open_in_memory().unwrap();
     seed_artifact(&cat, "aaaaaaaaaaaaaaaa", "/managed/root/gone.md");
-    let ctx = TestToolContextBuilder::new(cat)
-        .with_derived_reads()
-        .build();
+    let ctx = TestToolContextBuilder::new(cat).build();
     assert!(ctx.current_project.is_none(), "precondition: no project");
     drop_every_table(&ctx);
 

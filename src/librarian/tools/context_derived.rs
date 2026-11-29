@@ -211,8 +211,7 @@ pub(super) async fn call_members(
     char_cap: usize,
 ) -> Result<Value> {
     if a.anchor_id.is_some() {
-        let project = crate::librarian::tools::derived_checkout_for_read(ctx)?
-            .ok_or_else(|| anyhow::anyhow!("internal: a members read has no session checkout"))?;
+        let project = crate::librarian::tools::derived_checkout_for_read(ctx)?;
         return call(ctx, project, a, scope, scope_fallback, char_cap).await;
     }
     let (found, capped, notes) = discover_members(ctx, members, a).await?;

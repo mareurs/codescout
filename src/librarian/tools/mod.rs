@@ -157,11 +157,6 @@ pub struct ToolContext {
     /// call `ctx.progress.as_ref()`"*, which was true of core tools and impossible here
     /// until this field existed.
     pub progress: Option<Arc<crate::tools::progress::ProgressReporter>>,
-    /// Whether a read may come from the checkout's derived index (E4a-R4). Chosen by
-    /// construction, never by a fallback after a failure: `Checkout` in every production
-    /// context, the MCP server's and the CLI's (E4c1-R7), `Absent` by default in tests.
-    /// [`derived_checkout`] says whether a call reads the derived index.
-    pub derived: DerivedSource,
     /// The `tool_timeout_secs` of the project this call resolves to (`config/project.rs`), the
     /// server's own bound on the call: a fan-out over the member checkouts of a wider scope waits
     /// half of it (E4b2-R10, `derived::fanout::fanout_budget`). The adapter sets it per call from
@@ -175,20 +170,10 @@ pub struct ToolContext {
     pub write_lock_timeout_secs: u64,
 }
 
-/// Where a librarian read may come from, fixed when the [`ToolContext`] is built.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DerivedSource {
-    /// The current project's checkout, when its repository has opted in ([`derived_checkout`]).
-    Checkout,
-    /// The old catalog only.
-    Absent,
-}
-
-/// The current project, when a read of `ctx` comes from its checkout's derived index: `ctx` was
-/// built with [`DerivedSource::Checkout`], there is a current project, its `git_root` opens as a
-/// git repository, and the root `.gitignore` committed at `HEAD` has a line equal to
+/// The current project, when a read of `ctx` comes from its checkout's derived index: there is a
+/// current project, its `git_root` opens as a git repository, and the root `.gitignore` committed at `HEAD` has a line equal to
 /// [`IGNORE_LINE`] once its trailing whitespace is trimmed (E4a-R4, E4a-R17). Otherwise `None`
-/// (a context that does not read derived, no project, or a checkout that has not opted in): a
+/// (no project, or a checkout that has not opted in): a
 /// repository that has not committed the line (no cutover has run there) has not opted in, and
 /// neither has one with an unborn `HEAD`, no `.gitignore` at `HEAD`, or one that is not UTF-8. A
 /// `git_root` with no repository at it (git2's `NotFound`; the repository is not searched for
@@ -210,9 +195,6 @@ pub enum DerivedSource {
 pub(crate) fn derived_checkout(
     ctx: &ToolContext,
 ) -> Result<Option<&crate::librarian::current_project::CurrentProject>> {
-    if ctx.derived != DerivedSource::Checkout {
-        return Ok(None);
-    }
     let Some(project) = ctx.current_project.as_deref() else {
         return Ok(None);
     };
@@ -278,7 +260,6 @@ pub(crate) struct TestToolContextBuilder {
     /// do not care. The temp-guard wiring tests set it, because inheriting is
     /// exactly what made them fail from a cwd under `/tmp`.
     temp_guard: Option<crate::librarian::tools::temp_write_guard::TempGuardEnv>,
-    derived: DerivedSource,
     tool_timeout_secs: u64,
     write_lock_timeout_secs: u64,
 }
@@ -296,7 +277,6 @@ impl TestToolContextBuilder {
             derived_vectors: None,
             current_project: None,
             temp_guard: None,
-            derived: DerivedSource::Absent,
             tool_timeout_secs: crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
             write_lock_timeout_secs: crate::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
         }
@@ -343,14 +323,6 @@ impl TestToolContextBuilder {
         self
     }
 
-    /// Build the context with [`DerivedSource::Checkout`], as the MCP server builds it. A test that
-    /// sets this reads the current project's derived index, so its project must be a temp directory
-    /// that is its own git repository: anything else can index whatever repository lies above it.
-    pub(crate) fn with_derived_reads(mut self) -> Self {
-        self.derived = DerivedSource::Checkout;
-        self
-    }
-
     /// Run the test as a checkout that reads its derived index and keeps its old-catalog rows: every
     /// root and the session's git root (the ones already set, so call this after them) becomes a git
     /// checkout that has opted in (`opt_in_in_place`), in an umbrella whose other member has no git
@@ -370,7 +342,6 @@ impl TestToolContextBuilder {
             self.umbrellas
                 .extend(testfixture::rows_kept_umbrella(&root));
         }
-        self.derived = DerivedSource::Checkout;
         self
     }
 
@@ -444,7 +415,6 @@ impl TestToolContextBuilder {
             // `ProgressReporter::with_sink` and set this field; the ~100 that do not
             // care get the production shape for a client that sent no token.
             progress: None,
-            derived: self.derived,
             tool_timeout_secs: self.tool_timeout_secs,
             write_lock_timeout_secs: self.write_lock_timeout_secs,
         }
@@ -758,63 +728,30 @@ fn no_project_refusal(what: &str) -> String {
 pub(crate) const CLI_PROJECT_REMEDY: &str =
     "from the CLI, run inside the project, or pass --project <root>";
 
-/// The refusal of a read of a context that reads derived and has no current project; `Ok(())`
-/// for every other context. Takes no catalog lock. A verb that resolves a scope before it calls
+/// The refusal of a read of a context with no current project; `Ok(())` for every other context.
+/// Takes no catalog lock. A verb that resolves a scope before it calls
 /// [`derived_checkout_for_read`] calls this first, so no scope (`all`, or a `project`/`repo` that
-/// `resolve_scope` widens to `all`) reads the old catalog or a wider set with no project.
+/// `resolve_scope` widens to `all`) reads a wider set with no project.
 pub(crate) fn refuse_no_project(ctx: &ToolContext) -> Result<()> {
-    if ctx.derived == DerivedSource::Checkout && ctx.current_project.is_none() {
+    if ctx.current_project.is_none() {
         return Err(LibrarianRecoverableError::new(no_project_refusal("read")));
     }
     Ok(())
 }
 
 /// The project a librarian read of `ctx` takes its answer from, and the one place a read learns
-/// that its checkout has not opted in:
-///
-/// - `Ok(Some(project))`: the context reads derived and the checkout has opted in
-///   ([`derived_checkout`]).
-/// - `Ok(None)`: the context does not read the derived index (`DerivedSource::Absent`, a test's);
-///   the caller keeps its own handling.
-/// - `Err`: the context reads derived and there is no current project ([`refuse_no_project`]), or
-///   a project exists and its checkout has not opted in; a recoverable refusal that names no
-///   absolute path (the line to commit, for the opt-in), returned before the call reads the old
-///   catalog. A git error while reading the opt-in is [`derived_checkout`]'s own
-///   refusal, unchanged.
+/// that its checkout has not opted in: the current project when its checkout has opted in
+/// ([`derived_checkout`]). Otherwise a recoverable refusal that names no absolute path:
+/// no current project ([`refuse_no_project`]), or a project whose checkout has not opted in (the
+/// line to commit, [`read_refusal`]), returned before the call reads anything. A git error while
+/// reading the opt-in is [`derived_checkout`]'s own refusal, unchanged.
 ///
 /// Its refusal and [`derived_checkout_for_write`]'s share one text ([`not_opted_in_refusal`]).
 pub(crate) fn derived_checkout_for_read(
     ctx: &ToolContext,
-) -> Result<Option<&crate::librarian::current_project::CurrentProject>> {
-    refuse_no_project(ctx)?;
-    if let Some(project) = derived_checkout(ctx)? {
-        return Ok(Some(project));
-    }
-    if ctx.derived == DerivedSource::Checkout {
-        return Err(read_refusal(ctx));
-    }
-    Ok(None)
-}
-
-/// [`derived_checkout_for_read`] for a point reader (`get`, `graph`, `state_at`, `event_list`,
-/// `workspace_state_at`): the project it reads, with `Ok(None)` (a context that does not read the
-/// derived index, a test's) refused in one recoverable line, since no point reader has an
-/// old-catalog arm to fall back on. Transitional: it goes with `DerivedSource::Absent`, when
-/// `Ok(None)` cannot occur. `find` and `context` refuse a [`DerivedScope::Absent`] with the same
-/// line.
-pub(crate) fn require_derived_read(
-    ctx: &ToolContext,
 ) -> Result<&crate::librarian::current_project::CurrentProject> {
-    derived_checkout_for_read(ctx)?.ok_or_else(no_derived_read_refusal)
-}
-
-/// The refusal of a read of a context that does not read the derived index. One line, no path,
-/// ending with what to do. Transitional, like [`require_derived_read`].
-fn no_derived_read_refusal() -> anyhow::Error {
-    LibrarianRecoverableError::new(
-        "this context does not read the derived index, and a read has no other source; run it in \
-         a project checkout",
-    )
+    refuse_no_project(ctx)?;
+    derived_checkout(ctx)?.ok_or_else(|| read_refusal(ctx))
 }
 
 /// What a read at one scope takes its answer from ([`derived_scope_for_read`]).
@@ -824,15 +761,11 @@ pub(crate) enum DerivedScope<'a> {
     /// The member checkouts that have opted in (scope `umbrella` or `all`), with the members that
     /// have not and the members with no git repository named in the set.
     Members(scope::Members),
-    /// The context does not read the derived index (`DerivedSource::Absent`, a test's), or there is
-    /// no project to take members from; the caller keeps its own handling.
-    Absent,
 }
 
 /// The one scope check of a librarian read: [`DerivedScope::Checkout`] at `project` and `repo`
 /// (what [`derived_checkout_for_read`] gives, its refusals unchanged), [`DerivedScope::Members`] at
-/// `umbrella` and `all` (refused with [`umbrella_refusal`] when no member has opted in),
-/// [`DerivedScope::Absent`] when the context does not read derived.
+/// `umbrella` and `all` (refused with [`umbrella_refusal`] when no member has opted in).
 ///
 /// `policy` says what `all` is: with [`scope::UmbrellaPolicy::Literal`] the session's own checkout,
 /// the members of its umbrella and every `[[roots]]` entry (opt-in read as an umbrella's members
@@ -846,10 +779,7 @@ pub(crate) fn derived_scope_for_read<'a>(
 ) -> Result<DerivedScope<'a>> {
     let (members, name) = match scope {
         scope::Scope::Project | scope::Scope::Repo => {
-            return Ok(match derived_checkout_for_read(ctx)? {
-                Some(project) => DerivedScope::Checkout(project),
-                None => DerivedScope::Absent,
-            });
+            return Ok(DerivedScope::Checkout(derived_checkout_for_read(ctx)?));
         }
         scope::Scope::Umbrella => (scope::derived_members(ctx, scope)?, "umbrella"),
         scope::Scope::All => (
@@ -860,11 +790,10 @@ pub(crate) fn derived_scope_for_read<'a>(
             "all",
         ),
     };
-    match members {
-        None => Ok(DerivedScope::Absent),
-        Some(members) if members.checkouts.is_empty() => Err(umbrella_refusal(name, &members)),
-        Some(members) => Ok(DerivedScope::Members(members)),
+    if members.checkouts.is_empty() {
+        return Err(umbrella_refusal(name, &members));
     }
+    Ok(DerivedScope::Members(members))
 }
 
 /// The refusal of a read that has no checkout to read: the one text of a read of a checkout that
@@ -878,14 +807,14 @@ pub(crate) fn read_refusal(ctx: &ToolContext) -> anyhow::Error {
     ))
 }
 
-/// The session's checkout when the context reads derived and it has not opted in (the case
+/// The session's checkout when it has not opted in (the case
 /// [`derived_checkout_for_read`] refuses): its name ([`checkout_name`]) and whether it has no git
 /// repository, for the verbs that report the state instead of refusing (`doctor`, `status`).
 /// `None` in every other case, a git error included (that is [`derived_checkout`]'s own refusal).
 ///
 /// [`checkout_name`]: crate::librarian::derived::fanout::checkout_name
 pub(crate) fn unopted_session(ctx: &ToolContext) -> Option<(String, bool)> {
-    if !matches!(derived_checkout(ctx), Ok(None)) || ctx.derived != DerivedSource::Checkout {
+    if !matches!(derived_checkout(ctx), Ok(None)) {
         return None;
     }
     let project = ctx.current_project.as_deref()?;

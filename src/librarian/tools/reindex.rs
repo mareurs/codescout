@@ -552,9 +552,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // indexer, its embeds and the sidecar restore below), and the answer names it in
     // `old_phase_skipped`; the commit backfill and the derived phase still run for it. A target
     // that has not opted in (E7e-1) is skipped too, with what to commit as its reason, and gets
-    // no commit backfill: it writes nothing to the old catalog. A target with no git repository,
-    // in a context that does not read derived, has no checkout to ask about and is indexed as
-    // before. Asked once per target, with no catalog lock held: the rule opens umbrella members
+    // no commit backfill: it writes nothing to the old catalog. A target with no git repository
+    // has no checkout to ask about and is indexed as before. Asked once per target, with no catalog lock held: the rule opens umbrella members
     // with git.
     let mut old_phase_skipped: Vec<Value> = Vec::new();
     let mut old_phase_runs: Vec<bool> = Vec::with_capacity(targets.len());
@@ -4109,7 +4108,6 @@ mod tests {
             rules: ctx_all.rules.clone(),
             temp_guard: ctx_all.temp_guard.clone(),
             progress: None,
-            derived: crate::librarian::tools::DerivedSource::Absent,
             tool_timeout_secs: crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
             write_lock_timeout_secs: crate::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
             embedding: None,
@@ -4407,7 +4405,6 @@ mod tests {
     /// An umbrella `u` of `alpha` and `beta` (opted in, directories `a-dir` and `b-dir`) and
     /// `gamma` (not opted in), the session in `alpha`; an embedder and `factory` attached.
     fn umbrella_fixture(
-        derived: bool,
         factory: Option<Arc<PerRootFactory>>,
         refuse: &[&str],
     ) -> (
@@ -4427,7 +4424,7 @@ mod tests {
         let gamma = member_not_opted_in(&base, "g-dir", "gamma");
         let refused: Vec<_> = refuse.iter().map(|d| base.join(d)).collect();
         let factory = factory.unwrap_or_else(|| PerRootFactory::new(refused));
-        let mut ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta, &gamma], &[], derived);
+        let mut ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta, &gamma], &[]);
         ctx.embedding = Some(Arc::new(
             crate::librarian::embedding::EmbeddingService::new(
                 crate::librarian::embedding::test_support::CountingEmbedder::new(4),
@@ -4439,7 +4436,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_umbrella_reindex_embeds_every_opted_in_member() {
-        let (_tmp, ctx, factory, roots) = umbrella_fixture(true, None, &[]);
+        let (_tmp, ctx, factory, roots) = umbrella_fixture(None, &[]);
         let out = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
         let d = &out["derived_embed"];
         let members = d["members"].as_array().unwrap_or_else(|| panic!("{out}"));
@@ -4480,7 +4477,7 @@ mod tests {
         let one = member_not_opted_in(&base, "one", "one");
         let two = member_not_opted_in(&base, "two", "two");
         let build = || {
-            let mut ctx = umbrella_ctx(in_umbrella(&one), &[&one, &two], &[], true);
+            let mut ctx = umbrella_ctx(in_umbrella(&one), &[&one, &two], &[]);
             ctx.embedding = Some(Arc::new(
                 crate::librarian::embedding::EmbeddingService::new(
                     crate::librarian::embedding::test_support::CountingEmbedder::new(4),
@@ -4502,7 +4499,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_member_that_cannot_start_is_its_entrys_error() {
-        let (_tmp, ctx, factory, roots) = umbrella_fixture(true, None, &["a-dir"]);
+        let (_tmp, ctx, factory, roots) = umbrella_fixture(None, &["a-dir"]);
         let out = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
         let members = out["derived_embed"]["members"].as_array().unwrap();
         assert_eq!(members.len(), 2, "{out}");
@@ -4523,7 +4520,7 @@ mod tests {
 
     #[tokio::test]
     async fn scope_all_runs_no_derived_phase() {
-        let (_tmp, ctx, factory, _roots) = umbrella_fixture(true, None, &[]);
+        let (_tmp, ctx, factory, _roots) = umbrella_fixture(None, &[]);
         let out = call(&ctx, json!({"scope": "all"})).await.unwrap();
         assert!(out.get("derived_embed").is_none(), "{out}");
         assert!(factory.roots().is_empty(), "no store was asked for");

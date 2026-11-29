@@ -503,7 +503,6 @@ mod tests {
                 path: project.git_root.clone(),
             })
             .with_current_project(Arc::new(project))
-            .with_derived_reads()
             .build()
     }
 

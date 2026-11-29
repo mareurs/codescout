@@ -1,9 +1,8 @@
-//! Scope: turn a `(scope, current_project, workspace)` triple into a
-//! `FilterNode` clause that constrains a query to the agent's current
-//! project, current repo, declared umbrella, or the whole workspace.
+//! Scope: turn a `(scope, current_project, workspace)` triple into the
+//! checkouts a read covers (`members_of`): the agent's current project,
+//! current repo, declared umbrella, or the whole workspace.
 //!
-//! The clause is AND'd onto whatever filter the caller supplies. Tools
-//! also surface `ScopeApplied` so they can render progressive-disclosure
+//! Tools also surface `ScopeApplied` so they can render progressive-disclosure
 //! hints ("N more in repo, M more in workspace — pass scope=...").
 //!
 //! Defaults — when scope is omitted on a listing tool — should be
@@ -18,7 +17,6 @@ use serde_json::{json, Value};
 use crate::librarian::current_project::{lookup_git_root, CurrentProject};
 use crate::librarian::derived::fanout::{checkout_name, dir_name};
 use crate::librarian::derived::guard::{member_opted_in, opted_in};
-use crate::librarian::filter::FilterNode;
 use crate::librarian::workspace::{Umbrella, WorkspaceConfig};
 use std::path::{Path, PathBuf};
 
@@ -191,84 +189,34 @@ pub(crate) fn umbrella_member_count(
     umbrella_of(ws, current?).ok().map(|umb| umb.members.len())
 }
 
+/// What `scope` applies to for `current`, with the refusals of a scope that cannot be applied: a
+/// `project`, `repo` or `umbrella` scope with no current project, and an umbrella the project
+/// does not declare, the workspace does not hold, or that has no members ([`umbrella_of`]).
+/// [`members_of`] refuses the same cases with the same text.
 pub fn apply_scope(
-    user_filter: Option<FilterNode>,
     scope: Scope,
     ws: &WorkspaceConfig,
     current: Option<&CurrentProject>,
-) -> Result<(Option<FilterNode>, ScopeApplied)> {
-    let scope_clause = match scope {
-        Scope::All => None,
+) -> Result<ScopeApplied> {
+    match scope {
+        Scope::All => {}
         Scope::Project => {
-            let cp = require(current, "project")?;
-            Some(match &cp.main_root {
-                // A worktree session's scope covers its own checkout AND the main
-                // checkout.
-                Some(main) => FilterNode::Or {
-                    or: vec![path_prefix_clause(&cp.abs_path), path_prefix_clause(main)],
-                },
-                None => path_prefix_clause(&cp.abs_path),
-            })
+            require(current, "project")?;
         }
         Scope::Repo => {
-            let cp = require(current, "repo")?;
-            Some(match &cp.main_root {
-                // Same union as Scope::Project above.
-                Some(main) => FilterNode::Or {
-                    or: vec![path_prefix_clause(&cp.git_root), path_prefix_clause(main)],
-                },
-                None => path_prefix_clause(&cp.git_root),
-            })
+            require(current, "repo")?;
         }
         Scope::Umbrella => {
             let cp = require(current, "umbrella")?;
-            Some(or_of_prefixes(&umbrella_of(ws, cp)?.members))
+            umbrella_of(ws, cp)?;
         }
-    };
-
-    let combined = match (user_filter, scope_clause) {
-        (Some(u), Some(s)) => Some(FilterNode::And { and: vec![u, s] }),
-        (Some(u), None) => Some(u),
-        (None, Some(s)) => Some(s),
-        (None, None) => None,
-    };
-
-    let applied = ScopeApplied {
+    }
+    Ok(ScopeApplied {
         scope,
         abs_path: current.map(|c| c.abs_path.clone()),
         git_root: current.map(|c| c.git_root.clone()),
         umbrella: current.and_then(|c| c.umbrella.clone()),
-    };
-
-    Ok((combined, applied))
-}
-
-fn path_prefix_clause(p: &std::path::Path) -> FilterNode {
-    // Forward-slash normalize so the filter matches catalog rows (which are
-    // stored in forward-slash form via artifact::upsert), regardless of which
-    // platform built the path.
-    let s = crate::util::fs::RepoPath::from(p).into_string();
-    let prefix = format!("{s}/");
-    FilterNode::Or {
-        or: vec![
-            FilterNode::Leaf(
-                [("abs_path".to_string(), json!({"eq": s.clone()}))]
-                    .into_iter()
-                    .collect(),
-            ),
-            FilterNode::Leaf(
-                [("abs_path".to_string(), json!({"prefix": prefix}))]
-                    .into_iter()
-                    .collect(),
-            ),
-        ],
-    }
-}
-
-fn or_of_prefixes(members: &[std::path::PathBuf]) -> FilterNode {
-    FilterNode::Or {
-        or: members.iter().map(|m| path_prefix_clause(m)).collect(),
-    }
+    })
 }
 
 /// One checkout a scope covers on the derived path (E4b2-R9): its git root, and the `rel_path`
@@ -297,12 +245,10 @@ pub(crate) struct Members {
 /// The checkouts `scope` covers (E4b2-R9). `Project` is the current git root with the project's
 /// subdirectory as its prefix, `Repo` the current git root whole. `Umbrella` (and `All`, which
 /// [`resolve_scope`] aliases to it when the project has an umbrella and refuses otherwise) maps
-/// each member of the project's umbrella in `ws`, the list the old filter reads
-/// (`or_of_prefixes`), to its git root and its subdirectory there; a session in a linked worktree
+/// each member of the project's umbrella in `ws` to its git root and its subdirectory there; a session in a linked worktree
 /// reads its own checkout for its main checkout's member; members of one git root are one
 /// checkout with the union of their prefixes. The umbrella refusals are [`apply_scope`]'s.
 ///
-/// The caller has already checked that its context reads derived ([`derived_members`] does).
 /// Each checkout's opt-in is read from git ([`opted_in`]); a git failure there is its refusal, which
 /// at an umbrella scope names the member by [`checkout_name`] ([`member_opted_in`]).
 pub(crate) fn members_of(
@@ -431,30 +377,18 @@ fn classify(found: Vec<Found>, umbrella: bool) -> Result<Members> {
     Ok(members)
 }
 
-/// [`members_of`] for `ctx`, or `None` when the call reads the old catalog whatever its scope:
-/// `ctx` was not built with [`DerivedSource::Checkout`], or there is no current project.
-///
-/// [`DerivedSource::Checkout`]: super::DerivedSource::Checkout
-pub(crate) fn derived_members(ctx: &super::ToolContext, scope: Scope) -> Result<Option<Members>> {
-    if ctx.derived != super::DerivedSource::Checkout {
-        return Ok(None);
-    }
-    let Some(current) = ctx.current_project.as_deref() else {
-        return Ok(None);
-    };
-    members_of(&ctx.workspace, Some(current), scope).map(Some)
+/// [`members_of`] for `ctx`, refused when there is no current project
+/// ([`refuse_no_project`](super::refuse_no_project)).
+pub(crate) fn derived_members(ctx: &super::ToolContext, scope: Scope) -> Result<Members> {
+    super::refuse_no_project(ctx)?;
+    members_of(&ctx.workspace, ctx.current_project.as_deref(), scope)
 }
 
-/// [`literal_all_members`] for `ctx`, or `None` when the call reads the old catalog whatever its
-/// scope (see [`derived_members`]).
-pub(crate) fn derived_literal_all_members(ctx: &super::ToolContext) -> Result<Option<Members>> {
-    if ctx.derived != super::DerivedSource::Checkout {
-        return Ok(None);
-    }
-    let Some(current) = ctx.current_project.as_deref() else {
-        return Ok(None);
-    };
-    literal_all_members(&ctx.workspace, Some(current)).map(Some)
+/// [`literal_all_members`] for `ctx`, refused when there is no current project (see
+/// [`derived_members`]).
+pub(crate) fn derived_literal_all_members(ctx: &super::ToolContext) -> Result<Members> {
+    super::refuse_no_project(ctx)?;
+    literal_all_members(&ctx.workspace, ctx.current_project.as_deref())
 }
 
 /// The `rel_path` prefix of `path` in the checkout at `git_root`: `""` for the root itself,
@@ -510,37 +444,23 @@ mod tests {
         }
     }
 
-    fn cp_wt(abs_path: &str, git_root: &str, main_root: &str) -> CurrentProject {
-        CurrentProject {
-            abs_path: abs_path.into(),
-            git_root: git_root.into(),
-            main_root: Some(main_root.into()),
-            umbrella: None,
-        }
-    }
-
     #[test]
     fn project_scope_without_current_project_errors() {
         let w = ws(vec![], vec![]);
-        let err = apply_scope(None, Scope::Project, &w, None).unwrap_err();
+        let err = apply_scope(Scope::Project, &w, None).unwrap_err();
         assert!(err.to_string().contains("scope=project"));
     }
 
     #[test]
-    fn all_scope_passes_user_filter_through() {
+    fn all_scope_needs_no_project() {
         let w = ws(vec![], vec![]);
-        let user = FilterNode::Leaf(
-            [("kind".to_string(), json!({"eq": "tracker"}))]
-                .into_iter()
-                .collect(),
-        );
-        let (filter, applied) = apply_scope(Some(user.clone()), Scope::All, &w, None).unwrap();
-        assert!(matches!(filter, Some(FilterNode::Leaf(_))));
+        let applied = apply_scope(Scope::All, &w, None).unwrap();
         assert_eq!(applied.scope, Scope::All);
+        assert_eq!(applied.git_root, None);
     }
 
     #[test]
-    fn umbrella_scope_ors_member_clauses() {
+    fn umbrella_scope_applies_to_the_projects_umbrella() {
         let w = ws(
             vec![],
             vec![Umbrella {
@@ -549,68 +469,17 @@ mod tests {
             }],
         );
         let cur = cp("infra", "svc-a", Some("platform"));
-        let (filter, _) = apply_scope(None, Scope::Umbrella, &w, Some(&cur)).unwrap();
-        match filter.unwrap() {
-            FilterNode::Or { or } => assert_eq!(or.len(), 2),
-            f => panic!("expected Or, got {f:?}"),
-        }
+        let applied = apply_scope(Scope::Umbrella, &w, Some(&cur)).unwrap();
+        assert_eq!(applied.scope, Scope::Umbrella);
+        assert_eq!(applied.umbrella.as_deref(), Some("platform"));
     }
 
     #[test]
     fn umbrella_scope_without_umbrella_errors() {
         let w = ws(vec![], vec![]);
         let cur = cp("infra", "svc-a", None);
-        let err = apply_scope(None, Scope::Umbrella, &w, Some(&cur)).unwrap_err();
+        let err = apply_scope(Scope::Umbrella, &w, Some(&cur)).unwrap_err();
         assert!(err.to_string().contains("umbrella"));
-    }
-
-    #[test]
-    fn user_filter_and_scope_compose_via_and() {
-        let w = ws(vec![], vec![]);
-        let cur = cp("mono", "svc-a", None);
-        let user = FilterNode::Leaf(
-            [("kind".to_string(), json!({"eq": "tracker"}))]
-                .into_iter()
-                .collect(),
-        );
-        let (filter, _) = apply_scope(Some(user), Scope::Project, &w, Some(&cur)).unwrap();
-        // Outer And combines user + scope
-        match filter.unwrap() {
-            FilterNode::And { and } => assert_eq!(and.len(), 2),
-            f => panic!("expected outer And, got {f:?}"),
-        }
-    }
-
-    #[test]
-    fn worktree_project_scope_unions_worktree_and_main_prefixes() {
-        let ws = ws(vec![], vec![]);
-        let current = cp_wt("/repo/.worktrees/feat", "/repo/.worktrees/feat", "/repo");
-        let (f, _) = apply_scope(None, Scope::Project, &ws, Some(&current)).unwrap();
-        let s = serde_json::to_string(&f.unwrap()).unwrap();
-        assert!(
-            s.contains("/repo/.worktrees/feat/"),
-            "worktree prefix present: {s}"
-        );
-        assert!(
-            s.contains(r#""prefix":"/repo/""#),
-            "main prefix present: {s}"
-        );
-    }
-
-    #[test]
-    fn worktree_repo_scope_unions_worktree_and_main_prefixes() {
-        let ws = ws(vec![], vec![]);
-        let current = cp_wt("/repo/.worktrees/feat", "/repo/.worktrees/feat", "/repo");
-        let (f, _) = apply_scope(None, Scope::Repo, &ws, Some(&current)).unwrap();
-        let s = serde_json::to_string(&f.unwrap()).unwrap();
-        assert!(
-            s.contains("/repo/.worktrees/feat/"),
-            "worktree prefix present: {s}"
-        );
-        assert!(
-            s.contains(r#""prefix":"/repo/""#),
-            "main prefix present: {s}"
-        );
     }
 
     // ---- resolve_scope ------------------------------------------------------
@@ -1162,16 +1031,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn no_exclusion_clause_in_a_project_scope() {
-        let ws = ws(vec![], vec![]);
-        let current = cp("/repo", "/repo", None);
-        let (f, _) = apply_scope(None, Scope::Project, &ws, Some(&current)).unwrap();
-        assert!(!serde_json::to_string(&f.unwrap())
-            .unwrap()
-            .contains(r#""not""#));
-    }
-
     // ---- members_of: the checkouts of a scope on the derived path (E4b2-R9) ----
 
     use crate::librarian::derived::guard::IGNORE_LINE;
@@ -1252,7 +1111,7 @@ mod tests {
         let err = members_of(&w, None, Scope::Project).unwrap_err();
         assert_eq!(
             err.to_string(),
-            apply_scope(None, Scope::Project, &w, None)
+            apply_scope(Scope::Project, &w, None)
                 .unwrap_err()
                 .to_string()
         );
@@ -1364,9 +1223,9 @@ mod tests {
         );
     }
 
-    // mutation: answer with the members whatever the context reads.
+    // mutation: drop `refuse_no_project` from `derived_members` and `derived_literal_all_members`.
     #[test]
-    fn a_non_checkout_context_reads_the_old_catalog_at_umbrella_scope() {
+    fn a_context_with_no_project_has_no_members_at_umbrella_scope() {
         use crate::librarian::catalog::Catalog;
         use crate::librarian::tools::TestToolContextBuilder;
         use std::sync::Arc;
@@ -1375,41 +1234,30 @@ mod tests {
         let a = repo_at(&base.join("a"), true, &[]);
         let b = repo_at(&base.join("b"), true, &[]);
         let umbrellas = umbrella_ws(&[&a, &b]).umbrellas;
-        let ctx = |derived: bool| {
-            let builder = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-                .with_umbrellas(umbrellas.clone())
-                .with_current_project(Arc::new(in_umbrella(&a, &a)));
-            if derived {
-                builder.with_derived_reads().build()
-            } else {
-                builder.build()
-            }
-        };
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_umbrellas(umbrellas.clone())
+            .with_current_project(Arc::new(in_umbrella(&a, &a)))
+            .build();
 
         assert_eq!(
-            derived_members(&ctx(false), Scope::Umbrella).unwrap(),
-            None,
-            "a context built without the derived read reads the old catalog"
-        );
-        assert_eq!(
-            derived_members(&ctx(true), Scope::Umbrella)
-                .unwrap()
-                .map(|m| m.checkouts),
-            Some(vec![member(&a, &[""]), member(&b, &[""])])
+            derived_members(&ctx, Scope::Umbrella).unwrap().checkouts,
+            vec![member(&a, &[""]), member(&b, &[""])]
         );
         let no_project = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_umbrellas(umbrellas.clone())
-            .with_derived_reads()
             .build();
-        assert_eq!(derived_members(&no_project, Scope::Umbrella).unwrap(), None);
+        let err = derived_members(&no_project, Scope::Umbrella).unwrap_err();
+        assert!(err.downcast_ref::<LibrarianRecoverableError>().is_some());
+        assert!(err.to_string().contains("no project is active"), "{err:#}");
+        let err = derived_literal_all_members(&no_project).unwrap_err();
+        assert!(err.to_string().contains("no project is active"), "{err:#}");
     }
 
-    /// One scope check for four callers: `Checkout` at `project`, `Members` at `umbrella`, `Absent`
-    /// for a context that does not read derived; and `all` with no umbrella is a refusal for
-    /// `Require` (`find`) and the own checkout, umbrella members and `[[roots]]` for `Literal`
-    /// (`context`).
-    // mutation: give `Literal` the umbrella reading of `all`; return `Checkout` at `umbrella`; read
-    // derived whatever the context; drop the empty-members refusal.
+    /// One scope check for four callers: `Checkout` at `project`, `Members` at `umbrella`; and `all`
+    /// with no umbrella is a refusal for `Require` (`find`) and the own checkout, umbrella members
+    /// and `[[roots]]` for `Literal` (`context`).
+    // mutation: give `Literal` the umbrella reading of `all`; return `Checkout` at `umbrella`; drop
+    // the empty-members refusal.
     #[test]
     fn derived_scope_for_read_is_one_check_for_every_scope() {
         use crate::librarian::catalog::Catalog;
@@ -1428,7 +1276,7 @@ mod tests {
             umbrella: None,
             ..in_umbrella(root, root)
         };
-        let build = |derived: bool, umbrella: bool| {
+        let build = |umbrella: bool| {
             let mut builder = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
                 .with_umbrellas(umbrellas.clone())
                 .with_current_project(Arc::new(if umbrella {
@@ -1442,12 +1290,9 @@ mod tests {
                     path: root.clone(),
                 });
             }
-            if derived {
-                builder = builder.with_derived_reads();
-            }
             builder.build()
         };
-        let ctx = build(true, true);
+        let ctx = build(true);
 
         let project =
             derived_scope_for_read(&ctx, Scope::Project, UmbrellaPolicy::Require).unwrap();
@@ -1457,23 +1302,9 @@ mod tests {
         assert!(
             matches!(&umbrella, DerivedScope::Members(m) if m.checkouts == [member(&a, &[""]), member(&b, &[""])]),
         );
-        assert!(matches!(
-            derived_scope_for_read(
-                &build(false, true),
-                Scope::Umbrella,
-                UmbrellaPolicy::Require
-            )
-            .unwrap(),
-            DerivedScope::Absent
-        ));
-        assert!(matches!(
-            derived_scope_for_read(&build(false, true), Scope::Project, UmbrellaPolicy::Require)
-                .unwrap(),
-            DerivedScope::Absent
-        ));
 
         // `all` with no umbrella declared for the project.
-        let loose = build(true, false);
+        let loose = build(false);
         let literal = derived_scope_for_read(&loose, Scope::All, UmbrellaPolicy::Literal).unwrap();
         let DerivedScope::Members(m) = literal else {
             panic!("a literal `all` reads the workspace roots");
@@ -1496,7 +1327,6 @@ mod tests {
                 path: c.clone(),
             })
             .with_current_project(Arc::new(plain(&c)))
-            .with_derived_reads()
             .build();
         let err = derived_scope_for_read(&only_c, Scope::All, UmbrellaPolicy::Literal)
             .err()
@@ -1531,7 +1361,7 @@ mod tests {
             (&empty, Some(&in_umbrella(&a, &a))),
             (&w, None),
         ] {
-            let old = apply_scope(None, Scope::Umbrella, w, cp).unwrap_err();
+            let old = apply_scope(Scope::Umbrella, w, cp).unwrap_err();
             let new = members_of(w, cp, Scope::Umbrella).unwrap_err();
             assert_eq!(new.to_string(), old.to_string());
             assert!(new.downcast_ref::<LibrarianRecoverableError>().is_some());

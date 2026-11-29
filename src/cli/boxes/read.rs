@@ -4680,7 +4680,6 @@ mod tests {
                 path: root.clone(),
             })
             .with_current_project(Arc::new(project.clone()))
-            .with_derived_reads()
             .build();
         let writer_door = LibrarianDoor::new(&writer).unwrap();
         for (key, title) in [
@@ -4738,7 +4737,6 @@ mod tests {
                 path: root.clone(),
             })
             .with_current_project(Arc::new(project))
-            .with_derived_reads()
             .with_embedding(Arc::new(EmbeddingService::new(Arc::new(UnitEmbedder))))
             .with_derived_vectors(Arc::new(InMemoryDerivedFactory::new(store)))
             .build();

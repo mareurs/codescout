@@ -915,7 +915,6 @@ mod with_a_doc_tool {
                 .with_derived_vectors(Arc::new(InMemoryDerivedFactory::new(Arc::new(
                     InMemoryDerivedStore::new(),
                 ))))
-                .with_derived_reads()
                 .build(),
         );
         adapters_for(lib)
@@ -1559,8 +1558,7 @@ mod with_a_doc_tool {
                 path: wt.to_path_buf(),
             })
             .with_embedding(Arc::new(EmbeddingService::new(Arc::new(UnitEmbedder))))
-            .with_artifact_store(Arc::new(InMemoryArtifactStore::default()))
-            .with_derived_reads();
+            .with_artifact_store(Arc::new(InMemoryArtifactStore::default()));
         let doc = adapters_for(Arc::new(builder.build()))
             .into_iter()
             .find(|t| t.name() == "doc")

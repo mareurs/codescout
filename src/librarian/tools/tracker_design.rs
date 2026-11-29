@@ -497,9 +497,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         }));
     }
 
-    // The walk below lists the old catalog's trackers: a context with no checkout that has opted in
-    // is refused before it (`require_derived_read`). The named fetch above reads no catalog.
-    super::require_derived_read(ctx)?;
+    // The walk below lists the old catalog's trackers: a call with no checkout that has opted in
+    // is refused before it (`derived_checkout_for_read`). The named fetch above reads no catalog.
+    super::derived_checkout_for_read(ctx)?;
     let cat = ctx.catalog.lock();
 
     let tracker_ids = augmentation::list_all_ids(&cat)?;

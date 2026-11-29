@@ -411,7 +411,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             derived_arm::call_members(ctx, &members, &a, effective_scope, scope_fallback, char_cap)
                 .await
         }
-        DerivedScope::Absent => Err(super::no_derived_read_refusal()),
     }
 }
 
