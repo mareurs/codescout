@@ -5,6 +5,12 @@ title: Request-aware response envelopes
 owners: [marius]
 tags: [progressive-disclosure, envelope, context-cost, guides]
 topic: response envelope composition
+anchors:
+- src/librarian/tools/get.rs#call sha256:47b0099c748d700cfa7590746d4ebac177eaf52e42308de3cc6aa2b4c73aa559
+- src/librarian/adapter.rs#LibrarianAdapter/format_compact sha256:2178946efc381ad49827cf8ce82d81682f649555d49009fc1174f3ac88ed27fa
+- src/librarian/adapter.rs#LibrarianAdapter/json_path_hint sha256:2f7c44d208d7d6401e331bdc1564a8613bd7d2ea9315cac78d6dac825ac79d26
+- src/tools/core/types.rs#Tool/relevant_guide_topic sha256:5ce2055e048c12460437dcdd1e66c85fb113cccd229464d8328550629e0f4e1d
+- src/tools/core/types.rs#Tool/call_content sha256:0211d5abaf316f108fc2c19fa02cdb5cb7370380c4322189019a754eda0452dd
 ---
 
 # Request-aware response envelopes
