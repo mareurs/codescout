@@ -13,19 +13,42 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
+use super::anchor::document::{in_scope, read_doc_anchors, DOC_ROOTS};
 use super::box_folder::collection_addresses;
 use super::collection::load_collection_dir_lenient;
 use super::listing::rows;
+use crate::librarian::frontmatter;
 
-/// A live entry that anchors a file.
+/// A live entry or document that anchors a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnchoredEntry {
-    /// The address `<box>/<collection>` of the collection that holds the entry.
+    /// The address `<box>/<collection>` of the collection that holds the entry. Empty for a
+    /// document.
     pub box_key: String,
-    /// The key of the entry.
+    /// The key of the entry. Empty for a document.
     pub key: String,
-    /// The entry's title.
+    /// The entry's or the document's title.
     pub title: String,
+    /// The document's path (repo-relative, `/`-separated) when this is a spec or plan, `None`
+    /// for a box entry.
+    pub doc: Option<String>,
+}
+
+impl AnchoredEntry {
+    /// The spec or plan at `path`, titled `title`.
+    pub fn document(path: &str, title: &str) -> Self {
+        Self {
+            box_key: String::new(),
+            key: String::new(),
+            title: title.to_string(),
+            doc: Some(path.to_string()),
+        }
+    }
+
+    /// Whether this is a spec or plan, not a box entry.
+    pub fn is_document(&self) -> bool {
+        self.doc.is_some()
+    }
 }
 
 /// File (repo-relative, `/`) to the live entries anchored at it, in `(box_key, key)` order.
@@ -59,16 +82,106 @@ fn box_dirs(root: &Path) -> Vec<String> {
     collection_addresses(root).iter().map(|a| a.dir()).collect()
 }
 
-/// A hash of `(path, mtime, len)` of every `.md` file below the collection folders. Stat only.
+/// A hash of `(path, mtime, len)` of every `.md` file below the collection folders and of every
+/// in-scope spec and plan. Stat only.
 fn fingerprint(root: &Path, boxes: &[String]) -> u64 {
     let mut files: Vec<(String, u128, u64)> = Vec::new();
     for dir in boxes {
         stat_markdown(root, dir, &mut files);
     }
+    for dir in DOC_ROOTS {
+        stat_documents(root, dir, &mut files);
+    }
     files.sort();
     let mut hasher = DefaultHasher::new();
     files.hash(&mut hasher);
     hasher.finish()
+}
+
+/// The `(path, mtime, len)` of every in-scope spec and plan below `dir`. A folder whose name
+/// starts with `.` is not entered, so `.buddy/` and `.claude/` cost nothing.
+fn stat_documents(root: &Path, dir: &str, out: &mut Vec<(String, u128, u64)>) {
+    let Ok(read) = std::fs::read_dir(root.join(dir)) else {
+        return;
+    };
+    for entry in read.flatten() {
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let rel = format!("{dir}/{name}");
+        if kind.is_dir() {
+            stat_documents(root, &rel, out);
+        } else if in_scope(&rel) {
+            if let Ok(meta) = entry.metadata() {
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_nanos());
+                out.push((rel, mtime, meta.len()));
+            }
+        }
+    }
+}
+
+/// The title of a document: its frontmatter `title`, else the first `# ` line of its body, else the
+/// stem of its file name.
+fn document_title(text: &str, rel: &str) -> String {
+    let (fm, body) = match frontmatter::parse(text) {
+        Ok((fm, body)) => (fm, body),
+        Err(_) => (None, text),
+    };
+    if let Some(title) = fm.and_then(|f| f.title).map(|t| t.trim().to_string()) {
+        if !title.is_empty() {
+            return title;
+        }
+    }
+    if let Some(heading) = body
+        .lines()
+        .find_map(|l| l.trim_end().strip_prefix("# "))
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+    {
+        return heading.to_string();
+    }
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    name.strip_suffix(".md").unwrap_or(name).to_string()
+}
+
+/// Index the live specs and plans by the files they anchor. A document that cannot be read, has
+/// no frontmatter, has an ended status or has no anchor that reads contributes nothing.
+fn build_documents(root: &Path, index: &mut Index) {
+    let mut files: Vec<(String, u128, u64)> = Vec::new();
+    for dir in DOC_ROOTS {
+        stat_documents(root, dir, &mut files);
+    }
+    files.sort();
+    let door = crate::librarian::read_door::for_project(root);
+    for (rel, _, _) in files {
+        let Ok(text) = door.text(&root.join(&rel)) else {
+            continue;
+        };
+        if !text.contains("anchors:") {
+            continue;
+        }
+        let doc = read_doc_anchors(&text);
+        if !doc.live || doc.anchors.is_empty() {
+            continue;
+        }
+        let entry = AnchoredEntry::document(&rel, &document_title(&text, &rel));
+        for anchor in &doc.anchors {
+            let at = index.entry(anchor.target.path().to_string()).or_default();
+            if !at.contains(&entry) {
+                at.push(entry.clone());
+            }
+        }
+    }
 }
 
 fn stat_markdown(root: &Path, dir: &str, out: &mut Vec<(String, u128, u64)>) {
@@ -118,6 +231,7 @@ fn build(root: &Path, boxes: &[String]) -> Index {
                 box_key: loaded.address.to_string(),
                 key: row.node.key.as_str().to_string(),
                 title: row.node.meta.title.clone(),
+                doc: None,
             };
             for anchor in &row.node.meta.anchors {
                 let at = index.entry(anchor.target.path().to_string()).or_default();
@@ -127,8 +241,16 @@ fn build(root: &Path, boxes: &[String]) -> Index {
             }
         }
     }
+    build_documents(root, &mut index);
     for entries in index.values_mut() {
-        entries.sort_by(|a, b| (&a.box_key, &a.key).cmp(&(&b.box_key, &b.key)));
+        entries.sort_by(|a, b| {
+            (a.is_document(), &a.box_key, &a.key, &a.doc).cmp(&(
+                b.is_document(),
+                &b.box_key,
+                &b.key,
+                &b.doc,
+            ))
+        });
     }
     index
 }
@@ -181,6 +303,7 @@ mod tests {
             box_key: box_key.to_string(),
             key: key.to_string(),
             title: "T".to_string(),
+            doc: None,
         }
     }
 
@@ -305,6 +428,183 @@ mod tests {
         );
     }
 
+    const SPEC: &str = "docs/superpowers/specs/s.md";
+
+    /// A spec or plan: frontmatter with `status`, an optional `title`, and `anchors` (each
+    /// `<target>`, hashed with a fixed hash), then a heading.
+    fn doc_text(status: &str, title: Option<&str>, anchors: &[&str]) -> String {
+        let title = title.map_or(String::new(), |t| format!("title: {t}\n"));
+        let list: String = anchors
+            .iter()
+            .map(|t| format!("- {t} sha256:{HASH}\n"))
+            .collect();
+        let anchors = if anchors.is_empty() {
+            String::new()
+        } else {
+            format!("anchors:\n{list}")
+        };
+        format!("---\nstatus: {status}\n{title}{anchors}---\n# Spec heading\n")
+    }
+
+    fn doc_found(path: &str, title: &str) -> AnchoredEntry {
+        AnchoredEntry::document(path, title)
+    }
+
+    #[test]
+    fn a_live_spec_anchored_at_the_file_is_found() {
+        let t = tempfile::tempdir().unwrap();
+        write(
+            t.path(),
+            SPEC,
+            &doc_text("draft", Some("Lifetimes"), &["src/a.rs#f", "src/b.rs"]),
+        );
+        assert_eq!(
+            anchored_at(t.path(), "src/a.rs"),
+            [doc_found(SPEC, "Lifetimes")]
+        );
+        assert_eq!(
+            anchored_at(t.path(), "src/b.rs"),
+            [doc_found(SPEC, "Lifetimes")]
+        );
+        assert_eq!(anchored_at(t.path(), "src/c.rs"), []);
+    }
+
+    #[test]
+    fn a_plan_is_found_too() {
+        let t = tempfile::tempdir().unwrap();
+        let plan = "docs/superpowers/plans/p.md";
+        write(
+            t.path(),
+            plan,
+            &doc_text("active", Some("P"), &["src/a.rs"]),
+        );
+        assert_eq!(anchored_at(t.path(), "src/a.rs"), [doc_found(plan, "P")]);
+    }
+
+    #[test]
+    fn an_ended_document_is_not_found() {
+        let t = tempfile::tempdir().unwrap();
+        for (i, status) in crate::librarian::lifecycle::anchor::document::ENDED_STATUSES
+            .iter()
+            .enumerate()
+        {
+            write(
+                t.path(),
+                &format!("docs/superpowers/specs/ended{i}.md"),
+                &doc_text(status, Some("E"), &["src/a.rs"]),
+            );
+        }
+        // The positive control: the walk read the folder, so the empty answer is the status rule's.
+        write(t.path(), SPEC, &doc_text("draft", Some("L"), &["src/b.rs"]));
+        assert_eq!(anchored_at(t.path(), "src/b.rs"), [doc_found(SPEC, "L")]);
+        assert_eq!(anchored_at(t.path(), "src/a.rs"), []);
+    }
+
+    #[test]
+    fn a_document_in_a_hidden_folder_is_not_found() {
+        let t = tempfile::tempdir().unwrap();
+        for rel in [
+            "docs/superpowers/plans/.buddy/x/p.md",
+            "docs/superpowers/specs/.claude/q.md",
+        ] {
+            write(t.path(), rel, &doc_text("draft", Some("H"), &["src/a.rs"]));
+        }
+        write(t.path(), SPEC, &doc_text("draft", Some("L"), &["src/b.rs"]));
+        assert_eq!(anchored_at(t.path(), "src/b.rs"), [doc_found(SPEC, "L")]);
+        assert_eq!(anchored_at(t.path(), "src/a.rs"), []);
+    }
+
+    #[test]
+    fn a_file_outside_the_two_folders_is_not_found() {
+        let t = tempfile::tempdir().unwrap();
+        for rel in [
+            "docs/superpowers/notes/n.md",
+            "docs/superpowers/specs/s.txt",
+        ] {
+            write(t.path(), rel, &doc_text("draft", Some("O"), &["src/a.rs"]));
+        }
+        write(t.path(), SPEC, &doc_text("draft", Some("L"), &["src/b.rs"]));
+        assert_eq!(anchored_at(t.path(), "src/b.rs"), [doc_found(SPEC, "L")]);
+        assert_eq!(anchored_at(t.path(), "src/a.rs"), []);
+    }
+
+    #[test]
+    fn an_unreadable_document_contributes_nothing_and_the_rest_is_found() {
+        let t = tempfile::tempdir().unwrap();
+        write(
+            t.path(),
+            "docs/superpowers/specs/none.md",
+            "# No frontmatter\n",
+        );
+        write(
+            t.path(),
+            "docs/superpowers/specs/bad.md",
+            "---\nanchors: [not closed\n---\n",
+        );
+        write(
+            t.path(),
+            "docs/superpowers/specs/item.md",
+            "---\nstatus: draft\nanchors:\n- not an anchor\n---\n",
+        );
+        write(t.path(), SPEC, &doc_text("draft", Some("L"), &["src/a.rs"]));
+        assert_eq!(anchored_at(t.path(), "src/a.rs"), [doc_found(SPEC, "L")]);
+    }
+
+    #[test]
+    fn the_title_falls_back_to_the_first_heading_then_the_stem() {
+        let t = tempfile::tempdir().unwrap();
+        write(t.path(), SPEC, &doc_text("draft", None, &["src/a.rs"]));
+        assert_eq!(
+            anchored_at(t.path(), "src/a.rs"),
+            [doc_found(SPEC, "Spec heading")]
+        );
+        let t = tempfile::tempdir().unwrap();
+        write(
+            t.path(),
+            SPEC,
+            &format!("---\nstatus: draft\nanchors:\n- src/a.rs sha256:{HASH}\n---\nno heading\n"),
+        );
+        assert_eq!(anchored_at(t.path(), "src/a.rs"), [doc_found(SPEC, "s")]);
+    }
+
+    #[test]
+    fn box_entries_come_before_documents() {
+        let t = tempfile::tempdir().unwrap();
+        write_box(t.path(), "ledgers", "notes");
+        write(
+            t.path(),
+            "docs/boxes/notes/notes/e1.md",
+            &entry_text("open", &["src/a.rs"]),
+        );
+        write(t.path(), SPEC, &doc_text("draft", Some("T"), &["src/a.rs"]));
+        assert_eq!(
+            anchored_at(t.path(), "src/a.rs"),
+            [found("notes/notes", "e1"), doc_found(SPEC, "T")]
+        );
+    }
+
+    #[test]
+    fn a_changed_document_is_seen_on_the_next_call() {
+        let t = tempfile::tempdir().unwrap();
+        write(t.path(), SPEC, &doc_text("draft", Some("L"), &["src/a.rs"]));
+        assert_eq!(anchored_at(t.path(), "src/a.rs"), [doc_found(SPEC, "L")]);
+        write(
+            t.path(),
+            SPEC,
+            &doc_text("draft", Some("L"), &["src/b.rs", "src/c.rs"]),
+        );
+        assert_eq!(anchored_at(t.path(), "src/a.rs"), []);
+        assert_eq!(anchored_at(t.path(), "src/b.rs"), [doc_found(SPEC, "L")]);
+    }
+
+    #[test]
+    fn a_crlf_document_is_found() {
+        let t = tempfile::tempdir().unwrap();
+        let text = doc_text("draft", Some("L"), &["src/a.rs"]).replace('\n', "\r\n");
+        write(t.path(), SPEC, &text);
+        assert_eq!(anchored_at(t.path(), "src/a.rs"), [doc_found(SPEC, "L")]);
+    }
+
     /// An instrument, not a check: what the lookup costs on this repository (run it in release).
     /// Prints the cold build, the warm (fingerprint only) call over 100 calls, and the counts.
     #[test]
@@ -329,6 +629,11 @@ mod tests {
             cache.as_ref().unwrap()[root].1.values().map(Vec::len).sum()
         };
         assert!(!files.is_empty(), "the instrument measured no files");
+        let mut documents = Vec::new();
+        for dir in DOC_ROOTS {
+            stat_documents(root, dir, &mut documents);
+        }
+        println!("spec and plan files stat'ed: {}", documents.len());
         println!("boxes: {}", boxes.len());
         println!("markdown files stat'ed: {}", files.len());
         println!("anchored (file, entry) pairs: {entries}");

@@ -712,6 +712,7 @@ mod tests {
                 box_key: "laws".to_string(),
                 key: format!("e{i:02}"),
                 title: format!("Title {i}"),
+                doc: None,
             })
             .collect()
     }
