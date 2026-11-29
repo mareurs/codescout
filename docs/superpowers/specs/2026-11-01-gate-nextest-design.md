@@ -1,3 +1,9 @@
+---
+anchors:
+- scripts/gate.sh sha256:88330eb81d805b0e0d4cf1ef3b1d5c2574bc9da61c5017ba1a0b76c7fc0a9c7b
+- '.github/workflows/ci.yml sha256:a31ac3ceaa4be3d9a174d8ad3e49bbb91f62c11c76347a23a3249288b5255091'
+---
+
 # Gate and CI test lanes on nextest — design
 
 Date: 2026-11-01. Status: draft for approval. Measurements: codescout memory `research/gate-speed-20261101`.
