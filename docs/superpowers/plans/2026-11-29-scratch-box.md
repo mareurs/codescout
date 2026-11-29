@@ -192,11 +192,13 @@ Verbs (the box layout inside `scratch_dir` is the single-collection layout of a 
 ### Task 5: The report and the expiry in the root view
 
 **Files:**
+- Create: `src/cli/boxes/liveness.rs` (moved from `flush.rs`: `pub enum Liveness`, `pub fn liveness_of`, `pub(super) fn liveness_from`, with their tests and doc comments)
+- Modify: `src/cli/boxes/flush.rs`, `src/cli/boxes/pending.rs`, `src/cli/boxes/record.rs` (import from `super::liveness`), `src/cli/boxes/mod.rs` (`mod liveness;`)
 - Modify: `src/cli/boxes/scratch.rs` (the report and expiry functions), `src/cli/boxes/open.rs` (the root view prints the scratch lines after the `streams_text` lines)
 - Test: `scratch.rs` `tests`, and one root-view test in `open.rs` `tests`
 
 **Interfaces:**
-- Consumes: `flush::liveness_from(home) -> Box<dyn Fn(&str) -> Liveness>`; `resident::{scratch_boxes_dir, EXPIRED_LOG}`.
+- Consumes: `liveness::liveness_from(home) -> Box<dyn Fn(&str) -> Liveness>` (after Step 0); `resident::{scratch_boxes_dir, EXPIRED_LOG}`.
 - Produces:
   - `pub(super) const SCRATCH_TTL_DAYS: u64 = 14;` and `pub(super) const SCRATCH_FRESH_GUARD_SECS: u64 = 3600;`
   - `pub(super) struct ScratchLine { pub session: String, pub open: usize, pub action: ScratchAction }` with `pub(super) enum ScratchAction { Listed { expires: NaiveDate }, RemovedTerminal, Expired { dropped: usize }, KeptCannotLog { why: String } }`
@@ -209,6 +211,8 @@ Rules (per box folder under `boxes_dir`, skipping `own` and `EXPIRED_LOG`):
 - Every entry terminal (an empty box counts) → remove → `RemovedTerminal`.
 - Open entries, newest file younger than `SCRATCH_TTL_DAYS` → `Listed { expires: newest + 14 days }`.
 - Open entries, newest file 14 days or older → append one line per open entry to `EXPIRED_LOG`: `<date>\t<session id>\t<entry key>\t<kind>\t<title>`; only if every append succeeded, remove the folder → `Expired { dropped }`; else `KeptCannotLog`.
+
+- [ ] **Step 0: Move session liveness out of `flush.rs`** (architecture review 2026-11-29: `Liveness`, `liveness_of` and `liveness_from` already serve `pending.rs` and `record.rs`, and the expiry is their third user; a change of the flush policy must not silently change who loses a scratch box). Move the three items and their tests to `src/cli/boxes/liveness.rs` unchanged; point `flush.rs`, `pending.rs` and `record.rs` at `super::liveness`. Run `cargo test --lib cli::boxes` — the same tests pass, none changed. Commit alone: `refactor(box): session liveness gets its own module; flush, pending and record import it` `-- src/cli/boxes/liveness.rs src/cli/boxes/flush.rs src/cli/boxes/pending.rs src/cli/boxes/record.rs src/cli/boxes/mod.rs`.
 
 - [ ] **Step 1: Write the failing tests** (temp `boxes_dir`; set file mtimes with `filetime` or `std::fs::File::set_modified`)
 
@@ -225,7 +229,7 @@ Rules (per box folder under `boxes_dir`, skipping `own` and `EXPIRED_LOG`):
 ```
 
 - [ ] **Step 2: Run — fails**
-- [ ] **Step 3: Implement; wire `report_and_expire` into the root view with `own = session.id`, `liveness_from(crate::platform::home_dir())`, `SystemTime::now()`; skip the whole report when `scratch_boxes_dir` errors or does not exist**
+- [ ] **Step 3: Implement; wire `report_and_expire` into the root view with `own = session.id`, `liveness::liveness_from(crate::platform::home_dir())`, `SystemTime::now()`; skip the whole report when `scratch_boxes_dir` errors or does not exist**
 - [ ] **Step 4: Run `cargo test --lib cli::boxes` — all pass**
 - [ ] **Step 5: Commit** `-- src/cli/boxes/scratch.rs src/cli/boxes/open.rs`
 
@@ -257,5 +261,5 @@ Rules (per box folder under `boxes_dir`, skipping `own` and `EXPIRED_LOG`):
 ## Self-review (writer, 2026-11-29)
 
 - Spec coverage: D1 shape (a) → Task 1; the resident rule and its script test (Constraints) → Task 2; D6 kinds → Task 3; D3 promote from scratch, D4 `end`, `--session`, the caller with no id → Task 4; D4 report and expiry, operator decision 5 → Task 5; spec tests 2, 6, 7, 8, 9, 10 → Task 6.
-- Writer's calls: `exit_when` is refused on a scratch readme (its end is fixed by D4); the box title is the first 8 characters of the session id; `promote` reuses `write::add` on the checkout so the target's own rules and commit policy apply unchanged; `Liveness::Unknown` counts as not live, the spec's rule for `UnresolvableHere`.
+- Writer's calls: `exit_when` is refused on a scratch readme (its end is fixed by D4); the box title is the first 8 characters of the session id; `promote` reuses `write::add` on the checkout so the target's own rules and commit policy apply unchanged; `Liveness::Unknown` counts as not live, the spec's rule for `UnresolvableHere`; session liveness moves to its own module before its third user (Task 5 Step 0).
 - Types: `scratch_dir`, `scratch_boxes_dir`, `EXPIRED_LOG`, `report_and_expire`, `ScratchLine`, `ScratchAction`, `SCRATCH_TTL_DAYS` are spelled the same in every task.
