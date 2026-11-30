@@ -2,11 +2,13 @@
 kind: entry
 status: open
 title: 'File contract gate on every route merged 67b5ed778: what is open and the review findings deferred'
+claimed_by: 71d13fb6-69a1-4c81-a031-75bc3b531573
 created: 2026-11-29
 direction: box
 entry_kind: residual
 log:
 - '2026-11-29 open created codescout:956feba5-1f1c-4deb-ad8f-b7a718466dd4'
+- '2026-11-30 edited:claimed_by codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
 source: file contract MCP gate gap, SDD run 2026-11-28/29
 status_since: 2026-11-29
 ---
