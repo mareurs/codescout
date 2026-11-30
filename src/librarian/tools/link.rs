@@ -3,9 +3,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{LibrarianRecoverableError, ToolContext};
-use crate::librarian::catalog::links;
-use crate::librarian::text::link_text::{is_superseding, splice_relation};
-use crate::librarian::text::twin_write::{TwinWhat, TwinWrite};
+use crate::librarian::text::link_text::splice_relation;
+use crate::librarian::text::twin_write::TwinWrite;
 
 #[derive(Deserialize)]
 pub(super) struct Args {
@@ -27,16 +26,9 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
     parse_args(args.clone()).map(|_| ())
 }
 
-/// How `doc(link)` names itself and its text in the error that follows a failed catalog write.
-pub(super) const TWIN_WHAT: TwinWhat = TwinWhat {
-    caller: "doc(link)",
-    recorded: "link",
-    added: "relation line",
-};
-
 /// What `call` does about the relation line in the source document.
 pub(super) enum Twin {
-    /// A rule leaves the line out, for this reason; the row is still recorded.
+    /// A rule leaves the line out, for this reason.
     Skip(String),
     /// The source document's new bytes, and the bytes they replace.
     Write(TwinWrite),
@@ -103,48 +95,14 @@ pub(super) fn lower_error(
 }
 
 /// `e` with a sentence that says the destination was already changed. A `supersedes` link writes
-/// the destination's `status: superseded` before the source document and the row, so an error
+/// the destination's `status: superseded` before the source document, so an error
 /// after that write must not claim less than happened.
 pub(super) fn note_destination_change(e: anyhow::Error, dst_label: &str) -> anyhow::Error {
     let sentence = format!(
-        "The destination {dst_label} was already changed to `status: superseded` (the catalog \
-         row still says the old status). Repeat the call after fixing the cause: the status \
-         write is idempotent."
+        "The destination {dst_label} was already changed to `status: superseded`. Repeat the call \
+         after fixing the cause: the status write is idempotent."
     );
     crate::librarian::text::twin_write::with_sentence(e, &sentence)
-}
-
-/// The `artifact_link` row of a link of `rel` from `src_id` to `dst_id`: any spelling the label
-/// reader takes as `Supersedes` is stored as the canonical `supersedes`.
-pub(super) fn link_row(src_id: &str, dst_id: &str, rel: &str, now: i64) -> links::LinkRow {
-    links::LinkRow {
-        src_id: src_id.to_string(),
-        dst_id: dst_id.to_string(),
-        rel: if is_superseding(rel) {
-            "supersedes".to_string()
-        } else {
-            rel.to_string()
-        },
-        created_at: now,
-    }
-}
-
-/// The `superseded_by` event a superseding link records, best-effort, on its source `src_id`.
-pub(super) fn superseded_by_event(
-    src_id: &str,
-    dst_id: &str,
-    now: i64,
-) -> crate::librarian::catalog::events::EventRow {
-    crate::librarian::catalog::events::EventRow {
-        id: ulid::Ulid::new().to_string(),
-        artifact_id: src_id.to_string(),
-        kind: "superseded_by".into(),
-        payload: serde_json::json!({"target_artifact_id": dst_id}).to_string(),
-        anchor_commit: None,
-        head_commit: None,
-        author: None,
-        created_at: now,
-    }
 }
 
 /// The refusal of a superseding link whose destination is a lifecycle entry: an entry's status is

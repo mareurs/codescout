@@ -14,15 +14,13 @@
 //!    superseding link to a lifecycle entry (judged by its path, so a rowless entry is refused
 //!    too, I-8); then the source half of the relation line planned read-only, so a source that
 //!    cannot take the line refuses before the destination is written;
-//! 2. the files, with no catalog lock held: a superseding link's destination `status: superseded`
+//! 2. the files: a superseding link's destination `status: superseded`
 //!    ([`write_field_to_file`]), then the relation line in the source, `[[key]]` of the destination
 //!    ([`target_form`]);
-//! 3. the rows: each end through [`ensure_old_row`] (in a linked worktree, the row at the
-//!    worktree path, I-1), which brings the row in step with the
-//!    file just written (the destination's status included: never `artifact::upsert`), then one
-//!    short transaction for the edge, then the best-effort `superseded_by` event. A failure puts the
-//!    source back and, for a superseding link, says the destination already changed (its status
-//!    write is idempotent); the ensured rows stay (they name files that exist).
+//! 3. the answer: no row is written. Each end is named by the id of its path
+//!    (`WriteTarget::old_id`); in a linked worktree that is the worktree path's id (I-1). An
+//!    error after the destination's status write says the destination already changed (the write
+//!    is idempotent).
 //!
 //! The answer names each document by `key` and `rel_path`, with `id` only where the key cannot
 //! address it. No refusal names an absolute path or `reindex`.
@@ -30,17 +28,14 @@
 use anyhow::Result;
 use serde_json::{json, Value};
 
-use super::event_create_derived::{target_form, undone};
+use super::event_create_derived::target_form;
 use super::link::{
-    link_row, lower_error, note_destination_change, refuse_shared_source, refuse_unwritable_link,
-    splice_line, superseded_by_event, superseding_an_entry, Args, Twin, REL_INSTEAD,
-    TARGET_INSTEAD, TWIN_WHAT,
+    lower_error, note_destination_change, refuse_shared_source, refuse_unwritable_link,
+    splice_line, superseding_an_entry, Args, Twin, REL_INSTEAD, TARGET_INSTEAD,
 };
-use super::old_row::{ensure_old_row, OldRowFacts};
 use super::update::write_field_to_file;
 use super::write_target::{name_answer, resolve_many, FieldRole, WriteTarget};
 use super::ToolContext;
-use crate::librarian::catalog::{events, links};
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::text::link_text::{is_superseding, label_for_rel};
 
@@ -93,7 +88,7 @@ pub(super) async fn call(ctx: &ToolContext, project: &CurrentProject, a: &Args) 
         plan()?;
     }
 
-    // 2. The files, with no catalog lock held. From the destination's write on, an error says the
+    // 2. The files. From the destination's write on, an error says the
     // destination changed.
     let changed = |e: anyhow::Error| match superseded {
         Some(dst) => note_destination_change(e, &format!("`{}`", dst.rel_path)),
@@ -108,8 +103,8 @@ pub(super) async fn call(ctx: &ToolContext, project: &CurrentProject, a: &Args) 
             &json!("superseded"),
         )?;
     }
-    let (written, text_twin) = match plan().map_err(changed)? {
-        Twin::Skip(reason) => (Vec::new(), format!("skipped: {reason}")),
+    let text_twin = match plan().map_err(changed)? {
+        Twin::Skip(reason) => format!("skipped: {reason}"),
         Twin::Write(file) => {
             crate::librarian::util::write_catalogued_file(
                 &super::managed_roots(ctx),
@@ -124,13 +119,12 @@ pub(super) async fn call(ctx: &ToolContext, project: &CurrentProject, a: &Args) 
                     format!("doc(link): cannot write {src_shown}, so no link was recorded"),
                 ))
             })?;
-            (vec![(file, &TWIN_WHAT)], "written".to_string())
+            "written".to_string()
         }
     };
 
-    // 3. The rows: each end, then the edge. A failure puts the source back.
-    let (src_id, dst_id) = record(ctx, &src, &dst, &a.rel, superseding)
-        .map_err(|e| changed(undone(&src.rel_path, &written, e)))?;
+    // 3. The answer: each end by the id of its path. No row is written.
+    let (src_id, dst_id) = (&src.old_id, &dst.old_id);
 
     // The names may run git; no catalog lock is held.
     Ok(match superseded {
@@ -143,7 +137,7 @@ pub(super) async fn call(ctx: &ToolContext, project: &CurrentProject, a: &Args) 
             names.put(&mut superseded);
             name_answer(
                 &names,
-                &dst_id,
+                dst_id,
                 json!({"ok": true, "superseded": superseded, "text_twin": text_twin}),
             )
         }
@@ -155,7 +149,7 @@ pub(super) async fn call(ctx: &ToolContext, project: &CurrentProject, a: &Args) 
             } else {
                 json!({"ok": true, "text_twin": text_twin})
             };
-            name_answer(&src.names(ctx, project), &src_id, out)
+            name_answer(&src.names(ctx, project), src_id, out)
         }
     })
 }
@@ -179,30 +173,4 @@ fn plan_line(
         Ok(form) => splice_line(ctx, &src.abs_path, shown, &label, form),
         Err(reason) => Ok(Twin::Skip(reason.clone())),
     }
-}
-
-/// The link's rows, from the files as written: each end through [`ensure_old_row`] (its own
-/// transaction), then the edge in one short transaction and, for a superseding link, the
-/// best-effort `superseded_by` event on the source. The row ids of the two ends.
-fn record(
-    ctx: &ToolContext,
-    src: &WriteTarget,
-    dst: &WriteTarget,
-    rel: &str,
-    superseding: bool,
-) -> Result<(String, String)> {
-    let src_facts = OldRowFacts::read(ctx, &src.abs_path, &src.rel_path, "repo")?;
-    let dst_facts = OldRowFacts::read(ctx, &dst.abs_path, &dst.rel_path, "repo")?;
-
-    let mut cat = ctx.catalog.lock();
-    let src_id = ensure_old_row(&mut cat, ctx, &src_facts)?.id;
-    let dst_id = ensure_old_row(&mut cat, ctx, &dst_facts)?.id;
-    let now = chrono::Utc::now().timestamp_millis();
-    let tx = cat.conn.unchecked_transaction()?;
-    links::insert_with(&tx, &link_row(&src_id, &dst_id, rel, now))?;
-    tx.commit()?;
-    if superseding {
-        let _ = events::insert(&cat, &superseded_by_event(&src_id, &dst_id, now));
-    }
-    Ok((src_id, dst_id))
 }
