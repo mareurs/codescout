@@ -440,25 +440,6 @@ pub(crate) fn entry_status_refusal(remedy: &str) -> anyhow::Error {
     ))
 }
 
-/// Arm `cat`'s write roots with the caller's managed roots. Call it right after taking the catalog
-/// lock in any tool that reaches a catalog-level writer (the sidecar write-through): those have
-/// no `ToolContext`, and the write door judges "outside" against the SAME roots `doc(move)` and `doc(delete)` use.
-///
-/// Returns a guard that removes this arm when dropped; bind it (`let _armed = ...`) so it lives
-/// exactly as long as the call. Declared after the catalog lock guard it drops first, so nothing
-/// sees the roots after the call, whether it returned or failed: an unarmed writer falls back to
-/// the repositories the spelling names instead of inheriting another call's roots. The lock is
-/// held for the guard's whole life in every tool but one: `doc(augment)` releases it between its
-/// preflight and its write-through, and arms again under the lock it re-takes (each arm is its
-/// own guard, scoped to its own lock hold).
-#[must_use = "bind the guard for the whole call: dropping it clears the roots"]
-pub(crate) fn arm_write_roots(
-    ctx: &ToolContext,
-    cat: &Catalog,
-) -> crate::librarian::catalog::WriteRootsArm {
-    cat.set_write_roots(managed_roots(ctx))
-}
-
 /// A path reduced to a form that can be compared across the two spellings
 /// Windows hands us for the same location.
 ///

@@ -33,8 +33,7 @@ ephemeral session state (don't persist).
 | Add relation edge (supersedes, implements …)  | `doc` with `action=link`  |
 | Append observation note                       | `doc` with `action=event_create`, `kind=note` |
 | Manual re-scan                                | `librarian` with `action=reindex` |
-| Attach/replace prompt on artifact             | `doc` with `action=augment`      |
-| Patch sibling fields of an augmentation       | `doc` with `action=augment`, `merge=true` |
+| Attach or change an augmentation              | write the sidecar the document declares with `expects_augmentation:` (`doc` with `action=augment` is refused) |
 | List/find augmented artifacts                 | `doc` with `action=find`, `augmented: true` |
 
 Example: `doc {action: "find", kind: "tracker"}` — live trackers in the

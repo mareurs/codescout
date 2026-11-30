@@ -289,12 +289,12 @@ async fn update_in_a_worktree_session_names_the_copy_by_key_without_requested_id
     );
 }
 
-/// `link` and `augment` name the file they wrote by `key` and `rel_path`, without `abs_path`.
+/// `link` names the file it wrote by `key` and `rel_path`, without `abs_path`; an `augment`, which
+/// is refused (E8-1a), names the document by `rel_path` and no id or absolute path.
 #[tokio::test]
 async fn link_and_augment_name_the_file_they_wrote_by_key_and_rel_path_without_abs_path_or_artifact_id(
 ) {
     let (_tmp, root, ctx, tracker) = ledger_checkout(&[]);
-    let named = json!({"status": "ok", "key": "t", "rel_path": TRACKER_REL});
 
     let out = Artifact
         .call(
@@ -311,19 +311,27 @@ async fn link_and_augment_name_the_file_they_wrote_by_key_and_rel_path_without_a
         "link: {out}"
     );
 
-    let out = Artifact
+    let err = Artifact
         .call(
             &ctx,
             json!({"action": "augment", "id": tracker, "augment": {"prompt": "p"}}),
         )
         .await
-        .unwrap();
-    assert_eq!(out, named, "augment: {out}");
+        .unwrap_err();
+    let text = format!("{err:#}");
+    assert!(
+        text.starts_with(&format!("{TRACKER_REL}: ")),
+        "augment: {text}"
+    );
+    assert!(
+        !text.contains(&tracker) && !text.contains(&root.display().to_string()),
+        "augment: {text}"
+    );
 }
 
-/// A write (`augment`, a plain `link`) to a file whose key
-/// another file holds names it by `key` and `rel_path`, and by its 16-hex `id` too: the key names
-/// two files, and nothing else in the answer addresses this one (E4c2-R3 (b)).
+/// A plain `link` from a file whose key another file holds names it by `key` and `rel_path`, and
+/// by its 16-hex `id` too: the key names two files, and nothing else in the answer addresses this
+/// one (E4c2-R3 (b)). An `augment` of it is refused naming its `rel_path`.
 // mutation: drop the `id` `WriteTarget::names` asks for where the key cannot address the file.
 #[tokio::test]
 async fn a_routed_write_to_a_shared_key_names_its_document_by_id() {
@@ -340,8 +348,18 @@ async fn a_routed_write_to_a_shared_key_names_its_document_by_id() {
     );
     let hex = id_at(&root, SHARED);
 
+    let err = Artifact
+        .call(
+            &ctx,
+            json!({"action": "augment", "id": hex, "augment": {"prompt": "p"}}),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{err:#}").starts_with(&format!("{SHARED}: ")),
+        "{err:#}"
+    );
     for args in [
-        json!({"action": "augment", "id": hex, "augment": {"prompt": "p"}}),
         json!({"action": "link", "src_id": hex, "dst_id": id_at(&root, OTHER_REL),
                "rel": "implements"}),
     ] {

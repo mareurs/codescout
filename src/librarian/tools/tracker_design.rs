@@ -458,8 +458,7 @@ One call. `doc(action="create")` — `kind=tracker`, `status=active`, `rel_path`
 `history_cap`. `params`, `params_path` and `entry_collection` are refused. An unknown key is
 **rejected, not ignored**. Record repeating entries in a box (`codescout box <key> add`).
 
-To change an augmentation afterwards use `doc(action="augment", id=..., merge=true, augment={...})`.
-**`merge=true` matters:** `merge=false` overwrites the shape fields, resetting those you omit.
+To change an augmentation afterwards edit its sidecar file: `doc(action="augment")` is refused.
 "#;
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // `unwrap_or_default()` here until 2026-09-01, which made ANY malformed argument

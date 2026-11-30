@@ -68,43 +68,11 @@ impl WriteTarget {
             super::derived_read::DocNames::new(self.rel_path.clone(), self.key.clone())
         })
     }
-
-    /// `e`, an error of an old-catalog function a derived write ran on this document's row `id`,
-    /// with the document named by `rel_path` (E4a-R10): the row's id, the file's path and any other
-    /// path below the session's git root are replaced. A refusal stays recoverable with its hint.
-    pub(crate) fn rel_named(
-        &self,
-        project: &CurrentProject,
-        id: &str,
-        e: anyhow::Error,
-    ) -> anyhow::Error {
-        let shown = format!("`{}`", self.rel_path);
-        let root = project.git_root.display().to_string();
-        let root_fwd = crate::util::fs::to_forward_slash(&project.git_root);
-        let rename = |text: &str| -> String {
-            text.replace(&self.abs_path.display().to_string(), &shown)
-                .replace(&crate::util::fs::to_forward_slash(&self.abs_path), &shown)
-                .replace(&format!("{root}/"), "")
-                .replace(&format!("{root_fwd}/"), "")
-                .replace(&format!("`{id}`"), &shown)
-                .replace(&format!("'{id}'"), &shown)
-                .replace(id, &shown)
-        };
-        match e.downcast::<LibrarianRecoverableError>() {
-            Ok(refusal) => anyhow::Error::new(LibrarianRecoverableError {
-                message: rename(&refusal.message),
-                hint: refusal.hint.as_deref().map(rename),
-                kind: refusal.kind,
-            }),
-            Err(e) => anyhow::anyhow!(rename(&format!("{e:#}"))),
-        }
-    }
 }
 
 /// `out`, the answer of a derived write to the document named `names` whose row is `id`: a bare
 /// status string becomes `{"status": …}`, then `key` and `rel_path` are added, and `id` where the
-/// key cannot address the file. `augment` and a plain `link` hand it the bare `"ok"` of a no-echo
-/// write.
+/// key cannot address the file. A plain `link` hands it the bare `"ok"` of a no-echo write.
 pub(crate) fn name_answer(
     names: &super::derived_read::DocNames,
     id: &str,

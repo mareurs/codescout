@@ -43,7 +43,7 @@ pub(crate) const DOC_TEXT_EDITS: &[(&str, &str, &str)] = &[
     ),
     (
         "augment",
-        "augment: attach or replace a persistent prompt on any artifact (merge=false, default) or patch only the fields you provide (merge=true — see the top-level `merge` property). create refuses `augment`: the augmentation is a sidecar file under docs/augmentations/ that the document declares with `expects_augmentation:`.",
+        "augment: refused. The augmentation is a sidecar file under docs/augmentations/ that the document declares with `expects_augmentation:`; write that file and commit it. create refuses `augment` for the same reason.",
         "create: refused, since the augmentation is a sidecar file under docs/augmentations/ that the document declares with `expects_augmentation:`.",
     ),
     (

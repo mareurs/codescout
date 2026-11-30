@@ -26,7 +26,6 @@ const EXEMPT: &[&str] = &[
     // `resolve_for_delete`, by key for a committed document the working tree deleted and by hex
     // for an old row); it goes when E8-2 rules on Gone.
     "src/librarian/tools/delete.rs",
-    "src/librarian/tools/augment.rs",
 ];
 
 /// What a converted writer may not name outside its test module.

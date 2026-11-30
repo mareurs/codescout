@@ -80,13 +80,9 @@ give each entry a heading.
 ## Augmentation Lifecycle
 <!-- serves: doc.augment -->
 
-Augmentation attaches a persistent prompt to any artifact. `merge=false` (the default)
-replaces the augmentation fields and resets those you omit. `merge=true` overlays the sibling
-fields you pass (prompt, `params_schema`). `params`, `params_path` and
-`entry_collection` are refused: params are not written.
-
-When `expects_augmentation` names a sidecar, `augment` writes shape changes to it.
-Commit the sidecar to share the augmentation.
+An augmentation attaches a persistent prompt to an artifact. It is the sidecar file the
+document declares with `expects_augmentation:`, and `doc(action="augment")` is refused with the
+line that names that file: write it yourself and commit it to share the augmentation.
 
 ### Changing ONE entry: in the box
 <!-- serves: doc.update_entry -->
@@ -241,7 +237,7 @@ A checkout opts in by committing `/.codescout/derived.db*` in its root `.gitigno
 `update` and `delete` resolve `id` as a key over the derived index and edit the file in the
 session's own checkout; from a linked worktree that is the worktree's file.
 `update` and `delete` write the file only. `augment` resolves `id`
-the same way and stores the augmentation in the row at that path, made on demand; a linked worktree refuses it.
+the same way and is refused with the line that names the sidecar file, in a linked worktree too.
 `append_entry` resolves `id` the same way and allocates from the ledger's file, so two
 worktrees can issue one id: the merge of their branches shows it, as a conflict at one anchor
 or as `entry_defined_twice` at two. `create`, `update`, `move`, `delete`, `augment`,

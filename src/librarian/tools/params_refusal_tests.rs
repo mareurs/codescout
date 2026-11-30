@@ -262,105 +262,79 @@ async fn create_with_augment_params_is_refused_and_writes_nothing() {
     }
 }
 
-/// An augment that carries none of the params fields is unchanged: the prompt is replaced, and
-/// the params and `entry_collection` the row holds are kept.
+/// An augment that carries none of the params fields is refused too (E8-1a): an augmentation is
+/// the sidecar file the document declares, and codescout writes neither it nor a row. The
+/// document, the old catalog (its augmentation row, params included) and the git state are as
+/// they were.
 #[tokio::test]
-async fn augment_with_a_prompt_only_still_works() {
+async fn augment_with_a_prompt_only_is_refused_naming_the_sidecar_and_writes_nothing() {
     for leg in augment_legs() {
+        let before = state(&leg);
         let result = call(
             &leg.ctx,
             "augment",
             json!({"id": "tasks", "augment": {"prompt": "A new prompt."}}),
         )
         .await;
-        assert!(result.is_ok(), "{}: {:#}", leg.label, result.unwrap_err());
-        let row = augmentation::get(&leg.ctx.catalog.lock(), &id_at(&leg.root, TASKS))
-            .unwrap()
-            .unwrap();
-        assert_eq!(row.prompt, "A new prompt.", "{}", leg.label);
-        assert_eq!(row.params, PARAMS, "{}: params kept", leg.label);
+        let err = result.expect_err(&leg.label);
+        let refusal = err
+            .downcast_ref::<LibrarianRecoverableError>()
+            .unwrap_or_else(|| panic!("{}: not recoverable: {err:#}", leg.label));
         assert_eq!(
-            row.entry_collection.as_deref(),
-            Some("items"),
+            refusal.message,
+            super::params_refusal::augment_refusal(TASKS).message,
             "{}",
             leg.label
         );
+        assert_eq!(state(&leg), before, "{}: nothing is written", leg.label);
+        let row = augmentation::get(&leg.ctx.catalog.lock(), &id_at(&leg.root, TASKS))
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.prompt, "Track tasks.", "{}", leg.label);
+        assert_eq!(row.params, PARAMS, "{}: params kept", leg.label);
     }
 }
 
-/// A prompt-only replace keeps the params and `entry_collection` of the row, and the sidecar it
-/// publishes still declares the collection.
+/// A document that declares its sidecar, the file present: an augment is refused and the sidecar
+/// keeps its bytes, whether it agrees with the old row's collection (`items`) or not (`other`).
 #[tokio::test]
-async fn a_prompt_only_replace_keeps_the_params_and_the_sidecars_entry_collection() {
+async fn an_augment_leaves_a_declared_sidecar_as_it_was_whether_or_not_it_agrees_with_the_row() {
     const SIDECAR: &str = "docs/augmentations/tasks.yaml";
-    let tasks = TASKS_TEXT.replace(
-        "entry_prefix: T\n",
-        "entry_prefix: T\nexpects_augmentation: docs/augmentations/tasks.yaml\n",
-    );
-    let (_tmp, root) = opted_in(&[
-        (TASKS, tasks.as_str()),
-        (SIDECAR, "prompt: Old.\nentry_collection: items\n"),
-    ]);
-    let ctx = derived_ctx(plain(&root), &[indexed_row(&root, TASKS)]);
-    let id = id_at(&root, TASKS);
-    augmentation::upsert(&ctx.catalog.lock(), &aug(&id)).unwrap();
+    for committed in [
+        "prompt: Old.\nentry_collection: items\n",
+        "prompt: Old.\nentry_collection: other\n",
+    ] {
+        let tasks = TASKS_TEXT.replace(
+            "entry_prefix: T\n",
+            "entry_prefix: T\nexpects_augmentation: docs/augmentations/tasks.yaml\n",
+        );
+        let (_tmp, root) = opted_in(&[(TASKS, tasks.as_str()), (SIDECAR, committed)]);
+        let ctx = derived_ctx(plain(&root), &[indexed_row(&root, TASKS)]);
+        let id = id_at(&root, TASKS);
+        augmentation::upsert(&ctx.catalog.lock(), &aug(&id)).unwrap();
+        let catalog_before = catalog_snapshot(&ctx, &root);
 
-    call(
-        &ctx,
-        "augment",
-        json!({"id": "tasks", "augment": {"prompt": "New prompt."}}),
-    )
-    .await
-    .unwrap();
+        let err = call(
+            &ctx,
+            "augment",
+            json!({"id": "tasks", "augment": {"prompt": "New prompt."}}),
+        )
+        .await
+        .expect_err("an augment is refused");
 
-    let row = augmentation::get(&ctx.catalog.lock(), &id)
-        .unwrap()
-        .unwrap();
-    assert_eq!(row.prompt, "New prompt.");
-    assert_eq!(row.params, PARAMS, "params kept");
-    assert_eq!(row.entry_collection.as_deref(), Some("items"));
-    let sidecar = std::fs::read_to_string(root.join(SIDECAR)).unwrap();
-    assert!(sidecar.contains("prompt: New prompt."), "{sidecar}");
-    assert!(sidecar.contains("entry_collection: items"), "{sidecar}");
-}
-
-/// N-3: a replace speaks for the whole shape, so when the committed sidecar names another
-/// collection than the row, the row's `entry_collection` is published over it, without a
-/// refusal. Proposition: the call succeeds, the row keeps `items`, and the sidecar declares
-/// `items`, not `other`. Mutation: refuse an `entry_collection` drift under `Authored::All` in
-/// `augmentation_sidecar::write_through` -> this call errs, while the agreeing-sidecar test above
-/// still passes.
-#[tokio::test]
-async fn a_prompt_only_replace_publishes_the_rows_entry_collection_over_a_sidecar_that_disagrees() {
-    const SIDECAR: &str = "docs/augmentations/tasks.yaml";
-    let tasks = TASKS_TEXT.replace(
-        "entry_prefix: T\n",
-        "entry_prefix: T\nexpects_augmentation: docs/augmentations/tasks.yaml\n",
-    );
-    let (_tmp, root) = opted_in(&[
-        (TASKS, tasks.as_str()),
-        (SIDECAR, "prompt: Old.\nentry_collection: other\n"),
-    ]);
-    let ctx = derived_ctx(plain(&root), &[indexed_row(&root, TASKS)]);
-    let id = id_at(&root, TASKS);
-    augmentation::upsert(&ctx.catalog.lock(), &aug(&id)).unwrap();
-
-    let out = call(
-        &ctx,
-        "augment",
-        json!({"id": "tasks", "augment": {"prompt": "New prompt."}}),
-    )
-    .await;
-    assert!(out.is_ok(), "{:#}", out.unwrap_err());
-
-    let row = augmentation::get(&ctx.catalog.lock(), &id)
-        .unwrap()
-        .unwrap();
-    assert_eq!(row.entry_collection.as_deref(), Some("items"));
-    let sidecar = std::fs::read_to_string(root.join(SIDECAR)).unwrap();
-    assert!(sidecar.contains("prompt: New prompt."), "{sidecar}");
-    assert!(sidecar.contains("entry_collection: items"), "{sidecar}");
-    assert!(!sidecar.contains("other"), "{sidecar}");
+        assert!(
+            format!("{err:#}").contains(&format!("expects_augmentation: {}", {
+                super::params_refusal::sidecar_path_of(TASKS)
+            })),
+            "{err:#}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join(SIDECAR)).unwrap(),
+            committed
+        );
+        assert_eq!(std::fs::read_to_string(root.join(TASKS)).unwrap(), tasks);
+        assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
+    }
 }
 
 /// A linked-worktree session gets the refusal on every writer and forks nothing: the main
@@ -411,71 +385,25 @@ async fn a_linked_worktree_params_write_is_refused_and_forks_nothing() {
     }
 }
 
-/// A replace keeps the row's params, so its `params_schema` is checked against THOSE params, on
-/// every arm. Proposition: a schema the kept params satisfy is accepted, one they violate is
-/// refused with the schema text and the row is left as it was. Mutation: validate the derived
-/// arm's replace against `{}` -> the first call is refused on the derived leg (`required: items`).
+/// A `params_schema` is no way in: a replace and a merge that carry one are refused like any
+/// augment (E8-1a) and the old row, its schema and its params are as they were.
 #[tokio::test]
-async fn a_replace_checks_its_params_schema_against_the_params_the_row_keeps() {
+async fn an_augment_with_a_params_schema_is_refused_and_writes_nothing() {
     for leg in augment_legs() {
-        let ok = call(
-            &leg.ctx,
-            "augment",
+        for args in [
             json!({"id": "tasks", "augment": {"prompt": "p",
-                   "params_schema": {"type": "object", "required": ["items"]}}}),
-        )
-        .await;
-        assert!(ok.is_ok(), "{}: {:#}", leg.label, ok.unwrap_err());
-
-        let err = call(
-            &leg.ctx,
-            "augment",
-            json!({"id": "tasks", "augment": {"prompt": "q",
                    "params_schema": {"type": "object", "required": ["nope"]}}}),
-        )
-        .await
-        .expect_err(&leg.label);
-        assert!(
-            format!("{err:#}").contains("initial params violate params_schema"),
-            "{}: {err:#}",
-            leg.label
-        );
-        let row = augmentation::get(&leg.ctx.catalog.lock(), &id_at(&leg.root, TASKS))
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            row.prompt, "p",
-            "{}: the refused replace changed nothing",
-            leg.label
-        );
-        assert_eq!(row.params, PARAMS, "{}", leg.label);
-    }
-}
-
-/// A merge checks a new `params_schema` against the params the row holds. Mutation: skip
-/// `validate_merged_against_schema` in `apply` -> the violating merge succeeds.
-#[tokio::test]
-async fn a_merge_checks_a_new_params_schema_against_the_rows_params() {
-    for leg in augment_legs() {
-        let args = |schema: Value| json!({"id": "tasks", "merge": true, "augment": {"params_schema": schema}});
-        let ok = call(
-            &leg.ctx,
-            "augment",
-            args(json!({"type": "object", "required": ["items"]})),
-        )
-        .await;
-        assert!(ok.is_ok(), "{}: {:#}", leg.label, ok.unwrap_err());
-        let err = call(
-            &leg.ctx,
-            "augment",
-            args(json!({"type": "object", "required": ["nope"]})),
-        )
-        .await
-        .expect_err(&leg.label);
-        assert!(
-            format!("{err:#}").contains("merged params violate params_schema"),
-            "{}: {err:#}",
-            leg.label
-        );
+            json!({"id": "tasks", "merge": true,
+                   "augment": {"params_schema": {"type": "object", "required": ["nope"]}}}),
+        ] {
+            let before = state(&leg);
+            let err = call(&leg.ctx, "augment", args).await.expect_err(&leg.label);
+            assert!(
+                format!("{err:#}").contains("does not write augmentations"),
+                "{}: {err:#}",
+                leg.label
+            );
+            assert_eq!(state(&leg), before, "{}: nothing is written", leg.label);
+        }
     }
 }

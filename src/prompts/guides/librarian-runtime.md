@@ -28,8 +28,8 @@ each one's coverage). `status` shows derived progress as rows with
 `doc(create)` and `doc(update)` write the file first, then re-index; `reindex` rebuilds the
 catalog from disk, never the reverse. `create`, `update`, `move`, `delete`,
 `append_entry`, `event_create`, `link` and `rekey_prefix` edit files in the session's own checkout (box writes there too, and a
-batched box records in that worktree's own state folder). `augment` stores in the main
-checkout's row, and a linked worktree refuses it. On a checkout that has not committed the
+batched box records in that worktree's own state folder). `augment` is refused with the line
+that names its sidecar file. On a checkout that has not committed the
 opt-in line each of these writes, `augment` included, is refused with the line to commit:
 see [Opted-in checkout](librarian.md#opted-in-checkout). `event_create`, `link` and `append_entry` write no
 row. Every `doc` write on an opted-in checkout holds `.codescout/checkout.lock` for the
@@ -48,9 +48,8 @@ clones the project gets only the markdown.
 | Augmentation **shape** (`prompt`, `params_schema`, `entry_collection`, `append_mode`, `history_cap`) | the catalog, projected to a committed sidecar | Yes: `librarian(action="doctor", fix="export_augmentations")` writes the sidecar and declares it with `expects_augmentation:`, and `reindex` re-attaches it |
 | Augmentation **params** (the live rows) | the catalog only | No: params churn, and committing them would bring back the params-vs-body drift the sidecar avoids |
 
-- An augment leaves the body untouched, but a call that changes the shape writes through to
-  the artifact's sidecar under `docs/augmentations/`: read its `git diff` as you would any
-  generated file. A params-only merge leaves the sidecar byte-identical.
+- `doc(action="augment")` writes nothing: the sidecar under `docs/augmentations/` is a file you
+  write and commit, and `create` refuses `augment` for the same reason.
 - Augmentations survive `reindex`, even `force=true`, and `reindex` restores an absent one
   from a declared sidecar. It repairs and never syncs: a live row is never overwritten, and
   `augmentations_restored` tells a run that repaired nothing from one with nothing to repair.

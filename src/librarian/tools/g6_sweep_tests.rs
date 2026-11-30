@@ -136,8 +136,6 @@ const OWNED: &[&str] = &[
     "/create/abs_path",
     "/update/id",
     "/update/abs_path",
-    "/augment/id",
-    "/augment/abs_path",
     "/append_entry/artifact_id",
     "/append_entry/abs_path",
     "/link/id",
@@ -377,14 +375,16 @@ async fn sweep_outputs(root: &Path, ctx: &ToolContext) -> Value {
         )
         .await,
     );
-    put(
-        "augment",
-        doc(
+    // An augment is refused (E8-1a): the sweep reads the refusal's text, which names the document
+    // by its `rel_path`.
+    let refused = Artifact
+        .call(
             ctx,
             json!({"action": "augment", "id": "ledger", "augment": {"prompt": "p"}}),
         )
-        .await,
-    );
+        .await
+        .expect_err("an augment is refused");
+    put("augment", json!({"refusal": format!("{refused:#}")}));
     put(
         "append_entry",
         doc(
@@ -596,7 +596,6 @@ async fn no_derived_path_output_names_a_document_by_hex_or_absolute_path() {
         ("/create/key", "gamma"),
         ("/get_created/key", "gamma"),
         ("/update/key", "gamma"),
-        ("/augment/key", "ledger"),
         ("/append_entry/key", "ledger"),
         ("/link/superseded/key", "prior-plan"),
         ("/doctor_row/key", "open-bug"),
@@ -621,6 +620,12 @@ async fn no_derived_path_output_names_a_document_by_hex_or_absolute_path() {
             "{pointer}\n(outputs: {outputs:#})"
         );
     }
+    assert!(
+        outputs["augment"]["refusal"]
+            .as_str()
+            .is_some_and(|text| text.starts_with(&format!("{TRACKER_REL}: "))),
+        "the refusal of an augment names the document by its path: {outputs:#}"
+    );
     for name in ["get", "get_by_hex"] {
         assert_eq!(
             outputs[name]["links"]["outgoing"].as_array().map(Vec::len),

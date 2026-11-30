@@ -555,11 +555,11 @@ fn doc_event_create_then_list_shows_the_event() {
 
 // --- `doc augment <id>` ---------------------------------------------------
 
-/// Observable-effect test for `doc augment` — confirms the prompt reaches
-/// the catalog by round-tripping through `doc get`, not just checking exit
-/// status (which a dropped/mis-keyed field would not disturb; see IC-15).
+/// `doc augment` is refused (E8-1a): an augmentation is the sidecar file the document declares,
+/// and codescout writes no row for it. The refusal reaches the CLI as a failure naming the sidecar,
+/// and `doc get` shows no augmentation.
 #[test]
-fn doc_augment_then_get_shows_the_prompt() {
+fn doc_augment_is_refused_naming_the_sidecar_and_get_shows_no_prompt() {
     let tmp = TempDir::new().unwrap();
     let work = tmp.path().join("project");
     std::fs::create_dir_all(work.join("docs")).unwrap();
@@ -587,7 +587,7 @@ fn doc_augment_then_get_shows_the_prompt() {
     // keeps its id.
     opt_in(&work);
 
-    run_cmd(&tmp)
+    let refused = run_cmd(&tmp)
         .current_dir(&work)
         .args([
             "doc",
@@ -598,7 +598,13 @@ fn doc_augment_then_get_shows_the_prompt() {
             "--json",
         ])
         .assert()
-        .success();
+        .failure();
+    let err = String::from_utf8_lossy(&refused.get_output().stderr).into_owned();
+    assert!(
+        err.contains("docs/augment.md: codescout does not write augmentations")
+            && err.contains("docs/augmentations/docs-augment.yaml"),
+        "the refusal names the document and its sidecar; got: {err}"
+    );
 
     let get = run_cmd(&tmp)
         .current_dir(&work)
@@ -607,8 +613,8 @@ fn doc_augment_then_get_shows_the_prompt() {
         .success();
     let get_out = String::from_utf8(get.get_output().stdout.clone()).unwrap();
     assert!(
-        get_out.contains("cli-doc-augment-marker"),
-        "the augmentation prompt must be readable back via `doc get`; got: {get_out}"
+        !get_out.contains("cli-doc-augment-marker"),
+        "a refused augment leaves no prompt to read back; got: {get_out}"
     );
 }
 
@@ -809,17 +815,17 @@ fn doc_move_link_augment_event_create_and_event_list_accept_a_key() {
         ],
     )
     .success();
-    // augment, then get (a read of the augmentation) by key.
-    doc_in(
+    // augment by key: refused naming the document the key resolved to (E8-1a).
+    let refused = doc_in(
         &tmp,
         &work,
         &["augment", "alpha", "--prompt", "key-augment-marker"],
     )
-    .success();
-    let got = doc_json(&tmp, &work, &["get", "alpha"]);
+    .failure();
     assert!(
-        got.to_string().contains("key-augment-marker"),
-        "get by key reads the augmentation: {got}"
+        stderr_of(&refused).contains("docs/alpha.md: codescout does not write augmentations"),
+        "{}",
+        stderr_of(&refused)
     );
     // event create, then event list, by key.
     doc_in(
@@ -900,11 +906,13 @@ fn doc_event_create_and_augment_send_the_mcp_shape() {
         "event fields round-trip: {listed}"
     );
 
-    doc_in(&tmp, &work, &["augment", &id, "--prompt", "shape-prompt"]).success();
-    let got = doc_json(&tmp, &work, &["get", &id]).to_string();
+    // The augment is sent in the MCP shape and read by the tool (an unknown field would be named
+    // instead), which refuses it (E8-1a).
+    let refused = doc_in(&tmp, &work, &["augment", &id, "--prompt", "shape-prompt"]).failure();
+    let err = stderr_of(&refused);
     assert!(
-        got.contains("shape-prompt"),
-        "augment fields round-trip: {got}"
+        err.contains("codescout does not write augmentations") && !err.contains("unknown field"),
+        "{err}"
     );
 }
 
@@ -1964,11 +1972,11 @@ fn cli_update_and_link_by_key_in_an_opted_in_repository_write_and_answer() {
         "{graph}"
     );
 }
-/// On an opted-in checkout `link` and `augment` answer `{status:"ok", key, rel_path}`: the
-/// dispatcher names the written file by key and path (E4c2-R6). That is still only an
-/// acknowledgement, so the human view prints `ok`, not the JSON.
+/// On an opted-in checkout `link` answers `{status:"ok", key, rel_path}`: the dispatcher names the
+/// written file by key and path (E4c2-R6). That is still only an acknowledgement, so the human view
+/// prints `ok`, not the JSON. An `augment` is refused (E8-1a) and prints the refusal.
 #[test]
-fn doc_link_and_augment_print_ok_in_human_mode_in_an_opted_in_repository() {
+fn doc_link_prints_ok_and_augment_is_refused_in_human_mode_in_an_opted_in_repository() {
     let tmp = TempDir::new().unwrap();
     let root = opted_in_repo(&tmp, &[("docs/seed.md", PLAN)]);
     create_note(&tmp, &root, "docs/alpha.md");
@@ -1983,10 +1991,15 @@ fn doc_link_and_augment_print_ok_in_human_mode_in_an_opted_in_repository() {
             .success();
         String::from_utf8(out.get_output().stdout.clone()).unwrap()
     };
-    assert_eq!(
-        human(&["augment", "alpha", "--prompt", "p"]),
-        "ok\n",
-        "augment, human mode"
+    let refused = run_cmd(&tmp)
+        .current_dir(&root)
+        .args(["doc", "augment", "alpha", "--prompt", "p"])
+        .assert()
+        .failure();
+    assert!(
+        stderr_of(&refused).contains("docs/alpha.md: codescout does not write augmentations"),
+        "augment, human mode: {}",
+        stderr_of(&refused)
     );
     assert_eq!(
         human(&[
@@ -2002,11 +2015,15 @@ fn doc_link_and_augment_print_ok_in_human_mode_in_an_opted_in_repository() {
         "link, human mode"
     );
     // The same answer in `--json` is the derived shape the human view collapsed.
-    let augmented = doc_json(&tmp, &root, &["augment", "beta", "--prompt", "q"]);
+    let linked = doc_json(
+        &tmp,
+        &root,
+        &["link", "--src", "beta", "--dst", "alpha", "--rel", "cites"],
+    );
     assert_eq!(
-        augmented,
+        linked,
         serde_json::json!({"status": "ok", "key": "beta", "rel_path": "docs/beta.md"}),
-        "{augmented}"
+        "{linked}"
     );
 }
 

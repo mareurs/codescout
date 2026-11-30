@@ -1,9 +1,10 @@
-use crate::librarian::catalog::{artifact, augmentation};
-use crate::librarian::tools::{LibrarianRecoverableError, ToolContext};
+use crate::librarian::tools::ToolContext;
 use anyhow::Result;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 
+/// The keys `doc(action="augment")` accepts. The verb writes none of them (an augmentation is a
+/// sidecar file), but an unknown key is still refused by name, so a typo is not read as a good call.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Args {
@@ -12,9 +13,6 @@ struct Args {
     prompt: Option<String>,
     #[serde(default)]
     params: Option<Value>,
-    /// Filesystem path to a JSON file holding the params payload, read
-    /// server-side. Use when params are too large to pass inline (~9 KB cap).
-    /// Mutually exclusive with `params`.
     #[serde(default)]
     params_path: Option<String>,
     #[serde(default)]
@@ -29,178 +27,6 @@ struct Args {
     entry_collection: Option<String>,
 }
 
-/// Validate merged params against the effective schema — the new schema if this
-/// call provides one, otherwise the stored schema. No-op when neither is present.
-fn validate_merged_against_schema(
-    current: &Value,
-    new_schema: Option<&Value>,
-    stored_schema: Option<&str>,
-) -> Result<()> {
-    if let Some(new_schema) = new_schema {
-        crate::librarian::tools::schema_validate::validate(new_schema, current).map_err(|e| {
-            LibrarianRecoverableError::new(format!("merged params violate params_schema: {e}"))
-        })?;
-    } else if let Some(schema_text) = stored_schema {
-        crate::librarian::tools::schema_validate::validate_against_stored(schema_text, current)
-            .map_err(|e| {
-                LibrarianRecoverableError::new(format!("merged params violate params_schema: {e}"))
-            })?;
-    }
-    Ok(())
-}
-
-/// Push a shape change out to the artifact's committed sidecar, when it has one.
-///
-/// Errors rather than warns. On failure the catalog has moved and `docs/augmentations` has
-/// not, so the committed file now describes a superseded shape — and a stale sidecar restores
-/// **silently** on a fresh clone, where an absent one is reported by
-/// `augmentation_declared_but_absent`. The message names both facts, because the augmentation
-/// itself did succeed and a caller told only "failed" would retry a write that already landed.
-///
-/// A **refusal** is reported the same way and for the same reason, but it is not a failure:
-/// the write-through declined to publish a field this call never authored over a committed
-/// value that disagrees with it. See [`crate::librarian::augmentation_sidecar::write_through`].
-fn sidecar_write_through(
-    ctx: &ToolContext,
-    cat: &crate::librarian::catalog::Catalog,
-    id: &str,
-    authored: crate::librarian::augmentation_sidecar::Authored<'_>,
-) -> Result<()> {
-    let _armed = crate::librarian::tools::arm_write_roots(ctx, cat);
-    let outcome = crate::librarian::augmentation_sidecar::write_through(cat, id, authored)
-        .map_err(|e| {
-            // A REFUSAL is the caller's input, not a failed write: keep it RECOVERABLE
-            // (`isError: false`). Wrapping it in a plain `anyhow!` made it fatal and told the
-            // caller to "re-run once the path is writable", which is wrong for a path that was
-            // refused on purpose.
-            //
-            // But it can only arrive HERE after the catalog row was upserted (the preflight at
-            // the top of `call` passed, and the filesystem changed underneath it), so its own
-            // text ("Nothing was changed") would be false. Say what DID change.
-            if let Some(refusal) = e.downcast_ref::<LibrarianRecoverableError>() {
-                return LibrarianRecoverableError::with_hint(
-                    format!(
-                        "the augmentation WAS updated in the catalog, but its committed sidecar \
-                         was NOT written: {}",
-                        refusal.message
-                    ),
-                    "The catalog row now disagrees with the committed sidecar, and a fresh clone \
-                     would restore the superseded shape. Fix the declared sidecar path (see \
-                     above), then re-run doc(augment) to publish it.",
-                );
-            }
-            anyhow::anyhow!(
-                "the augmentation WAS updated, but its committed sidecar could not be written: \
-                 {e:#}. The catalog and docs/augmentations now disagree; re-run once the path is \
-                 writable, or a fresh clone will restore the superseded shape and report success."
-            )
-        })?;
-
-    if !outcome.refused.is_empty() {
-        return Err(LibrarianRecoverableError::new(format!(
-            "the augmentation WAS updated, but its committed sidecar was NOT republished. \
-             This call did not set {fields}, and the sidecar disagrees with the catalog on \
-             {those}. One of the two is stale and nothing here can tell which — mtime cannot, \
-             because a checkout stamps a file with checkout time whatever its shape's age. \
-             Publishing the row would overwrite a committed value this call never spoke for, \
-             which is the loss `sidecar_shape_drift` exists to prevent. Read the difference, \
-             resolve it from the correct side, then re-run — the field you DID set will travel \
-             then. `librarian(action=\"doctor\")` reports the drift.",
-            fields = outcome.refused.join(", "),
-            those = if outcome.refused.len() == 1 {
-                "it"
-            } else {
-                "them"
-            },
-        )));
-    }
-    Ok(())
-}
-
-/// The refusal of a replace (`merge=false`) without a prompt.
-fn prompt_required() -> anyhow::Error {
-    LibrarianRecoverableError::new("prompt is required on a replace (merge=false); pass merge=true to patch the prompt or params_schema only")
-}
-
-/// The refusal of a replace whose `params_schema` the params the row carries (`{}` for a new row)
-/// violate; nothing to check without a schema. Takes the kept params as text: a caller with no row
-/// yet passes `None`.
-fn validate_initial_params(schema: Option<&Value>, params: Option<&str>) -> Result<()> {
-    let Some(schema) = schema else {
-        return Ok(());
-    };
-    let current: Value = params
-        .and_then(|p| serde_json::from_str(p).ok())
-        .unwrap_or_else(|| json!({}));
-    crate::librarian::tools::schema_validate::validate(schema, &current).map_err(|e| {
-        LibrarianRecoverableError::new(format!("initial params violate params_schema: {e}"))
-    })
-}
-
-/// Create/replace path (merge=false): prompt required, artifact must exist,
-/// optional initial-schema validation, then upsert. Locks the catalog internally —
-/// the body has no await, so the guard never crosses a suspension point.
-fn create_or_replace_augmentation(ctx: &ToolContext, a: Args) -> Result<Value> {
-    let cat = ctx.catalog.lock();
-
-    // Create/replace path — prompt is required
-    let prompt = a.prompt.ok_or_else(prompt_required)?;
-
-    if artifact::get(&cat, &a.id)?.is_none() {
-        return Err(LibrarianRecoverableError::new(format!(
-            "artifact '{}' not found",
-            a.id
-        )));
-    }
-
-    // A replace speaks for the shape fields only: the params and `entry_collection` the row
-    // already carries are kept as they are, and none are written here.
-    let existing = augmentation::get(&cat, &a.id)?;
-    validate_initial_params(
-        a.params_schema.as_ref(),
-        existing.as_ref().map(|e| e.params.as_str()),
-    )?;
-
-    let params_schema_str = a
-        .params_schema
-        .as_ref()
-        .map(serde_json::to_string)
-        .transpose()?;
-
-    let now = chrono::Utc::now()
-        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
-        .to_string();
-
-    augmentation::upsert(
-        &cat,
-        &augmentation::AugmentationRow {
-            artifact_id: a.id.clone(),
-            prompt,
-            params: existing
-                .as_ref()
-                .map_or_else(|| "{}".to_string(), |e| e.params.clone()),
-            created_at: now.clone(),
-            updated_at: now,
-            params_schema: params_schema_str,
-            append_mode: a.append_mode.unwrap_or(false),
-            history_cap: a.history_cap.map(|v| v as i64),
-            entry_collection: existing.and_then(|e| e.entry_collection),
-        },
-    )?;
-
-    // Replace semantics: the caller speaks for the entire shape, including the fields it
-    // omitted — those reset by documented design. The params and `entry_collection` are not
-    // among them: they are carried over, and published to the sidecar as the row holds them.
-    sidecar_write_through(
-        ctx,
-        &cat,
-        &a.id,
-        crate::librarian::augmentation_sidecar::Authored::All,
-    )?;
-
-    Ok(json!("ok"))
-}
-
 /// Argument parse for `augment` (on the flattened args): pure, no catalog or filesystem access.
 /// `call` runs it first, and [`preflight`] runs it alone so a malformed call is refused before anything resolves.
 fn parse_args(args: Value) -> Result<Args> {
@@ -209,7 +35,7 @@ fn parse_args(args: Value) -> Result<Args> {
             e,
             "augment",
             "doc(action=\"augment\") requires 'id'",
-            "e.g. doc(action=\"augment\", id=\"<key>\", augment={prompt: \"...\"}). Get the key from doc(action=\"find\", ...), which shows the id only where a key cannot name the document. Pass merge=true to patch an existing augmentation — merge=false (the default) REPLACES the four shape fields (prompt, params_schema, append_mode, history_cap), silently resetting any you omit; the params and entry_collection the row holds are kept.",
+            "e.g. doc(action=\"augment\", id=\"<key>\", augment={prompt: \"...\"}). Get the key from doc(action=\"find\", ...), which shows the id only where a key cannot name the document. codescout writes no augmentation: the call is refused naming the sidecar file to write.",
         )
     })
 }
@@ -224,178 +50,42 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
 /// `artifact.rs`'s `flatten_augment_args`, which lifts the nested `augment` object
 /// and carries `id`/`merge` into it — so this function still reads a flat `Args`.
 pub(crate) async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
-    let a = parse_args(args)?;
+    let Args {
+        id,
+        params,
+        params_path,
+        entry_collection,
+        prompt,
+        params_schema,
+        merge,
+        append_mode,
+        history_cap,
+    } = parse_args(args)?;
+    // The shape keys are accepted and not written: they are in `Args` for its unknown-key check.
+    let _accepted_not_written = (prompt, params_schema, merge, append_mode, history_cap);
 
     // Above the `params_path` read and above the guard: a call that writes params is refused
-    // before any file is read, any row ensured or any worktree forked, so a missing file gets this
-    // refusal and not an I/O error. The prompt, and `params_schema` stay.
-    if a.params.is_some() || a.params_path.is_some() || a.entry_collection.is_some() {
-        return Err(super::params_refusal::params_write_refusal(&a.id).into());
+    // before any file is read or any worktree forked, so a missing file gets this refusal and
+    // not an I/O error.
+    if params.is_some() || params_path.is_some() || entry_collection.is_some() {
+        return Err(super::params_refusal::params_write_refusal(&id).into());
     }
 
     // `id` is the text the caller typed (the door leaves it) and the checkout's derived index names
-    // the document. A refusal of the guard or the resolver is the answer, returned before any
-    // change (E7c-1, R1, R2).
+    // the document. The resolver's refusal is the answer for a key that names none; a document it
+    // resolves gets the one refusal: an augmentation is the sidecar file the document declares, and
+    // codescout writes no row, file or sidecar for it (E8-1a, R1).
     let project = super::derived_checkout_for_write(ctx)?;
-    let target = super::write_target::resolve_for_write(ctx, project, "id", &a.id).await?;
-    call_derived(ctx, project, &target, a).await
-}
-
-/// `augment` on `project`'s checkout, for the document `target` the index holds. The augmentation
-/// lives in the old catalog, so a linked worktree is refused naming the main checkout. In the main
-/// checkout the refusals that need no row run first (a replace's prompt and initial params), then
-/// [`ensure_old_row`](super::old_row::ensure_old_row) gives the document its row (and a declared
-/// sidecar's augmentation); a merge needs an augmentation; then [`apply`] runs on that row, its
-/// sidecar write under the catalog lock (R21's named exception). The answer and every refusal name
-/// the document by `rel_path`.
-async fn call_derived(
-    ctx: &ToolContext,
-    project: &crate::librarian::current_project::CurrentProject,
-    target: &super::write_target::WriteTarget,
-    mut a: Args,
-) -> Result<Value> {
-    use super::old_row::{
-        ensure_old_row, refuse_catalog_only_in_worktree, refuse_without_augmentation, OldRowFacts,
-    };
-    if project.main_root.is_some() {
-        return Err(refuse_catalog_only_in_worktree(
-            "augment",
-            &target.rel_path,
-            "an augmentation",
-        ));
-    }
-    if !a.merge {
-        if a.prompt.is_none() {
-            return Err(prompt_required());
-        }
-        // The params a replace keeps: those of the row already at the document's path, else `{}`.
-        let kept = {
-            let cat = ctx.catalog.lock();
-            super::old_row::row_id_at(&cat, &target.abs_path)?
-                .map(|row| augmentation::get(&cat, &row))
-                .transpose()?
-                .flatten()
-                .map(|existing| existing.params)
-        };
-        validate_initial_params(a.params_schema.as_ref(), kept.as_deref())?;
-    }
-    let facts = OldRowFacts::read(ctx, &target.abs_path, &target.rel_path, "repo")?;
-    let id = {
-        let mut cat = ctx.catalog.lock();
-        let ensured = ensure_old_row(&mut cat, ctx, &facts)?;
-        if a.merge && augmentation::get(&cat, &ensured.id)?.is_none() {
-            return Err(refuse_without_augmentation(
-                "augment",
-                target,
-                "an augmentation to merge into",
-            ));
-        }
-        ensured.id
-    };
-    a.id = id.clone();
-    let out = apply(ctx, a)
-        .await
-        .map_err(|e| target.rel_named(project, &id, e))?;
-    Ok(super::write_target::name_answer(
-        &target.names(ctx, project),
-        &id,
-        out,
-    ))
-}
-
-/// The augment on the row `a.id`, which [`call_derived`] has resolved: the sidecar preflight, then a
-/// merge of the sibling fields or a replace. No params are written (E7b-2): a call that carries
-/// them was refused before this point.
-async fn apply(ctx: &ToolContext, a: Args) -> Result<Value> {
-    {
-        let cat = ctx.catalog.lock();
-        // BEFORE any row moves: `sidecar_write_through` runs after the upsert (it renders the new
-        // row), so a refusal found only there left the catalog ahead of the repository. A declared
-        // sidecar that leaves the repository, or is a link, is refused here with nothing written.
-        let _armed = crate::librarian::tools::arm_write_roots(ctx, &cat);
-        crate::librarian::augmentation_sidecar::preflight_write_through(&cat, &a.id)?;
-    }
-
-    if a.merge {
-        let cat = ctx.catalog.lock();
-        let Some(existing) = augmentation::get(&cat, &a.id)? else {
-            return Err(LibrarianRecoverableError::new(format!(
-                "no augmentation for artifact '{}' — call doc(action=\"augment\") first",
-                a.id
-            )));
-        };
-        // A new `params_schema` must hold for the params the row already carries.
-        let current: Value =
-            serde_json::from_str(&existing.params).unwrap_or(Value::Object(Default::default()));
-        validate_merged_against_schema(
-            &current,
-            a.params_schema.as_ref(),
-            existing.params_schema.as_deref(),
-        )?;
-        // Patch the sibling fields onto the existing row, keeping every field the caller did not
-        // pass (merge=true patches what you pass and keeps the rest).
-        if a.prompt.is_some()
-            || a.params_schema.is_some()
-            || a.append_mode.is_some()
-            || a.history_cap.is_some()
-        {
-            let now = chrono::Utc::now()
-                .format("%Y-%m-%dT%H:%M:%S%.3fZ")
-                .to_string();
-            let params_schema_str = match a.params_schema.as_ref() {
-                Some(s) => Some(serde_json::to_string(s)?),
-                None => existing.params_schema.clone(),
-            };
-            augmentation::upsert(
-                &cat,
-                &augmentation::AugmentationRow {
-                    artifact_id: a.id.clone(),
-                    prompt: a.prompt.clone().unwrap_or_else(|| existing.prompt.clone()),
-                    params: existing.params.clone(),
-                    created_at: existing.created_at.clone(),
-                    updated_at: now,
-                    params_schema: params_schema_str,
-                    append_mode: a.append_mode.unwrap_or(existing.append_mode),
-                    history_cap: a.history_cap.map(|v| v as i64).or(existing.history_cap),
-                    entry_collection: existing.entry_collection.clone(),
-                },
-            )?;
-            // The upsert PRESERVED every field this call did not pass, so only the passed ones
-            // were authored here. Anything else must not be republished over a sidecar that
-            // disagrees.
-            let mut authored: Vec<&'static str> = Vec::new();
-            if a.prompt.is_some() {
-                authored.push("prompt");
-            }
-            if a.params_schema.is_some() {
-                authored.push("params_schema");
-            }
-            if a.append_mode.is_some() {
-                authored.push("append_mode");
-            }
-            if a.history_cap.is_some() {
-                authored.push("history_cap");
-            }
-            sidecar_write_through(
-                ctx,
-                &cat,
-                &a.id,
-                crate::librarian::augmentation_sidecar::Authored::Only(&authored),
-            )?;
-        }
-        return Ok(json!("ok"));
-    }
-
-    create_or_replace_augmentation(ctx, a)
+    let target = super::write_target::resolve_for_write(ctx, project, "id", &id).await?;
+    Err(super::params_refusal::augment_refusal(&target.rel_path).into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(unix)]
-    use crate::librarian::catalog::augmentation;
     use crate::librarian::catalog::{artifact, Catalog};
-    use crate::librarian::tools::TestToolContextBuilder;
+    use crate::librarian::tools::{LibrarianRecoverableError, TestToolContextBuilder};
+    use serde_json::json;
 
     fn mk_ctx() -> ToolContext {
         let cat = Catalog::open_in_memory().unwrap();
@@ -482,312 +172,5 @@ mod tests {
         .await
         .unwrap_err();
         assert!(err.downcast_ref::<LibrarianRecoverableError>().is_some());
-    }
-
-    /// A real repo on disk: `.git`, an artifact declaring its sidecar, and the catalog row.
-    ///
-    /// `write_through` resolves the git root from the artifact's OWN path, so the synthetic
-    /// `/test/repo/...` path `seed_artifact` uses makes it a no-op — which is why none of the
-    /// tests above changed behaviour when the write-through landed. Returns the sidecar path,
-    /// deliberately NOT creating the file: creation is the export's job.
-    #[cfg(unix)]
-    fn seed_declared_on_disk(
-        ctx: &ToolContext,
-        dir: &std::path::Path,
-        id: &str,
-    ) -> std::path::PathBuf {
-        use crate::librarian::augmentation_sidecar as sc;
-        std::fs::create_dir_all(dir.join(".git")).unwrap();
-        let art = dir.join("t.md");
-        let rel = sc::rel_path_for(dir, &art);
-        std::fs::write(
-            &art,
-            format!("---\nkind: tracker\nexpects_augmentation: {rel}\n---\n\nbody\n"),
-        )
-        .unwrap();
-        let cat = ctx.catalog.lock();
-        artifact::upsert(
-            &cat,
-            &crate::librarian::preview::row::TestArtifactRowBuilder::new(id)
-                .with_abs_path(art.to_str().unwrap())
-                .with_kind("tracker")
-                .build(),
-        )
-        .unwrap();
-        dir.join(&rel)
-    }
-
-    /// What the agent sees when the refusal comes from `write_through` itself, i.e. after the
-    /// preflight passed and the filesystem changed underneath it (a link planted in between). The
-    /// refusal must keep its RECOVERABLE type and its own remedy: wrapping it in a plain `anyhow!`
-    /// made it fatal (`isError: true`) and told the caller to "re-run once the path is writable".
-    #[cfg(unix)]
-    #[test]
-    fn a_refusal_from_write_through_stays_recoverable_and_keeps_its_own_remedy() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx();
-        let sidecar = seed_declared_on_disk(&ctx, tmp.path(), "fa0e000000000001");
-        let outside = tempfile::tempdir().unwrap();
-        std::fs::write(outside.path().join("t.yaml"), "prompt: OUTSIDE\n").unwrap();
-        std::fs::create_dir_all(tmp.path().join("docs")).unwrap();
-        std::os::unix::fs::symlink(outside.path(), tmp.path().join("docs/augmentations")).unwrap();
-        assert!(
-            sidecar.is_file(),
-            "precondition: the declared sidecar resolves to the file"
-        );
-        let cat = ctx.catalog.lock();
-        augmentation::upsert(
-            &cat,
-            &augmentation::AugmentationRow {
-                artifact_id: "fa0e000000000001".into(),
-                prompt: "p".into(),
-                params: "{}".into(),
-                created_at: "2026-08-01T00:00:00Z".into(),
-                updated_at: "2026-08-01T00:00:00Z".into(),
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: None,
-            },
-        )
-        .unwrap();
-
-        let err = sidecar_write_through(
-            &ctx,
-            &cat,
-            "fa0e000000000001",
-            crate::librarian::augmentation_sidecar::Authored::All,
-        )
-        .expect_err("the sidecar resolves outside the repository");
-
-        assert!(
-            err.downcast_ref::<LibrarianRecoverableError>().is_some(),
-            "a refusal must stay recoverable: {err:?}"
-        );
-        let text = format!("{err:#}");
-        assert!(text.contains("outside the repository root"), "{text}");
-        assert!(!text.contains("re-run once the path is writable"), "{text}");
-        // Arriving HERE means the catalog row was already upserted, so the text must say what
-        // changed, not repeat "Nothing was changed" (the first version locked that falsehood in).
-        assert!(text.contains("WAS updated in the catalog"), "{text}");
-        assert!(!text.contains("Nothing was"), "{text}");
-        assert_eq!(
-            std::fs::read_to_string(outside.path().join("t.yaml")).unwrap(),
-            "prompt: OUTSIDE\n"
-        );
-    }
-
-    /// The derived arm of `augment` (E6b Task 11: R12, R21, R26): the document resolved over the
-    /// checkout's derived index, its row made by `ensure_old_row`, then today's catalog functions on
-    /// that row. Refused from a linked worktree; no refusal names an absolute path or `reindex`.
-    mod derived {
-        use crate::librarian::catalog::{artifact, augmentation};
-        use crate::librarian::derived::testkit::{linked_worktree, opted_in};
-        use crate::librarian::tools::artifact::Artifact;
-        use crate::librarian::tools::testfixture::{
-            assert_names_no_path, break_derived_index, catalog_snapshot, derived_ctx, id_at,
-            indexed_row, make_read_only, make_writable, plain, BROKEN_INDEX_REFUSAL,
-        };
-        use crate::librarian::tools::{Tool, ToolContext};
-        use serde_json::{json, Value};
-        use std::path::{Path, PathBuf};
-
-        const TASKS: &str = "docs/trackers/tasks.md";
-        const SIDECAR: &str = "docs/augmentations/tasks.yaml";
-        const SIDECAR_TEXT: &str = "prompt: Old.\nentry_collection: items\n";
-
-        /// The tracker's text, declaring the sidecar when `declared`.
-        fn tasks_text(declared: bool) -> String {
-            let declaration = if declared {
-                format!("expects_augmentation: {SIDECAR}\n")
-            } else {
-                String::new()
-            };
-            format!(
-                "---\nkind: tracker\ntitle: Tasks\nstatus: active\n{declaration}---\n\n# Tasks\n"
-            )
-        }
-
-        async fn augment(ctx: &ToolContext, id: &str, augment: Value) -> anyhow::Result<Value> {
-            Artifact
-                .call(
-                    ctx,
-                    json!({"action": "augment", "id": id, "augment": augment}),
-                )
-                .await
-        }
-
-        async fn merge(ctx: &ToolContext, id: &str, patch: Value) -> anyhow::Result<Value> {
-            Artifact
-                .call(
-                    ctx,
-                    json!({"action": "augment", "id": id, "merge": true, "augment": patch}),
-                )
-                .await
-        }
-
-        /// The row of the tracker `id` as the old catalog holds it: `prompt`, `params` (seeded
-        /// through the library, as no tool writes them) and the collection `items`.
-        fn aug_row(id: &str, prompt: &str, params: &str) -> augmentation::AugmentationRow {
-            augmentation::AugmentationRow {
-                artifact_id: id.into(),
-                prompt: prompt.into(),
-                params: params.into(),
-                created_at: "2026-01-01T00:00:00.000Z".into(),
-                updated_at: "2026-01-01T00:00:00.000Z".into(),
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: Some("items".into()),
-            }
-        }
-
-        /// A merge needs an augmentation: a document with none is refused naming its `rel_path`.
-        /// Mutation: drop the `augmentation::get(..).is_none()` check in `call_derived` -> the call
-        /// errs with another text.
-        #[tokio::test]
-        async fn a_merge_without_an_augmentation_is_refused() {
-            let (_tmp, root, ctx) = derived(&[(TASKS, &tasks_text(false))]);
-            let err = refusal(merge(&ctx, "tasks", json!({"history_cap": 5})).await);
-            assert!(
-                err.contains(&format!(
-                    "doc(action=\"augment\") on `{TASKS}` needs an augmentation to merge into, and the document has none"
-                )),
-                "{err}"
-            );
-            assert_eq!(read(&root.join(TASKS)), tasks_text(false));
-        }
-
-        /// A merge writes through only the fields it set: when the committed sidecar disagrees with
-        /// the row on one it did not set, the write is refused and says which. Mutation: make
-        /// `Authored::Only` publish every field -> the call succeeds and overwrites the sidecar.
-        #[tokio::test]
-        async fn a_merge_refuses_to_republish_a_shape_field_it_did_not_set() {
-            let (_tmp, root) = opted_in(&[
-                (TASKS, &tasks_text(true)),
-                (SIDECAR, "prompt: Committed.\nentry_collection: items\n"),
-            ]);
-            let ctx = derived_ctx(plain(&root), &[indexed_row(&root, TASKS)]);
-            let id = id_at(&root, TASKS);
-            // The row's prompt differs from the sidecar's, and this call sets only the history cap.
-            augmentation::upsert(&ctx.catalog.lock(), &aug_row(&id, "Row prompt.", "{}")).unwrap();
-
-            let err = refusal(merge(&ctx, "tasks", json!({"history_cap": 5})).await);
-
-            assert!(err.contains("was NOT republished"), "{err}");
-            assert!(err.contains("prompt"), "names the field: {err}");
-            assert_eq!(
-                read(&root.join(SIDECAR)),
-                "prompt: Committed.\nentry_collection: items\n",
-                "the sidecar is as it was"
-            );
-        }
-
-        fn refusal(result: anyhow::Result<Value>) -> String {
-            format!("{:#}", result.expect_err("the augment must be refused"))
-        }
-
-        fn read(path: &Path) -> String {
-            std::fs::read_to_string(path).unwrap()
-        }
-
-        fn derived(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolContext) {
-            let (tmp, root) = opted_in(files);
-            let ctx = derived_ctx(plain(&root), &[]);
-            (tmp, root, ctx)
-        }
-
-        /// R16, R21: an augmentation lives in the old catalog and is applied only from the main
-        /// checkout: a replace from a linked worktree is refused naming it, before
-        /// anything is written (no shadow, no fork).
-        #[tokio::test]
-        async fn augment_in_a_worktree_refuses_naming_the_main_checkout() {
-            let (_tmp, main, wt, project) = linked_worktree(&[(TASKS, &tasks_text(false))]);
-            let ctx = derived_ctx(project, &[indexed_row(&main, TASKS)]);
-            let snapshot = catalog_snapshot(&ctx, &main);
-            let want = format!(
-                "doc(action=\"augment\") on `{TASKS}` from a linked worktree cannot apply an \
-                 augmentation: it is kept in the old catalog and applied only from the main \
-                 checkout"
-            );
-
-            let err = augment(&ctx, "tasks", json!({"prompt": "p"}))
-                .await
-                .unwrap_err();
-            let refusal = err
-                .downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
-                .expect("recoverable");
-            assert_eq!(refusal.message, want);
-            assert_eq!(
-                refusal.hint.as_deref(),
-                Some("Run it in the main checkout. Nothing has been written.")
-            );
-            assert_eq!(catalog_snapshot(&ctx, &main), snapshot);
-            for root in [&main, &wt] {
-                assert_eq!(read(&root.join(TASKS)), tasks_text(false));
-            }
-        }
-
-        /// E4a-R10: no refusal of the derived arm names an absolute path or `reindex`.
-        #[tokio::test]
-        async fn refusals_name_no_absolute_path() {
-            let (tmp, root, ctx) = derived(&[
-                (TASKS, &tasks_text(true)),
-                (SIDECAR, SIDECAR_TEXT),
-                ("docs/plain.md", "# Plain\n"),
-                ("docs/x/dup.md", "# X\n"),
-                ("docs/y/dup.md", "# Y\n"),
-            ]);
-            // The tracker holds params that violate the schema the last case replaces it with.
-            artifact::upsert(&ctx.catalog.lock(), &indexed_row(&root, TASKS)).unwrap();
-            augmentation::upsert(
-                &ctx.catalog.lock(),
-                &aug_row(&id_at(&root, TASKS), "Old.", r#"{"n":"x"}"#),
-            )
-            .unwrap();
-            let mut texts = vec![
-                refusal(augment(&ctx, "nothing-has-this-key", json!({"prompt": "p"})).await),
-                refusal(augment(&ctx, "dup", json!({"prompt": "p"})).await),
-                refusal(merge(&ctx, "plain", json!({"history_cap": 5})).await),
-                refusal(augment(&ctx, "tasks", json!({})).await),
-                refusal(
-                    augment(
-                        &ctx,
-                        "tasks",
-                        json!({"prompt": "p",
-                               "params_schema": {"type": "object",
-                                                 "properties": {"n": {"type": "integer"}}}}),
-                    )
-                    .await,
-                ),
-            ];
-            // A committed sidecar that cannot be written after the catalog moved.
-            let sidecar = root.join(SIDECAR);
-            // A user a read-only file does not bind (root) cannot set this case up; skipped.
-            if make_read_only(&sidecar) {
-                texts.push(refusal(
-                    augment(&ctx, "tasks", json!({"prompt": "p2"})).await,
-                ));
-                make_writable(&sidecar);
-            }
-            // A worktree.
-            let (wt_tmp, main, wt, project) = linked_worktree(&[(TASKS, &tasks_text(false))]);
-            let wctx = derived_ctx(project, &[indexed_row(&main, TASKS)]);
-            texts.push(refusal(
-                augment(&wctx, "tasks", json!({"prompt": "p"})).await,
-            ));
-            // A broken index.
-            break_derived_index(&root);
-            let broken = refusal(augment(&ctx, "tasks", json!({"prompt": "p"})).await);
-            assert!(broken.contains(BROKEN_INDEX_REFUSAL), "{broken}");
-            texts.push(broken);
-
-            assert!(texts.len() >= 7, "{texts:#?}");
-            assert_names_no_path(&texts, &[tmp.path(), &root, wt_tmp.path(), &main, &wt]);
-            let id = id_at(&root, TASKS);
-            for msg in &texts {
-                assert!(!msg.contains(&id), "names the row's id: {msg}");
-            }
-        }
     }
 }

@@ -292,27 +292,6 @@ pub fn read_in(root: &Path, rel: &str) -> Result<AugmentationSidecar> {
     )
 }
 
-/// Refuse, BEFORE anything is persisted, a `doc(augment)` whose sidecar publication would be
-/// refused afterwards. `write_through` runs after the catalog row has moved (it renders the new
-/// row), so a refusal found there leaves the catalog ahead of the repository; this asks the same
-/// questions first. A sidecar that does not exist yet is fine (`write_through` never creates
-/// one), and so is an artifact that declares none.
-pub(crate) fn preflight_write_through(
-    cat: &crate::librarian::catalog::Catalog,
-    artifact_id: &str,
-) -> Result<()> {
-    let Some((_, path)) = declared_target(cat, artifact_id)? else {
-        return Ok(());
-    };
-    // Exactly the file `write_through` would write: it skips a path that is not a file (absent, a
-    // directory, or a DANGLING link), so a refusal for those would over-refuse, and a rekey
-    // PREVIEW would fail where the apply succeeds.
-    if path.is_file() {
-        crate::librarian::util::refuse_write_through_symlink(&path)?;
-    }
-    Ok(())
-}
-
 /// The sidecar an artifact declares, as `(rel, confined path)`. `Ok(None)` for every case that
 /// declares nothing writable: no row, an unreadable file, no declaration, `true` with no path, no
 /// git root. `Err` only for a declared path that [`confined_path`] refuses.

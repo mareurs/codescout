@@ -18247,52 +18247,6 @@ mod guide_hint_tests {
         assert!(!content_carries_guide_body(&out, "tracker-conventions"));
     }
 
-    /// An augment of a tracker names the file it landed on (by `key` and `rel_path`, ADR 2026-08-31)
-    /// and ships the librarian's § Augmentation Lifecycle: the create that made the tracker already
-    /// shipped the `tracker-conventions` guide, so the augment finds that topic spent and falls
-    /// through to the librarian's declaration for its shape.
-    #[tokio::test]
-    async fn an_augment_of_a_tracker_names_it_and_ships_the_librarians_section() {
-        let (_dir, server) = crate::server::test_support::make_opted_in_server().await;
-        let primary = |out: &[rmcp::model::Content]| -> Value {
-            serde_json::from_str(&out[0].as_text().expect("primary block is text").text)
-                .expect("primary block is JSON")
-        };
-        let tracker = create_tracker(&server, "docs/trackers/write-routing-probe.md").await;
-
-        let out = call_tool(
-            &server,
-            "doc",
-            json!({
-                "action": "augment",
-                "id": tracker,
-                "augment": {"prompt": "probe"}
-            }),
-        )
-        .await;
-
-        assert_eq!(primary(&out)["status"], "ok", "got {:?}", primary(&out));
-        assert_eq!(
-            primary(&out)["rel_path"],
-            "docs/trackers/write-routing-probe.md",
-            "augment must name the tracker it wrote, got {:?}",
-            primary(&out)
-        );
-        let guide = guide_blocks(&out).join("");
-        assert!(
-            guide.contains("Augmentation attaches a persistent prompt to any artifact.")
-                && !content_carries_guide_body(&out, "tracker-conventions"),
-            "augment after the create ships the librarian's § Augmentation Lifecycle, got: {}",
-            render_content(&out)
-        );
-        assert!(guide.contains("`expects_augmentation`"), "{guide}");
-        assert!(guide.contains("Commit the sidecar"), "{guide}");
-        assert!(
-            !guide.contains(r#"get_guide("librarian-runtime")"#),
-            "{guide}"
-        );
-    }
-
     /// An `append_entry` to a tracker names the file it landed on (by `key` and `rel_path`, ADR
     /// 2026-08-31) and ships the librarian's entry section: the create that made the tracker already
     /// shipped the `tracker-conventions` guide, so the append finds that topic spent and falls
@@ -18327,59 +18281,6 @@ mod guide_hint_tests {
                 && !content_carries_guide_body(&out, "tracker-conventions"),
             "the first append_entry after the create falls through to the librarian, got: {}",
             render_content(&out)
-        );
-    }
-
-    /// The accepted cost of an undeclared `tracker-conventions`: a session's FIRST augment of a
-    /// tracker is claimed by that small guide, so the librarian's § Augmentation Lifecycle waits
-    /// for the SECOND augment. The tracker is made without a guide block (a direct `Tool::call`),
-    /// so the augment is the session's first tracker-path call; `augment` itself reports
-    /// `entries_removed` and a warning after a shrinking `merge=true` write.
-    #[tokio::test]
-    async fn the_first_augment_of_a_session_ships_the_small_guide_and_the_second_the_librarians_section(
-    ) {
-        let lifecycle = "Augmentation attaches a persistent prompt to any artifact.";
-        let (_dir, server) = crate::server::test_support::make_opted_in_server().await;
-        let ctx = shared_ctx(&server);
-        warm_ledger(&ctx);
-        let created = tool_by_name(&server, "doc")
-            .call(
-                json!({
-                    "action": "create",
-                    "rel_path": "docs/trackers/first-augment-probe.md",
-                    "kind": "tracker",
-                    "title": "first augment probe",
-                    "body": "fixture body\n\n## Template for new entries\n\nboilerplate\n",
-                    "extra": {"entry_prefix": "T"}
-                }),
-                &ctx,
-            )
-            .await
-            .unwrap();
-        let id = created["key"]
-            .as_str()
-            .expect("create returns a key")
-            .to_string();
-        let augment = json!({
-            "action": "augment",
-            "id": id,
-            "augment": {"prompt": "probe"}
-        });
-
-        let first = call_tool(&server, "doc", augment.clone()).await;
-        assert!(
-            content_carries_guide_body(&first, "tracker-conventions")
-                && !guide_blocks(&first).join("").contains(lifecycle),
-            "the first augment of a session ships the small guide, not § Augmentation \
-             Lifecycle, got: {}",
-            render_content(&first)
-        );
-        let second = call_tool(&server, "doc", augment).await;
-        assert!(
-            guide_blocks(&second).join("").contains(lifecycle)
-                && !content_carries_guide_body(&second, "tracker-conventions"),
-            "the second augment ships the librarian's § Augmentation Lifecycle, got: {}",
-            render_content(&second)
         );
     }
 

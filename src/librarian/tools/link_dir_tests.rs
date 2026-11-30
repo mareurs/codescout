@@ -336,44 +336,31 @@ fn derived_tracker_declaring(declared: &str) -> (TempDir, std::path::PathBuf, To
     (tmp, root, ctx, id)
 }
 
-/// What the agent actually sees. A refusal of the sidecar write must be RECOVERABLE
-/// (`isError: false`) and come BEFORE the call's shape is stored, with a remedy that fits a
-/// refusal. The document's row is made first (`ensure_old_row`) and holds no augmentation.
+/// An augment of a document whose declared sidecar sits below a directory link that leaves the
+/// repository is refused with the one line that names the sidecar, RECOVERABLY, and touches
+/// nothing: the link still points outside and the file behind it is as it was.
 #[tokio::test]
-async fn doc_augment_refuses_a_sidecar_dir_link_recoverably_before_its_shape_is_stored() {
+async fn doc_augment_is_refused_and_leaves_a_sidecar_dir_link_that_leaves_the_repo() {
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(outside.path().join("t.yaml"), "prompt: OUTSIDE-ORIGINAL\n").unwrap();
-    let (_tmp, root, ctx, id) = derived_tracker_declaring("docs/augmentations/t.yaml");
+    let (_tmp, root, ctx, _id) = derived_tracker_declaring("docs/augmentations/t.yaml");
     std::fs::create_dir_all(root.join("docs")).unwrap();
     std::os::unix::fs::symlink(outside.path(), root.join("docs/augmentations")).unwrap();
+    let want = crate::librarian::tools::params_refusal::augment_refusal("t.md").message;
 
     let err = augment::call(&ctx, json!({"id": "t", "prompt": "NEW-PROMPT"}))
         .await
-        .expect_err("the sidecar write goes through a link that leaves the repository");
+        .expect_err("an augmentation is the sidecar file, which codescout does not write");
 
     assert!(
         err.downcast_ref::<LibrarianRecoverableError>().is_some(),
         "a refusal must stay RECOVERABLE (isError:false), not fatal: {err:?}"
     );
-    assert!(
-        msg(&err).contains("outside the repository root"),
-        "{}",
-        msg(&err)
-    );
-    assert!(
-        !msg(&err).contains("re-run once the path is writable"),
-        "the remedy for a refusal is not 'make it writable': {}",
-        msg(&err)
-    );
-    assert!(
-        artifact::get(&ctx.catalog.lock(), &id).unwrap().is_some(),
-        "the document's row is made first"
-    );
-    assert!(
-        augmentation::get(&ctx.catalog.lock(), &id)
-            .unwrap()
-            .is_none(),
-        "the check must run BEFORE the call's shape is stored"
+    assert!(msg(&err).contains(&want), "{}", msg(&err));
+    assert_eq!(
+        std::fs::read_link(root.join("docs/augmentations")).unwrap(),
+        outside.path(),
+        "the link is as it was"
     );
     assert_eq!(
         std::fs::read_to_string(outside.path().join("t.yaml")).unwrap(),
@@ -381,10 +368,11 @@ async fn doc_augment_refuses_a_sidecar_dir_link_recoverably_before_its_shape_is_
     );
 }
 
-/// The lexical form from the first fix (`../x.yaml`), at the same agent-visible shape.
+/// The lexical form (`../x.yaml`): the same refusal, and the file the declaration reaches is as
+/// it was.
 #[tokio::test]
-async fn doc_augment_refuses_a_declared_dotdot_sidecar_recoverably_before_its_shape_is_stored() {
-    let (tmp, root, ctx, id) = derived_tracker_declaring("../outside.yaml");
+async fn doc_augment_is_refused_and_leaves_a_declared_dotdot_sidecar() {
+    let (tmp, root, ctx, _id) = derived_tracker_declaring("../outside.yaml");
     // The checkout is `<temp dir>/checkout`, so `../outside.yaml` is a file beside it.
     let outside = tmp.path().join("outside.yaml");
     std::fs::write(&outside, "prompt: OUTSIDE-ORIGINAL\n").unwrap();
@@ -392,55 +380,57 @@ async fn doc_augment_refuses_a_declared_dotdot_sidecar_recoverably_before_its_sh
         root.join("../outside.yaml").is_file(),
         "precondition: the declared path resolves to the file"
     );
+    let want = crate::librarian::tools::params_refusal::augment_refusal("t.md").message;
 
     let err = augment::call(&ctx, json!({"id": "t", "prompt": "NEW-PROMPT"}))
         .await
-        .expect_err("a declared path that leaves the repository is refused");
+        .expect_err("an augmentation is the sidecar file, which codescout does not write");
 
     assert!(
         err.downcast_ref::<LibrarianRecoverableError>().is_some(),
         "{err:?}"
     );
-    assert!(
-        msg(&err).contains("leaves the repository root"),
-        "the refusal is the sidecar's, not another: {}",
-        msg(&err)
-    );
-    assert!(augmentation::get(&ctx.catalog.lock(), &id)
-        .unwrap()
-        .is_none());
+    assert!(msg(&err).contains(&want), "{}", msg(&err));
     assert_eq!(
         std::fs::read_to_string(&outside).unwrap(),
         "prompt: OUTSIDE-ORIGINAL\n"
     );
 }
 
-/// The control: a sidecar directory that is a link whose target is INSIDE the repo works, and
-/// so does a plain one.
+/// A sidecar directory that is a link whose target is INSIDE the repo: the augment is refused and
+/// the file behind the link keeps its bytes (the verb no longer publishes through it).
 #[tokio::test]
-async fn doc_augment_still_publishes_through_a_sidecar_dir_link_that_stays_inside() {
+async fn doc_augment_is_refused_and_leaves_a_sidecar_dir_link_that_stays_inside() {
     let (_tmp, root, ctx, _id) = derived_tracker_declaring("docs/augmentations/t.yaml");
     std::fs::create_dir_all(root.join("shared/aug")).unwrap();
     std::fs::write(root.join("shared/aug/t.yaml"), "prompt: OLD\n").unwrap();
     std::fs::create_dir_all(root.join("docs")).unwrap();
     std::os::unix::fs::symlink(root.join("shared/aug"), root.join("docs/augmentations")).unwrap();
 
-    augment::call(&ctx, json!({"id": "t", "prompt": "NEW-PROMPT"}))
+    let err = augment::call(&ctx, json!({"id": "t", "prompt": "NEW-PROMPT"}))
         .await
-        .expect("an in-root directory link is a legitimate sidecar location");
+        .expect_err("an augmentation is the sidecar file, which codescout does not write");
 
-    let on_disk = std::fs::read_to_string(root.join("shared/aug/t.yaml")).unwrap();
-    assert!(on_disk.contains("NEW-PROMPT"), "{on_disk}");
+    assert!(
+        msg(&err).contains("does not write augmentations"),
+        "{}",
+        msg(&err)
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("shared/aug/t.yaml")).unwrap(),
+        "prompt: OLD\n"
+    );
+    assert_eq!(
+        std::fs::read_link(root.join("docs/augmentations")).unwrap(),
+        root.join("shared/aug")
+    );
 }
 
-/// A committed sidecar that is a link to a file INSIDE the repo resolves fine, so the containment
-/// check lets it through; only the leaf rule refuses it, and `doc(augment)` must refuse it BEFORE
-/// the shape of the call is stored. The document's row is made first and takes the augmentation the
-/// sidecar declares (`OLD`, committed content), so the only thing the refusal can keep out is what
-/// the call itself writes (`NEW-PROMPT`).
+/// A committed sidecar that is a link to a file INSIDE the repo: the augment is refused, the link
+/// is still a link to the same file, and that file keeps its bytes.
 #[tokio::test]
-async fn doc_augment_refuses_a_sidecar_that_is_an_in_repo_link_before_its_shape_is_stored() {
-    let (_tmp, root, ctx, id) = derived_tracker_declaring("docs/augmentations/t.yaml");
+async fn doc_augment_is_refused_and_leaves_a_sidecar_that_is_an_in_repo_link() {
+    let (_tmp, root, ctx, _id) = derived_tracker_declaring("docs/augmentations/t.yaml");
     std::fs::create_dir_all(root.join("docs/augmentations")).unwrap();
     std::fs::write(root.join("shared.yaml"), "prompt: OLD\n").unwrap();
     std::os::unix::fs::symlink(
@@ -451,19 +441,20 @@ async fn doc_augment_refuses_a_sidecar_that_is_an_in_repo_link_before_its_shape_
 
     let err = augment::call(&ctx, json!({"id": "t", "prompt": "NEW-PROMPT"}))
         .await
-        .expect_err("a sidecar that is a link is never written through");
+        .expect_err("an augmentation is the sidecar file, which codescout does not write");
 
     assert!(
         err.downcast_ref::<LibrarianRecoverableError>().is_some(),
         "{err:?}"
     );
-    assert!(msg(&err).contains("symbolic link"), "{}", msg(&err));
-    let stored = augmentation::get(&ctx.catalog.lock(), &id)
-        .unwrap()
-        .expect("the row made first takes the augmentation the committed sidecar declares");
+    assert!(
+        msg(&err).contains("does not write augmentations"),
+        "{}",
+        msg(&err)
+    );
     assert_eq!(
-        stored.prompt, "OLD",
-        "the row holds the sidecar's own content, never the refused call's"
+        std::fs::read_link(root.join("docs/augmentations/t.yaml")).unwrap(),
+        root.join("shared.yaml")
     );
     assert_eq!(
         std::fs::read_to_string(root.join("shared.yaml")).unwrap(),
@@ -981,7 +972,7 @@ async fn append_entry_in_a_project_reached_through_a_link_allocates_an_id() {
 // the cases that fail when it does not.
 
 #[tokio::test]
-async fn doc_augment_publishes_a_sidecar_in_a_project_reached_through_a_link() {
+async fn doc_augment_is_refused_and_leaves_the_sidecar_of_a_project_reached_through_a_link() {
     use crate::librarian::tools::testfixture::{derived_ctx, plain};
     // The checkout is opted in at `real`; the session reaches it through `home/proj`, a link
     // under another repository (`home/.git`).
@@ -995,12 +986,19 @@ async fn doc_augment_publishes_a_sidecar_in_a_project_reached_through_a_link() {
     std::os::unix::fs::symlink(&real, &project).unwrap();
     let ctx = derived_ctx(plain(&project), &[]);
 
-    augment::call(&ctx, json!({"id": "t", "prompt": "NEW-PROMPT"}))
+    let err = augment::call(&ctx, json!({"id": "t", "prompt": "NEW-PROMPT"}))
         .await
-        .expect("the sidecar is inside the managed project");
+        .expect_err("an augmentation is the sidecar file, which codescout does not write");
 
-    let on_disk = std::fs::read_to_string(real.join("docs/aug/t.yaml")).unwrap();
-    assert!(on_disk.contains("NEW-PROMPT"), "{on_disk}");
+    assert!(
+        msg(&err).contains("does not write augmentations"),
+        "{}",
+        msg(&err)
+    );
+    assert_eq!(
+        std::fs::read_to_string(real.join("docs/aug/t.yaml")).unwrap(),
+        "prompt: OLD\n"
+    );
 }
 
 #[tokio::test]

@@ -190,7 +190,7 @@ impl Tool for Artifact {
     }
 
     fn description(&self) -> &'static str {
-        "Document catalog: find/get/create/update/move/delete markdown documents (specs, plans, ADRs, trackers, bug files) with YAML frontmatter. Defaults: scope=project; archived/superseded hidden unless the filter names status; kind/status shortcuts AND with filter. A tracker is a kind=tracker document that may carry an augmentation (a persistent prompt); call librarian(tracker_design) before creating one. append_entry assigns the next PREFIX-N id atomically and writes its `## PREFIX-N — title` section into a prose ledger. Codescout writes no augmentation params: append_entry with entry_collection, update_entry and any `params` field are refused; keep records in a box (codescout box <key> add). event_create appends an immutable event (kind inside `event`). An augmentation written with merge=false (the default) is replaced, so fields you omit silently reset (the four shape fields: prompt, params_schema, append_mode, history_cap; the params and entry_collection the row holds are kept); merge=true patches only what you pass."
+        "Document catalog: find/get/create/update/move/delete markdown documents (specs, plans, ADRs, trackers, bug files) with YAML frontmatter. Defaults: scope=project; archived/superseded hidden unless the filter names status; kind/status shortcuts AND with filter. A tracker is a kind=tracker document that may carry an augmentation (a persistent prompt); call librarian(tracker_design) before creating one. append_entry assigns the next PREFIX-N id atomically and writes its `## PREFIX-N — title` section into a prose ledger. Codescout writes no augmentation params: append_entry with entry_collection, update_entry and any `params` field are refused; keep records in a box (codescout box <key> add). event_create appends an immutable event (kind inside `event`). `augment` is refused: an augmentation is the sidecar file a document declares with `expects_augmentation:`."
     }
     fn description_cap(&self) -> usize {
         1_800
@@ -309,7 +309,7 @@ impl Tool for Artifact {
                 },
                 "augment": {
                     "type": "object",
-                    "description": "augment: attach or replace a persistent prompt on any artifact (merge=false, default) or patch only the fields you provide (merge=true — see the top-level `merge` property). create refuses `augment`: the augmentation is a sidecar file under docs/augmentations/ that the document declares with `expects_augmentation:`. `params`, `params_path` and `entry_collection` are refused: codescout writes no augmentation params. Fields below are augment's own — see that action's own field descriptions for what each means. Unknown keys are refused.",
+                    "description": "augment: refused. The augmentation is a sidecar file under docs/augmentations/ that the document declares with `expects_augmentation:`; write that file and commit it. create refuses `augment` for the same reason. `params`, `params_path` and `entry_collection` are refused: codescout writes no augmentation params. Fields below are augment's own — see that action's own field descriptions for what each means. Unknown keys are refused.",
                     "properties": {
                         "prompt": {
                             "type": "string",
@@ -346,7 +346,7 @@ impl Tool for Artifact {
                 },
                 "merge": {
                     "type": "boolean",
-                    "description": "augment: when true, patch only the fields you provide onto the existing augmentation: any sibling field you pass is overlaid, omitted fields are preserved. prompt is not required. Requires an existing augmentation."
+                    "description": "augment: refused whatever its value; codescout writes no augmentation."
                 },
                 "patch": {
                     "type": "object",
@@ -1459,8 +1459,7 @@ pub(crate) mod tests {
     /// F5 (2026-09-02 fix round): the `augment` object's schema declared
     /// `"required": ["prompt"]`, but `merge=true` calls legitimately omit `prompt` — a
     /// merge call may patch only `params`/`params_schema`/etc. and leave an existing
-    /// prompt untouched (`augment::create_or_replace_augmentation` only requires it on
-    /// the `merge=false` path). CLAUDE.md's own worked example
+    /// prompt untouched (a merge needs none). CLAUDE.md's own worked example
     /// (`doc(action="augment", id=…, merge=true, augment={params:{...}})`) violates this
     /// over-declared schema. JSON Schema's `required` cannot express "required unless a
     /// sibling top-level field is true", so the fix is to drop it from `required`
@@ -1477,53 +1476,32 @@ pub(crate) mod tests {
         );
     }
 
-    /// F5, runtime half: the schema no longer claims `prompt` is unconditionally
-    /// required (asserted above); this confirms the runtime behavior that claim was
-    /// deferring to is actually what runs — a prompt-less `merge=true` succeeds, and a
-    /// prompt-less `merge=false` is refused with a message naming the condition.
+    /// F5, runtime half: the schema does not claim `prompt` is required, and no call is refused for
+    /// the lack of one: a replace and a merge, with a prompt or without, get the one refusal that
+    /// names the sidecar (E8-1a), never a `prompt is required` or an `unknown field` line.
     #[tokio::test]
     async fn augment_prompt_requirement_is_enforced_at_runtime_not_schema() {
         let (_tmp, ctx, _row_id) = augmentable();
-        let id = "t";
-
-        // Establish an augmentation first — merge=true patches an EXISTING one,
-        // and the fields under test (prompt-less merge behavior) only make sense
-        // once there is a prompt already on the row to leave untouched.
-        Artifact
-            .call(
-                &ctx,
-                json!({"action": "augment", "id": id, "augment": {"prompt": "keep me"}}),
-            )
-            .await
-            .expect("initial create/replace with prompt must succeed");
-
-        // merge=false, no prompt: refused, naming the condition.
-        let err = Artifact
-            .call(
-                &ctx,
-                json!({"action": "augment", "id": id, "augment": {"history_cap": 3}}),
-            )
-            .await
-            .unwrap_err();
-        let msg = format!("{err:#}");
-        assert!(
-            msg.contains("prompt") && msg.contains("merge"),
-            "expected the refusal to name the merge=true escape hatch: {msg}"
-        );
-
-        // merge=true, no prompt: succeeds (patches the sibling fields only).
-        Artifact
-            .call(
-                &ctx,
-                json!({
-                    "action": "augment",
-                    "id": id,
-                    "merge": true,
-                    "augment": {"history_cap": 3}
-                }),
-            )
-            .await
-            .expect("merge=true without prompt must succeed — it patches the siblings only");
+        for augment in [
+            json!({"prompt": "p"}),
+            json!({"history_cap": 3}),
+            json!({"prompt": "p", "merge": true}),
+            json!({"history_cap": 3, "merge": true}),
+        ] {
+            let err = Artifact
+                .call(
+                    &ctx,
+                    json!({"action": "augment", "id": "t", "augment": augment}),
+                )
+                .await
+                .unwrap_err();
+            let msg = format!("{err:#}");
+            assert!(msg.contains("does not write augmentations"), "{msg}");
+            assert!(
+                !msg.contains("prompt is required") && !msg.contains("unknown field"),
+                "{msg}"
+            );
+        }
     }
 
     /// The doc half of
@@ -1719,31 +1697,29 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn augment_round_trips_through_the_nested_object_and_merge_preserves_prompt() {
         let (_tmp, ctx, row_id) = augmentable();
-        let id = "t";
-        Artifact
-            .call(
-                &ctx,
-                json!({"action": "augment", "id": id, "augment": {"prompt": "keep me"}}),
-            )
-            .await
-            .expect("attach");
-        Artifact
-            .call(
-                &ctx,
-                json!({"action": "augment", "id": id, "merge": true,
-                               "augment": {"history_cap": 7}}),
-            )
-            .await
-            .expect("merge");
+        for augment in [
+            json!({"prompt": "keep me"}),
+            json!({"history_cap": 7, "merge": true}),
+        ] {
+            let err = Artifact
+                .call(
+                    &ctx,
+                    json!({"action": "augment", "id": "t", "augment": augment}),
+                )
+                .await
+                .expect_err("the nested object is read, and the augment is refused");
+            assert!(
+                format!("{err:#}").contains("does not write augmentations"),
+                "{err:#}"
+            );
+        }
         let cat = ctx.catalog.lock();
-        let aug = crate::librarian::catalog::augmentation::get(&cat, &row_id)
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            aug.prompt, "keep me",
-            "merge=true must not touch the prompt"
+        assert!(
+            crate::librarian::catalog::augmentation::get(&cat, &row_id)
+                .unwrap()
+                .is_none(),
+            "a refused augment writes no augmentation"
         );
-        assert_eq!(aug.history_cap, Some(7));
     }
 
     /// Inverted guard: pins the ABSENCE of a refuted intervention.
@@ -1802,21 +1778,20 @@ pub(crate) mod tests {
             );
         }
 
-        // The two surviving statements are load-bearing as DOCUMENTATION even though
-        // they proved not load-bearing as ROUTING; an over-zealous later cut that
-        // removes them is a different intervention and must not ride on A-27.
+        // `augment` is refused (E8-1a), so there is no merge=false rule left to state: the tool
+        // description and the `merge` property say that the verb writes nothing.
         assert!(
             Artifact
                 .description()
-                .contains("fields you omit silently reset"),
-            "the tool description must still state the merge=false rule once"
+                .contains("`augment` is refused: an augmentation is the sidecar file"),
+            "the tool description must say that augment is refused"
         );
         assert!(
             schema["properties"]["merge"]["description"]
                 .as_str()
                 .unwrap_or_default()
-                .contains("omitted fields are preserved"),
-            "the `merge` property must still state the rule once"
+                .contains("refused whatever its value"),
+            "the `merge` property must say that augment is refused"
         );
     }
 
@@ -2009,7 +1984,7 @@ pub(crate) mod tests {
         // `augment`, same question. `params`, `params_path` and `entry_collection` are omitted on
         // purpose: every write of params is refused, for a reason that has nothing to do with
         // unknown fields.
-        Artifact
+        let err = Artifact
             .call(
                 &ctx,
                 json!({"action": "augment", "id": "t", "merge": false, "augment": {
@@ -2020,7 +1995,12 @@ pub(crate) mod tests {
                 }}),
             )
             .await
-            .expect("every declared `augment` key must still be accepted");
+            .expect_err("an augment is refused, by the refusal and not by an unknown key");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("does not write augmentations") && !msg.contains("unknown field"),
+            "every declared `augment` key must still be accepted: {msg}"
+        );
     }
 
     /// One seeded artifact id, shared by the two gates above so a probe's args can be

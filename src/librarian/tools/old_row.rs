@@ -1,23 +1,28 @@
-//! The old catalog's row of a document the derived arm wrote (E6a-R4, E6b-R19).
+//! The old catalog's row of a document.
 //!
-//! A derived write edits the file and leaves the old catalog alone. A typed write whose state
-//! still lives in rows (events, links, params, citations) needs a row for
-//! its document: [`ensure_old_row`] finds it or inserts it, from [`OldRowFacts`] read before the
-//! catalog lock. In a linked worktree it is the row at the worktree's path. It is the
-//! one creator of rows for derived writes.
+//! No live writer reads or writes it: a write edits the file and leaves the old catalog alone.
+//! [`row_id_at`] and [`attach_declared_augmentation`] serve the stale-row repair and `reindex`;
+//! [`ensure_old_row`] and [`OldRowFacts`] exist for tests, which seed the row of a document the
+//! subject under test still reads.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use rusqlite::{params, OptionalExtension};
 
+#[cfg(test)]
 use super::{LibrarianRecoverableError, ToolContext};
-use crate::librarian::augmentation_sidecar::{
-    parse_declaration, read_in, AugmentationSidecar, Declaration,
-};
+use crate::librarian::augmentation_sidecar::AugmentationSidecar;
+#[cfg(test)]
+use crate::librarian::augmentation_sidecar::{parse_declaration, read_in, Declaration};
+#[cfg(test)]
 use crate::librarian::catalog::artifact::{self, InsertError};
 use crate::librarian::catalog::Catalog;
+#[cfg(test)]
 use crate::librarian::derived::build::DocMetadata;
+#[cfg(test)]
 use crate::librarian::preview::row::ArtifactRow;
 
 /// The id of the old catalog's row whose `abs_path` is `abs_path`, if the catalog has one. Takes
@@ -36,6 +41,7 @@ pub(crate) fn row_id_at(cat: &Catalog, abs_path: &Path) -> Result<Option<String>
 /// What the old catalog's row of the file at `abs_path` holds, read from the file as it is on disk
 /// with no lock held ([`OldRowFacts::read`]); [`ensure_old_row`] and [`refresh_old_row_at`] write
 /// it under the lock.
+#[cfg(test)]
 #[derive(Debug, Clone)]
 pub(crate) struct OldRowFacts {
     /// The file, in the session's own checkout.
@@ -55,6 +61,7 @@ pub(crate) struct OldRowFacts {
     pub sidecar: Option<AugmentationSidecar>,
 }
 
+#[cfg(test)]
 impl OldRowFacts {
     /// Read the facts of the file at `abs_path` (`rel_path` below its git root) through the read
     /// door, with no catalog lock: its bytes, `derive_metadata`, hash and mtime, and the sidecar
@@ -127,6 +134,7 @@ impl OldRowFacts {
 /// The sidecar `raw` (an `expects_augmentation:` value of the file `rel_path`) declares, read
 /// confined to the file's git root; `None` for a declaration with no sidecar path and, logged, for
 /// one that does not read.
+#[cfg(test)]
 fn declared_sidecar(
     abs_path: &Path,
     rel_path: &str,
@@ -154,6 +162,7 @@ fn declared_sidecar(
 /// The `UPDATE` on the catalog the caller holds: the row whose
 /// `abs_path` is `facts.abs_path` takes the facts' `status`, `title`, `owners`, `tags`, hash and
 /// mtime, `updated_at` now. `true` when a row was there and was updated; nothing is inserted.
+#[cfg(test)]
 pub(crate) fn refresh_old_row_at(cat: &Catalog, facts: &OldRowFacts) -> Result<bool> {
     let Some(id) = row_id_at(cat, &facts.abs_path)? else {
         return Ok(false);
@@ -177,6 +186,7 @@ pub(crate) fn refresh_old_row_at(cat: &Catalog, facts: &OldRowFacts) -> Result<b
 }
 
 /// How [`ensure_old_row`] came by the row it names.
+#[cfg(test)]
 // One value lives per call and is matched at once, so the size of the variant costs nothing worth
 // a `Box` in every caller's pattern (as `DeleteResolution`).
 #[allow(clippy::large_enum_variant)]
@@ -189,6 +199,7 @@ pub(crate) enum RowMade {
 }
 
 /// The row [`ensure_old_row`] names: its id and how it came by it.
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct EnsuredRow {
     pub id: String,
@@ -209,6 +220,7 @@ pub(crate) struct EnsuredRow {
 ///
 /// In both cases a declared sidecar is attached when the row has no augmentation
 /// ([`attach_declared_augmentation`]).
+#[cfg(test)]
 pub(crate) fn ensure_old_row(
     cat: &mut Catalog,
     ctx: &ToolContext,
@@ -251,6 +263,7 @@ pub(crate) fn ensure_old_row(
 }
 
 /// [`attach_declared_augmentation`] of the sidecar `facts` carry, if any.
+#[cfg(test)]
 fn attach_sidecar(cat: &Catalog, id: &str, facts: &OldRowFacts) -> Result<()> {
     if let Some(sidecar) = &facts.sidecar {
         attach_declared_augmentation(cat, id, sidecar)?;
@@ -260,6 +273,7 @@ fn attach_sidecar(cat: &Catalog, id: &str, facts: &OldRowFacts) -> Result<()> {
 
 /// The refusal of an insert whose id (the hash of the session's path) a row at another path holds:
 /// both paths named below the session's checkout, or the other as outside it.
+#[cfg(test)]
 fn id_held_elsewhere(
     cat: &Catalog,
     project: &crate::librarian::current_project::CurrentProject,
@@ -304,46 +318,6 @@ pub(crate) fn attach_declared_augmentation(
     }
     crate::librarian::catalog::augmentation::upsert(cat, &sidecar.to_row(id))?;
     Ok(true)
-}
-
-/// The refusal of a typed write from a linked worktree whose state `named` lives in the old
-/// catalog and is applied only from the main checkout (E6b-R21): `action` is the `doc` action,
-/// `rel` the document's path. Nothing has been written when it is returned.
-pub(crate) fn refuse_catalog_only_in_worktree(
-    action: &str,
-    rel: &str,
-    named: &str,
-) -> anyhow::Error {
-    LibrarianRecoverableError::with_hint(
-        format!(
-            "doc(action=\"{action}\") on `{rel}` from a linked worktree cannot apply {named}: it \
-             is kept in the old catalog and applied only from the main checkout"
-        ),
-        "Run it in the main checkout. Nothing has been written.",
-    )
-}
-
-/// The refusal of a typed write in the main checkout whose state lives in an augmentation the
-/// document `target` does not have (E6b-R21): `action` is the `doc` action, `needs` what it needs
-/// (`an augmentation to merge into`). Named by `rel_path`; the hint addresses the
-/// document by key, else by its old id. Nothing has been written to the file when it is returned.
-pub(crate) fn refuse_without_augmentation(
-    action: &str,
-    target: &super::write_target::WriteTarget,
-    needs: &str,
-) -> anyhow::Error {
-    let address = target.key.as_deref().unwrap_or(&target.old_id);
-    LibrarianRecoverableError::with_hint(
-        format!(
-            "doc(action=\"{action}\") on `{}` needs {needs}, and the document has none",
-            target.rel_path
-        ),
-        format!(
-            "Give it one: doc(action=\"augment\", id=\"{address}\", augment={{\"prompt\": \"…\"}}), or \
-             declare a committed sidecar with expects_augmentation: <path>.yaml. Nothing has been \
-             written."
-        ),
-    )
 }
 
 #[cfg(test)]
@@ -862,23 +836,6 @@ mod tests {
             artifact::get(&ctx.catalog.lock(), &holder.id).unwrap(),
             Some(holder),
             "the holder is unchanged"
-        );
-    }
-
-    #[test]
-    fn the_worktree_builder_gives_the_r21_text() {
-        let err = refuse_catalog_only_in_worktree("append_entry", "docs/plan.md", "params");
-        let refusal = err
-            .downcast::<crate::librarian::tools::LibrarianRecoverableError>()
-            .expect("a recoverable refusal");
-        assert_eq!(
-            refusal.message,
-            "doc(action=\"append_entry\") on `docs/plan.md` from a linked worktree cannot apply \
-             params: it is kept in the old catalog and applied only from the main checkout"
-        );
-        assert_eq!(
-            refusal.hint.as_deref(),
-            Some("Run it in the main checkout. Nothing has been written.")
         );
     }
 

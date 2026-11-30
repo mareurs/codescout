@@ -9,7 +9,6 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use super::{artifact::Artifact, augment, LibrarianRecoverableError, Tool, ToolContext};
-use crate::librarian::augmentation_sidecar as sc;
 use crate::librarian::catalog::artifact;
 use crate::librarian::catalog::augmentation::{self, AugmentationRow};
 use crate::librarian::catalog::Catalog;
@@ -20,7 +19,7 @@ use crate::librarian::tools::TestToolContextBuilder;
 
 const TASKS: &str = "docs/trackers/tasks.md";
 const OTHER: &str = "docs/trackers/other.md";
-const SIDECAR: &str = "docs/augmentations/tasks.yaml";
+const SIDECAR: &str = "docs/augmentations/docs-trackers-tasks.yaml";
 
 /// The text of a tracker, declaring `SIDECAR` when `declared`.
 fn tracker_text(declared: bool) -> String {
@@ -43,10 +42,6 @@ fn refusal(result: anyhow::Result<Value>) -> String {
     format!("{:#}", result.expect_err("the augment must be refused"))
 }
 
-fn augmentation_of(ctx: &ToolContext, root: &Path, rel: &str) -> Option<AugmentationRow> {
-    augmentation::get(&ctx.catalog.lock(), &id_at(root, rel)).unwrap()
-}
-
 fn count(ctx: &ToolContext, table: &str) -> i64 {
     ctx.catalog
         .lock()
@@ -64,67 +59,147 @@ fn checkout() -> (tempfile::TempDir, std::path::PathBuf, ToolContext) {
     (tmp, root, ctx)
 }
 
-/// A prompt replace by key writes the augmentation of the row at the document's path, answers by
-/// `key` and `rel_path`, and a second replace replaces the first. A key that reaches the verb in its
-/// bracketed spelling (a direct caller of `augment::call`, past the door) names the same document.
-#[tokio::test]
-async fn a_replace_by_key_writes_the_prompt_and_answers_by_key_and_rel_path() {
-    let (_tmp, root, ctx) = checkout();
+/// [`checkout`] in an umbrella with a member that has not opted in, so the checkout's old-catalog
+/// rows are kept: the setting in which a writer that still ensured a row would write one.
+fn rowed_checkout(files: &[(&str, &str)]) -> (tempfile::TempDir, std::path::PathBuf, ToolContext) {
+    let (tmp, root) = opted_in(files);
+    let project = crate::librarian::current_project::CurrentProject {
+        umbrella: Some("u".into()),
+        ..plain(&root)
+    };
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_root(crate::librarian::workspace::Root {
+            name: "r".into(),
+            path: root.clone(),
+        })
+        .with_umbrellas(crate::librarian::tools::testfixture::rows_kept_umbrella(
+            &root,
+        ))
+        .with_current_project(Arc::new(project))
+        .build();
+    (tmp, root, ctx)
+}
 
-    let first = augment::call(&ctx, json!({"id": "tasks", "prompt": "Old"}))
-        .await
-        .unwrap();
-    assert_eq!(
-        first,
-        json!({"status": "ok", "key": "tasks", "rel_path": TASKS})
-    );
-    augment::call(&ctx, json!({"id": "tasks", "prompt": "New"}))
-        .await
-        .unwrap();
-    assert_eq!(augmentation_of(&ctx, &root, TASKS).unwrap().prompt, "New");
+/// The bytes of each of `paths` below `root` (`None` for a file that is not there).
+fn bytes_of(root: &Path, paths: &[&str]) -> Vec<Option<Vec<u8>>> {
+    paths
+        .iter()
+        .map(|p| std::fs::read(root.join(p)).ok())
+        .collect()
+}
 
-    augment::call(&ctx, json!({"id": "[[tasks]]", "prompt": "Bracketed"}))
-        .await
-        .unwrap();
-    assert_eq!(
-        augmentation_of(&ctx, &root, TASKS).unwrap().prompt,
-        "Bracketed"
-    );
+/// An augment of `rel`'s document, by the door and into the verb, as a replace and as a merge, is
+/// refused with the one line that names the document and its sidecar; the document, the sidecar
+/// and the old catalog are byte-identical afterwards, and no row is written.
+async fn assert_refused_and_untouched(ctx: &ToolContext, root: &Path, rel: &str) {
+    let want = super::params_refusal::augment_refusal(rel).message;
     assert!(
-        augmentation_of(&ctx, &root, OTHER).is_none(),
-        "the other document has none"
+        want.contains(SIDECAR) && want.contains(rel),
+        "the line names the document and the sidecar: {want}"
+    );
+    let watched = [rel, SIDECAR];
+    let files_before = bytes_of(root, &watched);
+    let catalog_before = catalog_snapshot(ctx, root);
+    for merge in [false, true] {
+        let spec = json!({"prompt": "Changed.", "merge": merge});
+        let door = refusal(augment_doc(ctx, "tasks", spec.clone()).await);
+        let verb = refusal(
+            augment::call(
+                ctx,
+                json!({"id": "tasks", "prompt": "Changed.", "merge": merge}),
+            )
+            .await,
+        );
+        for msg in [door, verb] {
+            assert!(msg.contains(&want), "merge={merge}: {msg}");
+            assert!(!msg.contains(&root.display().to_string()), "{msg}");
+        }
+    }
+    assert_eq!(bytes_of(root, &watched), files_before);
+    assert_eq!(catalog_snapshot(ctx, root), catalog_before);
+    assert_eq!(count(ctx, "artifact"), 0, "no row is written");
+    assert_eq!(count(ctx, "artifact_augmentation"), 0, "no augmentation");
+}
+
+/// A replace and a merge of a document with no sidecar are refused naming the document and the
+/// sidecar it would declare; no sidecar appears and no row is written. Mutation: restore the old
+/// `call_derived` (ensure a row, upsert the augmentation) -> the replace succeeds and writes a row
+/// in this rows-kept checkout.
+#[tokio::test]
+async fn augment_is_refused_naming_the_document_and_the_sidecar() {
+    let plain_text = tracker_text(false);
+    let (_tmp, root, ctx) = rowed_checkout(&[(TASKS, plain_text.as_str())]);
+
+    assert_refused_and_untouched(&ctx, &root, TASKS).await;
+
+    assert!(!root.join(SIDECAR).exists(), "no sidecar appears");
+}
+
+/// A document that declares its sidecar, the file present: the refusal leaves the sidecar's bytes
+/// and the document's as they were, and the old catalog empty.
+#[tokio::test]
+async fn augment_of_a_document_with_a_declared_sidecar_is_refused_and_leaves_the_sidecar() {
+    let declared = tracker_text(true);
+    let sidecar_text = "prompt: Committed.\nentry_collection: items\n";
+    let (_tmp, root) = opted_in(&[(TASKS, declared.as_str()), (SIDECAR, sidecar_text)]);
+    let project = crate::librarian::current_project::CurrentProject {
+        umbrella: Some("u".into()),
+        ..plain(&root)
+    };
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_root(crate::librarian::workspace::Root {
+            name: "r".into(),
+            path: root.clone(),
+        })
+        .with_umbrellas(crate::librarian::tools::testfixture::rows_kept_umbrella(
+            &root,
+        ))
+        .with_current_project(Arc::new(project))
+        .build();
+
+    assert_refused_and_untouched(&ctx, &root, TASKS).await;
+
+    assert_eq!(
+        std::fs::read_to_string(root.join(SIDECAR)).unwrap(),
+        sidecar_text
     );
 }
 
-/// A replace stores `append_mode` and `history_cap`.
+/// From a linked worktree the same one line, naming the document: no shadow, no fork, no row.
 #[tokio::test]
-async fn a_replace_persists_append_mode_and_history_cap() {
-    let (_tmp, root, ctx) = checkout();
+async fn augment_in_a_linked_worktree_is_refused_naming_the_document_and_the_sidecar() {
+    let plain_text = tracker_text(false);
+    let (_tmp, main, wt, project) =
+        crate::librarian::derived::testkit::linked_worktree(&[(TASKS, plain_text.as_str())]);
+    let ctx = derived_ctx(
+        project,
+        &[crate::librarian::tools::testfixture::indexed_row(
+            &main, TASKS,
+        )],
+    );
+    // The row the old catalog holds for the document stays as it is: the refusal touches no table.
+    let rows_before = count(&ctx, "artifact");
 
-    augment::call(
-        &ctx,
-        json!({"id": "tasks", "prompt": "track me", "append_mode": true, "history_cap": 10}),
-    )
-    .await
-    .unwrap();
-
-    let row = augmentation_of(&ctx, &root, TASKS).unwrap();
-    assert!(row.append_mode);
-    assert_eq!(row.history_cap, Some(10));
-}
-
-/// A replace that omits them resets them: `append_mode` off, no `history_cap`.
-#[tokio::test]
-async fn a_replace_defaults_append_mode_off_and_history_cap_unset() {
-    let (_tmp, root, ctx) = checkout();
-
-    augment::call(&ctx, json!({"id": "tasks", "prompt": "no append"}))
-        .await
-        .unwrap();
-
-    let row = augmentation_of(&ctx, &root, TASKS).unwrap();
-    assert!(!row.append_mode);
-    assert_eq!(row.history_cap, None);
+    let want = super::params_refusal::augment_refusal(TASKS).message;
+    let before = (
+        bytes_of(&main, &[TASKS, SIDECAR]),
+        bytes_of(&wt, &[TASKS, SIDECAR]),
+    );
+    let catalog_before = catalog_snapshot(&ctx, &main);
+    for merge in [false, true] {
+        let msg = refusal(augment_doc(&ctx, "tasks", json!({"prompt": "p", "merge": merge})).await);
+        assert!(msg.contains(&want), "merge={merge}: {msg}");
+    }
+    assert_eq!(
+        (
+            bytes_of(&main, &[TASKS, SIDECAR]),
+            bytes_of(&wt, &[TASKS, SIDECAR])
+        ),
+        before
+    );
+    assert_eq!(catalog_snapshot(&ctx, &main), catalog_before);
+    assert_eq!(count(&ctx, "artifact"), rows_before);
+    assert_eq!(count(&ctx, "artifact_augmentation"), 0);
 }
 
 /// A document the index does not hold is a recoverable refusal, and nothing is written.
@@ -143,81 +218,6 @@ async fn a_document_the_index_does_not_hold_is_refused_recoverably() {
     );
     assert!(format!("{err:#}").contains("nope"), "{err:#}");
     assert_eq!(catalog_snapshot(&ctx, &root), before);
-}
-
-/// Writes the sidecar of the tracker the way the export leaves it, from the augmentation the row
-/// holds, so a test starts from the post-export state.
-fn export_sidecar(ctx: &ToolContext, root: &Path) -> std::path::PathBuf {
-    let sidecar = root.join(SIDECAR);
-    let row = augmentation_of(ctx, root, TASKS).expect("the augment made the row");
-    sc::write(&sidecar, &sc::AugmentationSidecar::from_row(&row)).unwrap();
-    sidecar
-}
-
-/// A shape change follows the committed sidecar: a stale sidecar restores silently on a fresh
-/// clone, and nothing else updates one.
-#[tokio::test]
-async fn a_shape_change_writes_through_to_the_committed_sidecar() {
-    let (_tmp, root, ctx) = checkout();
-
-    augment::call(&ctx, json!({"id": "tasks", "prompt": "before"}))
-        .await
-        .unwrap();
-    let sidecar = export_sidecar(&ctx, &root);
-    assert_eq!(sc::read(&sidecar).unwrap().prompt, "before");
-
-    augment::call(&ctx, json!({"id": "tasks", "prompt": "after"}))
-        .await
-        .unwrap();
-
-    assert_eq!(
-        sc::read(&sidecar).unwrap().prompt,
-        "after",
-        "the committed sidecar must follow the catalog, or a fresh clone restores the superseded \
-         shape and reports success"
-    );
-}
-
-/// Creation stays `doctor(fix="export_augmentations")`'s job: an augment never creates a sidecar
-/// that is declared but absent.
-#[tokio::test]
-async fn write_through_never_creates_a_sidecar_that_does_not_exist() {
-    let (_tmp, root, ctx) = checkout();
-
-    augment::call(&ctx, json!({"id": "tasks", "prompt": "p"}))
-        .await
-        .unwrap();
-
-    assert!(
-        !root.join(SIDECAR).exists(),
-        "declared-but-absent is the export's case and doctor reports it; creating the file here \
-         would make every augment call a repo-writing side effect"
-    );
-}
-
-/// A replace authors the whole shape, so the refusal to republish a field the call did not set
-/// does not fire: a field it omitted resets, and the sidecar follows the row.
-#[tokio::test]
-async fn a_replace_call_publishes_the_whole_shape_including_fields_it_omitted() {
-    let (_tmp, root, ctx) = checkout();
-    augment::call(&ctx, json!({"id": "tasks", "prompt": "p"}))
-        .await
-        .unwrap();
-    let sidecar = export_sidecar(&ctx, &root);
-    let mut committed = sc::read(&sidecar).unwrap();
-    committed.history_cap = Some(99);
-    sc::write(&sidecar, &committed).unwrap();
-
-    augment::call(&ctx, json!({"id": "tasks", "prompt": "p2"}))
-        .await
-        .expect("a replace call speaks for the whole shape and must not be refused");
-
-    assert_eq!(
-        sc::read(&sidecar).unwrap().history_cap,
-        None,
-        "replace semantics reset the omitted field, and the sidecar must follow the row rather \
-         than keep a value the row no longer holds"
-    );
 }
 
 /// R2 (E7c-1): a hex id only the old catalog holds (a document the key space keeps out, with a
