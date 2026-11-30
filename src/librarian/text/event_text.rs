@@ -467,14 +467,14 @@ pub(crate) fn twin_kind_refusal(kind: &str) -> Option<&'static str> {
     (!TWIN_KINDS.contains(&kind)).then_some("kind has no text twin")
 }
 
-/// The reason a live `event_create` skips the text twin of a document that code or a harness reads
-/// by its content (a dot directory, a root `CLAUDE.md` or `AGENTS.md`, a page of an mdBook): the
-/// row is recorded, no section is written.
+/// The reason a live `event_create` refuses an event on a document that code or a harness reads
+/// by its content (a dot directory, a root `CLAUDE.md` or `AGENTS.md`, a page of an mdBook): no
+/// section is written into it, so the event would be recorded nowhere.
 pub(crate) const TWIN_READ_BY_PROGRAM: &str =
     "the document is read by code or a harness, so no event section is written into it";
 
 /// `None` when the document with text `doc` is a home for an event of `kind`; else the reason
-/// `event_create` gives for the skipped twin: `"kind has no text twin"`, `"not a single-writer
+/// `event_create` gives for the refused event: `"kind has no text twin"`, `"not a single-writer
 /// document: frontmatter does not parse"`, `"not a single-writer document: a ledger"` or
 /// `"not a single-writer document: a collection index"`, judged in that order.
 ///

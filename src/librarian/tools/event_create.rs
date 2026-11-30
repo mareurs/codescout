@@ -4,9 +4,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{LibrarianRecoverableError, ToolContext};
-use crate::librarian::catalog::{event_edges, events, sources};
+use crate::librarian::derived::query;
 use crate::librarian::text::event_text::{EventSource, EventText};
-use crate::librarian::text::twin_write::TwinWhat;
 
 fn any_value_schema(_g: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({})
@@ -99,16 +98,15 @@ pub(crate) const ALLOWED_KINDS: &[&str] = &[
 
 /// Per-artifact write lock registry.
 ///
-/// `event_create::call` acquires a per-artifact-id lock that spans the
-/// frontmatter mutation, parent-event lookup, and the row + edges
-/// transaction. Two concurrent calls on the same artifact serialise
-/// (preventing interleaved frontmatter writes and ensuring the
+/// `event_create::call` acquires a per-document lock that spans the parent-event lookup and the
+/// section write. Two concurrent calls on the same document serialise
+/// (preventing interleaved writes and ensuring the
 /// parent_event_id chain forms a line, not a fan). Calls on different
-/// artifacts do not contend.
+/// documents do not contend.
 ///
-/// Memory grows linearly with the number of distinct artifact ids ever
-/// seen in this process. Acceptable at v1 catalog sizes; revisit if the
-/// catalog grows past tens of thousands of artifacts in long-lived
+/// Memory grows linearly with the number of distinct document ids ever
+/// seen in this process. Acceptable at v1 sizes; revisit if the
+/// checkout grows past tens of thousands of documents in long-lived
 /// servers.
 #[derive(Default)]
 pub(super) struct WriteLockRegistry {
@@ -298,7 +296,7 @@ fn validate_source(source: Option<&SourceArg>) -> Result<()> {
     }
 }
 
-/// Argument parse for `event_create` (on the flattened args): pure, no catalog or filesystem
+/// Argument parse for `event_create` (on the flattened args): pure, no filesystem
 /// access — deserialisation plus the kind and payload checks. `call` runs it first, and
 /// [`preflight`] runs it alone so a malformed call is refused before anything resolves.
 fn parse_args(args: Value) -> Result<Args> {
@@ -328,13 +326,6 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
     parse_args(args.clone()).map(|_| ())
 }
 
-/// How `event_create` names itself and its text in the error that follows a failed catalog write.
-pub(super) const TWIN_WHAT: TwinWhat = TwinWhat {
-    caller: "event_create",
-    recorded: "event",
-    added: "section",
-};
-
 /// `Some(reason)` when the document at `abs_path` is one that code or a harness reads by its
 /// content, so a live event writes no text twin into it (E7a O2). Judged from the path and the
 /// checkout's `book.toml` files ([`crate::librarian::cutover::code_refs::read_by_a_program`]); a
@@ -353,7 +344,7 @@ pub(super) fn read_by_a_program_refusal(
         .then_some(crate::librarian::text::event_text::TWIN_READ_BY_PROGRAM)
 }
 
-/// The refusal of `resolves_intent_event_id` on an event that is not a `verdict`: it needs no row.
+/// The refusal of `resolves_intent_event_id` on an event that is not a `verdict`.
 pub(super) fn refuse_resolves_on_another_kind(a: &Args) -> Result<()> {
     if a.resolves_intent_event_id.is_some() && a.kind != "verdict" {
         return Err(LibrarianRecoverableError::new(
@@ -363,139 +354,32 @@ pub(super) fn refuse_resolves_on_another_kind(a: &Args) -> Result<()> {
     Ok(())
 }
 
-/// The intent check of a verdict's `resolves_intent_event_id` `target`: an `intent` event that no
-/// verdict resolves yet. Reads the events of the catalog the caller holds.
+/// The intent check of a verdict's `resolves_intent_event_id` `target`: an `intent` event of the
+/// document `rel_path` that no verdict of that document resolves yet (R5: an intent of another
+/// document is not found). Reads the document's events from the derived index `conn`.
 pub(super) fn refuse_unresolvable_intent(
-    cat: &crate::librarian::catalog::Catalog,
+    conn: &rusqlite::Connection,
+    rel_path: &str,
     target: &str,
 ) -> Result<()> {
-    let target_kind: Option<String> = cat
-        .conn
-        .query_row(
-            "SELECT kind FROM events WHERE id=?1",
-            rusqlite::params![target],
-            |r| r.get(0),
-        )
-        .ok();
-    match target_kind.as_deref() {
-        Some("intent") => {}
-        Some(k) => {
-            return Err(LibrarianRecoverableError::new(format!(
-                "target event {target} is kind={k}, not intent"
-            )))
-        }
-        None => {
-            return Err(LibrarianRecoverableError::new(format!(
-                "target event {target} not found"
-            )))
-        }
+    let events = query::events_of(conn, rel_path, None, None, None, usize::MAX)?;
+    let Some(intent) = events.iter().find(|e| e.event_id == target) else {
+        return Err(LibrarianRecoverableError::new(format!(
+            "target event {target} not found"
+        )));
+    };
+    if intent.kind != "intent" {
+        return Err(LibrarianRecoverableError::new(format!(
+            "target event {target} is kind={}, not intent",
+            intent.kind
+        )));
     }
-    if !event_edges::incoming_by_rel(cat, target, "resolves")?.is_empty() {
+    if events.iter().any(|e| e.resolves.as_deref() == Some(target)) {
         return Err(LibrarianRecoverableError::new(format!(
             "intent {target} already resolved"
         )));
     }
     Ok(())
-}
-
-/// The rows one event writes in `event_create`'s one transaction: the event, a `supersedes` link,
-/// the source it was triggered by, and its edges (`parent`, `triggered_by`, `mutates`, `resolves`).
-pub(super) struct EventRecord {
-    event: events::EventRow,
-    link: Option<crate::librarian::catalog::links::LinkRow>,
-    source: Option<sources::SourceRow>,
-    edges: Vec<event_edges::EdgeRow>,
-}
-
-impl EventRecord {
-    /// The rows of the event `id` of `a` on the row `artifact_id`, made at `now`: `parent` its
-    /// parent event, `superseded` the row a `superseded_by` event links to, `mutates` the rows of
-    /// its `also_mutates`.
-    pub(super) fn new(
-        a: &Args,
-        artifact_id: &str,
-        id: &str,
-        now: i64,
-        parent: Option<String>,
-        superseded: Option<String>,
-        mutates: &[String],
-    ) -> Result<Self> {
-        let event = events::EventRow {
-            id: id.to_string(),
-            artifact_id: artifact_id.to_string(),
-            kind: a.kind.clone(),
-            payload: serde_json::to_string(&a.payload)?,
-            anchor_commit: a.anchor_commit.clone(),
-            head_commit: a.head_commit.clone(),
-            author: a.author.clone(),
-            created_at: now,
-        };
-        let link = superseded.map(|dst_id| crate::librarian::catalog::links::LinkRow {
-            src_id: artifact_id.to_string(),
-            dst_id,
-            rel: "supersedes".into(),
-            created_at: now,
-        });
-        let edge = |dst_event_id: Option<String>,
-                    dst_artifact_id: Option<String>,
-                    dst_source_id: Option<String>,
-                    rel: &str| event_edges::EdgeRow {
-            src_event_id: id.to_string(),
-            dst_event_id,
-            dst_artifact_id,
-            dst_source_id,
-            rel: rel.into(),
-        };
-        let mut edges = Vec::new();
-        if let Some(p) = parent {
-            edges.push(edge(Some(p), None, None, "parent"));
-        }
-        let source = a.source.as_ref().map(|s| {
-            let src_id = format!("{}:{}", s.kind, s.uri);
-            edges.push(edge(None, None, Some(src_id.clone()), "triggered_by"));
-            sources::SourceRow {
-                id: src_id,
-                uri: s.uri.clone(),
-                kind: s.kind.clone(),
-                payload: s.payload.as_ref().map(|p| p.to_string()),
-                ingested_at: now,
-            }
-        });
-        for art in mutates {
-            edges.push(edge(None, Some(art.clone()), None, "mutates"));
-        }
-        if let Some(target) = a.resolves_intent_event_id.clone() {
-            edges.push(edge(Some(target), None, None, "resolves"));
-        }
-        Ok(Self {
-            event,
-            link,
-            source,
-            edges,
-        })
-    }
-
-    /// Insert the rows inside the transaction `tx` the caller holds: the source, the link, the
-    /// event, its edges.
-    pub(super) fn insert(&self, tx: &rusqlite::Connection) -> Result<()> {
-        if let Some(s) = &self.source {
-            sources::upsert_with(tx, s)?;
-        }
-        if let Some(l) = &self.link {
-            crate::librarian::catalog::links::insert_with(tx, l)?;
-        }
-        events::insert_with(tx, &self.event)?;
-        #[cfg(test)]
-        if tests::INJECT_FAIL_AFTER_EVENT_INSERT.with(|c| {
-            let v = c.get();
-            c.set(false);
-            v
-        }) {
-            anyhow::bail!("test injection: forced failure after event insert");
-        }
-        event_edges::insert_many_in_tx(tx, &self.edges)?;
-        Ok(())
-    }
 }
 
 /// The text twin of the event `id` of `a`, made at `now`, with `parent` and the grammar forms
@@ -534,28 +418,6 @@ pub(super) fn splice_refusal(e: anyhow::Error) -> anyhow::Error {
     ))
 }
 
-/// A `note`'s text as an observation of the row `artifact_id`, best effort, on the catalog the
-/// caller holds.
-pub(super) fn observe(
-    cat: &crate::librarian::catalog::Catalog,
-    a: &Args,
-    artifact_id: &str,
-    now: i64,
-) {
-    if a.kind == "note" {
-        if let Some(text) = a.payload.get("text").and_then(|v| v.as_str()) {
-            let obs = crate::librarian::catalog::observations::ObservationRow {
-                id: None,
-                artifact_id: artifact_id.to_string(),
-                text: text.to_string(),
-                source: a.author.clone(),
-                created_at: now,
-            };
-            let _ = crate::librarian::catalog::observations::insert(cat, &obs);
-        }
-    }
-}
-
 /// The answer of `event_create`.
 pub(super) fn answer(a: &Args, id: &str, parent: Option<String>, text_twin: String) -> Value {
     json!({
@@ -572,7 +434,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     // `artifact_id` and the nested refs are the text the caller typed (the door leaves them) and
     // the checkout's derived index names each document. A refusal of the guard or of the resolver
-    // is the answer, returned before any row, fork or byte changes (E7c-1, R1, R2).
+    // is the answer, returned before any byte changes (E7c-1, R1, R2).
     let project = super::derived_checkout_for_write(ctx)?;
     super::event_create_derived::call(ctx, project, &a).await
 }
@@ -580,8 +442,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    #[cfg(unix)]
-    use crate::librarian::text::twin_write::TwinWrite;
     use crate::librarian::tools::{TestToolContextBuilder, ToolContext};
     use tempfile::TempDir;
 
@@ -596,19 +456,6 @@ pub(crate) mod tests {
                 path: tmp_root,
             })
             .build()
-    }
-
-    thread_local! {
-        /// When set true, `EventRecord::insert` aborts with an error after inserting the event row
-        /// but before inserting edges. Used by the transaction-rollback test to verify atomicity.
-        /// Thread-local so parallel tests running on different threads do not race on a shared flag.
-        //
-        // clippy 1.96+ (Windows toolchain) false-positives `missing_const_for_thread_local`
-        // here even though the initializer already uses `const { ... }`. Scoped allow,
-        // same false-positive as `next_monotonic_id`'s GENERATOR above.
-        #[allow(clippy::missing_const_for_thread_local)]
-        pub(crate) static INJECT_FAIL_AFTER_EVENT_INSERT: std::cell::Cell<bool> =
-            const { std::cell::Cell::new(false) };
     }
 
     #[tokio::test]
@@ -646,37 +493,5 @@ pub(crate) mod tests {
             err.downcast_ref::<LibrarianRecoverableError>().is_some(),
             "expected RecoverableError, got: {err:#}"
         );
-    }
-
-    /// Both lower-layer errors a failed restore can carry (a missing file, a link) write the
-    /// path into their text, and so can the cause; none may reach the caller.
-    #[cfg(unix)]
-    #[test]
-    fn a_failed_restore_names_the_document_and_holds_no_path() {
-        let tmp = TempDir::new().unwrap();
-        let gone = tmp.path().join("gone.md");
-        let real = tmp.path().join("sub");
-        std::fs::create_dir(&real).unwrap();
-        let real = real.join("real.md");
-        std::fs::write(&real, "x").unwrap();
-        let link = tmp.path().join("link.md");
-        std::os::unix::fs::symlink(&real, &link).unwrap();
-        for (label, path) in [("a missing file", gone), ("a link", link)] {
-            let file = TwinWrite {
-                path: path.clone(),
-                original: "old".into(),
-                written: "new".into(),
-            };
-            let err = file.undo(&TWIN_WHAT, format!("boom at {}", path.display()));
-            let text = format!("{err:#}");
-            assert!(text.contains("may still be in it"), "{label}: {text}");
-            for (what, p) in [
-                ("the document path", path.display().to_string()),
-                ("the link's target", real.display().to_string()),
-                ("the temp-dir root", tmp.path().display().to_string()),
-            ] {
-                assert!(!text.contains(&p), "{label}: holds {what}: {text}");
-            }
-        }
     }
 }

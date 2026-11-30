@@ -123,7 +123,6 @@ const MOVED: &[(&str, &str)] = &[
     ),
     // `dual_write.rs`: the twin-write text.
     ("struct TwinWrite", "src/librarian/text/twin_write.rs"),
-    ("struct TwinWhat", "src/librarian/text/twin_write.rs"),
     ("fn document_label", "src/librarian/text/twin_write.rs"),
     ("fn without_path", "src/librarian/text/twin_write.rs"),
     ("fn with_sentence", "src/librarian/text/twin_write.rs"),
@@ -134,14 +133,10 @@ const MOVED: &[(&str, &str)] = &[
     ),
     ("fn entry_text", "src/librarian/text/twin_write.rs"),
     ("fn entry_write_failed", "src/librarian/text/twin_write.rs"),
-    // `TwinWrite::undo` calls these, so they move with it.
+    // The restore of a section written before a failed commit.
     ("enum SectionRollback", "src/librarian/text/twin_write.rs"),
     (
         "fn restore_section_after_failed_commit",
-        "src/librarian/text/twin_write.rs",
-    ),
-    (
-        "fn twin_rollback_sentence",
         "src/librarian/text/twin_write.rs",
     ),
     // `cite_text.rs`: the cite text.

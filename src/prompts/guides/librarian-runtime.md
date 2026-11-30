@@ -31,8 +31,8 @@ catalog from disk, never the reverse. `create`, `update`, `move`, `delete`,
 batched box records in that worktree's own state folder). `augment` stores in the main
 checkout's row, and a linked worktree refuses it. On a checkout that has not committed the
 opt-in line each of these writes, `augment` included, is refused with the line to commit:
-see [Opted-in checkout](librarian.md#opted-in-checkout). `event_create` keeps old rows, made on
-demand; `link` and `append_entry` write none. Every `doc` write on an opted-in checkout holds `.codescout/checkout.lock` for the
+see [Opted-in checkout](librarian.md#opted-in-checkout). `event_create`, `link` and `append_entry` write no
+row. Every `doc` write on an opted-in checkout holds `.codescout/checkout.lock` for the
 whole call.
 
 ## Where catalog state lives (and what is *not* in the repo)

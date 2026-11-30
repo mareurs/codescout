@@ -1011,8 +1011,7 @@ fn set_field(fm: &mut crate::librarian::frontmatter::Frontmatter, field: &str, v
 /// below its git root) that need neither a row nor the file's text: a lifecycle entry's `status`,
 /// `title`, `tags` or a reserved name, which `doc(action="update")` alone writes (judged by the
 /// path, so an entry with no row is refused too), then a field the writer cannot write. Takes no
-/// lock. [`write_field_to_file`] runs it first; the derived `event_create` runs it before any row
-/// or file is written.
+/// lock. [`write_field_to_file`] runs it first.
 pub(crate) fn refuse_field_write(
     ctx: &ToolContext,
     abs_path: &std::path::Path,
@@ -1037,15 +1036,11 @@ pub(crate) fn refuse_field_write(
     Ok(())
 }
 
-/// Write the frontmatter `field` of the document at `abs_path` (`rel_path` below its git root)
-/// with no catalog lock held.
+/// Write the frontmatter `field` of the document at `abs_path` (`rel_path` below its git root).
 ///
 /// [`refuse_field_write`] first. `None` when the field holds `value` already (nothing is
-/// written); otherwise the bytes written and the bytes they replaced, so a failed catalog write
-/// can put the file back ([`TwinWrite::undo`]). Every refusal names the document by `rel_path`,
+/// written); otherwise the file written. Every refusal names the document by `rel_path`,
 /// never by its absolute path.
-///
-/// [`TwinWrite::undo`]: crate::librarian::text::twin_write::TwinWrite::undo
 pub(crate) fn write_field_to_file(
     ctx: &ToolContext,
     abs_path: &std::path::Path,
@@ -1118,7 +1113,6 @@ pub(crate) fn write_field_to_file(
     })?;
     Ok(Some(TwinWrite {
         path: abs_path.to_path_buf(),
-        original,
         written,
     }))
 }
@@ -1387,8 +1381,8 @@ mod tests {
         let written = write_field_to_file(&ctx, &path, REL, "status", &status("active"))
             .unwrap()
             .expect("written");
-        assert_eq!(written.original, text);
         assert!(written.written.contains("status: active"));
+        assert_ne!(written.written, text);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), written.written);
 
         for t in &texts {

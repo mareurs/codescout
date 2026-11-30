@@ -503,8 +503,8 @@ On the derived index these are not shown:
 - events of the kinds `field_patch`, `status_change`, `superseded_by`, `worktree_fork`
   and `worktree_merge`. The cutover writes no section for them; the report lists them
   as skipped.
-- an event that has no section in the file, such as one that `event_create` recorded
-  with `text_twin: "skipped: …"` and that no committed export wrote.
+- an event that has no section in the file, such as one that an earlier `event_create` recorded
+  in the old catalog alone (`text_twin: "skipped: …"`) and that no committed export wrote.
 - the events of a document that is no longer in the tree. A call that names it is
   refused.
 
@@ -722,7 +722,7 @@ holds, is refused separately: the refusal is led by `cites`, names the id, and s
 document of this checkout by its repo-relative path.
 
 `doc(event_create)` and `doc(link)` resolve every document they name over the derived index in one
-read: the `id`, each `also_mutates` item and a `superseded_by` target of an event, and the `src_id`
+read: the `id` and each `also_mutates` item of an event, and the `src_id`
 and `dst_id` of a link. They write the session's own checkout: from a linked worktree that is the
 worktree's file, and a document that the main checkout holds and the worktree has no file for is
 not one of its index, so it is refused, by its key or by the main checkout's id, and nothing

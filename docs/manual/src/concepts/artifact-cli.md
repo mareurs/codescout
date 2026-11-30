@@ -56,11 +56,10 @@ new records are added with `codescout box <key> add`.
 
 ## Text in the document
 
-`link` and `event create` write to the document as well as to the catalog, in a repository that
+`link` and `event create` write to the document and to nothing else, in a repository that
 has opted in to the derived index; in one that has not they are refused, with the line to commit
 to `.gitignore` ([Artifact Cutover](artifact-cutover.md#writing-through-the-derived-index) says
-what a write does there). The text is written first, and a
-failed text write is an error that records no row.
+what a write does there). A failed text write is an error that records nothing.
 
 A link adds one relation line to the source document, under a `## Relations`
 heading at the end of the body:
@@ -83,11 +82,13 @@ collection index. A ledger declares `entry_prefix` or an augmentation
 (`expects_augmentation`, as a flat tracker does), or is a `kind: tracker` document with two
 or more entry headings of the shape `## F-3 — title`; a collection index has
 `kind: collection`. A box entry, a bug file and a spec are homes, and the `single_writer`
-flag is not read. A live `event create` also writes no section into a document that code or
+flag is not read. A live `event create` refuses a document that code or
 a harness reads by its content: a file under a dot directory (`.codescout/`, `.github/`), a
 page of an mdBook, a root `CLAUDE.md` or `AGENTS.md`, a file that an `include_str!` of a
-Rust file of the checkout names. The row is recorded all the same. The
-kind must be `note`, `verdict`, `intent`, `reviewed` or `external_signal`.
+Rust file of the checkout names. The
+kind must be `note`, `verdict`, `intent`, `reviewed` or `external_signal`; any other kind has
+no text and is refused. A verdict's `resolves_intent_event_id` names an `intent` of the same
+document. The default parent is the document's newest event.
 Each event is one section under a `## Events` heading at the end of the body:
 
 ```markdown
@@ -105,16 +106,14 @@ The heading reads `### <kind> — <UTC time> — <author>`; the author is
 is a blockquote for a `note` whose payload is only text, and a fenced
 `event-payload` JSON block for every other event.
 
-Both commands report a skipped text in `text_twin` as `skipped: <reason>`.
-A plain `link` prints `ok` when the line was written; `--json` shows
-`{"status": "ok", "key": …, "rel_path": …}`. `event create` refuses, before any row or
-file is written, an event with no text home: a ledger, a collection index, a document whose
-frontmatter does not parse (`not a single-writer document: <which>`), a document that cannot
-be read, and an `also_mutates` target with no `[[key]]` form (`target not nameable: <why>`).
-`event create` skips with
-`the document is read by code or a harness, so no event section is written into it`
-or `kind has no text twin`, and with `document unreadable: <why>` when the file changes while the
-call runs; `link` skips with `already present`.
+`link` reports a skipped line in `text_twin` as `skipped: <reason>`, and skips with
+`already present`. A plain `link` prints `ok` when the line was written; `--json` shows
+`{"status": "ok", "key": …, "rel_path": …}`. `event create` refuses, before any file is
+written, an event with no text home, naming the document: a ledger, a collection index, a
+document whose frontmatter does not parse (`not a single-writer document: <which>`), a document
+that cannot be read, a document that code or a harness reads (`the document is read by code or a
+harness, so no event section is written into it`), a kind with no text (`kind has no text
+twin`), and an `also_mutates` target with no `[[key]]` form (`target not nameable: <why>`).
 
 ## Output modes
 

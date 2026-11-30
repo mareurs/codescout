@@ -26,8 +26,6 @@ const EXEMPT: &[&str] = &[
     // `resolve_for_delete`, by key for a committed document the working tree deleted and by hex
     // for an old row); it goes when E8-2 rules on Gone.
     "src/librarian/tools/delete.rs",
-    "src/librarian/tools/event_create_derived.rs",
-    "src/librarian/tools/event_create.rs",
     "src/librarian/tools/augment.rs",
 ];
 
@@ -54,13 +52,25 @@ fn live_part(text: &str) -> &str {
     const MARK: &str = "#[cfg(test)]";
     let mut from = 0;
     while let Some(at) = text[from..].find(MARK).map(|i| i + from) {
-        let after = text[at + MARK.len()..].trim_start();
-        if after.starts_with("mod ") || after.starts_with("pub mod ") {
+        if opens_a_module(text[at + MARK.len()..].trim_start()) {
             return &text[..at];
         }
         from = at + MARK.len();
     }
     text
+}
+
+/// Whether `after` (the text after a `#[cfg(test)]`) opens a module: `mod`, `pub mod` or a
+/// restricted `pub(crate) mod`.
+fn opens_a_module(after: &str) -> bool {
+    let rest = after.strip_prefix("pub").map_or(after, |rest| {
+        let rest = rest.trim_start();
+        match rest.strip_prefix('(').and_then(|r| r.split_once(')')) {
+            Some((_, tail)) => tail.trim_start(),
+            None => rest,
+        }
+    });
+    rest.starts_with("mod ")
 }
 
 /// The first token of `FORBIDDEN` that the live part of `text` names.
@@ -102,20 +112,10 @@ fn the_scan_sees_live_code_after_a_cfg_test_seam_and_ignores_the_test_module() {
     assert_eq!(forbidden_in(statement), Some("ensure_old_row"));
     let module = "fn live() {}\n#[cfg(test)]\nmod tests {\n    fn t() { ctx.catalog.lock(); }\n}\n";
     assert_eq!(forbidden_in(module), None);
+    let restricted_module =
+        "fn live() {}\n#[cfg(test)]\npub(crate) mod tests {\n    fn t() { ctx.catalog.lock(); }\n}\n";
+    assert_eq!(forbidden_in(restricted_module), None);
     let after_seam_then_module =
         "#[cfg(test)]\nthread_local! {}\nfn live() {}\n#[cfg(test)]\nmod tests { fn t() { row_upkeep::x(); } }\n";
     assert_eq!(forbidden_in(after_seam_then_module), None);
-}
-
-/// The writer whose test seam used to hide its live catalog use stays exempt, and the scan sees
-/// that use in it.
-#[test]
-fn the_scan_sees_the_catalog_use_of_the_writers_with_a_test_seam() {
-    let rel = "src/librarian/tools/event_create.rs";
-    assert!(EXEMPT.contains(&rel), "{rel} is still exempt");
-    let text = std::fs::read_to_string(repo_file(rel)).unwrap();
-    assert!(
-        forbidden_in(&text).is_some(),
-        "{rel}: the scan sees its live catalog use"
-    );
 }

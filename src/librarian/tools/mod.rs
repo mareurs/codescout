@@ -1220,7 +1220,7 @@ pub mod update_entry;
 
 pub mod event_create;
 // Not a registered `Tool`: the derived arm of `event_create` (E6b Task 10): every ref resolved over
-// the index, each foreign-key end given its row on demand.
+// the index; the text twin is the whole write.
 pub(crate) mod event_create_derived;
 pub mod state_at;
 pub mod workspace_state_at;
@@ -1358,7 +1358,7 @@ mod params_refusal_tests;
 #[cfg(test)]
 mod append_entry_derived_tests;
 
-/// The derived arm of `doc(event_create)`: every ref over the index, a row for each foreign-key end.
+/// The derived arm of `doc(event_create)`: every ref over the index, the text twin the only write.
 #[cfg(test)]
 mod event_create_derived_tests;
 

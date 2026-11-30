@@ -142,9 +142,9 @@ async fn a_derived_create_in_a_stopped_worktree_writes_no_row_and_leaves_the_mai
 
 /// T12-I1: in a stopped linked worktree a create writes no row, and where the key cannot address
 /// the file its answer carries `id`, the hash of the session's path (R19). That id resolves in the
-/// same session: `doc(get)` names the file before any row exists, a typed write by that id rows
-/// the document at that very id, and the id still names the file after. With a main-checkout row
-/// at `<main_root>/<rel>` the typed write still rows the worktree path, at the same id.
+/// same session: `doc(get)` names the file before any row exists, a typed write by that id writes
+/// its section into the file and no row, and the id still names the file after. With a
+/// main-checkout row at `<main_root>/<rel>` the typed write still rows nothing.
 // mutation: drop the session-path match of `read_by_hex`'s no-row branch.
 #[tokio::test]
 async fn a_stopped_worktree_resolves_the_id_its_rowless_create_answers() {
@@ -199,39 +199,22 @@ async fn a_stopped_worktree_resolves_the_id_its_rowless_create_answers() {
             )
             .await
             .unwrap_or_else(|e| panic!("{label}: event_create by the answered id: {e:#}"));
-        let row = row_of(&ctx, &wt, KEYLESS).expect("the typed write rows the document");
-        let at_path: Vec<String> = {
-            let cat = ctx.catalog.lock();
-            let mut stmt = cat
-                .conn
-                .prepare("SELECT id FROM artifact WHERE abs_path = ?1")
-                .unwrap();
-            stmt.query_map(
-                [crate::util::fs::to_forward_slash(&wt.join(KEYLESS))],
-                |r| r.get(0),
-            )
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap()
-        };
-        assert_eq!(
-            at_path,
-            vec![id.clone()],
-            "{label}: the row at the worktree path"
+        assert!(
+            row_of(&ctx, &wt, KEYLESS).is_none(),
+            "{label}: the typed write rows nothing"
         );
-        let forks: i64 = ctx
-            .catalog
-            .lock()
-            .conn
-            .query_row(
-                "SELECT count(*) FROM events WHERE kind = 'worktree_fork'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(forks, 0, "{label}: no fork, with a main row or without");
-        assert_eq!(row.id, id, "{label}: the row has the answered id");
-        assert_eq!(row.abs_path, wt.join(KEYLESS), "{label}");
+        let text = std::fs::read_to_string(wt.join(KEYLESS)).unwrap();
+        assert_eq!(
+            text.matches("<!-- event ").count(),
+            1,
+            "{label}: the note is written into the file: {text}"
+        );
+        assert_eq!(
+            count(&ctx, "artifact"),
+            i64::from(with_main_row),
+            "{label}: only the main row, if any"
+        );
+        assert_eq!(count(&ctx, "events"), 0, "{label}: no fork, no event row");
         assert_eq!(get(id.clone()).await["rel_path"], json!(KEYLESS), "{label}");
     }
 }
@@ -543,12 +526,11 @@ async fn a_derived_create_on_a_stopped_checkout_writes_no_row() {
     assert_eq!(count(&ctx, "artifact"), 0, "no row in the worktree");
 }
 
-/// R19, R25 (Task 12): documents a stopped checkout's create wrote with no row are rowed on demand
-/// by the typed writes that still need a row: `event_create` by key succeeds and the old catalog
-/// grows by exactly the row of the document it touches, at its own path. `append_entry` with a cite
-/// and `link` by key succeed and write no row.
+/// R19, R25 (Task 12), E8-1a: documents a stopped checkout's create wrote with no row stay rowless
+/// under the typed writes: `event_create`, `append_entry` with a cite and `link` by key succeed and
+/// write no row.
 #[tokio::test]
-async fn a_typed_write_after_a_rowless_create_rows_the_document_on_demand() {
+async fn a_typed_write_after_a_rowless_create_writes_no_row() {
     const LOG: &str = "docs/trackers/log.md";
     let (_tmp, root) = opted_in(&[]);
     let ctx = derived_ctx(plain(&root), &[]);
@@ -596,8 +578,8 @@ async fn a_typed_write_after_a_rowless_create_rows_the_document_on_demand() {
         )
         .await
         .unwrap_or_else(|e| panic!("event_create by key: {e:#}"));
-    assert_eq!(rowed(&ctx), vec!["docs/made.md".to_string()]);
-    assert_eq!(count(&ctx, "artifact"), 1);
+    assert!(rowed(&ctx).is_empty(), "event_create writes no row");
+    assert_eq!(count(&ctx, "artifact"), 0);
 
     Artifact
         .call(
@@ -606,12 +588,8 @@ async fn a_typed_write_after_a_rowless_create_rows_the_document_on_demand() {
         )
         .await
         .unwrap_or_else(|e| panic!("link by key: {e:#}"));
-    assert_eq!(
-        rowed(&ctx),
-        vec!["docs/made.md".to_string()],
-        "link writes no row"
-    );
-    assert_eq!(count(&ctx, "artifact"), 1);
+    assert!(rowed(&ctx).is_empty(), "link writes no row");
+    assert_eq!(count(&ctx, "artifact"), 0);
     assert_eq!(count(&ctx, "artifact_link"), 0);
 }
 

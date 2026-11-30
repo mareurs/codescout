@@ -929,6 +929,17 @@ async fn waiting_entry(ctx: &ToolContext, root: &Path) -> (String, String) {
     (id, before)
 }
 
+/// R2 (E8-1a): `event_create` refuses a kind with no text twin, naming the document and the one
+/// call that changes it.
+fn assert_event_kind_refusal(text: &str, rel: &str) {
+    assert!(
+        text.contains(&format!("`{rel}` is not written: kind has no text twin")),
+        "{text}"
+    );
+    assert!(text.contains("doc(action=\"update\")"), "{text}");
+    assert_one_remedy(text);
+}
+
 fn assert_entry_status_refusal(text: &str) {
     assert!(text.contains("doc(action=\"update\")"), "{text}");
     assert!(text.contains("also records it in the entry log"), "{text}");
@@ -943,7 +954,7 @@ async fn a_status_change_event_on_an_entry_is_refused_and_the_file_is_unchanged(
     let err = event(&ctx, &id, "status_change", json!({"to": "done"}))
         .await
         .unwrap_err();
-    assert_entry_status_refusal(&format!("{err:#}"));
+    assert_event_kind_refusal(&format!("{err:#}"), ENTRY);
     let after = read(tmp.path(), ENTRY);
     assert_eq!(after, before, "byte-identical");
     assert_eq!(log_lines(&after), log_lines(&before));
@@ -962,7 +973,7 @@ async fn a_field_patch_event_on_an_entrys_status_is_refused_and_the_file_is_unch
     )
     .await
     .unwrap_err();
-    assert_entry_status_refusal(&format!("{err:#}"));
+    assert_event_kind_refusal(&format!("{err:#}"), ENTRY);
     let after = read(tmp.path(), ENTRY);
     assert_eq!(after, before, "byte-identical");
     assert_eq!(log_lines(&after), log_lines(&before));
@@ -978,16 +989,18 @@ async fn a_note_event_on_an_entry_still_works() {
         .unwrap();
 }
 
+/// R2 (E8-1a): a `status_change` has no text twin, so a document that is no entry refuses it too
+/// and keeps its bytes; `doc(update)` is the call that changes a status.
 #[tokio::test]
-async fn a_status_change_event_on_a_non_entry_document_still_works() {
+async fn a_status_change_event_on_a_non_entry_document_is_refused_and_the_file_is_unchanged() {
     let tmp = project(&[]);
     let ctx = mk_ctx(tmp.path());
     let id = seed(tmp.path(), PLAIN_REL, PLAIN);
-    event(&ctx, &id, "status_change", json!({"to": "done"}))
+    let err = event(&ctx, &id, "status_change", json!({"to": "done"}))
         .await
-        .unwrap();
-    let text = read(tmp.path(), PLAIN_REL);
-    assert!(has_line(&text, "status: done"), "{text}");
+        .unwrap_err();
+    assert_event_kind_refusal(&format!("{err:#}"), PLAIN_REL);
+    assert_eq!(read(tmp.path(), PLAIN_REL), PLAIN, "byte-identical");
 }
 
 #[tokio::test]

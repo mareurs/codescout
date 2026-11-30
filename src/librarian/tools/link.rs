@@ -30,7 +30,7 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
 pub(super) enum Twin {
     /// A rule leaves the line out, for this reason.
     Skip(String),
-    /// The source document's new bytes, and the bytes they replace.
+    /// The source document's new bytes.
     Write(TwinWrite),
 }
 
@@ -61,7 +61,6 @@ pub(super) fn splice_line(
         Ok(None) => Ok(Twin::Skip("already present".to_string())),
         Ok(Some(written)) => Ok(Twin::Write(TwinWrite {
             path: path.to_path_buf(),
-            original: text,
             written,
         })),
         Err(e) => Err(LibrarianRecoverableError::new(format!(

@@ -1004,7 +1004,7 @@ async fn doc_augment_publishes_a_sidecar_in_a_project_reached_through_a_link() {
 }
 
 #[tokio::test]
-async fn a_status_change_event_writes_in_a_project_reached_through_a_link() {
+async fn a_note_event_writes_in_a_project_reached_through_a_link() {
     // The project is a link to the real checkout, itself under another repository (`home/.git`).
     let (_tmp, real) = crate::librarian::derived::testkit::opted_in(&[("x.md", DOC)]);
     let home = tempfile::tempdir().unwrap();
@@ -1018,14 +1018,14 @@ async fn a_status_change_event_writes_in_a_project_reached_through_a_link() {
 
     super::event_create::call(
         &ctx,
-        json!({"artifact_id": "x", "kind": "status_change", "payload": {"to": "fixed"}}),
+        json!({"artifact_id": "x", "kind": "note", "payload": {"text": "seen"}}),
     )
     .await
-    .expect("the frontmatter writer judges against the managed project");
+    .expect("the event writer judges against the managed project");
 
     assert!(std::fs::read_to_string(real.join("x.md"))
         .unwrap()
-        .contains("status: fixed"));
+        .contains("<!-- event "));
 }
 
 #[tokio::test]

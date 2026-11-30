@@ -1032,30 +1032,12 @@ mod tests {
         }
     }
 
-    /// The `dst_artifact_id` of every `mutates` edge, in order.
-    fn mutates_edges(ctx: &ToolContext) -> Vec<String> {
-        let cat = ctx.catalog.lock();
-        let mut stmt = cat
-            .conn
-            .prepare(
-                "SELECT dst_artifact_id FROM event_edges WHERE rel = 'mutates' \
-                 ORDER BY dst_artifact_id",
-            )
-            .unwrap();
-        let rows = stmt
-            .query_map([], |r| r.get::<_, String>(0))
-            .unwrap()
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .unwrap();
-        rows
-    }
-
     /// E4c2-R8 (bug 75cf05ec401150d3): each string of `event.also_mutates` of `event_create` names
-    /// a document through the verb, in place: a key writes the `mutates` edge to the document it
-    /// names.
+    /// a document through the verb, in place: a key writes the `mutates` line of the section, naming
+    /// the document it names by its `[[key]]`.
     #[tokio::test]
     async fn a_key_in_also_mutates_resolves_to_the_document() {
-        let (_tmp, _root, ctx, _src, dst) = derived_two_docs();
+        let (_tmp, root, ctx, _src, _dst) = derived_two_docs();
         Artifact
             .call(
                 &ctx,
@@ -1065,15 +1047,19 @@ mod tests {
             )
             .await
             .unwrap_or_else(|e| panic!("a key in also_mutates: {e:#}"));
-        assert_eq!(mutates_edges(&ctx), vec![dst]);
+        let text = std::fs::read_to_string(root.join("src.md")).unwrap();
+        let sections = crate::librarian::text::event_text::parse_event_sections(&text);
+        assert_eq!(sections[0].mutates, ["[[dst]]"], "{text}");
     }
 
-    /// E4c2-R8: the `target_artifact_id` of a `superseded_by` payload names a document through the
-    /// verb: the event writes the `supersedes` link to the document the key names.
+    /// E8-1a R2: a `superseded_by` event has no text twin, so it is refused naming the document; in
+    /// the payload of a kind that has one the `target_artifact_id` names no document and is left as
+    /// given.
     #[tokio::test]
-    async fn a_key_in_a_superseded_by_target_resolves() {
-        let (_tmp, root, ctx, _src, _dst) = derived_two_docs();
-        Artifact
+    async fn a_superseded_by_event_is_refused_and_a_payload_target_of_another_kind_is_left_as_given(
+    ) {
+        let (_tmp, _root, ctx, _src, _dst) = derived_two_docs();
+        let refused = Artifact
             .call(
                 &ctx,
                 json!({"action": "event_create", "id": "src",
@@ -1081,18 +1067,13 @@ mod tests {
                                  "payload": {"target_artifact_id": "dst"}}}),
             )
             .await
-            .unwrap_or_else(|e| panic!("a key in target_artifact_id: {e:#}"));
+            .expect_err("a kind with no text twin is refused")
+            .to_string();
         assert!(
-            link_rows(&ctx, &root).contains(&(
-                "src.md".to_string(),
-                "dst.md".to_string(),
-                "supersedes".to_string()
-            )),
-            "{:?}",
-            link_rows(&ctx, &root)
+            refused.contains("`src.md` is not written: kind has no text twin"),
+            "{refused}"
         );
 
-        // In the payload of any other kind it names no document and is left as given.
         for kind in ["note", "reviewed"] {
             Artifact
                 .call(
@@ -1171,22 +1152,11 @@ mod tests {
             "{wrong_item}"
         );
     }
-    /// The id of the `mutates` edges that `event_id` wrote, from the catalog.
-    fn mutates_targets(ctx: &ToolContext, event_id: &str) -> Vec<String> {
-        let cat = ctx.catalog.lock();
-        crate::librarian::catalog::event_edges::outgoing(&cat, event_id)
-            .unwrap()
-            .into_iter()
-            .filter(|edge| edge.rel == "mutates")
-            .filter_map(|edge| edge.dst_artifact_id)
-            .collect()
-    }
-
     /// `event.also_mutates` names documents, so it takes a key like `id` does: `[[dst]]`, `dst`
-    /// and the hex id write the same `mutates` edge.
+    /// and the hex id write the same `mutates` line.
     #[tokio::test]
     async fn an_also_mutates_key_writes_the_same_edge_as_its_hex_id() {
-        let (_tmp, _root, ctx, src, dst) = derived_two_docs();
+        let (_tmp, root, ctx, src, dst) = derived_two_docs();
         for target in ["[[dst]]", "dst", dst.as_str()] {
             let written = Artifact
                 .call(
@@ -1198,32 +1168,11 @@ mod tests {
                 .await
                 .unwrap_or_else(|e| panic!("also_mutates={target:?} was refused: {e:#}"));
             let event_id = written["event_id"].as_str().unwrap();
-            assert_eq!(
-                mutates_targets(&ctx, event_id),
-                std::slice::from_ref(&dst),
-                "{target}"
-            );
+            let text = std::fs::read_to_string(root.join("src.md")).unwrap();
+            let sections = crate::librarian::text::event_text::parse_event_sections(&text);
+            let section = sections.iter().find(|s| s.id == event_id).expect("written");
+            assert_eq!(section.mutates, ["[[dst]]"], "{target}");
         }
-    }
-
-    /// The `target_artifact_id` of a `superseded_by` event names a document too.
-    #[tokio::test]
-    async fn a_superseded_by_target_key_writes_the_same_link_as_its_hex_id() {
-        let (_tmp, root, ctx, src, _dst) = derived_two_docs();
-        Artifact
-            .call(
-                &ctx,
-                json!({"action": "event_create", "id": src,
-                       "event": {"kind": "superseded_by",
-                                 "payload": {"target_artifact_id": "[[dst]]"}}}),
-            )
-            .await
-            .unwrap_or_else(|e| panic!("target_artifact_id=\"[[dst]]\" was refused: {e:#}"));
-        let links = link_rows(&ctx, &root);
-        assert!(
-            links.iter().any(|(s, d, _)| s == "src.md" && d == "dst.md"),
-            "no link src.md -> dst.md in {links:?}"
-        );
     }
 
     /// A key that names no document is refused by the field that holds it, as a recoverable
@@ -1236,18 +1185,11 @@ mod tests {
             .await
             .unwrap()
             .to_string();
-        for (event, field) in [
-            (
-                json!({"kind": "note", "payload": {"text": "m"},
-                       "also_mutates": ["dst", "no-such-key"]}),
-                "event.also_mutates[1]",
-            ),
-            (
-                json!({"kind": "superseded_by",
-                       "payload": {"target_artifact_id": "no-such-key"}}),
-                "event.payload.target_artifact_id",
-            ),
-        ] {
+        for (event, field) in [(
+            json!({"kind": "note", "payload": {"text": "m"},
+                   "also_mutates": ["dst", "no-such-key"]}),
+            "event.also_mutates[1]",
+        )] {
             let refusal = Artifact
                 .call(
                     &ctx,
