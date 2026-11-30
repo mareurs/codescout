@@ -11,7 +11,7 @@ use serde_json::json;
 
 use crate::lsp::mock::MockLspClient;
 use crate::lsp::{SymbolInfo, SymbolKind};
-use crate::tools::symbol::overview_uses::{count_uses, Uses};
+use crate::tools::symbol::overview_uses::{count_uses, Uses, MAX_IN_FLIGHT};
 
 fn sym(name: &str, kind: SymbolKind, file: &std::path::Path, line: u32) -> SymbolInfo {
     SymbolInfo {
@@ -50,6 +50,7 @@ fn other() -> std::path::PathBuf {
     std::path::PathBuf::from("/tmp/uses-test/src/other.rs")
 }
 
+// cap-class: NOT_A_CAP — the time budget a test hands to `count_uses`; it bounds a mock run in virtual time and shapes no result
 const BUDGET: Duration = Duration::from_secs(2);
 
 #[tokio::test(start_paused = true)]
@@ -129,20 +130,22 @@ async fn a_request_in_flight_is_cut_at_the_budget() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn rows_after_the_spent_budget_are_not_asked() {
+async fn a_slow_row_does_not_block_the_rows_after_it() {
     let f = file();
+    // The mock hands out its answers in the order the calls finish, not the order they start:
+    // the cut row never takes one, so the two answers below belong to `b` and `c`.
     let client = MockLspClient::new()
         .with_references_sequence(vec![
-            vec![at(&f, 0), at(&other(), 1)],
-            vec![at(&f, 5), at(&other(), 2)],
-            vec![at(&f, 9), at(&other(), 3)],
+            vec![at(&f, 5), at(&other(), 2), at(&other(), 3)],
+            vec![at(&f, 9), at(&other(), 4)],
         ])
         .with_references_delays(vec![
-            Duration::from_millis(1500),
-            Duration::from_millis(1500),
+            Duration::from_secs(60),
+            Duration::ZERO,
+            Duration::ZERO,
         ]);
     let symbols = [
-        sym("a", SymbolKind::Function, &f, 0),
+        sym("slow", SymbolKind::Function, &f, 0),
         sym("b", SymbolKind::Function, &f, 5),
         sym("c", SymbolKind::Function, &f, 9),
     ];
@@ -151,13 +154,30 @@ async fn rows_after_the_spent_budget_are_not_asked() {
 
     assert_eq!(
         pass.rows,
-        vec![Uses::Count(1), Uses::Unknown, Uses::Unknown]
+        vec![Uses::Unknown, Uses::Count(2), Uses::Count(1)]
     );
+    assert!(pass.spent, "the slow row was cut at the budget");
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_the_in_flight_limit_is_asked_while_the_requests_hang() {
+    let f = file();
+    let rows = MAX_IN_FLIGHT + 4;
+    let client = MockLspClient::new()
+        .with_references_sequence(vec![vec![at(&f, 0), at(&other(), 1)]; rows])
+        .with_references_delays(vec![Duration::from_secs(60); rows]);
+    let symbols: Vec<SymbolInfo> = (0..rows)
+        .map(|i| sym(&format!("s{i}"), SymbolKind::Function, &f, i as u32 * 3))
+        .collect();
+
+    let pass = count_uses(&client, &f, "rust", &symbols, BUDGET).await;
+
+    assert!(pass.rows.iter().all(|r| *r == Uses::Unknown));
     assert!(pass.spent);
     assert_eq!(
         client.references_calls.load(Ordering::SeqCst),
-        2,
-        "the third row must not be asked once the budget is spent"
+        MAX_IN_FLIGHT,
+        "the rows beyond the limit must not be asked once the budget is spent"
     );
 }
 
@@ -291,10 +311,11 @@ mod overview {
     #[tokio::test(start_paused = true)]
     async fn a_spent_budget_leaves_null_rows_and_says_why() {
         let p = project(|m, lib| {
+            // The mock answers in the order calls finish: row 2 hangs and never takes one.
             m.with_references_sequence(vec![
                 vec![at(lib, 0), at(lib, 2)],
-                vec![at(lib, 2), at(lib, 0)],
                 vec![at(lib, 4), at(lib, 0)],
+                vec![at(lib, 2), at(lib, 0)],
             ])
             .with_references_delays(vec![
                 std::time::Duration::ZERO,
@@ -308,13 +329,13 @@ mod overview {
             .await
             .unwrap();
 
-        assert_eq!(uses_of(&result), vec![json!(1), json!(null), json!(null)]);
+        assert_eq!(uses_of(&result), vec![json!(1), json!(null), json!(1)]);
         let note = result["uses_note"].as_str().expect("a note says why");
         assert!(
-            note.contains("1 of 3") && note.contains("budget"),
+            note.contains("2 of 3") && note.contains("budget"),
             "the note must give the counted share and the reason: {note}"
         );
-        assert_eq!(p.client.references_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(p.client.references_calls.load(Ordering::SeqCst), 3);
     }
 
     #[tokio::test]

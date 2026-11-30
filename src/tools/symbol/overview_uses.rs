@@ -2,9 +2,10 @@
 //! places the language server reports as using it, counted within a time budget.
 //!
 //! Horizon entry `2026-11-30-one-call-for-a-whole-file-question-symbols-that-carry-each`
-//! (decision of 2026-11-30): the pass runs in source order until its budget is spent and cuts a
-//! request in flight, because one `textDocument/references` request can last 8 to 82 s while the
-//! median lasts 6 to 200 ms. A row whose count is missing is `Unknown`, never 0.
+//! (decision of 2026-11-30): the pass keeps up to `MAX_IN_FLIGHT` requests open and stops at its
+//! budget, cutting every request still open, because one `textDocument/references` request can
+//! last 8 to 82 s while the median lasts 6 to 200 ms. Rows keep their source order. A row whose
+//! count is missing is `Unknown`, never 0.
 
 use std::path::Path;
 use std::time::Duration;
@@ -13,7 +14,12 @@ use crate::lsp::ops::LspClientOps;
 use crate::lsp::{SymbolInfo, SymbolKind};
 
 /// The budget of one overview, from the horizon decision.
+// cap-class: NOT_A_CAP — a deadline on the counting pass, not a bound on the rows returned; a row it does not reach shows `uses=?` and the `[uses]` line says the count is partial, so nothing shortened is presented as complete
 pub(super) const USES_BUDGET: Duration = Duration::from_secs(2);
+
+/// How many `references` requests the pass keeps in flight at once.
+// cap-class: NOT_A_CAP — bounds how many requests are open at once, not what the overview returns; a row the budget never reaches shows `uses=?` and the `[uses]` line says the count is partial, so nothing shortened is presented as complete
+pub(super) const MAX_IN_FLIGHT: usize = 8;
 
 /// What the pass knows about one top-level symbol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,46 +41,86 @@ pub(super) struct UsesPass {
 }
 
 /// Count the uses of each top-level symbol of `path` until `budget` is spent.
-pub(super) async fn count_uses(
+///
+/// Up to [`MAX_IN_FLIGHT`] requests run at once, so one slow request does not hold back the rows
+/// after it. The rows keep their source order. A request still open at the deadline is cut, and a
+/// row not yet asked at the deadline is never asked.
+///
+/// It returns a boxed future on purpose: the `Send` bound of the stream below is then proved here,
+/// where every lifetime is a parameter of this function. Left unboxed, the compiler cannot prove
+/// it for the callers' futures (`implementation of Send is not general enough`).
+pub(super) fn count_uses<'a>(
+    client: &'a dyn LspClientOps,
+    path: &'a Path,
+    lang: &'a str,
+    symbols: &'a [SymbolInfo],
+    budget: Duration,
+) -> futures::future::BoxFuture<'a, UsesPass> {
+    use futures::{FutureExt, StreamExt};
+
+    async move {
+        let deadline = tokio::time::Instant::now() + budget;
+        // Built up front: a future does nothing until the stream polls it, so the limit below
+        // still decides how many requests are open. A `map` closure inside the stream made the
+        // compiler infer a closure valid for every lifetime (`FnOnce is not general enough`).
+        let asks: Vec<_> = symbols
+            .iter()
+            .map(|sym| ask_row(client, path, lang, sym, deadline))
+            .collect();
+        let answers: Vec<Answer> = futures::stream::iter(asks)
+            .buffered(MAX_IN_FLIGHT)
+            .collect()
+            .await;
+
+        let spent = answers.iter().any(|a| matches!(a, Answer::OutOfBudget));
+        let rows = answers
+            .into_iter()
+            .map(|a| match a {
+                Answer::Row(row) => row,
+                Answer::OutOfBudget => Uses::Unknown,
+            })
+            .collect();
+        UsesPass { rows, spent }
+    }
+    .boxed()
+}
+
+/// Ask for one row before `deadline`. A named function, not a closure: a closure that borrows
+/// here makes the compiler lose the `Send` bound of the stream's futures.
+async fn ask_row(
     client: &dyn LspClientOps,
     path: &Path,
     lang: &str,
-    symbols: &[SymbolInfo],
-    budget: Duration,
-) -> UsesPass {
-    let started = tokio::time::Instant::now();
-    let mut rows = Vec::with_capacity(symbols.len());
-    let mut spent = false;
-    for sym in symbols {
-        if !has_use_count(sym) {
-            rows.push(Uses::NotApplicable);
-            continue;
-        }
-        let remaining = budget.saturating_sub(started.elapsed());
-        if spent || remaining.is_zero() {
-            spent = true;
-            rows.push(Uses::Unknown);
-            continue;
-        }
-        let asked = tokio::time::timeout(
-            remaining,
-            client.references(path, sym.start_line, sym.start_col, lang),
-        )
-        .await;
-        rows.push(match asked {
-            // The request outlived the budget: cut it, and ask no further row.
-            Err(_) => {
-                spent = true;
-                Uses::Unknown
-            }
-            // A failed request, or an empty answer: with `includeDeclaration` a server that has
-            // resolved the symbol returns at least the declaration, so `[]` means "not answered".
-            Ok(Err(_)) => Uses::Unknown,
-            Ok(Ok(locations)) if locations.is_empty() => Uses::Unknown,
-            Ok(Ok(locations)) => Uses::Count(uses_among(&locations, path, sym.start_line)),
-        });
+    sym: &SymbolInfo,
+    deadline: tokio::time::Instant,
+) -> Answer {
+    if !has_use_count(sym) {
+        return Answer::Row(Uses::NotApplicable);
     }
-    UsesPass { rows, spent }
+    if tokio::time::Instant::now() >= deadline {
+        return Answer::OutOfBudget;
+    }
+    let asked = tokio::time::timeout_at(
+        deadline,
+        client.references(path, sym.start_line, sym.start_col, lang),
+    )
+    .await;
+    match asked {
+        // The request outlived the budget: cut it.
+        Err(_) => Answer::OutOfBudget,
+        // A failed request, or an empty answer: with `includeDeclaration` a server that has
+        // resolved the symbol returns at least the declaration, so `[]` means "not answered".
+        Ok(Err(_)) => Answer::Row(Uses::Unknown),
+        Ok(Ok(locations)) if locations.is_empty() => Answer::Row(Uses::Unknown),
+        Ok(Ok(locations)) => Answer::Row(Uses::Count(uses_among(&locations, path, sym.start_line))),
+    }
+}
+
+/// One row's result before the pass folds it into a [`Uses`].
+enum Answer {
+    Row(Uses),
+    /// The deadline passed before the row was asked, or while its request was open.
+    OutOfBudget,
 }
 
 /// Put each row's number on its JSON symbol (`uses`: a count, or `null` when unknown; a row a
