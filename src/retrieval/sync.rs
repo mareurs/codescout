@@ -3851,7 +3851,7 @@ mod tests {
     /// `scope="lib:<name>"` (this calls `search_code` directly, with a fake embedder). The refusal
     /// tests in `src/tools/semantic/tests.rs` cover the tool's registry checks; the happy path
     /// through the tool is untested. See F-5 in
-    /// `docs/trackers/local-embed-opt-in-session-log.md` for the mismatch that prompted this.
+    /// `docs/trackers/archive/local-embed-opt-in-session-log-2026-11-30.md` for the mismatch that prompted this.
     #[tokio::test]
     async fn a_library_file_under_dist_is_indexed_and_found_by_its_lib_id() {
         let lib = tempfile::tempdir().unwrap();

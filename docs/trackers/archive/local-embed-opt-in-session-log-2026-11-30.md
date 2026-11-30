@@ -1,9 +1,11 @@
 ---
-entry_prefix:
-  - F
-  - W
+status: archived
+archived_on: 2026-11-30
 entry_high_water_F: 10
 entry_high_water_W: 2
+entry_prefix:
+- F
+- W
 ---
 # Session Log — local-embed Opt-In Work Stream
 

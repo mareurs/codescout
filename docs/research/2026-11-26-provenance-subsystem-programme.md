@@ -104,7 +104,7 @@ inside an input repo. `/scratch/` is gitignored as defence-in-depth. Round 14:
 Every figure cited here is inline in its PV entry; the pipeline is for
 rebuilding, not for reading results.
 
-**Sibling trackers.** `docs/trackers/provenance-probe-session-log.md`
+**Sibling trackers.** `docs/trackers/archive/provenance-probe-session-log.md`
 (F-1..14 / W-1..10); `docs/trackers/reconnaissance-patterns.md` [[reconnaissance-patterns:R-51]], [[reconnaissance-patterns:R-52]], [[reconnaissance-patterns:R-53]];
 `docs/trackers/codescout-usage-frictions.md` [[pika-pika:U-29]].
 
@@ -899,7 +899,7 @@ Code**; copy across when needed:
 | `jaron-lanier-lecture-breakdown.md` | source material |
 
 In-repo: `scratch/provenance-probe/` (probe pipeline + `RESULTS.md` +
-`results.json`), `docs/trackers/provenance-probe-session-log.md` (F-N/W-N),
+`results.json`), `docs/trackers/archive/provenance-probe-session-log.md` (F-N/W-N),
 `docs/trackers/reconnaissance-patterns.md` [[reconnaissance-patterns:R-51]].
 
 ---

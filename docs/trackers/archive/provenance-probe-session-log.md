@@ -1,7 +1,7 @@
 ---
 id: b0776fdb916cefaa
 kind: tracker
-status: active
+status: archived
 title: Session Log — Provenance Measurement Probe
 tags:
 - session-log
@@ -9,10 +9,11 @@ tags:
 - measurement
 - probe
 topic: provenance-measurement
+archived_on: 2026-11-30
+entry_high_water_F: 15
 entry_prefix:
 - F
 - W
-entry_high_water_F: 15
 ---
 
 # Session Log — Provenance Measurement Probe
