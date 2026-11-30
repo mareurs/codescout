@@ -3076,7 +3076,7 @@ mod tests {
              These say \"this is how you invoke the tool\", and the tool does not exist. \
              `artifact(` → `doc(`; `artifact_event(action=\"list\")` → \
              `doc(action=\"event_list\")`; `artifact_augment(id, prompt=…)` → \
-             `doc(action=\"augment\", id, augment={{prompt: …}})` (a `params` field is refused); \
+             no replacement (an augmentation is a sidecar file, and `doc(action=\"augment\")` is refused); \
              `artifact_refresh(` has no replacement; \
              `read_markdown(` → `read_file(`; `edit_markdown(` → `edit_file(`.\n\n\
              To MENTION a retired form (a translation note, a migration record), write it \

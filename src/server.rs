@@ -15299,8 +15299,8 @@ mod guide_hint_tests {
         // the deleted `artifact_event` tool in Task 4).
         assert!(server.is_write_call("doc", &json!({"action": "event_create"})));
         assert!(!server.is_write_call("doc", &json!({"action": "event_list"})));
-        // doc(action="augment") always writes (no read action) — folded from the
-        // deleted `artifact_augment` tool in Task 5.
+        // doc(action="augment") is classed a write (it has no read form), though the call is
+        // refused with the line that names the sidecar file.
         assert!(server.is_write_call("doc", &json!({"action": "augment", "id": "x"})));
         // librarian: reindex + (default) audit_doc_refs write; the rest read.
         assert!(server.is_write_call("librarian", &json!({"action": "reindex"})));

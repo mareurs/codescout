@@ -448,7 +448,7 @@ pub struct CreateArgs {
     /// Refused: codescout writes no augmentation params. Records live in a box.
     #[arg(long = "augment-params")]
     pub augment_params: Option<String>,
-    /// Temporal scope tag written to frontmatter and the catalog (e.g.
+    /// Temporal scope tag written to frontmatter (e.g.
     /// `2026-W25`, a date, or `dated_snapshot`). Filterable via `artifact find`.
     #[arg(long = "time-scope")]
     pub time_scope: Option<String>,
@@ -613,7 +613,7 @@ pub struct UpdateArgs {
     /// `force=true`, so the CLI has to offer the escape the hint promises.
     #[arg(long)]
     pub force: bool,
-    /// Temporal scope tag written to frontmatter and the catalog (e.g.
+    /// Temporal scope tag written to frontmatter (e.g.
     /// `2026-W25`, a date, or `dated_snapshot`). Filterable via `artifact find`.
     #[arg(long = "time-scope")]
     pub time_scope: Option<String>,

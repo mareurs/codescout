@@ -82,7 +82,8 @@ give each entry a heading.
 
 An augmentation attaches a persistent prompt to an artifact. It is the sidecar file the
 document declares with `expects_augmentation:`, and `doc(action="augment")` is refused with the
-line that names that file: write it yourself and commit it to share the augmentation.
+line that names that file: write it yourself and commit it: codescout reads the committed sidecar only, so `get` and `update`
+do not see an uncommitted one.
 
 ### Changing ONE entry: in the box
 <!-- serves: doc.update_entry -->
@@ -248,10 +249,11 @@ so is an `id`, a link end, an event target or a 16-hex cite that only the old ca
 holds, which is named instead by its key (a cite by its path); a file the key space keeps out
 has neither. A `create` writes the session's own
 checkout.
-An `event_create`, `link` or `append_entry` write (with or without `cites`) makes no row, in a worktree or the main checkout. `update` checks an entry-prefix
-claim against the documents of the checkout, in a worktree too. Once every checkout of its umbrellas has opted
-in, `reindex` and `create` make no rows. `delete` of a document
-whose file is gone drops its row at that path, and is refused when there is no row there.
+No `doc` write makes or changes an old-catalog row (`create`, `update`, `link`, `append_entry`
+with or without `cites`, `event_create`, `delete`), in a worktree or the main checkout. `update`
+checks an entry-prefix claim against the documents of the checkout, in a worktree too. `delete` of a
+document whose file is gone drops its old-catalog row at that path, and is refused when there is no
+row there.
 
 Box writes run from a linked worktree of an opted-in checkout too, in its own folder, whatever
 the box's `commit` mode, but not `add` or `edit` with `--attach --hidden` or a `promote` of an

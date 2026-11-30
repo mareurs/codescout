@@ -732,20 +732,18 @@ the old catalog holds is refused, in any of those fields, led by the field. The 
 on the file the text goes into: a worktree copy that is a ledger refuses a note although the main
 checkout's file is a plain document.
 
-`update` writes no old-catalog row. `delete` removes the file and nothing else: it deletes no
-row, event, link or vector, in a worktree too. A `delete` of a document whose file is already gone
-is the repair above, and drops the old-catalog row. A body write records no `field_patch` event.
-Every `doc` write on an opted-in checkout holds the checkout write lock,
-`.codescout/checkout.lock`, for the whole call.
-
-`event_create`, `link` and `append_entry` write no old-catalog row, in a worktree too;
-`append_entry` allocates its id from the file. `update`
-checks an entry-prefix claim against the documents of its checkout's index, in a worktree too.
-A `params` write is refused in every checkout.
+No `doc` write makes or changes an old-catalog row: not `create`, `update`, `link`,
+`append_entry`, `event_create` or `delete`, in a worktree too. `delete` removes the file and
+nothing else: no old-catalog row, event, link or vector goes. A `delete` of a document whose file
+is already gone is the repair above, and drops the old-catalog row. A body write records no
+`field_patch` event. `append_entry` allocates its id from the file. `update` checks an
+entry-prefix claim against the documents of its checkout's index, in a worktree too. A `params`
+write is refused in every checkout. Every `doc` write on an opted-in checkout holds the checkout
+write lock, `.codescout/checkout.lock`, for the whole call.
 
 Once every checkout of a repository's umbrellas has opted in, its rows are not kept: `reindex`
-skips its old phase (`old_phase_skipped`), `create` writes no row, and
-`doctor` lists the row checks it did not run under `summary.not_run`.
+skips its old phase (`old_phase_skipped`), and `doctor` lists the row checks it did not run under
+`summary.not_run`.
 
 A box write that goes through `doc` runs from a linked worktree of an opted-in checkout too, in
 the worktree's own folder, whatever the box's `commit` mode. An unbatched `commit: new-entries`

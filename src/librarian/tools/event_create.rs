@@ -134,7 +134,7 @@ pub(super) fn write_locks() -> &'static WriteLockRegistry {
 ///
 /// Exists so `artifact_event`'s `payload` schema can *say* what it requires. That
 /// description read only "create: event payload (a JSON object)" and named none of the
-/// nine fields below, which is the same defect as `edit_code.body` and `artifact.patch`
+/// fields below, which is the same defect as `edit_code.body` and `artifact.patch`
 /// — a param required only for certain values of another param, advertised as though it
 /// were free-form. Here it is nested one level deeper: the requirement is on
 /// `payload.<field>` conditional on `kind`, which flat JSON Schema `required` cannot
@@ -146,9 +146,9 @@ pub(super) fn write_locks() -> &'static WriteLockRegistry {
 /// `docs/trackers/archive/2026-08-15-tool-usage-investigation.md` found them by a different route
 /// and asked for exactly this.
 ///
-/// `validate_payload` is deliberately NOT rewritten to read this table: `field_patch.to`
-/// accepts any JSON value while every other field must be a string, and collapsing that
-/// distinction would be a silent behaviour change. Agreement between the two is proved by
+/// `validate_payload` is deliberately NOT rewritten to read this table: the table lists only
+/// the kinds a caller may record, while the validator also knows the kinds that are refused with
+/// a remedy. Agreement between the two is proved by
 /// `every_required_payload_field_is_enforced_and_advertised`, which executes the validator
 /// rather than trusting the table.
 ///

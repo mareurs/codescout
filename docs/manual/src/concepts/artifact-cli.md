@@ -74,8 +74,7 @@ heading at the end of the body:
 
 The label is the rel with `_`, `-` and spaces read as word breaks: lowercase,
 first letter capitalised. `depends_on` gives `Depends on`. The same link run
-twice leaves one line and one row. A link that has no text home is refused before any row or
-file is written: a source that is a ledger, a collection index or a document whose frontmatter
+twice leaves one line. A link that has no text home is refused before any file is written: a source that is a ledger, a collection index or a document whose frontmatter
 does not parse (a link to a ledger is written), a rel that cannot make a valid label, and a
 destination with no `[[key]]` form.
 

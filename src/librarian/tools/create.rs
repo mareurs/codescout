@@ -399,9 +399,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         return super::create_lifecycle::box_mode(ctx, project, &a).await;
     }
 
-    // E7b-2, E8-1a: no write of params, and no write of an augmentation. The refusals sit above every
-    // arm, before any file or catalog work, and `augment` is read as raw JSON so a malformed one gets
-    // the same line as a good one. The new document is named by its `rel_path`, which the caller
+    // E7b-2, E8-1a: no write of params, and no write of an augmentation. The refusals sit above the
+    // entry, collection and box arms' own work: the three lifecycle arms are taken first and refuse
+    // `augment` themselves (create_lifecycle.rs), and `augment` is read as raw JSON so a malformed
+    // one gets the same line as a good one. The new document is named by its `rel_path`, which the caller
     // passed. `params_path` is on the shared `augment` schema object and writes params, so it is
     // refused with the same text as `params`.
     if let Some(aug) = &a.augment {
@@ -454,7 +455,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         result["tracker_hint"] = json!(format!(
             "Tracker created without augmentation. \
              Call librarian(tracker_design) to pick an archetype; to attach a refresh prompt, \
-             declare `expects_augmentation: {sidecar}` in its frontmatter and write that file."
+             declare `expects_augmentation: {sidecar}` in its frontmatter, write that file and commit it \
+             (codescout reads the committed sidecar only)."
         ));
     }
     Ok(result)
