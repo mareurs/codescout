@@ -33,4 +33,6 @@ when: next
 
 The count adds about 1 to 2.7 s to a file of 19 to 55 symbols (roughly 50 ms per symbol) and about 10 to 15 percent to the output (about 9 characters a row). Decision: `with_uses` is on by default and `with_uses=false` skips the references pass for a caller that wants the rows only. A native pass inside codescout can reuse one LSP session, so the figures above are an upper bound. call_graph does not replace it: it takes one symbol per call and counts call edges, not references (call_graph on fmtCall gave the 8 callers, equal to references, but a constant or a type would give none).
 
+**Correction (2026-11-30).** The script counts quoted in the measurement paragraphs above are twice the real ones (claude-plugins box codemode/codemode, entry "Scripts per run were counted twice"); the ratios, the token figures and the adoption counts stand.
+
 **Test:** the baseline tasks H and K (and C, I) on two models, n=3, in claude-plugins docs/boxes/codemode/codemode; a build with the new argument is compared on the same tasks: scripts per run, shape probes, number of per-symbol calls.
