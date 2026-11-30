@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""Ledger entry-loss probe — ids ALLOCATED against entries PRESENT, per ledger/prefix pair.
 
-Ships the derivation behind `architecture-boundary-session-log:F-6` so a reader
+Ships the derivation behind `knowledge-architecture-boundary-session-log:F-6` so a reader
 re-checks it instead of re-deriving it under a counting rule of their own choosing
 (CLAUDE.md § *Observer Blindness*, position 3). The census that produced F-6 died in a
 subagent's scratchpad; this is the instrument, not the number.

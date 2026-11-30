@@ -3339,7 +3339,7 @@ fn check_missing_file(id: &str, abs_path: &str) -> Option<Violation> {
 /// a selector narrower than its population is this bug's own cluster
 /// (`cluster/selector-narrower-than-its-population`), and 90 ms does not buy it.
 /// Re-derive both arms before reintroducing one;
-/// `architecture-boundary-session-log:F-3` holds the method.
+/// `knowledge-architecture-boundary-session-log:F-3` holds the method.
 ///
 /// Three deliberate abstentions:
 /// - **An unreadable or absent file** is [`check_missing_file`]'s finding. Reporting
