@@ -7738,9 +7738,10 @@ mod umbrella_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::{self, upsert as art_upsert, TestArtifactRowBuilder};
+    use crate::librarian::catalog::artifact::{self, upsert as art_upsert};
     use crate::librarian::catalog::worktree as reg;
     use crate::librarian::catalog::Catalog;
+    use crate::librarian::preview::row::TestArtifactRowBuilder;
     use crate::librarian::tools::testfixture::opt_in_in_place;
     use crate::librarian::tools::testfixture::{
         git_fixture_with_commit, repo_with_registered_worktree,

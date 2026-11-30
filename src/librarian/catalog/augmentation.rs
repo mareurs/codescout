@@ -703,9 +703,8 @@ pub fn get_batch(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::{
-        upsert as art_upsert, ArtifactRow, TestArtifactRowBuilder,
-    };
+    use crate::librarian::catalog::artifact::upsert as art_upsert;
+    use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
     use crate::librarian::text::entry_section::{PendingIndexRow, RowAnchor};
     use chrono::Utc;
 

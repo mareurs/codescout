@@ -95,7 +95,7 @@ fn derived_outward_link_beside(
     let (tmp, root) = crate::librarian::derived::testkit::opted_in(&files);
     let link = root.join("outward.md");
     let id = id_at(&root, "outward.md");
-    let row = crate::librarian::catalog::artifact::TestArtifactRowBuilder::new(&id)
+    let row = crate::librarian::preview::row::TestArtifactRowBuilder::new(&id)
         .with_abs_path(link.clone())
         .with_kind("spec")
         .build();
@@ -179,7 +179,7 @@ async fn doc_update_refuses_a_stale_row_whose_link_now_points_inside_the_root_bu
     let (real, alias) = (root.join("real.md"), root.join("alias.md"));
     let (alias_id, real_id) = (id_at(&root, "alias.md"), id_at(&root, "real.md"));
     let row = |id: &str, path: &Path| {
-        crate::librarian::catalog::artifact::TestArtifactRowBuilder::new(id)
+        crate::librarian::preview::row::TestArtifactRowBuilder::new(id)
             .with_abs_path(path.to_path_buf())
             .with_kind("spec")
             .build()

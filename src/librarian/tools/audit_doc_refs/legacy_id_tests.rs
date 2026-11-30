@@ -6,8 +6,8 @@
 //! answer a caller reads: the finding's `verdict`, `severity` and `notes`, and the `exit_code`.
 
 use super::*;
-use crate::librarian::catalog::artifact::{ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::derived::testkit::opted_in;
+use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;

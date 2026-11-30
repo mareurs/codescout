@@ -35,8 +35,8 @@ use super::build::{
 use super::refresh::refresh;
 use super::worktree::Layer;
 use crate::git::{diff_tree_to_tree, DiffStatus};
-use crate::librarian::catalog::chunk::ChunkRow;
 use crate::librarian::classify::CompiledRule;
+use crate::librarian::derived::chunk::ChunkRow;
 use crate::librarian::identity::grammar::{Citation, Reference};
 use crate::librarian::identity::key::Key;
 use crate::librarian::identity::repo_name::RepoName;

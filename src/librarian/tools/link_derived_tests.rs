@@ -172,7 +172,7 @@ async fn link_by_keys_with_no_rows_writes_the_line_and_rows_both_ends() {
 #[tokio::test]
 async fn a_supersedes_link_writes_the_dst_status_then_refreshes_its_row_and_never_upserts() {
     let (_tmp, root) = opted_in(&[(NEW, NEW_TEXT), (OLD, OLD_TEXT), (OTHER, OTHER_TEXT)]);
-    let dst_row = artifact::TestArtifactRowBuilder::new(&id_at(&root, OLD))
+    let dst_row = crate::librarian::preview::row::TestArtifactRowBuilder::new(&id_at(&root, OLD))
         .with_abs_path(root.join(OLD))
         .with_kind("spec")
         .with_status("active")
@@ -263,7 +263,7 @@ async fn a_link_in_a_worktree_writes_the_worktree_files_and_leaves_the_main_rows
         .iter()
         .map(|rel| std::fs::read(main.join(rel)).unwrap())
         .collect();
-    let rows_of = |ctx: &ToolContext| -> Vec<Option<artifact::ArtifactRow>> {
+    let rows_of = |ctx: &ToolContext| -> Vec<Option<crate::librarian::preview::row::ArtifactRow>> {
         main_rows
             .iter()
             .map(|row| artifact::get(&ctx.catalog.lock(), &row.id).unwrap())
@@ -669,7 +669,8 @@ const KEY_SPACE: (&str, &str) = (".codescout/key-space.toml", "exclude = [\"cont
 /// old catalog holds the indexer's row of each of `rows`.
 fn with_rows(files: &[(&str, &str)], rows: &[&str]) -> (tempfile::TempDir, PathBuf, ToolContext) {
     let (tmp, root) = opted_in(files);
-    let rows: Vec<artifact::ArtifactRow> = rows.iter().map(|rel| index_row(&root, rel)).collect();
+    let rows: Vec<crate::librarian::preview::row::ArtifactRow> =
+        rows.iter().map(|rel| index_row(&root, rel)).collect();
     let ctx = derived_ctx(plain(&root), &rows);
     (tmp, root, ctx)
 }

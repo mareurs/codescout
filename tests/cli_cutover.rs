@@ -17,13 +17,14 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use codescout::librarian::catalog::artifact::{self, ArtifactRow};
+use codescout::librarian::catalog::artifact;
 use codescout::librarian::catalog::augmentation::{self, AugmentationRow};
 use codescout::librarian::catalog::events::{self, EventRow};
 use codescout::librarian::catalog::links::{self, LinkRow};
 use codescout::librarian::catalog::observations::{self, ObservationRow};
 use codescout::librarian::catalog::Catalog;
 use codescout::librarian::ids::artifact_id_from_abs;
+use codescout::librarian::preview::row::ArtifactRow;
 use sha2::{Digest, Sha256};
 
 const OLD_ROOT: &str = "/nonexistent/old-root";

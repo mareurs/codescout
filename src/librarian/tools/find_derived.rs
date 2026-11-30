@@ -27,7 +27,6 @@ use super::find::PageItem;
 use super::get_derived::read_fresh;
 use super::scope::{Members, Scope};
 use super::ToolContext;
-use crate::librarian::catalog::artifact::ArtifactRow;
 use crate::librarian::catalog::{augmentation, Catalog};
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::build::NAME_COMMITTED;
@@ -35,6 +34,7 @@ use crate::librarian::derived::fanout::{dir_name, fanout_budget, read_members};
 use crate::librarian::derived::query::{self, DocumentRow};
 use crate::librarian::derived::reader::{open_fresh, Fresh};
 use crate::librarian::filter::{self, FilterNode};
+use crate::librarian::preview::row::ArtifactRow;
 
 /// What a document of the derived index adds to its [`PageItem`]'s row.
 pub(super) struct DerivedFacts {

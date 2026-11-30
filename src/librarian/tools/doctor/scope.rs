@@ -746,10 +746,10 @@ fn cross_root_cites(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::TestArtifactRowBuilder;
     use crate::librarian::catalog::Catalog;
     use crate::librarian::catalog::{artifact, entry_cite, links};
     use crate::librarian::current_project::CurrentProject;
+    use crate::librarian::preview::row::TestArtifactRowBuilder;
     use crate::librarian::tools::TestToolContextBuilder;
     use crate::librarian::workspace::Umbrella;
     use std::sync::Arc;

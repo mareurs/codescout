@@ -13,8 +13,9 @@ use serde_json::{json, Value};
 use super::call;
 use crate::librarian::artifact_store::test_support::InMemoryArtifactStore;
 use crate::librarian::artifact_store::ArtifactVectorStore;
-use crate::librarian::catalog::artifact::{self, TestArtifactRowBuilder};
+use crate::librarian::catalog::artifact;
 use crate::librarian::catalog::{chunk, Catalog};
+use crate::librarian::derived::chunk::build_chunks;
 use crate::librarian::derived::reader::open_fresh;
 use crate::librarian::derived::testkit::opted_in;
 use crate::librarian::derived_vectors::test_support::{
@@ -22,6 +23,7 @@ use crate::librarian::derived_vectors::test_support::{
 };
 use crate::librarian::derived_vectors::{DerivedVector, DerivedVectorStore};
 use crate::librarian::embedding::EmbeddingService;
+use crate::librarian::preview::row::TestArtifactRowBuilder;
 use crate::librarian::tools::find_derived::find_derived_tests::md;
 use crate::librarian::tools::testfixture::{id_at, plain};
 use crate::librarian::tools::{TestToolContextBuilder, ToolContext};
@@ -53,7 +55,7 @@ fn embedding() -> Arc<EmbeddingService> {
 }
 
 /// The old catalog row of `rel` under `root`, its path where the file is.
-fn old_row(root: &Path, rel: &str) -> artifact::ArtifactRow {
+fn old_row(root: &Path, rel: &str) -> crate::librarian::preview::row::ArtifactRow {
     TestArtifactRowBuilder::new(&id_at(root, rel))
         .with_abs_path(root.join(rel))
         .with_kind("spec")
@@ -274,8 +276,7 @@ async fn old_path_ctx(root: &Path, files: &[&str]) -> ToolContext {
         artifact::upsert(&cat, &row).unwrap();
         let text = std::fs::read_to_string(root.join(rel)).unwrap();
         let chunks =
-            chunk::replace_chunks(&cat, &row.id, &chunk::build_chunks(&row.id, &text, 2048, 0))
-                .unwrap();
+            chunk::replace_chunks(&cat, &row.id, &build_chunks(&row.id, &text, 2048, 0)).unwrap();
         for c in &chunks {
             store
                 .upsert(
@@ -375,7 +376,7 @@ async fn a_checkout_git_cannot_open_refuses_the_topic() {
 /// catalog holding `rows`.
 fn plain_fx(
     files: &[(&str, &str)],
-    rows: &[artifact::ArtifactRow],
+    rows: &[crate::librarian::preview::row::ArtifactRow],
 ) -> (tempfile::TempDir, PathBuf, ToolContext) {
     let (tmp, root) = opted_in(files);
     let ctx = crate::librarian::tools::testfixture::derived_ctx(plain(&root), rows);

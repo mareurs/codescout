@@ -321,8 +321,9 @@ fn invalid_rel(e: &KeyError) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::{upsert as art_upsert, TestArtifactRowBuilder};
+    use crate::librarian::catalog::artifact::upsert as art_upsert;
     use crate::librarian::catalog::Catalog;
+    use crate::librarian::preview::row::TestArtifactRowBuilder;
     use std::path::{Path, PathBuf};
 
     /// A directory that is a git root (it holds `.git/`), under `base`.

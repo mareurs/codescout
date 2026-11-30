@@ -141,8 +141,9 @@ fn collect(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::{self, TestArtifactRowBuilder};
+    use crate::librarian::catalog::artifact;
     use crate::librarian::catalog::Catalog;
+    use crate::librarian::preview::row::TestArtifactRowBuilder;
 
     fn seed_slugged(cat: &Catalog, id: &str, slug: &str) {
         artifact::upsert(cat, &TestArtifactRowBuilder::new(id).build()).unwrap();

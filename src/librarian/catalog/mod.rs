@@ -1026,7 +1026,8 @@ mod tests {
 
         // Nullable, and NULL is the value a pre-v12 row carries.
         {
-            use crate::librarian::catalog::artifact::{self, TestArtifactRowBuilder};
+            use crate::librarian::catalog::artifact;
+            use crate::librarian::preview::row::TestArtifactRowBuilder;
             artifact::upsert(
                 &cat,
                 &TestArtifactRowBuilder::new("a")
@@ -1082,7 +1083,8 @@ mod tests {
         );
 
         {
-            use crate::librarian::catalog::artifact::{self, TestArtifactRowBuilder};
+            use crate::librarian::catalog::artifact;
+            use crate::librarian::preview::row::TestArtifactRowBuilder;
             artifact::upsert(
                 &cat,
                 &TestArtifactRowBuilder::new("a")
@@ -1173,7 +1175,8 @@ mod tests {
         assert_eq!(v, 14);
 
         {
-            use crate::librarian::catalog::artifact::{self, TestArtifactRowBuilder};
+            use crate::librarian::catalog::artifact;
+            use crate::librarian::preview::row::TestArtifactRowBuilder;
             artifact::upsert(
                 &cat,
                 &TestArtifactRowBuilder::new("a")
@@ -1242,13 +1245,10 @@ mod tests {
 
     #[test]
     fn deleting_an_artifact_cascades_its_chunk_rows() {
-        use crate::librarian::catalog::artifact::{self, TestArtifactRowBuilder};
+        use crate::librarian::catalog::artifact;
+        use crate::librarian::preview::row::TestArtifactRowBuilder;
 
-        fn art(
-            id: &str,
-            kind: &str,
-            status: &str,
-        ) -> crate::librarian::catalog::artifact::ArtifactRow {
+        fn art(id: &str, kind: &str, status: &str) -> crate::librarian::preview::row::ArtifactRow {
             TestArtifactRowBuilder::new(id)
                 .with_abs_path(format!("/test/{id}.md"))
                 .with_kind(kind)
@@ -1282,13 +1282,10 @@ mod tests {
         // per-artifact ordinal — Task 5's replace_chunks (id preservation) and
         // Task 11's backfill both rest on it. Dropping the UNIQUE clause left
         // every other v11 test green (Task 4 review Finding 2).
-        use crate::librarian::catalog::artifact::{self, TestArtifactRowBuilder};
+        use crate::librarian::catalog::artifact;
+        use crate::librarian::preview::row::TestArtifactRowBuilder;
 
-        fn art(
-            id: &str,
-            kind: &str,
-            status: &str,
-        ) -> crate::librarian::catalog::artifact::ArtifactRow {
+        fn art(id: &str, kind: &str, status: &str) -> crate::librarian::preview::row::ArtifactRow {
             TestArtifactRowBuilder::new(id)
                 .with_abs_path(format!("/test/{id}.md"))
                 .with_kind(kind)
@@ -1332,13 +1329,10 @@ mod tests {
         // artifact_chunk deletion into a matching vector delete instead of an
         // orphan (Task 4 review Finding 3) — this is what distinguishes a
         // live trigger from a decorative one.
-        use crate::librarian::catalog::artifact::{self, TestArtifactRowBuilder};
+        use crate::librarian::catalog::artifact;
+        use crate::librarian::preview::row::TestArtifactRowBuilder;
 
-        fn art(
-            id: &str,
-            kind: &str,
-            status: &str,
-        ) -> crate::librarian::catalog::artifact::ArtifactRow {
+        fn art(id: &str, kind: &str, status: &str) -> crate::librarian::preview::row::ArtifactRow {
             TestArtifactRowBuilder::new(id)
                 .with_abs_path(format!("/test/{id}.md"))
                 .with_kind(kind)

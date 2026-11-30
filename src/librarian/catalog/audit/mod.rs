@@ -663,7 +663,7 @@ mod tests {
     use super::{elide_values, ARTIFACT_FILE_DERIVED, READ_DOOR_ELIDED};
 
     fn seed(cat: &Catalog, id: &str) {
-        let row = artifact::TestArtifactRowBuilder::new(id)
+        let row = crate::librarian::preview::row::TestArtifactRowBuilder::new(id)
             .with_status("draft")
             .build();
         artifact::upsert(cat, &row).unwrap();

@@ -888,7 +888,7 @@ mod tests {
     // every existing single-repo test fail closed (0 exported) under the
     // new attribution step rather than testing what it says it tests.
     fn seed(cat: &Catalog, root: &std::path::Path, id: &str) {
-        let row = artifact::TestArtifactRowBuilder::new(id)
+        let row = crate::librarian::preview::row::TestArtifactRowBuilder::new(id)
             .with_abs_path(root.join(format!("{id}.md")))
             .with_status("draft")
             .build();

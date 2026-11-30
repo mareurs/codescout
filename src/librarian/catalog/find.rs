@@ -1,8 +1,10 @@
 use anyhow::Result;
 
-use super::artifact::{row_from_sql, ArtifactRow};
+use super::artifact::row_from_sql;
 use super::Catalog;
+use crate::librarian::derived::chunk::{ChunkHit, K_CAP};
 use crate::librarian::filter::{compile, FilterNode};
+use crate::librarian::preview::row::ArtifactRow;
 
 pub struct FindOpts {
     pub filter: Option<FilterNode>,
@@ -234,28 +236,6 @@ pub fn find_by_ids_filtered(
     Ok(rows)
 }
 
-/// The chunk that matched, when the store is chunk-keyed.
-///
-/// `None` means the hit came back without a resolvable chunk row — a stale
-/// vector, or an artifact-grain store. A caller rendering a snippet should fall
-/// back to the artifact rather than treat this as an error.
-#[derive(Debug, Clone)]
-pub struct ChunkHit {
-    pub chunk_id: String,
-    pub chunk_ix: usize,
-    pub start_line: usize,
-    pub end_line: usize,
-    pub entry_token: Option<String>,
-    /// Which chunk of its entry this is, and how many there are — see
-    /// [`ChunkRow::entry_part`](crate::librarian::catalog::chunk::ChunkRow::entry_part).
-    /// `None` for a chunk belonging to no entry, and also for any row indexed
-    /// before the columns existed; a consumer must treat absence as "unknown",
-    /// never as "part 1 of 1".
-    pub entry_part: Option<usize>,
-    pub entry_parts: Option<usize>,
-    pub content: String,
-}
-
 /// One semantic hit: the hydrated row plus how far it sat from the query.
 ///
 /// `distance` is lower-is-closer and backend-scaled — see
@@ -312,11 +292,6 @@ pub struct SemanticPage {
     /// that produced `hits`, not the loop's history.
     pub unresolved: usize,
 }
-
-/// The largest `k` a semantic `find` widens its KNN to, on the old catalog's path
-/// ([`semantic_find`]) and on the derived index's (`find_semantic_derived::semantic_page`).
-// cap-class: RESULT_CAP catalog.semantic_k — probed
-pub(crate) const K_CAP: usize = 8000;
 
 /// Project-scoped semantic artifact search: iterative-K backfill over a vector
 /// store, hydrated + filtered through the catalog. `project_id = Some` narrows
@@ -495,8 +470,9 @@ pub async fn semantic_find(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::{self, ArtifactRow, TestArtifactRowBuilder};
+    use crate::librarian::catalog::artifact;
     use crate::librarian::catalog::gc;
+    use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
     use serde_json::json;
 
     fn art(id: &str, kind: &str, status: &str) -> ArtifactRow {
@@ -709,7 +685,8 @@ mod tests {
 
     #[test]
     fn catalog_summary_counts_by_kind_and_total() {
-        use crate::librarian::catalog::artifact::{upsert, ArtifactRow};
+        use crate::librarian::catalog::artifact::upsert;
+        use crate::librarian::preview::row::ArtifactRow;
         let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
         let now = chrono::Utc::now().timestamp_millis();
         for (id, kind) in [("a1", "tracker"), ("a2", "tracker"), ("a3", "plan")] {
@@ -744,8 +721,9 @@ mod tests {
 
     #[test]
     fn catalog_summary_counts_augmented() {
-        use crate::librarian::catalog::artifact::{upsert, ArtifactRow};
+        use crate::librarian::catalog::artifact::upsert;
         use crate::librarian::catalog::augmentation;
+        use crate::librarian::preview::row::ArtifactRow;
         let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
         let now = chrono::Utc::now().timestamp_millis();
         let now_ts = chrono::Utc::now()
@@ -815,9 +793,10 @@ mod tests {
 
     #[test]
     fn catalog_summary_respects_scoped_filter() {
-        use crate::librarian::catalog::artifact::{upsert, ArtifactRow};
+        use crate::librarian::catalog::artifact::upsert;
         use crate::librarian::catalog::augmentation;
         use crate::librarian::filter::FilterNode;
+        use crate::librarian::preview::row::ArtifactRow;
         use serde_json::json;
         let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
         let now = chrono::Utc::now().timestamp_millis();
@@ -936,8 +915,9 @@ mod tests {
 
     #[test]
     fn catalog_summary_excludes_hidden_rows() {
-        use crate::librarian::catalog::artifact::{upsert, ArtifactRow};
+        use crate::librarian::catalog::artifact::upsert;
         use crate::librarian::catalog::augmentation;
+        use crate::librarian::preview::row::ArtifactRow;
         let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
         let now = chrono::Utc::now().timestamp_millis();
         let now_ts = chrono::Utc::now()
@@ -1081,7 +1061,7 @@ mod tests {
     /// fails SILENTLY rather than loudly, because an unresolvable candidate id
     /// is skipped as stale, so the page simply comes back empty.
     fn one_chunk(cat: &Catalog, id: &str) -> String {
-        let built = crate::librarian::catalog::chunk::build_chunks(id, "# T\n\nbody\n", 2048, 0);
+        let built = crate::librarian::derived::chunk::build_chunks(id, "# T\n\nbody\n", 2048, 0);
         let rows = crate::librarian::catalog::chunk::replace_chunks(cat, id, &built).unwrap();
         rows[0].chunk_id.clone()
     }
@@ -1101,12 +1081,12 @@ mod tests {
     async fn fixture_two_entry_artifact() -> (
         parking_lot::Mutex<Catalog>,
         crate::librarian::artifact_store::test_support::InMemoryArtifactStore,
-        Vec<crate::librarian::catalog::chunk::ChunkRow>,
+        Vec<crate::librarian::derived::chunk::ChunkRow>,
     ) {
         use crate::librarian::artifact_store::ArtifactVectorStore;
         let cat = Catalog::open_in_memory().unwrap();
         artifact::upsert(&cat, &art("a", "tracker", "active")).unwrap();
-        let built = crate::librarian::catalog::chunk::build_chunks(
+        let built = crate::librarian::derived::chunk::build_chunks(
             "a",
             "# T\n\nintro\n\n## W-1 — x\n\nalpha\n\n## W-2 — y\n\nbeta\n",
             2048,
@@ -1148,13 +1128,13 @@ mod tests {
         let big = crate::librarian::catalog::chunk::replace_chunks(
             &cat,
             "big",
-            &crate::librarian::catalog::chunk::build_chunks("big", &big_body, 2048, 0),
+            &crate::librarian::derived::chunk::build_chunks("big", &big_body, 2048, 0),
         )
         .unwrap();
         let small = crate::librarian::catalog::chunk::replace_chunks(
             &cat,
             "small",
-            &crate::librarian::catalog::chunk::build_chunks(
+            &crate::librarian::derived::chunk::build_chunks(
                 "small",
                 "## W-9 — t\n\nbody\n",
                 2048,

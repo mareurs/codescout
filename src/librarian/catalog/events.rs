@@ -202,9 +202,8 @@ fn row_to_event(r: &rusqlite::Row) -> rusqlite::Result<EventRow> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::{
-        upsert as art_insert, ArtifactRow, TestArtifactRowBuilder,
-    };
+    use crate::librarian::catalog::artifact::upsert as art_insert;
+    use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
 
     fn art(id: &str) -> ArtifactRow {
         TestArtifactRowBuilder::new(id).build()

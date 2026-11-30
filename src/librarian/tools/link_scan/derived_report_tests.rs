@@ -9,8 +9,8 @@
 use serde_json::{json, Value};
 use std::path::Path;
 
-use crate::librarian::catalog::artifact::{ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::derived::testkit::opted_in;
+use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
 use crate::librarian::tools::{LibrarianRecoverableError, ToolContext};
 

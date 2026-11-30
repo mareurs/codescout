@@ -16,10 +16,10 @@ use serde_json::{json, Value};
 use super::derived_read::{DocNames, NodeNames};
 use super::doc_ref::{old_ids, resolve_for_read, OldIds, ReadResolution};
 use super::{LibrarianRecoverableError, ToolContext};
-use crate::librarian::catalog::artifact::ArtifactRow;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::query::{self, EdgeRecord, EventRecord};
 use crate::librarian::derived::reader::{open_fresh, Fresh};
+use crate::librarian::preview::row::ArtifactRow;
 
 /// A document of the checkout's derived index, as `get::call` reads it.
 pub(super) struct Derived {

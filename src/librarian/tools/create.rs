@@ -901,9 +901,9 @@ pub(super) async fn refuse_taken_prefixes_in_index(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::ArtifactRow;
     use crate::librarian::catalog::Catalog;
     use crate::librarian::current_project::CurrentProject;
+    use crate::librarian::preview::row::ArtifactRow;
     use crate::librarian::tools::testfixture::{derived_ctx, id_at, in_mixed_umbrella, plain};
     use crate::librarian::tools::TestToolContextBuilder;
     use crate::librarian::workspace::Root;

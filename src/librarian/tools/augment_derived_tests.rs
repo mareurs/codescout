@@ -10,10 +10,11 @@ use serde_json::{json, Value};
 
 use super::{artifact::Artifact, augment, LibrarianRecoverableError, Tool, ToolContext};
 use crate::librarian::augmentation_sidecar as sc;
-use crate::librarian::catalog::artifact::{self, TestArtifactRowBuilder};
+use crate::librarian::catalog::artifact;
 use crate::librarian::catalog::augmentation::{self, AugmentationRow};
 use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::testkit::{committed_checkout, opted_in};
+use crate::librarian::preview::row::TestArtifactRowBuilder;
 use crate::librarian::tools::testfixture::{catalog_snapshot, derived_ctx, id_at, plain};
 use crate::librarian::tools::TestToolContextBuilder;
 

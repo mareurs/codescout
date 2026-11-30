@@ -1,6 +1,6 @@
 //! Fallback preview for unknown artifact kinds.
 
-use crate::librarian::catalog::artifact::ArtifactRow;
+use crate::librarian::preview::row::ArtifactRow;
 use crate::librarian::preview::{headings, summary};
 use serde_json::{json, Value};
 
@@ -27,7 +27,7 @@ pub fn extract(_row: &ArtifactRow, body: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::TestArtifactRowBuilder;
+    use crate::librarian::preview::row::TestArtifactRowBuilder;
 
     fn mk_row() -> ArtifactRow {
         TestArtifactRowBuilder::new("x")

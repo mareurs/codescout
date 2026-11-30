@@ -766,7 +766,7 @@ mod tests {
     use std::sync::Arc;
 
     use crate::librarian::{
-        catalog::artifact::ArtifactRow,
+        preview::row::ArtifactRow,
         tools::{
             mv,
             testfixture::{derived_ctx, plain},

@@ -4,10 +4,10 @@
 //! derived `cross_repo` edges. Every test goes through `call`, so what it asserts is the report.
 
 use super::*;
-use crate::librarian::catalog::artifact::TestArtifactRowBuilder;
 use crate::librarian::derived::guard::IGNORE_LINE;
 use crate::librarian::derived::reader::{open_fresh, Fresh};
 use crate::librarian::derived::testkit::{committed_checkout, git, linked_worktree};
+use crate::librarian::preview::row::TestArtifactRowBuilder;
 use crate::librarian::tools::doc_ref::OldIds;
 use crate::librarian::tools::find_derived::find_derived_tests::{
     base_of, in_umbrella, member, member_not_opted_in, umbrella_ctx, umbrella_ctx_with,
@@ -614,7 +614,7 @@ async fn a_checkout_that_has_not_opted_in_is_in_served_and_not_in_not_run() {
 
 /// A row of the old catalog for `rel` under `root` whose file does not exist: `missing_file`
 /// names it when doctor checks that checkout's rows.
-fn gone_row(id: &str, root: &Path, rel: &str) -> crate::librarian::catalog::artifact::ArtifactRow {
+fn gone_row(id: &str, root: &Path, rel: &str) -> crate::librarian::preview::row::ArtifactRow {
     TestArtifactRowBuilder::new(id)
         .with_abs_path(root.join(rel))
         .with_kind("spec")

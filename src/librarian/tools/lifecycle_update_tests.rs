@@ -8,8 +8,9 @@ use serde_json::{json, Value};
 use tempfile::TempDir;
 
 use super::ToolContext;
-use crate::librarian::catalog::artifact::{self, TestArtifactRowBuilder};
+use crate::librarian::catalog::artifact;
 use crate::librarian::frontmatter;
+use crate::librarian::preview::row::TestArtifactRowBuilder;
 
 const README: &str = "docs/boxes/d/d/readme.md";
 const ENTRY: &str = "docs/boxes/d/d/2026-11-01-pick-x.md";
@@ -96,7 +97,7 @@ async fn refusal(ctx: &ToolContext, id: &str, patch: Value) -> String {
     format!("{:#}", update(ctx, id, patch).await.unwrap_err())
 }
 
-fn row(ctx: &ToolContext, id: &str) -> artifact::ArtifactRow {
+fn row(ctx: &ToolContext, id: &str) -> crate::librarian::preview::row::ArtifactRow {
     artifact::get(&ctx.catalog.lock(), id).unwrap().unwrap()
 }
 

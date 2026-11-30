@@ -22,8 +22,8 @@ use super::find_derived::{
 use super::get_derived::read_fresh;
 use super::scope::{Members, Scope};
 use super::{LibrarianRecoverableError, ToolContext};
-use crate::librarian::catalog::find::{ChunkHit, K_CAP};
 use crate::librarian::current_project::CurrentProject;
+use crate::librarian::derived::chunk::{ChunkHit, K_CAP};
 use crate::librarian::derived::fanout::{checkout_name, failure_text, fanout_budget};
 use crate::librarian::derived::query::{self, DocumentRow};
 use crate::librarian::derived::reader::Fresh;

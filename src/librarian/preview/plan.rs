@@ -1,7 +1,7 @@
 //! `plan` artifact preview: heading map + checklist progress.
 
-use crate::librarian::catalog::artifact::ArtifactRow;
 use crate::librarian::preview::headings;
+use crate::librarian::preview::row::ArtifactRow;
 use serde_json::{json, Value};
 
 // cap-class: RESULT_CAP preview.plan_headings — probed
@@ -93,7 +93,7 @@ fn truncate_task_text(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::TestArtifactRowBuilder;
+    use crate::librarian::preview::row::TestArtifactRowBuilder;
 
     fn mk_row() -> ArtifactRow {
         TestArtifactRowBuilder::new("p")

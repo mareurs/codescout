@@ -768,9 +768,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::{self, ArtifactRow, TestArtifactRowBuilder};
+    use crate::librarian::catalog::artifact;
     use crate::librarian::catalog::observations::{self, ObservationRow};
     use crate::librarian::catalog::Catalog;
+    use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
     use crate::librarian::tools::TestToolContextBuilder;
 
     fn mk_ctx(cat: Catalog) -> ToolContext {

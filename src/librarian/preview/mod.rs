@@ -8,10 +8,11 @@ pub mod default;
 pub mod headings;
 pub mod memory;
 pub mod plan;
+pub mod row;
 pub mod spec;
 pub mod summary;
 
-use crate::librarian::catalog::artifact::ArtifactRow;
+use crate::librarian::preview::row::ArtifactRow;
 use crate::librarian::tools::ToolContext;
 use serde_json::Value;
 
@@ -31,8 +32,8 @@ pub fn extract(kind: &str, row: &ArtifactRow, body: &str, ctx: &ToolContext) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::{ArtifactRow, TestArtifactRowBuilder};
     use crate::librarian::catalog::Catalog;
+    use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
     use crate::librarian::tools::TestToolContextBuilder;
 
     fn mk_row(kind: &str) -> ArtifactRow {

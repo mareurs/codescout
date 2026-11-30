@@ -22,9 +22,10 @@ use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::augmentation_sidecar::{
     parse_declaration, read_in, AugmentationSidecar, Declaration,
 };
-use crate::librarian::catalog::artifact::{self, ArtifactRow, InsertError};
+use crate::librarian::catalog::artifact::{self, InsertError};
 use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::build::DocMetadata;
+use crate::librarian::preview::row::ArtifactRow;
 
 /// The id of the old catalog's row whose `abs_path` is `abs_path`, if the catalog has one. Takes
 /// the catalog the caller already holds: the mutex is not reentrant.
@@ -372,8 +373,9 @@ pub(crate) fn refuse_without_augmentation(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::{self, TestArtifactRowBuilder};
+    use crate::librarian::catalog::artifact;
     use crate::librarian::derived::query::DocumentRow;
+    use crate::librarian::preview::row::TestArtifactRowBuilder;
     use crate::librarian::tools::TestToolContextBuilder;
 
     fn target_of(abs_path: &Path) -> WriteTarget {
@@ -400,7 +402,7 @@ mod tests {
         }
     }
 
-    fn ctx_with(rows: &[artifact::ArtifactRow]) -> ToolContext {
+    fn ctx_with(rows: &[crate::librarian::preview::row::ArtifactRow]) -> ToolContext {
         let cat = Catalog::open_in_memory().unwrap();
         for row in rows {
             artifact::upsert(&cat, row).unwrap();
@@ -408,7 +410,7 @@ mod tests {
         TestToolContextBuilder::new(cat).build()
     }
 
-    fn row_at(id: &str, path: &Path) -> artifact::ArtifactRow {
+    fn row_at(id: &str, path: &Path) -> crate::librarian::preview::row::ArtifactRow {
         TestArtifactRowBuilder::new(id)
             .with_abs_path(path)
             .with_kind("spec")
@@ -522,7 +524,10 @@ mod tests {
     }
 
     /// The session in `project`, its old catalog holding `rows`.
-    fn session(project: CurrentProject, rows: &[artifact::ArtifactRow]) -> ToolContext {
+    fn session(
+        project: CurrentProject,
+        rows: &[crate::librarian::preview::row::ArtifactRow],
+    ) -> ToolContext {
         let cat = Catalog::open_in_memory().unwrap();
         for row in rows {
             artifact::upsert(&cat, row).unwrap();
@@ -562,7 +567,7 @@ mod tests {
             .unwrap()
     }
 
-    fn main_row(main: &Path, rel: &str) -> artifact::ArtifactRow {
+    fn main_row(main: &Path, rel: &str) -> crate::librarian::preview::row::ArtifactRow {
         TestArtifactRowBuilder::new(&id_at(main, rel))
             .with_abs_path(main.join(rel))
             .with_kind("spec")

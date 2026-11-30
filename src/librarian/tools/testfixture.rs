@@ -62,7 +62,7 @@ pub(crate) fn plain(root: &std::path::Path) -> crate::librarian::current_project
 /// that is its own opted-in repository (`derived::testkit::opted_in`).
 pub(crate) fn derived_ctx(
     project: crate::librarian::current_project::CurrentProject,
-    rows: &[crate::librarian::catalog::artifact::ArtifactRow],
+    rows: &[crate::librarian::preview::row::ArtifactRow],
 ) -> super::ToolContext {
     let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
     for row in rows {
@@ -122,7 +122,7 @@ pub(crate) const BROKEN_INDEX_REFUSAL: &str = "the derived index of this checkou
 pub(crate) fn indexed_row(
     root: &std::path::Path,
     rel: &str,
-) -> crate::librarian::catalog::artifact::ArtifactRow {
+) -> crate::librarian::preview::row::ArtifactRow {
     let reader = super::TestToolContextBuilder::new(
         crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
     )
@@ -326,7 +326,7 @@ pub(crate) fn rows_kept_umbrella(
 /// root.
 pub(crate) fn in_mixed_umbrella(
     project: crate::librarian::current_project::CurrentProject,
-    rows: &[crate::librarian::catalog::artifact::ArtifactRow],
+    rows: &[crate::librarian::preview::row::ArtifactRow],
 ) -> (TempDir, super::ToolContext) {
     let (tmp, sibling) = sibling_repo();
     let member = project
@@ -391,9 +391,10 @@ fn catalog_snapshot_masks_a_time_column_stored_as_text() {
     let root = std::path::Path::new("/checkout");
     let snapshot_with = |created_at: &str| {
         let cat = Catalog::open_in_memory().unwrap();
-        let row = artifact::TestArtifactRowBuilder::new(&id_at(root, "docs/t.md"))
-            .with_abs_path(root.join("docs/t.md"))
-            .build();
+        let row =
+            crate::librarian::preview::row::TestArtifactRowBuilder::new(&id_at(root, "docs/t.md"))
+                .with_abs_path(root.join("docs/t.md"))
+                .build();
         artifact::upsert(&cat, &row).unwrap();
         augmentation::upsert(
             &cat,

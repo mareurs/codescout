@@ -730,7 +730,7 @@ mod tests {
             let cat = Catalog::open_in_memory().unwrap();
             artifact::upsert(
                 &cat,
-                &artifact::TestArtifactRowBuilder::new("abc123")
+                &crate::librarian::preview::row::TestArtifactRowBuilder::new("abc123")
                     .with_abs_path(&art)
                     .build(),
             )
@@ -774,7 +774,7 @@ mod tests {
         let cat = Catalog::open_in_memory().unwrap();
         artifact::upsert(
             &cat,
-            &artifact::TestArtifactRowBuilder::new("abc123")
+            &crate::librarian::preview::row::TestArtifactRowBuilder::new("abc123")
                 .with_abs_path(&art)
                 .build(),
         )
@@ -808,7 +808,7 @@ mod tests {
         let cat = Catalog::open_in_memory().unwrap();
         artifact::upsert(
             &cat,
-            &artifact::TestArtifactRowBuilder::new("abc123")
+            &crate::librarian::preview::row::TestArtifactRowBuilder::new("abc123")
                 .with_abs_path(&art)
                 .build(),
         )
@@ -889,7 +889,7 @@ mod tests {
         let cat = Catalog::open_in_memory().unwrap();
         artifact::upsert(
             &cat,
-            &artifact::TestArtifactRowBuilder::new("abc123")
+            &crate::librarian::preview::row::TestArtifactRowBuilder::new("abc123")
                 .with_abs_path(&art)
                 .build(),
         )
@@ -935,7 +935,7 @@ mod tests {
         let cat = Catalog::open_in_memory().unwrap();
         artifact::upsert(
             &cat,
-            &artifact::TestArtifactRowBuilder::new("abc123")
+            &crate::librarian::preview::row::TestArtifactRowBuilder::new("abc123")
                 .with_abs_path(&art)
                 .build(),
         )

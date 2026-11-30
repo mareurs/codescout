@@ -12,11 +12,12 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use super::{artifact::Artifact, create, update, Tool, ToolContext};
-use crate::librarian::catalog::artifact::{self, ArtifactRow, TestArtifactRowBuilder};
+use crate::librarian::catalog::artifact;
 use crate::librarian::catalog::augmentation::{self, AugmentationRow};
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::testkit::{git, linked_worktree, opted_in};
 use crate::librarian::lifecycle::scan::{key_listings_of, list_checkout_paths};
+use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::tools::testfixture::{derived_ctx, id_at, mixed_umbrella, plain};
 
 fn spec(rel_path: &str) -> Value {

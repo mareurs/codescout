@@ -397,8 +397,8 @@ fn refuse_unless_regular_file(field: &str, rel_path: &str, abs_path: &Path) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::{ArtifactRow, TestArtifactRowBuilder};
     use crate::librarian::derived::testkit::{linked_worktree, opted_in};
+    use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
     use crate::librarian::tools::derived_checkout_for_write;
     use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
 

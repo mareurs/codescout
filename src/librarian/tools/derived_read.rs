@@ -267,14 +267,14 @@ impl<'c> NodeNames<'c> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::TestArtifactRowBuilder;
     use crate::librarian::derived::testkit::{linked_worktree, opted_in};
+    use crate::librarian::preview::row::TestArtifactRowBuilder;
     use crate::librarian::tools::get_derived::opens_of;
     use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
     use crate::librarian::tools::LibrarianRecoverableError;
     use std::path::Path;
 
-    fn row(id: &str, abs_path: String) -> crate::librarian::catalog::artifact::ArtifactRow {
+    fn row(id: &str, abs_path: String) -> crate::librarian::preview::row::ArtifactRow {
         TestArtifactRowBuilder::new(id)
             .with_abs_path(abs_path)
             .build()

@@ -78,10 +78,10 @@ fn default_limit() -> usize {
 /// ledger genuinely share its augmentation, so a lookup by id is correct there
 /// and a per-hit copy would only duplicate it.
 pub(super) struct PageItem {
-    pub(super) row: crate::librarian::catalog::artifact::ArtifactRow,
+    pub(super) row: crate::librarian::preview::row::ArtifactRow,
     /// `None` on a structured page, which has no distance to report.
     pub(super) distance: Option<f32>,
-    pub(super) chunk: Option<crate::librarian::catalog::find::ChunkHit>,
+    pub(super) chunk: Option<crate::librarian::derived::chunk::ChunkHit>,
     /// What a document of the checkout's derived index adds to its row (E4a-R9). Rendering reads
     /// its `updated_at_ms`, not the row's `updated_at`.
     pub(super) derived: super::find_derived::DerivedFacts,

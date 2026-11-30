@@ -1263,7 +1263,7 @@ mod backend_tests {
         let cat = Catalog::open_in_memory().unwrap();
         crate::librarian::catalog::artifact::upsert(
             &cat,
-            &crate::librarian::catalog::artifact::TestArtifactRowBuilder::new("a")
+            &crate::librarian::preview::row::TestArtifactRowBuilder::new("a")
                 .with_kind("tracker")
                 .with_status("active")
                 .build(),

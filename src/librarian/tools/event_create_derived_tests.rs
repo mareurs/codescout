@@ -276,7 +276,7 @@ async fn a_superseded_by_target_with_no_row_gets_a_row_and_a_supersedes_link() {
 
     // The target has a row: kept, refreshed.
     let (_tmp2, root2) = opted_in(&[(PLAN, PLAN_TEXT), (A, A_TEXT)]);
-    let target = artifact::TestArtifactRowBuilder::new(&id_at(&root2, A))
+    let target = crate::librarian::preview::row::TestArtifactRowBuilder::new(&id_at(&root2, A))
         .with_abs_path(root2.join(A))
         .with_source("custom")
         .with_created_at(7)
@@ -342,7 +342,7 @@ async fn a_note_on_a_single_writer_document_writes_the_twin_in_the_session_check
     // A linked worktree whose main checkout has a row for the document.
     let (_wtmp, main, wt, project) = linked_worktree(&[(NOTES, NOTES_TEXT)]);
     let main_id = id_at(&main, NOTES);
-    let main_row = artifact::TestArtifactRowBuilder::new(&main_id)
+    let main_row = crate::librarian::preview::row::TestArtifactRowBuilder::new(&main_id)
         .with_abs_path(main.join(NOTES))
         .build();
     let wctx = derived_ctx(project, std::slice::from_ref(&main_row));
@@ -435,9 +435,10 @@ async fn a_status_change_on_an_entry_is_refused() {
     assert_eq!(count(&ctx, "artifact"), 0);
 
     let (_wtmp, main, wt, project) = linked_worktree(&[(ENTRY, ENTRY_TEXT)]);
-    let main_row = artifact::TestArtifactRowBuilder::new(&id_at(&main, ENTRY))
-        .with_abs_path(main.join(ENTRY))
-        .build();
+    let main_row =
+        crate::librarian::preview::row::TestArtifactRowBuilder::new(&id_at(&main, ENTRY))
+            .with_abs_path(main.join(ENTRY))
+            .build();
     let wctx = derived_ctx(project, std::slice::from_ref(&main_row));
     let snapshot = catalog_snapshot(&wctx, &main);
     for call in &calls {
@@ -678,9 +679,10 @@ async fn a_note_on_a_ledger_that_code_reads_is_skipped_not_refused() {
 #[tokio::test]
 async fn a_refused_note_in_a_linked_worktree_forks_nothing() {
     let (_wtmp, main, wt, project) = linked_worktree(&[(LEDGER, LEDGER_TEXT)]);
-    let main_row = artifact::TestArtifactRowBuilder::new(&id_at(&main, LEDGER))
-        .with_abs_path(main.join(LEDGER))
-        .build();
+    let main_row =
+        crate::librarian::preview::row::TestArtifactRowBuilder::new(&id_at(&main, LEDGER))
+            .with_abs_path(main.join(LEDGER))
+            .build();
     let wctx = derived_ctx(project, std::slice::from_ref(&main_row));
     let snapshot = catalog_snapshot(&wctx, &main);
 
@@ -841,7 +843,7 @@ async fn event_create_on_a_box_entry_writes_an_event_section() {
 async fn a_typed_write_in_a_worktree_goes_on_the_worktree_row() {
     let (_tmp, main, wt, project) = linked_worktree(&[(PLAN, PLAN_TEXT)]);
     let main_id = id_at(&main, PLAN);
-    let main_row = artifact::TestArtifactRowBuilder::new(&main_id)
+    let main_row = crate::librarian::preview::row::TestArtifactRowBuilder::new(&main_id)
         .with_abs_path(main.join(PLAN))
         .build();
     let ctx = derived_ctx(project.clone(), std::slice::from_ref(&main_row));
@@ -1016,9 +1018,10 @@ async fn refusals_name_no_absolute_path() {
     texts.push(refusal(event(&ctx, "plan", note("x")).await));
     // An entry from a worktree whose main checkout has a row for it.
     let (wt_tmp, main, wt, project) = linked_worktree(&[(ENTRY, ENTRY_TEXT)]);
-    let main_row = artifact::TestArtifactRowBuilder::new(&id_at(&main, ENTRY))
-        .with_abs_path(main.join(ENTRY))
-        .build();
+    let main_row =
+        crate::librarian::preview::row::TestArtifactRowBuilder::new(&id_at(&main, ENTRY))
+            .with_abs_path(main.join(ENTRY))
+            .build();
     let wctx = derived_ctx(project, std::slice::from_ref(&main_row));
     texts.push(refusal(
         event(
@@ -1597,9 +1600,10 @@ async fn a_note_in_a_linked_worktree_is_judged_on_the_worktrees_own_copy() {
 
     let (_tmp, main, wt, project) = linked_worktree(&[(NOTES, NOTES_TEXT)]);
     std::fs::write(wt.join(NOTES), ledger).unwrap();
-    let main_row = artifact::TestArtifactRowBuilder::new(&id_at(&main, NOTES))
-        .with_abs_path(main.join(NOTES))
-        .build();
+    let main_row =
+        crate::librarian::preview::row::TestArtifactRowBuilder::new(&id_at(&main, NOTES))
+            .with_abs_path(main.join(NOTES))
+            .build();
     let ctx = derived_ctx(project, std::slice::from_ref(&main_row));
     let before = catalog_snapshot(&ctx, &wt);
     let msg = refusal(event(&ctx, "notes", note("x")).await);
@@ -1617,9 +1621,10 @@ async fn a_note_in_a_linked_worktree_is_judged_on_the_worktrees_own_copy() {
 
     let (_tmp2, main2, wt2, project2) = linked_worktree(&[(NOTES, ledger)]);
     std::fs::write(wt2.join(NOTES), NOTES_TEXT).unwrap();
-    let main_row2 = artifact::TestArtifactRowBuilder::new(&id_at(&main2, NOTES))
-        .with_abs_path(main2.join(NOTES))
-        .build();
+    let main_row2 =
+        crate::librarian::preview::row::TestArtifactRowBuilder::new(&id_at(&main2, NOTES))
+            .with_abs_path(main2.join(NOTES))
+            .build();
     let ctx2 = derived_ctx(project2, std::slice::from_ref(&main_row2));
     let out = event(&ctx2, "notes", note("x")).await.unwrap();
     assert_eq!(out["text_twin"], "written", "{out}");
@@ -1663,7 +1668,7 @@ async fn a_note_on_a_document_only_the_main_checkout_has_is_refused_and_forks_no
 async fn a_worktree_event_rows_each_document_it_names_at_the_worktree_path_and_forks_none() {
     let (_tmp, main, wt, project) = linked_worktree(&[(PLAN, PLAN_TEXT), (A, A_TEXT)]);
     let main_id = id_at(&main, PLAN);
-    let main_row = artifact::TestArtifactRowBuilder::new(&main_id)
+    let main_row = crate::librarian::preview::row::TestArtifactRowBuilder::new(&main_id)
         .with_abs_path(main.join(PLAN))
         .build();
     let ctx = derived_ctx(project, std::slice::from_ref(&main_row));

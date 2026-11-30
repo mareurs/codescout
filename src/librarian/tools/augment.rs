@@ -415,7 +415,7 @@ mod tests {
         let cat = ctx.catalog.lock();
         artifact::upsert(
             &cat,
-            &artifact::ArtifactRow {
+            &crate::librarian::preview::row::ArtifactRow {
                 id: id.to_string(),
                 abs_path,
                 kind: "tracker".to_string(),
@@ -508,7 +508,7 @@ mod tests {
         let cat = ctx.catalog.lock();
         artifact::upsert(
             &cat,
-            &artifact::TestArtifactRowBuilder::new(id)
+            &crate::librarian::preview::row::TestArtifactRowBuilder::new(id)
                 .with_abs_path(art.to_str().unwrap())
                 .with_kind("tracker")
                 .build(),

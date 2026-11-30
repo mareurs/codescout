@@ -601,7 +601,7 @@ mod tests {
                 let id = format!("seed{i:04}");
                 artifact::upsert(
                     &cat,
-                    &artifact::ArtifactRow {
+                    &crate::librarian::preview::row::ArtifactRow {
                         id: id.clone(),
                         abs_path: std::path::PathBuf::from(format!(
                             "/repo/docs/trackers/a-fairly-long-tracker-slug-{i}.md"
@@ -735,7 +735,7 @@ mod tests {
             for (id, kind) in [("t1", "tracker"), ("d1", "decision")] {
                 artifact::upsert(
                     &cat,
-                    &artifact::ArtifactRow {
+                    &crate::librarian::preview::row::ArtifactRow {
                         id: id.to_string(),
                         abs_path: std::path::PathBuf::from(format!("/test/r/{id}.md")),
                         kind: kind.into(),
@@ -789,7 +789,7 @@ mod tests {
                 let id = format!("t{i}");
                 artifact::upsert(
                     &cat,
-                    &artifact::ArtifactRow {
+                    &crate::librarian::preview::row::ArtifactRow {
                         id: id.clone(),
                         abs_path: std::path::PathBuf::from(format!("/test/r/{id}.md")),
                         kind: "tracker".into(),

@@ -541,8 +541,8 @@ pub(crate) mod tests {
         "---\nkind: spec\ntitle: Alpha\nstatus: draft\n---\n\n# Alpha\n\ncontent\n";
 
     /// The old catalog's row of `LOCKED_REL` under `root`, so the write finds its row.
-    fn locked_row(root: &std::path::Path) -> crate::librarian::catalog::artifact::ArtifactRow {
-        crate::librarian::catalog::artifact::TestArtifactRowBuilder::new(
+    fn locked_row(root: &std::path::Path) -> crate::librarian::preview::row::ArtifactRow {
+        crate::librarian::preview::row::TestArtifactRowBuilder::new(
             &crate::librarian::tools::testfixture::id_at(root, LOCKED_REL),
         )
         .with_abs_path(root.join(LOCKED_REL))
@@ -1629,7 +1629,8 @@ pub(crate) mod tests {
     }
 
     fn seed_row(ctx: &ToolContext, id: &str) {
-        use crate::librarian::catalog::artifact::{upsert, TestArtifactRowBuilder};
+        use crate::librarian::catalog::artifact::upsert;
+        use crate::librarian::preview::row::TestArtifactRowBuilder;
         let cat = ctx.catalog.lock();
         upsert(&cat, &TestArtifactRowBuilder::new(id).build()).unwrap();
     }

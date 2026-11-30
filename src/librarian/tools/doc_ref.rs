@@ -529,9 +529,10 @@ fn name_the_field(field: &str, e: anyhow::Error) -> anyhow::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::{upsert, TestArtifactRowBuilder};
+    use crate::librarian::catalog::artifact::upsert;
     use crate::librarian::catalog::Catalog;
     use crate::librarian::current_project::CurrentProject;
+    use crate::librarian::preview::row::TestArtifactRowBuilder;
     use crate::librarian::tools::artifact::Artifact;
     use crate::librarian::tools::{
         derived_checkout, LibrarianRecoverableError, TestToolContextBuilder,

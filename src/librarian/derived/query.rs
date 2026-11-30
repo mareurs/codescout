@@ -15,7 +15,7 @@
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use super::scan::Skip;
-use crate::librarian::catalog::find::ChunkHit;
+use crate::librarian::derived::chunk::ChunkHit;
 use crate::librarian::identity::key::key_of;
 
 /// One `document` row, with the times its history gives and whether the working tree changed it.

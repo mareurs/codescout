@@ -313,10 +313,9 @@ fn commit_failed_after_section_write(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::{
-        get as art_get, upsert as art_upsert, ArtifactRow, TestArtifactRowBuilder,
-    };
+    use crate::librarian::catalog::artifact::{get as art_get, upsert as art_upsert};
     use crate::librarian::catalog::Catalog;
+    use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
     use crate::librarian::text::entry_section::PendingSection;
 
     const LEDGER: &str = "---\nkind: tracker\nentry_prefix: F\n---\n\n# Ledger\n\n\

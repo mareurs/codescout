@@ -1,4 +1,4 @@
-use crate::librarian::catalog::chunk::embed_input_hash;
+use crate::librarian::derived::chunk::embed_input_hash;
 use crate::librarian::vector_cache::{
     CacheLookup, CacheStatus, FlushOutcome, ModelKey, VectorCache,
 };

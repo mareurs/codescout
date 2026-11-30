@@ -8,12 +8,13 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use super::{artifact::Artifact, TestToolContextBuilder, Tool, ToolContext};
-use crate::librarian::catalog::artifact::{self, ArtifactRow, TestArtifactRowBuilder};
+use crate::librarian::catalog::artifact;
 use crate::librarian::catalog::Catalog;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::query;
 use crate::librarian::derived::reader::open_fresh;
 use crate::librarian::derived::testkit::{linked_worktree, opted_in};
+use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::tools::testfixture::{
     break_derived_index, catalog_snapshot, derived_ctx, id_at, plain, BROKEN_INDEX_REFUSAL,
 };

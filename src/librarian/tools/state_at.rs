@@ -580,11 +580,11 @@ mod tests {
 #[cfg(test)]
 mod derived_tests {
     use super::*;
-    use crate::librarian::catalog::artifact::TestArtifactRowBuilder;
     use crate::librarian::catalog::events::TestEventRowBuilder;
     use crate::librarian::derived::build::parse_document;
     use crate::librarian::derived::guard::IGNORE_LINE;
     use crate::librarian::derived::testkit::git;
+    use crate::librarian::preview::row::TestArtifactRowBuilder;
     use crate::librarian::text::event_text::{render_event_section, EventText};
     use crate::librarian::tools::artifact::Artifact;
     use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};

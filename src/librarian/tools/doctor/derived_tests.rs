@@ -4,8 +4,9 @@
 use super::population::{holds, key_violations, nested_checkout, nested_in};
 use super::tests::{checkout_ctx, seed_artifact, seed_session, TestProbe};
 use super::*;
-use crate::librarian::catalog::artifact::{upsert as art_upsert, TestArtifactRowBuilder};
+use crate::librarian::catalog::artifact::upsert as art_upsert;
 use crate::librarian::catalog::Catalog;
+use crate::librarian::preview::row::TestArtifactRowBuilder;
 use crate::librarian::tools::TestToolContextBuilder;
 
 /// The derived-path twin of `summary_total_partitions_by_check` (E4d Task 2): on an opted-in
@@ -711,7 +712,7 @@ fn fg_files(opt_in: bool) -> Vec<(String, String)> {
 fn fg_rows(
     root: &std::path::Path,
     spec: &[(&str, &str, &str, &str)],
-) -> Vec<crate::librarian::catalog::artifact::ArtifactRow> {
+) -> Vec<crate::librarian::preview::row::ArtifactRow> {
     spec.iter()
         .map(|(id, rel, kind, status)| {
             TestArtifactRowBuilder::new(id)
@@ -733,7 +734,7 @@ fn file_grain_fixture(
 ) -> (
     tempfile::TempDir,
     PathBuf,
-    Vec<crate::librarian::catalog::artifact::ArtifactRow>,
+    Vec<crate::librarian::preview::row::ArtifactRow>,
 ) {
     file_grain_fixture_with(opt_in, &[], &[])
 }
@@ -748,7 +749,7 @@ fn file_grain_fixture_with(
 ) -> (
     tempfile::TempDir,
     PathBuf,
-    Vec<crate::librarian::catalog::artifact::ArtifactRow>,
+    Vec<crate::librarian::preview::row::ArtifactRow>,
 ) {
     let extra: Vec<(String, String)> = extra_files
         .iter()
@@ -766,7 +767,7 @@ fn file_grain_fixture_at(
 ) -> (
     tempfile::TempDir,
     PathBuf,
-    Vec<crate::librarian::catalog::artifact::ArtifactRow>,
+    Vec<crate::librarian::preview::row::ArtifactRow>,
 ) {
     use crate::librarian::derived::testkit::committed_checkout;
 
@@ -789,7 +790,7 @@ fn file_grain_fixture_at(
 /// repository's own opt-in.
 fn file_grain_ctx(
     root: &std::path::Path,
-    rows: &[crate::librarian::catalog::artifact::ArtifactRow],
+    rows: &[crate::librarian::preview::row::ArtifactRow],
 ) -> ToolContext {
     file_grain_ctx_with(root, rows, false)
 }
@@ -799,7 +800,7 @@ fn file_grain_ctx(
 /// doctor runs its catalog-row checks there (R20).
 fn file_grain_ctx_rows_kept(
     root: &std::path::Path,
-    rows: &[crate::librarian::catalog::artifact::ArtifactRow],
+    rows: &[crate::librarian::preview::row::ArtifactRow],
 ) -> ToolContext {
     file_grain_ctx_with(root, rows, true)
 }
@@ -807,7 +808,7 @@ fn file_grain_ctx_rows_kept(
 /// [`file_grain_ctx`], in an umbrella that keeps its rows when `rows_kept`.
 fn file_grain_ctx_with(
     root: &std::path::Path,
-    rows: &[crate::librarian::catalog::artifact::ArtifactRow],
+    rows: &[crate::librarian::preview::row::ArtifactRow],
     rows_kept: bool,
 ) -> ToolContext {
     let cat = Catalog::open_in_memory().unwrap();
@@ -948,7 +949,7 @@ fn failure_fixture(
 ) -> (
     tempfile::TempDir,
     PathBuf,
-    Vec<crate::librarian::catalog::artifact::ArtifactRow>,
+    Vec<crate::librarian::preview::row::ArtifactRow>,
 ) {
     let repo_toml = format!("name = \"{FAILURE_REPO_NAME}\"\n");
     let files: Vec<(&str, &str)> = if named {
@@ -1430,7 +1431,7 @@ fn backdated_checkout(root: &std::path::Path, files: &[(String, String)], days_a
 fn parity_fixture() -> (
     tempfile::TempDir,
     PathBuf,
-    Vec<crate::librarian::catalog::artifact::ArtifactRow>,
+    Vec<crate::librarian::preview::row::ArtifactRow>,
 ) {
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap().join("parity");

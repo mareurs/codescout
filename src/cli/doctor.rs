@@ -461,7 +461,7 @@ mod tests {
         ] {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, body).unwrap();
-            let row = crate::librarian::catalog::artifact::TestArtifactRowBuilder::new(id)
+            let row = crate::librarian::preview::row::TestArtifactRowBuilder::new(id)
                 .with_abs_path(&path)
                 .build();
             crate::librarian::catalog::artifact::upsert(&cat, &row).unwrap();

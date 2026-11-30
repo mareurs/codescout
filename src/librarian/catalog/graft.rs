@@ -618,12 +618,12 @@ fn refuse_renumber_of_markdown_defined(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::TestArtifactRowBuilder;
     use crate::librarian::catalog::augmentation::{self, AugmentationRow};
     use crate::librarian::catalog::entry_cite::{self, EntryCiteRow};
     use crate::librarian::catalog::observations::{self, ObservationRow};
     use crate::librarian::catalog::Catalog;
     use crate::librarian::catalog::{event_edges, events, events::TestEventRowBuilder};
+    use crate::librarian::preview::row::TestArtifactRowBuilder;
     use rusqlite::OptionalExtension;
 
     fn art(cat: &Catalog, id: &str, path: &str) {

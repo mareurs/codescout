@@ -472,7 +472,7 @@ fn ctx_for(
 /// replaced by a link after indexing, leaves behind.
 fn seed(ctx: &ToolContext, path: &Path, title: Option<&str>) -> String {
     let id = crate::librarian::ids::artifact_id_from_abs(path);
-    let mut b = artifact::TestArtifactRowBuilder::new(&id)
+    let mut b = crate::librarian::preview::row::TestArtifactRowBuilder::new(&id)
         .with_abs_path(path)
         .with_kind("doc")
         .with_status("draft");
@@ -2074,7 +2074,7 @@ fn pre_fix_move(ctx: &ToolContext, from: &Path, to: &Path) -> String {
     let row = artifact::get(&cat, &old_id).unwrap().unwrap();
     artifact::upsert(
         &cat,
-        &artifact::ArtifactRow {
+        &crate::librarian::preview::row::ArtifactRow {
             id: new_id.clone(),
             abs_path: to.to_path_buf(),
             ..row

@@ -954,7 +954,7 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
             bug: "docs/issues/2026-11-28-language-scan-bounds-end-the-walk-silently-and-the-caller-reads-a-partial-count-as-the-answer.md",
         },
     },
-    // -- src/librarian/catalog/find.rs --
+    // -- src/librarian/derived/chunk.rs --
     ProbeRow {
         id: "catalog.semantic_k",
         coverage: Coverage::Untested(

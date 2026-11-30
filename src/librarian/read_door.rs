@@ -324,7 +324,7 @@ pub(crate) const ROW_FIELDS_FROM_FILE: &[&str] = &[
 
 /// Does `row` still hold values a walk took from its file? `false` for a row the indexer cleared
 /// (`kind`/`status` `unknown`, everything else empty), which then has nothing to leak.
-pub(crate) fn holds_file_values(row: &crate::librarian::catalog::artifact::ArtifactRow) -> bool {
+pub(crate) fn holds_file_values(row: &crate::librarian::preview::row::ArtifactRow) -> bool {
     row.title.is_some()
         || !row.owners.is_empty()
         || !row.tags.is_empty()
@@ -339,7 +339,7 @@ pub(crate) fn holds_file_values(row: &crate::librarian::catalog::artifact::Artif
 /// artifacts, `workspace_state_at`) until the next reindex clears or reclaims it.
 pub(crate) fn listing_refusal(
     door: &ReadDoor,
-    row: &crate::librarian::catalog::artifact::ArtifactRow,
+    row: &crate::librarian::preview::row::ArtifactRow,
 ) -> Option<anyhow::Error> {
     if !holds_file_values(row) {
         return None;
@@ -534,9 +534,7 @@ pub(crate) fn same_file(_opened: &std::fs::Metadata, _real: &Path) -> anyhow::Re
 /// mtime? A walk always records a hash and an mtime for a file it read, so an indexed row is never
 /// mistaken for a cleared one.
 #[cfg(test)]
-pub(crate) fn cleared_by_the_read_door(
-    row: &crate::librarian::catalog::artifact::ArtifactRow,
-) -> bool {
+pub(crate) fn cleared_by_the_read_door(row: &crate::librarian::preview::row::ArtifactRow) -> bool {
     !holds_file_values(row) && row.file_sha256.is_empty() && row.file_mtime == 0
 }
 
@@ -1691,7 +1689,7 @@ fn after() -> &'static str { std::fs::File::open(q); "" }
     /// row the indexer cleared (`kind`/`status` `unknown`, everything else empty) holds none.
     #[test]
     fn any_one_file_field_is_enough_to_hold_file_values() {
-        use crate::librarian::catalog::artifact::ArtifactRow;
+        use crate::librarian::preview::row::ArtifactRow;
         let cleared = ArtifactRow {
             id: "r".into(),
             abs_path: PathBuf::from("/r/x.md"),
@@ -1736,7 +1734,7 @@ fn after() -> &'static str { std::fs::File::open(q); "" }
     /// door; a row with no file values that a walk read (a hash, an mtime) does not.
     #[test]
     fn only_a_row_the_read_door_cleared_counts_as_cleared() {
-        use crate::librarian::catalog::artifact::TestArtifactRowBuilder;
+        use crate::librarian::preview::row::TestArtifactRowBuilder;
         let mut row = TestArtifactRowBuilder::new("r")
             .with_kind("unknown")
             .with_status("unknown")

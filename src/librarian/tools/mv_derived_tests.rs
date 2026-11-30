@@ -9,9 +9,9 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use super::{artifact::Artifact, LibrarianRecoverableError, Tool, ToolContext};
-use crate::librarian::catalog::artifact::TestArtifactRowBuilder;
 use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::testkit::{committed_checkout, linked_worktree, opted_in};
+use crate::librarian::preview::row::TestArtifactRowBuilder;
 use crate::librarian::tools::testfixture::{
     assert_names_no_path, catalog_snapshot, derived_ctx, plain,
 };

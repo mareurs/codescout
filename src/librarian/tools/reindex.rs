@@ -3358,7 +3358,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn reindex_response_reports_reclaimed_and_kept_escaping_rows() {
-        use crate::librarian::catalog::artifact::TestArtifactRowBuilder;
+        use crate::librarian::preview::row::TestArtifactRowBuilder;
         let outside = TempDir::new().unwrap();
         std::fs::write(outside.path().join("plain.md"), "---\ntitle: P\n---\nb\n").unwrap();
         std::fs::write(outside.path().join("rich.md"), "---\ntitle: R\n---\nb\n").unwrap();
@@ -3493,7 +3493,8 @@ mod tests {
     /// not the content. The control: an in-repo declared sidecar is still restored.
     #[test]
     fn a_declared_sidecar_outside_the_repo_is_neither_attached_nor_echoed() {
-        use crate::librarian::catalog::artifact::{self, TestArtifactRowBuilder};
+        use crate::librarian::catalog::artifact;
+        use crate::librarian::preview::row::TestArtifactRowBuilder;
         const TOKEN: &str = "ghp_FAKE_TOKEN_DO_NOT_ECHO";
         let base = tempfile::tempdir().unwrap();
         let repo = base.path().join("repo");

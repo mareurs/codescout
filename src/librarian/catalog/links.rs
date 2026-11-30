@@ -77,8 +77,9 @@ fn collect(cat: &Catalog, where_clause: &str, p: impl rusqlite::Params) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::ArtifactRow;
-    use crate::librarian::catalog::artifact::{self, TestArtifactRowBuilder};
+    use crate::librarian::catalog::artifact;
+    use crate::librarian::preview::row::ArtifactRow;
+    use crate::librarian::preview::row::TestArtifactRowBuilder;
 
     fn art(id: &str) -> ArtifactRow {
         TestArtifactRowBuilder::new(id).build()

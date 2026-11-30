@@ -471,9 +471,12 @@ async fn a_hex_cite_only_the_old_catalog_holds_is_refused() {
             ("docs/far.md", "# Far\n"),
         ],
     );
-    let far = artifact::TestArtifactRowBuilder::new(&id_at(&sibling, "docs/far.md"))
-        .with_abs_path(sibling.join("docs/far.md"))
-        .build();
+    let far = crate::librarian::preview::row::TestArtifactRowBuilder::new(&id_at(
+        &sibling,
+        "docs/far.md",
+    ))
+    .with_abs_path(sibling.join("docs/far.md"))
+    .build();
     let ctx = derived_ctx(plain(&root), std::slice::from_ref(&far));
 
     let before = std::fs::read(root.join(LEDGER)).unwrap();
@@ -524,12 +527,14 @@ async fn a_hex_cite_the_index_cannot_reach_is_refused_and_says_what_to_cite() {
         (LEDGER, &plain_ledger()),
         (vendor, "# Vendor\n"),
     ]);
-    let ghost = artifact::TestArtifactRowBuilder::new(&id_at(&root, "docs/ghost.md"))
-        .with_abs_path(root.join("docs/ghost.md"))
-        .build();
-    let kept_out = artifact::TestArtifactRowBuilder::new(&id_at(&root, vendor))
-        .with_abs_path(root.join(vendor))
-        .build();
+    let ghost =
+        crate::librarian::preview::row::TestArtifactRowBuilder::new(&id_at(&root, "docs/ghost.md"))
+            .with_abs_path(root.join("docs/ghost.md"))
+            .build();
+    let kept_out =
+        crate::librarian::preview::row::TestArtifactRowBuilder::new(&id_at(&root, vendor))
+            .with_abs_path(root.join(vendor))
+            .build();
     let ctx = derived_ctx(plain(&root), &[ghost.clone(), kept_out.clone()]);
     let before = std::fs::read(root.join(LEDGER)).unwrap();
 
@@ -837,10 +842,11 @@ async fn a_worktree_ledger_allocates_from_its_own_file() {
 /// worktree path, no `worktree_fork` event, no `worktree_of` link).
 async fn assert_a_worktree_append_forks_nothing(args: Value) {
     let (_tmp, main, wt, project) = linked_worktree(&[(LEDGER, &plain_ledger())]);
-    let main_row = artifact::TestArtifactRowBuilder::new(&id_at(&main, LEDGER))
-        .with_abs_path(main.join(LEDGER))
-        .with_kind("tracker")
-        .build();
+    let main_row =
+        crate::librarian::preview::row::TestArtifactRowBuilder::new(&id_at(&main, LEDGER))
+            .with_abs_path(main.join(LEDGER))
+            .with_kind("tracker")
+            .build();
     let ctx = derived_ctx(project, std::slice::from_ref(&main_row));
     let snapshot = catalog_snapshot(&ctx, &main);
 
@@ -894,7 +900,7 @@ async fn an_append_with_a_cite_in_a_worktree_rows_the_ledger_at_the_worktree_pat
     let (_tmp, main, wt, project) =
         linked_worktree(&[(LEDGER, &plain_ledger()), (CONVENTIONS, CONVENTIONS_TEXT)]);
     let main_id = id_at(&main, LEDGER);
-    let main_row = artifact::TestArtifactRowBuilder::new(&main_id)
+    let main_row = crate::librarian::preview::row::TestArtifactRowBuilder::new(&main_id)
         .with_abs_path(main.join(LEDGER))
         .with_kind("tracker")
         .build();
@@ -981,7 +987,7 @@ async fn a_cite_less_append_to_a_ledger_with_no_row_inserts_none() {
 #[tokio::test]
 async fn a_cite_less_append_refreshes_the_row_at_the_ledgers_path() {
     let (_tmp, root) = opted_in(&[(LEDGER, &plain_ledger())]);
-    let row = artifact::TestArtifactRowBuilder::new(&id_at(&root, LEDGER))
+    let row = crate::librarian::preview::row::TestArtifactRowBuilder::new(&id_at(&root, LEDGER))
         .with_abs_path(root.join(LEDGER))
         .with_kind("tracker")
         .with_file_sha256("stale")

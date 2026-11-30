@@ -1,7 +1,7 @@
 //! `memory` artifact preview: observation feed + summary.
 
-use crate::librarian::catalog::artifact::ArtifactRow;
 use crate::librarian::catalog::observations;
+use crate::librarian::preview::row::ArtifactRow;
 use crate::librarian::preview::summary;
 use crate::librarian::tools::ToolContext;
 use serde_json::{json, Value};
@@ -55,9 +55,9 @@ fn truncate_text(s: &str) -> String {
 mod tests {
     use super::*;
     use crate::librarian::catalog::artifact;
-    use crate::librarian::catalog::artifact::TestArtifactRowBuilder;
     use crate::librarian::catalog::observations::ObservationRow;
     use crate::librarian::catalog::Catalog;
+    use crate::librarian::preview::row::TestArtifactRowBuilder;
     use crate::librarian::tools::TestToolContextBuilder;
 
     fn mk_row(id: &str) -> ArtifactRow {

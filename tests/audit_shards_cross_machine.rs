@@ -29,8 +29,9 @@
 use std::sync::Arc;
 
 use codescout::librarian::{
-    catalog::{artifact, artifact::ArtifactRow, Catalog},
+    catalog::{artifact, Catalog},
     current_project::CurrentProject,
+    preview::row::ArtifactRow,
     tools::{audit_log, ToolContext},
     workspace::{Root, WorkspaceConfig},
 };

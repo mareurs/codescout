@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use super::{artifact::Artifact, Tool, ToolContext};
 use crate::librarian::artifact_store::test_support::InMemoryArtifactStore;
 use crate::librarian::artifact_store::ArtifactVectorStore;
-use crate::librarian::catalog::artifact::{self, ArtifactRow, TestArtifactRowBuilder};
+use crate::librarian::catalog::artifact;
 use crate::librarian::catalog::augmentation::{self, AugmentationRow};
 use crate::librarian::catalog::entry_cite::{self, EntryCiteRow};
 use crate::librarian::catalog::events::{self, TestEventRowBuilder};
@@ -19,6 +19,7 @@ use crate::librarian::catalog::links::{self, LinkRow};
 use crate::librarian::catalog::observations::{self, ObservationRow};
 use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::testkit::{linked_worktree, opted_in};
+use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::tools::testfixture::{
     break_derived_index, catalog_snapshot, derived_ctx, id_at, plain, BROKEN_INDEX_REFUSAL,
 };

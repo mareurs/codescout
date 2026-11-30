@@ -157,6 +157,21 @@ const MOVED: &[(&str, &str)] = &[
     ("fn retarget_token", "src/librarian/text/rekey.rs"),
     ("fn rekey_ledger_text", "src/librarian/text/rekey.rs"),
     ("fn rekey_sidecar", "src/librarian/text/rekey.rs"),
+    // `chunk.rs`: the pure chunk builder. The database half (`replace_chunks`, `chunks_for`) and
+    // `ChunkGrain` (read by the indexer, no moved item takes it) stay.
+    ("struct ChunkRow", "src/librarian/derived/chunk.rs"),
+    ("fn build_chunks", "src/librarian/derived/chunk.rs"),
+    ("fn build_single_chunk", "src/librarian/derived/chunk.rs"),
+    ("fn embed_input_hash", "src/librarian/derived/chunk.rs"),
+    // `find.rs`: the chunk a semantic hit names, and the widening cap both semantic paths read.
+    ("struct ChunkHit", "src/librarian/derived/chunk.rs"),
+    ("const K_CAP", "src/librarian/derived/chunk.rs"),
+    // `artifact.rs`: the row type, and its test builder.
+    ("struct ArtifactRow", "src/librarian/preview/row.rs"),
+    (
+        "struct TestArtifactRowBuilder",
+        "src/librarian/preview/row.rs",
+    ),
 ];
 
 fn repo_root() -> PathBuf {

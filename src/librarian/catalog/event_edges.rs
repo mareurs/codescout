@@ -87,10 +87,9 @@ fn row_to_edge(r: &rusqlite::Row) -> rusqlite::Result<EdgeRow> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::{
-        upsert as art_upsert, ArtifactRow, TestArtifactRowBuilder,
-    };
+    use crate::librarian::catalog::artifact::upsert as art_upsert;
     use crate::librarian::catalog::events::{insert as ev_insert, EventRow, TestEventRowBuilder};
+    use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
 
     fn art(id: &str) -> ArtifactRow {
         TestArtifactRowBuilder::new(id)

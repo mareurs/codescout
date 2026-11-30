@@ -24,7 +24,7 @@ pub(crate) mod test_support {
     pub(crate) fn seed_fork_event(
         cat: &Catalog,
         shadow_id: &str,
-        main_row: &artifact::ArtifactRow,
+        main_row: &crate::librarian::preview::row::ArtifactRow,
     ) {
         let base_aug = augmentation::get(cat, &main_row.id).unwrap();
         crate::librarian::catalog::events::insert(
@@ -89,7 +89,7 @@ pub(crate) mod test_support {
         reg::upsert_active(cat, &wt_s, &main_s, None, now).unwrap();
         artifact::upsert(
             cat,
-            &artifact::ArtifactRow {
+            &crate::librarian::preview::row::ArtifactRow {
                 id: shadow_id.clone(),
                 abs_path: std::path::PathBuf::from(&shadow_path),
                 created_at: now,

@@ -12,8 +12,8 @@
 #![cfg(unix)]
 
 use super::{augment, create, delete, doctor, mv, update, TestToolContextBuilder, ToolContext};
-use crate::librarian::catalog::artifact::TestArtifactRowBuilder;
 use crate::librarian::catalog::{artifact, augmentation, Catalog};
+use crate::librarian::preview::row::TestArtifactRowBuilder;
 use crate::librarian::tools::LibrarianRecoverableError;
 use crate::librarian::workspace::Root;
 use serde_json::json;

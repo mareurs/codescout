@@ -2,12 +2,13 @@
 
 use std::path::Path;
 
-use crate::librarian::catalog::artifact::{self, TestArtifactRowBuilder};
+use crate::librarian::catalog::artifact;
 use crate::librarian::catalog::augmentation::{self, AugmentationRow};
 use crate::librarian::catalog::event_edges::{self, EdgeRow};
 use crate::librarian::catalog::events::{self, EventRow};
 use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::diff::OldCatalog;
+use crate::librarian::preview::row::TestArtifactRowBuilder;
 
 /// An in-memory catalog filled by `fill`.
 pub(crate) fn catalog_with(fill: impl FnOnce(&Catalog)) -> Catalog {

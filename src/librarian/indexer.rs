@@ -5,12 +5,12 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::time::SystemTime;
 
-use crate::librarian::catalog::artifact::ArtifactRow;
 use crate::librarian::catalog::chunk::ChunkGrain;
 use crate::librarian::catalog::{artifact, Catalog};
 use crate::librarian::classify::{classify, CompiledRule};
 use crate::librarian::embedding::CachedEmbed;
 use crate::librarian::frontmatter;
+use crate::librarian::preview::row::ArtifactRow;
 
 #[derive(Debug, Default)]
 pub struct IndexReport {
@@ -143,7 +143,7 @@ pub struct EmbedQueueItem {
     /// walk and this drain would leave us stamping a hash we never embedded.
     /// Several sessions share this checkout, so that race is live.
     pub file_sha256: Option<String>,
-    /// [`crate::librarian::catalog::chunk::embed_input_hash`] of `title` and `text`: what the
+    /// [`crate::librarian::derived::chunk::embed_input_hash`] of `title` and `text`: what the
     /// drain records as this chunk's `embedded_input_hash` once its vector has landed.
     pub input_hash: String,
     /// True when the chunk already carries a vector embedded from exactly this input. Set by
@@ -246,7 +246,7 @@ pub(crate) fn in_one_commit<T>(
 /// `grain` decides how many vectors this artifact costs — see [`ChunkGrain`],
 /// whose default is `Chunk`. It is an explicit parameter
 /// at every call site, with no defaulting overload, for the same reason
-/// [`crate::librarian::catalog::chunk::build_chunks`]'s `line_offset` is: a
+/// [`crate::librarian::derived::chunk::build_chunks`]'s `line_offset` is: a
 /// caller that forgets it silently writes the wrong thing, and the version of
 /// this argument that defaults is the version nobody notices is wrong.
 pub(crate) fn embed_queue_items(
@@ -271,13 +271,13 @@ pub(crate) fn embed_queue_items(
 
     let built = match grain {
         ChunkGrain::Chunk => {
-            crate::librarian::catalog::chunk::build_chunks(id, body, CHUNK_CHARS, line_offset)
+            crate::librarian::derived::chunk::build_chunks(id, body, CHUNK_CHARS, line_offset)
         }
         // One row spanning the whole body. NOT `build_chunks` with a huge
         // budget: headings start a section before the budget is consulted, so
         // that returns one chunk per heading however large the number is.
         ChunkGrain::Artifact => {
-            crate::librarian::catalog::chunk::build_single_chunk(id, body, line_offset)
+            crate::librarian::derived::chunk::build_single_chunk(id, body, line_offset)
         }
     };
     let stored = in_one_commit(&cat.conn, || {
@@ -301,7 +301,7 @@ pub(crate) fn embed_queue_items(
 fn embed_queue_from_chunks(
     id: &str,
     title: Option<String>,
-    stored: Vec<crate::librarian::catalog::chunk::ChunkRow>,
+    stored: Vec<crate::librarian::derived::chunk::ChunkRow>,
     titles: &std::collections::HashMap<String, String>,
 ) -> Vec<EmbedQueueItem> {
     stored
@@ -332,7 +332,7 @@ fn embed_queue_from_chunks(
                 &r.content,
             );
             let input_hash =
-                crate::librarian::catalog::chunk::embed_input_hash(title.as_deref(), &text);
+                crate::librarian::derived::chunk::embed_input_hash(title.as_deref(), &text);
             EmbedQueueItem {
                 chunk_id: r.chunk_id,
                 // `id` is the artifact this whole call is about. It was being
@@ -1270,7 +1270,7 @@ mod read_door_removal_tests {
     #[test]
     fn a_failed_elision_rolls_the_removal_back() {
         let cat = Catalog::open_in_memory().unwrap();
-        let row = artifact::TestArtifactRowBuilder::new("r1").build();
+        let row = crate::librarian::preview::row::TestArtifactRowBuilder::new("r1").build();
         artifact::upsert(&cat, &row).unwrap();
         let r = in_savepoint(&cat.conn, || {
             cat.conn
@@ -2540,7 +2540,7 @@ kind = "memory"
         let cat = Catalog::open_in_memory().unwrap();
         artifact::upsert(
             &cat,
-            &crate::librarian::catalog::artifact::TestArtifactRowBuilder::new("a")
+            &crate::librarian::preview::row::TestArtifactRowBuilder::new("a")
                 .with_kind("tracker")
                 .with_status("active")
                 .build(),
@@ -2591,7 +2591,7 @@ kind = "memory"
     /// would pass with `compose` returning the content unchanged.
     #[test]
     fn derived_chunks_compose_to_the_old_input_hashes() {
-        use crate::librarian::catalog::chunk::embed_input_hash;
+        use crate::librarian::derived::chunk::embed_input_hash;
         use crate::librarian::derived::testkit::build_files;
         use crate::librarian::embed_text::compose;
         use crate::librarian::entry_token::entry_titles_by_token;
@@ -2609,7 +2609,7 @@ kind = "memory"
         let cat = Catalog::open_in_memory().unwrap();
         artifact::upsert(
             &cat,
-            &crate::librarian::catalog::artifact::TestArtifactRowBuilder::new("a")
+            &crate::librarian::preview::row::TestArtifactRowBuilder::new("a")
                 .with_kind("tracker")
                 .with_status("active")
                 .build(),
@@ -2689,7 +2689,7 @@ kind = "memory"
         let cat = Catalog::open_in_memory().unwrap();
         artifact::upsert(
             &cat,
-            &crate::librarian::catalog::artifact::TestArtifactRowBuilder::new("a")
+            &crate::librarian::preview::row::TestArtifactRowBuilder::new("a")
                 .with_kind("tracker")
                 .with_status("active")
                 .build(),
@@ -2756,7 +2756,7 @@ kind = "memory"
         let cat = Catalog::open_in_memory().unwrap();
         artifact::upsert(
             &cat,
-            &crate::librarian::catalog::artifact::TestArtifactRowBuilder::new("a")
+            &crate::librarian::preview::row::TestArtifactRowBuilder::new("a")
                 .with_kind("tracker")
                 .with_status("active")
                 .build(),
@@ -2818,7 +2818,7 @@ kind = "memory"
         let cat = Catalog::open_in_memory().unwrap();
         artifact::upsert(
             &cat,
-            &crate::librarian::catalog::artifact::TestArtifactRowBuilder::new("a")
+            &crate::librarian::preview::row::TestArtifactRowBuilder::new("a")
                 .with_kind("tracker")
                 .with_status("active")
                 .build(),
@@ -2844,7 +2844,7 @@ kind = "memory"
         let err = embed_queue_items(&cat, "a", None, &after, ChunkGrain::Chunk);
         assert!(err.is_err(), "the poisoned insert must fail the write");
 
-        let key = |rows: &[crate::librarian::catalog::chunk::ChunkRow]| {
+        let key = |rows: &[crate::librarian::derived::chunk::ChunkRow]| {
             rows.iter()
                 .map(|r| (r.chunk_id.clone(), r.chunk_ix, r.content.clone()))
                 .collect::<Vec<_>>()
@@ -2864,7 +2864,7 @@ kind = "memory"
         let cat = Catalog::open_in_memory().unwrap();
         artifact::upsert(
             &cat,
-            &crate::librarian::catalog::artifact::TestArtifactRowBuilder::new("a")
+            &crate::librarian::preview::row::TestArtifactRowBuilder::new("a")
                 .with_kind("tracker")
                 .with_status("active")
                 .build(),
@@ -5977,7 +5977,7 @@ kind = "memory"
         let cat = Catalog::open_in_memory().unwrap();
         artifact::upsert(
             &cat,
-            &crate::librarian::catalog::artifact::TestArtifactRowBuilder::new("a")
+            &crate::librarian::preview::row::TestArtifactRowBuilder::new("a")
                 .with_kind("tracker")
                 .with_status("active")
                 .build(),
@@ -6007,7 +6007,7 @@ kind = "memory"
         let cat = Catalog::open_in_memory().unwrap();
         artifact::upsert(
             &cat,
-            &crate::librarian::catalog::artifact::TestArtifactRowBuilder::new("a")
+            &crate::librarian::preview::row::TestArtifactRowBuilder::new("a")
                 .with_kind("tracker")
                 .with_status("active")
                 .build(),
@@ -6054,7 +6054,7 @@ kind = "memory"
         let cat = Catalog::open_in_memory().unwrap();
         artifact::upsert(
             &cat,
-            &crate::librarian::catalog::artifact::TestArtifactRowBuilder::new("a")
+            &crate::librarian::preview::row::TestArtifactRowBuilder::new("a")
                 .with_kind("tracker")
                 .with_status("active")
                 .build(),
@@ -6127,14 +6127,14 @@ kind = "memory"
         let cat = Catalog::open_in_memory().unwrap();
         artifact::upsert(
             &cat,
-            &crate::librarian::catalog::artifact::TestArtifactRowBuilder::new("a")
+            &crate::librarian::preview::row::TestArtifactRowBuilder::new("a")
                 .with_kind("tracker")
                 .with_status("active")
                 .build(),
         )
         .unwrap();
         let body = "\n# T\n\n## W-1 — real\n\ncontent\n\n## W-2 — also real\n\nmore\n";
-        let built = crate::librarian::catalog::chunk::build_chunks("a", body, 512 * 4, 0);
+        let built = crate::librarian::derived::chunk::build_chunks("a", body, 512 * 4, 0);
         let empties = built.iter().filter(|r| r.content.trim().is_empty()).count();
         // LOAD-BEARING: this is what stops the fixture silently going vacuous
         // again if the chunker's heading/section rules change — without it, a
@@ -6167,7 +6167,7 @@ kind = "memory"
         let cat = Catalog::open_in_memory().unwrap();
         artifact::upsert(
             &cat,
-            &crate::librarian::catalog::artifact::TestArtifactRowBuilder::new("a")
+            &crate::librarian::preview::row::TestArtifactRowBuilder::new("a")
                 .with_kind("tracker")
                 .with_status("active")
                 .build(),
@@ -6268,13 +6268,13 @@ kind = "memory"
         let cat = Catalog::open_in_memory().unwrap();
         crate::librarian::catalog::artifact::upsert(
             &cat,
-            &crate::librarian::catalog::artifact::TestArtifactRowBuilder::new("a")
+            &crate::librarian::preview::row::TestArtifactRowBuilder::new("a")
                 .with_kind("tracker")
                 .with_status("active")
                 .build(),
         )
         .unwrap();
-        let built = crate::librarian::catalog::chunk::build_chunks(
+        let built = crate::librarian::derived::chunk::build_chunks(
             "a",
             "# T\n\n## W-1 — x\n\nalpha\n\n## W-2 — y\n\nbeta\n",
             2048,
@@ -6325,13 +6325,13 @@ kind = "memory"
         let cat = Catalog::open_in_memory().unwrap();
         crate::librarian::catalog::artifact::upsert(
             &cat,
-            &crate::librarian::catalog::artifact::TestArtifactRowBuilder::new("a")
+            &crate::librarian::preview::row::TestArtifactRowBuilder::new("a")
                 .with_kind("tracker")
                 .with_status("active")
                 .build(),
         )
         .unwrap();
-        let built = crate::librarian::catalog::chunk::build_chunks(
+        let built = crate::librarian::derived::chunk::build_chunks(
             "a",
             "# T\n\n## W-1 — x\n\nalpha\n\n## W-2 — y\n\nbeta\n",
             2048,
@@ -6543,7 +6543,7 @@ kind = "memory"
         // Commit an artifact that now exists ONLY in the -wal sidecar.
         artifact::upsert(
             &cat,
-            &crate::librarian::catalog::artifact::TestArtifactRowBuilder::new("in-wal")
+            &crate::librarian::preview::row::TestArtifactRowBuilder::new("in-wal")
                 .with_abs_path("/test/in-wal.md")
                 .with_kind("tracker")
                 .with_status("active")

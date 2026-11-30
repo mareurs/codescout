@@ -12,8 +12,8 @@ use futures::{stream, StreamExt};
 use rusqlite::Connection;
 
 use crate::librarian::artifact_store::UPSERT_BATCH;
-use crate::librarian::catalog::chunk::embed_input_hash;
 use crate::librarian::current_project::CurrentProject;
+use crate::librarian::derived::chunk::embed_input_hash;
 use crate::librarian::derived::query::{self, ChunkForEmbed};
 use crate::librarian::derived::vectors;
 use crate::librarian::derived_vectors::{is_dimension_error, DerivedVector, DerivedVectorStore};
@@ -555,8 +555,8 @@ pub async fn run_umbrella(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::chunk::embed_input_hash;
     use crate::librarian::catalog::Catalog;
+    use crate::librarian::derived::chunk::embed_input_hash;
     use crate::librarian::derived::testkit::{committed_checkout, git, linked_worktree, opted_in};
     use crate::librarian::derived::vectors;
     use crate::librarian::derived_vectors::test_support::{

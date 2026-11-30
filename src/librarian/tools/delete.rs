@@ -526,10 +526,10 @@ mod tests {
     use crate::librarian::{
         catalog::{
             artifact,
-            artifact::{ArtifactRow, TestArtifactRowBuilder},
             augmentation::{self, AugmentationRow},
             Catalog,
         },
+        preview::row::{ArtifactRow, TestArtifactRowBuilder},
         tools::{delete, TestToolContextBuilder, ToolContext},
         workspace::{Root, WorkspaceConfig},
     };

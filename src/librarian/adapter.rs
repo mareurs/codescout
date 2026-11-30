@@ -94,7 +94,7 @@ impl crate::util::librarian_sync::CatalogFrontmatterSync for CatalogFrontmatterS
         // touched one key, and a frontmatter block that omits `tags` is far more likely
         // to mean "not my business" than "delete the tags". A full re-derivation is
         // `librarian(action="reindex")`'s job, not a per-edit hook's.
-        let updated = crate::librarian::catalog::artifact::ArtifactRow {
+        let updated = crate::librarian::preview::row::ArtifactRow {
             id: row.id.clone(),
             abs_path: row.abs_path.clone(),
             kind: fm.kind.clone().unwrap_or(row.kind),
@@ -3459,7 +3459,7 @@ mod tests {
     ) {
         let id = crate::librarian::ids::artifact_id_from_abs(abs);
         let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
-        let mut builder = crate::librarian::catalog::artifact::TestArtifactRowBuilder::new(&id)
+        let mut builder = crate::librarian::preview::row::TestArtifactRowBuilder::new(&id)
             .with_abs_path(abs)
             .with_kind("bug")
             .with_status(status)

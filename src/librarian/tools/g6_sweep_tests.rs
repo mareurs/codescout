@@ -43,11 +43,11 @@ use serde_json::{json, Value};
 
 use super::librarian::Librarian;
 use super::{artifact::Artifact, Tool, ToolContext};
-use crate::librarian::catalog::artifact::{ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::catalog::augmentation::{self, AugmentationRow};
 use crate::librarian::catalog::links::{self, LinkRow};
 use crate::librarian::catalog::observations::{self, ObservationRow};
 use crate::librarian::derived::testkit::{git, opted_in};
+use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
 
 /// A place a derived output may still carry a 16-hex id or an absolute path: an exact JSON pointer

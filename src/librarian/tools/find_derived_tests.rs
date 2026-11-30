@@ -15,7 +15,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::{derived_page, ArchivedCount};
-use crate::librarian::catalog::artifact::{self, ArtifactRow, TestArtifactRowBuilder};
+use crate::librarian::catalog::artifact;
 use crate::librarian::catalog::augmentation::{self, AugmentationRow};
 use crate::librarian::catalog::Catalog;
 use crate::librarian::current_project::CurrentProject;
@@ -23,6 +23,7 @@ use crate::librarian::derived::query;
 use crate::librarian::derived::reader::open_fresh;
 use crate::librarian::derived::testkit::{git, linked_worktree, opted_in};
 use crate::librarian::filter::{self, FilterNode};
+use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::tools::artifact::Artifact;
 use crate::librarian::tools::testfixture::{derived_ctx, head_ms, id_at, plain};
 use crate::librarian::tools::{derived_checkout, TestToolContextBuilder, Tool, ToolContext};

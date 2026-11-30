@@ -91,7 +91,7 @@ pub fn list_recent(
 mod tests {
     use super::*;
     use crate::librarian::catalog::artifact;
-    use crate::librarian::catalog::artifact::{ArtifactRow, TestArtifactRowBuilder};
+    use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
 
     fn art(id: &str) -> ArtifactRow {
         TestArtifactRowBuilder::new(id).build()
@@ -149,7 +149,8 @@ mod tests {
 
     #[test]
     fn list_recent_filters_by_since() {
-        use crate::librarian::catalog::artifact::{upsert as art_upsert, ArtifactRow};
+        use crate::librarian::catalog::artifact::upsert as art_upsert;
+        use crate::librarian::preview::row::ArtifactRow;
         let cat = Catalog::open_in_memory().unwrap();
         let now = chrono::Utc::now().timestamp_millis();
         let art = ArtifactRow {

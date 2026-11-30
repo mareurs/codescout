@@ -7,12 +7,13 @@
 use serde_json::{json, Value};
 use std::path::Path;
 
-use crate::librarian::catalog::artifact::{self, ArtifactRow, TestArtifactRowBuilder};
+use crate::librarian::catalog::artifact;
 use crate::librarian::catalog::augmentation::{self, AugmentationRow};
 use crate::librarian::catalog::events::{self, TestEventRowBuilder};
 use crate::librarian::catalog::links::{self, LinkRow};
 use crate::librarian::catalog::observations::{self, ObservationRow};
 use crate::librarian::derived::testkit::{git, linked_worktree, opted_in};
+use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::tools::artifact::Artifact;
 use crate::librarian::tools::testfixture::{derived_ctx, head_ms, id_at, plain};
 use crate::librarian::tools::{LibrarianRecoverableError, Tool, ToolContext};

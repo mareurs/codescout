@@ -70,10 +70,10 @@ use super::scan::{blob_text, scan_commit, ScannedFile};
 use super::schema::SCHEMA_VERSION;
 use super::worktree::LayerRow;
 use crate::librarian::augmentation_sidecar::{refuse_lexical_escape, AugmentationSidecar};
-use crate::librarian::catalog::chunk::{build_chunks, ChunkRow};
 use crate::librarian::classify::{
     classify, default_rules, load_rules, CompiledRule, PROJECT_RULES_REL,
 };
+use crate::librarian::derived::chunk::{build_chunks, ChunkRow};
 use crate::librarian::frontmatter::{self, Frontmatter};
 use crate::librarian::identity::grammar::{extract, Citation, Reference};
 use crate::librarian::identity::index::{DocInput, IndexProblem, KeyIndex, Resolution};
