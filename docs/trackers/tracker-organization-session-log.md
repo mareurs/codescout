@@ -17,7 +17,7 @@ entry_high_water_W: 9
 > **Work stream:** reorganize `docs/trackers/` into lifecycle folders (layer 1) and topic or
 > unit folders (layer 2); every ledger becomes one file per entry with issues-style identity
 > (date+slug stem is the key, no sequential number). Brainstorm started 2026-11-11.
-> Measurements: `tracker-hygiene-log` [[tracker-hygiene-log:HY-34]] (temp/ policy, parked) and [[tracker-hygiene-log:HY-35]] (why trackers go
+> Measurements: `tracker-hygiene-log` [[hygiene-hygiene:HY-34]] (temp/ policy, parked) and [[hygiene-hygiene:HY-35]] (why trackers go
 > stale). Identity layer: `docs/superpowers/specs/2026-11-11-repo-relative-artifact-key-design.md`
 > (owned by a parallel session).
 >
