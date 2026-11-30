@@ -7,7 +7,7 @@ hash = "fbeef65c9a7cf36b957da7cf90b1466bdafead5edbfad345ceb6e6a6d5206a0f"
 
 [[anchors]]
 path = "src/librarian/catalog/mod.rs"
-hash = "529b7131c97ed60604215045d6f0cb43c8032b58085ef6c85ca96b4e0efe1e52"
+hash = "f161ee6fb413c1627e7b9e5837c31a86465f36a29c359f14f2d12ef7e9562794"
 
 [[anchors]]
 path = "src/librarian/filter.rs"
@@ -15,7 +15,7 @@ hash = "758b24dbc60fd691cb0eae747cad0c84e38b23ad0f9d31e954f5518e483a991a"
 
 [[anchors]]
 path = "src/librarian/catalog/augmentation.rs"
-hash = "abe907c0aa28c4f0a5b887bb9a9f092032e399d3b2d11fc688075946e087505e"
+hash = "357f8911898c952eeeb2eea6953734eede2cb1a1595c61852430c93b66377ab9"
 
 [[anchors]]
 path = "src/librarian/catalog/gc.rs"
@@ -27,7 +27,7 @@ hash = "05c07779eb3d2431fd28851bd06c87708e94dcf218c82608cf09c71d21d53d3a"
 
 [[anchors]]
 path = "docs/issues/archive/2026-07-17-like-escape-idiom-duplicated-no-shared-helper.md"
-hash = "6b6d9840b41a4548c3102acf5c6d94e682a41a661ac891d7ed6fe8a075ff34cb"
+hash = "9e7d057f2f6580b5fe0bedaf7ef0792eda72be0a2cd9a41a89f78b671f191962"
 
 [[anchors]]
 path = "src/librarian/catalog/worktree.rs"
@@ -35,12 +35,12 @@ hash = "06a517055f2e98f15c7255af9bd28c07dc39eb749da34a6041539306600652d0"
 
 [[anchors]]
 path = "src/librarian/tools/worktree.rs"
-hash = "eb00ebb8ac1d2f8a06b0fd1918291078ff992ea2dd577705c94960c877f16a95"
+hash = "4072d8bfefa59b9f24db0830244d8ddb64fb622ed1cc6d99564ff61964d6941b"
 
 [[anchors]]
 path = "src/librarian/util.rs"
-hash = "58db9c5330b4d365c4b175bf721a1e545e5241b597f28a58694bb55ead3287b3"
+hash = "3a141d0f4d230e5c43e81d130dd437619bce31eecb0aebfa52a9bbcf622e920c"
 
 [[anchors]]
 path = "docs/trackers/archive/structural-debt-refactor.md"
-hash = "49b747913c8b44e91b6f6b263a818ab373ba921e7afc0c466973c05fcff8cadc"
+hash = "369fa87d0d1be376485ef34fc8c3f45db8c9c3caf59fcd52eafa11f3ad8fccc0"
