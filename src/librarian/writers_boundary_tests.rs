@@ -119,3 +119,20 @@ fn the_scan_sees_live_code_after_a_cfg_test_seam_and_ignores_the_test_module() {
         "#[cfg(test)]\nthread_local! {}\nfn live() {}\n#[cfg(test)]\nmod tests { fn t() { row_upkeep::x(); } }\n";
     assert_eq!(forbidden_in(after_seam_then_module), None);
 }
+
+/// The scan, run on a real writer file, sees a forbidden token in its live part: `delete.rs` stays
+/// exempt for `call_gone` and names the catalog there. When E8-2 drops that exemption this test
+/// goes with it.
+#[test]
+fn the_scan_sees_the_catalog_use_of_the_exempt_writer() {
+    let rel = "src/librarian/tools/delete.rs";
+    assert!(
+        EXEMPT.contains(&rel),
+        "{rel} is no longer exempt: drop this test"
+    );
+    let text = std::fs::read_to_string(repo_file(rel)).unwrap();
+    assert!(
+        forbidden_in(&text).is_some(),
+        "{rel}: the scan sees its live catalog use"
+    );
+}

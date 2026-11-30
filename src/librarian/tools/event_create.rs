@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::derived::query;
-use crate::librarian::text::event_text::{EventSource, EventText};
+use crate::librarian::text::event_text::{EventSource, EventText, TWIN_KINDS};
 
 fn any_value_schema(_g: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({})
@@ -156,9 +156,6 @@ pub(super) fn write_locks() -> &'static WriteLockRegistry {
 pub const REQUIRED_PAYLOAD_FIELDS: &[(&str, &[&str])] = &[
     ("note", &["text"]),
     ("reviewed", &[]),
-    ("status_change", &["to"]),
-    ("field_patch", &["field", "to"]),
-    ("superseded_by", &["target_artifact_id"]),
     ("external_signal", &["source_id", "summary"]),
     ("intent", &["hypothesis"]),
     ("verdict", &["outcome"]),
@@ -199,25 +196,6 @@ pub(crate) fn validate_payload(kind: &str, p: &Value) -> Result<()> {
                 .ok_or_else(|| LibrarianRecoverableError::new("note.text required"))?;
         }
         "reviewed" => { /* both fields optional */ }
-        "status_change" => {
-            obj.get("to")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| LibrarianRecoverableError::new("status_change.to required"))?;
-        }
-        "field_patch" => {
-            obj.get("field")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| LibrarianRecoverableError::new("field_patch.field required"))?;
-            obj.get("to")
-                .ok_or_else(|| LibrarianRecoverableError::new("field_patch.to required"))?;
-        }
-        "superseded_by" => {
-            obj.get("target_artifact_id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| {
-                    LibrarianRecoverableError::new("superseded_by.target_artifact_id required")
-                })?;
-        }
         "external_signal" => {
             obj.get("source_id")
                 .and_then(|v| v.as_str())
@@ -244,7 +222,9 @@ pub(crate) fn validate_payload(kind: &str, p: &Value) -> Result<()> {
                 ));
             }
         }
-        _ => unreachable!(),
+        // A kind with no text twin is refused by `event_create_derived::refuse_twinless` with the
+        // call that does the job; its payload is never read.
+        _ => {}
     }
     Ok(())
 }
@@ -305,14 +285,14 @@ fn parse_args(args: Value) -> Result<Args> {
             e,
             "event_create",
             "doc(action=\"event_create\") requires 'id', 'event.kind' and 'event.payload'",
-            "e.g. doc(action=\"event_create\", id=\"<key>\", event={kind: \"note\", payload: {\"text\": \"...\"}}). Required payload keys depend on kind: note->text, status_change->to, field_patch->field+to, verdict->outcome.",
+            "e.g. doc(action=\"event_create\", id=\"<key>\", event={kind: \"note\", payload: {\"text\": \"...\"}}). Required payload keys depend on kind: note->text, verdict->outcome.",
         )
     })?;
 
     if !ALLOWED_KINDS.contains(&a.kind.as_str()) {
         return Err(LibrarianRecoverableError::with_hint(
             format!("unknown event kind: {}", a.kind),
-            format!("allowed: {}", ALLOWED_KINDS.join(", ")),
+            format!("allowed: {}", TWIN_KINDS.join(", ")),
         ));
     }
     validate_payload(&a.kind, &a.payload)?;

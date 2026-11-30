@@ -38,7 +38,7 @@ fn flatten_event_args(args: &Value) -> Result<Value> {
         _ => {
             return Err(LibrarianRecoverableError::with_hint(
                 "doc(action=\"event_create\") requires an `event` object",
-                "event={kind: <note|reviewed|status_change|field_patch|superseded_by|external_signal|intent|verdict>, payload: {…}}",
+                "event={kind: <note|verdict|intent|reviewed|external_signal>, payload: {…}}",
             ));
         }
     };
@@ -421,7 +421,7 @@ impl Tool for Artifact {
                     "properties": {
                         "kind": {
                             "type": "string",
-                            "enum": super::event_create::ALLOWED_KINDS,
+                            "enum": crate::librarian::text::event_text::TWIN_KINDS,
                             "description": "event kind"
                         },
                         "payload": {

@@ -250,9 +250,8 @@ are refused, with the line to commit;
 so is an `id`, a link end, an event target or a 16-hex cite that only the old catalog
 holds, which is named instead by its key (a cite by its path); a file the key space keeps out
 has neither. A `create` writes the session's own
-checkout. A worktree write of an event
-lands on the row at the worktree path (made when there is none) and changes no row of the main checkout.
-A `link` or `append_entry` write (with or without `cites`) makes no row, in a worktree or the main checkout. `update` checks an entry-prefix
+checkout.
+An `event_create`, `link` or `append_entry` write (with or without `cites`) makes no row, in a worktree or the main checkout. `update` checks an entry-prefix
 claim against the documents of the checkout, in a worktree too. Once every checkout of its umbrellas has opted
 in, `reindex` and `create` make no rows (`create` with `augment` does). `delete` of a document
 whose file is gone drops its row at that path, and is refused when there is no row there.

@@ -220,10 +220,16 @@ async fn an_event_whose_twin_would_be_skipped_is_refused_naming_the_document_and
             LEDGER,
             json!({"kind": "status_change", "payload": {"to": "paused"}}),
         ),
+        // A refused kind is refused first: its payload is never read.
+        (
+            "plan",
+            PLAN,
+            json!({"kind": "status_change", "payload": {}}),
+        ),
     ];
     for (id, rel, ev) in no_twin {
         let remedy = if ev["kind"] == "superseded_by" {
-            "doc(action=\"link\", rel=\"supersedes\")"
+            "src_id=<the newer document>, dst_id=<this document>"
         } else {
             "doc(action=\"update\")"
         };
@@ -340,6 +346,7 @@ async fn a_status_change_on_an_entry_is_refused() {
     let calls = [
         json!({"kind": "status_change", "payload": {"to": "fixed"}}),
         json!({"kind": "field_patch", "payload": {"field": "title", "to": "Other"}}),
+        json!({"kind": "superseded_by", "payload": {"target_artifact_id": "x"}}),
     ];
     let refused = |msg: &str| {
         assert!(

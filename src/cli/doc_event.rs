@@ -74,7 +74,7 @@ pub struct CreateArgs {
     /// Artifact id this event is anchored to.
     #[arg(long = "id")]
     pub artifact_id: String,
-    /// Event kind (note, reviewed, status_change, field_patch, superseded_by, external_signal, intent, verdict).
+    /// Event kind (note, verdict, intent, reviewed, external_signal).
     #[arg(long)]
     pub kind: String,
     /// Payload as `@<file>`, `-`, or literal JSON string.

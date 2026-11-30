@@ -184,7 +184,7 @@ pub(super) fn refuse_twinless(
     if let Some(reason) = twin_kind_refusal(kind) {
         return Err(LibrarianRecoverableError::new(format!(
             "event_create: {shown} is not written: {reason}; {}",
-            twin_kind_remedy(kind)
+            twin_kind_remedy(ctx, path, kind)?
         )));
     }
     if let Some(reason) = read_by_a_program_refusal(ctx, path) {
@@ -197,16 +197,22 @@ pub(super) fn refuse_twinless(
 }
 
 /// What to do instead of recording an event of `kind`, a kind with no text twin.
-fn twin_kind_remedy(kind: &str) -> String {
-    match kind {
+fn twin_kind_remedy(ctx: &ToolContext, path: &std::path::Path, kind: &str) -> Result<String> {
+    Ok(match kind {
         "status_change" | "field_patch" => {
             "change a status or a field with doc(action=\"update\")".to_string()
         }
-        "superseded_by" => {
-            "supersede a document with doc(action=\"link\", rel=\"supersedes\")".to_string()
+        // This document is the superseded end of the link. A lifecycle entry takes no superseding
+        // link: its status is set by update and the successor is cited in its body.
+        "superseded_by" if super::places_as_entry(ctx, path)? => {
+            "set the status with doc(action=\"update\") and cite the successor in the entry body"
+                .to_string()
         }
+        "superseded_by" => "doc(action=\"link\", rel=\"supersedes\", src_id=<the newer document>, \
+             dst_id=<this document>) supersedes it"
+            .to_string(),
         _ => format!("record an event of kind {}", TWIN_KINDS.join(", ")),
-    }
+    })
 }
 
 /// E7b-1 R3: refuse, for an event with a text twin ([`refuse_twinless`] has judged its kind and the

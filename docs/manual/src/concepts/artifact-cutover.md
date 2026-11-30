@@ -737,10 +737,8 @@ is the repair above, and still drops the row.) A body write records no `field_pa
 `doc` write on an opted-in
 checkout holds the checkout write lock, `.codescout/checkout.lock`, for the whole call.
 
-Typed events, links and citations keep old-catalog rows, made on demand;
-`append_entry` allocates its id from the file. A write of an event, a link or a citation in a
-linked worktree makes a plain row at the worktree path for each document it names that has none
-(a citation names its ledger), and changes no row of the main checkout. `update`
+`event_create`, `link` and `append_entry` write no old-catalog row, in a worktree too;
+`append_entry` allocates its id from the file. `update`
 checks an entry-prefix claim against the documents of its checkout's index, in a worktree too.
 A `params` write is refused in every checkout.
 
