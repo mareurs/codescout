@@ -96,9 +96,8 @@ the ledger was compacted, and it is expected rather than drift.
 ### In a linked worktree
 
 In a linked worktree session `append_entry` allocates from the worktree's own file of the ledger.
-A call without `cites` makes no row at the worktree path. A call with `cites` rows the ledger for
-its `entry_cite` rows: the row at the worktree path (made when there is none), which changes no row of the main
-checkout. An entry id is
+A call, with or without `cites`, makes no row anywhere: it writes the worktree's file and changes no
+row of the main checkout. An entry id is
 ledger-wide state, so two worktrees that each append to the ledger can issue the same number. The
 merge of their branches shows it: a conflict where both put the section at one anchor, or, where the
 anchors differ, two definers of one token, which `doctor` reports as `entry_defined_twice`.
@@ -122,19 +121,19 @@ Each ref is resolved as one of:
 - a 16-hex artifact id of a document of this checkout's derived index (an id that only the old
   catalog holds, such as a document of another repository, is refused; cite a document of this
   checkout by its repo-relative path instead);
-- a `<slug>:<local>` entry id — `slug` being the artifact's lazily-assigned,
-  deduped, immutable slug (schema v9);
-- a unique `rel_path`.
+- a unique `rel_path` (a unique suffix of it is enough).
 
-The ledger's file is written first, and the resolved refs become `entry_cite` edges right after it,
-in one transaction; a failed edge write puts the ledger back. **An unresolvable or ambiguous ref
+A `<slug>:<local>` ref is read as a path: it finds no document and is refused as unresolved. The
+call writes the ledger's file only: the cites are written as the `**Cites:**` line of the section,
+and the checkout's derived index reads that line as an edge. No `entry_cite` row is written.
+**An unresolvable or ambiguous ref
 aborts the whole call** — the system
 declines to guess which `F-12` you meant rather than recording a wrong edge,
 because a wrong edge silently pollutes every context pack that walks the graph.
 
 A prose ledger (no `entry_collection`) takes `cites` the same way when the call also
 writes the section (`title`, `body` and `anchor_heading` together): the citations land in
-the section as a `**Cites:**` line and as the same edges. Without a section there is no
+the section as a `**Cites:**` line, which the derived index reads as the same edges. Without a section there is no
 text to carry them, so the call is refused with nothing reserved.
 
 ## Reading them back

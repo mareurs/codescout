@@ -626,8 +626,8 @@ async fn a_slug_local_cite_is_refused_as_unresolved() {
     assert_eq!(
         msg,
         format!(
-            "append_entry: cite `{entry}` did not resolve (hint: Use the 16-hex id of a document \
-             of this checkout, or a unique rel_path.)"
+            "append_entry: cite `{entry}` did not resolve (hint: Cite a document of this \
+             checkout by its repo-relative path; a unique suffix of it is enough.)"
         )
     );
     assert_eq!(std::fs::read(root.join(LEDGER)).unwrap(), before);
@@ -656,7 +656,7 @@ async fn a_cite_of_a_keyless_document_is_refused_before_any_write() {
 }
 
 #[tokio::test]
-async fn an_unresolvable_cite_is_refused_with_the_old_text_and_hint() {
+async fn an_unresolvable_path_cite_is_refused_with_the_cite_by_path_hint() {
     let (_tmp, root, ctx) = derived(&[(LEDGER, &plain_ledger())]);
     let before = std::fs::read(root.join(LEDGER)).unwrap();
 
@@ -664,8 +664,8 @@ async fn an_unresolvable_cite_is_refused_with_the_old_text_and_hint() {
 
     assert_eq!(
         msg,
-        "append_entry: cite `docs/nothing.md` did not resolve (hint: Use the 16-hex id of a \
-         document of this checkout, or a unique rel_path.)"
+        "append_entry: cite `docs/nothing.md` did not resolve (hint: Cite a document of this \
+         checkout by its repo-relative path; a unique suffix of it is enough.)"
     );
     assert_eq!(std::fs::read(root.join(LEDGER)).unwrap(), before);
 }

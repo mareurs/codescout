@@ -250,7 +250,7 @@ holds, which is named instead by its key (a cite by its path); a file the key sp
 has neither. A `create` writes the session's own
 checkout. A worktree write of an event
 lands on the row at the worktree path (made when there is none) and changes no row of the main checkout.
-A worktree `link` or `append_entry` (with or without `cites`) writes no row. A worktree refuses
+A `link` or `append_entry` write (with or without `cites`) makes no row, in a worktree or the main checkout. A worktree refuses
 an entry-prefix claim, and in the main checkout
 `update` applies it only to an existing row. Once every checkout of its umbrellas has opted
 in, `reindex` and `create` make no rows (`create` with `augment` does). `delete` of a document
