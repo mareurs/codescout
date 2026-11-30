@@ -23,4 +23,14 @@ when: next
 
 **Discovery of the tool (same prototype, claude-plugins facts 2da93edc, 583e875c, ec3e88aa).** Adoption of the whole-file tool in 18 runs per arm (Haiku and Sonnet, tasks H, K, L, n=3): nothing named 2, only the server named 15, one start-hint sentence added to the subagent prompt by a mod 18. Haiku scripts per run (H, K, L): 14.0, 9.3, 22.7 with nothing named; 7.3, 7.3, 10.0 with the server named; 6.7, 6.0, 6.7 with the hint. The description alone did not surface the tool; one sentence in the brief did. The SubagentStart pointer of codescout-companion is the channel for that sentence; a symbols argument would need no sentence beyond the symbols description.
 
+**Cost of the count (measured 2026-11-30 through the mod, which runs one references request per top-level symbol with 6 in parallel; csa on claude-plugins).**
+
+| file | symbols | symbols alone | rows without uses | rows with uses |
+|---|---|---|---|---|
+| register.ts | 43 | 266 ms | 397 ms, 3059 chars | 2639 ms, 3446 chars |
+| hook_helpers.py | 19 | 796 ms | 829 ms, 1596 chars | 1763 ms, 1769 chars |
+| consolidate.py | 55 | 228 ms | 624 ms, 4275 chars | 3311 ms, 4771 chars |
+
+The count adds about 1 to 2.7 s to a file of 19 to 55 symbols (roughly 50 ms per symbol) and about 10 to 15 percent to the output (about 9 characters a row). Decision: `with_uses` is on by default and `with_uses=false` skips the references pass for a caller that wants the rows only. A native pass inside codescout can reuse one LSP session, so the figures above are an upper bound. call_graph does not replace it: it takes one symbol per call and counts call edges, not references (call_graph on fmtCall gave the 8 callers, equal to references, but a constant or a type would give none).
+
 **Test:** the baseline tasks H and K (and C, I) on two models, n=3, in claude-plugins docs/boxes/codemode/codemode; a build with the new argument is compared on the same tasks: scripts per run, shape probes, number of per-symbol calls.
