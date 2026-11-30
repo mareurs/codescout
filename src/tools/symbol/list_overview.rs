@@ -371,6 +371,8 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
         // A file inside a linked worktree needs a server rooted at that worktree.
         let lsp_root = crate::util::path_security::lsp_root_for(&root, &full_path);
         let mut lsp_warming = false;
+        // The client the `uses` pass asks, kept because the retry below consumes its own.
+        let mut uses_client: Option<std::sync::Arc<dyn crate::lsp::ops::LspClientOps>> = None;
         let symbols = match crate::lsp::client_within_budget(
             ctx.lsp.clone(),
             raw_lang,
@@ -381,6 +383,7 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
         .await
         {
             Some(client) => {
+                uses_client = Some(client.clone());
                 let timer = LspTimer::start();
                 // I-4: single-retry on transient LSP-mux disconnect (covers Kotlin LSP
                 // eviction churn). Closure is idempotent — document_symbols is a pure
@@ -440,6 +443,9 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
         // no symbols for a non-empty source file we have a tree-sitter parser
         // for, fall over to AST extraction so the agent gets a usable result
         // instead of a silent empty array.
+        // Symbols the server answered, as opposed to a tree-sitter stand-in: only those have a
+        // server that has resolved them, so only those can be counted against it.
+        let lsp_symbols_empty = symbols.is_empty();
         let symbols = if symbols.is_empty() && ast::get_ts_language(raw_lang).is_some() {
             let has_source = std::fs::read_to_string(&full_path)
                 .map(|s| !s.trim().is_empty())
@@ -474,6 +480,29 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
         if include_docs {
             attach_docs_from_array(&mut json_symbols, &collect_docstrings(&full_path));
         }
+        // How many places use each top-level symbol, counted within a time budget
+        // (`overview_uses`). `with_uses=false` skips the pass; a tree-sitter overview has no
+        // resolved server to ask; a filtered row list no longer lines up with the symbols.
+        let with_uses = optional_bool_param(&input, "with_uses").unwrap_or(true);
+        let uses_note = match uses_client {
+            Some(client)
+                if with_uses
+                    && !lsp_warming
+                    && !lsp_symbols_empty
+                    && json_symbols.len() == symbols.len() =>
+            {
+                let pass = super::overview_uses::count_uses(
+                    &*client,
+                    &full_path,
+                    &lang,
+                    &symbols,
+                    super::overview_uses::USES_BUDGET,
+                )
+                .await;
+                super::overview_uses::attach_uses(&mut json_symbols, &pass)
+            }
+            _ => None,
+        };
 
         // Cap single-file results to prevent large files blowing the context window.
         let total = json_symbols.len();
@@ -518,6 +547,9 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
             let total = ov.total;
             let mut result = json!({ "file": relative_display_path(&full_path, &root), "symbols": json_symbols, "total": total });
             result["overflow"] = OutputGuard::overflow_json(&ov);
+            if let Some(note) = &uses_note {
+                result["uses_note"] = json!(note);
+            }
             if include_docs {
                 result["docstrings"] = json!(collect_docstrings(&full_path));
             }
@@ -535,6 +567,9 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
         // leaked `./`-prefixed and absolute paths verbatim.
         let mut result =
             json!({ "file": relative_display_path(&full_path, &root), "symbols": json_symbols });
+        if let Some(note) = &uses_note {
+            result["uses_note"] = json!(note);
+        }
         if include_docs {
             result["docstrings"] = json!(collect_docstrings(&full_path));
         }

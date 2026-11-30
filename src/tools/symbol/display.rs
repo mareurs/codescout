@@ -286,6 +286,9 @@ pub(super) fn format_overview_symbols(val: &Value) -> String {
                 .unwrap_or("served from tree-sitter — re-run shortly for LSP-grade detail");
             head_extra.push_str(&format!("[lsp warming] {hint}\n"));
         }
+        if let Some(note) = val["uses_note"].as_str() {
+            head_extra.push_str(&format!("[uses] {note}\n"));
+        }
         return insert_below_header(out, &head_extra);
     }
 
@@ -383,6 +386,16 @@ fn push_symbol_extras(out: &mut String, sym: &Value, indent: usize, with_body: b
     }
 }
 
+/// The `uses=` label of an overview row: the number, or `?` when the count is missing (the JSON
+/// carries `null`). A row without the field (a module, an `impl` block, a search hit, an overview
+/// with `with_uses=false`) has no label.
+fn uses_label(sym: &Value) -> Option<String> {
+    match sym.get("uses")? {
+        Value::Null => Some("uses=?".to_string()),
+        n => Some(format!("uses={n}")),
+    }
+}
+
 fn format_symbol_tree(out: &mut String, symbols: &[Value], indent: usize) {
     let max_kind_len = symbols
         .iter()
@@ -437,6 +450,10 @@ fn format_symbol_tree(out: &mut String, symbols: &[Value], indent: usize) {
         }
         out.push_str("  ");
         out.push_str(&line_range);
+        if let Some(uses) = uses_label(sym) {
+            out.push_str("  ");
+            out.push_str(&uses);
+        }
         if let Some(sig) = sym["signature"].as_str() {
             out.push_str("  ");
             out.push_str(sig);

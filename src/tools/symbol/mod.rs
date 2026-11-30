@@ -7,6 +7,7 @@ mod callers_check;
 mod display;
 mod edit_code;
 mod list_overview;
+mod overview_uses;
 mod references;
 pub(crate) mod references_page;
 mod scan_budget;
@@ -33,6 +34,9 @@ mod references_settle_tests;
 
 #[cfg(test)]
 mod references_page_tests;
+
+#[cfg(test)]
+mod overview_uses_tests;
 
 pub use call_graph::CallGraph;
 pub use edit_code::EditCode;
