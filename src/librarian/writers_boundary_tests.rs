@@ -1,8 +1,8 @@
 //! The live writers of the librarian (E8-1a) touch no old-catalog row.
 //!
 //! `WRITERS` lists the writer files of the slice. A file leaves `EXEMPT` when its writer no
-//! longer reads or writes the old catalog; from then on the code above its first `#[cfg(test)]`
-//! line may not name any token of `FORBIDDEN`.
+//! longer reads or writes the old catalog; from then on its code outside `#[cfg(test)]` modules
+//! may not name any token of `FORBIDDEN`.
 
 use std::path::Path;
 
@@ -38,44 +38,83 @@ const FORBIDDEN: &[&str] = &[
     "ensure_old_row",
     "refresh_old_row",
     "artifact_store",
+    "catalog::",
+    ".catalog",
+    "Catalog",
 ];
 
 fn repo_file(rel: &str) -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)
 }
 
-/// `text` without its test module: everything from the first `#[cfg(test)]` that is followed by
-/// `mod`. A `#[cfg(test)]` on anything else (a seam such as a `thread_local!` or a statement) is
-/// live code around it, so the scan goes on past it.
-fn live_part(text: &str) -> &str {
+/// `text` without its test modules: each `#[cfg(test)]` that is followed by a `mod` with a body
+/// is cut, by its brace span only, so code after it is still scanned. A `#[cfg(test)]` on anything
+/// else (a seam such as a `thread_local!`, a statement, or a bodiless `mod x;`) is live code around
+/// it, so the scan goes on past it.
+fn live_part(text: &str) -> String {
     const MARK: &str = "#[cfg(test)]";
+    let mut live = String::new();
     let mut from = 0;
     while let Some(at) = text[from..].find(MARK).map(|i| i + from) {
-        if opens_a_module(text[at + MARK.len()..].trim_start()) {
-            return &text[..at];
+        let after = at + MARK.len();
+        match test_module_len(&text[after..]) {
+            Some(len) => {
+                live.push_str(&text[from..at]);
+                from = after + len;
+            }
+            None => {
+                live.push_str(&text[from..after]);
+                from = after;
+            }
         }
-        from = at + MARK.len();
     }
-    text
+    live.push_str(&text[from..]);
+    live
 }
 
-/// Whether `after` (the text after a `#[cfg(test)]`) opens a module: `mod`, `pub mod` or a
-/// restricted `pub(crate) mod`.
-fn opens_a_module(after: &str) -> bool {
-    let rest = after.strip_prefix("pub").map_or(after, |rest| {
+/// The length of the module `after` (the text after a `#[cfg(test)]`) opens, up to and including
+/// its closing brace: `mod`, `pub mod` or a restricted `pub(crate) mod`, then a name and a `{`.
+/// `None` for anything else, a bodiless `mod name;` included. Braces are counted; an unclosed
+/// body runs to the end of the text.
+fn test_module_len(after: &str) -> Option<usize> {
+    let after_ws = after.trim_start();
+    let rest = after_ws.strip_prefix("pub").map_or(after_ws, |rest| {
         let rest = rest.trim_start();
         match rest.strip_prefix('(').and_then(|r| r.split_once(')')) {
             Some((_, tail)) => tail.trim_start(),
             None => rest,
         }
     });
-    rest.starts_with("mod ")
+    let rest = rest.strip_prefix("mod ")?.trim_start();
+    let rest = rest.trim_start_matches(|c: char| c.is_alphanumeric() || c == '_');
+    let rest = rest.trim_start();
+    if !rest.starts_with('{') {
+        return None;
+    }
+    let body_at = after.len() - rest.len();
+    let mut depth = 0usize;
+    for (i, c) in rest.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(body_at + i + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(after.len())
 }
 
 /// The first token of `FORBIDDEN` that the live part of `text` names.
 fn forbidden_in(text: &str) -> Option<&'static str> {
     let live = live_part(text);
-    FORBIDDEN.iter().copied().find(|token| live.contains(token))
+    FORBIDDEN
+        .iter()
+        .copied()
+        .find(|token| live.contains(*token))
 }
 
 #[test]
@@ -138,4 +177,41 @@ fn the_scan_sees_the_catalog_use_of_the_exempt_writer() {
         forbidden_in(&text).is_some(),
         "{rel}: the scan sees its live catalog use"
     );
+}
+
+/// A bodiless `#[cfg(test)] mod x;` declares a module in another file and cuts nothing: the code
+/// after it is live. Red under the rule that cut at the first `#[cfg(test)]` followed by `mod`.
+#[test]
+fn a_bodiless_test_module_declaration_cuts_nothing() {
+    let bodiless = "#[cfg(test)]\nmod tests;\nfn live() { ctx.catalog.lock(); }\n";
+    assert_eq!(forbidden_in(bodiless), Some("ctx.catalog"));
+    let pub_bodiless = "#[cfg(test)]\npub(crate) mod t;\nfn live() { old_row::x(); }\n";
+    assert_eq!(forbidden_in(pub_bodiless), Some("old_row::"));
+}
+
+/// Only the brace span of a test module is cut: code after it is scanned. Red under the rule that
+/// returned everything before the module and dropped the rest.
+#[test]
+fn code_after_an_inline_test_module_is_scanned() {
+    let after = "#[cfg(test)]\nmod tests {\n    fn t() { let _ = 1; }\n}\nfn live() { ensure_old_row(); }\n";
+    assert_eq!(forbidden_in(after), Some("ensure_old_row"));
+    let nested =
+        "#[cfg(test)]\nmod tests {\n    mod inner { fn t() { Catalog::x(); } }\n}\nfn live() {}\n";
+    assert_eq!(forbidden_in(nested), None);
+    let two = "#[cfg(test)]\nmod a { fn t() { Catalog::x(); } }\nfn live() {}\n#[cfg(test)]\nmod b { fn t() { Catalog::y(); } }\n";
+    assert_eq!(forbidden_in(two), None);
+}
+
+/// The catalog types and paths a converted writer may not name, beyond the old-row helpers.
+#[test]
+fn the_catalog_tokens_are_forbidden() {
+    for live in [
+        "fn f(c: &Catalog) {}",
+        "use crate::librarian::catalog::artifact;",
+        "fn f() { artifact::get(); catalog::x(); }",
+        "fn f(ctx: &C) { ctx.catalog.lock(); }",
+        "fn f(x: S) { x.catalog.y(); }",
+    ] {
+        assert!(forbidden_in(live).is_some(), "{live}");
+    }
 }
