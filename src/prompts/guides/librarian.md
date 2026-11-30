@@ -238,7 +238,7 @@ ledger is written. Both ends resolve over the checkout's own derived index, as a
 A checkout opts in by committing `/.codescout/derived.db*` in its root `.gitignore`. There
 `update` and `delete` resolve `id` as a key over the derived index and edit the file in the
 session's own checkout; from a linked worktree that is the worktree's file.
-Their only catalog write keeps an existing row at that path in step. `augment` resolves `id`
+`update` writes the file only. `delete`'s only catalog write keeps an existing row at that path in step. `augment` resolves `id`
 the same way and stores the augmentation in the row at that path, made on demand; a linked worktree refuses it.
 `append_entry` resolves `id` the same way and allocates from the ledger's file, so two
 worktrees can issue one id: the merge of their branches shows it, as a conflict at one anchor
@@ -250,9 +250,8 @@ holds, which is named instead by its key (a cite by its path); a file the key sp
 has neither. A `create` writes the session's own
 checkout. A worktree write of an event
 lands on the row at the worktree path (made when there is none) and changes no row of the main checkout.
-A `link` or `append_entry` write (with or without `cites`) makes no row, in a worktree or the main checkout. A worktree refuses
-an entry-prefix claim, and in the main checkout
-`update` applies it only to an existing row. Once every checkout of its umbrellas has opted
+A `link` or `append_entry` write (with or without `cites`) makes no row, in a worktree or the main checkout. `update` checks an entry-prefix
+claim against the documents of the checkout, in a worktree too. Once every checkout of its umbrellas has opted
 in, `reindex` and `create` make no rows (`create` with `augment` does). `delete` of a document
 whose file is gone drops its row at that path, and is refused when there is no row there.
 

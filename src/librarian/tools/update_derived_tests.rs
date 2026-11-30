@@ -1,6 +1,6 @@
 //! The derived arm of `doc(update)` (E6a Task 2b): on an opted-in checkout the call resolves its
-//! key over the derived index, edits the file in the session's own checkout, keeps an old row at
-//! the same path in step, forks nothing in a linked worktree and writes no `field_patch` event.
+//! key over the derived index, edits the file in the session's own checkout, reads and writes no old
+//! row, forks nothing in a linked worktree and writes no `field_patch` event.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -75,10 +75,6 @@ fn old_row(ctx: &ToolContext, root: &Path, rel: &str) -> ArtifactRow {
         .unwrap_or_else(|| panic!("no old row at {rel}"))
 }
 
-fn sha_of(path: &Path) -> String {
-    crate::librarian::util::sha_of_bytes(&std::fs::read(path).unwrap())
-}
-
 const ALPHA: &str = "docs/alpha.md";
 const BETA: &str = "docs/beta.md";
 
@@ -122,17 +118,17 @@ async fn update_by_key_edits_the_file_and_writes_no_old_row() {
     }
 }
 
-/// R4: the old row whose `abs_path` is the file moves (status, title, hash); the row of another
-/// file does not, and the row's id and other columns stay.
+/// R4 (E8-1a): an update writes no old row. The row at the file's path and the row of another file
+/// are as they were, whole, and none is inserted or deleted.
 #[tokio::test]
-async fn update_refreshes_the_old_row_at_the_same_path() {
+async fn update_leaves_every_old_row_as_it_was() {
     let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str()), (BETA, beta.as_str())]);
     let ctx = derived_ctx(
         plain(&root),
         &[row(&root, ALPHA, "spec"), row(&root, BETA, "spec")],
     );
-    let beta_before = old_row(&ctx, &root, BETA);
+    let (alpha_before, beta_before) = (old_row(&ctx, &root, ALPHA), old_row(&ctx, &root, BETA));
 
     update(
         &ctx,
@@ -142,12 +138,16 @@ async fn update_refreshes_the_old_row_at_the_same_path() {
     .await
     .unwrap();
 
-    let moved = old_row(&ctx, &root, ALPHA);
-    assert_eq!(moved.status, "fixed");
-    assert_eq!(moved.title.as_deref(), Some("Changed"));
-    assert_eq!(moved.file_sha256, sha_of(&root.join(ALPHA)));
-    assert!(moved.updated_at > 1, "updated_at moved");
-    assert_eq!(moved.kind, "spec");
+    let file = std::fs::read_to_string(root.join(ALPHA)).unwrap();
+    assert!(
+        file.contains("status: fixed") && file.contains("title: Changed"),
+        "{file}"
+    );
+    assert_eq!(
+        old_row(&ctx, &root, ALPHA),
+        alpha_before,
+        "the row at the path"
+    );
     assert_eq!(old_row(&ctx, &root, BETA), beta_before, "another row stays");
     assert_eq!(count(&ctx, "artifact"), 2, "no row was inserted or deleted");
 }
@@ -186,25 +186,26 @@ async fn update_in_a_worktree_session_edits_the_worktree_file_and_forks_nothing(
     assert_eq!(old_row(&ctx, &main, ALPHA), main_row, "the main row");
 }
 
-/// R3: a shadow row left by an earlier fork has the worktree's path, so the worktree update
-/// refreshes it; the main row still does not move.
+/// R3: a shadow row left by an earlier fork has the worktree's path; the worktree update leaves
+/// it, and the main row, as they were.
 #[tokio::test]
-async fn a_pre_e6a_shadow_row_is_refreshed_by_a_worktree_update() {
+async fn a_shadow_row_of_a_worktree_stays_as_it_was_after_a_worktree_update() {
     let alpha = spec_text("Alpha");
     let (_tmp, main, wt, project) = linked_worktree(&[(ALPHA, alpha.as_str())]);
     let ctx = derived_ctx(
         project,
         &[row(&main, ALPHA, "spec"), row(&wt, ALPHA, "spec")],
     );
-    let main_row = old_row(&ctx, &main, ALPHA);
+    let (main_row, shadow_before) = (old_row(&ctx, &main, ALPHA), old_row(&ctx, &wt, ALPHA));
 
     update(&ctx, "alpha", json!({"status": "fixed"}))
         .await
         .unwrap();
 
-    let shadow = old_row(&ctx, &wt, ALPHA);
-    assert_eq!(shadow.status, "fixed");
-    assert_eq!(shadow.file_sha256, sha_of(&wt.join(ALPHA)));
+    assert!(std::fs::read_to_string(wt.join(ALPHA))
+        .unwrap()
+        .contains("status: fixed"));
+    assert_eq!(old_row(&ctx, &wt, ALPHA), shadow_before, "the shadow row");
     assert_eq!(old_row(&ctx, &main, ALPHA), main_row, "the main row stays");
     assert_eq!(count(&ctx, "artifact"), 2);
     assert_eq!(count(&ctx, "events"), 0);
@@ -231,96 +232,101 @@ async fn a_body_update_writes_no_field_patch_event_on_a_derived_checkout() {
     );
 }
 
-/// R13 in a worktree: an entry-prefix claim refuses naming the
-/// main checkout, before anything is written, with and without a shadow row.
+const TRACKER_REL: &str = "docs/trackers/t.md";
+const TRACKER: &str = "---\nkind: tracker\ntitle: T\nstatus: active\nentry_prefix: R\n---\n\n# T\n\n## Template\n\n## R-1 — a\n\nfirst\n";
+
+/// An entry-prefix claim in a linked worktree is checked over the index of the worktree, as in the
+/// main checkout: a free prefix lands in the worktree's file, one another document holds is refused
+/// naming its owner below the git root, and nothing of it reads or writes a row, with a shadow row
+/// or without.
 #[tokio::test]
-async fn a_prefix_claim_in_a_worktree_update_is_refused_naming_the_main_checkout() {
+async fn a_prefix_claim_in_a_worktree_is_checked_over_the_index() {
     let alpha = spec_text("Alpha");
-    let (_tmp, main, wt, project) = linked_worktree(&[(ALPHA, alpha.as_str())]);
+    let (_tmp, main, wt, project) =
+        linked_worktree(&[(ALPHA, alpha.as_str()), (TRACKER_REL, TRACKER)]);
     for shadow in [false, true] {
         let mut rows = vec![row(&main, ALPHA, "spec")];
         if shadow {
             rows.push(row(&wt, ALPHA, "spec"));
         }
         let ctx = derived_ctx(project.clone(), &rows);
+        let snapshot = catalog_snapshot(&ctx, &main);
+
         let before = std::fs::read(wt.join(ALPHA)).unwrap();
-        for args in [json!({"action": "update", "id": "alpha",
-                   "patch": {"status": "fixed", "extra": {"entry_prefix": "Q"}}})]
-        {
-            let msg = refusal(Artifact.call(&ctx, args.clone()).await);
-            assert!(msg.contains("main checkout"), "{args}: {msg}");
-            assert_eq!(
-                std::fs::read(wt.join(ALPHA)).unwrap(),
-                before,
-                "{args}: file"
-            );
-        }
-        assert_eq!(count(&ctx, "events"), 0);
-        assert_eq!(count(&ctx, "artifact"), rows.len() as i64);
+        let msg = refusal(update(&ctx, "alpha", json!({"extra": {"entry_prefix": "R"}})).await);
+        assert!(
+            msg.contains("already taken") && msg.contains(TRACKER_REL),
+            "{msg}"
+        );
+        assert_eq!(std::fs::read(wt.join(ALPHA)).unwrap(), before, "file");
+
+        update(
+            &ctx,
+            "alpha",
+            json!({"status": "fixed", "extra": {"entry_prefix": "Q"}}),
+        )
+        .await
+        .unwrap();
+        let file = std::fs::read_to_string(wt.join(ALPHA)).unwrap();
+        assert!(
+            file.contains("entry_prefix: Q") && file.contains("status: fixed"),
+            "{file}"
+        );
+        assert!(
+            !std::fs::read_to_string(main.join(ALPHA))
+                .unwrap()
+                .contains("entry_prefix"),
+            "the main file"
+        );
+        assert_eq!(catalog_snapshot(&ctx, &main), snapshot, "no row moved");
+        // Back to its first text for the second pass.
+        std::fs::write(wt.join(ALPHA), &before).unwrap();
     }
 }
 
-const TRACKER_REL: &str = "docs/trackers/t.md";
-const TRACKER: &str = "---\nkind: tracker\ntitle: T\nstatus: active\nentry_prefix: R\n---\n\n# T\n\n## Template\n\n## R-1 — a\n\nfirst\n";
-
-/// R13 in the main checkout: a prefix claim applies to the old row at the
-/// document's path; a document with no row refuses it, with the file unchanged.
+/// An entry-prefix claim is checked over the documents of the index, with no old row for any of
+/// them: a prefix another document holds is refused naming it and leaves the file as it was; the
+/// document's own declaration, and a free prefix, apply.
 #[tokio::test]
-async fn a_prefix_claim_in_a_main_update_applies_to_the_existing_row_and_refuses_without_one() {
+async fn an_update_claiming_a_prefix_another_document_holds_is_refused_over_the_index() {
     let solo = spec_text("Solo");
     let (_tmp, root) = opted_in(&[
         (TRACKER_REL, TRACKER),
         ("docs/solo.md", solo.as_str()),
         ("docs/bare.md", solo.as_str()),
     ]);
-    let ctx = derived_ctx(
-        plain(&root),
-        &[
-            row(&root, TRACKER_REL, "tracker"),
-            row(&root, "docs/bare.md", "spec"),
-        ],
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    // Another document's prefix: refused, file unchanged.
+    let before = std::fs::read(root.join("docs/bare.md")).unwrap();
+    let msg = refusal(update(&ctx, "bare", json!({"extra": {"entry_prefix": "R"}})).await);
+    assert!(
+        msg.contains("already taken") && msg.contains(TRACKER_REL),
+        "{msg}"
     );
-    // With a row: the claim applies.
-    let out = Artifact
-        .call(
-            &ctx,
-            json!({"action": "update", "id": "t",
-                   "patch": {"extra": {"entry_prefix": "Q"}}}),
-        )
+    assert_eq!(std::fs::read(root.join("docs/bare.md")).unwrap(), before);
+
+    // The owner re-sending its own declaration is no conflict, and a free prefix applies.
+    update(&ctx, "t", json!({"extra": {"entry_prefix": "R"}}))
         .await
         .unwrap();
-    assert_eq!(out["updated"], json!(true), "{out}");
+    update(&ctx, "t", json!({"extra": {"entry_prefix": "Q"}}))
+        .await
+        .unwrap();
     assert!(std::fs::read_to_string(root.join(TRACKER_REL))
         .unwrap()
         .contains("entry_prefix: Q"));
 
-    // A claim another document owns is refused by the prefix-ownership check, file unchanged.
-    let before = std::fs::read(root.join("docs/bare.md")).unwrap();
+    // `Q` is now the tracker's: a second claimant is refused; with `R` released, one takes it.
     let msg = refusal(update(&ctx, "bare", json!({"extra": {"entry_prefix": "Q"}})).await);
     assert!(msg.contains("already taken"), "{msg}");
-    assert_eq!(std::fs::read(root.join("docs/bare.md")).unwrap(), before);
-
-    // No row at all: it is refused and the file stays.
-    let before = std::fs::read(root.join("docs/solo.md")).unwrap();
-    for args in
-        [json!({"action": "update", "id": "solo", "patch": {"extra": {"entry_prefix": "Z"}}})]
-    {
-        let msg = refusal(Artifact.call(&ctx, args.clone()).await);
-        assert!(
-            msg.contains("holds no record of this document"),
-            "{args}: {msg}"
-        );
-        assert_eq!(
-            std::fs::read(root.join("docs/solo.md")).unwrap(),
-            before,
-            "{args}"
-        );
-    }
-    // The patch's other fields apply without a row.
-    update(&ctx, "solo", json!({"status": "fixed"}))
+    update(&ctx, "solo", json!({"extra": {"entry_prefix": "R"}}))
         .await
         .unwrap();
-    assert_eq!(count(&ctx, "artifact"), 2, "still no row for the document");
+    assert!(std::fs::read_to_string(root.join("docs/solo.md"))
+        .unwrap()
+        .contains("entry_prefix: R"));
+    assert_eq!(count(&ctx, "artifact"), 0, "no row was made");
 }
 
 /// A refusal leaves the file byte-identical and the old catalog as it was: the shrink guard, a
@@ -457,15 +463,6 @@ async fn refusals_name_no_absolute_path() {
     ] {
         texts.push(refusal(update(ctx, id, patch).await));
     }
-    texts.push(refusal(
-        Artifact
-            .call(
-                &main_ctx,
-                json!({"action": "update", "id": "solo",
-                       "patch": {"extra": {"entry_prefix": "Z"}}}),
-            )
-            .await,
-    ));
     // A prefix another document owns: the owner is named below the git root, never by its
     // stored absolute path.
     let (_owner_tmp, owner_root) = opted_in(&[
@@ -615,11 +612,11 @@ fn ctx_with_rules(project: CurrentProject, rows: &[ArtifactRow]) -> ToolContext 
         .build()
 }
 
-/// A tag a classifier rule adds is in the derived index and in the old row, and in no file. A
-/// derived update keeps it on the refreshed row, for a body-only change and for a `tags` patch,
-/// which is what a reindex (either indexer) writes: the file's tags, then the rule's.
+/// A tag a classifier rule adds is in the derived index and in no file. A derived update keeps it
+/// in the index, for a body-only change and for a `tags` patch (the file's tags, then the rule's),
+/// writes it into no file, and leaves the old row, whatever tags it holds, as it was.
 #[tokio::test]
-async fn the_refresh_keeps_a_classifier_rule_tag_on_the_row() {
+async fn an_update_keeps_a_classifier_rule_tag_in_the_index_and_out_of_the_file() {
     let alpha = tagged_text(&["mine"]);
     let (_tmp, root) = opted_in(&[
         (".codescout/librarian.toml", RULES),
@@ -628,6 +625,7 @@ async fn the_refresh_keeps_a_classifier_rule_tag_on_the_row() {
     let mut seeded = row(&root, ALPHA, "spec");
     seeded.tags = vec!["mine".into(), "rule-tag".into()];
     let ctx = ctx_with_rules(plain(&root), &[seeded]);
+    let row_before = old_row(&ctx, &root, ALPHA);
     assert_eq!(
         indexed_tags(&root, ALPHA),
         ["mine", "rule-tag"],
@@ -638,7 +636,7 @@ async fn the_refresh_keeps_a_classifier_rule_tag_on_the_row() {
         .await
         .unwrap();
     assert_eq!(
-        sorted(old_row(&ctx, &root, ALPHA).tags),
+        indexed_tags(&root, ALPHA),
         ["mine", "rule-tag"],
         "a body-only update keeps the rule tag"
     );
@@ -651,17 +649,12 @@ async fn the_refresh_keeps_a_classifier_rule_tag_on_the_row() {
         file.contains("- other") && !file.contains("rule-tag"),
         "{file}"
     );
-    let tags = sorted(old_row(&ctx, &root, ALPHA).tags);
     assert_eq!(
-        tags,
+        sorted(indexed_tags(&root, ALPHA)),
         ["other", "rule-tag"],
         "a removed tag goes, the rule's stays"
     );
-    assert_eq!(
-        tags,
-        indexed_tags(&root, ALPHA),
-        "the row equals what the index derives"
-    );
+    assert_eq!(old_row(&ctx, &root, ALPHA), row_before, "the old row");
 }
 
 /// A document whose file name gives no key is named by its `rel_path` and by `id`, the handle the

@@ -6,8 +6,11 @@ use crate::librarian::catalog::Catalog;
 use crate::librarian::text::cites::with_cites;
 use crate::librarian::text::entry_section::{
     body_claimed_indices, body_entry_heading_level, cite_did_not_resolve, cite_is_ambiguous,
-    claims_an_owned_prefix, declared_prefixes_from_frontmatter, ledger_key_note,
-    prefix_owners_among, refuse_taken_prefixes_among, refuse_undeclared_prefix, PendingSection,
+    declared_prefixes_from_frontmatter, ledger_key_note, refuse_undeclared_prefix, PendingSection,
+};
+#[cfg(test)]
+use crate::librarian::text::entry_section::{
+    claims_an_owned_prefix, prefix_owners_among, refuse_taken_prefixes_among,
 };
 use crate::librarian::text::twin_write::find_unrecorded_section;
 use crate::librarian::tools::LibrarianRecoverableError;
@@ -156,6 +159,7 @@ pub struct AllocateOutcome {
 /// its entries still resolve to it, and a new ledger reusing the prefix would capture them
 /// as silent wrong edges — `T-1`…`T-12` bound ~65 citations of three retired ledgers into a
 /// new one that way (docs/issues/archive/2026-08-18-three-ledgers-own-prefix-t-kept-apart-only-by-zero-padding.md).
+#[cfg(test)]
 pub(crate) fn prefix_owners_under(
     conn: &rusqlite::Connection,
     root: &std::path::Path,
@@ -173,10 +177,9 @@ pub(crate) fn prefix_owners_under(
 /// The collision this closes is not a small-namespace problem — 37 prefixes are in use out
 /// of ~18,000 expressible — it is two authors picking the same mnemonic (`T` for tool, test
 /// and task), which nothing checked. Asked at every WRITE path that can declare a prefix:
-/// `doc(create)` and `rekey_prefix` read the owners from the checkout's derived index
-/// (`create::refuse_taken_prefixes_in_index`, through [`refuse_taken_prefixes_among`]), and
-/// `doc(update)` reads them from the old catalog's rows (through
-/// [`refuse_taken_prefixes_shown`]). A hand-edited frontmatter bypasses all three, which is what
+/// `doc(create)`, `doc(update)` and `rekey_prefix` read the owners from the checkout's derived
+/// index (`create::refuse_taken_prefixes_in_index`, through [`refuse_taken_prefixes_among`]). A
+/// hand-edited frontmatter bypasses all three, which is what
 /// `doctor`'s `entry_prefix_declared_twice` is for.
 ///
 /// Scoped to `declaring`'s git root, falling back to its directory outside a repository. A
@@ -186,9 +189,8 @@ pub(crate) fn prefix_owners_under(
 /// caught by `doctor` after the next reindex.
 ///
 /// This form reads the owners from the old catalog's rows, and is compiled for the tests of the
-/// policy only: `doc(update)` reads the same rows through [`refuse_taken_prefixes_shown`], and
-/// `doc(create)` and `rekey_prefix` read the derived index ([`refuse_taken_prefixes_among`]);
-/// each names the owners below the git root.
+/// policy only: `doc(create)`, `doc(update)` and `rekey_prefix` read the derived index
+/// ([`refuse_taken_prefixes_among`]) and name the owners below the git root.
 #[cfg(test)]
 pub(crate) fn refuse_taken_prefixes(
     conn: &rusqlite::Connection,
@@ -201,6 +203,7 @@ pub(crate) fn refuse_taken_prefixes(
 /// [`refuse_taken_prefixes`], naming each owner by `show(stored path)`: the derived arm shows
 /// owners below the git root, since a refusal of that arm names no absolute path. The identity
 /// gives [`refuse_taken_prefixes`]'s text exactly.
+#[cfg(test)]
 pub(crate) fn refuse_taken_prefixes_shown(
     conn: &rusqlite::Connection,
     declaring: &std::path::Path,

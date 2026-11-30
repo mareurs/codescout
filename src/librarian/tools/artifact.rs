@@ -224,7 +224,7 @@ impl Tool for Artifact {
                 },
                 "time_scope": {
                     "type": "string",
-                    "description": "create/update: temporal scope tag written to frontmatter + catalog (e.g. '2026-W25', a date, or 'dated_snapshot'). Filterable via find."
+                    "description": "create/update: temporal scope tag written to frontmatter (e.g. '2026-W25', a date, or 'dated_snapshot'). Filterable via find."
                 },
                 "extra": {
                     "type": "object",

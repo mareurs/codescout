@@ -1,5 +1,5 @@
 //! `doc(action="update")` on a lifecycle entry: a file that `layout::place` calls an entry is
-//! updated through `update_entry`, and the catalog row follows the file.
+//! updated through `update_entry`, and the derived index follows the file.
 
 use std::path::Path;
 
@@ -8,9 +8,7 @@ use serde_json::{json, Value};
 use tempfile::TempDir;
 
 use super::ToolContext;
-use crate::librarian::catalog::artifact;
 use crate::librarian::frontmatter;
-use crate::librarian::preview::row::TestArtifactRowBuilder;
 
 const README: &str = "docs/boxes/d/d/readme.md";
 const ENTRY: &str = "docs/boxes/d/d/2026-11-01-pick-x.md";
@@ -73,20 +71,11 @@ fn project(files: &[(&str, &str)]) -> TempDir {
     tmp
 }
 
-/// Write `text` at `rel` under `root` and give it a catalog row of `kind` and `status`, as a
-/// reindex would. Returns the row's id.
-fn seed(ctx: &ToolContext, root: &Path, rel: &str, text: &str, kind: &str, status: &str) -> String {
+/// Write `text` at `rel` under `root`. Returns the document's 16-hex id; no old-catalog row is made
+/// (an update reads none).
+fn seed(root: &Path, rel: &str, text: &str) -> String {
     write(root, rel, text);
-    let abs = root.join(rel);
-    let id = crate::librarian::ids::artifact_id_from_abs(&abs);
-    let row = TestArtifactRowBuilder::new(&id)
-        .with_abs_path(abs)
-        .with_kind(kind)
-        .with_status(status)
-        .with_title("Pick X")
-        .build();
-    artifact::upsert(&ctx.catalog.lock(), &row).unwrap();
-    id
+    crate::librarian::ids::artifact_id_from_abs(&root.join(rel))
 }
 
 async fn update(ctx: &ToolContext, id: &str, patch: Value) -> anyhow::Result<Value> {
@@ -97,8 +86,13 @@ async fn refusal(ctx: &ToolContext, id: &str, patch: Value) -> String {
     format!("{:#}", update(ctx, id, patch).await.unwrap_err())
 }
 
-fn row(ctx: &ToolContext, id: &str) -> crate::librarian::preview::row::ArtifactRow {
-    artifact::get(&ctx.catalog.lock(), id).unwrap().unwrap()
+/// The document the index of the checkout holds for `id`, after the update under test.
+async fn row(ctx: &ToolContext, id: &str) -> crate::librarian::derived::query::DocumentRow {
+    let project = super::derived_checkout_for_write(ctx).unwrap();
+    super::write_target::resolve_for_write(ctx, project, "id", id)
+        .await
+        .unwrap()
+        .row
 }
 
 /// A text shown to an agent: one `<problem>; <remedy>` pair.
@@ -114,7 +108,7 @@ fn has_line(text: &str, line: &str) -> bool {
 async fn a_status_update_sets_status_since_and_closed_through_the_tool() {
     let tmp = project(&[]);
     let ctx = mk_ctx(tmp.path());
-    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    let id = seed(tmp.path(), ENTRY, &open_entry());
 
     update(&ctx, &id, json!({"status": "done"})).await.unwrap();
 
@@ -127,16 +121,16 @@ async fn a_status_update_sets_status_since_and_closed_through_the_tool() {
         text.ends_with("## Decision\n\nWe pick X.\n"),
         "body kept: {text}"
     );
-    assert_eq!(row(&ctx, &id).status, "done");
+    assert_eq!(row(&ctx, &id).await.status, "done");
 }
 
-/// C2: after a status, title and tags update, the row holds what the FILE holds: the tags as
+/// C2: after a status, title and tags update, the index holds what the FILE holds: the tags as
 /// `update_entry` cleaned them, not as the patch sent them.
 #[tokio::test]
-async fn the_catalog_row_follows_the_file_after_an_entry_update() {
+async fn the_index_follows_the_file_after_an_entry_update() {
     let tmp = project(&[]);
     let ctx = mk_ctx(tmp.path());
-    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    let id = seed(tmp.path(), ENTRY, &open_entry());
 
     update(
         &ctx,
@@ -149,18 +143,14 @@ async fn the_catalog_row_follows_the_file_after_an_entry_update() {
     let text = read(tmp.path(), ENTRY);
     let fm = frontmatter::parse(&text).unwrap().0.unwrap();
     assert_eq!(fm.tags, ["b", "a"], "{text}");
-    let r = row(&ctx, &id);
+    let r = row(&ctx, &id).await;
     assert_eq!(r.status, "done");
     assert_eq!(r.title, fm.title);
     assert_eq!(r.title.as_deref(), Some("Pick Y"));
-    // The derived arm refreshes the row from the index, which keeps tags sorted.
+    // The index holds the file's tags, sorted.
     let mut file_tags = fm.tags.clone();
     file_tags.sort();
     assert_eq!(r.tags, file_tags);
-    assert_eq!(
-        r.file_sha256,
-        crate::librarian::util::sha_of_bytes(text.as_bytes())
-    );
 
     let found = super::find::call(&ctx, json!({"status": "done"}))
         .await
@@ -180,7 +170,7 @@ async fn the_catalog_row_follows_the_file_after_an_entry_update() {
 async fn a_body_only_edit_of_an_entry_applies() {
     let tmp = project(&[]);
     let ctx = mk_ctx(tmp.path());
-    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    let id = seed(tmp.path(), ENTRY, &open_entry());
 
     update(
         &ctx,
@@ -205,7 +195,7 @@ async fn a_body_only_edit_of_an_entry_applies() {
 async fn an_empty_extra_with_body_edits_applies_and_alone_is_refused() {
     let tmp = project(&[]);
     let ctx = mk_ctx(tmp.path());
-    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    let id = seed(tmp.path(), ENTRY, &open_entry());
 
     update(
         &ctx,
@@ -242,13 +232,13 @@ async fn an_entry_update_claiming_an_uncitable_prefix_is_refused() {
     let tmp = TempDir::new().unwrap();
     write(tmp.path(), README, &ledger);
     let ctx = mk_ctx(tmp.path());
-    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    let id = seed(tmp.path(), ENTRY, &open_entry());
 
     let text = refusal(&ctx, &id, json!({"extra": {"entry_prefix": "dctx"}})).await;
 
     assert!(text.contains("cannot be cited"), "{text}");
     assert_eq!(read(tmp.path(), ENTRY), open_entry(), "nothing written");
-    assert_eq!(row(&ctx, &id).status, "open");
+    assert_eq!(row(&ctx, &id).await.status, "open");
 }
 
 #[tokio::test]
@@ -256,30 +246,25 @@ async fn an_undeclared_status_is_refused_for_an_entry_and_not_for_a_tracker() {
     let tracker = "docs/trackers/notes.md";
     let tmp = project(&[]);
     let ctx = mk_ctx(tmp.path());
-    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    let id = seed(tmp.path(), ENTRY, &open_entry());
     let before = read(tmp.path(), ENTRY);
-    let row_before = row(&ctx, &id);
 
     let text = refusal(&ctx, &id, json!({"status": "bogus"})).await;
 
     assert!(text.contains("\"bogus\" is not declared"), "{text}");
     assert_one_remedy(&text);
     assert_eq!(read(tmp.path(), ENTRY), before, "the file is untouched");
-    assert_eq!(row(&ctx, &id), row_before, "the row is untouched");
 
     let tracker_id = seed(
-        &ctx,
         tmp.path(),
         tracker,
         "---\nkind: tracker\ntitle: Notes\nstatus: active\n---\n\n# Notes\n",
-        "tracker",
-        "active",
     );
     update(&ctx, &tracker_id, json!({"status": "bogus"}))
         .await
         .unwrap();
     assert!(has_line(&read(tmp.path(), tracker), "status: bogus"));
-    assert_eq!(row(&ctx, &tracker_id).status, "bogus");
+    assert_eq!(row(&ctx, &tracker_id).await.status, "bogus");
 }
 
 /// The route is the path, never the frontmatter `kind`.
@@ -287,7 +272,7 @@ async fn an_undeclared_status_is_refused_for_an_entry_and_not_for_a_tracker() {
 async fn an_entry_without_kind_entry_still_takes_the_entry_path() {
     let tmp = project(&[]);
     let ctx = mk_ctx(tmp.path());
-    let id = seed(&ctx, tmp.path(), ENTRY, &entry(OPEN_FIELDS), "spec", "open");
+    let id = seed(tmp.path(), ENTRY, &entry(OPEN_FIELDS));
 
     update(&ctx, &id, json!({"status": "done"})).await.unwrap();
 
@@ -304,12 +289,9 @@ async fn an_entry_with_kind_bug_gets_no_closed_stamp() {
     let tmp = project(&[]);
     let ctx = mk_ctx(tmp.path());
     let id = seed(
-        &ctx,
         tmp.path(),
         ENTRY,
         &entry(&format!("kind: bug\n{OPEN_FIELDS}")),
-        "bug",
-        "open",
     );
 
     update(&ctx, &id, json!({"status": "fixed"})).await.unwrap();
@@ -355,14 +337,7 @@ async fn closing_a_box_bug_without_a_fix_anchor_returns_the_advisory_and_still_w
     for status in ["fixed", "mitigated"] {
         let tmp = bugs_project();
         let ctx = mk_ctx(tmp.path());
-        let id = seed(
-            &ctx,
-            tmp.path(),
-            ENTRY,
-            &box_entry_text("bug", "open", ""),
-            "entry",
-            "open",
-        );
+        let id = seed(tmp.path(), ENTRY, &box_entry_text("bug", "open", ""));
 
         let v = update(&ctx, &id, json!({"status": status})).await.unwrap();
 
@@ -373,7 +348,11 @@ async fn closing_a_box_bug_without_a_fix_anchor_returns_the_advisory_and_still_w
         );
         let text = read(tmp.path(), ENTRY);
         assert!(has_line(&text, &format!("status: {status}")), "{text}");
-        assert_eq!(row(&ctx, &id).status, status, "the write must still happen");
+        assert_eq!(
+            row(&ctx, &id).await.status,
+            status,
+            "the write must still happen"
+        );
     }
 }
 
@@ -381,26 +360,16 @@ async fn closing_a_box_bug_without_a_fix_anchor_returns_the_advisory_and_still_w
 async fn a_box_bug_closed_with_its_anchor_or_as_wontfix_or_of_another_kind_gets_no_advisory() {
     let tmp = bugs_project();
     let ctx = mk_ctx(tmp.path());
-    let id = seed(
-        &ctx,
-        tmp.path(),
-        ENTRY,
-        &box_entry_text("bug", "open", ""),
-        "entry",
-        "open",
-    );
+    let id = seed(tmp.path(), ENTRY, &box_entry_text("bug", "open", ""));
     let v = update(&ctx, &id, json!({"status": "wontfix"}))
         .await
         .unwrap();
     assert!(v["fix_anchor_advisory"].is_null(), "wontfix: {v}");
 
     let id = seed(
-        &ctx,
         tmp.path(),
         "docs/boxes/d/d/2026-11-02-with-pair.md",
         &box_entry_text("bug", "open", FIX_PAIR),
-        "entry",
-        "open",
     );
     let v = update(&ctx, &id, json!({"status": "fixed"})).await.unwrap();
     assert!(
@@ -409,12 +378,9 @@ async fn a_box_bug_closed_with_its_anchor_or_as_wontfix_or_of_another_kind_gets_
     );
 
     let id = seed(
-        &ctx,
         tmp.path(),
         "docs/boxes/d/d/2026-11-03-no-commit.md",
         &box_entry_text("bug", "open", ""),
-        "entry",
-        "open",
     );
     let v = update(
         &ctx,
@@ -426,12 +392,9 @@ async fn a_box_bug_closed_with_its_anchor_or_as_wontfix_or_of_another_kind_gets_
     assert!(v["fix_anchor_advisory"].is_null(), "no_fix_commit: {v}");
 
     let id = seed(
-        &ctx,
         tmp.path(),
         "docs/boxes/d/d/2026-11-04-friction.md",
         &box_entry_text("friction", "open", ""),
-        "entry",
-        "open",
     );
     let v = update(&ctx, &id, json!({"status": "fixed"})).await.unwrap();
     assert!(
@@ -449,7 +412,7 @@ async fn one_call_repairs_a_stray_key_and_a_bad_status() {
         "kind: entry\nentry_kind: decision\ntitle: Pick X\nstatus: bogus\n\
          status_since: 2026-11-01\ncreated: 2026-11-01\nstray: x\n",
     );
-    let id = seed(&ctx, tmp.path(), ENTRY, &broken, "entry", "bogus");
+    let id = seed(tmp.path(), ENTRY, &broken);
 
     update(
         &ctx,
@@ -466,14 +429,14 @@ async fn one_call_repairs_a_stray_key_and_a_bad_status() {
         "the entry path wrote it: {text}"
     );
     assert!(!text.contains("\nstray:"), "{text}");
-    assert_eq!(row(&ctx, &id).status, "open");
+    assert_eq!(row(&ctx, &id).await.status, "open");
 }
 
 #[tokio::test]
 async fn owners_topic_and_time_scope_are_refused_on_an_entry() {
     let tmp = project(&[]);
     let ctx = mk_ctx(tmp.path());
-    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    let id = seed(tmp.path(), ENTRY, &open_entry());
     let before = read(tmp.path(), ENTRY);
 
     for (name, patch) in [
@@ -497,7 +460,7 @@ async fn owners_topic_and_time_scope_are_refused_on_an_entry() {
         text.contains("owners, topic, time_scope"),
         "names every one given: {text}"
     );
-    assert_eq!(row(&ctx, &id).status, "open");
+    assert_eq!(row(&ctx, &id).await.status, "open");
 }
 
 /// `entry_kind` is fixed: a document that does not parse as an entry, and an entry whose kind the
@@ -509,7 +472,7 @@ async fn an_unparsed_entry_and_an_undeclared_kind_are_refused_as_not_repairable(
     let unparsed = entry(
         "kind: entry\nentry_kind: decision\ntitle: Pick X\nstatus: open\ncreated: 2026-11-01\n",
     );
-    let id = seed(&ctx, tmp.path(), ENTRY, &unparsed, "entry", "open");
+    let id = seed(tmp.path(), ENTRY, &unparsed);
 
     let text = refusal(&ctx, &id, json!({"status": "done"})).await;
 
@@ -519,14 +482,14 @@ async fn an_unparsed_entry_and_an_undeclared_kind_are_refused_as_not_repairable(
     assert_eq!(read(tmp.path(), ENTRY), unparsed, "the file is untouched");
 
     let other = entry(&OPEN_FIELDS.replace("decision", "other"));
-    let id = seed(&ctx, tmp.path(), ENTRY, &other, "entry", "open");
+    let id = seed(tmp.path(), ENTRY, &other);
     let text = refusal(&ctx, &id, json!({"title": "Pick Y"})).await;
     assert!(text.contains("entry_kind \"other\""), "{text}");
     assert!(text.contains("an update cannot change it"), "{text}");
     assert_one_remedy(&text);
     assert_eq!(read(tmp.path(), ENTRY), other, "the file is untouched");
 
-    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    let id = seed(tmp.path(), ENTRY, &open_entry());
     let text = refusal(&ctx, &id, json!({"extra": {"entry_kind": "other"}})).await;
     assert!(text.contains("entry_kind is fixed"), "{text}");
     assert_one_remedy(&text);
@@ -537,7 +500,7 @@ async fn an_unparsed_entry_and_an_undeclared_kind_are_refused_as_not_repairable(
 async fn a_body_edit_and_a_status_change_in_one_call_both_apply() {
     let tmp = project(&[]);
     let ctx = mk_ctx(tmp.path());
-    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    let id = seed(tmp.path(), ENTRY, &open_entry());
 
     update(
         &ctx,
@@ -555,12 +518,7 @@ async fn a_body_edit_and_a_status_change_in_one_call_both_apply() {
     assert!(has_line(&text, &format!("closed: {}", today())), "{text}");
     assert!(text.contains("We pick Y."), "{text}");
     assert!(!text.contains("We pick X."), "{text}");
-    let r = row(&ctx, &id);
-    assert_eq!(r.status, "done");
-    assert_eq!(
-        r.file_sha256,
-        crate::librarian::util::sha_of_bytes(text.as_bytes())
-    );
+    assert_eq!(row(&ctx, &id).await.status, "done");
 }
 
 /// P-R1: an archived entry (`archived:` in its frontmatter) is not reopened in place.
@@ -572,7 +530,7 @@ async fn reopening_an_archived_entry_is_refused_and_names_the_archived_line() {
         "kind: entry\nentry_kind: decision\ntitle: Pick X\nstatus: done\n\
          status_since: 2026-11-02\ncreated: 2026-11-01\nclosed: 2026-11-02\narchived: 2026-11-03\n",
     );
-    let id = seed(&ctx, tmp.path(), ENTRY, &done, "entry", "done");
+    let id = seed(tmp.path(), ENTRY, &done);
 
     let text = refusal(&ctx, &id, json!({"status": "open"})).await;
 
@@ -583,7 +541,7 @@ async fn reopening_an_archived_entry_is_refused_and_names_the_archived_line() {
     );
     assert_one_remedy(&text);
     assert_eq!(read(tmp.path(), ENTRY), done, "the file is untouched");
-    assert_eq!(row(&ctx, &id).status, "done");
+    assert_eq!(row(&ctx, &id).await.status, "done");
 
     // A write that does not reopen it still goes through.
     update(&ctx, &id, json!({"title": "Pick X again"}))
@@ -610,7 +568,7 @@ async fn an_entry_in_an_ended_collection_is_updated_through_its_dir() {
     let tmp = TempDir::new().unwrap();
     write(tmp.path(), readme, &ended);
     let ctx = mk_ctx(tmp.path());
-    let id = seed(&ctx, tmp.path(), rel, &open_entry(), "entry", "open");
+    let id = seed(tmp.path(), rel, &open_entry());
 
     update(&ctx, &id, json!({"status": "done"})).await.unwrap();
 
@@ -632,7 +590,7 @@ async fn revisit_by_through_extra_redates_a_blocked_entry() {
         "kind: entry\nentry_kind: decision\ntitle: Pick X\nstatus: waiting\n\
          status_since: 2026-11-01\ncreated: 2026-11-01\nrevisit_by: {soon}\n"
     ));
-    let id = seed(&ctx, tmp.path(), ENTRY, &blocked, "entry", "waiting");
+    let id = seed(tmp.path(), ENTRY, &blocked);
 
     update(
         &ctx,
@@ -646,7 +604,7 @@ async fn revisit_by_through_extra_redates_a_blocked_entry() {
     assert!(has_line(&text, &format!("revisit_by: {later}")), "{text}");
     assert!(has_line(&text, "status: waiting"), "{text}");
     assert!(has_line(&text, "status_since: 2026-11-01"), "{text}");
-    assert_eq!(row(&ctx, &id).status, "waiting");
+    assert_eq!(row(&ctx, &id).await.status, "waiting");
 
     let past = today().checked_sub_days(Days::new(1)).unwrap();
     let text = refusal(
@@ -679,14 +637,14 @@ async fn a_non_entry_document_takes_todays_path_unchanged() {
         let tmp = project(&[]);
         let ctx = mk_ctx(tmp.path());
         let twin = format!("docs/notes/twin-{n}.md");
-        let id = seed(&ctx, tmp.path(), rel, text, "tracker", "active");
-        let twin_id = seed(&ctx, tmp.path(), &twin, text, "tracker", "active");
+        let id = seed(tmp.path(), rel, text);
+        let twin_id = seed(tmp.path(), &twin, text);
 
         update(&ctx, &id, patch.clone()).await.unwrap();
         update(&ctx, &twin_id, patch.clone()).await.unwrap();
 
         assert_eq!(read(tmp.path(), rel), read(tmp.path(), &twin), "{rel}");
-        let (r, t) = (row(&ctx, &id), row(&ctx, &twin_id));
+        let (r, t) = (row(&ctx, &id).await, row(&ctx, &twin_id).await);
         assert_eq!(
             (r.status, r.title, r.tags),
             (t.status, t.title, t.tags),
@@ -707,7 +665,7 @@ async fn an_update_in_a_worktree_reads_the_schema_from_the_worktree() {
     let ctx = super::testfixture::derived_ctx(project, &[]);
     // The row is the main checkout's, as a reindex there would make it; the update resolves it to
     // the worktree's own file and forks nothing.
-    let id = seed(&ctx, &main, ENTRY, &open_entry(), "entry", "open");
+    let id = seed(&main, ENTRY, &open_entry());
 
     update(&ctx, &id, json!({"status": "done"})).await.unwrap();
 
@@ -811,7 +769,7 @@ fn log_lines(text: &str) -> Vec<String> {
 async fn a_status_update_appends_one_log_item_through_the_tool() {
     let tmp = project(&[]);
     let ctx = mk_ctx(tmp.path());
-    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    let id = seed(tmp.path(), ENTRY, &open_entry());
     update(&ctx, &id, json!({"status": "done"})).await.unwrap();
     let log = log_lines(&read(tmp.path(), ENTRY));
     assert_eq!(log.len(), 1, "{log:?}");
@@ -825,7 +783,7 @@ async fn a_status_update_appends_one_log_item_through_the_tool() {
 async fn a_body_overwrite_and_body_edits_keep_the_log() {
     let tmp = project(&[]);
     let ctx = mk_ctx(tmp.path());
-    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    let id = seed(tmp.path(), ENTRY, &open_entry());
     update(
         &ctx,
         &id,
@@ -860,7 +818,7 @@ async fn a_body_overwrite_and_body_edits_keep_the_log() {
 async fn a_status_and_a_body_in_one_call_keep_the_new_item() {
     let tmp = project(&[]);
     let ctx = mk_ctx(tmp.path());
-    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    let id = seed(tmp.path(), ENTRY, &open_entry());
     update(
         &ctx,
         &id,
@@ -882,7 +840,7 @@ async fn a_status_and_a_body_in_one_call_keep_the_new_item() {
 async fn log_in_extra_is_refused_and_the_file_is_unchanged() {
     let tmp = project(&[]);
     let ctx = mk_ctx(tmp.path());
-    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    let id = seed(tmp.path(), ENTRY, &open_entry());
     let before = read(tmp.path(), ENTRY);
     let text = refusal(
         &ctx,
@@ -898,7 +856,7 @@ async fn log_in_extra_is_refused_and_the_file_is_unchanged() {
 async fn a_null_log_in_extra_cannot_wipe_an_existing_log() {
     let tmp = project(&[]);
     let ctx = mk_ctx(tmp.path());
-    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    let id = seed(tmp.path(), ENTRY, &open_entry());
     update(
         &ctx,
         &id,
@@ -917,7 +875,7 @@ async fn a_null_log_in_extra_cannot_wipe_an_existing_log() {
 async fn a_second_same_day_reconfirmation_changes_nothing_through_the_tool() {
     let tmp = project(&[]);
     let ctx = mk_ctx(tmp.path());
-    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    let id = seed(tmp.path(), ENTRY, &open_entry());
     update(&ctx, &id, json!({"status": "open"})).await.unwrap();
     let once = read(tmp.path(), ENTRY);
     let log = log_lines(&once);
@@ -939,7 +897,7 @@ async fn a_malformed_log_is_named_in_the_update_refusal() {
     let tmp = project(&[]);
     let ctx = mk_ctx(tmp.path());
     let broken = entry(&format!("kind: entry\n{OPEN_FIELDS}log: not a list\n"));
-    let id = seed(&ctx, tmp.path(), ENTRY, &broken, "entry", "open");
+    let id = seed(tmp.path(), ENTRY, &broken);
     let text = refusal(&ctx, &id, json!({"status": "done"})).await;
     assert!(text.contains("`log` is not a list"), "{text}");
     assert_eq!(read(tmp.path(), ENTRY), broken);
@@ -958,7 +916,7 @@ const PLAIN_REL: &str = "docs/notes/plain.md";
 
 /// An entry that `doc(update)` has moved to `waiting`, so its log holds one item.
 async fn waiting_entry(ctx: &ToolContext, root: &Path) -> (String, String) {
-    let id = seed(ctx, root, ENTRY, &open_entry(), "entry", "open");
+    let id = seed(root, ENTRY, &open_entry());
     update(
         ctx,
         &id,
@@ -1014,7 +972,7 @@ async fn a_field_patch_event_on_an_entrys_status_is_refused_and_the_file_is_unch
 async fn a_note_event_on_an_entry_still_works() {
     let tmp = project(&[]);
     let ctx = mk_ctx(tmp.path());
-    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    let id = seed(tmp.path(), ENTRY, &open_entry());
     event(&ctx, &id, "note", json!({"text": "a remark"}))
         .await
         .unwrap();
@@ -1024,7 +982,7 @@ async fn a_note_event_on_an_entry_still_works() {
 async fn a_status_change_event_on_a_non_entry_document_still_works() {
     let tmp = project(&[]);
     let ctx = mk_ctx(tmp.path());
-    let id = seed(&ctx, tmp.path(), PLAIN_REL, PLAIN, "tracker", "active");
+    let id = seed(tmp.path(), PLAIN_REL, PLAIN);
     event(&ctx, &id, "status_change", json!({"to": "done"}))
         .await
         .unwrap();
@@ -1036,8 +994,8 @@ async fn a_status_change_event_on_a_non_entry_document_still_works() {
 async fn a_supersedes_link_onto_an_entry_is_refused_and_the_entry_is_unchanged() {
     let tmp = project(&[]);
     let ctx = mk_ctx(tmp.path());
-    let src = seed(&ctx, tmp.path(), PLAIN_REL, PLAIN, "tracker", "active");
-    let dst = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    let src = seed(tmp.path(), PLAIN_REL, PLAIN);
+    let dst = seed(tmp.path(), ENTRY, &open_entry());
     let (src_before, dst_before) = (read(tmp.path(), PLAIN_REL), read(tmp.path(), ENTRY));
     let err = super::link::call(
         &ctx,
@@ -1063,15 +1021,8 @@ async fn a_supersedes_link_onto_an_entry_is_refused_and_the_entry_is_unchanged()
 async fn a_supersedes_link_onto_a_non_entry_document_still_works() {
     let tmp = project(&[]);
     let ctx = mk_ctx(tmp.path());
-    let src = seed(
-        &ctx,
-        tmp.path(),
-        "docs/notes/src.md",
-        PLAIN,
-        "tracker",
-        "active",
-    );
-    let dst = seed(&ctx, tmp.path(), PLAIN_REL, PLAIN, "tracker", "active");
+    let src = seed(tmp.path(), "docs/notes/src.md", PLAIN);
+    let dst = seed(tmp.path(), PLAIN_REL, PLAIN);
     super::link::call(
         &ctx,
         json!({"src_id": src, "dst_id": dst, "rel": "supersedes"}),
@@ -1119,7 +1070,7 @@ fn case_of(text: &str) -> Option<Value> {
 async fn entry_update_refuses_an_unfit_ref_it_sets() {
     let tmp = ref_project();
     let ctx = mk_ctx(tmp.path());
-    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    let id = seed(tmp.path(), ENTRY, &open_entry());
 
     let text = refusal(&ctx, &id, json!({"extra": {"case": "2026-11-09-nope"}})).await;
 
@@ -1133,7 +1084,7 @@ async fn entry_update_refuses_an_unfit_ref_it_sets() {
 async fn entry_update_stores_the_bare_key_of_a_wrapped_one() {
     let tmp = ref_project();
     let ctx = mk_ctx(tmp.path());
-    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    let id = seed(tmp.path(), ENTRY, &open_entry());
 
     let v = update(&ctx, &id, json!({"extra": {"case": "[[2026-11-01-a]]"}}))
         .await
@@ -1163,7 +1114,7 @@ async fn entry_update_stores_the_bare_key_of_a_wrapped_one() {
 async fn entry_update_does_not_check_a_ref_it_does_not_set() {
     let tmp = ref_project();
     let ctx = mk_ctx(tmp.path());
-    let id = seed(&ctx, tmp.path(), ENTRY, &stale_entry(), "entry", "open");
+    let id = seed(tmp.path(), ENTRY, &stale_entry());
 
     update(&ctx, &id, json!({"title": "Pick Y"}))
         .await
@@ -1183,7 +1134,7 @@ async fn entry_update_does_not_check_a_ref_it_does_not_set() {
 async fn entry_update_deletes_a_stale_ref_without_checking_it() {
     let tmp = ref_project();
     let ctx = mk_ctx(tmp.path());
-    let id = seed(&ctx, tmp.path(), ENTRY, &stale_entry(), "entry", "open");
+    let id = seed(tmp.path(), ENTRY, &stale_entry());
 
     update(&ctx, &id, json!({"extra": {"case": null}}))
         .await

@@ -731,18 +731,17 @@ the old catalog holds is refused, in any of those fields, led by the field. The 
 on the file the text goes into: a worktree copy that is a ledger refuses a note although the main
 checkout's file is a plain document.
 
-The only write to the old catalog is the existing row whose path is the file's: `update`
-refreshes its status, title, owners, tags, hash and times, and `delete` removes it with its
-events, links and vectors. Neither creates a row, and in a worktree neither touches the main
+`update` writes no old-catalog row. `delete` removes the existing row whose path is the file's,
+with its events, links and vectors; it creates none, and in a worktree it does not touch the main
 checkout's row. A body write records no `field_patch` event. Every `doc` write on an opted-in
 checkout holds the checkout write lock, `.codescout/checkout.lock`, for the whole call.
 
 Typed events, links and citations keep old-catalog rows, made on demand;
 `append_entry` allocates its id from the file. A write of an event, a link or a citation in a
 linked worktree makes a plain row at the worktree path for each document it names that has none
-(a citation names its ledger), and changes no row of the main checkout. A
-worktree refuses an entry-prefix claim; in the main checkout `update`
-applies it only to an existing row. A `params` write is refused in every checkout.
+(a citation names its ledger), and changes no row of the main checkout. `update`
+checks an entry-prefix claim against the documents of its checkout's index, in a worktree too.
+A `params` write is refused in every checkout.
 
 Once every checkout of a repository's umbrellas has opted in, its rows are not kept: `reindex`
 skips its old phase (`old_phase_skipped`), `create` writes no row unless `augment` is set, and

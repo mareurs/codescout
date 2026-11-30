@@ -22,7 +22,6 @@ const WRITERS: &[&str] = &[
 
 /// The writers not yet converted. Each later task deletes its path from this list.
 const EXEMPT: &[&str] = &[
-    "src/librarian/tools/update.rs",
     "src/librarian/tools/lifecycle_anchors.rs",
     "src/librarian/tools/delete.rs",
     "src/librarian/tools/event_create_derived.rs",

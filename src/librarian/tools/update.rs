@@ -223,50 +223,6 @@ fn try_preserving_frontmatter_patch(doc: &str, patch: &UpdatePatch) -> Option<St
     spliced.then_some(out)
 }
 
-/// The file half of an update landed on disk; the catalog half then failed. Returns a
-/// `RecoverableError` naming BOTH facts, because the bare rusqlite error this replaces
-/// answers "did anything happen?" and invites exactly the wrong remedy: retrying
-/// `body_edits` blind duplicates the already-applied change (the content is not
-/// idempotent to re-splice), while the catalog row — including `file_sha256` — never
-/// caught up to what is actually on disk. The file is named by `shown` (its path below the git
-/// root, never an absolute path).
-///
-/// `is_locked` narrows the WORDING, not the WRAPPING: a lock-contention failure is the
-/// common transient case (safe to retry after checking file state), so its hint says so
-/// explicitly; every other cause still gets the same "the file already changed, do not
-/// blindly retry" framing, because the ordering hazard is identical regardless of why
-/// the catalog write failed.
-/// docs/issues/archive/2026-09-11-doc-update-writes-the-file-then-fails-the-catalog-and-reports-only-the-failure.md
-fn file_written_but_catalog_failed_naming(e: anyhow::Error, shown: &str) -> anyhow::Error {
-    let is_locked = e.downcast_ref::<rusqlite::Error>().is_some_and(|re| {
-        matches!(re, rusqlite::Error::SqliteFailure(inner, _)
-            if inner.code == rusqlite::ErrorCode::DatabaseBusy)
-    });
-    let hint = if is_locked {
-        format!(
-            "The file at {} was already written; the catalog record failed because the \
-             database was locked (a concurrent writer held it past the busy timeout) — this is \
-             usually transient. Do NOT retry the same patch blind: read the file first to \
-             confirm whether the edit already landed (it did), then wait and retry the whole \
-             call only if the file shows no change. Underlying error: {e}",
-            shown
-        )
-    } else {
-        format!(
-            "The file at {} was already written; the catalog record failed to save, so its \
-             row (including file_sha256) does not yet reflect the new content. Do NOT retry the \
-             same patch blind — re-applying body_edits against a file that already has them \
-             duplicates the change. Read the file first to confirm what landed. Underlying \
-             error: {e}",
-            shown
-        )
-    };
-    super::LibrarianRecoverableError::with_hint(
-        "doc(action=\"update\") wrote the file but the catalog record failed",
-        hint,
-    )
-}
-
 /// Apply a batch of edit-markdown-shaped body edits to `working` in sequence.
 /// Mirrors the batch semantics of `edit_file`'s heading-addressed `edits=[...]`. Used by
 /// `doc(update, patch={body_edits: [...]})` to provide surgical body
@@ -575,28 +531,19 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     // `id` is the text the caller typed (the door leaves it, E6a-R2) and the derived index names
     // the document. A refusal of the guard or the resolver is the answer: the write goes to the
-    // checkout's files and its derived index, and nowhere else (E7c-1, R1, R2).
+    // checkout's files and its derived index, and nowhere else (E7c-1, R1, R2). The resolver's
+    // own index read is handed back, so the document's augmentation is read from the same refresh.
     let project = super::derived_checkout_for_write(ctx)?;
-    let target = super::write_target::resolve_for_write(ctx, project, "id", &a.id).await?;
-    call_derived(ctx, project, a, target, corrections).await
-}
-
-/// The patch fields of `a` that live in the old catalog and have no home in the file: an
-/// entry-prefix claim of `extra` (checked against the other owners the catalog knows). The derived arm applies them to the old row at the
-/// document's path, and refuses them when there is none or in a linked worktree (E6a-R13).
-fn catalog_only_fields(a: &Args) -> Vec<&'static str> {
-    let mut fields = Vec::new();
-    let claims = |extra: &std::collections::BTreeMap<String, Value>| {
-        crate::librarian::text::entry_section::claimed_prefixes(extra)
-            .iter()
-            .any(|p| {
-                !crate::librarian::text::entry_section::SHARED_ENTRY_PREFIXES.contains(&p.as_str())
-            })
-    };
-    if a.patch.extra.as_ref().is_some_and(claims) {
-        fields.push("extra (an entry-prefix claim)");
-    }
-    fields
+    let (fresh, mut targets) = super::write_target::resolve_many(
+        ctx,
+        project,
+        &[("id", super::write_target::FieldRole::Subject, &a.id)],
+    )
+    .await?;
+    let target = targets.remove(0);
+    let aug = crate::librarian::derived::query::augmentation_of(&fresh.conn, &target.rel_path)?;
+    drop(fresh);
+    call_derived(ctx, project, a, target, aug, corrections).await
 }
 
 /// The derived arm of `update` (E6a): the document is a [`WriteTarget`] of the checkout's derived
@@ -604,16 +551,14 @@ fn catalog_only_fields(a: &Args) -> Vec<&'static str> {
 ///
 /// - The file edit is [`prepare_file_edit`] over the index's facts of the document; the frontmatter
 ///   `id:` the file already holds stays, and none is minted or seeded from a row id.
-/// - The old catalog is touched in one place: the row whose `abs_path` is the file, if there is one
-///   ([`old_row::refresh_old_row_if_present`](super::old_row::refresh_old_row_if_present)). No row is
-///   inserted, forked or deleted; in a linked-worktree session nothing is forked (no shadow row,
-///   `worktree_fork` event or `worktree_of` link), and a shadow row from before is refreshed.
-/// - An entry-prefix claim has no home in the file: the main checkout applies
-///   it to the existing row and refuses when there is none, and a linked worktree refuses naming
-///   the main checkout, before anything is written (E6a-R13). `patch.params` never reaches this
-///   arm: `call` refuses it first.
-/// - A body change writes no `field_patch` event: the file and git are the record, and the only
-///   catalog write is the refresh of an existing row at the same path (E6a-R5).
+/// - No old-catalog row is read or written: the file is the only thing the call changes, in a
+///   main checkout and in a linked worktree alike. The document's append mode and history cap come
+///   in as `aug`, read from the index the resolver refreshed.
+/// - An entry-prefix claim of `extra` is merged into the file's frontmatter like any field; before
+///   anything is written it is checked against the other documents of the index
+///   ([`create::refuse_taken_prefixes_in_index`](super::create::refuse_taken_prefixes_in_index)).
+///   `patch.params` never reaches this arm: `call` refuses it first.
+/// - A body change writes no `field_patch` event: the file and git are the record.
 ///
 /// The answer names the document by its key, and by `id` only where a key cannot address it
 /// ([`written_names`](super::written_names)); a document with no key is named by `rel_path` and
@@ -623,32 +568,17 @@ async fn call_derived(
     project: &crate::librarian::current_project::CurrentProject,
     mut a: Args,
     target: super::write_target::WriteTarget,
+    aug: Option<crate::librarian::derived::query::AugmentationRecord>,
     corrections: Vec<String>,
 ) -> Result<Value> {
-    use super::old_row;
     let rel = target.rel_path.as_str();
-    let row_id = {
-        let cat = ctx.catalog.lock();
-        old_row::row_id_at(&cat, &target.abs_path)?
-    };
 
-    let catalog_fields = catalog_only_fields(&a);
-    if !catalog_fields.is_empty() {
-        let named = catalog_fields.join(", ");
-        if project.main_root.is_some() {
-            return Err(super::old_row::refuse_catalog_only_in_worktree(
-                "update", rel, &named,
-            ));
-        }
-        if row_id.is_none() {
-            return Err(super::LibrarianRecoverableError::with_hint(
-                format!(
-                    "doc(action=\"update\") on `{rel}` cannot apply {named}: it is kept in the old \
-                     catalog, which holds no record of this document"
-                ),
-                "The patch's other fields apply without it: send them alone. Nothing has been written.",
-            ));
-        }
+    // One owner per prefix per repository, over the documents of the index. The document's own
+    // path is excluded inside, so re-sending its own declaration is not a conflict. Before any
+    // byte is written.
+    if let Some(extra) = &a.patch.extra {
+        let prefixes = crate::librarian::text::entry_section::claimed_prefixes(extra);
+        super::create::refuse_taken_prefixes_in_index(project, &target.abs_path, &prefixes).await?;
     }
 
     let facts = DocFacts {
@@ -662,18 +592,7 @@ async fn call_derived(
         consumed_subsections,
         untouched_rows,
         understood,
-    } = {
-        let guard = row_id.is_some().then(|| ctx.catalog.lock());
-        let probe = match (guard.as_deref(), row_id.as_deref()) {
-            (Some(cat), Some(id)) => Some(CatalogProbe {
-                cat,
-                id,
-                show_below: &project.git_root,
-            }),
-            _ => None,
-        };
-        prepare_file_edit(ctx, &facts, rel, probe, &mut a.patch, a.force)?
-    };
+    } = { prepare_file_edit(ctx, &facts, rel, aug.as_ref(), &mut a.patch, a.force)? };
 
     crate::librarian::util::write_catalogued_file(
         &super::managed_roots(ctx),
@@ -681,11 +600,6 @@ async fn call_derived(
         &new_content,
     )?;
 
-    // From here the file has changed: a failure of the catalog half says so (`rel` names the file).
-    old_row::refresh_old_row_if_present(ctx, &target)
-        .map_err(|e| file_written_but_catalog_failed_naming(e, rel))?;
-
-    // No catalog lock is held past this point: the names may run git.
     let mut out = json!({"updated": true});
     match super::written_names(ctx, project, &target.abs_path, false) {
         Some(names) => {
@@ -762,7 +676,7 @@ fn add_report(out: &mut Value, r: Report) {
 }
 
 /// What the file-edit body of `update` ([`prepare_file_edit`]) reads about the document it edits,
-/// and no more: the body never reads a catalog row's fields. Built from the document's row of the
+/// and no more: the body reads no old-catalog row. Built from the document's row of the
 /// derived index (`call_derived`).
 #[derive(Debug, Clone)]
 pub(crate) struct DocFacts {
@@ -773,17 +687,7 @@ pub(crate) struct DocFacts {
     pub status: String,
 }
 
-/// The catalog and the id of the row whose augmentation the file-edit body reads (append mode,
-/// history cap, the params schema) and whose repository the entry-prefix claims are checked in.
-#[derive(Clone, Copy)]
-struct CatalogProbe<'a> {
-    cat: &'a crate::librarian::catalog::Catalog,
-    id: &'a str,
-    /// The git root a refusal names paths below instead of by their stored absolute spelling.
-    show_below: &'a std::path::Path,
-}
-
-/// `stored` (an `abs_path` as the catalog spells it) shown below `root`; a path outside `root`
+/// `stored` (an absolute path as a prefix owner is spelled) shown below `root`; a path outside `root`
 /// is shown by its file name, so no refusal of `update` names an absolute path.
 pub(super) fn shown_below(root: &std::path::Path, stored: &str) -> String {
     let root = crate::util::fs::RepoPath::from(root).into_string();
@@ -804,47 +708,17 @@ struct FileEdit {
     understood: Vec<String>,
 }
 
-/// The augmentation of the row `probe` names; `None` without a row or an augmentation.
-fn augmentation_of(
-    probe: Option<CatalogProbe<'_>>,
-) -> Result<Option<crate::librarian::catalog::augmentation::AugmentationRow>> {
-    match probe {
-        Some(probe) => crate::librarian::catalog::augmentation::get(probe.cat, probe.id),
-        None => Ok(None),
-    }
-}
-
-/// One owner per prefix per repository: the claims `extra` makes, checked against the catalog
-/// `probe` names. The artifact's own path is excluded inside, so re-sending its own declaration is
-/// not a conflict. Without a row there is no catalog to check against; `call_derived` refuses a
-/// claim before it reaches here.
-fn refuse_taken_prefixes_of(
-    probe: Option<CatalogProbe<'_>>,
-    full: &std::path::Path,
-    extra: &std::collections::BTreeMap<String, Value>,
-) -> Result<()> {
-    let Some(probe) = probe else {
-        return Ok(());
-    };
-    let prefixes = crate::librarian::text::entry_section::claimed_prefixes(extra);
-    crate::librarian::catalog::augmentation::refuse_taken_prefixes_shown(
-        &probe.cat.conn,
-        full,
-        &prefixes,
-        &|stored| shown_below(probe.show_below, stored),
-    )
-}
-
 /// The file-edit body of `update`: everything up to the write. Reads the file of `facts`, applies
 /// `patch` to its text and runs every refusal that must come before a write, so a refusal leaves
 /// the file byte-identical. `patch` is changed as the body clears the fields an entry update took
 /// and adds the `closed` stamp of a closed bug. `shown_path` names the file in a refusal.
-/// `probe` is the catalog row the body consults, `None` when the document has none.
+/// `aug` is the document's augmentation shape (append mode, history cap) as the index holds it,
+/// `None` when it declares none.
 fn prepare_file_edit(
     ctx: &ToolContext,
     facts: &DocFacts,
     shown_path: &str,
-    probe: Option<CatalogProbe<'_>>,
+    aug: Option<&crate::librarian::derived::query::AugmentationRecord>,
     patch: &mut UpdatePatch,
     force: bool,
 ) -> Result<FileEdit> {
@@ -882,11 +756,6 @@ fn prepare_file_edit(
         .unwrap_or_default();
     let original = match &entry {
         Some(entry) => {
-            // The one guard on `extra` below that `entry_update` does not run, run before `extra`
-            // is cleared.
-            if let Some(extra) = &patch.extra {
-                refuse_taken_prefixes_of(probe, &full, extra)?;
-            }
             patch.status = None;
             patch.title = None;
             patch.tags = None;
@@ -974,10 +843,6 @@ fn prepare_file_edit(
     // that names the right parameter beats answering it with silence.
     if let Some(extra) = &patch.extra {
         super::create::reject_reserved_extra_keys(extra, super::create::ExtraKeySurface::Update)?;
-        // One owner per prefix per repository. `cat` is already held here — the catalog
-        // mutex is parking_lot's, not reentrant, so re-locking would deadlock. The artifact's
-        // own path is excluded inside, so re-sending its own declaration is not a conflict.
-        refuse_taken_prefixes_of(probe, &full, extra)?;
         // The rule `create` applies to a bug's `opened` (see `create::is_iso_date`): the gate
         // refuses anything but a `YYYY-MM-DD` date, and `merge_extra` upserts whatever it is
         // given. A `null` is refused too, since it would delete the key the gate requires.
@@ -1009,7 +874,7 @@ fn prepare_file_edit(
         let has_block = fm_opt.is_some();
         let mut fm = fm_opt.unwrap_or_default();
         apply_frontmatter_patch(&mut fm, patch);
-        let actual_body = match augmentation_of(probe)? {
+        let actual_body = match aug {
             Some(aug) if aug.append_mode => {
                 let date = chrono::Utc::now().format("%Y-%m-%d").to_string();
                 let mut appended = format!("## {date}\n\n{new_body}\n\n{}", old_body.trim_start());
@@ -1075,10 +940,8 @@ fn prepare_file_edit(
     // nothing for the guard beyond two length counts.
     if body_changing && !force {
         if let Some(report) = crate::util::shrink_guard::check(&original, &new_content) {
-            let allow_history_trim = matches!(
-                augmentation_of(probe)?,
-                Some(aug) if aug.append_mode && aug.history_cap.is_some()
-            );
+            let allow_history_trim =
+                matches!(aug, Some(aug) if aug.append_mode && aug.history_cap.is_some());
             if !allow_history_trim {
                 return Err(super::LibrarianRecoverableError::with_hint(
                     format!(
@@ -1275,8 +1138,6 @@ fn trim_history(body: &str, cap: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact;
-    use crate::librarian::catalog::augmentation;
     use crate::librarian::catalog::Catalog;
     use crate::librarian::tools::TestToolContextBuilder;
     use crate::librarian::workspace::Root;
@@ -1294,12 +1155,6 @@ mod tests {
     /// the checkout are kept and a `create` writes its row (`rows_kept_umbrella`).
     fn mk_rowed_ctx(tmp_root: std::path::PathBuf) -> ToolContext {
         mk_ctx_in(tmp_root, Catalog::open_in_memory().unwrap(), true)
-    }
-
-    /// [`mk_rowed_ctx`] over `catalog`, for a test whose instrument is the catalog itself (an
-    /// on-disk one a second connection can lock).
-    fn mk_ctx_with(tmp_root: std::path::PathBuf, catalog: Catalog) -> ToolContext {
-        mk_ctx_in(tmp_root, catalog, true)
     }
 
     fn mk_ctx_in(tmp_root: std::path::PathBuf, catalog: Catalog, rows_kept: bool) -> ToolContext {
@@ -1337,6 +1192,66 @@ mod tests {
         ctx
     }
 
+    /// The no-row twin of every test above, on a checkout that DOES keep old rows (`rows_kept_umbrella`):
+    /// an update writes the file and leaves the row of the document, and every other table, as they
+    /// were. Red on a writer that refreshes the row (its `file_sha256` and `status` would move).
+    #[tokio::test]
+    async fn an_update_in_a_rows_kept_checkout_leaves_the_old_row_as_it_was() {
+        let tmp = TempDir::new().unwrap();
+        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
+            &ctx,
+            serde_json::json!({
+                "repo": "r", "rel_path": "doc.md",
+                "kind": "spec", "title": "Old", "body": "content"
+            }),
+        )
+        .await
+        .unwrap();
+        let id = made_id(&ctx, &v);
+        let root = ctx.current_project.as_deref().unwrap().git_root.clone();
+        let row_before = crate::librarian::catalog::artifact::get(&ctx.catalog.lock(), &id)
+            .unwrap()
+            .expect("the seed made the old row");
+        let snapshot = crate::librarian::tools::testfixture::catalog_snapshot(&ctx, &root);
+
+        call(
+            &ctx,
+            serde_json::json!({
+                "id": id,
+                "patch": {"title": "New", "status": "fixed", "body": "REWRITTEN"}
+            }),
+        )
+        .await
+        .unwrap();
+
+        let file = std::fs::read_to_string(tmp.path().join("doc.md")).unwrap();
+        assert!(
+            file.contains("title: New") && file.contains("REWRITTEN"),
+            "{file}"
+        );
+        let row_after = crate::librarian::catalog::artifact::get(&ctx.catalog.lock(), &id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(row_after, row_before, "the old row");
+        assert_eq!(
+            crate::librarian::tools::testfixture::catalog_snapshot(&ctx, &root),
+            snapshot,
+            "no table moved"
+        );
+    }
+
+    /// The document of the checkout's index that `id` names, resolved as a write resolves it.
+    async fn target_of(
+        ctx: &ToolContext,
+        id: &str,
+    ) -> crate::librarian::tools::write_target::WriteTarget {
+        let project = crate::librarian::tools::derived_checkout_for_write(ctx).unwrap();
+        crate::librarian::tools::write_target::resolve_for_write(ctx, project, "id", id)
+            .await
+            .unwrap()
+    }
+
     /// The id by which a test names the document `create` just made: the 16-hex id of its file, the
     /// id the old catalog and the derived index both resolve (a derived create names its answer by
     /// `key` and `rel_path`, and by `id` only where a key cannot address the file).
@@ -1356,8 +1271,8 @@ mod tests {
     #[tokio::test]
     async fn update_title_roundtrips() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::testfixture::create_with_old_row(
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "doc.md",
@@ -1377,7 +1292,7 @@ mod tests {
 
         let content = std::fs::read_to_string(tmp.path().join("doc.md")).unwrap();
         assert!(content.contains("title: New"), "file should have new title");
-        let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
+        let row = target_of(&ctx, &id).await.row;
         assert_eq!(row.title.as_deref(), Some("New"));
     }
 
@@ -1578,7 +1493,7 @@ mod tests {
     }
 
     async fn create_bug(ctx: &ToolContext, rel_path: &str, extra: serde_json::Value) -> String {
-        let v = crate::librarian::tools::testfixture::create_with_old_row(
+        let v = crate::librarian::tools::create::call(
             ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": rel_path,
@@ -1773,81 +1688,9 @@ mod tests {
         .unwrap();
     }
 
-    /// **Slice 4's prerequisite, run.** `docs/research/2026-09-13-architecture-boundary-measurement.md`
-    /// listed "a crash-injection or shared-edit parity experiment" as never performed, so
-    /// the file/catalog ordering and recovery semantics were claims rather than
-    /// observations. This is the observation, and it is placed here because the production
-    /// code above says in a comment that nothing reaches it: *"NOT REACHED BY ANY UNIT
-    /// TEST … needs real lock contention (a second connection holding `BEGIN IMMEDIATE`
-    /// past the 5s busy_timeout) to exercise, which no test in this suite constructs."*
-    ///
-    /// Real contention, not a hand-built error: an on-disk catalog and a second
-    /// `rusqlite` connection that takes the write lock and keeps it. The existing
-    /// `file_written_but_catalog_failed` unit test builds the error directly and therefore
-    /// proves the WORDING; only this proves the JOIN — that the ordering actually produces
-    /// the state the wording describes.
-    ///
-    /// **What it establishes, and the sibling asymmetry that is the real finding.**
-    /// `create` orders catalog-first / disk-last on purpose (`create.rs`, BUG-058) so a
-    /// catalog failure leaves no file. `update` orders disk-first / catalog-last, so the
-    /// same failure leaves the file ahead of its row. Both orderings are defensible alone;
-    /// they are opposite, and only one had a crash-injection test until this one.
-    ///
-    /// Costs ~5 s of wall clock: the failure only arrives when `busy_timeout` expires, and
-    /// shortening it would test a different system than the one that ships.
-    #[tokio::test]
-    async fn a_real_catalog_failure_after_the_file_write_leaves_disk_ahead_of_the_catalog() {
-        let tmp = TempDir::new().unwrap();
-        // On-disk, not in-memory: a second connection is the whole instrument, and
-        // `:memory:` gives each connection a private database.
-        let db = tmp.path().join("catalog.db");
-        let ctx = mk_ctx_with(tmp.path().to_path_buf(), Catalog::open(&db).unwrap());
-        let id = mk_doc(&ctx).await;
-
-        let sha_before = artifact::get(&ctx.catalog.lock(), &id)
-            .unwrap()
-            .unwrap()
-            .file_sha256;
-
-        // Take the write lock and hold it past the 5 s budget.
-        let blocker = rusqlite::Connection::open(&db).unwrap();
-        blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
-
-        let err = call(
-            &ctx,
-            serde_json::json!({"id": id, "patch": {"body": "REPLACED-BY-THE-EXPERIMENT"}}),
-        )
-        .await
-        .expect_err("the catalog write must fail while another connection holds the lock");
-
-        // 1. The caller is told BOTH halves, not just the failure.
-        let msg = format!("{err:#}");
-        assert!(
-            msg.contains("wrote the file but the catalog record failed"),
-            "the error must name the file half as well as the catalog half; got: {msg}"
-        );
-
-        // 2. The file half LANDED. This is the fact a bare rusqlite error hides.
-        let disk = std::fs::read_to_string(tmp.path().join("doc.md")).unwrap();
-        assert!(
-            disk.contains("REPLACED-BY-THE-EXPERIMENT"),
-            "the file write precedes the catalog write, so the edit is on disk; got: {disk}"
-        );
-
-        // 3. The catalog half did NOT. Divergence is reachable in the shipped ordering.
-        let after = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
-        assert_eq!(
-            after.file_sha256, sha_before,
-            "the catalog row must still carry the PRE-edit hash — that divergence is the \
-         state slice 4 asks whether anything can recover"
-        );
-
-        drop(blocker);
-    }
-
     /// One artifact, created and ready to update. Returns its id.
     async fn mk_doc(ctx: &ToolContext) -> String {
-        let v = crate::librarian::tools::testfixture::create_with_old_row(
+        let v = crate::librarian::tools::create::call(
             ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "doc.md",
@@ -1859,79 +1702,6 @@ mod tests {
         made_id(ctx, &v)
     }
 
-    /// docs/issues/archive/2026-09-04-doc-update-stamps-the-content-hash-without-rebuilding-chunks.md
-    ///
-    /// The `doc(update)` STAMP entrance into the trap state `file_sha256 == disk &&
-    /// embedded_sha256 != disk` — the entrance that parent bug's caveat said had NO guard.
-    /// The sibling `index_repo_sync_embeds_content_stamped_by_a_run_that_did_not_embed_it`
-    /// enters via a non-embedding RUN; this enters via the production `update` path, which
-    /// writes `file_sha256` itself. Both produce the same state and the same escape releases
-    /// both, but that was an argument and only one entrance was observed: an `update.rs`
-    /// that ALSO stamped `embedded_sha256` would have restored the bug with the suite green,
-    /// because content stamped as embedded is never queued again by any automatic caller.
-    ///
-    /// The precondition is asserted, not assumed: without it a refactor that stopped
-    /// stamping `file_sha256` at all would pass this by never reaching the trap state. The
-    /// assertion is about the SEQUENCE (update, then an ordinary run), not either step's
-    /// outcome, so both force levers are false, exactly as `index_repo` calls it.
-    #[tokio::test]
-    async fn a_doc_update_leaves_its_new_content_embeddable_by_an_ordinary_run() {
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let id = mk_doc(&ctx).await;
-
-        call(
-            &ctx,
-            serde_json::json!({"id": id, "patch": {"body": "REWRITTEN-BY-THE-UPDATE"}}),
-        )
-        .await
-        .unwrap();
-
-        // Precondition: the row is stamped with what is on disk (the update did its job) and
-        // that content has never been embedded — the trap state, reached by the STAMP.
-        let on_disk = crate::librarian::util::sha_of_bytes(
-            &std::fs::read(tmp.path().join("doc.md")).unwrap(),
-        );
-        {
-            let cat = ctx.catalog.lock();
-            let row = artifact::get(&cat, &id).unwrap().unwrap();
-            assert_eq!(
-                row.file_sha256, on_disk,
-                "precondition: `update` stamps `file_sha256` with the new disk content"
-            );
-            assert_ne!(
-                artifact::embedded_sha256(&cat, &id).unwrap().as_deref(),
-                Some(on_disk.as_str()),
-                "precondition: `update` must not claim content it never embedded"
-            );
-        }
-
-        let rules = crate::librarian::classify::load_rules(
-            "[[rule]]\nglob = \"**/*.md\"\nkind = \"spec\"\n",
-        )
-        .unwrap();
-        let ignore = globset::GlobSet::empty();
-        let (_report, queue) = {
-            let cat = ctx.catalog.lock();
-            crate::librarian::indexer::index_repo_sync(
-                &cat,
-                &rules,
-                tmp.path(),
-                &ignore,
-                true,
-                false,
-                false,
-            )
-            .unwrap()
-        };
-        assert_eq!(
-            queue.len(),
-            1,
-            "content stamped by `doc(update)` must be queued by an ordinary embedding run: \
-             `file_sha256` means 'written to the catalog', never 'embedded'"
-        );
-    }
-
     /// `doc(update, id, status=...)` is the exact call `lift_top_level_param!` was
     /// written to repair — twice, after the same defect shipped twice. Until `patch`
     /// gained `#[serde(default)]` the repair was unreachable by the call shape that needs
@@ -1940,7 +1710,7 @@ mod tests {
     #[tokio::test]
     async fn top_level_status_is_lifted_when_no_patch_is_supplied() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
+        let ctx = mk_ctx(tmp.path().to_path_buf());
         let id = mk_doc(&ctx).await;
 
         let v = call(&ctx, serde_json::json!({"id": id, "status": "fixed"}))
@@ -1950,7 +1720,7 @@ mod tests {
         // Mutation control: removing `#[serde(default)]` from `Args::patch` fails here
         // with a bare `missing field \`patch\`` before any lift runs.
         assert_eq!(v["updated"], true);
-        let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
+        let row = target_of(&ctx, &id).await.row;
         assert_eq!(row.status, "fixed", "the lift must actually write");
 
         // Repaired is not enough — an unreported repair teaches the caller nothing and
@@ -1976,7 +1746,7 @@ mod tests {
     #[tokio::test]
     async fn patch_null_is_treated_as_absent_and_lifts_still_run() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
+        let ctx = mk_ctx(tmp.path().to_path_buf());
         let id = mk_doc(&ctx).await;
 
         let v = call(
@@ -1989,7 +1759,7 @@ mod tests {
         // Mutation control: reverting the `patch.is_null()` normalisation makes this
         // fail with `invalid type: null, expected struct UpdatePatch`.
         assert_eq!(v["updated"], true);
-        let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
+        let row = target_of(&ctx, &id).await.row;
         assert_eq!(row.status, "fixed", "the lift must actually write");
     }
 
@@ -2108,8 +1878,8 @@ mod tests {
     #[tokio::test]
     async fn update_status_archived_persisted() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::testfixture::create_with_old_row(
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "doc2.md",
@@ -2127,7 +1897,7 @@ mod tests {
         .await
         .unwrap();
 
-        let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
+        let row = target_of(&ctx, &id).await.row;
         assert_eq!(row.status, "archived");
     }
 
@@ -2270,8 +2040,8 @@ text
     #[tokio::test]
     async fn update_lifts_top_level_status_into_the_patch() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::testfixture::create_with_old_row(
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "doc_tls.md",
@@ -2289,7 +2059,7 @@ text
         .await
         .unwrap();
 
-        let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
+        let row = target_of(&ctx, &id).await.row;
         assert_eq!(row.status, "fixed", "top-level status must reach the row");
         assert_eq!(row.title.as_deref(), Some("T2"), "patch must still apply");
         assert!(
@@ -2304,8 +2074,8 @@ text
     #[tokio::test]
     async fn update_top_level_status_reaches_the_frontmatter() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::testfixture::create_with_old_row(
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "doc_tlf.md",
@@ -2323,7 +2093,7 @@ text
         .await
         .unwrap();
 
-        let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
+        let row = target_of(&ctx, &id).await;
         let on_disk = std::fs::read_to_string(&row.abs_path).unwrap();
         assert!(
             on_disk.contains("status: fixed"),
@@ -2345,8 +2115,8 @@ text
     #[tokio::test]
     async fn writing_back_an_unchanged_body_is_a_fixed_point() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::testfixture::create_with_old_row(
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "rt.md",
@@ -2356,10 +2126,7 @@ text
         .await
         .unwrap();
         let id = made_id(&ctx, &v);
-        let abs = artifact::get(&ctx.catalog.lock(), &id)
-            .unwrap()
-            .unwrap()
-            .abs_path;
+        let abs = target_of(&ctx, &id).await.abs_path;
 
         // One full round-trip: read the body back the way a caller does, write it back
         // unchanged, record the bytes. Then do it again.
@@ -2401,8 +2168,8 @@ text
     #[tokio::test]
     async fn a_body_that_already_leads_with_a_blank_line_does_not_gain_a_second() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::testfixture::create_with_old_row(
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "head.md",
@@ -2420,10 +2187,7 @@ text
         .await
         .unwrap();
 
-        let abs = artifact::get(&ctx.catalog.lock(), &id)
-            .unwrap()
-            .unwrap()
-            .abs_path;
+        let abs = target_of(&ctx, &id).await.abs_path;
         let on_disk = std::fs::read_to_string(&abs).unwrap();
         assert!(
             !on_disk.contains("---\n\n\n"),
@@ -2435,8 +2199,8 @@ text
     #[tokio::test]
     async fn update_top_level_status_agreeing_with_patch_is_not_flagged() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::testfixture::create_with_old_row(
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "doc_agree.md",
@@ -2456,7 +2220,7 @@ text
         .await
         .unwrap();
 
-        let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
+        let row = target_of(&ctx, &id).await.row;
         assert_eq!(row.status, "fixed");
         assert!(out.get("corrections").is_none());
     }
@@ -2467,8 +2231,8 @@ text
     #[tokio::test]
     async fn update_conflicting_status_sources_are_refused() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::testfixture::create_with_old_row(
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "doc_conflict.md",
@@ -2491,9 +2255,9 @@ text
         assert!(err
             .downcast_ref::<super::super::LibrarianRecoverableError>()
             .is_some());
-        let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
-        assert_ne!(row.status, "fixed", "a refused call must not write");
-        assert_ne!(row.status, "archived", "a refused call must not write");
+        let row = target_of(&ctx, &id).await;
+        assert_ne!(row.row.status, "fixed", "a refused call must not write");
+        assert_ne!(row.row.status, "archived", "a refused call must not write");
     }
 
     /// Every top-level param the artifact schema advertises for `update` must reach
@@ -2660,8 +2424,8 @@ text
     #[tokio::test]
     async fn update_extra_merges_preserves_and_deletes() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::testfixture::create_with_old_row(
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "custom.md",
@@ -2672,10 +2436,7 @@ text
         .await
         .unwrap();
         let id = made_id(&ctx, &v);
-        let abs = artifact::get(&ctx.catalog.lock(), &id)
-            .unwrap()
-            .unwrap()
-            .abs_path;
+        let abs = target_of(&ctx, &id).await.abs_path;
 
         let read_extra = |path: &std::path::Path| {
             let s = std::fs::read_to_string(path).unwrap();
@@ -2729,8 +2490,8 @@ text
         // The create path is not the only way in: an update carrying the same
         // colliding key would corrupt an artifact that was created correctly.
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::testfixture::create_with_old_row(
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "custom.md",
@@ -2740,10 +2501,7 @@ text
         .await
         .unwrap();
         let id = made_id(&ctx, &v);
-        let abs = artifact::get(&ctx.catalog.lock(), &id)
-            .unwrap()
-            .unwrap()
-            .abs_path;
+        let abs = target_of(&ctx, &id).await.abs_path;
         let before = std::fs::read_to_string(&abs).unwrap();
 
         let err = call(
@@ -2784,30 +2542,25 @@ text
     async fn update_refuses_claiming_a_prefix_another_ledger_owns() {
         let tmp = TempDir::new().unwrap();
         std::fs::create_dir_all(tmp.path().join(".git")).unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
+        let ctx = mk_ctx(tmp.path().to_path_buf());
         let make = |rel: &str, extra: serde_json::Value| {
             serde_json::json!({
                 "repo": "r", "rel_path": rel, "kind": "tracker", "title": "T", "body": "b",
                 "extra": extra
             })
         };
-        let owner = crate::librarian::tools::testfixture::create_with_old_row(
+        let owner = crate::librarian::tools::create::call(
             &ctx,
             make("owner.md", serde_json::json!({"entry_prefix": "QX"})),
         )
         .await
         .unwrap();
-        let other = crate::librarian::tools::testfixture::create_with_old_row(
-            &ctx,
-            make("other.md", serde_json::json!({})),
-        )
-        .await
-        .unwrap();
+        let other =
+            crate::librarian::tools::create::call(&ctx, make("other.md", serde_json::json!({})))
+                .await
+                .unwrap();
         let other_id = made_id(&ctx, &other);
-        let other_abs = artifact::get(&ctx.catalog.lock(), &other_id)
-            .unwrap()
-            .unwrap()
-            .abs_path;
+        let other_abs = target_of(&ctx, &other_id).await.abs_path;
         let before = std::fs::read_to_string(&other_abs).unwrap();
 
         let err = call(
@@ -2843,8 +2596,8 @@ text
     async fn update_refuses_declaring_a_prefix_that_cannot_be_cited() {
         let tmp = TempDir::new().unwrap();
         std::fs::create_dir_all(tmp.path().join(".git")).unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let made = crate::librarian::tools::testfixture::create_with_old_row(
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let made = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "l.md", "kind": "tracker", "title": "T", "body": "b"
@@ -2853,10 +2606,7 @@ text
         .await
         .unwrap();
         let id = made_id(&ctx, &made);
-        let abs = artifact::get(&ctx.catalog.lock(), &id)
-            .unwrap()
-            .unwrap()
-            .abs_path;
+        let abs = target_of(&ctx, &id).await.abs_path;
         let before = std::fs::read_to_string(&abs).unwrap();
 
         let err = call(
@@ -2892,8 +2642,8 @@ text
     #[tokio::test]
     async fn update_refuses_a_full_body_replacement_that_opens_a_frontmatter_block() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::testfixture::create_with_old_row(
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "custom.md",
@@ -2903,10 +2653,7 @@ text
         .await
         .unwrap();
         let id = made_id(&ctx, &v);
-        let abs = artifact::get(&ctx.catalog.lock(), &id)
-            .unwrap()
-            .unwrap()
-            .abs_path;
+        let abs = target_of(&ctx, &id).await.abs_path;
         let before = std::fs::read_to_string(&abs).unwrap();
 
         let err = call(
@@ -3038,8 +2785,8 @@ text
     #[tokio::test]
     async fn body_patch_preserves_frontmatter() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::testfixture::create_with_old_row(
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "doc3.md",
@@ -3059,9 +2806,9 @@ text
 
         let content = std::fs::read_to_string(tmp.path().join("doc3.md")).unwrap();
         assert!(content.starts_with("---\n"), "frontmatter must be present");
-        let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
+        let row = target_of(&ctx, &id).await;
         assert_eq!(
-            row.title.as_deref(),
+            row.row.title.as_deref(),
             Some("Keep"),
             "title should be unchanged"
         );
@@ -3075,8 +2822,8 @@ text
     #[tokio::test]
     async fn a_body_patch_on_a_file_without_frontmatter_adds_no_frontmatter() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::testfixture::create_with_old_row(
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "bare.md",
@@ -3086,7 +2833,7 @@ text
         .await
         .unwrap();
         let id = made_id(&ctx, &v);
-        let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
+        let row = target_of(&ctx, &id).await;
         // The file as a person left it: a heading and text, no frontmatter.
         std::fs::write(&row.abs_path, "# Plain\n\nsee old path\n").unwrap();
 
@@ -3104,8 +2851,8 @@ text
     #[tokio::test]
     async fn a_body_patch_that_sets_a_field_on_a_file_without_frontmatter_writes_the_block() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::testfixture::create_with_old_row(
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "bare2.md",
@@ -3115,7 +2862,7 @@ text
         .await
         .unwrap();
         let id = made_id(&ctx, &v);
-        let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
+        let row = target_of(&ctx, &id).await;
         std::fs::write(&row.abs_path, "# Plain\n\ntext\n").unwrap();
 
         call(
@@ -3163,75 +2910,6 @@ text
         let body = "Just prose, no dated headers.\n";
         assert_eq!(trim_history(body, 2), body);
     }
-    #[test]
-    fn catalog_lock_contention_names_the_file_and_forbids_a_blind_retry() {
-        let path = std::path::PathBuf::from("/tmp/whatever/artifact.md");
-        let sqlite_busy = rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
-            Some("database is locked".to_string()),
-        );
-        let err = file_written_but_catalog_failed_naming(
-            anyhow::Error::new(sqlite_busy),
-            &path.display().to_string(),
-        );
-        let rec = err
-            .downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
-            .expect("must be the librarian RecoverableError, so this routes isError:false");
-        assert!(
-            rec.message
-                .contains("wrote the file but the catalog record failed"),
-            "message must say BOTH halves happened, not just that something failed: {}",
-            rec.message
-        );
-        let hint = rec.hint.as_deref().unwrap_or("");
-        assert!(
-            hint.contains(&path.display().to_string()),
-            "hint must name the file that was already written: {hint}"
-        );
-        assert!(
-            hint.contains("do NOT retry") || hint.contains("Do NOT retry"),
-            "hint must forbid the blind retry that duplicates content: {hint}"
-        );
-        assert!(
-            hint.contains("usually transient"),
-            "a lock-contention cause must be named as such via wording that cannot leak \
-                 from the underlying error's own message, not folded into the generic case: {hint}"
-        );
-    }
-
-    #[test]
-    fn catalog_write_failure_for_a_non_lock_cause_still_forbids_a_blind_retry() {
-        // The wrapping and the "do not retry blind" guidance apply regardless of WHY
-        // the catalog write failed -- only the WORDING should differ by cause. A
-        // constraint violation or a corrupt row must not be silently folded into the
-        // "transient, safe to retry" framing the lock case gets.
-        let path = std::path::PathBuf::from("/tmp/whatever/artifact.md");
-        let other = rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT),
-            Some("UNIQUE constraint failed".to_string()),
-        );
-        let err = file_written_but_catalog_failed_naming(
-            anyhow::Error::new(other),
-            &path.display().to_string(),
-        );
-        let rec = err
-            .downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
-            .unwrap();
-        let hint = rec.hint.as_deref().unwrap_or("");
-        assert!(
-            hint.contains(&path.display().to_string()),
-            "hint must name the file even for a non-lock cause: {hint}"
-        );
-        assert!(
-            hint.contains("do NOT retry") || hint.contains("Do NOT retry"),
-            "the retry warning must not be conditional on the cause being a lock: {hint}"
-        );
-        assert!(
-            !hint.contains("busy timeout") && !hint.contains("usually transient"),
-            "a non-lock cause must not borrow the lock-specific transient framing: {hint}"
-        );
-    }
-
     #[test]
     fn body_edits_replace_without_content_points_at_edit_action() {
         // Regression (2026-06-09): old_string/new_string with action="replace"
@@ -3514,48 +3192,58 @@ text
         assert!(consumed.is_empty(), "no children to consume: {consumed:?}");
     }
 
+    /// A spec at `rel_path` whose sidecar declares `append_mode` and `history_cap`, in a checkout
+    /// that keeps no old-catalog row: the shape the index reads from the committed files alone, so
+    /// the seed commits both files.
+    /// Returns its 16-hex id.
     async fn seed_with_augment(
         ctx: &ToolContext,
         rel_path: &str,
         append_mode: bool,
         history_cap: Option<i64>,
     ) -> String {
-        let v = crate::librarian::tools::testfixture::create_with_old_row(
-            ctx,
-            serde_json::json!({
-                "repo": "r",
-                "rel_path": rel_path,
-                "kind": "spec",
-                "title": "test",
-                "body": "original body",
-            }),
-        )
-        .await
-        .unwrap();
-        let id = made_id(ctx, &v);
-        let cat = ctx.catalog.lock();
-        augmentation::upsert(
-            &cat,
-            &augmentation::AugmentationRow {
-                artifact_id: id.clone(),
-                prompt: "test".to_string(),
-                params: "{}".to_string(),
-                created_at: "2026-01-01T00:00:00.000Z".to_string(),
-                updated_at: "2026-01-01T00:00:00.000Z".to_string(),
-                params_schema: None,
-                append_mode,
-                history_cap,
-                entry_collection: None,
-            },
-        )
-        .unwrap();
-        id
+        let root = ctx.current_project.as_deref().unwrap().git_root.clone();
+        let write = |rel: &str, text: &str| {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let sidecar = "docs/augmentations/seed.yaml";
+        let mut shape = format!("prompt: test\nappend_mode: {append_mode}\n");
+        if let Some(cap) = history_cap {
+            shape.push_str(&format!("history_cap: {cap}\n"));
+        }
+        write(sidecar, &shape);
+        write(
+            rel_path,
+            &format!(
+                "---\nkind: spec\ntitle: test\nexpects_augmentation: {sidecar}\n---\n\noriginal body\n"
+            ),
+        );
+        // The index reads a sidecar from the commit, not from the working tree.
+        let git = crate::librarian::derived::testkit::git;
+        git(&root, &["add", "-A"]);
+        git(
+            &root,
+            &[
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.invalid",
+                "commit",
+                "--quiet",
+                "-m",
+                "seed",
+            ],
+        );
+        crate::librarian::tools::testfixture::id_at(&root, rel_path)
     }
 
     #[tokio::test]
-    async fn append_mode_prepends_dated_section() {
+    async fn an_update_with_append_mode_in_the_sidecar_prepends_the_dated_section_with_no_old_row()
+    {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
+        let ctx = mk_ctx(tmp.path().to_path_buf());
         let id = seed_with_augment(&ctx, "b1.md", true, None).await;
 
         call(
@@ -3577,7 +3265,7 @@ text
     #[tokio::test]
     async fn second_append_newest_first() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
+        let ctx = mk_ctx(tmp.path().to_path_buf());
         let id = seed_with_augment(&ctx, "b2.md", true, None).await;
 
         call(
@@ -3603,9 +3291,9 @@ text
     }
 
     #[tokio::test]
-    async fn history_cap_drops_oldest_section() {
+    async fn an_update_with_history_cap_in_the_sidecar_trims_with_no_old_row() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
+        let ctx = mk_ctx(tmp.path().to_path_buf());
         let id = seed_with_augment(&ctx, "b3.md", true, Some(2)).await;
 
         for entry in &["entry 1", "entry 2", "entry 3"] {
@@ -3626,7 +3314,7 @@ text
     #[tokio::test]
     async fn no_append_mode_replace_unchanged() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
+        let ctx = mk_ctx(tmp.path().to_path_buf());
         let id = seed_with_augment(&ctx, "b4.md", false, None).await;
 
         call(
@@ -3886,7 +3574,7 @@ text
         // augmented) file — so a preamble correction had no write surface at all.
         // `heading: "^"` is the reserved sentinel for that region.
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
+        let ctx = mk_ctx(tmp.path().to_path_buf());
         let id = seed_with_augment(&ctx, "docs/trackers/vt.md", false, None).await;
 
         call(
@@ -3910,9 +3598,7 @@ text
         });
         call(&ctx, args).await.unwrap();
 
-        let cat = ctx.catalog.lock();
-        let row = artifact::get(&cat, &id).unwrap().unwrap();
-        let content = std::fs::read_to_string(&row.abs_path).unwrap();
+        let content = std::fs::read_to_string(target_of(&ctx, &id).await.abs_path).unwrap();
         assert!(
             content.contains("Corrected header note.\n\n## State"),
             "{content}"
@@ -3959,7 +3645,7 @@ text
     #[tokio::test]
     async fn body_edits_whitespace_miss_on_augmented_does_not_nudge_params() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
+        let ctx = mk_ctx(tmp.path().to_path_buf());
         let id = seed_with_augment(&ctx, "docs/trackers/vt.md", false, None).await;
         call(
             &ctx,
@@ -4037,7 +3723,7 @@ text
     /// One bug created through the tool, at `status`, with `body`. The body is hash-free on
     /// purpose, so the only pointer a test sees is one it adds.
     async fn mk_bug(ctx: &ToolContext, kind: &str, status: &str, body: &str) -> String {
-        let v = crate::librarian::tools::testfixture::create_with_old_row(
+        let v = crate::librarian::tools::create::call(
             ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "docs/issues/2026-09-28-example.md",
@@ -4054,12 +3740,9 @@ text
     async fn archiving_a_fixed_or_mitigated_bug_with_no_fix_anchor_is_refused_and_writes_nothing() {
         for status in ["fixed", "mitigated"] {
             let tmp = TempDir::new().unwrap();
-            let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
+            let ctx = mk_ctx(tmp.path().to_path_buf());
             let id = mk_bug(&ctx, "bug", status, "## Summary\n\nNo pointer here.\n").await;
-            let path = artifact::get(&ctx.catalog.lock(), &id)
-                .unwrap()
-                .unwrap()
-                .abs_path;
+            let path = target_of(&ctx, &id).await.abs_path;
             let before = std::fs::read(&path).unwrap();
 
             let err = call(
@@ -4085,7 +3768,7 @@ text
                 before,
                 "{status}: a refusal writes nothing"
             );
-            let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
+            let row = target_of(&ctx, &id).await.row;
             assert_eq!(
                 row.status, status,
                 "{status}: the catalog must not move either"
@@ -4096,7 +3779,7 @@ text
     #[tokio::test]
     async fn archiving_passes_when_the_same_update_adds_the_provenance_section() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
+        let ctx = mk_ctx(tmp.path().to_path_buf());
         let id = mk_bug(&ctx, "bug", "fixed", "## Summary\n\nFixed.\n").await;
 
         call(
@@ -4108,7 +3791,7 @@ text
         )
         .await
         .expect("the guard reads the file AS IT WILL BE WRITTEN, not as it was");
-        let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
+        let row = target_of(&ctx, &id).await.row;
         assert_eq!(row.status, "archived");
     }
 
@@ -4116,7 +3799,7 @@ text
     async fn closing_an_unanchored_bug_returns_the_advisory_and_still_writes() {
         for status in ["fixed", "mitigated"] {
             let tmp = TempDir::new().unwrap();
-            let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
+            let ctx = mk_ctx(tmp.path().to_path_buf());
             let id = mk_bug(&ctx, "bug", "open", "## Summary\n\nNo pointer.\n").await;
             let v = call(
                 &ctx,
@@ -4130,7 +3813,7 @@ text
                 adv.contains("no fix anchor") && adv.contains("docs/issues/_TEMPLATE.md"),
                 "{adv}"
             );
-            let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
+            let row = target_of(&ctx, &id).await.row;
             assert_eq!(row.status, status, "the write must still happen");
         }
     }
@@ -4241,7 +3924,7 @@ text
     #[tokio::test]
     async fn archiving_a_bug_with_a_sha_and_no_patch_id_is_refused_with_its_own_hint() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
+        let ctx = mk_ctx(tmp.path().to_path_buf());
         let id = mk_bug(
             &ctx,
             "bug",
@@ -4249,10 +3932,7 @@ text
             "## Fix provenance\n\n- **SHA:** `5a72304c` (`experiments`)\n",
         )
         .await;
-        let path = artifact::get(&ctx.catalog.lock(), &id)
-            .unwrap()
-            .unwrap()
-            .abs_path;
+        let path = target_of(&ctx, &id).await.abs_path;
         let before = std::fs::read(&path).unwrap();
 
         let err = call(
@@ -4294,14 +3974,14 @@ text
         )
         .await
         .expect("the same record with its patch-id added in the same call must archive");
-        let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
+        let row = target_of(&ctx, &id).await.row;
         assert_eq!(row.status, "archived");
     }
 
     #[tokio::test]
     async fn a_non_empty_no_fix_commit_discharges_the_archive_guard_and_an_empty_one_does_not() {
         let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
+        let ctx = mk_ctx(tmp.path().to_path_buf());
         let id = mk_bug(&ctx, "bug", "mitigated", "## Summary\n\nA doc note.\n").await;
 
         // Empty counts as absent, matching doctor: presence is what a reader queries.
@@ -4321,7 +4001,7 @@ text
         )
         .await
         .expect("a stated reason discharges it");
-        let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
+        let row = target_of(&ctx, &id).await.row;
         assert_eq!(row.status, "archived");
     }
 
@@ -4379,7 +4059,7 @@ text
         ## F-2 — no row anywhere\n\nfigure: 20\n";
 
     async fn mk_ledger(ctx: &ToolContext) -> String {
-        let v = crate::librarian::tools::testfixture::create_with_old_row(
+        let v = crate::librarian::tools::create::call(
             ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "ledger.md",
