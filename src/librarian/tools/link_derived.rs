@@ -17,10 +17,11 @@
 //! 2. the files: a superseding link's destination `status: superseded`
 //!    ([`write_field_to_file`]), then the relation line in the source, `[[key]]` of the destination
 //!    ([`target_form`]);
-//! 3. the answer: no row is written. Each end is named by the id of its path
-//!    (`WriteTarget::old_id`); in a linked worktree that is the worktree path's id (I-1). An
-//!    error after the destination's status write says the destination already changed (the write
-//!    is idempotent).
+//! 3. the answer: no row is written. Each end is named by `WriteTarget::old_id`: a typed hex id
+//!    is echoed back; a key resolves to `old_id_for`, the hash of `<checkout>/<rel_path>` (in a
+//!    linked worktree, of the main checkout's path, unless the old catalog holds a worktree row).
+//!    An error after the destination's status write says the destination already changed (the
+//!    write is idempotent).
 //!
 //! The answer names each document by `key` and `rel_path`, with `id` only where the key cannot
 //! address it. No refusal names an absolute path or `reindex`.

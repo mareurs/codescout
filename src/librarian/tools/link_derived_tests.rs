@@ -123,15 +123,26 @@ async fn link_by_keys_with_no_rows_writes_the_line() {
 
 /// E8-1a: a `supersedes` link writes the destination's `status: superseded` into its file and the
 /// relation line into the source, and nothing else, also where rows are kept: no row, edge or
-/// `superseded_by` event. The answer names the destination, with the previous status from the
-/// index, and the id of its path (no key addresses a keyless file; here the key does, so no `id`).
+/// `superseded_by` event. An existing stale row of the destination is left as it is (not refreshed
+/// from the file, not upserted). The answer names the destination, with the previous status from the
+/// index; the key addresses it, so no `id`.
 // mutation: refresh the destination's row, record the edge or the event where rows are kept.
 #[tokio::test]
 async fn a_supersedes_link_names_both_ends_by_the_path_hash_ids_with_no_old_row() {
     let (_tmp, root, ctx) =
         mixed_umbrella(&[(NEW, NEW_TEXT), (OLD, OLD_TEXT), (OTHER, OTHER_TEXT)]);
     assert!(old_rows_maintained(&ctx, &root), "precondition: rows kept");
+    let dst_row = crate::librarian::preview::row::TestArtifactRowBuilder::new(&id_at(&root, OLD))
+        .with_abs_path(root.join(OLD))
+        .with_kind("spec")
+        .with_status("active")
+        .with_source("custom")
+        .with_created_at(7)
+        .with_file_sha256("stale")
+        .build();
+    artifact::upsert(&ctx.catalog.lock(), &dst_row).unwrap();
     let before = catalog_snapshot(&ctx, &root);
+    assert_eq!(count(&ctx, "artifact"), 1, "precondition: the stale row");
 
     let out = link(&ctx, "new-plan", "old-plan", "supersedes")
         .await
@@ -154,7 +165,12 @@ async fn a_supersedes_link_names_both_ends_by_the_path_hash_ids_with_no_old_row(
     assert!(read(&root.join(NEW)).ends_with("## Relations\n\n**Supersedes:** [[old-plan]]\n"));
     assert_eq!(read(&root.join(OTHER)), OTHER_TEXT);
     assert_eq!(catalog_snapshot(&ctx, &root), before, "the old catalog");
-    assert_eq!(count(&ctx, "artifact"), 0, "no row");
+    let kept = artifact::get(&ctx.catalog.lock(), &dst_row.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(kept.status, "active", "not refreshed from the file");
+    assert_eq!(kept.file_sha256, "stale", "not refreshed from the file");
+    assert_eq!(count(&ctx, "artifact"), 1, "no row made");
     assert_eq!(count(&ctx, "artifact_link"), 0, "no edge");
     assert_eq!(count(&ctx, "events"), 0, "no superseded_by event");
 }
@@ -989,13 +1005,13 @@ async fn a_link_to_or_from_a_document_only_the_main_checkout_has_is_refused_and_
     assert_eq!(read(&main.join(OLD)), OLD_TEXT);
 }
 
-/// A worktree link names each end by the id of the worktree path, whether or not the main checkout
-/// has a row for it, and writes no row, fork event, `worktree_of` link or edge: `old_id` of a target
-/// is the worktree path's hash when no worktree row exists. The answer keeps `id` for a source whose
-/// key two documents hold.
-// mutation: row each end at the worktree path, or answer the main checkout's id.
+/// A worktree link by the typed hex id of the worktree path answers that id back (the rowless branch
+/// of the hex resolver echoes it), whether or not the main checkout has a row for the document, and
+/// writes no row, fork event, `worktree_of` link or edge. The answer keeps `id` for a source whose
+/// key two documents hold. (By key, `old_id` is the main checkout's path hash instead, `old_id_for`.)
+// mutation: row each end at the worktree path, or answer another id than the typed one.
 #[tokio::test]
-async fn a_worktree_link_answers_the_worktree_path_ids() {
+async fn a_worktree_link_echoes_the_typed_worktree_path_id() {
     const A: &str = "docs/x/dup.md";
     const B: &str = "docs/y/dup.md";
     let text = "---\nkind: spec\ntitle: Dup\nstatus: draft\n---\n\n# Dup\n";
