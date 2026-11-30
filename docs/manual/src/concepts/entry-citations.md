@@ -113,7 +113,7 @@ doc(action="append_entry",
          id="<tracker-id>",
          id_prefix="W",
          title="...", body="...", anchor_heading="## History",
-         cites=["F-12", "a1b2c3d4e5f60718", "docs/issues/2026-08-01-foo.md"])
+         cites=["a1b2c3d4e5f60718", "docs/issues/2026-08-01-foo.md"])
 ```
 
 Each ref is resolved as one of:
@@ -121,14 +121,16 @@ Each ref is resolved as one of:
 - a 16-hex artifact id of a document of this checkout's derived index (an id that only the old
   catalog holds, such as a document of another repository, is refused; cite a document of this
   checkout by its repo-relative path instead);
-- a unique `rel_path` (a unique suffix of it is enough).
+- a unique `rel_path`: a suffix of it made of whole path segments is enough (`issues/2026-08-01-foo.md`,
+  not `01-foo.md`).
 
 A `<slug>:<local>` ref is read as a path: it finds no document and is refused as unresolved. The
 call writes the ledger's file only: the cites are written as the `**Cites:**` line of the section,
 and the checkout's derived index reads that line as an edge. No `entry_cite` row is written.
 **An unresolvable or ambiguous ref
-aborts the whole call** — the system
-declines to guess which `F-12` you meant rather than recording a wrong edge,
+aborts the whole call**: a bare entry id such as `F-12` names no document and is refused as
+unresolved, and a suffix that matches several documents is refused as ambiguous (give a longer
+path). The system declines to guess which document you meant rather than recording a wrong edge,
 because a wrong edge silently pollutes every context pack that walks the graph.
 
 A prose ledger (no `entry_collection`) takes `cites` the same way when the call also
