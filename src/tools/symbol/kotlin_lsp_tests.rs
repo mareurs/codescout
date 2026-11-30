@@ -113,7 +113,7 @@ fn the_kotlin_catalog_fixture_parses_to_every_top_level_symbol_it_declares() {
 async fn a_kotlin_lsp_reply_overview_lists_every_member_and_top_level_function() {
     let (_dir, ctx) = replayed_ctx().await;
     let result = Symbols
-        .call(json!({"path": CATALOG_REL}), &ctx)
+        .call(json!({"path": CATALOG_REL, "depth": 1}), &ctx)
         .await
         .unwrap();
     assert_eq!(

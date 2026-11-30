@@ -156,7 +156,7 @@ impl Tool for Symbols {
                     "enum": ["function", "class", "struct", "interface", "type", "enum", "module", "constant"]
                 },
                 "include_body": { "type": "boolean", "default": false, "description": "Include full source body for each matched symbol." },
-                "depth": { "type": "integer", "description": "Children depth (overview default 1; search default 0)." },
+                "depth": { "type": "integer", "description": "Children depth (a single-file overview and a name search default to 0, the top level only; a directory overview defaults to 1)." },
                 "include_docs": { "type": "boolean", "default": false, "description": "Attach each symbol's own docstring (overview and search modes)." },
                 "with_uses": { "type": "boolean", "default": true, "description": "Single-file overview: add `uses` to each top-level symbol, the number of places the language server reports as using it (declaration excluded), counted within 2 s. `uses=?` means not counted: the budget ran out or the server gave no answer. false skips the count." },
                 "force_mode": {

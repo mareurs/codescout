@@ -193,6 +193,16 @@ pub(super) fn ast_class_names_for_dir(dir: &Path) -> Vec<String> {
     result
 }
 
+/// The start of an overflow hint's last sentence: it points at `depth=0` first, unless the
+/// overview already stops at the top level (the default of a single file).
+fn top_level_tip(depth: usize) -> &'static str {
+    if depth == 0 {
+        "Use "
+    } else {
+        "Use depth=0 for a top-level-only overview, or "
+    }
+}
+
 /// Path-only-no-name overview entry point (formerly `ListSymbols::call`).
 ///
 /// Invoked by `Symbols::call` when the input has no `name`/`symbol` (the two
@@ -358,6 +368,11 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
         resolve_read_path_for(&ctx.agent, ctx.workspace_override.as_deref(), rel_path).await?;
 
     if full_path.is_file() {
+        // One file lists its top-level symbols by default; `depth=1` adds the children. The
+        // directory and glob overviews keep `depth` 1. Measured by a peer session on 2026-11-30:
+        // the default with children stopped at "showing 32 of 45", and agents re-read it with
+        // `depth=0` (36 to 67% fewer input tokens when depth 0 was the default).
+        let depth = optional_u64_param(&input, "depth").map_or(0, |d| d as usize);
         let raw_lang = super::source_language_of(&full_path, rel_path)?;
         let root = ctx
             .agent
@@ -522,8 +537,8 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
             let shown = capped.len();
             let hint = format!(
                 "File has {total} top-level symbols ({flat_total} total including children). \
-                 Use depth=0 for a top-level-only overview, or \
-                 symbols(name='...', include_body=true) for a specific symbol."
+                 {}symbols(name='...', include_body=true) for a specific symbol.",
+                top_level_tip(depth)
             );
             let ov = OverflowInfo {
                 shown,
@@ -538,8 +553,9 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
             let mut file_guard = guard;
             file_guard.max_results = LIST_SYMBOLS_SINGLE_FILE_CAP;
             let hint = format!(
-                "File has {total} symbols. Use depth=0 for top-level overview, \
-                 or symbols(name='ClassName/methodName', include_body=true) for a specific symbol."
+                "File has {total} symbols. {}symbols(name='ClassName/methodName', \
+                 include_body=true) for a specific symbol.",
+                top_level_tip(depth)
             );
             file_guard.cap_items(json_symbols, &hint)
         };

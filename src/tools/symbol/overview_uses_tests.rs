@@ -235,7 +235,12 @@ mod overview {
         let lib = root.join("src/lib.rs");
         std::fs::write(&lib, "fn first() {}\n\nfn second() {}\n\nfn third() {}\n").unwrap();
         let symbols = vec![
-            sym("first", SymbolKind::Function, &lib, 0),
+            {
+                // `first` has one child, so a test can tell `depth` 0 from `depth` 1.
+                let mut first = sym("first", SymbolKind::Function, &lib, 0);
+                first.children = vec![sym("inner", SymbolKind::Variable, &lib, 0)];
+                first
+            },
             sym("second", SymbolKind::Function, &lib, 2),
             sym("third", SymbolKind::Function, &lib, 4),
         ];
@@ -266,6 +271,42 @@ mod overview {
             .iter()
             .map(|s| s.get("uses").cloned().unwrap_or(json!("absent")))
             .collect()
+    }
+
+    fn children_of_first(result: &Value) -> usize {
+        result["symbols"][0]
+            .get("children")
+            .and_then(|c| c.as_array())
+            .map_or(0, |c| c.len())
+    }
+
+    #[tokio::test]
+    async fn a_single_file_overview_lists_top_level_symbols_only_by_default() {
+        let p = project(|m, _| m).await;
+
+        let result = Symbols
+            .call(json!({ "path": "src/lib.rs" }), &p.ctx)
+            .await
+            .unwrap();
+
+        assert_eq!(result["symbols"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            children_of_first(&result),
+            0,
+            "the default overview of one file stops at the top level"
+        );
+    }
+
+    #[tokio::test]
+    async fn depth_one_asks_a_single_file_overview_for_the_children() {
+        let p = project(|m, _| m).await;
+
+        let result = Symbols
+            .call(json!({ "path": "src/lib.rs", "depth": 1 }), &p.ctx)
+            .await
+            .unwrap();
+
+        assert_eq!(children_of_first(&result), 1);
     }
 
     #[tokio::test]
