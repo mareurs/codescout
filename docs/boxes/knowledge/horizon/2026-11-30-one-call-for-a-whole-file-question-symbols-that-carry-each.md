@@ -36,3 +36,37 @@ The count adds about 1 to 2.7 s to a file of 19 to 55 symbols (roughly 50 ms per
 **Correction (2026-11-30).** The script counts quoted in the measurement paragraphs above are twice the real ones (claude-plugins box codemode/codemode, entry "Scripts per run were counted twice"); the ratios, the token figures and the adoption counts stand.
 
 **Test:** the baseline tasks H and K (and C, I) on two models, n=3, in claude-plugins docs/boxes/codemode/codemode; a build with the new argument is compared on the same tasks: scripts per run, shape probes, number of per-symbol calls.
+
+**Native cost of the count, measured against the real server (2026-11-30, codescout 14ed5527d, rust-analyzer warm, a shared machine with other sessions running).** Method: an MCP stdio client calls `symbols(path, depth=0)`, then `references` once per top-level symbol (impl blocks and modules skipped) and times each call. The first `references` call on a cold server waited 45 s and returned a partial answer, so a warm-up call comes first. Scripts: the session scratchpad (`mcpclient.py`, `measure.py`).
+
+| file | top-level symbols | references (sum) | `references` total | median per symbol | slowest symbol | rows with a warning |
+|---|---|---|---|---|---|---|
+| src/tools/output.rs | 4 | 107 | 0.8 s | 199 ms | 280 ms | 1 |
+| src/tools/symbol/call_graph/mod.rs | 13 | 59 | 2.0 s | 115 ms | 588 ms | 3 |
+| src/tools/symbol/symbols.rs | 29 | 185 | 3.3 s | 102 ms | 309 ms | 7 |
+| src/agent/mod.rs | 29 | 681 | 15.0 s | 124 ms | 9.5 s | 3 |
+| src/tools/core/types.rs | 52 | 2092 | 42.7 s | 106 ms | 16.6 s | 5 |
+| src/server.rs | 48 | 217 | 37.3 s | 133 ms | 30.1 s | 8 |
+| src/tools/mod.rs | 44 | 1431 | 427 s | 1857 ms | 30.4 s | 1 |
+| scripts/measure/judge.py | 100 | 30 | 65 s | 219 ms | 45.0 s | 41 |
+| bundled/file-provenance.py | 60 | 0 | 15 s | 258 ms | 1.0 s | 20 |
+| scripts/measure/observability.py | 45 | 0 | 9 s | 248 ms | 0.7 s | 20 |
+
+What the numbers say:
+- The symbol count does not predict the cost: symbols.rs and agent/mod.rs both have 29 symbols and cost 3.3 s and 15 s. A threshold on the symbol count (the operator's first idea) therefore picks the wrong files.
+- The cost is not a fixed time per reference either. It is about 20 ms per reference for the first five files and about 300 ms for tools/mod.rs. One call can reach 30 s or 45 s, which is the settle wait of the language server. The tail dominates: one symbol took 30 s of the 37 s of server.rs.
+- The count is not reliable for every row. A warning ("LSP returned 0 references outside the definition file") appeared on 1 to 8 rows of each Rust file. On the three Python files the count was 30, 0 and 0 for 100, 60 and 45 symbols, with a warning on 41, 20 and 20 rows. Not verified: whether the Python server needed a warm-up of its own, which the script did only for Rust.
+
+**Consequence for the design (proposal, not decided).** A budget in time, not a threshold on a count: the pass counts in order until a budget of about 1.5 to 2 s is spent, and a row it did not reach carries `uses: null` with one line that says the count was skipped for budget. A row whose answer carried the warning carries `uses: null` too (the number would be wrong), not 0. The budget must cut a call in flight, because one call can last 30 s. `with_uses=false` stays as the switch for a caller that wants the rows only. Open: the budget value, and whether a native pass that only counts is cheaper than the `references` tool (not measured).
+
+**What the `references` tool adds, and what rust-analyzer alone costs (2026-11-30).** Code read (`src/tools/symbol/references.rs`, `src/lsp/client.rs`): each `references` call fetches `document_symbols` again, sends the LSP request (an empty answer is re-asked every 200 ms for 1 s warm, 5 s cold), reads each reference's whole file for its context line, runs a call-hierarchy cross-check (up to 5 s) and, when no reference is outside the file, a text scan of the project. A counting pass needs none of the last four. Measured with a script that talks to rust-analyzer directly (`ra_direct.py` in the session scratchpad; the server was quiescent after 46 s; `includeDeclaration` true; the same top-level symbols):
+
+| file | symbols | direct LSP total | median | slowest request | the `references` tool total (table above) |
+|---|---|---|---|---|---|
+| src/tools/output.rs | 4 | 10.7 s | 1.4 s | 7.8 s | 0.8 s |
+| src/tools/symbol/symbols.rs | 29 | 1.6 s | 7 ms | 1.1 s | 3.3 s |
+| src/agent/mod.rs | 29 | 12.6 s | 31 ms | 9.1 s | 15.0 s |
+| src/tools/core/types.rs | 52 | 32.7 s | 41 ms | 9.8 s | 42.7 s |
+| src/server.rs | 48 | 83.1 s | 6 ms | 81.7 s | 37.3 s |
+
+Reading: the tail belongs to rust-analyzer, not to the tool. Medians are 6 to 41 ms; one request can take 8 to 82 s (the first request on output.rs took 7.8 s although the server reported quiescent). Dropping the tool's extra steps saves about 20 to 50 percent on files without a slow symbol (symbols.rs, agent/mod.rs, types.rs) and changes nothing for the tail. The two runs differ per file because the machine is shared and rust-analyzer's work is lazy; one run each, so the table gives orders of magnitude, not exact ratios. So a native counting pass does not remove the need for a time budget that cuts a request in flight. Not measured: the slow symbols' names; tools/mod.rs (the script stopped on a file with no top-level symbol after my filter); a second run on a warm cache.
