@@ -78,8 +78,9 @@ const MOVED: &[(&str, &str)] = &[
     ("fn claimed_prefixes", "src/librarian/text/entry_section.rs"),
     ("fn ledger_key_note", "src/librarian/text/entry_section.rs"),
     ("fn next_index", "src/librarian/text/entry_section.rs"),
-    // Items the brief's list did not name, and the move rule moves: no database type in the
-    // signature, and live code outside `catalog/` and `cutover/` calls them (or a moved item does).
+    // The lists of items to move were read from imports and are not final: the move rule decides.
+    // An item moves when no database type is in its signature, and live code outside `catalog/`
+    // and `cutover/` calls it (or a moved item does).
     (
         "fn refuse_undeclared_prefix",
         "src/librarian/text/entry_section.rs",
@@ -172,6 +173,8 @@ const MOVED: &[(&str, &str)] = &[
         "struct TestArtifactRowBuilder",
         "src/librarian/preview/row.rs",
     ),
+    // `audit/mod.rs`: the actor is read from the environment, with no database in sight.
+    ("fn resolve_actor", "src/tools/session_key.rs"),
 ];
 
 fn repo_root() -> PathBuf {
@@ -285,9 +288,10 @@ fn the_vector_backend_selector_is_defined_in_derived_vectors() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// `src/librarian/text/` is the text half: it holds no database and does not reach back into
-/// `catalog/`. The words `rusqlite`, `librarian::catalog` and `super::Catalog` in a file below it
-/// would bring that dependency back.
+/// `src/librarian/text/`, `derived/chunk.rs` and `preview/row.rs` are the database-free half: they
+/// hold no database and do not reach back into `catalog/`. The words `rusqlite`,
+/// `librarian::catalog`, `super::Catalog` and `super::super::catalog`, or a grouped import
+/// `librarian::{ .. catalog ..}`, in one of them would bring that dependency back.
 #[test]
 fn the_text_module_imports_nothing_from_the_catalog() {
     let root = repo_root();
@@ -297,20 +301,82 @@ fn the_text_module_imports_nothing_from_the_catalog() {
         !text_files.is_empty(),
         "no `.rs` file found under src/librarian/text/: the guard would pass for nothing"
     );
+    // The two moved homes outside `text/` that hold no database either.
+    for extra in [
+        "src/librarian/derived/chunk.rs",
+        "src/librarian/preview/row.rs",
+    ] {
+        text_files.push(root.join(extra));
+    }
 
+    let grouped_import = Regex::new(r"librarian::\{[^}]*catalog").expect("the pattern compiles");
     let mut failures = Vec::new();
     for file in &text_files {
         let text = std::fs::read_to_string(file).expect("a text file reads");
+        let name = file.strip_prefix(&root).unwrap_or(file).display();
         for (number, line) in text.lines().enumerate() {
-            for word in ["rusqlite", "librarian::catalog", "super::Catalog"] {
+            for word in [
+                "rusqlite",
+                "librarian::catalog",
+                "super::Catalog",
+                "super::super::catalog",
+            ] {
                 if line.contains(word) {
                     failures.push(format!(
-                        "{}:{}: `{word}` in `{}`",
-                        file.strip_prefix(&root).unwrap_or(file).display(),
+                        "{name}:{}: `{word}` in `{}`",
                         number + 1,
                         line.trim()
                     ));
                 }
+            }
+        }
+        // A grouped import spans lines, so it is matched on the whole text.
+        for hit in grouped_import.find_iter(&text) {
+            let number = text[..hit.start()].matches('\n').count() + 1;
+            failures.push(format!(
+                "{name}:{number}: a grouped import of `catalog` in `{}`",
+                hit.as_str().replace('\n', " ")
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// `catalog/` re-exports nothing it moved: a `pub use` or `pub type` line there naming one of the
+/// new homes would keep the old path alive and the dependency with it.
+#[test]
+fn the_catalog_directory_re_exports_nothing_it_moved() {
+    let root = repo_root();
+    let mut catalog_files = Vec::new();
+    rust_files_below(&root.join("src/librarian/catalog"), &mut catalog_files);
+    assert!(
+        !catalog_files.is_empty(),
+        "no `.rs` file found under src/librarian/catalog/: the guard would pass for nothing"
+    );
+
+    let re_export =
+        Regex::new(r"^\s*pub(\([a-z]+\))?\s+(use|type)\s").expect("the pattern compiles");
+    let mut failures = Vec::new();
+    for file in &catalog_files {
+        let text = std::fs::read_to_string(file).expect("a catalog file reads");
+        for (number, line) in text.lines().enumerate() {
+            if re_export.is_match(line)
+                && [
+                    "librarian::text",
+                    "derived::chunk",
+                    "preview::row",
+                    "derived_vectors",
+                    "session_key",
+                ]
+                .iter()
+                .any(|home| line.contains(home))
+            {
+                failures.push(format!(
+                    "{}:{}: `{}`",
+                    file.strip_prefix(&root).unwrap_or(file).display(),
+                    number + 1,
+                    line.trim()
+                ));
             }
         }
     }

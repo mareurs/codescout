@@ -89,6 +89,23 @@ where
     SessionKey::Anonymous
 }
 
+/// "codescout:<session-id>" for an identified connection, "codescout:anonymous"
+/// for a codescout connection with no harness id. NEVER returns "unknown" —
+/// 'unknown' is reserved for writers that did not identify themselves at all
+/// (foreign processes), and the distinction is the forensic value.
+pub(crate) fn resolve_actor() -> String {
+    let key = resolve(
+        std::env::var("CODESCOUT_SESSION_ID").ok(),
+        HARNESS_SESSION_VARS
+            .iter()
+            .filter_map(|v| std::env::var(v).ok().map(|val| (*v, val))),
+    );
+    match key.id() {
+        Some(id) => format!("codescout:{id}"),
+        None => "codescout:anonymous".to_string(),
+    }
+}
+
 /// The conversation id a client asserted on this request's `_meta`, if any.
 /// First non-empty key in [`CONVERSATION_META_KEYS`] wins, matching
 /// [`resolve`]'s rule for the env chain.

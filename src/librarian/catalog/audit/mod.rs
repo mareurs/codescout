@@ -339,24 +339,6 @@ fn triggers_current(conn: &Connection) -> bool {
     })
 }
 
-/// "codescout:<session-id>" for an identified connection, "codescout:anonymous"
-/// for a codescout connection with no harness id. NEVER returns "unknown" —
-/// 'unknown' is reserved for writers that did not identify themselves at all
-/// (foreign processes), and the distinction is the forensic value.
-pub(crate) fn resolve_actor() -> String {
-    use crate::tools::session_key::{resolve, HARNESS_SESSION_VARS};
-    let key = resolve(
-        std::env::var("CODESCOUT_SESSION_ID").ok(),
-        HARNESS_SESSION_VARS
-            .iter()
-            .filter_map(|v| std::env::var(v).ok().map(|val| (*v, val))),
-    );
-    match key.id() {
-        Some(id) => format!("codescout:{id}"),
-        None => "codescout:anonymous".to_string(),
-    }
-}
-
 /// Per-connection identity: audit_ctx temp table + TEMP stamping trigger.
 /// Temp objects are invisible to other connections; the trigger fires only for
 /// this connection's inserts into catalog_audit (probe-validated, including
@@ -613,7 +595,7 @@ fn elide_where(
 /// Rolls up audit-trail size, time span and unknown-actor count for
 /// `doctor`'s `catalog_health` block. `unknown_actor_rows` surfaces writers
 /// (foreign processes, direct SQL) that never identified themselves — see
-/// `resolve_actor` for how an identified writer sets `actor` instead.
+/// `crate::tools::session_key::resolve_actor` for how an identified writer sets `actor` instead.
 ///
 /// Byte fields exist because a row COUNT under-communicates the cost: measured
 /// 2026-09-01, 23 rows out of 27,914 (0.08%) carried 88% of the payload bytes.

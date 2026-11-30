@@ -1,6 +1,8 @@
 //! An entry of a ledger as committed markdown: the section that defines its token, the index row
 //! beside it, the frontmatter that declares the id namespace and the high-water mark that counts
-//! it. The functions take text and give text and do no I/O.
+//! it. The functions read no database: most take text and give text, `prefix_owners_among` reads
+//! documents through `ReadDoor`, `ledger_key_note` looks up the git root and `today_iso` reads the
+//! clock.
 //!
 //! The database half of the allocator (`allocate_entry_id` and its cite resolution) calls these;
 //! nothing here reads the catalog.

@@ -804,7 +804,7 @@ impl Catalog {
         apply_schema(&conn)?;
         run_migrations(&conn, None).context("running migrations")?;
         audit::install(&conn).context("installing audit triggers")?;
-        audit::install_session(&conn, &audit::resolve_actor())
+        audit::install_session(&conn, &crate::tools::session_key::resolve_actor())
             .context("installing audit session")?;
         Ok(Self::from_conn(conn))
     }
@@ -816,7 +816,7 @@ impl Catalog {
         apply_schema(&conn)?;
         run_migrations(&conn, None).context("running migrations")?;
         audit::install(&conn).context("installing audit triggers")?;
-        audit::install_session(&conn, &audit::resolve_actor())
+        audit::install_session(&conn, &crate::tools::session_key::resolve_actor())
             .context("installing audit session")?;
         Ok(Self::from_conn(conn))
     }
@@ -842,7 +842,7 @@ impl Catalog {
             migrate_v6::drop_legacy_and_stamp(&conn).context("dropping legacy columns")?;
         }
         audit::install(&conn).context("installing audit triggers")?;
-        audit::install_session(&conn, &audit::resolve_actor())
+        audit::install_session(&conn, &crate::tools::session_key::resolve_actor())
             .context("installing audit session")?;
         Ok(Self::from_conn(conn))
     }

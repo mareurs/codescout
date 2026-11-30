@@ -113,12 +113,13 @@ fn frontmatter_id(text: &str) -> Option<&str> {
 /// that no lane enforces.
 /// That is also why [`frontmatter_id`] hand-parses `id:`.
 ///
-/// Accepts all three YAML forms `allocate_entry_id` honours
-/// (`src/librarian/catalog/augmentation.rs`) — scalar, inline flow, and block
+/// Accepts all three YAML forms the allocator honours
+/// (`raw_declared_prefixes` in `src/librarian/text/entry_section.rs`) — scalar, inline flow, and block
 /// sequence — because quoting and flow style are properties of whichever writer last
 /// emitted the file, never of the artifact. Making protection depend on that accident
 /// is exactly the quoted-id defect (BL-33). That agreement is held by
-/// `both_entry_prefix_readers_agree_on_every_yaml_form`, beside the allocator: two
+/// `both_entry_prefix_readers_agree_on_every_yaml_form`, in `src/librarian/text/entry_section.rs`
+/// with the allocator's reader: two
 /// readers are forced by the layering, so the parity is enforced by a test
 /// rather than by this sentence.
 pub(crate) fn declared_entry_prefixes(text: &str) -> Vec<String> {
@@ -347,7 +348,7 @@ mod tests {
     /// A session log legitimately owns two namespaces (F-N frictions, W-N wins), and
     /// YAML serialises one key three different ways depending only on which writer
     /// last touched the file. `allocate_entry_id` honours all three
-    /// (`src/librarian/catalog/augmentation.rs:798-802`); a guard that honoured
+    /// (`raw_declared_prefixes` in `src/librarian/text/entry_section.rs`); a guard that honoured
     /// fewer would make protection depend on that formatting accident — the same
     /// mistake the quoted-id bug made (BL-33).
     #[test]
