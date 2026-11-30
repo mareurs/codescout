@@ -1,6 +1,6 @@
 ---
 title: Bug Tracker Template — Design
-status: approved
+status: superseded
 created: 2026-05-09
 owner: marius
 audience: claude (during work sessions)
