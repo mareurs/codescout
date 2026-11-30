@@ -1188,8 +1188,12 @@ fn codescout_doc_flags_and_errors_are_unchanged() {
     .failure();
     assert!(stderr_of(&source).contains("--source-uri and --source-kind must be passed together"));
     let prompt = doc_in(&tmp, &work, &["augment", "0123456789abcdef"]).failure();
-    assert!(stderr_of(&prompt)
-        .contains("--prompt (or --prompt-file) is required unless --merge is passed"));
+    // The CLI sends the call on and the server answers (E8-1a): no flag-demand first.
+    assert!(
+        !stderr_of(&prompt).contains("is required unless --merge"),
+        "{}",
+        stderr_of(&prompt)
+    );
 }
 
 // --- the CLI reads the derived index (E4c1-R7) ----------------------------

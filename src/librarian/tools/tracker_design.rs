@@ -450,15 +450,12 @@ duplicate that is worded differently, which is the collision that actually happe
 
 ## Final step
 
-One call. `doc(action="create")` — `kind=tracker`, `status=active`, `rel_path`
-(`docs/trackers/<slug>.md`), `title`, `topic`, `body` (Step 5), and `augment={...}`.
-
-`augment` takes the **whole** augmentation, so there is no follow-up call to forget:
-`prompt` (required), `params_schema` (Step 4), `append_mode`,
-`history_cap`. `params`, `params_path` and `entry_collection` are refused. An unknown key is
-**rejected, not ignored**. Record repeating entries in a box (`codescout box <key> add`).
-
-To change an augmentation afterwards edit its sidecar file: `doc(action="augment")` is refused.
+Two steps. First `doc(action="create")` with `kind=tracker`, `status=active`, `rel_path`
+(`docs/trackers/<slug>.md`), `title`, `topic`, `body` (Step 5) and
+`extra={expects_augmentation: "docs/augmentations/docs-trackers-<slug>.yaml"}`: `create` refuses
+`augment={...}`. Then write that YAML file with `prompt` (required), `params_schema` (Step 4),
+`append_mode` and `history_cap`, and commit both. `doc(action="augment")` is refused too, so a
+change later is an edit of the file. Record repeating entries in a box (`codescout box <key> add`).
 "#;
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // `unwrap_or_default()` here until 2026-09-01, which made ANY malformed argument
@@ -533,7 +530,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         "existing_trackers": existing,
         "existing_trackers_total": total_trackers,
         "intent": a.intent,
-        "next_step": "Pick an archetype, then call librarian(tracker_design, archetype=\"<name>\") for its examples. Compose the spec and call doc(action=\"create\") with kind=tracker, status=active, body, and augment={prompt, params_schema} — augment takes the augmentation in one call, and rejects unknown keys. Codescout writes no augmentation params (`params` and `entry_collection` are refused): record repeating entries in a box (codescout box <key> add).",
+        "next_step": "Pick an archetype, then call librarian(tracker_design, archetype=\"<name>\") for its examples. Compose the spec and call doc(action=\"create\") with kind=tracker, status=active, body, and extra={expects_augmentation: \"docs/augmentations/docs-trackers-<slug>.yaml\"}, then write that sidecar file (prompt, params_schema) and commit both: create refuses augment={...}. Codescout writes no augmentation params (`params` and `entry_collection` are refused): record repeating entries in a box (codescout box <key> add).",
     });
 
     if total_trackers > EXISTING_TRACKERS_CAP {
@@ -574,6 +571,12 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("doc(action=\"create\")"));
+        let text = v.to_string();
+        assert!(
+            !text.contains("augment={prompt") && !text.contains("and `augment={...}`"),
+            "no text sends the caller to a create with augment={{...}}, which is refused"
+        );
+        assert!(text.contains("expects_augmentation"), "{text}");
     }
 
     /// BL-5. This action exists to *teach the caller before they act* — CLAUDE.md

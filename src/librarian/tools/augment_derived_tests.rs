@@ -91,10 +91,9 @@ fn bytes_of(root: &Path, paths: &[&str]) -> Vec<Option<Vec<u8>>> {
 /// An augment of `rel`'s document, by the door and into the verb, as a replace and as a merge, is
 /// refused with the one line that names the document and its sidecar; the document, the sidecar
 /// and the old catalog are byte-identical afterwards, and no row is written.
-async fn assert_refused_and_untouched(ctx: &ToolContext, root: &Path, rel: &str) {
-    let want = super::params_refusal::augment_refusal(rel).message;
+async fn assert_refused_and_untouched(ctx: &ToolContext, root: &Path, rel: &str, want: &str) {
     assert!(
-        want.contains(SIDECAR) && want.contains(rel),
+        want.contains(rel) && want.contains(SIDECAR),
         "the line names the document and the sidecar: {want}"
     );
     let watched = [rel, SIDECAR];
@@ -111,7 +110,7 @@ async fn assert_refused_and_untouched(ctx: &ToolContext, root: &Path, rel: &str)
             .await,
         );
         for msg in [door, verb] {
-            assert!(msg.contains(&want), "merge={merge}: {msg}");
+            assert!(msg.contains(want), "merge={merge}: {msg}");
             assert!(!msg.contains(&root.display().to_string()), "{msg}");
         }
     }
@@ -119,6 +118,21 @@ async fn assert_refused_and_untouched(ctx: &ToolContext, root: &Path, rel: &str)
     assert_eq!(catalog_snapshot(ctx, root), catalog_before);
     assert_eq!(count(ctx, "artifact"), 0, "no row is written");
     assert_eq!(count(ctx, "artifact_augmentation"), 0, "no augmentation");
+}
+
+/// The refusal of a document that declares no sidecar: it names the default path to declare.
+fn undeclared_line() -> String {
+    super::params_refusal::augment_refusal_for(TASKS, &super::params_refusal::DeclaredSidecar::None)
+        .message
+}
+
+/// The refusal of a document that declares the sidecar `path`.
+fn declared_line(path: &str) -> String {
+    super::params_refusal::augment_refusal_for(
+        TASKS,
+        &super::params_refusal::DeclaredSidecar::Path(path.into()),
+    )
+    .message
 }
 
 /// A replace and a merge of a document with no sidecar are refused naming the document and the
@@ -130,7 +144,7 @@ async fn augment_is_refused_naming_the_document_and_the_sidecar() {
     let plain_text = tracker_text(false);
     let (_tmp, root, ctx) = rowed_checkout(&[(TASKS, plain_text.as_str())]);
 
-    assert_refused_and_untouched(&ctx, &root, TASKS).await;
+    assert_refused_and_untouched(&ctx, &root, TASKS, &undeclared_line()).await;
 
     assert!(!root.join(SIDECAR).exists(), "no sidecar appears");
 }
@@ -157,7 +171,7 @@ async fn augment_of_a_document_with_a_declared_sidecar_is_refused_and_leaves_the
         .with_current_project(Arc::new(project))
         .build();
 
-    assert_refused_and_untouched(&ctx, &root, TASKS).await;
+    assert_refused_and_untouched(&ctx, &root, TASKS, &declared_line(SIDECAR)).await;
 
     assert_eq!(
         std::fs::read_to_string(root.join(SIDECAR)).unwrap(),
@@ -180,7 +194,7 @@ async fn augment_in_a_linked_worktree_is_refused_naming_the_document_and_the_sid
     // The row the old catalog holds for the document stays as it is: the refusal touches no table.
     let rows_before = count(&ctx, "artifact");
 
-    let want = super::params_refusal::augment_refusal(TASKS).message;
+    let want = undeclared_line();
     let before = (
         bytes_of(&main, &[TASKS, SIDECAR]),
         bytes_of(&wt, &[TASKS, SIDECAR]),
@@ -373,4 +387,65 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
 
     assert_eq!(std::fs::read(root.join(TASKS)).unwrap(), file_before);
     assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
+}
+
+/// An augment of a document with no `expects_augmentation:` answers with the default path to
+/// declare, and says to declare it. Mutation: name the default path as already declared -> the
+/// "add `expects_augmentation:" text is gone.
+#[tokio::test]
+async fn an_undeclared_document_is_told_to_declare_the_default_sidecar() {
+    let text = tracker_text(false);
+    let (_tmp, _root, ctx) = rowed_checkout(&[(TASKS, text.as_str())]);
+    let msg = refusal(augment::call(&ctx, json!({"id": "tasks", "prompt": "p"})).await);
+    assert!(
+        msg.contains(&format!(
+            "add `expects_augmentation: {SIDECAR}` to its frontmatter"
+        )),
+        "{msg}"
+    );
+    assert!(!msg.contains("which the document declares"), "{msg}");
+}
+
+/// A document whose declared sidecar is NOT the default path (a moved or archived document keeps
+/// its old sidecar) is told the declared path, never the default: the agent must not write an
+/// orphan second file. Mutation: name `sidecar_path_of(rel)` always -> the declared path is absent.
+#[tokio::test]
+async fn a_non_default_declared_sidecar_is_the_one_named() {
+    const DECLARED: &str = "docs/augmentations/legacy-name.yaml";
+    let text = format!(
+        "---\nkind: tracker\ntitle: Tasks\nstatus: active\nexpects_augmentation: {DECLARED}\n---\n\n# Tasks\n"
+    );
+    let (_tmp, root, ctx) = rowed_checkout(&[(TASKS, text.as_str()), (DECLARED, "prompt: P\n")]);
+    let before = std::fs::read(root.join(DECLARED)).unwrap();
+
+    for merge in [false, true] {
+        let msg = refusal(
+            augment::call(&ctx, json!({"id": "tasks", "prompt": "p", "merge": merge})).await,
+        );
+        assert!(
+            msg.contains(&format!(
+                "sidecar file {DECLARED}, which the document declares"
+            )),
+            "{msg}"
+        );
+        assert!(
+            !msg.contains(SIDECAR),
+            "the default path is not named: {msg}"
+        );
+    }
+    assert_eq!(std::fs::read(root.join(DECLARED)).unwrap(), before);
+}
+
+/// A declared path that leaves the repository is not echoed as a remedy: the line says what is
+/// true of it.
+#[tokio::test]
+async fn a_declared_sidecar_that_leaves_the_repository_is_not_echoed() {
+    let text = "---\nkind: tracker\ntitle: Tasks\nstatus: active\nexpects_augmentation: ../outside.yaml\n---\n\n# Tasks\n";
+    let (_tmp, _root, ctx) = rowed_checkout(&[(TASKS, text)]);
+    let msg = refusal(augment::call(&ctx, json!({"id": "tasks", "prompt": "p"})).await);
+    assert!(msg.contains("leaves the repository"), "{msg}");
+    assert!(
+        !msg.contains("outside.yaml") && !msg.contains(".."),
+        "{msg}"
+    );
 }

@@ -1,4 +1,6 @@
-//! `codescout doc augment <id>` — attach or merge augmentation params/prompt.
+//! `codescout doc augment <id>`: refused. An augmentation is the sidecar file the document declares
+//! with `expects_augmentation:`; the answer names it. The flags below are read only so that the
+//! server's one refusal line is the answer to any of them.
 
 use anyhow::{Context, Result};
 use clap::Args;
@@ -10,25 +12,25 @@ use crate::cli::{open_ctx, CommonOpts};
 pub struct AugmentArgs {
     /// Artifact id.
     pub id: String,
-    /// Persistent prompt (or `@<file>` / `-`). Required unless `--merge` is passed.
+    /// Refused: set the prompt in the sidecar file (or `@<file>` / `-`).
     #[arg(long)]
     pub prompt: Option<String>,
-    /// Persistent prompt loaded from file path. Mutually exclusive with --prompt.
+    /// Refused: set the prompt in the sidecar file. Mutually exclusive with --prompt.
     #[arg(long = "prompt-file")]
     pub prompt_file: Option<std::path::PathBuf>,
     /// Refused: codescout writes no augmentation params. Records live in a box.
     #[arg(long)]
     pub params: Option<String>,
-    /// Params JSON Schema (`@<file>` / `-` / literal JSON).
+    /// Refused: set the params schema in the sidecar file.
     #[arg(long = "params-schema")]
     pub params_schema: Option<String>,
-    /// Patch only the fields you pass (prompt, schema). Requires prior augmentation.
+    /// Refused: there is nothing to merge into; edit the sidecar file.
     #[arg(long)]
     pub merge: bool,
-    /// Append-mode: prepend dated section to body instead of replacing.
+    /// Refused: set append_mode in the sidecar file.
     #[arg(long = "append-mode")]
     pub append_mode: bool,
-    /// Max number of dated ## YYYY-MM-DD sections to retain.
+    /// Refused: set history_cap in the sidecar file.
     #[arg(long = "history-cap")]
     pub history_cap: Option<usize>,
     #[command(flatten)]
@@ -80,12 +82,6 @@ fn build_augment_tool_args(args: &AugmentArgs) -> Result<Value> {
         }
         (None, None) => None,
     };
-
-    if !args.merge && prompt.is_none() {
-        return Err(anyhow::anyhow!(
-            "--prompt (or --prompt-file) is required unless --merge is passed"
-        ));
-    }
 
     let mut augment = serde_json::Map::new();
     if let Some(p) = prompt {
@@ -199,11 +195,14 @@ mod tests {
             .expect("the dispatcher accepts the CLI's augment input");
     }
 
+    /// A call without `--prompt` or `--merge` is not refused by the CLI: the server's one line
+    /// (which names the sidecar) is the answer, so the agent is not sent to add flags first.
     #[test]
-    fn augment_without_a_prompt_or_merge_keeps_its_refusal() {
-        let err = build_augment_tool_args(&args("0123456789abcdef", None, false)).unwrap_err();
-        assert!(
-            format!("{err:#}").contains("--prompt (or --prompt-file) is required unless --merge")
+    fn augment_without_a_prompt_is_sent_to_the_server() {
+        let v = build_augment_tool_args(&args("0123456789abcdef", None, false)).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"id": "0123456789abcdef", "augment": {}})
         );
     }
 }

@@ -48,3 +48,75 @@ pub(super) fn augment_refusal(rel_path: &str) -> LibrarianRecoverableError {
         kind: None,
     }
 }
+
+/// What the frontmatter of the document at hand says about its sidecar.
+#[derive(Debug, PartialEq)]
+pub(super) enum DeclaredSidecar {
+    /// No `expects_augmentation:` path: the default sidecar path is the one to declare.
+    None,
+    /// A path below the repository root.
+    Path(String),
+    /// A path that leaves the repository root: not a path to write.
+    Escapes,
+}
+
+/// The sidecar the document text `text` declares in `expects_augmentation:`.
+pub(super) fn declared_sidecar_of(text: &str) -> DeclaredSidecar {
+    use crate::librarian::augmentation_sidecar::{parse_declaration, Declaration};
+    let Some(raw) = crate::librarian::frontmatter::parse(text)
+        .ok()
+        .and_then(|(fm, _)| fm)
+        .and_then(|fm| fm.extra.get("expects_augmentation").cloned())
+    else {
+        return DeclaredSidecar::None;
+    };
+    let Declaration::Declared {
+        sidecar: Some(path),
+    } = parse_declaration(&raw)
+    else {
+        return DeclaredSidecar::None;
+    };
+    let p = std::path::Path::new(&path);
+    let leaves = p.is_absolute()
+        || p.components()
+            .any(|c| matches!(c, std::path::Component::ParentDir));
+    if leaves {
+        DeclaredSidecar::Escapes
+    } else {
+        DeclaredSidecar::Path(path)
+    }
+}
+
+/// [`augment_refusal`] for an existing document, naming the sidecar its frontmatter declares: the
+/// declared path when there is one, else the default path to declare, else (a declared path that
+/// leaves the repository) what is true of it. One line; it never echoes an escaping path.
+pub(super) fn augment_refusal_for(
+    rel_path: &str,
+    declared: &DeclaredSidecar,
+) -> LibrarianRecoverableError {
+    let message = match declared {
+        DeclaredSidecar::Path(path) => format!(
+            "{rel_path}: codescout does not write augmentations; an augmentation is the sidecar \
+             file {path}, which the document declares with `expects_augmentation: {path}`: write \
+             that file and commit it"
+        ),
+        DeclaredSidecar::None => {
+            let default = sidecar_path_of(rel_path);
+            format!(
+                "{rel_path}: codescout does not write augmentations; an augmentation is a sidecar \
+                 file the document declares: add `expects_augmentation: {default}` to its \
+                 frontmatter, write that file and commit both"
+            )
+        }
+        DeclaredSidecar::Escapes => format!(
+            "{rel_path}: codescout does not write augmentations; the sidecar its \
+             `expects_augmentation:` declares leaves the repository: declare a path below the \
+             repository root, write that file and commit both"
+        ),
+    };
+    LibrarianRecoverableError {
+        message,
+        hint: None,
+        kind: None,
+    }
+}

@@ -282,7 +282,11 @@ async fn augment_with_a_prompt_only_is_refused_naming_the_sidecar_and_writes_not
             .unwrap_or_else(|| panic!("{}: not recoverable: {err:#}", leg.label));
         assert_eq!(
             refusal.message,
-            super::params_refusal::augment_refusal(TASKS).message,
+            super::params_refusal::augment_refusal_for(
+                TASKS,
+                &super::params_refusal::DeclaredSidecar::None
+            )
+            .message,
             "{}",
             leg.label
         );
@@ -323,9 +327,7 @@ async fn an_augment_leaves_a_declared_sidecar_as_it_was_whether_or_not_it_agrees
         .expect_err("an augment is refused");
 
         assert!(
-            format!("{err:#}").contains(&format!("expects_augmentation: {}", {
-                super::params_refusal::sidecar_path_of(TASKS)
-            })),
+            format!("{err:#}").contains("expects_augmentation: docs/augmentations/tasks.yaml"),
             "{err:#}"
         );
         assert_eq!(

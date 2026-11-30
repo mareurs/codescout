@@ -346,7 +346,13 @@ async fn doc_augment_is_refused_and_leaves_a_sidecar_dir_link_that_leaves_the_re
     let (_tmp, root, ctx, _id) = derived_tracker_declaring("docs/augmentations/t.yaml");
     std::fs::create_dir_all(root.join("docs")).unwrap();
     std::os::unix::fs::symlink(outside.path(), root.join("docs/augmentations")).unwrap();
-    let want = crate::librarian::tools::params_refusal::augment_refusal("t.md").message;
+    let want = crate::librarian::tools::params_refusal::augment_refusal_for(
+        "t.md",
+        &crate::librarian::tools::params_refusal::DeclaredSidecar::Path(
+            "docs/augmentations/t.yaml".into(),
+        ),
+    )
+    .message;
 
     let err = augment::call(&ctx, json!({"id": "t", "prompt": "NEW-PROMPT"}))
         .await
@@ -380,7 +386,11 @@ async fn doc_augment_is_refused_and_leaves_a_declared_dotdot_sidecar() {
         root.join("../outside.yaml").is_file(),
         "precondition: the declared path resolves to the file"
     );
-    let want = crate::librarian::tools::params_refusal::augment_refusal("t.md").message;
+    let want = crate::librarian::tools::params_refusal::augment_refusal_for(
+        "t.md",
+        &crate::librarian::tools::params_refusal::DeclaredSidecar::Escapes,
+    )
+    .message;
 
     let err = augment::call(&ctx, json!({"id": "t", "prompt": "NEW-PROMPT"}))
         .await
@@ -412,7 +422,7 @@ async fn doc_augment_is_refused_and_leaves_a_sidecar_dir_link_that_stays_inside(
         .expect_err("an augmentation is the sidecar file, which codescout does not write");
 
     assert!(
-        msg(&err).contains("does not write augmentations"),
+        msg(&err).contains("sidecar file docs/augmentations/t.yaml, which the document declares"),
         "{}",
         msg(&err)
     );
@@ -448,7 +458,7 @@ async fn doc_augment_is_refused_and_leaves_a_sidecar_that_is_an_in_repo_link() {
         "{err:?}"
     );
     assert!(
-        msg(&err).contains("does not write augmentations"),
+        msg(&err).contains("sidecar file docs/augmentations/t.yaml, which the document declares"),
         "{}",
         msg(&err)
     );
@@ -991,7 +1001,7 @@ async fn doc_augment_is_refused_and_leaves_the_sidecar_of_a_project_reached_thro
         .expect_err("an augmentation is the sidecar file, which codescout does not write");
 
     assert!(
-        msg(&err).contains("does not write augmentations"),
+        msg(&err).contains("sidecar file docs/aug/t.yaml, which the document declares"),
         "{}",
         msg(&err)
     );

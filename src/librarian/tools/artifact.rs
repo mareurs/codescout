@@ -309,11 +309,11 @@ impl Tool for Artifact {
                 },
                 "augment": {
                     "type": "object",
-                    "description": "augment: refused. The augmentation is a sidecar file under docs/augmentations/ that the document declares with `expects_augmentation:`; write that file and commit it. create refuses `augment` for the same reason. `params`, `params_path` and `entry_collection` are refused: codescout writes no augmentation params. Fields below are augment's own — see that action's own field descriptions for what each means. Unknown keys are refused.",
+                    "description": "augment: refused. The augmentation is a sidecar file under docs/augmentations/ that the document declares with `expects_augmentation:`; write that file and commit it. create refuses `augment` for the same reason. `params`, `params_path` and `entry_collection` are refused: codescout writes no augmentation params. Unknown keys are refused.",
                     "properties": {
                         "prompt": {
                             "type": "string",
-                            "description": "Required when merge=false (create/replace). Not required when merge=true — a merge call may patch only params_schema/etc. and leave the existing prompt untouched. Persistent instruction: what to maintain and how to format it."
+                            "description": "Refused: set it in the sidecar."
                         },
                         "params": {
                             "type": "object",
@@ -325,7 +325,7 @@ impl Tool for Artifact {
                         },
                         "params_schema": {
                             "type": "object",
-                            "description": "Optional JSON Schema the row's params must satisfy, checked on every merge and replace. The params themselves are kept as they are."
+                            "description": "Refused: set it in the sidecar."
                         },
                         "entry_collection": {
                             "type": "string",
@@ -334,12 +334,12 @@ impl Tool for Artifact {
                         "append_mode": {
                             "type": "boolean",
                             "default": false,
-                            "description": "When true, artifact_update prepends a new dated section instead of replacing the body. Prompt should instruct the LLM to write only the new delta block."
+                            "description": "Refused: set it in the sidecar."
                         },
                         "history_cap": {
                             "type": "integer",
                             "minimum": 1,
-                            "description": "Max number of dated ## YYYY-MM-DD sections to retain. Oldest sections beyond cap are dropped on each append."
+                            "description": "Refused: set it in the sidecar."
                         }
                     },
                     "additionalProperties": false

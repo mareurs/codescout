@@ -30,7 +30,7 @@ pub enum Verb {
         #[command(subcommand)]
         verb: super::doc_event::Verb,
     },
-    /// Attach or merge an augmentation.
+    /// Refused: an augmentation is the sidecar file the document declares; write it and commit it.
     Augment(super::doc_augment::AugmentArgs),
 }
 

@@ -46,16 +46,6 @@ pub(crate) const DOC_TEXT_EDITS: &[(&str, &str, &str)] = &[
         "augment: refused. The augmentation is a sidecar file under docs/augmentations/ that the document declares with `expects_augmentation:`; write that file and commit it. create refuses `augment` for the same reason.",
         "create: refused, since the augmentation is a sidecar file under docs/augmentations/ that the document declares with `expects_augmentation:`.",
     ),
-    (
-        "augment",
-        "Fields below are augment's own — see that action's own field descriptions for what each means.",
-        "Fields below are the augmentation's own.",
-    ),
-    (
-        "augment.prompt",
-        "Required when merge=false (create/replace). Not required when merge=true — a merge call may patch only params_schema/etc. and leave the existing prompt untouched. ",
-        "Required. ",
-    ),
 ];
 
 /// Properties inside an object property that only a hidden action honours, each as (parent,

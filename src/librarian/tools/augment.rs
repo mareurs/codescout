@@ -77,7 +77,13 @@ pub(crate) async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // codescout writes no row, file or sidecar for it (E8-1a, R1).
     let project = super::derived_checkout_for_write(ctx)?;
     let target = super::write_target::resolve_for_write(ctx, project, "id", &id).await?;
-    Err(super::params_refusal::augment_refusal(&target.rel_path).into())
+    // The sidecar the document declares, read through the read door; a file that does not read
+    // declares none.
+    let declared = crate::librarian::read_door::ReadDoor::new(super::managed_roots(ctx))
+        .text(&target.abs_path)
+        .map(|text| super::params_refusal::declared_sidecar_of(&text))
+        .unwrap_or(super::params_refusal::DeclaredSidecar::None);
+    Err(super::params_refusal::augment_refusal_for(&target.rel_path, &declared).into())
 }
 
 #[cfg(test)]
