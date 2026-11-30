@@ -146,6 +146,23 @@ async fn creates_an_entry_from_the_schema_and_template() {
     assert_eq!(artifact_count(&ctx), 0, "the create writes no row");
 }
 
+/// E8-1a: where the checkout's old-catalog rows are kept (an umbrella with a member that has not
+/// opted in), an entry create still writes the file alone.
+// mutation: write the old row of the new entry where rows are kept.
+#[tokio::test]
+async fn an_entry_create_where_rows_are_kept_writes_no_row() {
+    let (_tmp, root, ctx) = super::testfixture::mixed_umbrella(&[(README, &ledger())]);
+    assert!(
+        super::row_upkeep::old_rows_maintained(&ctx, &root),
+        "precondition: rows kept"
+    );
+
+    call(&ctx, pick_x(json!({}))).await.unwrap();
+
+    assert!(root.join(pick_x_rel()).is_file());
+    assert_eq!(artifact_count(&ctx), 0, "the create writes no row");
+}
+
 // mutation: read `collection` as a bare key only, or let a bare name two boxes hold take one box.
 #[tokio::test]
 async fn collection_takes_an_address_and_refuses_a_bare_name_two_boxes_hold() {

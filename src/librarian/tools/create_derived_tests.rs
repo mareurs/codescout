@@ -621,18 +621,23 @@ async fn a_typed_write_after_a_rowless_create_rows_the_document_on_demand() {
     assert_eq!(count(&ctx, "artifact_link"), 1);
 }
 
-/// E8-1a: a create writes the file and nothing else. With no old row anywhere the answer is the
-/// key and `rel_path`, and carries `id`, the hash of the file's path, where the key cannot address
-/// the file.
+/// E8-1a: a create writes the file and nothing else, also where the checkout's old-catalog rows are
+/// kept (an umbrella with a member that has not opted in): no row exists afterwards, whichever way
+/// the call creates (plain, entry, collection). The answer is the key and `rel_path`, with `id`, the
+/// hash of the file's path, only where the key cannot address the file.
+// mutation: write the old row of the new file again where rows are kept.
 #[tokio::test]
-async fn a_derived_create_with_no_old_row_anywhere_writes_the_file_and_answers_the_path_hash_id() {
-    let (_tmp, root) = opted_in(&[("docs/a/dup.md", "# A\n")]);
-    let ctx = derived_ctx(plain(&root), &[]);
+async fn a_derived_create_in_a_mixed_umbrella_writes_no_row() {
+    let (_tmp, root, ctx) = mixed_umbrella(&[
+        ("docs/a/dup.md", "# A\n"),
+        (BOX_README, BOX),
+        (LEDGER_README, LEDGER),
+    ]);
+    assert!(old_rows_maintained(&ctx, &root), "precondition: rows kept");
+    let before = catalog_snapshot(&ctx, &root);
 
     let out = create(&ctx, plain_args("docs/x.md", "X")).await.unwrap();
     assert_eq!(out, json!({"key": "x", "rel_path": "docs/x.md"}), "{out}");
-    assert!(root.join("docs/x.md").is_file());
-
     let out = create(&ctx, plain_args("docs/b/dup.md", "Dup"))
         .await
         .unwrap();
@@ -641,7 +646,19 @@ async fn a_derived_create_with_no_old_row_anywhere_writes_the_file_and_answers_t
         json!({"key": "dup", "rel_path": "docs/b/dup.md", "id": id_at(&root, "docs/b/dup.md")}),
         "{out}"
     );
-    assert_eq!(count(&ctx, "artifact"), 0, "no row");
+    create(&ctx, entry_args()).await.unwrap();
+    create(&ctx, collection_args()).await.unwrap();
+
+    for rel in ["docs/x.md", "docs/b/dup.md", PICK_X, FRICTIONS] {
+        assert!(root.join(rel).is_file(), "{rel} is written");
+        assert!(row_of(&ctx, &root, rel).is_none(), "{rel}: no row");
+    }
+    assert_eq!(count(&ctx, "artifact"), 0, "no row at all");
+    assert_eq!(
+        catalog_snapshot(&ctx, &root),
+        before,
+        "the old catalog as it was"
+    );
 }
 
 /// R1 (E8-1a): `create` with `augment` is refused before anything is written: the message names
@@ -663,7 +680,14 @@ async fn a_create_with_augment_is_refused_naming_the_sidecar_and_writes_no_file(
     );
 
     assert!(msg.contains(rel), "names the document: {msg}");
-    assert!(msg.contains("sidecar"), "names the sidecar: {msg}");
+    assert!(
+        msg.contains("docs/augmentations/docs-made-deep-t.yaml"),
+        "names the sidecar file: {msg}"
+    );
+    assert!(
+        msg.contains("expects_augmentation:"),
+        "names the key: {msg}"
+    );
     assert!(!root.join(rel).exists(), "no file");
     assert!(!root.join("docs/made").exists(), "no directory");
     assert_eq!(count(&ctx, "artifact"), 0);

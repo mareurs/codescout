@@ -34,32 +34,6 @@ pub(super) fn validate_rel_path(rel: &str) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-/// The augmentation an artifact is created with. Mirrors `doc(action="augment")`'s
-/// caller-controlled fields so "created atomically with its augmentation" is true
-/// rather than partly true.
-///
-/// `deny_unknown_fields` is load-bearing. Without it serde silently discards a
-/// misspelled or unsupported key and the call still reports success — which is how
-/// this struct's previous two-field shape turned a user typo into silent data loss
-/// instead of an error. The sibling write surface (`update`'s `patch`) already
-/// rejects unknown keys by naming the valid ones; this makes the two agree.
-pub struct AugmentSpec {
-    pub prompt: String,
-    pub params: Option<Value>,
-    /// Accepted as a JSON object and stored as text, matching `AugmentationRow`.
-    pub params_schema: Option<Value>,
-    pub entry_collection: Option<String>,
-    #[serde(default)]
-    pub append_mode: bool,
-    pub history_cap: Option<i64>,
-    /// `doc`'s shared `augment` schema object advertises `params_path`. Accepted here (so the
-    /// error is ours to shape, not serde's "unknown field") and refused in `call` with the
-    /// params refusal.
-    pub params_path: Option<String>,
-}
-
 #[derive(Deserialize)]
 pub struct Args {
     pub repo: Option<String>,
@@ -78,7 +52,7 @@ pub struct Args {
     pub time_scope: Option<String>,
     #[serde(default)]
     pub extra: std::collections::BTreeMap<String, serde_json::Value>,
-    pub augment: Option<AugmentSpec>,
+    pub augment: Option<Value>,
     /// The key of the collection an entry is created in (entry mode).
     pub collection: Option<String>,
 }
@@ -425,17 +399,24 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         return super::create_lifecycle::box_mode(ctx, project, &a).await;
     }
 
-    // E7b-2: no write of params. The refusal sits above every arm, before any file or catalog work;
-    // `augment.prompt` and `params_schema` are unchanged. The new document is
-    // named by its `rel_path`, which the caller passed. `params_path` is on the shared `augment`
-    // schema object and writes params, so it is refused with the same text as `params`.
+    // E7b-2, E8-1a: no write of params, and no write of an augmentation. The refusals sit above every
+    // arm, before any file or catalog work, and `augment` is read as raw JSON so a malformed one gets
+    // the same line as a good one. The new document is named by its `rel_path`, which the caller
+    // passed. `params_path` is on the shared `augment` schema object and writes params, so it is
+    // refused with the same text as `params`.
     if let Some(aug) = &a.augment {
-        if aug.params.is_some() || aug.params_path.is_some() || aug.entry_collection.is_some() {
+        let named = |key: &str| aug.get(key).is_some_and(|v| !v.is_null());
+        if named("params") || named("params_path") || named("entry_collection") {
             return Err(super::params_refusal::params_write_refusal(
                 a.rel_path.as_deref().unwrap_or("the new document"),
             )
             .into());
         }
+        return Err(super::params_refusal::augment_refusal(&below_git_root(
+            ctx,
+            a.rel_path.as_deref().unwrap_or("the new document"),
+        ))
+        .into());
     }
 
     let project = write_project(ctx, a.repo.as_deref())?;
@@ -462,18 +443,36 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         time_scope: a.time_scope,
         extra: &a.extra,
         body_for_checks: &body,
-        augment: a.augment.as_ref(),
         key_is_unique: false,
     };
     let mut result = write_new(ctx, project, art).await?;
-    if kind == "tracker" && a.augment.is_none() {
-        result["tracker_hint"] = json!(
+    if kind == "tracker" {
+        let sidecar = super::params_refusal::sidecar_path_of(&below_git_root(
+            ctx,
+            result["rel_path"].as_str().unwrap_or_default(),
+        ));
+        result["tracker_hint"] = json!(format!(
             "Tracker created without augmentation. \
-             Call librarian(tracker_design) to pick an archetype \
-             and attach a refresh prompt via doc(action=\"augment\")."
-        );
+             Call librarian(tracker_design) to pick an archetype; to attach a refresh prompt, \
+             declare `expects_augmentation: {sidecar}` in its frontmatter and write that file."
+        ));
     }
     Ok(result)
+}
+
+/// `rel_path` as a path below the git root: the session's project folder, when it lies below the
+/// root, goes before it. The sidecar of a document is named by that path.
+fn below_git_root(ctx: &ToolContext, rel_path: &str) -> String {
+    let rel = crate::librarian::util::normalize_rel_path(rel_path);
+    let folder = ctx
+        .current_project
+        .as_deref()
+        .and_then(|p| p.abs_path.strip_prefix(&p.git_root).ok())
+        .filter(|folder| !folder.as_os_str().is_empty());
+    match folder {
+        Some(folder) => crate::util::fs::RepoPath::from(folder.join(&rel).as_path()).into_string(),
+        None => rel,
+    }
 }
 
 /// The checkout a create writes into (E7c-1, R1, R8). `repo` is judged first, against the session's
@@ -551,8 +550,6 @@ pub(super) struct NewArtifact<'a> {
     /// The body the content checks (`reject_body_leading_frontmatter`, the project requirements)
     /// read.
     pub body_for_checks: &'a str,
-    /// Refused by [`write_new_derived`]: a create writes no augmentation.
-    pub augment: Option<&'a AugmentSpec>,
     /// The caller has already refused every other holder of the document's key (`check_key`: the
     /// lifecycle entry and collection creates), so the derived-path result counts no holders. A
     /// parallel create can pass the same check (the check comes before the write):
@@ -665,21 +662,12 @@ pub(super) async fn write_new(
     // row exists. Measured: `rel_path = ".codescout/project.toml"` was written.
     crate::config::protected_files::check_write_shown(&full, &content, &rel_path)
         .map_err(|msg| anyhow::anyhow!(msg))?;
-    write_new_derived(
-        ctx,
-        project,
-        &full,
-        &rel_path,
-        &content,
-        art.augment,
-        key_is_unique,
-    )
+    write_new_derived(ctx, project, &full, &rel_path, &content, key_is_unique)
 }
 
 /// The write of [`write_new`] (E6b-R24, E8-1a), once every refusal that needs no row has run: the
 /// file is published with `write_new_utf8` (no clobber, so the first writer of a path wins) and
-/// nothing else is written; no catalog row exists to record. A call that carries `augment` is
-/// refused before the write ([`super::params_refusal::augment_refusal`]). The answer is
+/// nothing else is written; no catalog row exists to record. The answer is
 /// `{"key", "rel_path"}`, with `id` (the hash of the file's path) only where the key cannot
 /// address the file ([`super::written_names`]). No text names an absolute path.
 fn write_new_derived(
@@ -688,12 +676,8 @@ fn write_new_derived(
     full: &std::path::Path,
     rel_path: &str,
     content: &str,
-    augment: Option<&AugmentSpec>,
     key_is_unique: bool,
 ) -> Result<Value> {
-    if augment.is_some() {
-        return Err(super::params_refusal::augment_refusal(rel_path).into());
-    }
     let below_git_root = full
         .strip_prefix(&project.git_root)
         .map(|rel| crate::util::fs::RepoPath::from(rel).into_string())
@@ -1516,32 +1500,56 @@ mod tests {
         assert!(err.to_string().contains("relative"), "got: {err}");
     }
 
-    /// The other half: a typo inside `augment` must fail loudly. `update`'s `patch`
-    /// already rejects unknown keys by naming the valid ones; `create` silently
-    /// discarded them, so the same user error was self-correcting on one write
-    /// surface and silent data loss on its sibling.
+    /// `augment` is read as raw JSON: a typo inside it, or no `prompt`, gets the same R1 line as a
+    /// good one, naming the document's sidecar and the `expects_augmentation:` key, not a parse
+    /// error. The same for a path that already exists.
     #[tokio::test]
-    async fn create_augment_rejects_an_unknown_field() {
+    async fn every_create_with_augment_gets_the_sidecar_refusal() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
+        std::fs::create_dir_all(tmp.path().join("trackers")).unwrap();
+        std::fs::write(tmp.path().join("trackers/taken.md"), "x").unwrap();
 
-        let err = call(
-            &ctx,
-            json!({
-                "rel_path": "trackers/typo.md",
-                "kind": "tracker",
-                "title": "Typo",
-                "body": "b",
-                "augment": { "prompt": "p", "render_tempalte": "oops" }
-            }),
-        )
-        .await
-        .expect_err("an unknown key inside augment must be rejected, not discarded");
-
-        let msg = err.to_string();
-        assert!(
-            msg.contains("render_tempalte") || msg.contains("unknown field"),
-            "the error must name the offending key, got: {msg}"
+        for (label, rel, augment) in [
+            ("with prompt", "trackers/a.md", json!({"prompt": "p"})),
+            ("without prompt", "trackers/b.md", json!({"history_cap": 3})),
+            (
+                "a typo",
+                "trackers/c.md",
+                json!({"prompt": "p", "render_tempalte": "oops"}),
+            ),
+            (
+                "on an existing path",
+                "trackers/taken.md",
+                json!({"prompt": "p"}),
+            ),
+        ] {
+            let err = call(
+                &ctx,
+                json!({
+                    "rel_path": rel, "kind": "tracker", "title": "T", "body": "b",
+                    "augment": augment
+                }),
+            )
+            .await
+            .expect_err(label);
+            let msg = err.to_string();
+            let sidecar = format!(
+                "docs/augmentations/{}.yaml",
+                rel.trim_end_matches(".md").replace('/', "-")
+            );
+            assert!(msg.starts_with(&format!("{rel}: ")), "{label}: {msg}");
+            assert!(msg.contains(&sidecar), "{label}: {msg}");
+            assert!(msg.contains("expects_augmentation:"), "{label}: {msg}");
+            assert!(!msg.contains("next to"), "{label}: {msg}");
+            assert!(
+                !tmp.path().join(rel).exists() || rel.ends_with("taken.md"),
+                "{label}"
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("trackers/taken.md")).unwrap(),
+            "x"
         );
     }
 
@@ -2036,7 +2044,6 @@ mod tests {
             time_scope: None,
             extra,
             body_for_checks: "the body",
-            augment: None,
             key_is_unique: false,
         }
     }

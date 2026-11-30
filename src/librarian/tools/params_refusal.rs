@@ -23,15 +23,26 @@ pub(super) fn params_write_refusal(doc: &str) -> LibrarianRecoverableError {
     }
 }
 
-/// The refusal for `create` with `augment` on the document at `rel_path`. One line: what (the
-/// create writes no augmentation), why (an augmentation is a sidecar file, not a row of a
-/// catalog), and where instead (the sidecar file beside the document). It names no absolute path.
+/// The sidecar file of the document at `rel_path`, a path below the git root: the repo-relative
+/// path its `expects_augmentation:` declaration names.
+pub(super) fn sidecar_path_of(rel_path: &str) -> String {
+    crate::librarian::augmentation_sidecar::rel_path_for(
+        std::path::Path::new(""),
+        std::path::Path::new(rel_path),
+    )
+}
+
+/// The refusal for a write of the augmentation `prompt` of the document at `rel_path`, a path below
+/// the git root. One line: what (codescout writes no augmentation), why (the augmentation is a
+/// sidecar file), and where instead (that file, named by the `expects_augmentation:` key of the
+/// document's frontmatter). It names no absolute path.
 pub(super) fn augment_refusal(rel_path: &str) -> LibrarianRecoverableError {
     LibrarianRecoverableError {
         message: format!(
-            "{rel_path}: create does not take `augment`; an augmentation is the sidecar file \
-             next to the document, so create the document without `augment` and write its \
-             sidecar file"
+            "{rel_path}: codescout does not write augmentations; an augmentation is the sidecar \
+             file {sidecar}, which the document declares with `expects_augmentation: {sidecar}` in \
+             its frontmatter: write that file and commit it",
+            sidecar = sidecar_path_of(rel_path)
         ),
         hint: None,
         kind: None,

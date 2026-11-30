@@ -309,7 +309,7 @@ impl Tool for Artifact {
                 },
                 "augment": {
                     "type": "object",
-                    "description": "augment: attach or replace a persistent prompt on any artifact (merge=false, default) or patch only the fields you provide (merge=true — see the top-level `merge` property). create: attach the augmentation atomically, so a tracker needs no follow-up call. `params`, `params_path` and `entry_collection` are refused: codescout writes no augmentation params. Fields below are augment's own — see that action's own field descriptions for what each means. Unknown keys are refused.",
+                    "description": "augment: attach or replace a persistent prompt on any artifact (merge=false, default) or patch only the fields you provide (merge=true — see the top-level `merge` property). create refuses `augment`: the augmentation is a sidecar file under docs/augmentations/ that the document declares with `expects_augmentation:`. `params`, `params_path` and `entry_collection` are refused: codescout writes no augmentation params. Fields below are augment's own — see that action's own field descriptions for what each means. Unknown keys are refused.",
                     "properties": {
                         "prompt": {
                             "type": "string",

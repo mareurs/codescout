@@ -17,7 +17,7 @@ use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::testkit::{git, linked_worktree, opted_in};
 use crate::librarian::lifecycle::scan::{key_listings_of, list_checkout_paths};
 use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
-use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+use crate::librarian::tools::testfixture::{derived_ctx, id_at, mixed_umbrella, plain};
 
 fn spec(rel_path: &str) -> Value {
     json!({"rel_path": rel_path, "kind": "spec", "title": "T", "body": "body"})
@@ -82,6 +82,44 @@ fn ledger_checkout(extra: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolC
     )
     .unwrap();
     (tmp, root, ctx, tracker)
+}
+
+/// E8-1a: on a checkout whose old-catalog rows are kept (an umbrella with a member that has not
+/// opted in) the answers are the same as on a stopped one, `{key, rel_path}` after one listing, and
+/// `id` (the hash of the file's path) for a null key, and no row is written.
+#[tokio::test]
+async fn create_on_the_derived_path_returns_key_and_rel_path_and_writes_no_row() {
+    let (_tmp, root, ctx) = mixed_umbrella(&[]);
+    assert!(
+        crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &root),
+        "precondition: the checkout's rows are kept"
+    );
+    let listed = key_listings_of(&root);
+
+    let v = create::call(&ctx, spec("docs/specs/my-spec.md"))
+        .await
+        .unwrap();
+    assert_eq!(sorted_keys(&v), ["key", "rel_path"], "{v}");
+    assert_eq!(v["key"], json!("my-spec"));
+    assert_eq!(v["rel_path"], json!("docs/specs/my-spec.md"));
+    assert_eq!(key_listings_of(&root) - listed, 1, "one listing per write");
+    assert!(root.join("docs/specs/my-spec.md").is_file());
+
+    let listed = key_listings_of(&root);
+    let v = create::call(&ctx, spec("docs/Spec Notes.md"))
+        .await
+        .unwrap();
+    assert_eq!(sorted_keys(&v), ["id", "key", "rel_path"], "{v}");
+    assert_eq!(v["key"], Value::Null, "{v}");
+    assert_eq!(v["id"], json!(id_at(&root, "docs/Spec Notes.md")), "{v}");
+    assert_eq!(key_listings_of(&root), listed);
+    let rows: i64 = ctx
+        .catalog
+        .lock()
+        .conn
+        .query_row("SELECT count(*) FROM artifact", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 0, "no row");
 }
 
 /// The stopped twin of [`create_on_the_derived_path_returns_key_and_rel_path_without_id_or_abs_path`]
