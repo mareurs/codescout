@@ -1,4 +1,4 @@
 schema_version: 1
 prompt: |
   Archived evidence for the CodeScout deep-agent design. Read the indexed observation sections as the historical record. Keep routine samples, enrichment and historical seeds distinct. Preserve the original unknowns, instrument limits and dated outcome updates. Successful usage.db rows and model confidence alone cannot establish task success.
-owner: docs/trackers/deep-agent-context-observations.md
+owner: docs/trackers/archive/deep-agent-context-observations.md

@@ -10,6 +10,7 @@ tags:
 - workflow
 topic: deep-agent-observation
 time_scope: '2026-09-18_to_2026-10-02'
+archived_on: 2026-11-04
 entry_high_water_DCS: 15
 entry_high_water_DWF: 15
 entry_prefix:

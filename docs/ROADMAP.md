@@ -698,7 +698,7 @@ hides this, and it is the part a review policy would act on.
 **Related:** `docs/evals/review-model-vs-context-2026-09-24.md` and its data directory;
 `docs/trackers/issue-clusters.md` (`1b5a080fe2efcb6b`);
 `docs/evals/phase1-local-classifier-preregistration.md` (the rule set, and the Codex
-labelling runs); [[deep-agent-workflow-observations:DWF-10]] in `docs/trackers/deep-agent-workflow-observations.md`.
+labelling runs); [[deep-agent-workflow-observations:DWF-10]] in `docs/trackers/archive/deep-agent-workflow-observations.md`.
 
 ---
 ### Practice Rules — Injecting codescout's Own Working Rules Into Skills We Don't Own
