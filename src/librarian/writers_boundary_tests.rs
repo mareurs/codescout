@@ -22,6 +22,8 @@ const WRITERS: &[&str] = &[
 
 /// The writers not yet converted. Each later task deletes its path from this list.
 const EXEMPT: &[&str] = &[
+    // Exempt for `call_gone` only (the stale-row repair, reached through `DeleteResolution::Gone`
+    // from the hex arm of write_target.rs); it goes with that arm in H1 (E8-2).
     "src/librarian/tools/delete.rs",
     "src/librarian/tools/event_create_derived.rs",
     "src/librarian/tools/event_create.rs",

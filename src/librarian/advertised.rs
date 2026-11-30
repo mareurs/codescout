@@ -33,8 +33,8 @@ pub(crate) const DOC_TEXT_EDITS: &[(&str, &str, &str)] = &[
     ),
     (
         "force",
-        "delete and rekey_prefix are DRY RUNS by default and return what WOULD change: delete cascades",
-        "delete is a DRY RUN by default and returns what WOULD change: it cascades",
+        "delete and rekey_prefix are DRY RUNS by default and return what WOULD change: delete removes the file",
+        "delete is a DRY RUN by default and returns what WOULD change: it removes the file",
     ),
     (
         "force",

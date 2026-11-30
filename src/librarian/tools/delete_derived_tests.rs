@@ -1,7 +1,8 @@
 //! The derived arm of `doc(delete)` (E6a Task 3): on an opted-in checkout the call resolves its key
-//! over the derived index, removes the file in the session's own checkout, removes the old catalog's
-//! row only at that same path (with its cascade and its vectors), and never touches the main
-//! checkout's row from a linked worktree.
+//! over the derived index and removes the file in the session's own checkout. It writes no
+//! old-catalog row and no vector (E8-1a): every old row, its history and its vectors stay as they
+//! were, in a worktree session too. The stale-row repair of a document whose file is gone
+//! (`call_gone`) is the one path that still drops a row.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -179,7 +180,7 @@ async fn delete_by_key_removes_the_file_and_names_key_and_rel_path() {
     let out = delete(&ctx, "alpha", true).await.unwrap();
     assert_eq!(
         out,
-        json!({"key": "alpha", "rel_path": ALPHA, "deleted": true, "vectors_deleted": false}),
+        json!({"key": "alpha", "rel_path": ALPHA, "deleted": true}),
         "{out}"
     );
     assert!(!root.join(ALPHA).exists(), "the file is gone");
@@ -229,17 +230,18 @@ async fn a_keyless_document_is_named_by_rel_path_and_id() {
     let out = delete(&ctx, &hex, true).await.unwrap();
     assert_eq!(
         out,
-        json!({"key": null, "rel_path": rel, "id": hex, "deleted": true,
-               "vectors_deleted": false}),
+        json!({"key": null, "rel_path": rel, "id": hex, "deleted": true}),
         "{out}"
     );
     assert!(!root.join(rel).exists());
 }
 
-/// R6: the old row whose `abs_path` is the file goes with its whole cascade, and its vectors go
-/// (only its own); the row, history and vectors of another document stay.
+/// E8-1a: a forced delete removes the file and nothing else. The answer is exactly the file's
+/// (`deleted: true`, no `old_catalog_row`, `cascades` or `vectors_deleted`), and the old row at the
+/// path, its whole history and its vectors, like every other document's, are as they were.
+// mutation: call `artifact::delete` on the row at the target's path in `call_derived`.
 #[tokio::test]
-async fn delete_removes_the_old_row_and_its_cascade_at_the_same_path() {
+async fn a_forced_delete_removes_the_file_and_answers_deleted_true_with_no_old_row() {
     let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str()), (BETA, beta.as_str())]);
     let store = Arc::new(InMemoryArtifactStore::default());
@@ -254,35 +256,30 @@ async fn delete_removes_the_old_row_and_its_cascade_at_the_same_path() {
         &TestEventRowBuilder::new(&b, "note").build(),
     )
     .unwrap();
-    let mut beta_expected = history_of(&ctx, &b, "beta-slug");
-    // The links between the two documents are rows of both: they go with the deleted one.
-    beta_expected["links_out"] = json!(0);
-    beta_expected["links_in"] = json!(0);
+    let alpha_before = history_of(&ctx, &a, "alpha-slug");
+    let beta_before = history_of(&ctx, &b, "beta-slug");
+    let alpha_row = old_row(&ctx, &root, ALPHA);
 
     let out = delete(&ctx, "alpha", true).await.unwrap();
     assert_eq!(
         out,
-        json!({"key": "alpha", "rel_path": ALPHA, "deleted": true, "vectors_deleted": true}),
+        json!({"key": "alpha", "rel_path": ALPHA, "deleted": true}),
         "{out}"
     );
     assert!(!root.join(ALPHA).exists());
     assert_eq!(
         history_of(&ctx, &a, "alpha-slug"),
-        no_history(),
-        "the cascade"
+        alpha_before,
+        "the row and its history stay"
     );
-    assert_eq!(store.chunks_under(&a), 0, "its vectors");
+    assert_eq!(old_row(&ctx, &root, ALPHA), alpha_row);
+    assert_eq!(store.chunks_under(&a), 2, "its vectors stay");
     assert_eq!(store.chunks_under(&b), 2, "another document's vectors");
-    assert_eq!(count(&ctx, "artifact"), 1);
-    assert!(old_row(&ctx, &root, BETA).is_some());
-    assert_eq!(
-        history_of(&ctx, &b, "beta-slug"),
-        beta_expected,
-        "another document's history (but the links to the deleted one)"
-    );
+    assert_eq!(count(&ctx, "artifact"), 2);
+    assert_eq!(history_of(&ctx, &b, "beta-slug"), beta_before);
 }
 
-/// R6: no old row at the path is a success: the file goes, nothing in the old catalog changes, and
+/// No old row at the path is a success: the file goes, nothing in the old catalog changes, and
 /// no vector is asked for.
 #[tokio::test]
 async fn delete_with_no_old_row_succeeds() {
@@ -295,11 +292,6 @@ async fn delete_with_no_old_row_succeeds() {
 
     let out = delete(&ctx, "alpha", true).await.unwrap();
     assert_eq!(out["deleted"], json!(true), "{out}");
-    assert_eq!(
-        out["vectors_deleted"],
-        json!(false),
-        "no row, no vectors asked: {out}"
-    );
     assert!(!root.join(ALPHA).exists());
     assert_eq!(count(&ctx, "artifact"), 1, "the other row stays");
     assert_eq!(store.chunks_under(&id_at(&root, BETA)), 2);
@@ -323,11 +315,10 @@ async fn delete_in_a_worktree_leaves_the_main_row_its_events_params_and_vectors(
     let main_history = history_of(&ctx, &a, "alpha-slug");
     assert_eq!(main_history["events"], json!(1), "precondition");
 
-    // The preview reads the worktree's own path: the main row's cascades are not reported.
+    // The preview reads no row: the main row's cascades are not reported.
     let dry = delete(&ctx, "alpha", false).await.unwrap();
-    assert_eq!(dry["old_catalog_row"], json!(false), "{dry}");
-    assert_eq!(dry["cascades"]["has_events"], json!(false), "{dry}");
-    assert_eq!(dry["cascades"]["links_out"], json!(0), "{dry}");
+    assert!(dry.get("old_catalog_row").is_none(), "{dry}");
+    assert!(dry.get("cascades").is_none(), "{dry}");
     for text in ["alpha".to_string(), id_at(&main, ALPHA)] {
         // Restore the worktree file for the second round.
         if !wt.join(ALPHA).exists() {
@@ -336,7 +327,7 @@ async fn delete_in_a_worktree_leaves_the_main_row_its_events_params_and_vectors(
         let out = delete(&ctx, &text, true).await.unwrap();
         assert_eq!(
             out,
-            json!({"key": "alpha", "rel_path": ALPHA, "deleted": true, "vectors_deleted": false}),
+            json!({"key": "alpha", "rel_path": ALPHA, "deleted": true}),
             "{text}: {out}"
         );
         assert!(!wt.join(ALPHA).exists(), "{text}: the worktree's file");
@@ -360,10 +351,10 @@ async fn delete_in_a_worktree_leaves_the_main_row_its_events_params_and_vectors(
     }
 }
 
-/// R3, R6: a shadow row left by an earlier fork has the worktree's path, so the worktree delete
-/// removes it, its cascade and its vectors; the main row, its history and its vectors stay.
+/// E8-1a: a shadow row left by an earlier fork has the worktree's path, and the worktree delete
+/// leaves it too: it, its cascade and its vectors, like the main row's, stay.
 #[tokio::test]
-async fn delete_in_a_worktree_removes_a_shadow_row_at_the_worktree_path() {
+async fn delete_in_a_worktree_leaves_a_shadow_row_at_the_worktree_path() {
     let alpha = spec_text("Alpha");
     let (_tmp, main, wt, project) = linked_worktree(&[(ALPHA, alpha.as_str()), (BETA, "# Beta\n")]);
     let store = Arc::new(InMemoryArtifactStore::default());
@@ -378,30 +369,35 @@ async fn delete_in_a_worktree_removes_a_shadow_row_at_the_worktree_path() {
     give_history(&ctx, &main_id, "main-slug", &id_at(&main, BETA));
     give_history(&ctx, &shadow_id, "shadow-slug", &id_at(&main, BETA));
     let main_row = old_row(&ctx, &main, ALPHA);
+    let shadow_row = old_row(&ctx, &wt, ALPHA);
     let main_history = history_of(&ctx, &main_id, "main-slug");
+    let shadow_history = history_of(&ctx, &shadow_id, "shadow-slug");
 
     let out = delete(&ctx, "alpha", true).await.unwrap();
-    assert_eq!(out["vectors_deleted"], json!(true), "{out}");
+    assert_eq!(out["deleted"], json!(true), "{out}");
+    assert!(out.get("vectors_deleted").is_none(), "{out}");
     assert!(!wt.join(ALPHA).exists());
     assert!(main.join(ALPHA).exists());
 
-    assert!(old_row(&ctx, &wt, ALPHA).is_none(), "the shadow row");
+    assert_eq!(old_row(&ctx, &wt, ALPHA), shadow_row, "the shadow row");
     assert_eq!(
         history_of(&ctx, &shadow_id, "shadow-slug"),
-        no_history(),
+        shadow_history,
         "the shadow's cascade"
     );
-    assert_eq!(store.chunks_under(&shadow_id), 0, "the shadow's vectors");
+    assert_eq!(store.chunks_under(&shadow_id), 2, "the shadow's vectors");
     assert_eq!(old_row(&ctx, &main, ALPHA), main_row, "the main row");
     assert_eq!(history_of(&ctx, &main_id, "main-slug"), main_history);
     assert_eq!(store.chunks_under(&main_id), 2, "the main row's vectors");
-    assert_eq!(count(&ctx, "artifact"), 2);
+    assert_eq!(count(&ctx, "artifact"), 3);
 }
 
-/// A dry run (no `force`) reports the cascades of the row it would remove, or says none exist,
-/// deletes nothing and names no absolute path.
+/// E8-1a: a dry run (no `force`) answers the file's git state and what git can restore, names
+/// no catalog (no `old_catalog_row`, no `cascades`, no `catalog` in `recoverable`), deletes
+/// nothing and names no absolute path. The answer is the same with and without an old row.
+// mutation: read the row at the path in the dry run and report it again.
 #[tokio::test]
-async fn a_dry_run_reports_the_cascades_that_exist_and_deletes_nothing() {
+async fn a_delete_dry_run_answers_file_git_state_and_no_catalog_keys() {
     let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
     let (tmp, root) = opted_in(&[(ALPHA, alpha.as_str()), (BETA, beta.as_str())]);
     let store = Arc::new(InMemoryArtifactStore::default());
@@ -417,19 +413,16 @@ async fn a_dry_run_reports_the_cascades_that_exist_and_deletes_nothing() {
     assert_eq!(dry["deleted"], json!(false), "{dry}");
     assert_eq!(dry["key"], json!("alpha"), "{dry}");
     assert_eq!(dry["rel_path"], json!(ALPHA), "{dry}");
-    assert_eq!(dry["old_catalog_row"], json!(true), "{dry}");
-    assert_eq!(dry["cascades"]["augmentation"], json!(true), "{dry}");
-    assert_eq!(dry["cascades"]["has_events"], json!(true), "{dry}");
-    assert_eq!(dry["cascades"]["links_out"], json!(1), "{dry}");
-    assert_eq!(dry["cascades"]["links_in"], json!(1), "{dry}");
-    assert_eq!(dry["cascades"]["observations"], json!(1), "{dry}");
-    assert_eq!(dry["cascades"]["entry_cite_out"], json!(1), "{dry}");
+    assert_eq!(dry["file_git_state"], json!("committed_clean"), "{dry}");
+    for gone in ["old_catalog_row", "cascades", "vectors_deleted"] {
+        assert!(dry.get(gone).is_none(), "{gone}: {dry}");
+    }
+    let recoverable = dry["recoverable"].as_str().unwrap();
     assert_eq!(
-        dry["cascades"]["entry_cite_out_unrebuildable"],
-        json!(1),
+        recoverable, "the file is committed and git can restore it exactly",
         "{dry}"
     );
-    assert_eq!(dry["file_git_state"], json!("committed_clean"), "{dry}");
+    assert!(!recoverable.contains("catalog"), "{dry}");
     assert!(
         dry["hint"].as_str().unwrap().contains("id=\"alpha\""),
         "the hint repeats the call with force: {dry}"
@@ -440,15 +433,13 @@ async fn a_dry_run_reports_the_cascades_that_exist_and_deletes_nothing() {
     );
     assert!(!dry.to_string().contains("abs_path"), "{dry}");
 
-    // No old row: the cascades are all empty and the preview says so.
+    // No old row: the same keys and sentence.
     let none = delete(&ctx, "beta", false).await.unwrap();
-    assert_eq!(none["old_catalog_row"], json!(false), "{none}");
-    assert_eq!(
-        none["cascades"],
-        json!({"augmentation": false, "links_out": 0, "links_in": 0, "observations": 0,
-               "has_events": false, "entry_cite_out": 0, "entry_cite_out_unrebuildable": 0}),
-        "{none}"
-    );
+    assert_eq!(none["file_git_state"], dry["file_git_state"], "{none}");
+    assert_eq!(none["recoverable"], dry["recoverable"], "{none}");
+    for gone in ["old_catalog_row", "cascades", "vectors_deleted"] {
+        assert!(none.get(gone).is_none(), "{gone}: {none}");
+    }
 
     assert!(
         root.join(ALPHA).exists() && root.join(BETA).exists(),
@@ -598,20 +589,17 @@ async fn refusals_name_no_absolute_path() {
 }
 
 /// The derived arm leaves no ghost: the next call by key refuses (the index drops the document
-/// when it next opens fresh), and only the row at the target's own path went from the old catalog.
+/// when it next opens fresh), and no row went from the old catalog. The document has no old row:
+/// one at its path would make the next delete the stale-row repair (`call_gone`), which drops it.
 #[tokio::test]
 async fn a_deleted_document_is_not_found_by_key_afterwards() {
     let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str()), (BETA, beta.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[row(&root, ALPHA), row(&root, BETA)]);
-    assert_eq!(count(&ctx, "artifact"), 2);
+    let ctx = derived_ctx(plain(&root), &[row(&root, BETA)]);
+    assert_eq!(count(&ctx, "artifact"), 1);
 
     delete(&ctx, "alpha", true).await.unwrap();
-    assert_eq!(
-        count(&ctx, "artifact"),
-        1,
-        "only the row at the target's path went"
-    );
+    assert_eq!(count(&ctx, "artifact"), 1, "no row went");
 
     let get = Artifact
         .call(&ctx, json!({"action": "get", "id": "alpha"}))
@@ -849,9 +837,9 @@ async fn an_uncommitted_document_whose_file_is_gone_is_reached_by_its_row_id() {
     let ctx = derived_ctx(plain(&root), &[row(&root, ALPHA), row(&root, BETA)]);
     let seen = delete(&ctx, "alpha", false).await.unwrap();
     assert_eq!(
-        seen["old_catalog_row"],
-        json!(true),
-        "precondition: the index holds the uncommitted file and its row: {seen}"
+        seen["file_git_state"],
+        json!("not_committed"),
+        "precondition: the index holds the uncommitted file: {seen}"
     );
     std::fs::remove_file(root.join(ALPHA)).unwrap();
     let a = id_at(&root, ALPHA);

@@ -355,7 +355,7 @@ impl Tool for Artifact {
                 "force": {
                     "type": "boolean",
                     "default": false,
-                    "description": "update/delete/rekey_prefix: apply rather than preview. update — bypass the body-shrink guard, required when a body write would cut the file by >50% in bytes or lines; see get_guide(\"librarian\") § Body Editing Surfaces. delete and rekey_prefix are DRY RUNS by default and return what WOULD change: delete cascades to the augmentation, events, links and observations (catalog-only — the file is git-restorable, these are not) and rekey_prefix rewrites the ledger's markdown and the sidecar it declares. Default false."
+                    "description": "update/delete/rekey_prefix: apply rather than preview. update — bypass the body-shrink guard, required when a body write would cut the file by >50% in bytes or lines; see get_guide(\"librarian\") § Body Editing Surfaces. delete and rekey_prefix are DRY RUNS by default and return what WOULD change: delete removes the file (git-restorable when committed) and rekey_prefix rewrites the ledger's markdown and the sidecar it declares. Default false."
                 },
                 "src_id": { "type": "string", "description": "link: source key or id" },
                 "dst_id": { "type": "string", "description": "link: destination key or id" },

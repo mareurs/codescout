@@ -238,7 +238,7 @@ ledger is written. Both ends resolve over the checkout's own derived index, as a
 A checkout opts in by committing `/.codescout/derived.db*` in its root `.gitignore`. There
 `update` and `delete` resolve `id` as a key over the derived index and edit the file in the
 session's own checkout; from a linked worktree that is the worktree's file.
-`update` writes the file only. `delete`'s only catalog write keeps an existing row at that path in step. `augment` resolves `id`
+`update` and `delete` write the file only. `augment` resolves `id`
 the same way and stores the augmentation in the row at that path, made on demand; a linked worktree refuses it.
 `append_entry` resolves `id` the same way and allocates from the ledger's file, so two
 worktrees can issue one id: the merge of their branches shows it, as a conflict at one anchor
@@ -289,7 +289,7 @@ Two consequences:
 
 `doc(action="delete", id=…)` needs a checkout that has opted in and names a document of it
 (a key, or the id of a document the index holds). When the file is already gone it drops only
-the row at that path. Prefer `move`: what `delete` removes from the catalog cannot be restored.
+the row at that path. Prefer `move`: a delete of a file git never held destroys its only copy.
 
 ## Common Mistakes
 

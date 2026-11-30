@@ -731,9 +731,10 @@ the old catalog holds is refused, in any of those fields, led by the field. The 
 on the file the text goes into: a worktree copy that is a ledger refuses a note although the main
 checkout's file is a plain document.
 
-`update` writes no old-catalog row. `delete` removes the existing row whose path is the file's,
-with its events, links and vectors; it creates none, and in a worktree it does not touch the main
-checkout's row. A body write records no `field_patch` event. Every `doc` write on an opted-in
+`update` writes no old-catalog row. `delete` removes the file and writes nothing else: no row,
+event, link or vector goes, in a worktree too. (A `delete` of a document whose file is already gone
+is the repair above, and still drops the row.) A body write records no `field_patch` event. Every
+`doc` write on an opted-in
 checkout holds the checkout write lock, `.codescout/checkout.lock`, for the whole call.
 
 Typed events, links and citations keep old-catalog rows, made on demand;

@@ -34,8 +34,9 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
     parse_args(args.clone()).map(|_| ())
 }
 
-/// Delete a document: remove its file from the session's checkout, and the old catalog's row at
-/// that path with its cascade and its chunk vectors.
+/// Delete a document: remove its file from the session's checkout. The old catalog and the vector
+/// store are not touched, except by the stale-row repair of a document whose file is already gone
+/// ([`call_gone`]).
 ///
 /// The checkout must have opted in to the derived index ([`super::derived_checkout_for_write`]
 /// refuses one that has not, before any change). `id` is the text the caller typed (the door leaves
@@ -44,14 +45,13 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
 /// under a managed root, and out-of-tree paths are refused ([`call_derived`]). A document whose
 /// working-tree file is gone has its row at that path dropped (the stale-row repair, E6b-R25,
 /// [`call_gone`]), and one with no row there is refused. A file that vanishes between the
-/// resolution and the removal is tolerated, and the row at the target's path is dropped.
+/// resolution and the removal is tolerated.
 ///
-/// **The vectors need an explicit delete, and only on Qdrant.** The catalog delete cascades
+/// **`call_gone` needs an explicit vector delete, and only on Qdrant.** The catalog delete cascades
 /// (FK `ON DELETE CASCADE`) to the row's augmentation, links, observations and events, and on
 /// sqlite `artifact_chunk`'s cascade plus `artifact_vec_v2_cascade_delete` take the vectors too.
 /// Qdrant has no foreign keys and keeps every point, so the vector store is asked after the
-/// catalog delete. The claim "the trigger drops the embedding" was correct about the backend the
-/// tests exercise, which is why it read as complete until 2026-09-04.
+/// catalog delete.
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let a = parse_args(args)?;
     let force = a.force.unwrap_or(false);
@@ -70,7 +70,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     }
 }
 
-/// What the catalog delete of the row `id` cascades through, as the dry run reports it; `None` (no
+/// What the catalog delete of the row `id` cascades through, as the stale-row repair's dry run
+/// reports it; `None` (no
 /// row) is a document the old catalog holds nothing about, which reports every cascade empty.
 ///
 /// `entry_cite` is keyed by the artifact's SLUG, not its id, and only the outgoing side cascades:
@@ -119,8 +120,8 @@ fn cascades_of(cat: &crate::librarian::catalog::Catalog, id: Option<&str>) -> Re
     }))
 }
 
-/// The dry run's `recoverable` sentence, from the file half ([`file_half`]) and the sentence about
-/// the `origin='scan'` citations.
+/// The stale-row repair's dry-run `recoverable` sentence, from the file half and the sentence
+/// about the `origin='scan'` citations.
 fn recoverable_sentence(file_half: &str, scan_half: &str) -> String {
     format!(
         "{file_half}; the augmentation, events, links and observations are \
@@ -131,28 +132,21 @@ fn recoverable_sentence(file_half: &str, scan_half: &str) -> String {
 }
 
 /// The derived arm of `delete` (E6a-R6): the document is a [`WriteTarget`] of the checkout's derived
-/// index, and the call removes its file in the session's own checkout.
+/// index, and the call removes its file in the session's own checkout. It writes no old-catalog row
+/// and no vector (E8-1a): every row, in a linked-worktree session the main path's too, stays.
 ///
-/// - The old catalog is touched in one place: the row whose `abs_path` is the file, if there is one
-///   ([`old_row::row_id_at`](super::old_row::row_id_at)), with its cascade (events, links, params,
-///   citations, observations, reservations) and then the vectors of that row's id. In a
-///   linked-worktree session `target.old_id` is the main path's hash, so the row is looked up by the
-///   target's own `abs_path` and never by `old_id`: the main checkout's row, history and vectors stay,
-///   and a shadow row from before is removed.
 /// - The managed-roots and catalogued-directory guards run on the target's own path.
-/// - A dry run (no `force`) reports the cascades of the row it would remove, or that there is none,
-///   and removes nothing.
+/// - A dry run (no `force`) answers the file's git state and what git can restore, and removes
+///   nothing.
 ///
 /// The answer names the document by `key` (null when its file name gives none) and `rel_path`, and by
 /// `id` only for a keyless document, the handle the next call can address it by. A refusal names no
-/// absolute path and no `reindex`. The file is removed before the catalog is read for the row: no
-/// catalog lock is held across a git call or the file removal.
+/// absolute path and no `reindex`.
 async fn call_derived(
     ctx: &ToolContext,
     force: bool,
     target: super::write_target::WriteTarget,
 ) -> Result<Value> {
-    use super::old_row;
     let rel = target.rel_path.as_str();
     let abs_path = target.abs_path.as_path();
 
@@ -181,80 +175,24 @@ async fn call_derived(
     }
 
     if !force {
-        let (row_id, cascades) = {
-            let cat = ctx.catalog.lock();
-            let row_id = old_row::row_id_at(&cat, abs_path)?;
-            let cascades = cascades_of(&cat, row_id.as_deref())?;
-            (row_id, cascades)
-        };
-        // No catalog lock is held across the git calls.
         let git_state = file_git_state(abs_path);
-        let file_half = file_half(git_state);
-        let recoverable = if row_id.is_some() {
-            recoverable_sentence(
-                file_half,
-                "origin='scan' rows are not rebuilt on this checkout, whose derived index reads \
-                 citations from the files",
-            )
-        } else {
-            format!(
-                "{file_half}; the old catalog holds no record of this document, so nothing else \
-                 is lost"
-            )
-        };
         out["dry_run"] = json!(true);
         out["deleted"] = json!(false);
-        out["old_catalog_row"] = json!(row_id.is_some());
         out["file_git_state"] = json!(git_state);
-        out["cascades"] = cascades;
-        out["recoverable"] = json!(recoverable);
+        out["recoverable"] = json!(file_half(git_state));
         out["hint"] = json!(format!(
             "re-run with force=true to apply: doc(action=\"delete\", id=\"{handle}\", force=true)"
         ));
         return Ok(out);
     }
 
-    // Remove the file. A missing file is not fatal: the resolver saw it a moment ago, and the row
-    // below goes either way.
+    // Remove the file. A missing file is not fatal: the resolver saw it a moment ago.
     match std::fs::remove_file(abs_path) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(anyhow::anyhow!("failed to remove `{rel}`: {e}")),
     }
-
-    // The row at the target's OWN path, if any; never the row `old_id` names (E6a-R6).
-    let removed_id = {
-        let cat = ctx.catalog.lock();
-        match old_row::row_id_at(&cat, abs_path)
-            .map_err(|e| file_deleted_but_row_kept(e, rel, None, target.key.as_deref()))?
-        {
-            Some(id) => {
-                artifact::delete(&cat, &id)
-                    .map_err(|e| file_deleted_but_row_kept(e, rel, Some(&id), None))?;
-                Some(id)
-            }
-            None => None,
-        }
-    };
-
-    // The vectors of the row that went, after the catalog delete. If the vector delete fails, the
-    // file and the row are already gone and only orphan vectors remain: the error names them
-    // (`file_and_row_deleted_but_vectors_kept`), and a second delete is refused (no file, no row), so
-    // nothing here removes them. The other order could leave a surviving row whose vectors are gone.
-    // Only Qdrant needs the explicit delete (see `call`). Reported `false` when there was no row to
-    // name them or no backend to ask.
-    let vectors_deleted = match (removed_id.as_deref(), ctx.artifact_store.as_ref()) {
-        (Some(id), Some(store)) => {
-            store
-                .delete(id)
-                .await
-                .map_err(|e| file_and_row_deleted_but_vectors_kept(e, rel, id))?;
-            true
-        }
-        _ => false,
-    };
     out["deleted"] = json!(true);
-    out["vectors_deleted"] = json!(vectors_deleted);
     Ok(out)
 }
 
@@ -319,7 +257,9 @@ async fn call_gone(
         let existed = artifact::delete(&cat, &id)?;
         (id, existed)
     };
-    // The vectors of the row that went, after the catalog delete (see `call_derived`).
+    // The vectors of the row that went, after the catalog delete. If the vector delete fails, the
+    // file's row is already gone and only orphan vectors remain: the error names them
+    // (`file_and_row_deleted_but_vectors_kept`).
     let vectors_deleted = match ctx.artifact_store.as_ref() {
         Some(store) => {
             store
@@ -336,44 +276,6 @@ async fn call_gone(
     out["deleted"] = json!(existed);
     out["vectors_deleted"] = json!(vectors_deleted);
     Ok(out)
-}
-
-/// The derived arm removed the file, and the catalog step that follows failed: the error says the
-/// file is gone, what was not done (the row, `id` where the read named it, and the vectors, which
-/// the vector delete comes after), and the retry that finishes it: a second `delete`, which drops
-/// the row of a document whose file is gone (the stale-row repair, E6b-R25). The retry it names is
-/// one that reaches the row: by the row's hex id when the read named it (a key no longer reaches
-/// the row of a file git never held); with no id, by `key` for a committed document, else by the
-/// row's hex id. Names the file by `rel`, never an absolute path.
-fn file_deleted_but_row_kept(
-    e: anyhow::Error,
-    rel: &str,
-    id: Option<&str>,
-    key: Option<&str>,
-) -> anyhow::Error {
-    let state = match (id, key) {
-        (Some(id), _) => format!(
-            "The catalog row `{id}` is still there and the vectors are untouched, because the \
-             catalog write failed. Delete it again by the row's id, \
-             doc(action=\"delete\", id=\"{id}\", force=true): a delete of a document whose file \
-             is gone drops its row."
-        ),
-        (None, Some(key)) => format!(
-            "A catalog row at this path may still be there and the vectors are untouched, because \
-             the catalog read failed. If `{rel}` is committed, delete it again by its key, \
-             doc(action=\"delete\", id=\"{key}\", force=true): a delete of a committed document \
-             whose file is gone drops its row; a row of a document never committed is dropped by \
-             a delete of its hex id."
-        ),
-        (None, None) => "A catalog row at this path may still be there and the vectors are \
-                         untouched, because the catalog read failed. A delete of that row's hex \
-                         id drops it, as a delete of a document whose file is gone does."
-            .to_string(),
-    };
-    super::LibrarianRecoverableError::with_hint(
-        "doc(action=\"delete\") removed the file but not its catalog row",
-        format!("`{rel}` is deleted. {state} Underlying error: {e}"),
-    )
 }
 
 /// The file and the catalog row are gone and the vector delete failed: the error says so, and that
@@ -529,7 +431,7 @@ mod tests {
             augmentation::{self, AugmentationRow},
             Catalog,
         },
-        preview::row::{ArtifactRow, TestArtifactRowBuilder},
+        preview::row::ArtifactRow,
         tools::{delete, TestToolContextBuilder, ToolContext},
         workspace::{Root, WorkspaceConfig},
     };
@@ -587,7 +489,7 @@ mod tests {
         };
         artifact::upsert(&cat, &row).unwrap();
 
-        // Attach an augmentation to prove the FK ON DELETE CASCADE drops it.
+        // Attach an augmentation: the old catalog holds history the delete must leave alone.
         augmentation::upsert(
             &cat,
             &AugmentationRow {
@@ -630,13 +532,12 @@ mod tests {
         ctx
     }
 
-    /// With no vector backend reachable, `delete` still succeeds and says so.
+    /// With no vector backend reachable, `delete` still succeeds, and its answer makes no claim
+    /// about vectors: it asks no store and keeps the old row.
     ///
     /// A lean build or an unreachable Qdrant leaves `ctx.artifact_store` as `None`.
-    /// Turning that into a refusal would break `delete` for every offline caller, and
-    /// reporting `vectors_deleted: true` would assert work that never happened.
     #[tokio::test]
-    async fn delete_without_a_vector_backend_still_deletes_and_reports_it() {
+    async fn delete_without_a_vector_backend_still_deletes() {
         let tmp = tempfile::tempdir().unwrap();
         let ctx = mk_ctx(tmp.path()); // no store attached
 
@@ -646,96 +547,10 @@ mod tests {
 
         assert_eq!(v["deleted"], true);
         assert!(
-            artifact::get(&ctx.catalog.lock(), ID).unwrap().is_none(),
-            "the row went with the file"
+            artifact::get(&ctx.catalog.lock(), ID).unwrap().is_some(),
+            "the old row stays"
         );
-        assert_eq!(
-            v["vectors_deleted"], false,
-            "no backend was asked, so the response must not claim vectors were dropped"
-        );
-    }
-
-    /// The preview names the `entry_cite` rows the cascade DESTROYS, split by whether
-    /// anything can rebuild them.
-    ///
-    /// `entry_cite.src_slug` is `REFERENCES artifact(slug) ON DELETE CASCADE`, so deleting
-    /// the artifact drops every OUTGOING entry citation — and the preview enumerated five
-    /// relations and omitted this one. The half that matters: a write-mode `link_scan`
-    /// re-derives `origin='scan'` rows from prose, and NOTHING rebuilds `origin='write'`
-    /// rows (`append_entry(cites=…)`), so those are the preview's truly irreversible part.
-    /// docs/issues/archive/2026-09-21-the-delete-preview-omits-the-entry-cite-rows-its-cascade-destroys.md
-    ///
-    /// Load-bearing fixture details:
-    ///   * ONE row of each origin. An all-`write` fixture cannot tell the total from the
-    ///     unrebuildable count, so a preview that reported one number twice would pass.
-    ///   * The slug is set, and differs from the id. `entry_cite` is keyed by SLUG; a
-    ///     preview that queried by id would find nothing here and report 0.
-    ///   * An INCOMING row (dst_ref naming this artifact) is present and must NOT be
-    ///     counted: `dst_ref` is plain text with no FK, so the cascade leaves it standing.
-    #[tokio::test]
-    async fn delete_preview_names_the_outgoing_entry_citations_the_cascade_destroys() {
-        use crate::librarian::catalog::entry_cite::{self, EntryCiteRow, ORIGIN_SCAN};
-
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx(tmp.path());
-        {
-            let cat = ctx.catalog.lock();
-            cat.conn
-                .execute(
-                    "UPDATE artifact SET slug = 'doomed-slug' WHERE id = ?1",
-                    [ID],
-                )
-                .unwrap();
-            let cite = |src: &str, local: &str, dst: &str, origin: &str| EntryCiteRow {
-                src_slug: src.into(),
-                src_local: local.into(),
-                dst_ref: dst.into(),
-                rel: "cites".into(),
-                origin: origin.into(),
-                created_at: 1,
-            };
-            for row in [
-                cite("doomed-slug", "W-1", "elsewhere:X-1", "write"),
-                cite("doomed-slug", "W-2", "elsewhere:X-2", ORIGIN_SCAN),
-            ] {
-                entry_cite::insert_with(&cat.conn, &row).unwrap();
-            }
-            // Incoming: another artifact citing this one. It gets a real source row so the
-            // fixture is a state the catalog can actually hold.
-            artifact::upsert(&cat, &TestArtifactRowBuilder::new("citer").build()).unwrap();
-            cat.conn
-                .execute(
-                    "UPDATE artifact SET slug = 'citer-slug' WHERE id = 'citer'",
-                    [],
-                )
-                .unwrap();
-            entry_cite::insert_with(
-                &cat.conn,
-                &cite("citer-slug", "R-1", "doomed-slug:W-1", "write"),
-            )
-            .unwrap();
-        }
-
-        let v = delete::call(&ctx, serde_json::json!({"id": "doomed"}))
-            .await
-            .unwrap();
-
-        assert_eq!(v["dry_run"], true);
-        assert_eq!(
-            v["cascades"]["entry_cite_out"], 2,
-            "both outgoing rows die with the artifact — and the incoming one must not be \
-             counted, since dst_ref has no FK and survives: {v}"
-        );
-        assert_eq!(
-            v["cascades"]["entry_cite_out_unrebuildable"], 1,
-            "only the origin='write' row is beyond link_scan's reach: {v}"
-        );
-        let cat = ctx.catalog.lock();
-        assert_eq!(
-            entry_cite::outgoing(&cat, "doomed-slug").unwrap().len(),
-            2,
-            "a dry run must not cascade-delete the citations it previews"
-        );
+        assert!(v.get("vectors_deleted").is_none(), "{v}");
     }
 
     /// A temp git repository with one file in the requested state. Setup goes through `git_in`.
@@ -1032,8 +847,6 @@ mod tests {
             .unwrap();
         assert_eq!(result["deleted"], true);
         assert!(!file.exists(), "file should be removed");
-        let cat = ctx.catalog.lock();
-        assert!(artifact::get(&cat, ID).unwrap().is_none());
     }
 
     /// The derived arm refuses a link in the PARENT of the file: a target
@@ -1123,105 +936,6 @@ mod tests {
         }
     }
 
-    /// A derived delete whose catalog delete fails after the file went says the file is gone, names
-    /// the row that stayed, and says to delete again: a delete of a document whose file is gone
-    /// drops its row (E6b-R25). Real contention, as `update`'s twin: an on-disk catalog and a second
-    /// connection that holds the write lock past the busy timeout (about 5 s).
-    ///
-    /// mutation: return the bare error of `artifact::delete` from `call_derived` (drop the
-    /// `file_deleted_but_row_kept` wrap); the message is then "database is locked" alone.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_derived_delete_whose_catalog_delete_fails_says_delete_again() {
-        let tmp = tempfile::tempdir().unwrap();
-        let db = tmp.path().join("catalog.db");
-        let ctx = mk_ctx_in(tmp.path(), Catalog::open(&db).unwrap(), None);
-        let blocker = rusqlite::Connection::open(&db).unwrap();
-        blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
-
-        let err = super::call_derived(&ctx, true, doomed_target(tmp.path()))
-            .await
-            .expect_err("the catalog delete fails while another connection holds the lock");
-
-        let rec = err
-            .downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
-            .expect("a recoverable error, so it routes isError:false");
-        assert!(
-            rec.message
-                .contains("removed the file but not its catalog row"),
-            "{}",
-            rec.message
-        );
-        let hint = rec.hint.as_deref().unwrap_or("");
-        let underlying = hint
-            .split_once("Underlying error: ")
-            .map(|(_, e)| e)
-            .unwrap_or_default();
-        assert!(underlying.contains("database is locked"), "{hint}");
-        assert_eq!(
-            hint,
-            format!(
-                "`docs/trackers/doomed.md` is deleted. The catalog row `{ID}` is still there and \
-                 the vectors are untouched, because the catalog write failed. Delete it again by \
-                 the row's id, doc(action=\"delete\", id=\"{ID}\", force=true): a delete of a \
-                 document whose file is gone drops its row. Underlying error: {underlying}"
-            )
-        );
-        for gone in ["reindex", "CODESCOUT_DERIVED_WRITES", "is refused"] {
-            assert!(!hint.contains(gone), "{gone:?}: {hint}");
-        }
-        assert!(
-            !hint.contains(&tmp.path().display().to_string()),
-            "names an absolute path: {hint}"
-        );
-        // The state the text describes: the file is gone, the row is not.
-        assert!(!tmp.path().join("docs/trackers/doomed.md").exists());
-        drop(blocker);
-        assert!(artifact::get(&ctx.catalog.lock(), ID).unwrap().is_some());
-    }
-
-    /// E6b final review m-C: when the catalog read itself failed (no row id known), the text offers
-    /// the retry by key only for a committed document, and names the hex id as what reaches a row
-    /// otherwise, since a key does not reach the row of a file git never held
-    /// (`an_uncommitted_document_whose_file_is_gone_is_reached_by_its_row_id`). It names no absolute
-    /// path and no `reindex`.
-    // mutation: offer "Delete it again" by key unconditionally when the read failed.
-    #[test]
-    fn a_failed_row_read_names_the_retry_that_reaches_the_row() {
-        let rel = "docs/trackers/doomed.md";
-        let text_of = |key: Option<&str>| {
-            let err =
-                super::file_deleted_but_row_kept(anyhow::anyhow!("disk I/O error"), rel, None, key);
-            let rec = err
-                .downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
-                .expect("a recoverable error");
-            assert_eq!(
-                rec.message,
-                "doc(action=\"delete\") removed the file but not its catalog row"
-            );
-            rec.hint.clone().unwrap_or_default()
-        };
-        assert_eq!(
-            text_of(Some("doomed")),
-            "`docs/trackers/doomed.md` is deleted. A catalog row at this path may still be there and \
-         the vectors are untouched, because the catalog read failed. If \
-         `docs/trackers/doomed.md` is committed, delete it again by its key, \
-         doc(action=\"delete\", id=\"doomed\", force=true): a delete of a committed document \
-         whose file is gone drops its row; a row of a document never committed is dropped by a \
-         delete of its hex id. Underlying error: disk I/O error"
-        );
-        assert_eq!(
-            text_of(None),
-            "`docs/trackers/doomed.md` is deleted. A catalog row at this path may still be there and \
-         the vectors are untouched, because the catalog read failed. A delete of that row's hex \
-         id drops it, as a delete of a document whose file is gone does. Underlying error: disk \
-         I/O error"
-        );
-        for text in [text_of(Some("doomed")), text_of(None)] {
-            assert!(!text.contains("reindex"), "{text}");
-        }
-    }
-
     /// A vector store whose `delete` fails.
     #[cfg(unix)]
     struct FailingDeleteStore;
@@ -1248,10 +962,11 @@ mod tests {
         }
     }
 
-    /// A derived delete whose vector delete fails after the file and the row went says the vectors
-    /// stay and that nothing here removes them (E6a final review I-2).
+    /// E8-1a: the derived arm asks no vector store (the row it left is not its to drop), and the
+    /// stale-row repair, the one path that still drops a row, says on a vector failure that the
+    /// vectors stay and that nothing here removes them (E6a final review I-2).
     ///
-    /// mutation: return the bare error of `store.delete` from `call_derived` (drop the
+    /// mutation: return the bare error of `store.delete` from `call_gone` (drop the
     /// `file_and_row_deleted_but_vectors_kept` wrap); the message is then "vector store unreachable"
     /// alone.
     #[cfg(unix)]
@@ -1260,7 +975,17 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let ctx = mk_ctx_with_store(tmp.path(), Some(Arc::new(FailingDeleteStore)));
 
-        let err = super::call_derived(&ctx, true, doomed_target(tmp.path()))
+        // The derived arm asks no store: the failing one is never reached, and the row stays.
+        let out = super::call_derived(&ctx, true, doomed_target(tmp.path()))
+            .await
+            .expect("the derived arm writes no vector");
+        assert_eq!(out["deleted"], true);
+        assert!(!tmp.path().join("docs/trackers/doomed.md").exists());
+        assert!(artifact::get(&ctx.catalog.lock(), ID).unwrap().is_some());
+
+        // The stale-row repair drops the row of the file that is gone, then asks the store.
+        let project = crate::librarian::tools::derived_checkout_for_write(&ctx).unwrap();
+        let err = super::call_gone(&ctx, project, true, "docs/trackers/doomed.md", None)
             .await
             .expect_err("the vector delete fails");
 
@@ -1287,7 +1012,6 @@ mod tests {
             !hint.contains(&tmp.path().display().to_string()),
             "names an absolute path: {hint}"
         );
-        assert!(!tmp.path().join("docs/trackers/doomed.md").exists());
         assert!(artifact::get(&ctx.catalog.lock(), ID).unwrap().is_none());
     }
 }
