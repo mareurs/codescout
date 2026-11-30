@@ -11,8 +11,9 @@ use qdrant_client::qdrant::{
 };
 use std::collections::HashMap;
 
-use super::artifact_store::artifact_collection_name;
-use super::derived_vectors::{DerivedVector, DerivedVectorStore, DistanceMetric};
+use super::derived_vectors::{
+    artifact_collection_name, DerivedVector, DerivedVectorStore, DistanceMetric,
+};
 use crate::retrieval::artifact::artifact_point_id;
 use crate::retrieval::qdrant::QdrantWrap;
 
@@ -20,7 +21,7 @@ use crate::retrieval::qdrant::QdrantWrap;
 /// stay disjoint from [`ARTIFACT_COLLECTION_PREFIX`]: the old cross-project fan-outs enumerate
 /// collections by that prefix and would sweep the derived ones in.
 ///
-/// [`ARTIFACT_COLLECTION_PREFIX`]: super::artifact_store::ARTIFACT_COLLECTION_PREFIX
+/// [`ARTIFACT_COLLECTION_PREFIX`]: super::derived_vectors::ARTIFACT_COLLECTION_PREFIX
 pub const DERIVED_COLLECTION_PREFIX: &str = "derived_chunks_";
 
 /// `prefix` is `config.collection(DERIVED_COLLECTION_PREFIX)`, which must stay disjoint from
@@ -265,7 +266,7 @@ mod tests {
     // would enumerate these collections).
     #[test]
     fn a_derived_collection_never_starts_with_the_artifact_prefix() {
-        use crate::librarian::artifact_store::ARTIFACT_COLLECTION_PREFIX;
+        use crate::librarian::derived_vectors::ARTIFACT_COLLECTION_PREFIX;
         for cfg in ["", "bench7_"] {
             // As `RetrievalConfig::collection` composes both prefixes.
             let artifact_prefix = format!("{cfg}{ARTIFACT_COLLECTION_PREFIX}");

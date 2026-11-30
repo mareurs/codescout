@@ -248,6 +248,43 @@ fn moved_items_are_defined_outside_the_catalog_directory() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The vector backend selector is `derived_vectors.rs`'s: the artifact store, which E8 deletes
+/// with the catalog, defines none of it. A definition line for one of these items in
+/// `artifact_store.rs` would bring the dependency back.
+#[test]
+fn the_vector_backend_selector_is_defined_in_derived_vectors() {
+    const SELECTOR: &[&str] = &[
+        "enum ArtifactBackend",
+        "const BACKEND_ENV",
+        "const ARTIFACT_COLLECTION_PREFIX",
+        "fn artifact_collection_name",
+        "const UPSERT_BATCH",
+    ];
+    let root = repo_root();
+    let home = std::fs::read_to_string(root.join("src/librarian/derived_vectors.rs"))
+        .expect("derived_vectors.rs reads");
+    let store = std::fs::read_to_string(root.join("src/librarian/artifact_store.rs"))
+        .expect("artifact_store.rs reads");
+
+    let mut failures = Vec::new();
+    for kind_and_name in SELECTOR {
+        let pattern = definition_pattern(kind_and_name);
+        let in_home = pattern.find_iter(&home).count();
+        if in_home != 1 {
+            failures.push(format!(
+                "`{kind_and_name}`: src/librarian/derived_vectors.rs holds {in_home} definition lines, expected 1"
+            ));
+        }
+        let in_store = pattern.find_iter(&store).count();
+        if in_store != 0 {
+            failures.push(format!(
+                "`{kind_and_name}`: src/librarian/artifact_store.rs holds {in_store} definition lines, expected 0"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// `src/librarian/text/` is the text half: it holds no database and does not reach back into
 /// `catalog/`. The words `rusqlite`, `librarian::catalog` and `super::Catalog` in a file below it
 /// would bring that dependency back.

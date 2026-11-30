@@ -3,7 +3,7 @@ use futures::{stream, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::librarian::artifact_store::UPSERT_BATCH;
+use crate::librarian::derived_vectors::UPSERT_BATCH;
 use crate::librarian::embedding::CachedEmbed;
 use crate::librarian::indexer;
 use crate::librarian::reindex_progress::{self, ReindexProgress};

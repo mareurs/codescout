@@ -75,7 +75,7 @@ pub async fn run(args: BackfillChunksArgs) -> Result<()> {
     let backend = backfill_backend(
         args.all,
         ctx.current_project.as_ref().map(|p| p.abs_path.as_path()),
-        std::env::var(crate::librarian::artifact_store::BACKEND_ENV)
+        std::env::var(crate::librarian::derived_vectors::BACKEND_ENV)
             .ok()
             .as_deref(),
     );
@@ -162,13 +162,13 @@ fn backfill_backend(
     all: bool,
     project: Option<&std::path::Path>,
     env: Option<&str>,
-) -> crate::librarian::artifact_store::ArtifactBackend {
+) -> crate::librarian::derived_vectors::ArtifactBackend {
     let project = if all {
         None
     } else {
         project.map(|p| p.to_string_lossy().into_owned())
     };
-    crate::librarian::artifact_store::ArtifactBackend::resolve_with(env, project.as_deref())
+    crate::librarian::derived_vectors::ArtifactBackend::resolve_with(env, project.as_deref())
 }
 /// Where this run writes its vectors: the store its search reads. sqlite-vec writes its own
 /// table through `write_embeddings_v2_with`, which holds the dimension guard. Qdrant writes
@@ -178,11 +178,11 @@ fn backfill_backend(
 /// (`store` is `None`) has nowhere that search reads. Both used to write `artifact_vec_v2`.
 /// docs/issues/archive/2026-10-14-on-a-qdrant-host-backfill-writes-its-vectors-to-sqlite-vec-and-clears-vectorless-without-a-searchable-vector.md
 fn backfill_target<'a>(
-    backend: crate::librarian::artifact_store::ArtifactBackend,
+    backend: crate::librarian::derived_vectors::ArtifactBackend,
     project_id: Option<&'a str>,
     store: Option<&'a dyn crate::librarian::artifact_store::ArtifactVectorStore>,
 ) -> Result<BackfillTarget<'a>> {
-    use crate::librarian::artifact_store::ArtifactBackend;
+    use crate::librarian::derived_vectors::ArtifactBackend;
     match backend {
         ArtifactBackend::SqliteVec => Ok(BackfillTarget::SqliteVec),
         ArtifactBackend::Qdrant => {
@@ -208,7 +208,7 @@ fn backfill_target<'a>(
 mod tests {
     use super::*;
     use crate::librarian::artifact_store::test_support::InMemoryArtifactStore;
-    use crate::librarian::artifact_store::ArtifactBackend;
+    use crate::librarian::derived_vectors::ArtifactBackend;
 
     fn project_with_backend(backend: &str) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();

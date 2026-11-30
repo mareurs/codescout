@@ -8,7 +8,7 @@
 //! [`crate::librarian::catalog::find::find_by_ids_filtered`]). The Qdrant
 //! backend additionally pre-filters its KNN by `project_id` for efficiency; the
 //! sqlite-vec KNN is unscoped (the catalog filter narrows it). Selection is via
-//! [`ArtifactBackend::resolve`] — env `CODESCOUT_ARTIFACT_BACKEND`, then
+//! [`ArtifactBackend::resolve`](crate::librarian::derived_vectors::ArtifactBackend::resolve) — env `CODESCOUT_ARTIFACT_BACKEND`, then
 //! `[librarian] vector_backend` in `project.toml`, else the default (Qdrant).
 
 use anyhow::Result;
@@ -17,117 +17,12 @@ use std::sync::Arc;
 
 use crate::librarian::catalog::Catalog;
 #[cfg(feature = "server-stack")]
+use crate::librarian::derived_vectors::artifact_collection_name;
+#[cfg(any(feature = "server-stack", test))]
+use crate::librarian::derived_vectors::ARTIFACT_COLLECTION_PREFIX;
+use crate::librarian::derived_vectors::UPSERT_BATCH;
+#[cfg(feature = "server-stack")]
 use crate::retrieval::qdrant::QdrantWrap;
-
-/// Which vector backend the librarian artifact index uses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ArtifactBackend {
-    /// Default on a `server-stack` build — one Qdrant collection per project, named by
-    /// [`artifact_collection_name`]. The older shared `artifacts` collection is
-    /// superseded, not read. Needs a reachable Qdrant daemon.
-    Qdrant,
-    /// Escape hatch — the in-process sqlite-vec `artifact_vec_v2` table. No
-    /// daemon; works fully offline on low-end / locked-down machines.
-    SqliteVec,
-}
-
-/// The env var that outranks every other layer of [`ArtifactBackend::resolve`].
-pub const BACKEND_ENV: &str = "CODESCOUT_ARTIFACT_BACKEND";
-
-impl ArtifactBackend {
-    /// Resolve the backend. Layered, highest-priority first:
-    /// 1. `CODESCOUT_ARTIFACT_BACKEND=qdrant|sqlite-vec` env var.
-    /// 2. `[librarian] vector_backend = "qdrant"|"sqlite-vec"` in
-    ///    `<project>/.codescout/project.toml`.
-    /// 3. Default: Qdrant on the server build; the daemon-free sqlite-vec store
-    ///    on a lean build (no `server-stack` feature — Qdrant isn't compiled in).
-    ///
-    /// Mirrors `crate::server::librarian_enabled_at_runtime`.
-    pub fn resolve(project_path: Option<&str>) -> Self {
-        Self::resolve_with(std::env::var(BACKEND_ENV).ok().as_deref(), project_path)
-    }
-
-    /// [`Self::resolve`] with the env var's value passed in, so a test can state it
-    /// rather than race on process env (`docs/conventions/test-env-isolation.md`).
-    pub fn resolve_with(env: Option<&str>, project_path: Option<&str>) -> Self {
-        if let Some(b) = env.and_then(Self::parse) {
-            return b;
-        }
-        if let Some(root) = project_path {
-            let cfg = std::path::Path::new(root)
-                .join(".codescout")
-                .join("project.toml");
-            // Through the read door, judged against the project; a refused file reads as absent.
-            if let Ok(text) =
-                crate::librarian::read_door::for_project(std::path::Path::new(root)).text(&cfg)
-            {
-                if let Ok(parsed) = toml::from_str::<toml::Value>(&text) {
-                    if let Some(v) = parsed
-                        .get("librarian")
-                        .and_then(|t| t.get("vector_backend"))
-                        .and_then(|v| v.as_str())
-                    {
-                        if let Some(b) = Self::parse(v) {
-                            return b;
-                        }
-                    }
-                }
-            }
-        }
-        #[cfg(feature = "server-stack")]
-        {
-            ArtifactBackend::Qdrant
-        }
-        #[cfg(not(feature = "server-stack"))]
-        {
-            ArtifactBackend::SqliteVec
-        }
-    }
-
-    fn parse(s: &str) -> Option<Self> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "qdrant" => Some(Self::Qdrant),
-            "sqlite-vec" | "sqlite_vec" | "sqlite" | "local" => Some(Self::SqliteVec),
-            _ => None,
-        }
-    }
-}
-
-/// The kind part of every artifact collection's name, after the config's collection prefix: the
-/// callers build the store's prefix as `config.collection(ARTIFACT_COLLECTION_PREFIX)`, and the
-/// cross-project fan-out enumerates collections by it.
-pub const ARTIFACT_COLLECTION_PREFIX: &str = "artifact_chunks_";
-
-/// Qdrant collection name for one project's artifact chunk vectors.
-///
-/// `prefix` already carries `RetrievalConfig`'s benchmark-isolation prefix — the
-/// callers build it as `config.collection(ARTIFACT_COLLECTION_PREFIX)`, so a
-/// `CODESCOUT_QDRANT_COLLECTION_PREFIX` still isolates a bench run.
-///
-/// **Basename AND hash, not either alone.** The basename is what makes the name
-/// readable in the Qdrant UI, and it is not unique: a worktree, a clone, or
-/// `work/foo` beside `archive/foo` all share one. Two projects silently sharing
-/// a collection is the failure this exists to prevent, and it would look exactly
-/// like working software. The hash is [`artifact_id_from_abs`] — the same
-/// derivation artifact ids use, reused rather than re-invented so there is one
-/// path-hashing rule in this codebase and not two.
-///
-/// Non-alphanumeric bytes in the basename become `_`: Qdrant collection names
-/// admit no `/`, `.` or spaces, and a directory name may hold all three.
-pub fn artifact_collection_name(prefix: &str, project_root: &str) -> String {
-    let path = std::path::Path::new(project_root);
-    let base = path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("unknown");
-    let sanitized: String = base
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    let hash = crate::librarian::ids::artifact_id_from_abs(path);
-    format!("{prefix}{sanitized}_{hash}")
-}
 
 /// A vector collection this backend's naming scheme has RETIRED but which still exists.
 ///
@@ -166,13 +61,6 @@ pub struct ChunkVector<'a> {
     pub artifact_id: &'a str,
     pub vector: &'a [f32],
 }
-/// How many embedded vectors go to the store in one request.
-///
-/// A durable single-point write costs a sync (24.7 ms per point on this host's Qdrant) that a
-/// batch of 64 pays once (0.66 ms per point), measured 2026-10-30. 64 vectors of 768 floats are
-/// ~200 KB, comfortably under a gRPC message limit, and a larger batch buys little: the
-/// per-request cost is already under a millisecond per point.
-pub const UPSERT_BATCH: usize = 64;
 
 /// Write `items` to `store` in requests of at most [`UPSERT_BATCH`] vectors.
 ///
@@ -967,27 +855,6 @@ mod backend_tests {
     use super::test_support::InMemoryArtifactStore;
     use super::*;
 
-    #[test]
-    fn parse_recognizes_known_backends() {
-        assert_eq!(
-            ArtifactBackend::parse("qdrant"),
-            Some(ArtifactBackend::Qdrant)
-        );
-        assert_eq!(
-            ArtifactBackend::parse("sqlite-vec"),
-            Some(ArtifactBackend::SqliteVec)
-        );
-        assert_eq!(
-            ArtifactBackend::parse("  SQLite  "),
-            Some(ArtifactBackend::SqliteVec)
-        );
-        assert_eq!(
-            ArtifactBackend::parse("local"),
-            Some(ArtifactBackend::SqliteVec)
-        );
-        assert_eq!(ArtifactBackend::parse("nonsense"), None);
-    }
-
     /// The retired name is derived from the store's own prefix, so an isolated bench run
     /// (`CODESCOUT_QDRANT_COLLECTION_PREFIX`) looks for ITS legacy collection, and a prefix that
     /// cannot be traced back to the per-project scheme names nothing rather than guessing.
@@ -1018,44 +885,6 @@ mod backend_tests {
             .await
             .unwrap()
             .is_empty());
-    }
-
-    /// Two projects sharing a basename get DIFFERENT collections.
-    ///
-    /// This is the whole reason the name carries a hash as well as a basename.
-    /// `work/foo` beside `archive/foo`, a clone, or a git worktree all share a
-    /// directory name, and two projects silently sharing one collection would
-    /// look exactly like working software: queries return, results are
-    /// plausible, and one project's artifacts answer the other's questions.
-    #[test]
-    fn two_projects_sharing_a_basename_get_different_collections() {
-        let a = artifact_collection_name("pfx_", "/home/u/work/foo");
-        let b = artifact_collection_name("pfx_", "/home/u/archive/foo");
-        assert_ne!(a, b, "same basename must not collapse to one collection");
-        // Both still READ as `foo`, which is the point of keeping the basename:
-        // the hash disambiguates without making the name opaque.
-        assert!(a.starts_with("pfx_foo_"), "got {a}");
-        assert!(b.starts_with("pfx_foo_"), "got {b}");
-    }
-
-    /// The name is stable across calls and legal as a Qdrant collection name.
-    #[test]
-    fn a_collection_name_is_deterministic_and_has_no_illegal_characters() {
-        let root = "/home/u/my project.v2/repo-name";
-        let first = artifact_collection_name("pfx_", root);
-        assert_eq!(first, artifact_collection_name("pfx_", root), "not stable");
-        assert!(
-            first.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
-            "Qdrant admits no '/', '.' or space in a collection name, and a \
-             directory may hold all three: {first}"
-        );
-        // The prefix is what the cross-project fan-out enumerates on, so it has
-        // to survive verbatim — sanitising it away would make `knn(None)` find
-        // nothing while every single-project query kept working.
-        assert!(
-            first.starts_with("pfx_"),
-            "prefix must be verbatim: {first}"
-        );
     }
 
     #[tokio::test]

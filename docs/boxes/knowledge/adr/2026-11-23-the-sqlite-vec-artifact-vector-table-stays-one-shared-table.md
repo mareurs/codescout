@@ -5,15 +5,16 @@ title: The sqlite-vec artifact vector table stays one shared table per catalog, 
 anchors:
 - src/librarian/indexer.rs#rebuild_artifact_vec_v2_at_dim sha256:d55a9e607a13f0da32406f236eccd84bc4434c44ea567e51a42de5f40fd617af
 - src/librarian/indexer.rs#ensure_artifact_vec_v2_dim sha256:2f5d99c5cbe5c5ce43b5aa311904701a773a1ea23eea324a1c7de58e436a70bc
-- src/librarian/artifact_store.rs#ArtifactBackend sha256:2c45f579070b6071532829e438cc9a532c2164a970b64cef75f21eca35ba036c
+- src/librarian/derived_vectors.rs#ArtifactBackend sha256:2c45f579070b6071532829e438cc9a532c2164a970b64cef75f21eca35ba036c
 confidence: high
 created: 2026-11-23
 entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 - '2026-11-23 accepted confirmed codescout:85b4e250-2773-4d70-a678-6ed309250f04'
+- '2026-11-30 accepted confirmed codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
 source: migrated from docs/adrs/2026-07-20-artifact-vec-shared-catalog-boundary.md on 2026-11-23
-status_since: 2026-11-23
+status_since: 2026-11-30
 ---
 
 **Decision:** The sqlite-vec table of artifact vectors stays one fixed-width table per user catalog, not namespaced per project or per embedding model; a dimension mismatch is a loud refusal, and the only way through it is the opt-in `LIBRARIAN_ARTIFACT_VEC_MIGRATE=1`, which backs up `catalog.db` and rebuilds the table at the new dimension.

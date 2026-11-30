@@ -1050,8 +1050,8 @@ fn repository_config_files_are_read_only_through_the_door() {
         ),
         (".codescout/project.toml", backend_toml, |p| {
             let got =
-                crate::librarian::artifact_store::ArtifactBackend::resolve_with(None, p.to_str());
-            let default = crate::librarian::artifact_store::ArtifactBackend::resolve_with(
+                crate::librarian::derived_vectors::ArtifactBackend::resolve_with(None, p.to_str());
+            let default = crate::librarian::derived_vectors::ArtifactBackend::resolve_with(
                 None,
                 Some("/nonexistent-codescout-probe"),
             );

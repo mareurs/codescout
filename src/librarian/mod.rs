@@ -494,12 +494,12 @@ pub async fn build_tool_context_with(
         .as_deref()
         .map(|cp| cp.abs_path.to_string_lossy().into_owned());
     let artifact_store: Option<std::sync::Arc<dyn artifact_store::ArtifactVectorStore>> =
-        match artifact_store::ArtifactBackend::resolve(project_path.as_deref()) {
-            artifact_store::ArtifactBackend::SqliteVec => Some(std::sync::Arc::new(
+        match derived_vectors::ArtifactBackend::resolve(project_path.as_deref()) {
+            derived_vectors::ArtifactBackend::SqliteVec => Some(std::sync::Arc::new(
                 artifact_store::SqliteVecArtifactStore::new(std::sync::Arc::clone(&catalog)),
             )),
             #[cfg(feature = "server-stack")]
-            artifact_store::ArtifactBackend::Qdrant => {
+            derived_vectors::ArtifactBackend::Qdrant => {
                 let connected = async {
                     let config = crate::retrieval::config::RetrievalConfig::from_env()?;
                     let qdrant =
@@ -526,7 +526,7 @@ pub async fn build_tool_context_with(
                     // Cross-project scopes fan out; see QdrantArtifactStore::knn.
                     anyhow::Ok((
                         qdrant,
-                        config.collection(artifact_store::ARTIFACT_COLLECTION_PREFIX),
+                        config.collection(derived_vectors::ARTIFACT_COLLECTION_PREFIX),
                     ))
                 }
                 .await;
@@ -546,7 +546,7 @@ pub async fn build_tool_context_with(
                 }
             }
             #[cfg(not(feature = "server-stack"))]
-            artifact_store::ArtifactBackend::Qdrant => {
+            derived_vectors::ArtifactBackend::Qdrant => {
                 tracing::warn!(
                     "artifact vector backend is `qdrant` but this build lacks the `server-stack` \
                      feature; artifact semantic search disabled. Use `[librarian] vector_backend \
@@ -790,10 +790,10 @@ pub(crate) async fn reindex_cli(env: &LibrarianEnv, repo: Option<&str>) -> Resul
     // (write_embeddings_v2 on the owned catalog); Qdrant → the store.
     let root_paths: Vec<PathBuf> = ws.roots.iter().map(|r| r.path.clone()).collect();
     let artifact_store: Option<std::sync::Arc<dyn artifact_store::ArtifactVectorStore>> =
-        match artifact_store::ArtifactBackend::resolve(None) {
-            artifact_store::ArtifactBackend::SqliteVec => None,
+        match derived_vectors::ArtifactBackend::resolve(None) {
+            derived_vectors::ArtifactBackend::SqliteVec => None,
             #[cfg(feature = "server-stack")]
-            artifact_store::ArtifactBackend::Qdrant => {
+            derived_vectors::ArtifactBackend::Qdrant => {
                 let config = crate::retrieval::config::RetrievalConfig::from_env()?;
                 let qdrant =
                     match crate::retrieval::qdrant::QdrantWrap::connect(&config.qdrant_url).await {
@@ -817,13 +817,13 @@ pub(crate) async fn reindex_cli(env: &LibrarianEnv, repo: Option<&str>) -> Resul
                 // asymmetry is what shipped the misfiling bug. The constructor now
                 // takes no project at all, so the claim is carried by the signature
                 // instead of by a comment that was only locally true.
-                let prefix = config.collection(artifact_store::ARTIFACT_COLLECTION_PREFIX);
+                let prefix = config.collection(derived_vectors::ARTIFACT_COLLECTION_PREFIX);
                 Some(std::sync::Arc::new(
                     artifact_store::QdrantArtifactStore::new(qdrant, prefix),
                 ))
             }
             #[cfg(not(feature = "server-stack"))]
-            artifact_store::ArtifactBackend::Qdrant => anyhow::bail!(
+            derived_vectors::ArtifactBackend::Qdrant => anyhow::bail!(
                 "artifact reindex requested the `qdrant` backend but this build lacks the \
                  `server-stack` feature; rebuild with `--features server-stack` or set \
                  `[librarian] vector_backend = \"sqlite-vec\"` \

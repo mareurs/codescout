@@ -2126,7 +2126,7 @@ use futures::stream::{self, StreamExt};
 
 /// Write `(chunk_id, artifact_id, vector)` tuples to `store` in batches, stopping at the first
 /// store error. Both ids ride to the store because a backend with no join cannot recover the
-/// second one. One request per [`crate::librarian::artifact_store::UPSERT_BATCH`] vectors
+/// second one. One request per [`crate::librarian::derived_vectors::UPSERT_BATCH`] vectors
 /// instead of one per vector: see that constant for the measurement.
 async fn upsert_tuples(
     store: &dyn crate::librarian::artifact_store::ArtifactVectorStore,
@@ -7295,8 +7295,9 @@ kind = "memory"
     #[tokio::test]
     async fn index_repo_writes_a_store_in_batches_not_one_request_per_vector() {
         use crate::librarian::artifact_store::{
-            test_support::BatchRecordingStore, ArtifactVectorStore, UPSERT_BATCH,
+            test_support::BatchRecordingStore, ArtifactVectorStore,
         };
+        use crate::librarian::derived_vectors::UPSERT_BATCH;
         use std::sync::atomic::Ordering::SeqCst;
         let tmp = tempfile::TempDir::new().unwrap();
         for i in 0..130u32 {
@@ -7341,7 +7342,8 @@ kind = "memory"
     /// sliced, never sent as one request that grows with the page.
     #[tokio::test]
     async fn the_backfill_writes_a_store_in_batches_not_one_request_per_vector() {
-        use crate::librarian::artifact_store::{test_support::BatchRecordingStore, UPSERT_BATCH};
+        use crate::librarian::artifact_store::test_support::BatchRecordingStore;
+        use crate::librarian::derived_vectors::UPSERT_BATCH;
         use std::sync::atomic::Ordering::SeqCst;
         let m = parking_lot::Mutex::new(Catalog::open_in_memory().unwrap());
         let tmp = tempfile::TempDir::new().unwrap();

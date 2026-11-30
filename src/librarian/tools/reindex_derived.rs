@@ -11,12 +11,13 @@ use std::path::Path;
 use futures::{stream, StreamExt};
 use rusqlite::Connection;
 
-use crate::librarian::artifact_store::UPSERT_BATCH;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::chunk::embed_input_hash;
 use crate::librarian::derived::query::{self, ChunkForEmbed};
 use crate::librarian::derived::vectors;
-use crate::librarian::derived_vectors::{is_dimension_error, DerivedVector, DerivedVectorStore};
+use crate::librarian::derived_vectors::{
+    is_dimension_error, DerivedVector, DerivedVectorStore, UPSERT_BATCH,
+};
 use crate::librarian::embedding::{CachedEmbed, EmbeddingService};
 use crate::librarian::reindex_progress::{self, ReindexProgress, Table};
 
@@ -954,7 +955,7 @@ mod tests {
         let fx = fx_with(InMemoryDerivedStore::failing_on_upsert(2), 70);
         let d = fx.derived(project_args()).await;
         let live = fx.live();
-        let batch = crate::librarian::artifact_store::UPSERT_BATCH;
+        let batch = crate::librarian::derived_vectors::UPSERT_BATCH;
         assert!(
             live.len() > batch,
             "precondition: two batches, got {}",
