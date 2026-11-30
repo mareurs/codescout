@@ -527,14 +527,23 @@ mod tests {
         assert!(!read(&root, DECISION).contains("anchors"));
     }
 
-    /// A checkout that keeps old rows: the row at the target's own path and the row of another
-    /// path are both exactly as they were, and nothing is inserted.
+    /// A checkout whose old rows are kept (a mixed umbrella's opted-in member): the row at the
+    /// target's own path and the row of another path are both exactly as they were, and nothing is
+    /// inserted.
     #[tokio::test]
     async fn write_anchors_leaves_every_old_row_as_it_was() {
-        let files = ledger_files();
-        let (_tmp, root) = opted_in(&as_refs(&files));
+        let (decision, finding) = (entry("decision", ""), entry("finding", ""));
+        let files: Vec<(&str, &str)> =
+            vec![(README, LEDGER), (DECISION, &decision), (FINDING, &finding)];
+        let (_tmp, root, ctx) = crate::librarian::tools::testfixture::mixed_umbrella(&files);
+        assert!(
+            crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &root),
+            "precondition: a checkout whose old rows are kept"
+        );
         let (mine, other) = (stale_row(&root, DECISION), stale_row(&root, FINDING));
-        let ctx = derived_ctx(plain(&root), &[mine.clone(), other.clone()]);
+        for row in [&mine, &other] {
+            artifact::upsert(&ctx.catalog.lock(), row).unwrap();
+        }
 
         write_anchors(&ctx, KEY, &anchors()).await.unwrap();
 
