@@ -5810,7 +5810,8 @@ fn scan_augmentation_declared_but_absent(
                  healthy regardless. The shape survives only in the catalog of a machine \
                  that has not lost it — run librarian(action=\"doctor\", \
                  fix=\"export_augmentations\") THERE and commit the result. Failing that, \
-                 re-author with doc(action=\"augment\", id=…, augment={{prompt: …, …}})."
+                 author the sidecar file the frontmatter declares (`prompt`, `params_schema`, …) \
+                 and commit it; `doc(action=\"augment\")` is refused."
             )
         };
 
@@ -5995,9 +5996,8 @@ fn scan_sidecar_shape_drift(
                      finding this check can emit. Without the delete it reports exported: 0, exits \
                      successfully, and repairs nothing. If the SIDECAR is \
                      right (you pulled someone else's shape change), do NOT export — that would \
-                     overwrite their shape with your stale row; apply the committed values with \
-                     doc(action=\"augment\") instead, which also rewrites the file and so leaves \
-                     the two agreeing. Until this is resolved, a fresh clone restores whatever the \
+                     overwrite their shape with your stale row; leave the sidecar as it is, which \
+                     is the shape a fresh clone restores. Until this is resolved, a fresh clone restores whatever the \
                      sidecar says and reports success.",
                 fields.join(", ")
             ),
@@ -9549,6 +9549,10 @@ mod tests {
             missing.contains("cannot help"),
             "and it must say reindex will NOT fix it, or the reader's first move is the \
              one thing that does nothing and reports success: {missing}"
+        );
+        assert!(
+            missing.contains("author the sidecar file") && !missing.contains("augment={"),
+            "the fallback is authoring the sidecar, not a refused augment call: {missing}"
         );
     }
 

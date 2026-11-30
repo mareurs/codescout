@@ -35,7 +35,7 @@ fn parse_args(args: Value) -> Result<Args> {
             e,
             "augment",
             "doc(action=\"augment\") requires 'id'",
-            "e.g. doc(action=\"augment\", id=\"<key>\", augment={prompt: \"...\"}). Get the key from doc(action=\"find\", ...), which shows the id only where a key cannot name the document. codescout writes no augmentation: the call is refused naming the sidecar file to write.",
+            "e.g. id=\"<key>\"; doc(action=\"augment\") is then refused in every form: an augmentation is the sidecar file the document declares with `expects_augmentation:`; author that file.",
         )
     })
 }

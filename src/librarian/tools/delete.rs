@@ -71,8 +71,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 }
 
 /// What the catalog delete of the row `id` cascades through, as the stale-row repair's dry run
-/// reports it; `None` (no
-/// row) is a document the old catalog holds nothing about, which reports every cascade empty.
+/// reports it; `None` (no row) is a document the old catalog holds nothing about, which reports
+/// every cascade empty.
 ///
 /// `entry_cite` is keyed by the artifact's SLUG, not its id, and only the outgoing side cascades:
 /// `src_slug REFERENCES artifact(slug) ON DELETE CASCADE`, while `dst_ref` is plain text with no
@@ -307,7 +307,7 @@ fn file_half(state: &str) -> &'static str {
         }
         "missing" => {
             "there is no file at this path (it is not on disk and git does not track it): \
-             this delete drops only the catalog row, and git cannot restore anything"
+             this delete removes no file, and git cannot restore anything"
         }
         _ => {
             "git did not give an answer about this file, so whether it can be restored \
@@ -652,6 +652,10 @@ mod tests {
         assert!(
             !half.contains("restore it exactly"),
             "must not reassure about a file that does not exist: {half}"
+        );
+        assert!(
+            !half.contains("catalog"),
+            "the file half names no catalog row, which a derived delete has none of: {half}"
         );
     }
 

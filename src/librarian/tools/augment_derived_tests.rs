@@ -1,7 +1,8 @@
 //! `doc(augment)` on the write guard (E7c-1): a checkout that has opted in to the derived index
-//! resolves the document over it and keeps the augmentation in the old catalog; a checkout that has
-//! not is refused, and so is a hex id only the old catalog holds. The params refusals of E7b-2 and
-//! the worktree, sidecar-confinement and merge cases stay with `augment.rs`'s own tests.
+//! resolves the document over it and refuses the call with the line that names the sidecar file; a
+//! checkout that has not is refused too, and so is a hex id only the old catalog holds. The params
+//! refusals of E7b-2 and the worktree and sidecar-confinement cases stay with `augment.rs`'s own
+//! tests.
 
 use std::path::Path;
 use std::sync::Arc;

@@ -978,8 +978,8 @@ async fn append_entry_in_a_project_reached_through_a_link_allocates_an_id() {
 //
 // A project reached through a link under another repository (`home/proj -> data/proj`, `home/.git`)
 // is the input on which the spelled-`.git` root is wrong and the managed roots are right. Each
-// tool that reaches a writer without a `ToolContext` must arm `Catalog::write_roots`; these are
-// the cases that fail when it does not.
+// tool that reaches a writer must judge a path against the managed roots; these are the cases that
+// fail when it does not.
 
 #[tokio::test]
 async fn doc_augment_is_refused_and_leaves_the_sidecar_of_a_project_reached_through_a_link() {
@@ -1034,6 +1034,45 @@ async fn a_note_event_writes_in_a_project_reached_through_a_link() {
     assert!(std::fs::read_to_string(real.join("x.md"))
         .unwrap()
         .contains("<!-- event "));
+}
+
+#[tokio::test]
+async fn a_supersedes_link_writes_in_a_project_reached_through_a_link() {
+    // The project is a link to the real checkout, itself under another repository (`home/.git`).
+    // The destination's `status` is written by `write_field_to_file`, which judges the path
+    // against the managed project, and the relation line goes into the source.
+    let (_tmp, real) = crate::librarian::derived::testkit::opted_in(&[
+        (
+            "new-plan.md",
+            "---\nkind: spec\ntitle: New plan\nstatus: draft\n---\n\n# New plan\n",
+        ),
+        (
+            "old-plan.md",
+            "---\nkind: spec\ntitle: Old plan\nstatus: active\n---\n\n# Old plan\n",
+        ),
+    ]);
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join(".git")).unwrap();
+    let project = home.path().join("proj");
+    std::os::unix::fs::symlink(&real, &project).unwrap();
+    let ctx = crate::librarian::tools::testfixture::derived_ctx(
+        crate::librarian::tools::testfixture::plain(&project),
+        &[],
+    );
+
+    super::link::call(
+        &ctx,
+        json!({"src_id": "new-plan", "dst_id": "old-plan", "rel": "supersedes"}),
+    )
+    .await
+    .expect("the link writer judges against the managed project");
+
+    assert!(std::fs::read_to_string(real.join("old-plan.md"))
+        .unwrap()
+        .contains("status: superseded"));
+    assert!(std::fs::read_to_string(real.join("new-plan.md"))
+        .unwrap()
+        .contains("**Supersedes:** [[old-plan]]"));
 }
 
 #[tokio::test]

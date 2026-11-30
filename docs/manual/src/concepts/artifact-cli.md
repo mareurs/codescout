@@ -34,7 +34,7 @@ A key works wherever the table says `<id>`.
 |---|---|---|
 | `find` | `doc(action="find")` | Filter + semantic search |
 | `get <id>` | `doc(action="get")` | Body / headings / line slice / links |
-| `create` | `doc(action="create")` | New artifact (`--kind`, `--title`, `--rel-path`, `--augment`) |
+| `create` | `doc(action="create")` | New artifact (`--kind`, `--title`, `--rel-path`) |
 | `update <id>` | `doc(action="update")` | Patch fields |
 | `move <id>` | `doc(action="move")` | Rename / relocate; rewrites the citations of the old key |
 | `link` | `doc(action="link")` | Create typed edge between two artifacts |
@@ -48,11 +48,13 @@ A key works wherever the table says `<id>`.
 | `create` | `doc(action="event_create")` |
 | `list` | `doc(action="event_list")` |
 
-### `codescout doc augment <id>` — attach or patch augmentation
+### `codescout doc augment <id>` — refused
 
-Mirrors the `doc(action="augment")` MCP tool. Accepts `--prompt` and `--merge`. `--params` is
-refused: params ledgers live in boxes (`codescout trackers`, the `migrating-trackers` skill), and
-new records are added with `codescout box <key> add`.
+Mirrors the `doc(action="augment")` MCP tool, which writes nothing: it is refused with the line
+that names the sidecar file the document declares with `expects_augmentation:`. An augmentation is
+that file; write it and commit it. `create` refuses `--augment-prompt` and `--augment-params` for the
+same reason. Params ledgers live in boxes (`codescout trackers`, the `migrating-trackers` skill),
+and new records are added with `codescout box <key> add`.
 
 ## Text in the document
 

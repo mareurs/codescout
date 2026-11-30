@@ -1932,8 +1932,7 @@ struct Touched {
 /// The files a decision verb changed, for a call that failed: the ones `written` lists, then each of
 /// `candidates` (a box key and a path, the files the verb may change) that is not listed yet and
 /// whose blob now differs from the one [`Reach::pre`] holds. A door can write a file and fail
-/// afterwards (`write_anchors` on the catalog row, `doc(update)` on its catalog commit), so a file it
-/// wrote is not always listed. A differing blob is taken to be this call's write: the project write
+/// afterwards, so a file it wrote is not always listed. A differing blob is taken to be this call's write: the project write
 /// lock keeps out other codescout writers only, so a process that edits the file during the call
 /// could be mistaken for it, as on the success path. A candidate that cannot be compared (its
 /// pre-image or its blob cannot be read) is `unreadable`, not changed: [`land_decision`] says that
@@ -2310,7 +2309,7 @@ mod tests {
             }
         }
         /// A door that writes the `update` of the file `rel` (a path under the root) and then refuses
-        /// it: the real door writes the file first and can fail on the catalog row after. It does
+        /// it: a door writes the file first and can fail after. It does
         /// what [`FakeDoor::new`] does for the rest.
         pub(super) fn failing_after_update_of(r: &Repo, rel: &str) -> FakeDoor {
             FakeDoor {
@@ -7327,7 +7326,7 @@ mod tests {
     }
 
     /// A door whose `set_anchors` rewrites the file as [`RehashingDoor`] does and then refuses, as the
-    /// real `write_anchors` does when the catalog row cannot be updated after the file is written.
+    /// door that fails after the file is written does.
     struct RehashThenFailDoor {
         inner: RehashingDoor,
     }
@@ -7345,7 +7344,7 @@ mod tests {
         async fn set_anchors(&self, id: &str, anchors: &[Anchor]) -> Result<Value> {
             self.inner.set_anchors(id, anchors).await?;
             Err(RecoverableError::new(format!(
-                "the anchors of {id} are written, but the catalog row could not be updated"
+                "the anchors of {id} are written, but the door then refused"
             ))
             .into())
         }
@@ -7389,10 +7388,7 @@ mod tests {
         .await;
 
         assert_eq!(out.code, 1, "{out:?}");
-        assert!(
-            out.stdout.contains("the catalog row could not be updated"),
-            "{out:?}"
-        );
+        assert!(out.stdout.contains("the door then refused"), "{out:?}");
         assert!(!out.stdout.contains("git add"), "{out:?}");
         let recs = records(&door.inner.inner);
         assert_eq!(recs.len(), 1, "the anchor write is recorded: {recs:?}");

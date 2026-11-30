@@ -20,7 +20,7 @@ const WRITERS: &[&str] = &[
     "src/librarian/tools/augment.rs",
 ];
 
-/// The writers not yet converted. Each later task deletes its path from this list.
+/// The writers that still name the old catalog: `delete.rs` only, until E8-2 rules on Gone.
 const EXEMPT: &[&str] = &[
     // Exempt for `call_gone` only (the stale-row repair: `DeleteResolution::Gone` from
     // `resolve_for_delete`, by key for a committed document the working tree deleted and by hex
@@ -94,6 +94,10 @@ fn the_live_writers_touch_no_old_catalog() {
 
 #[test]
 fn the_exempt_list_names_only_writers() {
+    assert!(
+        EXEMPT.len() <= 1,
+        "the guard is closed: only `delete.rs` (for `call_gone`) may be exempt"
+    );
     for rel in EXEMPT {
         assert!(WRITERS.contains(rel), "{rel} is exempt but is no writer");
     }

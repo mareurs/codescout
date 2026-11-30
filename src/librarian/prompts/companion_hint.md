@@ -28,7 +28,7 @@ ephemeral session state (don't persist).
 | BFS around a node (depth 1–3)                 | `doc` with `action=graph` |
 | Topic → packed markdown bundle                | `librarian` with `action=context` |
 | Write new artifact                            | `doc` with `action=create` |
-| Write tracker artifact with augmentation      | `doc` with `action=create`, `kind=tracker`, `status=active`, `augment={prompt}` (params are refused; records go to a box) |
+| Write tracker artifact with augmentation      | `doc` with `action=create`, `kind=tracker`, `status=active`, `extra={expects_augmentation: "docs/augmentations/<flattened-path>.yaml"}`, then write that sidecar file (`create` refuses `augment`; params are refused, records go to a box) |
 | Patch frontmatter or body                     | `doc` with `action=update` |
 | Add relation edge (supersedes, implements …)  | `doc` with `action=link`  |
 | Append observation note                       | `doc` with `action=event_create`, `kind=note` |

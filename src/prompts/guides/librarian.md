@@ -11,8 +11,8 @@ for box workflows and citation syntax.
 
 Every artifact is a markdown file with YAML frontmatter: `id`, `kind` (`spec`, `plan`,
 `adr`, `tracker` or any custom value), `status`, `title`, `owners`, `tags`, `topic`. The file
-is the source of truth and the catalog an index rebuilt from it, except for what only the
-catalog holds: links, events and augmentation params.
+is the source of truth and the catalog an index rebuilt from it; a link or an event is a line or
+a section of the file.
 
 - Name a document by its `key` (or `[[key]]`). Responses give `key` and `rel_path`, and the
   16-hex `id` only where no key names the document. `id` derives from the absolute path, so a
@@ -26,7 +26,7 @@ catalog holds: links, events and augmentation params.
 ## docs/trackers/ — Backing Store, Not a Docs Folder
 
 `docs/trackers/` is the librarian's backing store. **Do not `read_file` a tracker there:**
-the raw file lacks what only the catalog holds (links, augmentation, events). Find it with
+a raw read returns the whole file where `doc(get)` returns one section. Find it with
 `doc(action="find", semantic="…")`, then read it with `doc(action="get", id=…, full=true)` or
 one section with `heading="## Foo"`. A box collection (`docs/boxes/<box>/<collection>/`) is read with
 `codescout box <box>/<collection>` (its rules) and `codescout box <box>/<collection> show <entry>`.
@@ -69,8 +69,8 @@ A tracker is an artifact with `kind: tracker`. A tracker that is a box collectio
 A tracker with repeating rows keeps its records in a box, not in augmentation params:
 codescout does not write params. Record a row with `codescout box <box> add`. A ledger
 that still holds params is moved into a box with `codescout trackers` (the
-`migrating-trackers` skill). `append_entry` with `entry_collection`, `update_entry`, and
-`doc(action="augment")`, `doc(action="update")` or `doc(action="create")` carrying `params` or
+`migrating-trackers` skill). `append_entry` with `entry_collection`, `update_entry`,
+`doc(action="augment")`, and `doc(action="update")` or `doc(action="create")` carrying `params` or
 `entry_collection` are refused before any write.
 
 A table in the committed markdown is hand-written. `link_scan` binds a `PREFIX-N` citation only to a
@@ -166,8 +166,8 @@ What the `fix` schema does not say:
 - `mint_slugs` is the one mode `scope` and `root` do not narrow. It writes only
   machine-local catalog rows, so its dry run names other repositories' artifacts. A slug
   cannot change once minted.
-- `export_augmentations` exports only the rows this catalog holds: run it on the machine
-  that has them.
+- `export_augmentations` writes a sidecar only from an augmentation this catalog still holds: run
+  it on the machine that has one.
 
 The report is project-scoped too; a foreign finding appears only when a local artifact
 cites it. On a derived-index checkout, file checks read each scope checkout (`project` adds a
@@ -202,7 +202,8 @@ it instead. So is a document that code or a harness reads by content (a file und
 directory, a page of an mdBook, a root `CLAUDE.md` or `AGENTS.md`, a file that an `include_str!`
 names), a ledger under a dot directory included, and so is a kind with no text: `status_change` and
 `field_patch` (use `doc(action="update")`) and `superseded_by` (use `doc(action="link",
-rel="supersedes")`). Any other
+rel="supersedes", src_id=<newer doc>, dst_id=<this doc>)`; a lifecycle entry takes no
+superseding link: set its status with `doc(action="update")` and cite the successor in its body). Any other
 document takes the text, whether or not it carries `single_writer`. A verdict's
 `resolves_intent_event_id` names an `intent` of the same document, resolved once.
 `event_create` resolves the `id` and each `also_mutates` item over the checkout's own derived
@@ -249,7 +250,7 @@ has neither. A `create` writes the session's own
 checkout.
 An `event_create`, `link` or `append_entry` write (with or without `cites`) makes no row, in a worktree or the main checkout. `update` checks an entry-prefix
 claim against the documents of the checkout, in a worktree too. Once every checkout of its umbrellas has opted
-in, `reindex` and `create` make no rows (`create` with `augment` does). `delete` of a document
+in, `reindex` and `create` make no rows. `delete` of a document
 whose file is gone drops its row at that path, and is refused when there is no row there.
 
 Box writes run from a linked worktree of an opted-in checkout too, in its own folder, whatever

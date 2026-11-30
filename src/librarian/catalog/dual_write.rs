@@ -37,9 +37,9 @@ pub(crate) struct FileWrite {
 /// file, so the catalog does not fall behind the file it describes.
 ///
 /// The prose allocator edits such a file (the high-water mark, plus a section and its index
-/// row). `doc(action="update")` refreshes `file_sha256` and `file_mtime` when it writes; a write
-/// that did not would leave `doctor` reporting `row_behind_file` until a `reindex`. It runs inside the caller's transaction, so a rollback takes the
-/// refresh with it and the row keeps describing whatever a failed commit restores.
+/// row). A write that did not refresh `file_sha256` and `file_mtime` would leave `doctor`
+/// reporting `row_behind_file` until a `reindex`. It runs inside the caller's transaction, so a
+/// rollback takes the refresh with it and the row keeps describing whatever a failed commit restores.
 /// docs/issues/archive/2026-09-28-update-entry-snapshot-resync-leaves-the-catalog-row-behind-its-file.md
 pub(crate) fn record_written_file(
     tx: &rusqlite::Transaction<'_>,

@@ -45,7 +45,7 @@ clones the project gets only the markdown.
 | State | Source of truth | Rebuilt from disk? |
 |---|---|---|
 | Artifact rows (frontmatter, body text) | the `.md` file | Yes, by `reindex` |
-| Augmentation **shape** (`prompt`, `params_schema`, `entry_collection`, `append_mode`, `history_cap`) | the catalog, projected to a committed sidecar | Yes: `librarian(action="doctor", fix="export_augmentations")` writes the sidecar and declares it with `expects_augmentation:`, and `reindex` re-attaches it |
+| Augmentation **shape** (`prompt`, `params_schema`, `entry_collection`, `append_mode`, `history_cap`) | the sidecar file under `docs/augmentations/`, declared by `expects_augmentation:` and authored by hand | Yes: `reindex` re-attaches it; `librarian(action="doctor", fix="export_augmentations")` writes a missing sidecar from an augmentation this catalog still holds |
 | Augmentation **params** (the live rows) | the catalog only | No: params churn, and committing them would bring back the params-vs-body drift the sidecar avoids |
 
 - `doc(action="augment")` writes nothing: the sidecar under `docs/augmentations/` is a file you

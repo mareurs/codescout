@@ -18,7 +18,7 @@ pub(super) struct UpdatePatch {
     #[serde(default)]
     pub(super) topic: Option<String>,
     /// Temporal scope tag (e.g. "2026-W25", a date, or "dated_snapshot").
-    /// Recognized first-class frontmatter + catalog field.
+    /// Recognized first-class frontmatter field.
     #[serde(default)]
     pub(super) time_scope: Option<String>,
     /// Custom frontmatter keys to merge. Each entry is upserted into the
@@ -490,8 +490,7 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
 
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let mut a = parse_args(args)?;
-    // Above the guard, so every refusal of the params comes before any row is ensured or any byte
-    // written.
+    // Above the guard, so every refusal of the params comes before any byte is written.
     if a.patch.params.is_some() {
         return Err(super::params_refusal::params_write_refusal(&a.id).into());
     }
@@ -736,8 +735,7 @@ fn prepare_file_edit(
     // takes its frontmatter change from `update_entry`, which validates the result. From here on
     // the generic code reads the changed text as `original` and a patch without `status`, `title`,
     // `tags` and `extra`, so its file-writing branches add only the body change and the bug
-    // `closed` stamp below never reaches an entry; the row takes the status, title and tags the
-    // file now holds. `None`: every other document, and an entry patch that changes no
+    // `closed` stamp below never reaches an entry. `None`: every other document, and an entry patch that changes no
     // frontmatter, take the generic path unchanged.
     let entry = match super::root_and_rel_path(&super::managed_roots(ctx), &full)? {
         Some((root, rel_path)) => super::lifecycle_update::entry_update(
@@ -794,7 +792,7 @@ fn prepare_file_edit(
         }
     }
     // A file with no frontmatter block would be re-serialized from a default frontmatter when the
-    // patch writes a field: an empty block while the row keeps the id and kind, so doctor's id
+    // patch writes a field: an empty block while the index holds the id and kind, so doctor's id
     // check flags it and `doc(get)` disagrees with the file. Seed the block with the kind the
     // index holds; the patch applies on top of it. Seeded for a file with no text (a
     // zero-byte leftover of a failed create) and for a patch that writes a field. NOT for a body
@@ -2062,9 +2060,8 @@ text
         );
     }
 
-    /// The frontmatter on disk must agree with the catalog row — the original
-    /// bug was caught only because both read `draft`, and a fix that updated
-    /// just the row would be a subtler version of the same defect.
+    /// The frontmatter on disk must carry the status the index reads — the original
+    /// bug was caught only because both read `draft`.
     #[tokio::test]
     async fn update_top_level_status_reaches_the_frontmatter() {
         let tmp = TempDir::new().unwrap();
@@ -3765,7 +3762,7 @@ text
             let row = target_of(&ctx, &id).await.row;
             assert_eq!(
                 row.status, status,
-                "{status}: the catalog must not move either"
+                "{status}: the status must not move either"
             );
         }
     }

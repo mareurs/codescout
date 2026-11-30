@@ -1,5 +1,8 @@
 # Augmentation: `params_schema`
 
+> Codescout writes no augmentation params: `doc(action="augment")` is refused, so no write is
+> validated against this schema. The description below is read-only.
+
 An optional field on augmented artifacts that keeps live state (params)
 well-formed.
 

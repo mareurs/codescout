@@ -316,9 +316,9 @@ pub(crate) fn claims_an_owned_prefix(prefixes: &[String]) -> bool {
         .any(|p| !SHARED_ENTRY_PREFIXES.contains(&p.as_str()))
 }
 
-/// [`refuse_taken_prefixes_shown`] against `owners` already read ([`prefix_owners_under`] over the
-/// catalog's rows, or [`prefix_owners_among`] over a derived index's documents): the same refusals
-/// and texts, each owner named by `show(owner)`. Reads nothing.
+/// [`refuse_taken_prefixes_shown`] against `owners` already read ([`prefix_owners_among`] over a
+/// derived index's documents): the same refusals and texts, each owner named by `show(owner)`.
+/// Reads nothing.
 pub(crate) fn refuse_taken_prefixes_among(
     owners: &std::collections::BTreeMap<String, Vec<String>>,
     declaring: &std::path::Path,

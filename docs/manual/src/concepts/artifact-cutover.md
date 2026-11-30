@@ -692,8 +692,9 @@ session's own checkout. From a linked worktree that is the worktree's file: noth
 no shadow row, `worktree_fork` event or `worktree_of` link appears. A key the index does not
 hold is refused with a message that names the key and no absolute path. So is a 16-hex id that
 only the old catalog holds: the refusal is led by the field (`id`) and says to name the
-document by its key, which `doc(find)` lists. `doc(augment)` resolves its `id` the same way and
-stores the augmentation in the main checkout's row; a linked worktree refuses it. A repository
+document by its key, which `doc(find)` lists. `doc(augment)` writes nothing in any checkout: it is
+refused with the line that names the sidecar file, declared by `expects_augmentation:`, which you
+write and commit. A repository
 that has not opted in is refused by `create`, `update`, `move`, `delete`, `augment`,
 `append_entry`, `event_create`, `link` and `rekey_prefix`, and by the anchor write of `add --anchor`, `supersede` and
 `reaffirm`. The box writes `add`, `supersede`, `reaffirm`, `new` and `promote --to <box>` call
@@ -731,11 +732,11 @@ the old catalog holds is refused, in any of those fields, led by the field. The 
 on the file the text goes into: a worktree copy that is a ledger refuses a note although the main
 checkout's file is a plain document.
 
-`update` writes no old-catalog row. `delete` removes the file and writes nothing else: no row,
-event, link or vector goes, in a worktree too. (A `delete` of a document whose file is already gone
-is the repair above, and still drops the row.) A body write records no `field_patch` event. Every
-`doc` write on an opted-in
-checkout holds the checkout write lock, `.codescout/checkout.lock`, for the whole call.
+`update` writes no old-catalog row. `delete` removes the file and nothing else: it deletes no
+row, event, link or vector, in a worktree too. A `delete` of a document whose file is already gone
+is the repair above, and drops the old-catalog row. A body write records no `field_patch` event.
+Every `doc` write on an opted-in checkout holds the checkout write lock,
+`.codescout/checkout.lock`, for the whole call.
 
 `event_create`, `link` and `append_entry` write no old-catalog row, in a worktree too;
 `append_entry` allocates its id from the file. `update`
@@ -743,7 +744,7 @@ checks an entry-prefix claim against the documents of its checkout's index, in a
 A `params` write is refused in every checkout.
 
 Once every checkout of a repository's umbrellas has opted in, its rows are not kept: `reindex`
-skips its old phase (`old_phase_skipped`), `create` writes no row unless `augment` is set, and
+skips its old phase (`old_phase_skipped`), `create` writes no row, and
 `doctor` lists the row checks it did not run under `summary.not_run`.
 
 A box write that goes through `doc` runs from a linked worktree of an opted-in checkout too, in
@@ -779,7 +780,7 @@ the stamp: a key they refuse leaves it.
 
 `rel_path` is relative to the git root, with `/` separators. At scope `umbrella` and
 `all` it is relative to the git root of the item's own `repo`. In a write result
-(`create`, `link`, `augment`, `append_entry`) it is relative to the first
+(`create`, `link`, `append_entry`) it is relative to the first
 managed root that contains the file: the session's git root, then its project root, then
 the workspace roots. In an ordinary session that is the git root. It is left out when no
 managed root holds the file. Where no index is derived, a `create` result is
@@ -787,7 +788,7 @@ managed root holds the file. Where no index is derived, a `create` result is
 out and `key` is `null`. A create of an entry in a collection adds `collection`.
 [Keys in output](#keys-in-output) says which outputs drop `id` and `abs_path`.
 
-`doc(link)`, `doc(augment)` and `doc(append_entry)` name the file they wrote by `key` and
+`doc(link)` and `doc(append_entry)` name the file they wrote by `key` and
 `rel_path` (see Keys in output), and are refused where no index is derived, so they have no other
 answer; `update_entry` always refuses. A plain `link` whose line was written answers
 `{"status": "ok", "key": …, "rel_path": …}`, and `codescout doc link --json` prints that object.
@@ -886,8 +887,8 @@ On the derived path an output object that names a document carries `key` (a stri
 
 The rule covers `doc(get)`, the items of a structured `doc(find)` and the bugs its claim
 hint lists, the items of `librarian(workspace_state_at)`, `doc(state_at)`, `doc(graph)`,
-`doc(event_list)`, and the results of `doc(create)`, `doc(update)`, `doc(link)`,
-`doc(augment)` and `doc(append_entry)`:
+`doc(event_list)`, and the results of `doc(create)`, `doc(update)`, `doc(link)`
+and `doc(append_entry)`:
 
 - A field that holds references holds one string per document: the key where the
   document's object would drop its `id`, else the id. These are the `src` and `dst` of a
@@ -899,7 +900,7 @@ hint lists, the items of `librarian(workspace_state_at)`, `doc(state_at)`, `doc(
   edges, shows the bare key when exactly one document holds it, else the form's own text.
 - `state_at` names its subject by `key`, and by `id` by the rule; it has no `rel_path`.
 - `update` answers `{key, updated}`, with `id` by the rule.
-- `link` and `augment` answer `{status, key, rel_path}`, with `id` by the rule. A
+- `link` answers `{status, key, rel_path}`, with `id` by the rule. A
   `supersedes` link names the destination the same way, at the top level and in
   `superseded`.
 - In an `append_entry` answer `id` is the entry token, and `artifact_id` (the ledger's 16-hex

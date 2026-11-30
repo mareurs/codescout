@@ -357,9 +357,9 @@ pub(crate) fn withhold_row_fields(obj: &mut serde_json::Value, why: &anyhow::Err
     obj["withheld"] = serde_json::json!(format!("{why:#}"));
 }
 
-/// The door for a catalog-level reader, which takes no `ToolContext`: the managed roots the
-/// calling tool armed on the catalog (`Catalog::arm_write_roots`), or none, in which case each
-/// path is judged against the repository it spells.
+/// The door for a catalog-level reader, which takes no `ToolContext`: the managed roots armed on
+/// the catalog (`Catalog::write_roots`, which only a test arms), or none, in which case each path
+/// is judged against the repository it spells.
 pub(crate) fn for_catalog(cat: &crate::librarian::catalog::Catalog) -> ReadDoor {
     ReadDoor::new(cat.write_roots())
 }

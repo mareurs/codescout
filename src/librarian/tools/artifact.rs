@@ -56,14 +56,14 @@ fn flatten_augment_args(args: &Value) -> Result<Value> {
         args,
         "augment",
         "doc(action=\"augment\") requires 'id'",
-        "e.g. doc(action=\"augment\", id=\"<key>\", augment={prompt: \"…\"})",
+        "e.g. id=\"<key>\"; doc(action=\"augment\") is then refused in every form: an augmentation is the sidecar file the document declares with `expects_augmentation:`; author that file.",
     )?;
     let mut flat = match args.get("augment") {
         Some(Value::Object(m)) => m.clone(),
         _ => {
             return Err(LibrarianRecoverableError::with_hint(
                 "doc(action=\"augment\") requires an `augment` object",
-                "augment={prompt: \"…\", …}",
+                "doc(action=\"augment\") is refused in every form: an augmentation is the sidecar file the document declares with `expects_augmentation:`; author that file.",
             ));
         }
     };
