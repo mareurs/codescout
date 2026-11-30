@@ -62,7 +62,7 @@ use crate::memory::intent::boxes::{
 use crate::util::text::shell_quote;
 
 /// The status a promoted entry takes; the source readme declares it terminal.
-const PROMOTED: &str = "promoted";
+pub(super) const PROMOTED: &str = "promoted";
 
 /// Where the lesson goes.
 #[derive(Debug, PartialEq, Eq)]

@@ -1691,8 +1691,13 @@ pub(super) fn file_report(root: &Path, loaded: &LoadedCollection) -> FileReport 
     }
 
     // The file contract of the readme: a live entry of a kind with a contract, in a status it binds.
+    // A `promoted` entry is not judged: `promote` moved its files to the target, which holds them to
+    // its own contract. The gate asked the source's contract before the move.
     let (mut absent_files, mut absent_entries) = (0usize, 0usize);
     for entry in node.entries.iter().filter(|e| !e.archived) {
+        if entry.meta.status == super::promote::PROMOTED {
+            continue;
+        }
         let Some(contract) = schema.files.get(entry.meta.entry_kind.as_str()) else {
             continue;
         };
@@ -3341,6 +3346,27 @@ mod tests {
             report(&d).notes,
             ["1 hidden file of 1 entry is not on this clone; its hash was not verified"]
         );
+    }
+
+    /// `promote` moves the files of its source to the target and closes the source as `promoted`, so
+    /// the files the contract requires are no longer there: `check` must not judge that entry.
+    // mutation: drop the `promoted` skip of the contract loop in `file_report`.
+    #[test]
+    fn check_does_not_judge_a_promoted_entry_against_the_contract() {
+        let readme = contract_readme("", "a.py", "")
+            .replace("gone: terminal}", "gone: terminal, promoted: terminal}");
+        let d = contract_box(&readme);
+        put(
+            &d,
+            "p1.md",
+            "---\nentry_kind: case\ntitle: t\nstatus: promoted\nstatus_since: 2026-11-10\ncreated: 2026-11-10\nclosed: 2026-11-10\n---\n",
+        );
+        // A live entry of the same kind that lacks the file is still reported: the skip is the
+        // `promoted` status, not the kind.
+        case_entry(&d, "k1", "new", "");
+        let f = report(&d).findings;
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(f[0].contains("files/k1/a.py"), "{f:?}");
     }
 
     // mutation: `check` passes an entry whose contract-hidden file is committed in `files/<key>/`.
