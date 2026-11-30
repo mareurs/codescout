@@ -354,7 +354,7 @@ fn hash_problems(
     for name in lines.keys() {
         if !contract.hidden.contains(name) {
             v.problems.push(format!(
-                "{hash_path}: a line names {name}, which is not a hidden file of the contract"
+                "{hash_path}: a line names {name}, which is not a hidden file of the contract; delete that line by hand"
             ));
         }
     }
@@ -861,6 +861,20 @@ mod tests {
         assert_eq!(v.problems.len(), 1, "{v:?}");
         assert!(v.problems[0].contains("line 1"), "{v:?}");
         assert!(!v.problems[0].contains("copied"), "{v:?}");
+    }
+
+    // mutation: leave the remedy out of the stale-line problem.
+    #[test]
+    fn a_stale_hash_line_says_to_delete_it_by_hand() {
+        let (d, c) = hidden_case("x", None);
+        hash_file(d.path(), "k", &[("h.json", "x"), ("old.pdf", "old")]);
+        let v = eval(d.path(), &c, &[]);
+        assert_eq!(v.problems.len(), 1, "{v:?}");
+        assert!(v.problems[0].contains("old.pdf"), "{v:?}");
+        assert!(
+            v.problems[0].contains("delete that line"),
+            "a line --attach cannot clear names its remedy: {v:?}"
+        );
     }
 
     #[test]
