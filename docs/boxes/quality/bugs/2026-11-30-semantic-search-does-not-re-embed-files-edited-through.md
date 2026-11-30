@@ -1,0 +1,27 @@
+---
+kind: entry
+status: open
+title: semantic_search does not re-embed files edited through codescout's own write tools; the dirty set has no reader
+created: 2026-11-30
+entry_kind: bug
+log:
+- '2026-11-30 open created codescout:c9d44e71-4f1d-454f-8007-bea8929516a8'
+related: []
+severity: medium
+status_since: 2026-11-30
+anchors:
+- src/agent/mod.rs#Agent/drain_dirty_files sha256:75ac266f46280ce6817352bca0639d890b8d0a9ff34eb87b9656b2906a7ad79d
+- src/tools/semantic/semantic_search.rs#SemanticSearch/call sha256:0feac65f57a1e7e2242085a9a840f023280abf277214d267953451fd376b74ca
+---
+
+**What happens:** After an agent edits a file with `edit_file`, `edit_code` or `create_file`, the next `semantic_search` queries the index as it was last built. It returns the old text of that file. The write tools still add the file to `dirty_files` (`Agent/mark_file_dirty_for`), but no production code reads that set for search.
+
+**Expected:** The spec `docs/superpowers/specs/2026-05-02-auto-reindex-on-edit-design.md` says the next `semantic_search` drains the dirty set and re-embeds the changed files first. Commit `7a8fe37e4` (2026-05-02) built that.
+
+**Cause (verified):** Commit `97b8a6aca` (2026-05-07, "drop legacy code-search else branch from semantic_search") collapsed `semantic_search.rs` to the stack-only call. It removed the drain. Its message lists the behavior changes for callers and does not mention this one. `Agent/drain_dirty_files` now has only test callers. `index(action=build)` still clears the set after a build (`src/tools/semantic/index.rs`).
+
+**Evidence of the check:** `grep -rn drain_dirty_files src` shows no non-test caller. `SemanticSearch::call` reads no dirty set. The worktree delta path keeps its own dirty-path record (`worktree_sync_embeds_only_dirty_files_and_records_them` in `src/retrieval/sync.rs`) and does not read this one.
+
+**Docs fixed:** commit `14e254f3f` rewrote `docs/manual/src/concepts/auto-reindex-on-edit.md`, `docs/state-protocol.md` and a comment in `src/retrieval/index_state.rs` to say what the code does. The behavior is not fixed.
+
+**Open question:** whether the removal was deliberate (a stack-backed search may need a different freshness path) or a regression. The fix is either to restore an edit-time or search-time sync through the retrieval stack, or to close this as wontfix and keep the corrected docs.
