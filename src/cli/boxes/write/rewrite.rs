@@ -599,6 +599,7 @@ pub(super) async fn rewrite(
                 entry_key: Some(entry_key),
                 kind,
                 status,
+                attach_via: None,
             };
             if let Err(r) = gate(root, schema, &write, &planned) {
                 return refused(json, &r);

@@ -1106,6 +1106,7 @@ async fn file(
             entry_key: None,
             kind,
             status: entry.status.as_deref().unwrap_or(&schema.initial_status),
+            attach_via: None,
         };
         if let Err(r) = super::contract::gate(root, schema, &write, &planned) {
             return refused(json, &r);

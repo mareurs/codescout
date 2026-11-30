@@ -288,6 +288,7 @@ pub(crate) async fn file_entry_in(
         entry_key: None,
         kind: &kind,
         status: entry.status.unwrap_or(&bx.schema.initial_status),
+        attach_via: None,
     };
     gate_status(door.root(), &bx.schema, &write, ctx.planned)
         .map_err(|r| refuse(r.reason, r.hint.unwrap_or_default()))?;
@@ -895,6 +896,7 @@ fn gate_move(
         entry_key: Some(key),
         kind: &entry.kind,
         status,
+        attach_via: None,
     };
     gate_status(door.root(), &bx.schema, &write, planned)
         .map_err(|r| refuse(r.reason, r.hint.unwrap_or_default()))

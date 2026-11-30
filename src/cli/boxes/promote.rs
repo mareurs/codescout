@@ -556,6 +556,7 @@ async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done
         entry_key: Some(&source.key),
         kind: &source.kind,
         status: PROMOTED,
+        attach_via: None,
     };
     gate(root, &source.schema, &write, &[])?;
     let files = entry_files(root, parent_of(&source.rel), &source.key);
@@ -654,6 +655,8 @@ fn target_planned(
         entry_key: None,
         kind,
         status: &schema.initial_status,
+        // A promote takes no `--attach`: a file the target needs is attached to the source entry.
+        attach_via: Some((source_box, &source.key)),
     };
     gate(root, schema, &write, &planned)?;
     let hashes = if schema.files.contains_key(kind) {
@@ -2236,6 +2239,7 @@ mod tests {
             entry_key: Some(NEW_KEY),
             kind: "lesson",
             status: "done",
+            attach_via: None,
         };
         let verdict = gate_status(r.path(), target.schema(), &write, &[]);
         assert!(verdict.is_ok(), "a later move is not refused: {verdict:?}");
@@ -2359,6 +2363,31 @@ mod tests {
             &format!(
                 "---\ntitle: t\nlifetime: ledger\nentry_kinds: [lesson]\nstatuses: {{open: open, done: terminal}}\ninitial_status: open\nfiles:\n  lesson:\n    required: [{required}]\n    hidden: [{hidden}]\n---\nThe readme body.\n"
             ),
+        );
+    }
+
+    /// The target contract requires a file the source lacks: the refusal names the verb that fixes it,
+    /// `edit <source entry> --attach`, and never `--attach` on `add`, which promote does not take.
+    // mutation: drop the `attach_via` of the `StatusWrite` in `target_planned`.
+    #[tokio::test]
+    async fn promote_refused_by_a_target_contract_names_the_attach_on_the_source_entry() {
+        let r = boxes();
+        contract_readme_t(&r, "b.pdf", "");
+        with_files(&r, &["a.py"], &[]);
+        git(r.path(), &["add", "-A"]);
+        git(r.path(), &["commit", "-q", "-m", "first"]);
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.contains("required by the readme"), "{out:?}");
+        assert!(
+            !out.stdout.contains("to this call"),
+            "promote takes no --attach: {out:?}"
+        );
+        assert!(
+            out.stdout
+                .contains(&format!("box s edit {SRC_KEY} --attach b.pdf")),
+            "the remedy attaches to the source entry: {out:?}"
         );
     }
 

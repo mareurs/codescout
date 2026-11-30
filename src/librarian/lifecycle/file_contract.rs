@@ -75,6 +75,26 @@ pub fn evaluate(
     contract: &FileContract,
     planned: &[PlannedFile],
 ) -> Verdict {
+    evaluate_with(
+        root,
+        collection_dir,
+        entry_key,
+        contract,
+        planned,
+        &|name, hidden| attach_remedy(box_key, entry_key, name, hidden),
+    )
+}
+
+/// [`evaluate`] with the remedy of a missing file given by `remedy(name, hidden)`: a write that
+/// cannot take `--attach` itself (a promote) names the entry the file is attached to instead.
+pub fn evaluate_with(
+    root: &Path,
+    collection_dir: &str,
+    entry_key: Option<&str>,
+    contract: &FileContract,
+    planned: &[PlannedFile],
+    remedy: &dyn Fn(&str, bool) -> String,
+) -> Verdict {
     let dir = collection_dir.trim_matches('/');
     let key = entry_key.unwrap_or("<new>");
     // A held file is read through the read door. A door refusal (a link out of the repository, a
@@ -158,7 +178,7 @@ pub fn evaluate(
             Ok(None) => v.problems.push(format!(
                 "{}: required by the readme and not there; {}",
                 path_of(name),
-                attach_remedy(box_key, entry_key, name, false)
+                remedy(name, false)
             )),
         }
     }
@@ -208,6 +228,9 @@ pub struct StatusWrite<'a> {
     pub entry_key: Option<&'a str>,
     pub kind: &'a str,
     pub status: &'a str,
+    /// The box and the entry key a missing file is attached to, when the write takes no `--attach`
+    /// itself: a promote attaches to its source entry. `None`: the write, or the entry it names.
+    pub attach_via: Option<(&'a str, &'a str)>,
 }
 
 /// The line of a hidden file that the hash file lists and this clone does not hold.
@@ -231,7 +254,11 @@ pub fn gate_status(
     if !binds(contract, w.status) {
         return Ok(());
     }
-    let verdict = evaluate(root, w.box_key, w.dir, w.entry_key, contract, planned);
+    let remedy = |name: &str, hidden: bool| match w.attach_via {
+        Some((box_key, key)) => attach_remedy(box_key, Some(key), name, hidden),
+        None => attach_remedy(w.box_key, w.entry_key, name, hidden),
+    };
+    let verdict = evaluate_with(root, w.dir, w.entry_key, contract, planned, &remedy);
     let mut lines = verdict.problems;
     let hashed = w
         .entry_key
@@ -245,7 +272,7 @@ pub fn gate_status(
         } else {
             lines.push(format!(
                 "{name}: required by the readme and not attached; {}",
-                attach_remedy(w.box_key, w.entry_key, name, true)
+                remedy(name, true)
             ));
         }
     }
@@ -259,7 +286,8 @@ pub fn gate_status(
             let main = crate::util::fs::to_forward_slash(&main);
             lines.push(format!(
                 "this checkout is a linked worktree, and hidden files are attached and kept in the main checkout: codescout box --project {main} {} {} …",
-                w.box_key, w.verb
+                w.attach_via.map_or(w.box_key, |(b, _)| b),
+                if w.attach_via.is_some() { "edit" } else { w.verb }
             ));
         }
     }
