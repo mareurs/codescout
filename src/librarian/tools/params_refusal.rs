@@ -22,3 +22,18 @@ pub(super) fn params_write_refusal(doc: &str) -> LibrarianRecoverableError {
         kind: None,
     }
 }
+
+/// The refusal for `create` with `augment` on the document at `rel_path`. One line: what (the
+/// create writes no augmentation), why (an augmentation is a sidecar file, not a row of a
+/// catalog), and where instead (the sidecar file beside the document). It names no absolute path.
+pub(super) fn augment_refusal(rel_path: &str) -> LibrarianRecoverableError {
+    LibrarianRecoverableError {
+        message: format!(
+            "{rel_path}: create does not take `augment`; an augmentation is the sidecar file \
+             next to the document, so create the document without `augment` and write its \
+             sidecar file"
+        ),
+        hint: None,
+        kind: None,
+    }
+}

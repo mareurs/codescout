@@ -10,7 +10,6 @@ use tempfile::TempDir;
 use super::create::{call, preflight};
 use super::testfixture::{derived_ctx, id_at, plain};
 use super::{Tool as _, ToolContext};
-use crate::librarian::catalog::artifact;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::frontmatter;
 
@@ -85,13 +84,6 @@ fn mk_ctx_below(root: &Path, sub: &Path) -> ToolContext {
     )
 }
 
-/// [`mk_ctx`] in an umbrella whose other member has not opted in, so the checkout's old-catalog
-/// rows are kept and a create writes its row. The returned temp dir holds that member and lives
-/// as long as the test.
-fn mk_rowed_ctx(root: &Path) -> (TempDir, ToolContext) {
-    super::testfixture::in_mixed_umbrella(plain(root), &[])
-}
-
 fn artifact_count(ctx: &ToolContext) -> i64 {
     ctx.catalog
         .lock()
@@ -129,7 +121,7 @@ async fn refusal(ctx: &ToolContext, args: Value) -> String {
 #[tokio::test]
 async fn creates_an_entry_from_the_schema_and_template() {
     let tmp = checkout(&[(README, &ledger())]);
-    let (_member, ctx) = mk_rowed_ctx(tmp.path());
+    let ctx = mk_ctx(tmp.path());
 
     let v = call(&ctx, pick_x(json!({}))).await.unwrap();
 
@@ -151,20 +143,7 @@ async fn creates_an_entry_from_the_schema_and_template() {
     assert_eq!(fm.extra.get("entry_kind"), Some(&json!("decision")));
     assert_eq!(body.trim(), TEMPLATE);
 
-    let id = id_at(tmp.path(), &rel);
-    let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
-    assert_eq!(row.kind, "entry");
-    assert_eq!(row.status, "open");
-    assert_eq!(row.title.as_deref(), Some("Pick X"));
-    let slug: Option<String> = ctx
-        .catalog
-        .lock()
-        .conn
-        .query_row("SELECT slug FROM artifact WHERE id = ?1", [&id], |r| {
-            r.get(0)
-        })
-        .unwrap();
-    assert!(slug.is_some(), "an entry row has a slug");
+    assert_eq!(artifact_count(&ctx), 0, "the create writes no row");
 }
 
 // mutation: read `collection` as a bare key only, or let a bare name two boxes hold take one box.
@@ -361,7 +340,7 @@ fn a_key_clash_with_an_old_box_readme_offers_both_ways_out() {
 #[tokio::test]
 async fn a_blocked_entry_takes_revisit_by_from_extra() {
     let tmp = checkout(&[(README, &ledger())]);
-    let (_member, ctx) = mk_rowed_ctx(tmp.path());
+    let ctx = mk_ctx(tmp.path());
     let date = today().checked_add_days(Days::new(7)).unwrap();
     let mut args = pick_x(json!({
         "revisit_by": date.to_string(), "valid": "dated 2026-11-14", "area": "core"
@@ -375,10 +354,6 @@ async fn a_blocked_entry_takes_revisit_by_from_extra() {
     assert!(text.contains(&format!("\nrevisit_by: {date}\n")), "{text}");
     assert!(text.contains("\nvalid: dated 2026-11-14\n"), "{text}");
     assert!(text.contains("\narea: core\n"), "{text}");
-    let row = artifact::get(&ctx.catalog.lock(), &id_at(tmp.path(), &pick_x_rel()))
-        .unwrap()
-        .unwrap();
-    assert_eq!(row.status, "waiting", "the entry's own status word");
 }
 
 #[tokio::test]
@@ -398,16 +373,14 @@ async fn a_past_revisit_by_is_refused() {
 
 /// The second call is refused by the key check (the first file is listed), and, with the key
 /// check blind to the first file (git ignores it), by the no-clobber publish. Either way the first
-/// file, its row, its `created_at` and its `file_sha256` stay as they were.
+/// file and its bytes stay as they were.
 #[tokio::test]
 async fn a_second_create_of_the_same_title_on_the_same_day_is_refused_and_leaves_the_first() {
     let tmp = checkout(&[(README, &ledger())]);
-    let (_member, ctx) = mk_rowed_ctx(tmp.path());
+    let ctx = mk_ctx(tmp.path());
     call(&ctx, pick_x(json!({}))).await.unwrap();
-    let id = id_at(tmp.path(), &pick_x_rel());
     let full = tmp.path().join(pick_x_rel());
     let bytes = std::fs::read(&full).unwrap();
-    let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
 
     let listed = refusal(&ctx, pick_x(json!({"area": "other"}))).await;
     assert!(listed.contains("path exists"), "{listed}");
@@ -418,11 +391,7 @@ async fn a_second_create_of_the_same_title_on_the_same_day_is_refused_and_leaves
     assert!(ignored.contains("path exists"), "{ignored}");
 
     assert_eq!(std::fs::read(&full).unwrap(), bytes);
-    let after = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
-    assert_eq!(after.created_at, row.created_at);
-    assert_eq!(after.file_sha256, row.file_sha256);
-    assert_eq!(after, row);
-    assert_eq!(artifact_count(&ctx), 1);
+    assert_eq!(artifact_count(&ctx), 0);
 }
 
 #[tokio::test]
@@ -459,7 +428,7 @@ async fn a_key_equal_to_another_collections_readme_folder_is_refused() {
 async fn a_failed_file_write_leaves_no_row() {
     use std::os::unix::fs::PermissionsExt;
     let tmp = checkout(&[(README, &ledger())]);
-    let (_member, ctx) = mk_rowed_ctx(tmp.path());
+    let ctx = mk_ctx(tmp.path());
     let dir = tmp.path().join(DIR);
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
     if std::fs::write(dir.join("probe.md"), "x").is_ok() {
@@ -676,7 +645,7 @@ fn assert_one_remedy(text: &str) {
 async fn creates_a_ledger_collection_that_load_collection_reads() {
     use crate::librarian::lifecycle::collection::load_collection_dir;
     let tmp = checkout(&[]);
-    let (_member, ctx) = mk_rowed_ctx(tmp.path());
+    let ctx = mk_ctx(tmp.path());
 
     let v = call(&ctx, new_ledger(ledger_schema())).await.unwrap();
 
@@ -702,13 +671,7 @@ async fn creates_a_ledger_collection_that_load_collection_reads() {
     let loaded = load_collection_dir(tmp.path(), NEW_DIR).unwrap();
     assert_eq!(loaded.address.collection.as_str(), "frictions");
     assert_eq!(loaded.schema().entry_kinds, ["friction"]);
-    let row = artifact::get(&ctx.catalog.lock(), &id_at(tmp.path(), NEW_README))
-        .unwrap()
-        .unwrap();
-    assert_eq!(row.kind, "collection");
-    // The row is the one the indexer makes of the file, so its status is not the create's
-    // (`a_derived_collection_create_rows_the_status_reindex_writes`).
-    assert_eq!(row.title.as_deref(), Some("Frictions"));
+    assert_eq!(artifact_count(&ctx), 0, "the create writes no row");
 
     // The collection takes an entry at once, by its key.
     let entry = call(
@@ -731,7 +694,7 @@ async fn a_collection_is_made_beside_its_scripts_folder_and_refused_beside_any_o
         "docs/boxes/work/frictions/scripts/note.py",
         "\"\"\"Note.\"\"\"\n",
     )]);
-    let (_member, ctx) = mk_rowed_ctx(tmp.path());
+    let ctx = mk_ctx(tmp.path());
     let v = call(&ctx, new_ledger(ledger_schema())).await.unwrap();
     assert_eq!(v["rel_path"], json!(NEW_README), "{v}");
     for stray in [
@@ -815,17 +778,16 @@ async fn a_collection_create_accepts_hot_cap() {
     assert_eq!(loaded.schema().hot_cap, Some(3));
 }
 
-/// A `rel_path` spelled with a `.` component or a doubled separator is written and catalogued at
-/// the canonical path: the answer names it, and the row's id and `abs_path` are the ones a reindex
-/// of the file gives, so no second row is ever made for it.
+/// A `rel_path` spelled with a `.` component or a doubled separator is written at the canonical
+/// path, and the answer names it.
 #[tokio::test]
-async fn a_non_canonical_rel_path_writes_and_catalogues_the_canonical_path() {
+async fn a_non_canonical_rel_path_writes_the_canonical_path() {
     for spelled in [
         "docs/./boxes/work/frictions/readme.md",
         "docs/boxes//work/frictions/readme.md",
     ] {
         let tmp = checkout(&[]);
-        let (_member, ctx) = mk_rowed_ctx(tmp.path());
+        let ctx = mk_ctx(tmp.path());
 
         let v = call(&ctx, collection_at(spelled, ledger_schema()))
             .await
@@ -834,13 +796,7 @@ async fn a_non_canonical_rel_path_writes_and_catalogues_the_canonical_path() {
         let canonical = tmp.path().join(NEW_README);
         assert!(canonical.is_file(), "{spelled}");
         assert_eq!(v["rel_path"], json!(NEW_README), "{spelled}: {v}");
-        let row = artifact::get(&ctx.catalog.lock(), &id_at(tmp.path(), NEW_README)).unwrap();
-        assert_eq!(
-            row.map(|row| row.abs_path),
-            Some(canonical),
-            "{spelled}: the row is at the canonical path"
-        );
-        assert_eq!(artifact_count(&ctx), 1, "{spelled}");
+        assert_eq!(artifact_count(&ctx), 0, "{spelled}");
     }
 }
 
@@ -1021,7 +977,7 @@ async fn creates_a_box_readme_that_the_box_tree_reads() {
     use crate::librarian::identity::key::Key;
     use crate::librarian::lifecycle::box_folder::parse_box_readme;
     let tmp = checkout(&[]);
-    let (_member, ctx) = mk_rowed_ctx(tmp.path());
+    let ctx = mk_ctx(tmp.path());
 
     let v = call(&ctx, new_box(json!({"summary": "What we do."})))
         .await
@@ -1036,11 +992,7 @@ async fn creates_a_box_readme_that_the_box_tree_reads() {
     assert_eq!(parsed.title, "Work");
     assert_eq!(parsed.summary.as_deref(), Some("What we do."));
     assert!(!text.contains("\nid:"), "{text}");
-    let row = artifact::get(&ctx.catalog.lock(), &id_at(tmp.path(), BOX_README))
-        .unwrap()
-        .unwrap();
-    assert_eq!(row.kind, "box");
-    assert_eq!(row.title.as_deref(), Some("Work"));
+    assert_eq!(artifact_count(&ctx), 0, "the create writes no row");
 }
 
 /// The box key is checked against every key of the checkout, as a collection's is.
@@ -1421,7 +1373,7 @@ fn ref_checkout() -> TempDir {
 #[tokio::test]
 async fn entry_mode_refuses_a_ref_that_names_no_entry_and_writes_nothing() {
     let tmp = ref_checkout();
-    let (_member, ctx) = mk_rowed_ctx(tmp.path());
+    let ctx = mk_ctx(tmp.path());
 
     let text = refusal(&ctx, pick_x(json!({"case": "2026-11-09-nope"}))).await;
 
@@ -1434,7 +1386,7 @@ async fn entry_mode_refuses_a_ref_that_names_no_entry_and_writes_nothing() {
 #[tokio::test]
 async fn entry_mode_stores_the_bare_key_of_a_wrapped_one() {
     let tmp = ref_checkout();
-    let (_member, ctx) = mk_rowed_ctx(tmp.path());
+    let ctx = mk_ctx(tmp.path());
 
     let v = call(&ctx, pick_x(json!({"case": "[[2026-11-01-a]]"})))
         .await

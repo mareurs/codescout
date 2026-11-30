@@ -13981,8 +13981,7 @@ mod guide_hint_tests {
                     "kind": "tracker",
                     "title": "Guide routing probe",
                     "rel_path": "docs/trackers/guide-routing-probe.md",
-                    "body": "probe",
-                    "augment": { "prompt": "keep the probe" }
+                    "body": "probe"
                 }),
                 &ctx,
             )

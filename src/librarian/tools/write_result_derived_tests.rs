@@ -12,13 +12,12 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use super::{artifact::Artifact, create, update, Tool, ToolContext};
-use crate::librarian::catalog::artifact;
 use crate::librarian::catalog::augmentation::{self, AugmentationRow};
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::testkit::{git, linked_worktree, opted_in};
 use crate::librarian::lifecycle::scan::{key_listings_of, list_checkout_paths};
 use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
-use crate::librarian::tools::testfixture::{derived_ctx, id_at, mixed_umbrella, plain};
+use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
 
 fn spec(rel_path: &str) -> Value {
     json!({"rel_path": rel_path, "kind": "spec", "title": "T", "body": "body"})
@@ -83,44 +82,6 @@ fn ledger_checkout(extra: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolC
     )
     .unwrap();
     (tmp, root, ctx, tracker)
-}
-
-/// A uniquely keyed new file: `{key, rel_path}` and nothing else, after one listing of the git
-/// root. A name that gives no key keeps `id` (R3 (a)) and asks for no listing. It asserts the row,
-/// so it runs in a mixed umbrella, where rows are kept (E6b Task 12); the stopped twin is
-/// [`create_on_a_stopped_checkout_answers_alike_and_writes_no_row`].
-#[tokio::test]
-async fn create_on_the_derived_path_returns_key_and_rel_path_without_id_or_abs_path() {
-    let (_tmp, root, ctx) = mixed_umbrella(&[]);
-    let listed = key_listings_of(&root);
-
-    let v = create::call(&ctx, spec("docs/specs/my-spec.md"))
-        .await
-        .unwrap();
-    assert_eq!(sorted_keys(&v), ["key", "rel_path"], "{v}");
-    assert_eq!(v["key"], json!("my-spec"));
-    assert_eq!(v["rel_path"], json!("docs/specs/my-spec.md"));
-    assert_eq!(key_listings_of(&root) - listed, 1, "one listing per write");
-    assert!(root.join("docs/specs/my-spec.md").is_file());
-    assert!(
-        artifact::get(&ctx.catalog.lock(), &id_at(&root, "docs/specs/my-spec.md"))
-            .unwrap()
-            .is_some(),
-        "the row is written"
-    );
-
-    let listed = key_listings_of(&root);
-    let v = create::call(&ctx, spec("docs/Spec Notes.md"))
-        .await
-        .unwrap();
-    assert_eq!(sorted_keys(&v), ["id", "key", "rel_path"], "{v}");
-    assert_eq!(v["key"], Value::Null, "{v}");
-    assert_eq!(v["id"], json!(id_at(&root, "docs/Spec Notes.md")), "{v}");
-    assert_eq!(
-        key_listings_of(&root),
-        listed,
-        "a null key has no holders to count"
-    );
 }
 
 /// The stopped twin of [`create_on_the_derived_path_returns_key_and_rel_path_without_id_or_abs_path`]

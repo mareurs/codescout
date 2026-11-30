@@ -360,57 +360,6 @@ async fn a_derived_update_that_refuses_leaves_the_file_unchanged() {
     assert_eq!(count(&ctx, "events"), 0);
 }
 
-/// Review Focus 5: a document `create` made (its row exists), a derived update of it, then the typed
-/// writes that still resolve through the old row: all work. Its premise is a checkout whose rows are
-/// kept, so it runs in a mixed umbrella (Task 12; a stopped checkout's twin is
-/// `create_derived_tests::a_typed_write_after_a_rowless_create_rows_the_document_on_demand`).
-#[tokio::test]
-async fn a_typed_write_after_a_create_and_a_derived_update_still_resolves() {
-    let (_tmp, root, ctx) = crate::librarian::tools::testfixture::mixed_umbrella(&[]);
-    assert!(
-        crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &root),
-        "precondition: the checkout's rows are kept"
-    );
-    for name in ["made", "other"] {
-        Artifact
-            .call(
-                &ctx,
-                json!({"action": "create", "rel_path": format!("docs/{name}.md"), "kind": "spec",
-                       "title": name, "body": "body"}),
-            )
-            .await
-            .unwrap_or_else(|e| panic!("create {name}: {e:#}"));
-    }
-    assert_eq!(count(&ctx, "artifact"), 2, "create keeps writing its row");
-
-    update(&ctx, "made", json!({"status": "fixed"}))
-        .await
-        .unwrap();
-    assert_eq!(
-        old_row(&ctx, &root, "docs/made.md").status,
-        "fixed",
-        "the row follows"
-    );
-
-    Artifact
-        .call(
-            &ctx,
-            json!({"action": "event_create", "id": "made",
-                   "event": {"kind": "note", "payload": {"text": "hello"}}}),
-        )
-        .await
-        .unwrap_or_else(|e| panic!("event_create by key: {e:#}"));
-    Artifact
-        .call(
-            &ctx,
-            json!({"action": "link", "src_id": "made", "dst_id": "other", "rel": "implements"}),
-        )
-        .await
-        .unwrap_or_else(|e| panic!("link by key: {e:#}"));
-    assert_eq!(event_kinds(&ctx), vec!["note".to_string()]);
-    assert_eq!(count(&ctx, "artifact_link"), 1);
-}
-
 /// R1: a derived index that cannot be read refuses the update and never falls back to the old
 /// arm: the file and the old catalog are untouched.
 #[tokio::test]

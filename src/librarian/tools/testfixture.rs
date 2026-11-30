@@ -292,22 +292,10 @@ pub(crate) fn mixed_umbrella(files: &[(&str, &str)]) -> (TempDir, PathBuf, super
     (tmp, root, ctx)
 }
 
-/// A repository that has not opted in, `<temp dir>/sibling` with one document committed: the other
-/// member of a mixed umbrella ([`in_mixed_umbrella`]).
-pub(crate) fn sibling_repo() -> (TempDir, PathBuf) {
-    let tmp = tempfile::tempdir().unwrap();
-    let sibling = std::fs::canonicalize(tmp.path()).unwrap().join("sibling");
-    crate::librarian::derived::testkit::committed_checkout(
-        &sibling,
-        &[("docs/sibling.md", "# Sibling\n")],
-    );
-    (tmp, sibling)
-}
-
 /// An umbrella `u` of the checkout at `root` and a second member that has no git repository (a path
 /// that does not exist), so the checkout's old-catalog rows are kept (`old_rows_maintained`: a
 /// member with no repository keeps them, E6b-R18), with no directory to hold. For a test that has
-/// no temp dir to give [`in_mixed_umbrella`]'s sibling.
+/// no temp dir to give a sibling member.
 pub(crate) fn rows_kept_umbrella(
     root: &std::path::Path,
 ) -> Vec<crate::librarian::workspace::Umbrella> {
@@ -320,44 +308,25 @@ pub(crate) fn rows_kept_umbrella(
     }]
 }
 
-/// [`derived_ctx`] in an umbrella `u` whose other member ([`sibling_repo`], in the returned temp
-/// dir) has not opted in, so the checkout's old-catalog rows are kept (E6b-R18), as in
-/// [`mixed_umbrella`]. The member is the main checkout of a linked-worktree `project`, else its git
-/// root.
-pub(crate) fn in_mixed_umbrella(
-    project: crate::librarian::current_project::CurrentProject,
-    rows: &[crate::librarian::preview::row::ArtifactRow],
-) -> (TempDir, super::ToolContext) {
-    let (tmp, sibling) = sibling_repo();
-    let member = project
-        .main_root
-        .clone()
-        .unwrap_or_else(|| project.git_root.clone());
-    let project = crate::librarian::current_project::CurrentProject {
-        umbrella: Some("u".into()),
-        ..project
-    };
-    let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
-    for row in rows {
-        crate::librarian::catalog::artifact::upsert(&cat, row).unwrap();
-    }
-    let git_root = project.git_root.clone();
-    let ctx = super::TestToolContextBuilder::new(cat)
-        .with_root(crate::librarian::workspace::Root {
-            name: "r".into(),
-            path: git_root.clone(),
-        })
-        .with_umbrellas(vec![crate::librarian::workspace::Umbrella {
-            name: "u".into(),
-            members: vec![member, sibling],
-        }])
-        .with_current_project(std::sync::Arc::new(project))
-        .build();
-    assert!(
-        super::row_upkeep::old_rows_maintained(&ctx, &git_root),
-        "precondition: a mixed umbrella keeps the checkout's rows"
-    );
-    (tmp, ctx)
+/// `create`, then the old-catalog row of the file it wrote, as a typed write that needs one
+/// makes it: a seed for a test whose subject is a writer that still reads or writes that row.
+pub(crate) async fn create_with_old_row(
+    ctx: &super::ToolContext,
+    args: serde_json::Value,
+) -> anyhow::Result<serde_json::Value> {
+    let out = super::create::call(ctx, args).await?;
+    let project = ctx
+        .current_project
+        .as_deref()
+        .expect("a seed runs in a session with a project");
+    let rel = out["rel_path"]
+        .as_str()
+        .expect("a create names rel_path")
+        .to_string();
+    let facts =
+        super::old_row::OldRowFacts::read(ctx, &project.git_root.join(&rel), &rel, "generated")?;
+    super::old_row::ensure_old_row(&mut ctx.catalog.lock(), ctx, &facts)?;
+    Ok(out)
 }
 
 #[test]

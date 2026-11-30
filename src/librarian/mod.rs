@@ -50,6 +50,8 @@ pub mod current_project;
 pub mod text;
 pub mod tools;
 pub mod tracker_migration;
+#[cfg(test)]
+mod writers_boundary_tests;
 
 use anyhow::Result;
 

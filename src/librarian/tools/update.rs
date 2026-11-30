@@ -1357,7 +1357,7 @@ mod tests {
     async fn update_title_roundtrips() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "doc.md",
@@ -1496,7 +1496,7 @@ mod tests {
     async fn a_malformed_opened_on_a_bug_is_refused_by_update_and_leaves_the_file_unchanged() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "docs/issues/2026-10-31-u.md",
@@ -1538,7 +1538,7 @@ mod tests {
     async fn a_valid_opened_and_other_extra_keys_are_accepted_by_update_on_a_bug() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "docs/issues/2026-10-31-v.md",
@@ -1578,7 +1578,7 @@ mod tests {
     }
 
     async fn create_bug(ctx: &ToolContext, rel_path: &str, extra: serde_json::Value) -> String {
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": rel_path,
@@ -1728,7 +1728,7 @@ mod tests {
     async fn a_non_bug_set_to_fixed_is_not_stamped_with_closed() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "docs/specs/s.md",
@@ -1754,7 +1754,7 @@ mod tests {
     async fn a_non_date_opened_on_a_non_bug_kind_is_accepted_by_update() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "docs/specs/w.md",
@@ -1847,7 +1847,7 @@ mod tests {
 
     /// One artifact, created and ready to update. Returns its id.
     async fn mk_doc(ctx: &ToolContext) -> String {
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "doc.md",
@@ -2073,7 +2073,7 @@ mod tests {
         // Now: explicit rejection pointing at the `move` action.
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "doc.md",
@@ -2109,7 +2109,7 @@ mod tests {
     async fn update_status_archived_persisted() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "doc2.md",
@@ -2148,7 +2148,7 @@ mod tests {
     async fn patching_one_scalar_field_leaves_every_other_frontmatter_byte_alone() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "hand.md",
@@ -2209,7 +2209,7 @@ text
     async fn overwriting_the_body_leaves_the_hand_authored_frontmatter_alone() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "hand2.md",
@@ -2271,7 +2271,7 @@ text
     async fn update_lifts_top_level_status_into_the_patch() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "doc_tls.md",
@@ -2305,7 +2305,7 @@ text
     async fn update_top_level_status_reaches_the_frontmatter() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "doc_tlf.md",
@@ -2346,7 +2346,7 @@ text
     async fn writing_back_an_unchanged_body_is_a_fixed_point() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "rt.md",
@@ -2402,7 +2402,7 @@ text
     async fn a_body_that_already_leads_with_a_blank_line_does_not_gain_a_second() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "head.md",
@@ -2436,7 +2436,7 @@ text
     async fn update_top_level_status_agreeing_with_patch_is_not_flagged() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "doc_agree.md",
@@ -2468,7 +2468,7 @@ text
     async fn update_conflicting_status_sources_are_refused() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "doc_conflict.md",
@@ -2526,7 +2526,7 @@ text
             let tmp = TempDir::new().unwrap();
             let ctx = mk_ctx(tmp.path().to_path_buf());
             let rel = format!("doc_{param}.md");
-            let v = crate::librarian::tools::create::call(
+            let v = crate::librarian::tools::testfixture::create_with_old_row(
                 &ctx,
                 serde_json::json!({
                     "repo": "r", "rel_path": rel,
@@ -2566,7 +2566,7 @@ text
     async fn update_conflicting_non_status_sources_are_refused() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "doc_tag_conflict.md",
@@ -2602,7 +2602,7 @@ text
     async fn update_agreeing_non_status_sources_are_not_flagged() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "doc_tag_agree.md",
@@ -2634,7 +2634,7 @@ text
     async fn update_time_scope_persists_to_the_frontmatter() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "scoped.md",
@@ -2661,7 +2661,7 @@ text
     async fn update_extra_merges_preserves_and_deletes() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "custom.md",
@@ -2730,7 +2730,7 @@ text
         // colliding key would corrupt an artifact that was created correctly.
         let tmp = TempDir::new().unwrap();
         let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "custom.md",
@@ -2791,16 +2791,18 @@ text
                 "extra": extra
             })
         };
-        let owner = crate::librarian::tools::create::call(
+        let owner = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             make("owner.md", serde_json::json!({"entry_prefix": "QX"})),
         )
         .await
         .unwrap();
-        let other =
-            crate::librarian::tools::create::call(&ctx, make("other.md", serde_json::json!({})))
-                .await
-                .unwrap();
+        let other = crate::librarian::tools::testfixture::create_with_old_row(
+            &ctx,
+            make("other.md", serde_json::json!({})),
+        )
+        .await
+        .unwrap();
         let other_id = made_id(&ctx, &other);
         let other_abs = artifact::get(&ctx.catalog.lock(), &other_id)
             .unwrap()
@@ -2842,7 +2844,7 @@ text
         let tmp = TempDir::new().unwrap();
         std::fs::create_dir_all(tmp.path().join(".git")).unwrap();
         let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let made = crate::librarian::tools::create::call(
+        let made = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "l.md", "kind": "tracker", "title": "T", "body": "b"
@@ -2891,7 +2893,7 @@ text
     async fn update_refuses_a_full_body_replacement_that_opens_a_frontmatter_block() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "custom.md",
@@ -2944,7 +2946,7 @@ text
     async fn body_edits_may_splice_content_that_begins_with_dashes() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "custom.md",
@@ -2994,7 +2996,7 @@ text
         ] {
             let tmp = TempDir::new().unwrap();
             let ctx = mk_ctx(tmp.path().to_path_buf());
-            let v = crate::librarian::tools::create::call(
+            let v = crate::librarian::tools::testfixture::create_with_old_row(
                 &ctx,
                 serde_json::json!({
                     "repo": "r", "rel_path": "lost.md",
@@ -3037,7 +3039,7 @@ text
     async fn body_patch_preserves_frontmatter() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "doc3.md",
@@ -3074,7 +3076,7 @@ text
     async fn a_body_patch_on_a_file_without_frontmatter_adds_no_frontmatter() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "bare.md",
@@ -3103,7 +3105,7 @@ text
     async fn a_body_patch_that_sets_a_field_on_a_file_without_frontmatter_writes_the_block() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "bare2.md",
@@ -3518,7 +3520,7 @@ text
         append_mode: bool,
         history_cap: Option<i64>,
     ) -> String {
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             ctx,
             serde_json::json!({
                 "repo": "r",
@@ -3649,7 +3651,7 @@ text
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
         let big_body = "X".repeat(600);
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "big.md",
@@ -3717,7 +3719,7 @@ text
             "fixture must lose >50% of LINES, or there is nothing to catch"
         );
 
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "wide.md",
@@ -3751,7 +3753,7 @@ text
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
         let big_body = "X".repeat(600);
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "big2.md",
@@ -3781,7 +3783,7 @@ text
     async fn body_shrink_guard_skips_tiny_files() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "small.md",
@@ -3803,7 +3805,7 @@ text
     async fn unknown_patch_key_rejected() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "doc-uk.md",
@@ -3837,7 +3839,7 @@ text
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
         let seed = "# Doc\n\n## Currently Shipped\n\nold content\n\n## Recent\n\nstuff\n";
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "be.md",
@@ -3922,7 +3924,7 @@ text
     async fn body_edits_visible_drift_on_non_augmented_does_not_nudge_params() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "plain.md",
@@ -3991,7 +3993,7 @@ text
     async fn body_and_body_edits_mutually_exclusive() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             &ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "mx.md",
@@ -4035,7 +4037,7 @@ text
     /// One bug created through the tool, at `status`, with `body`. The body is hash-free on
     /// purpose, so the only pointer a test sees is one it adds.
     async fn mk_bug(ctx: &ToolContext, kind: &str, status: &str, body: &str) -> String {
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "docs/issues/2026-09-28-example.md",
@@ -4377,7 +4379,7 @@ text
         ## F-2 — no row anywhere\n\nfigure: 20\n";
 
     async fn mk_ledger(ctx: &ToolContext) -> String {
-        let v = crate::librarian::tools::create::call(
+        let v = crate::librarian::tools::testfixture::create_with_old_row(
             ctx,
             serde_json::json!({
                 "repo": "r", "rel_path": "ledger.md",
