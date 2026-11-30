@@ -59,12 +59,13 @@ fresh session sees the goal without having to query for it.
 # 1. Get the archetype teaching prompt + skeleton
 librarian(action="tracker_design", intent="goal: <one-line objective>")
 
-# 2. Create the artifact with augmentation in one call
+# 2. Create the artifact declaring its sidecar, then write and commit that YAML file
+#    (`create` refuses `augment`; `doc(action="augment")` is refused too)
 doc(action="create",
          kind="tracker",
          tags=["goal"],
          title="<human title>",
-         augment={ prompt: "...", params: {...} })
+         extra={expects_augmentation: "docs/augmentations/<flattened-path>.yaml"})
 
 # 3. Link child sub-trackers (one or more existing archetypes)
 doc(action="link",

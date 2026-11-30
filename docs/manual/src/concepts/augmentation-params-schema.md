@@ -1,17 +1,13 @@
 # Augmentation: `params_schema`
 
-> Codescout writes no augmentation params: `doc(action="augment")` is refused, so no write is
-> validated against this schema. The description below is read-only.
-
 An optional field on augmented artifacts that keeps live state (params)
 well-formed.
 
 ## `params_schema`
 
-A JSON Schema (draft-07+) validating `params` on every write:
-`doc(action="augment")`, both on the initial seed (`merge=false`) and on every
-`merge=true` patch.
-Violations return a recoverable error — params are **not** written.
+A JSON Schema (draft-07+) in the augmentation sidecar file the document declares with
+`expects_augmentation:`. Codescout writes no augmentation params and `doc(action="augment")`
+is refused, so it validates no write.
 
 ### When to use
 

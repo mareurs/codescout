@@ -442,7 +442,7 @@ pub struct CreateArgs {
     /// Body content: `@<file>` reads from file, `-` reads stdin, else literal string.
     #[arg(long)]
     pub body: Option<String>,
-    /// Persistent augmentation prompt (or `@<file>` / `-`).
+    /// Refused: an augmentation is the sidecar file the document declares (`expects_augmentation:`); write it and commit it.
     #[arg(long = "augment-prompt")]
     pub augment_prompt: Option<String>,
     /// Refused: codescout writes no augmentation params. Records live in a box.
