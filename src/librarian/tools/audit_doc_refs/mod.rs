@@ -1150,11 +1150,9 @@ async fn ensure_default_tracker(ctx: &ToolContext) -> Result<(String, String)> {
 /// The tracker the first item of a `find` answer names, as `(old id, rel_path)`, or `None` when
 /// the answer has no item. The old id is the item's `id`, else the one the session gives the
 /// document at the item's `rel_path` (E4c2-R4: the derived path leaves `id` out where a key can
-/// address the document). A hit that the old catalog has no row for gets one, at the item's own
-/// `rel_path`, on a checkout whose rows are not kept, and is refused naming `reindex` on one that
-/// keeps them ([`tracker_row`](crate::librarian::tools::tracker_row), E4a-R10, E6b-R25). The
-/// `rel_path` returned is relative to the project root: the item's `abs_path` made relative to it,
-/// else `tracker_rel_path`, which the `find` matched.
+/// address the document). The id is returned as it stands: no old-catalog row is read or made for
+/// it. The `rel_path` returned is relative to the project root: the item's `abs_path` made
+/// relative to it, else `tracker_rel_path`, which the `find` matched.
 fn tracker_of_hit(
     ctx: &ToolContext,
     found: &Value,
@@ -1170,7 +1168,6 @@ fn tracker_of_hit(
     let Some(id) = crate::librarian::tools::derived_read::old_id_of_item(ctx, first)? else {
         return Ok(None);
     };
-    let id = crate::librarian::tools::tracker_row(ctx, &id, first, tracker_rel_path)?;
     let project_root = ctx
         .current_project
         .as_ref()
@@ -2683,27 +2680,28 @@ mod tests {
         assert_eq!(r["exit_code"], 1, "{r}");
     }
 
-    /// C1: a tracker that the derived index holds but the old catalog this audit writes does not is
-    /// refused naming `reindex` (E4a-R10) on a checkout whose rows are kept (a mixed umbrella's
-    /// member); on one whose rows are not kept it gets its row (E6b-R25). Before the fix its id was
-    /// returned, and the upsert went on to an augment of an id with no row.
-    // mutation: drop the old-row check in `ensure_default_tracker`.
+    /// A tracker that the derived index holds but the old catalog does not is found as it is, on a
+    /// checkout whose rows are kept (a mixed umbrella's member) and on one whose rows are not: its
+    /// id is the item's, no row is made, and the file is unchanged.
+    // mutation: `tracker_of_hit` makes a row for the hit, or refuses a hit that has none.
     #[tokio::test]
-    async fn a_tracker_the_old_catalog_lacks_is_refused_naming_reindex() {
+    async fn a_tracker_the_old_catalog_lacks_is_found_and_no_row_is_made() {
         use crate::librarian::derived::testkit::opted_in;
         use crate::librarian::tools::testfixture::{derived_ctx, id_at, mixed_umbrella, plain};
 
         let rel = "docs/trackers/doc-ref-audit.md";
         let body = "---\nkind: tracker\ntitle: Doc Ref Audit\n---\nAuto-managed.\n";
         let (_tmp, root, ctx) = mixed_umbrella(&[(rel, body)]);
-        let err = ensure_default_tracker(&ctx)
+        let (id, _) = ensure_default_tracker(&ctx)
             .await
-            .expect_err("the tracker must be refused");
-        let refusal = err
-            .downcast_ref::<LibrarianRecoverableError>()
-            .unwrap_or_else(|| panic!("not a recoverable refusal: {err:#}"));
-        assert!(refusal.message.contains("reindex"), "{}", refusal.message);
-        assert!(refusal.message.contains(rel), "{}", refusal.message);
+            .unwrap_or_else(|e| panic!("the tracker is found: {e:#}"));
+        assert_eq!(id, id_at(&root, rel));
+        assert!(
+            crate::librarian::catalog::artifact::get(&ctx.catalog.lock(), &id)
+                .unwrap()
+                .is_none(),
+            "no row is made on a checkout that keeps rows"
+        );
         assert_eq!(std::fs::read_to_string(root.join(rel)).unwrap(), body);
 
         let (_tmp, root) = opted_in(&[(rel, body)]);
@@ -2713,18 +2711,18 @@ mod tests {
         assert!(
             crate::librarian::catalog::artifact::get(&stopped.catalog.lock(), &id)
                 .unwrap()
-                .is_some()
+                .is_none(),
+            "no row is made on a checkout that does not keep rows"
         );
         assert_eq!(std::fs::read_to_string(root.join(rel)).unwrap(), body);
     }
 
-    /// E6b final review I-2: in a monorepo subproject (the project below its git root) on a stopped
-    /// checkout, the `find` hit is `sub/docs/trackers/doc-ref-audit.md`, and its row is made for that
-    /// path, never for `<git root>/docs/trackers/doc-ref-audit.md` (the root project's tracker, here
-    /// present and rowless too), whose row stays unmade.
-    // mutation: `tracker_row` builds the row's facts from `tracker_rel_path` below the git root.
+    /// In a monorepo subproject (the project below its git root) the `find` hit is
+    /// `sub/docs/trackers/doc-ref-audit.md`: its id is the hit's own, and no row is made for it or
+    /// for the root project's tracker.
+    // mutation: `tracker_of_hit` returns the id of `tracker_rel_path` below the git root.
     #[tokio::test]
-    async fn a_subproject_audit_on_a_stopped_checkout_rows_its_own_tracker() {
+    async fn a_subproject_audit_returns_its_own_trackers_id_and_makes_no_row() {
         use crate::librarian::current_project::CurrentProject;
         use crate::librarian::derived::testkit::opted_in;
         use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
@@ -2765,18 +2763,16 @@ mod tests {
             .unwrap()
             .expect("the hit names a tracker");
 
-        assert_eq!(id, id_at(&root, &sub_rel), "the hit's own row");
+        assert_eq!(id, id_at(&root, &sub_rel), "the hit's own id");
         let cat = ctx.catalog.lock();
-        let row = crate::librarian::catalog::artifact::get(&cat, &id)
-            .unwrap()
-            .expect("the subproject's tracker has its row");
-        assert_eq!(row.abs_path, root.join(&sub_rel));
-        assert!(
-            crate::librarian::catalog::artifact::get(&cat, &id_at(&root, rel))
-                .unwrap()
-                .is_none(),
-            "the root project's tracker gets no row"
-        );
+        for rel in [sub_rel.as_str(), rel] {
+            assert!(
+                crate::librarian::catalog::artifact::get(&cat, &id_at(&root, rel))
+                    .unwrap()
+                    .is_none(),
+                "{rel}: no row is made"
+            );
+        }
     }
 
     #[tokio::test]

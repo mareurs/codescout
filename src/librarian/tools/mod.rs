@@ -202,51 +202,6 @@ pub(crate) fn derived_checkout(
     Ok(crate::librarian::derived::guard::opted_in(&project.git_root)?.then_some(project))
 }
 
-/// The old-catalog row of a tracker `id`, found by `find` as `item`, as the id the scan reads and
-/// writes: the scan that calls this (`audit_doc_refs`) reads and writes the
-/// tracker's augmentation, which lives in the old catalog.
-///
-/// `id` when the old catalog holds its row. Otherwise, on a checkout whose old-catalog rows are
-/// not kept (`row_upkeep::old_rows_maintained`, E6b-R25), the row is made with
-/// `old_row::ensure_old_row` for the item's own `rel_path` (a derived item's, below the session's
-/// git root: in a monorepo subproject `sub/docs/trackers/…`, never the root project's file),
-/// `fallback` (the path the `find` matched) only for an item that names none, and its id returned;
-/// on a checkout that keeps rows the document is one no reindex has recorded yet, and the remedy
-/// is `reindex` (E4a-R10). The catalog lock is held for one lookup and for the row's making only,
-/// never across an `.await`, a file read or a git call.
-pub(crate) fn tracker_row(
-    ctx: &ToolContext,
-    id: &str,
-    item: &Value,
-    fallback: &str,
-) -> Result<String> {
-    let has_row = crate::librarian::catalog::artifact::get(&ctx.catalog.lock(), id)?.is_some();
-    if has_row {
-        return Ok(id.to_string());
-    }
-    let rel_path = item
-        .get("rel_path")
-        .and_then(Value::as_str)
-        .filter(|rel| !rel.is_empty())
-        .unwrap_or(fallback);
-    if let Some(project) = ctx.current_project.as_deref() {
-        if !row_upkeep::old_rows_maintained(ctx, &project.git_root) {
-            let facts = old_row::OldRowFacts::read(
-                ctx,
-                &project.git_root.join(rel_path),
-                rel_path,
-                "repo",
-            )?;
-            let mut cat = ctx.catalog.lock();
-            return Ok(old_row::ensure_old_row(&mut cat, ctx, &facts)?.id);
-        }
-    }
-    Err(LibrarianRecoverableError::new(format!(
-        "{rel_path} is a document of this checkout, but the catalog this scan writes has no row \
-         for it yet; run librarian(action=\"reindex\"), then retry"
-    )))
-}
-
 #[cfg(test)]
 pub(crate) struct TestToolContextBuilder {
     catalog: Catalog,

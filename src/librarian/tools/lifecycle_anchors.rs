@@ -5,8 +5,8 @@
 //!
 //! The checkout must have opted in to the derived index (`derived_checkout_for_write` refuses one
 //! that has not). The document is a key or a hex id, resolved over that index in the session's own
-//! checkout: the file is written and an old catalog row at the same path is brought in line with
-//! it, and no row is inserted. A hex id only the old catalog holds is refused.
+//! checkout: the file is written, and no catalog row is read, inserted or updated. A hex id only
+//! the old catalog holds is refused.
 //!
 //! It takes no lock of its own: the box verb holds the project write lock across its whole run
 //! (`cli::boxes::door`), and a second take in the same process would wait on the first.
@@ -16,7 +16,6 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 use super::create_lifecycle::problems_text;
-use super::old_row::refresh_old_row_if_present;
 use super::write_target::{resolve_for_write, WriteTarget};
 use super::{
     derived_checkout_for_write, managed_roots, root_and_rel_path, LibrarianRecoverableError,
@@ -78,9 +77,8 @@ fn ensure_box_anchors(root: Option<&Path>, rel_path: &str, kind: &str) -> Result
 /// document the derived index holds, resolved by [`resolve_for_write`]: the file is the
 /// `<git root>/<rel_path>` of the session's own checkout (in a linked worktree, the worktree's file,
 /// and no row is forked). The entry is proven a `decision` from the file, and the file is written;
-/// an old row at that same path follows the file ([`refresh_old_row_if_present`]); no row is
-/// inserted and no row of another path is read or touched. A hex id only the old catalog holds is
-/// refused (E7c-1, R2). A refusal names `rel_path`, never an absolute path and never `reindex`.
+/// no catalog row is read, inserted or updated. A hex id only the old catalog holds is refused
+/// (E7c-1, R2). A refusal names `rel_path`, never an absolute path and never `reindex`.
 ///
 /// Refused, with the file unchanged: a document the index does not have; a document that does not
 /// place as a lifecycle entry; an entry whose `entry_kind` its box does not anchor (`decision`
@@ -94,8 +92,8 @@ pub async fn write_anchors(ctx: &ToolContext, doc: &str, anchors: &[Anchor]) -> 
 }
 
 /// The body of [`write_anchors`]: the target is a [`WriteTarget`] of the checkout's derived index.
-/// The proof that it is an entry of an anchored kind is read from its file; the old catalog is
-/// touched only by [`refresh_old_row_if_present`], after the file is written.
+/// The proof that it is an entry of an anchored kind is read from its file; the file is the
+/// record, and no catalog is touched.
 fn write_derived(ctx: &ToolContext, target: WriteTarget, anchors: &[Anchor]) -> Result<Value> {
     let rel_path = target.rel_path.as_str();
     let roots = managed_roots(ctx);
@@ -144,16 +142,8 @@ fn write_derived(ctx: &ToolContext, target: WriteTarget, anchors: &[Anchor]) -> 
             problems_text(&problems)
         ))
     })?;
-    // A leaf link and a path outside the repository are refused here, before the row is touched.
+    // A leaf link and a path outside the repository are refused here.
     crate::librarian::util::write_catalogued_file(&roots, &target.abs_path, &text)?;
-
-    // From here the file has changed: a failure of the catalog half says so.
-    refresh_old_row_if_present(ctx, &target).map_err(|e| {
-        anyhow::anyhow!(
-            "the anchors of {rel_path} are written, but the old catalog's row could not be \
-             updated ({e:#}); the file is the record"
-        )
-    })?;
     let mut out = json!({"key": target.key, "rel_path": target.rel_path, "anchors": anchors.len()});
     if target.key.is_none() {
         out["id"] = json!(target.old_id);
@@ -268,21 +258,8 @@ mod tests {
             text.ends_with("## Decision\n\nWe pick X.\n"),
             "body kept: {text}"
         );
-        // The row follows the file, as `doc(update)` leaves it.
-        let r = row(&ctx, &id);
-        assert!(r.updated_at > 1, "updated_at is stamped: {}", r.updated_at);
-        let on_disk = std::fs::metadata(root.join(DECISION))
-            .unwrap()
-            .modified()
-            .unwrap()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as i64;
-        assert_eq!(r.file_mtime, on_disk);
-        assert_eq!(
-            r.file_sha256,
-            crate::librarian::util::sha_of_bytes(text.as_bytes())
-        );
+        // The file is the record: the old row of the entry is as it was.
+        assert_eq!(row(&ctx, &id), stale_row(&root, DECISION));
 
         // An empty list removes the key.
         let cleared = write_anchors(&ctx, KEY, &[]).await.unwrap();
@@ -372,10 +349,9 @@ mod tests {
     }
 
     /// A file edited by hand since the last reindex: its status, title and tags differ from the
-    /// row's. `file_sha256` of the row is stamped to the new disk text by the write, which is all
-    /// `doctor` compares, so the write itself must bring the three fields in line.
+    /// row's. The write changes the file only; the row keeps its stale status, title, tags and hash.
     #[tokio::test]
-    async fn write_anchors_brings_the_row_status_title_and_tags_in_line_with_the_file() {
+    async fn write_anchors_leaves_the_stale_row_of_an_edited_file_as_it_was() {
         let on_disk = entry("decision", "tags: [b, a]\n")
             .replace("status: open", "status: done")
             .replace("title: Pick X", "title: Pick Z");
@@ -392,11 +368,9 @@ mod tests {
 
         write_anchors(&ctx, KEY, &anchors()).await.unwrap();
 
-        let after = row(&ctx, &id);
-        assert_eq!(after.status, "done");
-        assert_eq!(after.title.as_deref(), Some("Pick Z"));
-        // The row stores tags sorted, whatever order the file lists them in.
-        assert_eq!(after.tags, ["a", "b"]);
+        assert_eq!(row(&ctx, &id), before, "the row is untouched");
+        let text = read(&root, DECISION);
+        assert_eq!(read_entry(&text).unwrap().anchors, anchors(), "{text}");
     }
 
     #[tokio::test]
@@ -518,7 +492,7 @@ mod tests {
     /// Review Focus 1: a write by key to an opted-in decision with no old row changes the file,
     /// inserts no row, and names the document by `key` and `rel_path` (never `id`, never a path).
     #[tokio::test]
-    async fn write_anchors_by_key_writes_the_file_and_no_new_row() {
+    async fn writing_anchors_in_a_checkout_with_no_old_row_succeeds() {
         let files = ledger_files();
         let (_tmp, root) = opted_in(&as_refs(&files));
         let ctx = derived_ctx(plain(&root), &[]);
@@ -553,10 +527,10 @@ mod tests {
         assert!(!read(&root, DECISION).contains("anchors"));
     }
 
-    /// R4: a row at the target's own path follows the file (status, title, hash, time); a row at
-    /// another path stays; nothing is inserted.
+    /// A checkout that keeps old rows: the row at the target's own path and the row of another
+    /// path are both exactly as they were, and nothing is inserted.
     #[tokio::test]
-    async fn write_anchors_refreshes_an_existing_row() {
+    async fn write_anchors_leaves_every_old_row_as_it_was() {
         let files = ledger_files();
         let (_tmp, root) = opted_in(&as_refs(&files));
         let (mine, other) = (stale_row(&root, DECISION), stale_row(&root, FINDING));
@@ -564,28 +538,13 @@ mod tests {
 
         write_anchors(&ctx, KEY, &anchors()).await.unwrap();
 
-        let cat = ctx.catalog.lock();
-        let after = artifact::get(&cat, &mine.id).unwrap().unwrap();
         let text = read(&root, DECISION);
-        assert_eq!(after.status, "open", "the file's status");
-        assert_eq!(after.title.as_deref(), Some("Pick X"), "the file's title");
-        assert_eq!(
-            after.file_sha256,
-            crate::librarian::util::sha_of_bytes(text.as_bytes())
-        );
-        assert!(after.updated_at > 1, "{}", after.updated_at);
-        assert_eq!(after.abs_path, mine.abs_path, "the path stays");
-        assert_eq!(after.kind, "entry", "the other columns stay");
-        assert_eq!(
-            artifact::get(&cat, &other.id).unwrap().unwrap(),
-            other,
-            "the row of another path is not touched"
-        );
-        let rows: i64 = cat
-            .conn
-            .query_row("SELECT count(*) FROM artifact", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(rows, 2, "no row was inserted");
+        assert_eq!(read_entry(&text).unwrap().anchors, anchors(), "{text}");
+        let cat = ctx.catalog.lock();
+        assert_eq!(artifact::get(&cat, &mine.id).unwrap().unwrap(), mine);
+        assert_eq!(artifact::get(&cat, &other.id).unwrap().unwrap(), other);
+        drop(cat);
+        assert_eq!(count(&ctx, "artifact"), 2, "no row was inserted");
     }
 
     /// The proof that the entry is a decision comes from the file: a finding and a document that
@@ -676,9 +635,9 @@ mod tests {
         }
     }
 
-    /// A row the worktree already holds (a shadow from before) is the one that follows the file.
+    /// A row the worktree already holds (a shadow from before) is left as it was.
     #[tokio::test]
-    async fn write_anchors_in_a_worktree_refreshes_a_shadow_row_at_the_worktree_path() {
+    async fn write_anchors_in_a_worktree_leaves_a_shadow_row_as_it_was() {
         let files = ledger_files();
         let (_tmp, main, wt, project) = linked_worktree(&as_refs(&files));
         let (main_row, shadow) = (stale_row(&main, DECISION), stale_row(&wt, DECISION));
@@ -687,9 +646,7 @@ mod tests {
         write_anchors(&ctx, KEY, &anchors()).await.unwrap();
 
         let cat = ctx.catalog.lock();
-        let after = artifact::get(&cat, &shadow.id).unwrap().unwrap();
-        assert_eq!(after.status, "open");
-        assert!(after.updated_at > 1);
+        assert_eq!(artifact::get(&cat, &shadow.id).unwrap().unwrap(), shadow);
         assert_eq!(
             artifact::get(&cat, &main_row.id).unwrap().unwrap(),
             main_row

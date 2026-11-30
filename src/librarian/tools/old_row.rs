@@ -1,13 +1,7 @@
 //! The old catalog's row of a document the derived arm wrote (E6a-R4, E6b-R19).
 //!
-//! A derived write edits the file and leaves the old catalog alone, except for one row: the one
-//! whose `abs_path` is the file just written. [`refresh_old_row_if_present`] keeps that row in step
-//! with the file (its status, title, owners, tags, content hash and times), so doctor's
-//! `row_behind_file` stays quiet and an old-path answer of a mixed umbrella is fresh. It never
-//! inserts a row, never touches a row at another path (in a linked-worktree session, never the
-//! main checkout's row) and never deletes one.
-//!
-//! A typed write whose state still lives in rows (events, links, params, citations) needs a row for
+//! A derived write edits the file and leaves the old catalog alone. A typed write whose state
+//! still lives in rows (events, links, params, citations) needs a row for
 //! its document: [`ensure_old_row`] finds it or inserts it, from [`OldRowFacts`] read before the
 //! catalog lock. In a linked worktree it is the row at the worktree's path. It is the
 //! one creator of rows for derived writes.
@@ -17,7 +11,6 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use rusqlite::{params, OptionalExtension};
 
-use super::write_target::WriteTarget;
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::augmentation_sidecar::{
     parse_declaration, read_in, AugmentationSidecar, Declaration,
@@ -38,23 +31,6 @@ pub(crate) fn row_id_at(cat: &Catalog, abs_path: &Path) -> Result<Option<String>
         )
         .optional()
         .context("reading the old catalog's row at the document's path")
-}
-
-/// Bring the old row at `target.abs_path` in step with the file there; `true` when a row was
-/// there and was updated, `false` when the catalog holds none (nothing is inserted).
-///
-/// One `UPDATE` of `status`, `title`, `owners`, `tags`, `file_sha256`, `file_mtime` and
-/// `updated_at`, from the file as it is on disk now ([`OldRowFacts::read`], so the caller needs to
-/// have written it): [`refresh_old_row_at`]. The four metadata columns are what the derived build
-/// derives from the file's text and the classification rules (`derive_metadata`), which is the
-/// indexer's formula: the status is the file's, else the matching rule's, else `draft`; the title
-/// is the file's, else its first heading; the tags are the file's, then those of the matching rule
-/// (`ctx.rules`, the rules the old indexer applies), so a tag a rule adds stays on the row. Owners
-/// and tags are stored sorted. Holds the catalog lock only for the update.
-pub(crate) fn refresh_old_row_if_present(ctx: &ToolContext, target: &WriteTarget) -> Result<bool> {
-    let facts = OldRowFacts::read(ctx, &target.abs_path, &target.rel_path, "repo")?;
-    let cat = ctx.catalog.lock();
-    refresh_old_row_at(&cat, &facts)
 }
 
 /// What the old catalog's row of the file at `abs_path` holds, read from the file as it is on disk
@@ -175,7 +151,7 @@ fn declared_sidecar(
     }
 }
 
-/// The `UPDATE` of [`refresh_old_row_if_present`] on the catalog the caller holds: the row whose
+/// The `UPDATE` on the catalog the caller holds: the row whose
 /// `abs_path` is `facts.abs_path` takes the facts' `status`, `title`, `owners`, `tags`, hash and
 /// mtime, `updated_at` now. `true` when a row was there and was updated; nothing is inserted.
 pub(crate) fn refresh_old_row_at(cat: &Catalog, facts: &OldRowFacts) -> Result<bool> {
@@ -374,32 +350,12 @@ pub(crate) fn refuse_without_augmentation(
 mod tests {
     use super::*;
     use crate::librarian::catalog::artifact;
-    use crate::librarian::derived::query::DocumentRow;
     use crate::librarian::preview::row::TestArtifactRowBuilder;
     use crate::librarian::tools::TestToolContextBuilder;
 
-    fn target_of(abs_path: &Path) -> WriteTarget {
-        WriteTarget {
-            rel_path: "docs/a.md".into(),
-            abs_path: abs_path.to_path_buf(),
-            key: Some("a".into()),
-            row: DocumentRow {
-                rel_path: "docs/a.md".into(),
-                key: Some("a".into()),
-                kind: "spec".into(),
-                status: "draft".into(),
-                title: Some("A".into()),
-                owners: vec![],
-                tags: vec![],
-                topic: None,
-                time_scope: None,
-                confidence: 1.0,
-                uncommitted: false,
-                created_at_ms: None,
-                updated_at_ms: None,
-            },
-            old_id: "0123456789abcdef".into(),
-        }
+    fn refresh_at(ctx: &ToolContext, abs_path: &Path) -> bool {
+        let facts = OldRowFacts::read(ctx, abs_path, "docs/a.md", "repo").unwrap();
+        refresh_old_row_at(&ctx.catalog.lock(), &facts).unwrap()
     }
 
     fn ctx_with(rows: &[crate::librarian::preview::row::ArtifactRow]) -> ToolContext {
@@ -441,8 +397,7 @@ mod tests {
             .unwrap()
             .unwrap();
 
-        let target = target_of(&path);
-        assert!(refresh_old_row_if_present(&ctx, &target).unwrap());
+        assert!(refresh_at(&ctx, &path));
 
         let cat = ctx.catalog.lock();
         let row = artifact::get(&cat, "aaaaaaaaaaaaaaaa").unwrap().unwrap();
@@ -472,7 +427,7 @@ mod tests {
         std::fs::write(&path, FILE).unwrap();
         let ctx = ctx_with(&[row_at("bbbbbbbbbbbbbbbb", &other)]);
 
-        assert!(!refresh_old_row_if_present(&ctx, &target_of(&path)).unwrap());
+        assert!(!refresh_at(&ctx, &path));
 
         let count: i64 = ctx
             .catalog
@@ -492,7 +447,7 @@ mod tests {
         std::fs::write(&path, "# Only a heading\n\nbody\n").unwrap();
         let ctx = ctx_with(&[row_at("aaaaaaaaaaaaaaaa", &path)]);
 
-        assert!(refresh_old_row_if_present(&ctx, &target_of(&path)).unwrap());
+        assert!(refresh_at(&ctx, &path));
 
         let row = artifact::get(&ctx.catalog.lock(), "aaaaaaaaaaaaaaaa")
             .unwrap()
@@ -908,32 +863,6 @@ mod tests {
             Some(holder),
             "the holder is unchanged"
         );
-    }
-
-    #[test]
-    fn refresh_old_row_at_writes_what_refresh_old_row_if_present_wrote() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("a.md");
-        std::fs::write(&path, FILE).unwrap();
-        let by_target = ctx_with(&[row_at("aaaaaaaaaaaaaaaa", &path)]);
-        let by_facts = ctx_with(&[row_at("aaaaaaaaaaaaaaaa", &path)]);
-
-        assert!(refresh_old_row_if_present(&by_target, &target_of(&path)).unwrap());
-        let facts = OldRowFacts::read(&by_facts, &path, "docs/a.md", "repo").unwrap();
-        assert!(refresh_old_row_at(&by_facts.catalog.lock(), &facts).unwrap());
-
-        let read = |ctx: &ToolContext| {
-            let mut row = artifact::get(&ctx.catalog.lock(), "aaaaaaaaaaaaaaaa")
-                .unwrap()
-                .unwrap();
-            assert!(row.updated_at > 1, "updated_at moved");
-            row.updated_at = 0;
-            row
-        };
-        assert_eq!(read(&by_facts), read(&by_target));
-        let missing = OldRowFacts::read(&by_facts, &path, "docs/a.md", "repo").unwrap();
-        let empty = ctx_with(&[]);
-        assert!(!refresh_old_row_at(&empty.catalog.lock(), &missing).unwrap());
     }
 
     #[test]
