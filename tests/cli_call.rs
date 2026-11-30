@@ -560,45 +560,37 @@ fn the_door_runs_librarian() {
     assert_ne!(printed(&out)["ok"], false, "{}", printed(&out));
 }
 
-/// The newest `catalog_audit` row of table `artifact`: `(verb, actor)`.
-fn newest_artifact_audit(fx: &Fixture) -> (Option<String>, String) {
-    let conn = rusqlite::Connection::open(fx.state.path().join("catalog.db")).unwrap();
-    conn.query_row(
-        "SELECT verb, actor FROM catalog_audit WHERE tbl = 'artifact' ORDER BY seq DESC LIMIT 1",
-        [],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )
-    .expect("the write left an audit row")
-}
-
-// mutation: call `create::call` directly instead of the tool's own `call`; the stamp is lost.
-#[test]
-fn a_write_records_the_doc_action_audit_verb() {
-    let fx = fixture(1);
-    opt_in(&fx);
-    keep_rows(&fx);
-    create_spec(&fx, "docs/audit.md", "Audit");
-    let (verb, _) = newest_artifact_audit(&fx);
-    assert_eq!(verb.as_deref(), Some("doc.create"));
-}
-
-// mutation: run the door without the session env, or stamp `anonymous`.
+// mutation: run the door without the session env, or write `anonymous` as the actor. The entry's
+// `log` line is the record of the actor.
 #[test]
 fn a_write_records_the_session_actor() {
     let fx = fixture(1);
     opt_in(&fx);
-    keep_rows(&fx);
-    let dir = fx.project.path().to_str().unwrap().to_owned();
-    let input = json!({"action": "create", "kind": "spec", "title": "Actor",
-                       "rel_path": "docs/actor.md", "body": "b"})
-    .to_string();
-    let out = codescout(&fx, &["call", "doc", &input, "--project", &dir])
+    let dir = fx.project.path().join("docs/boxes/l/l");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("readme.md"),
+        "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBody.\n",
+    )
+    .unwrap();
+    let project = fx.project.path().to_str().unwrap().to_owned();
+    let input =
+        json!({"action": "create", "collection": "l", "kind": "f", "title": "Actor"}).to_string();
+    let out = codescout(&fx, &["call", "doc", &input, "--project", &project])
         .env("CODESCOUT_SESSION_ID", "sid-door")
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
-    let (_, actor) = newest_artifact_audit(&fx);
-    assert_eq!(actor, "codescout:sid-door");
+    let entry = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.file_name().is_some_and(|n| n != "readme.md"))
+        .expect("the create wrote an entry file");
+    let text = std::fs::read_to_string(&entry).unwrap();
+    assert!(
+        text.contains(" created codescout:sid-door"),
+        "the log line names the session: {text}"
+    );
 }
 
 // mutation: make `--schema` open the project context; the empty directory has no project.
@@ -1475,20 +1467,6 @@ fn opt_in(fx: &Fixture) {
     );
 }
 
-/// Keeps the old-catalog rows of the fixture project: an umbrella that holds it and a member with
-/// no git repository (`old_rows_maintained`), so a `doc` write on the opted-in checkout rows its
-/// document, which the audit stamp of a write needs (E7c-1).
-fn keep_rows(fx: &Fixture) {
-    std::fs::write(
-        fx.state.path().join("workspace.toml"),
-        format!(
-            "[[umbrella]]\nname = \"u\"\nmembers = [{:?}, \"/no-such-member-of-an-umbrella\"]\n",
-            fx.project.path().display().to_string()
-        ),
-    )
-    .unwrap();
-}
-
 /// The text of `rel` in the fixture project.
 fn project_file(fx: &Fixture, rel: &str) -> String {
     std::fs::read_to_string(fx.project.path().join(rel)).unwrap()
@@ -2344,35 +2322,4 @@ fn short_form_first_call_carries_the_guide() {
         second.get("_guide").is_none(),
         "the second does not: {second}"
     );
-}
-
-// mutation: make `run_create` call `create::call` directly again; the stamp is lost.
-#[test]
-fn short_form_create_stamps_doc_create() {
-    let fx = fixture(5);
-    opt_in(&fx);
-    keep_rows(&fx);
-    let out = short(
-        &fx,
-        &[
-            "create",
-            "--kind",
-            "spec",
-            "--title",
-            "t",
-            "--rel-path",
-            "docs/s.md",
-            "--body",
-            "b",
-        ],
-        b"",
-    );
-    assert_eq!(
-        out.status.code(),
-        Some(0),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let (verb, _) = newest_artifact_audit(&fx);
-    assert_eq!(verb.as_deref(), Some("doc.create"));
 }

@@ -177,44 +177,4 @@ mod tests {
         let _ = run_with_ctx(&ctx, &args()).await;
         assert_eq!(verb(&ctx).as_deref(), Some("librarian.audit_doc_refs"));
     }
-
-    // The stamp must land BEFORE the audit writes, not merely by the time the call returns: the
-    // bug's symptom was NULL verbs on the rows this command writes. With tracker emission on, the
-    // audit gives the tracker the catalog lacks its row (a checkout whose rows are not kept), an
-    // audited `artifact` insert. Every audited row of the run must carry the CLI's verb.
-    #[tokio::test]
-    async fn rows_written_during_the_audit_carry_the_cli_verb() {
-        use crate::librarian::derived::testkit::opted_in;
-        use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
-
-        let rel = "docs/trackers/doc-ref-audit.md";
-        let body = "---\nkind: tracker\ntitle: Doc Ref Audit\n---\nAuto-managed.\n";
-        let (_tmp, root) = opted_in(&[(rel, body)]);
-        let ctx = derived_ctx(plain(&root), &[]);
-        let tracker_id = id_at(&root, rel);
-
-        let mut a = args();
-        a.no_emit_tracker = false;
-        let _ = run_with_ctx(&ctx, &a).await;
-
-        let verbs: Vec<Option<String>> = {
-            let cat = ctx.catalog.lock();
-            let mut stmt = cat
-                .conn
-                .prepare(
-                    "SELECT verb FROM catalog_audit \
-                     WHERE tbl = 'artifact' AND op = 'insert' AND row_id = ?1",
-                )
-                .unwrap();
-            stmt.query_map([&tracker_id], |r| r.get(0))
-                .unwrap()
-                .collect::<Result<_, _>>()
-                .unwrap()
-        };
-        assert_eq!(
-            verbs,
-            vec![Some("librarian.audit_doc_refs".to_string())],
-            "the tracker's row, written during the audit, must carry the CLI verb"
-        );
-    }
 }

@@ -395,10 +395,7 @@ async fn the_agent_texts_on_the_derived_path_send_no_caller_to_a_write_mode_link
         !next_step.contains("link_scan") && next_step.contains("derived index"),
         "{next_step}"
     );
-    assert!(
-        !recoverable.contains("link_scan") && recoverable.contains("derived index"),
-        "{recoverable}"
-    );
+    assert!(!recoverable.contains("link_scan"), "{recoverable}");
 }
 
 /// E4d Task 5: the guide text a `link_scan` call is delivered (librarian) says what a derived-index

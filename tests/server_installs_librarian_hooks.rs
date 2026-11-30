@@ -100,7 +100,7 @@ impl Server {
         let ws = root.join("workspace.toml");
         // The legacy `[[roots]]` form: it is what `doc(create, repo=…)` resolves a root from. An
         // umbrella with a member that has no git repository keeps the checkout's old-catalog
-        // rows, so the create below rows its document: the frontmatter sync moves that row.
+        // rows, so a reindex rows the created document: the frontmatter sync moves that row.
         std::fs::write(
             &ws,
             format!(
@@ -224,8 +224,8 @@ impl Server {
     }
 
     /// `doc(create)` an artifact: its file carries no `id:` line (the plain catalogued kind the
-    /// hooks are for) and its old-catalog row, kept by the workspace's umbrella, is at the id the
-    /// path gives. Returns `(catalog id, absolute path)`.
+    /// hooks are for); a reindex then rows it in the old catalog, kept by the workspace's umbrella,
+    /// at the id the path gives. Returns `(catalog id, absolute path)`.
     async fn create_unstamped(
         &mut self,
         rel_path: &str,
@@ -252,7 +252,19 @@ impl Server {
             !content.lines().any(|l| l.starts_with("id:")),
             "premise: doc(create) stamps no id into the frontmatter, got:\n{content}"
         );
+        // `doc(create)` writes the file only (E8-1a): the indexer rows it, the old-catalog row
+        // the frontmatter sync moves.
+        let reindexed = self
+            .call(
+                "librarian",
+                serde_json::json!({"action": "reindex", "repo": "r"}),
+            )
+            .await;
         let id = codescout::librarian::ids::artifact_id_from_abs(&path);
+        assert!(
+            self.catalog_status(&id).is_some(),
+            "premise: the reindex rows the created file: {reindexed}"
+        );
         (id, path)
     }
 
