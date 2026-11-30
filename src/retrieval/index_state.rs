@@ -4,9 +4,9 @@
 //! out-of-process consumers (the codescout-companion session-start hook) and
 //! `index(action="status")` can detect when the working tree has moved ahead
 //! via *external* git operations — `checkout`, `pull`, a HEAD change — that the
-//! on-edit reindex never observes. This complements "Auto-Reindex on Edit"
-//! (which re-embeds files edited *through* codescout's own write tools, drained
-//! lazily at the next `semantic_search`); the two cover disjoint change sources.
+//! dirty set never observes. That set tracks files edited *through* codescout's
+//! own write tools; no search call drains it any more (see
+//! `docs/manual/src/concepts/auto-reindex-on-edit.md`).
 //!
 //! Design: O-1 in
 //! `docs/trackers/2026-06-09-index-freshness-signal-for-consumers.md`.

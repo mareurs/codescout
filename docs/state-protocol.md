@@ -121,10 +121,10 @@ to it. Qdrant-era replacement for the now-frozen legacy `meta.last_indexed_commi
   this value. If version-gated degradation is ever implemented, update this line
   to describe the actual mechanism rather than the aspiration.
 
-> Covers *external* changes (checkout / pull / HEAD move) only; edits made *through*
-> codescout's own write tools are handled by the on-edit reindex
-> (`docs/superpowers/specs/2026-05-02-auto-reindex-on-edit-design.md`). The two are
-> complementary, not redundant.
+> Covers *external* changes (checkout / pull / HEAD move) only. Edits made *through*
+> codescout's own write tools mark files in an in-memory dirty set; no search call
+> re-embeds them, so they reach the index at the next `index(action='build')`
+> (`docs/manual/src/concepts/auto-reindex-on-edit.md`).
 ## `.buddy/` — per-project, buddy-managed
 
 Resides at `<project_root>/.buddy/`. Buddy is sole writer; nothing else writes here.

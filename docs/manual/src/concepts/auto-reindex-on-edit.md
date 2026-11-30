@@ -1,21 +1,18 @@
 # Auto-Reindex on Edit
 
-Semantic search results stay current as files are edited, without requiring an explicit `index(action='build')` call.
+`semantic_search` does not re-embed files that you edit. Its results reflect the index as it was last built or synced.
 
-## How it works
+## What happens on a write
 
-When a write tool (`edit_file`, `edit_code`, `create_file`) modifies a file, codescout checks whether the file's hash has changed since it was last indexed. If it has, the file is added to an in-memory dirty set.
+When a write tool (`edit_file`, `edit_code`, `create_file`) modifies a file, codescout adds the file to an in-memory dirty set for the project. The write tool returns at once.
 
-The next call to `semantic_search` drains the dirty set and re-embeds all changed files before running the KNN query. The write tool still returns immediately — re-embedding is deferred until search time.
+`semantic_search` never reads the dirty set. It queries the index as it stands. A search shortly after an edit can therefore return the old text of the edited file.
 
-```
-edit_code("src/foo.rs", ...)       → dirty_set: {"src/foo.rs"}
-semantic_search("find all traits") → reindex src/foo.rs → knn on fresh index
-```
+## How the index catches up
 
-## Properties
+- `index(action='build')` re-embeds changed files and then clears the dirty set.
+- The routing plugin starts a background index at `SessionStart` when the index is behind `HEAD`. See [Routing Plugin](routing-plugin.md).
 
-- **Zero write latency** — dirty set insertion is synchronous and sub-millisecond (one SHA-256 hash check).
-- **Idempotent** — multiple writes to the same file before a search collapse to a single re-embed.
-- **Non-blocking on failure** — if re-embedding fails (e.g. embedder unavailable), a warning is logged and the search continues with stale data.
-- **Scope** — only files written through codescout tools. External editor edits are not tracked (filesystem watcher is a separate future feature).
+## History
+
+An earlier design drained the dirty set at the start of every `semantic_search` call and re-embedded the changed files first. Commit `97b8a6aca` removed that code when it dropped the legacy code-search path.
