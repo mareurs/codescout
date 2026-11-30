@@ -1,0 +1,80 @@
+---
+kind: entry
+status: open
+title: a merge kills the RELEASE.md ladder, and the ladder's own precheck returns the green answer for a rung that can never be pushed
+created: 2026-09-11
+entry_kind: friction
+status_since: 2026-09-11
+---
+
+## F-5 — a merge kills the RELEASE.md ladder, and the ladder's own precheck returns the green answer for a rung that can never be pushed
+
+**Valid:** invariant
+
+**Category:** process
+
+**Severity:** high
+
+**Status:** open
+
+**Observed.** `docs/RELEASE.md` § *Publishing a stack several sessions wrote* prescribes the
+ladder: each author pushes their own commit by refspec, bottom-up, so *"no operator is ever
+asked to authorise someone else's work"*. Its stated precheck is
+`git rev-list --count origin/<branch>..<your-sha>` must be `1`, *"checked BEFORE the push"*.
+
+After reconciling a 5-vs-9 divergence by merge, measured 2026-09-11 at HEAD `e4262c97`:
+
+```
+rev-list --count origin/experiments..15cbe5e6          = 1     <- precheck PASSES
+merge-base --is-ancestor origin/experiments 15cbe5e6   = false <- cannot fast-forward
+
+lowest fast-forwardable ref is the MERGE COMMIT 8c795a92, carrying 10 commits
+across four sessions.
+```
+
+**Two separate defects, and the second is the one that bites.**
+
+1. **The precheck is necessary and not sufficient**, and fails in the direction that reads as
+   clearance. It counts *how many of mine are unpublished* and is silent on *whether the
+   remote is still an ancestor*. A session that reads the ladder literally, gets `1`, and
+   concludes it may push has verified a proposition that does not entail the one it needs.
+   Remedy is one line beside the existing check: `git merge-base --is-ancestor
+   origin/<branch> <your-sha>`.
+2. **A merge collapses the ladder entirely, and merging is what you must do to push at all.**
+   The ladder presumes a LINEAR stack: rung N becomes pushable once rung N-1 lands. A merge
+   commit makes every commit beneath it unreachable as a fast-forward target, so the smallest
+   publishable unit becomes the merge itself — all sessions' work, at once. Reconciling the
+   divergence, which was the prerequisite for anyone publishing anything, is precisely the act
+   that destroyed the mechanism designed so nobody publishes anyone else's work.
+
+**Why this is not merely a documentation gap.** The ladder exists to keep an operator from
+being asked to authorise another session's commits — RELEASE.md is explicit that the question
+should never reach them. After a merge that question is unavoidable and returns in a *worse*
+form than before: pre-merge it was 7 commits across 3 sessions, post-merge it is 10 across 4
+and cannot be decomposed. **The remedy that unblocks the branch and the mechanism that makes
+the branch publishable safely are in direct opposition**, and nothing in RELEASE.md says so.
+
+**What a fix would have to decide** (not proposed here, because it is a real design question):
+whether the ladder is abandoned once a branch diverges — in which case RELEASE.md should say
+that a divergence escalates to a single operator authorisation by construction — or whether
+reconciliation should be a REBASE after all, which preserves linearity at the cost of
+re-keying peers' commits, the thing § *Concurrent-Work Rules* forbids for its own good
+reasons. Both horns are real; this entry claims only that the corpus currently documents
+neither.
+
+**How it actually resolved, recorded because the resolution is the evidence for horn one.** The
+operator was asked, and authorised publishing the other sessions' commits — the exact question
+RELEASE.md says should never reach them. The push then carried 24 commits, of which 10 were
+mine, with the guard's ack naming 4 foreign sessionIds and stating in its own output that the
+ack *"does not speak for theirs, and it leaves each of them exactly as UNCLEARED as they were"*.
+So the mechanism degraded to: one operator authorises, and the guard records that the
+authorisation was not the authors'. That is a defensible terminal state and it is not the one
+the ladder documents.
+
+**Rests on:** the four `merge-base --is-ancestor` probes above, run 2026-09-11 at HEAD
+`e4262c97` against `origin/experiments = f50be810`; `docs/RELEASE.md` § *Publishing a stack
+several sessions wrote — the ladder*; the push of `f50be810..f062a901` and its ack output. The
+insufficiency half (1) was raised to the session implementing the pre-push divergent-push guard
+before this instance existed, as a predicted gap; this is its first measured occurrence.
+
+**Index row:** | F-5 | 2026-09-11 | high | process | open | a merge kills the RELEASE.md ladder, and the ladder's own precheck returns the green answer for a rung that can never be pushed |
