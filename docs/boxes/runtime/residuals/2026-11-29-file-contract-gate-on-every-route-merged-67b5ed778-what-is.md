@@ -2,7 +2,6 @@
 kind: entry
 status: open
 title: 'File contract gate on every route merged 67b5ed778: what is open and the review findings deferred'
-claimed_by: 71d13fb6-69a1-4c81-a031-75bc3b531573
 created: 2026-11-29
 direction: box
 entry_kind: residual
@@ -16,6 +15,8 @@ status_since: 2026-11-29
 The `files:` contract now gates every status write on every route: CLI `add`, `edit --status` and `close`; the MCP tool `memory(box=...)`; `promote` (its target add and its source close). The gate lives in `librarian::lifecycle::file_contract` and runs inside `box_set`, `box_close_with` and `file_entry_in`. Merged on experiments as 67b5ed778 (16 commits, not pushed). Plan: docs/superpowers/plans/2026-11-28-file-contract-the-mcp-gate-gap.md. It closes the gate-gap item of [[2026-11-28-file-contract-part-2-merged-14b04e19a-what-is-open-and-the]].
 
 Verified: full gate on the tree 2 commits before the merge (only four failures, all of which also fail on the main checkout, see below); on the merged tree clippy over all targets and 1880 lib tests (boxes::, lifecycle::, read_door) pass. Not covered: the three heavy Python suites, server-stack, the local ONNX tests (CI).
+
+**Triage 2026-11-30 (verified at the bytes).** Done on experiments by another session: the promote target remedy (56ce6f65a, `attach_via`, test `promote_refused_by_a_target_contract_names_the_attach_on_the_source_entry`), the stale hash line text (370edcae8), the `supersede` help now says the old-decision close is not gated, a documented decision (6f378178e), and the `doc(create)` rel_path bypass (bug fixed in quality/bugs). Fixed on branch fix/box-contract-residuals-20261130 (not merged): check no longer judges a `promoted` entry against the contract (the first bullet below). Still open: the `supersede` successor refusal still says "add `--attach X` to this call", and `supersede` takes no `--attach` (read, not reproduced; no test pins it). Not done, parked: `close_command` of promote, the edge cases and test gaps below.
 
 **Open, in order of cost**
 - A promoted source whose contract binds `promoted` and requires a file fails `check` afterwards: the gate counts the moved files at the close, `check` judges terminal entries with no planned files. Likely end state: `binds()` treats `promoted` as unbound for gate and check (the promote status constant moves into `lifecycle`).
