@@ -432,7 +432,7 @@ impl Tool for Artifact {
                         "anchor_commit": { "type": "string", "description": "git commit to anchor the event to" },
                         "head_commit": { "type": "string", "description": "HEAD commit at write time — pass it explicitly when the task produces no commit of its own" },
                         "parent_event_id": { "type": "string", "description": "parent event id for threading" },
-                        "resolves_intent_event_id": { "type": "string", "description": "intent event id this verdict resolves" },
+                        "resolves_intent_event_id": { "type": "string", "description": "an intent event id of this same document that this verdict resolves, once" },
                         "also_mutates": { "type": "array", "items": { "type": "string" }, "description": "additional documents mutated by this event, each a key or 16-hex id" },
                         "source": {
                             "type": "object",

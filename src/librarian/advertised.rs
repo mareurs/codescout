@@ -1,22 +1,22 @@
 //! The `doc` schema as `list_tools` advertises it: the full callable schema minus the actions
 //! that stay callable but are not listed, and minus the parameters only those actions read
-//! (`DOC_HIDDEN`). It also drops the nested properties only a hidden action honours
-//! (`DOC_HIDDEN_NESTED`) and edits the descriptions of kept properties so that none names a
-//! removed parameter (`DOC_TEXT_EDITS`). The callable schema keeps all of it.
+//! (`DOC_HIDDEN`), and edits the descriptions of kept properties so that none names a removed
+//! parameter (`DOC_TEXT_EDITS`). The callable schema keeps all of it.
 
 use serde_json::Value;
 use std::collections::BTreeSet;
 
 /// The `doc` actions that stay callable but are not advertised, each with the parameters only
-/// that action reads. A parameter that a visible action also reads is absent: `augment` is read
-/// by `create`, so it stays although its label names the `augment` action only.
+/// that action reads. A parameter that a visible action also reads is absent. `augment` is read by
+/// `create` too, but `create` only refuses it, so it leaves with the action: the call still parses
+/// and answers the one-line refusal.
 pub(crate) const DOC_HIDDEN: &[(&str, &[&str])] = &[
     ("state_at", &["commit", "timestamp"]),
     ("rekey_prefix", &["from", "to"]),
     ("link", &["src_id", "dst_id", "rel"]),
     ("graph", &["depth", "rels", "include_events"]),
     ("event_list", &["kinds", "since", "until"]),
-    ("augment", &["merge"]),
+    ("augment", &["merge", "augment"]),
 ];
 
 /// Text edits to the descriptions of kept properties, applied to the advertised schema only: each
@@ -41,44 +41,18 @@ pub(crate) const DOC_TEXT_EDITS: &[(&str, &str, &str)] = &[
         " and rekey_prefix rewrites the ledger's markdown and the sidecar it declares.",
         ".",
     ),
-    (
-        "augment",
-        "augment: refused. The augmentation is a sidecar file under docs/augmentations/ that the document declares with `expects_augmentation:`; write that file and commit it. create refuses `augment` for the same reason.",
-        "create: refused, since the augmentation is a sidecar file under docs/augmentations/ that the document declares with `expects_augmentation:`.",
-    ),
 ];
 
-/// Properties inside an object property that only a hidden action honours, each as (parent,
-/// child). `augment` is an object that `create` reads, and `create` refuses its `params_path`
-/// (it is "only honored by doc(action=augment)"), so the advertised object does not offer it.
-/// The callable schema keeps it for the `augment` action.
-pub(crate) const DOC_HIDDEN_NESTED: &[(&str, &str)] = &[("augment", "params_path")];
-
 /// The schema `list_tools` advertises for `tool_name`: `schema` itself, except for `doc`, which
-/// loses the actions of [`DOC_HIDDEN`] and the parameters only they read, then the nested
-/// properties of [`DOC_HIDDEN_NESTED`], and has the text edits of [`DOC_TEXT_EDITS`] applied to
-/// the descriptions that stay.
+/// loses the actions of [`DOC_HIDDEN`] and the parameters only they read, and has the text
+/// edits of [`DOC_TEXT_EDITS`] applied to the descriptions that stay.
 pub(crate) fn advertised_schema(tool_name: &str, schema: Value) -> Value {
     if tool_name == "doc" {
-        let schema = without_nested(without_actions(schema, DOC_HIDDEN), DOC_HIDDEN_NESTED);
+        let schema = without_actions(schema, DOC_HIDDEN);
         apply_text_edits(schema, DOC_TEXT_EDITS)
     } else {
         schema
     }
-}
-
-/// Remove each (parent, child) property from the `properties` of the object property `parent`.
-/// An absent parent, or a parent with no `properties`, changes nothing.
-fn without_nested(mut schema: Value, hidden: &[(&str, &str)]) -> Value {
-    for (parent, child) in hidden {
-        if let Some(props) = schema
-            .pointer_mut(&format!("/properties/{parent}/properties"))
-            .and_then(Value::as_object_mut)
-        {
-            props.remove(*child);
-        }
-    }
-    schema
 }
 
 /// Apply each (path, find, replace) edit to the `description` at that path. A path that is
@@ -101,8 +75,7 @@ fn apply_text_edits(mut schema: Value, edits: &[(&str, &str, &str)]) -> Value {
 /// property. The label is the text before the first `:` of its `description`, split on `/`; the
 /// text after the `:` is left as it was.
 ///
-/// A label that stripping would empty is left whole. That happens to `augment` only: its label
-/// names the `augment` action alone, but `create` (advertised) reads it too.
+/// A label that stripping would empty is left whole.
 fn without_actions(mut schema: Value, hidden: &[(&str, &[&str])]) -> Value {
     let hidden_actions: BTreeSet<&str> = hidden.iter().map(|(a, _)| *a).collect();
     let removed: BTreeSet<&str> = hidden
@@ -238,7 +211,7 @@ mod tests {
     }
 
     #[test]
-    fn the_removed_properties_are_exactly_the_fourteen() {
+    fn the_removed_properties_are_exactly_the_fifteen() {
         let removed: BTreeSet<String> = names(&callable())
             .difference(&names(&advertised()))
             .cloned()
@@ -258,11 +231,12 @@ mod tests {
             "since",
             "until",
             "merge",
+            "augment",
         ]
         .iter()
         .map(|s| s.to_string())
         .collect();
-        assert_eq!(expected.len(), 14);
+        assert_eq!(expected.len(), 15);
         assert_eq!(removed, expected);
     }
 
@@ -271,7 +245,7 @@ mod tests {
         let adv = advertised();
         let adv_names = names(&adv);
         for p in [
-            "id", "augment", "event", "scope", "limit", "force", "entry", "patch", "filter",
+            "id", "event", "scope", "limit", "force", "entry", "patch", "filter",
         ] {
             assert!(adv_names.contains(p), "`{p}` must stay advertised");
         }
@@ -303,12 +277,9 @@ mod tests {
                 );
             }
         }
-        // `scope` read `find:` and `force` read `update/delete/rekey_prefix:`;
-        // `augment` read `augment:`, a label that stripping would empty, and a text edit gives it
-        // the label of the action that reads it.
+        // `scope` read `find:` and `force` read `update/delete/rekey_prefix:`.
         assert_eq!(label(&adv, "scope"), ["find"]);
         assert_eq!(label(&adv, "force"), ["update", "delete"]);
-        assert_eq!(label(&adv, "augment"), ["create"]);
         // The text after the label is untouched where no text edit applies.
         let before = full["properties"]["scope"]["description"].as_str().unwrap();
         let after = adv["properties"]["scope"]["description"].as_str().unwrap();
@@ -319,11 +290,10 @@ mod tests {
     }
 
     #[test]
-    fn the_one_known_label_gap_is_pinned() {
-        let expected: BTreeSet<String> = ["augment".to_string()].into();
+    fn no_label_gap_remains() {
         assert_eq!(
             label_gap(),
-            expected,
+            BTreeSet::new(),
             "a property labelled with hidden actions only is absent from DOC_HIDDEN: read R2 \
              (the spec's rule for which parameters leave) and add it to the table, or, if a \
              visible action reads it, give its description an entry in DOC_TEXT_EDITS that \
@@ -399,46 +369,6 @@ mod tests {
         );
         assert_eq!(out["properties"]["n"], schema["properties"]["n"]);
         assert_eq!(apply_text_edits(json!({}), edits), json!({}));
-    }
-
-    /// A nested property that only a hidden action honours is in the callable schema and not in
-    /// the advertised one, and the rest of its object stays. Odd shapes change nothing.
-    #[test]
-    fn a_nested_property_only_a_hidden_action_honours_is_not_advertised() {
-        use serde_json::json;
-        assert!(
-            !DOC_HIDDEN_NESTED.is_empty(),
-            "anti-vacuity: the table has entries"
-        );
-        let full = callable();
-        let adv = advertised();
-        for (parent, child) in DOC_HIDDEN_NESTED {
-            let at = format!("/properties/{parent}/properties/{child}");
-            assert!(
-                full.pointer(&at).is_some(),
-                "`{parent}.{child}` is read by a hidden action, so the callable schema keeps it"
-            );
-            assert!(
-                adv.pointer(&at).is_none(),
-                "`{parent}.{child}` must not be advertised"
-            );
-            let siblings = adv
-                .pointer(&format!("/properties/{parent}/properties"))
-                .and_then(Value::as_object)
-                .map_or(0, |m| m.len());
-            assert!(
-                siblings > 3,
-                "`{parent}` keeps its other fields, found {siblings}"
-            );
-        }
-        let hidden: &[(&str, &str)] = &[("p", "c"), ("absent", "c")];
-        let schema = json!({"properties": {"p": {"properties": {"c": {}, "k": {}}}, "q": {}}});
-        let out = without_nested(schema, hidden);
-        assert_eq!(
-            out,
-            json!({"properties": {"p": {"properties": {"k": {}}}, "q": {}}})
-        );
-        assert_eq!(without_nested(json!({}), hidden), json!({}));
     }
 
     #[test]
