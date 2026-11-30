@@ -22,7 +22,6 @@ const WRITERS: &[&str] = &[
 
 /// The writers not yet converted. Each later task deletes its path from this list.
 const EXEMPT: &[&str] = &[
-    "src/librarian/tools/append_entry_derived.rs",
     "src/librarian/tools/update.rs",
     "src/librarian/tools/lifecycle_anchors.rs",
     "src/librarian/tools/delete.rs",
@@ -107,19 +106,15 @@ fn the_scan_sees_live_code_after_a_cfg_test_seam_and_ignores_the_test_module() {
     assert_eq!(forbidden_in(after_seam_then_module), None);
 }
 
-/// The two writers whose test seams used to hide their live catalog use stay exempt, and the scan
-/// sees that use in each.
+/// The writer whose test seam used to hide its live catalog use stays exempt, and the scan sees
+/// that use in it.
 #[test]
 fn the_scan_sees_the_catalog_use_of_the_writers_with_a_test_seam() {
-    for rel in [
-        "src/librarian/tools/append_entry_derived.rs",
-        "src/librarian/tools/event_create.rs",
-    ] {
-        assert!(EXEMPT.contains(&rel), "{rel} is still exempt");
-        let text = std::fs::read_to_string(repo_file(rel)).unwrap();
-        assert!(
-            forbidden_in(&text).is_some(),
-            "{rel}: the scan sees its live catalog use"
-        );
-    }
+    let rel = "src/librarian/tools/event_create.rs";
+    assert!(EXEMPT.contains(&rel), "{rel} is still exempt");
+    let text = std::fs::read_to_string(repo_file(rel)).unwrap();
+    assert!(
+        forbidden_in(&text).is_some(),
+        "{rel}: the scan sees its live catalog use"
+    );
 }

@@ -544,9 +544,9 @@ async fn a_derived_create_on_a_stopped_checkout_writes_no_row() {
 }
 
 /// R19, R25 (Task 12): documents a stopped checkout's create wrote with no row are rowed on demand
-/// by the typed writes that need a row: `append_entry` with a cite (its `entry_cite` rows need the
-/// ledger's row), `event_create` and `link` by key succeed, and the old catalog grows by exactly the
-/// row of each document they touch, at its own path.
+/// by the typed writes that still need a row: `event_create` by key succeeds and the old catalog
+/// grows by exactly the row of the document it touches, at its own path. `append_entry` with a cite
+/// and `link` by key succeed and write no row.
 #[tokio::test]
 async fn a_typed_write_after_a_rowless_create_rows_the_document_on_demand() {
     const LOG: &str = "docs/trackers/log.md";
@@ -585,8 +585,8 @@ async fn a_typed_write_after_a_rowless_create_rows_the_document_on_demand() {
         )
         .await
         .unwrap_or_else(|e| panic!("append_entry by key: {e:#}"));
-    assert_eq!(rowed(&ctx), vec![LOG.to_string()]);
-    assert_eq!(count(&ctx, "artifact"), 1);
+    assert!(rowed(&ctx).is_empty(), "append_entry writes no row");
+    assert_eq!(count(&ctx, "artifact"), 0);
 
     Artifact
         .call(
@@ -596,11 +596,8 @@ async fn a_typed_write_after_a_rowless_create_rows_the_document_on_demand() {
         )
         .await
         .unwrap_or_else(|e| panic!("event_create by key: {e:#}"));
-    assert_eq!(
-        rowed(&ctx),
-        vec!["docs/made.md".to_string(), LOG.to_string()]
-    );
-    assert_eq!(count(&ctx, "artifact"), 2);
+    assert_eq!(rowed(&ctx), vec!["docs/made.md".to_string()]);
+    assert_eq!(count(&ctx, "artifact"), 1);
 
     Artifact
         .call(
@@ -611,14 +608,11 @@ async fn a_typed_write_after_a_rowless_create_rows_the_document_on_demand() {
         .unwrap_or_else(|e| panic!("link by key: {e:#}"));
     assert_eq!(
         rowed(&ctx),
-        vec![
-            "docs/made.md".to_string(),
-            "docs/other.md".to_string(),
-            LOG.to_string()
-        ]
+        vec!["docs/made.md".to_string()],
+        "link writes no row"
     );
-    assert_eq!(count(&ctx, "artifact"), 3);
-    assert_eq!(count(&ctx, "artifact_link"), 1);
+    assert_eq!(count(&ctx, "artifact"), 1);
+    assert_eq!(count(&ctx, "artifact_link"), 0);
 }
 
 /// E8-1a: a create writes the file and nothing else, also where the checkout's old-catalog rows are

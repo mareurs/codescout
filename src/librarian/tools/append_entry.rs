@@ -555,17 +555,7 @@ mod tests {
         assert_eq!(out["cites"], json!(["[[art2]]"]));
         let text = read(&root, LEDGER);
         assert!(text.contains("b\n\n**Cites:** [[art2]]\n"), "{text}");
-        let rows: i64 = ctx
-            .catalog
-            .lock()
-            .conn
-            .query_row(
-                "SELECT COUNT(*) FROM entry_cite WHERE src_local = 'R-2' AND origin = 'write'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(rows, 1);
+        assert_eq!(count(&ctx, "entry_cite"), 0, "a cite writes no old row");
     }
 
     #[tokio::test]

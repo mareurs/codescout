@@ -405,7 +405,7 @@ impl Tool for Artifact {
                 "cites": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "append_entry: citations (16-hex id of a document of this checkout, `<slug>:<local>`, or unique rel_path), each written into the entry as grammar text and recorded as an edge. Unresolvable, ambiguous or shared-key refs abort the call; another repository's 16-hex id is refused."
+                    "description": "append_entry: citations (16-hex id of a document of this checkout, or unique rel_path), each written into the entry as grammar text and recorded as an edge. Unresolvable, ambiguous or shared-key refs abort the call; another repository's 16-hex id is refused."
                 },
                 "anchor_heading": {
                     "type": "string",

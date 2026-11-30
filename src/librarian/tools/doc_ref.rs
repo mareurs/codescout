@@ -1001,7 +1001,7 @@ mod tests {
                 );
             }
             let rows = link_rows(&ctx_a, &root_a);
-            assert!(!rows.is_empty(), "{rel}: the link left no row");
+            assert!(rows.is_empty(), "{rel}: a link writes no old-catalog row");
             assert_eq!(link_rows(&ctx_b, &root_b), rows, "{rel}: link rows");
         }
     }
