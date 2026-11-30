@@ -15,8 +15,8 @@ status_since: 2026-11-26
 **Status:** done-archived
 **Phase:** 3
 **Bug:** [[2026-08-15-worktree-memory-set-and-subproject-topology-diverge]]
-**Next:** CLOSED + POINTER REPAIRED. The old id the id in the fenced block below resolves to nothing (`unknown artifact id`) — orphaned when the bug was archived, since id = sha256(abs_path). Real bug is [[2026-08-15-worktree-memory-set-and-subproject-topology-diverge]], docs/issues/archive/2026-08-15-worktree-memory-set-and-subproject-topology-diverge.md, status `mitigated`. Row said `open` while its pointer was dead in both senses.
-**Status note:** open → **done-archived** 2026-09-13 — bug is `mitigated` + archived. **Pointer repaired in the same pass:** the old id `the id in the fenced block below` resolved to nothing (`unknown artifact id`), orphaned when the file was archived, since `id = sha256(abs_path)`
+**Next:** CLOSED + POINTER REPAIRED. The old id of [[2026-08-15-worktree-memory-set-and-subproject-topology-diverge]] (in the fenced block below) resolves to nothing (`unknown artifact id`) — orphaned when the bug was archived, since id = sha256(abs_path). Real bug is [[2026-08-15-worktree-memory-set-and-subproject-topology-diverge]], docs/issues/archive/2026-08-15-worktree-memory-set-and-subproject-topology-diverge.md, status `mitigated`. Row said `open` while its pointer was dead in both senses.
+**Status note:** open → **done-archived** 2026-09-13 — bug is `mitigated` + archived. **Pointer repaired in the same pass:** the old id of [[2026-08-15-worktree-memory-set-and-subproject-topology-diverge]] (in the fenced block below) resolved to nothing (`unknown artifact id`), orphaned when the file was archived, since `id = sha256(abs_path)`
 
 ### BL-16 — worktree activation diverges memory set and sub-project topology
 

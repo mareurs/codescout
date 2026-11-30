@@ -11,7 +11,7 @@ status_since: 2026-11-26
 ---
 
 **Old id:** BL-75
-**Next:** Nothing owed on this row. The one actionable residual is now its own bug (`the id in the fenced block below`, `IC-15`) carrying a refuse-vs-honour decision; the other two are blocked on `IC-17`'s owner field and on Claude Code sending no `progressToken`.
+**Next:** Nothing owed on this row. The one actionable residual is now its own bug ([[2026-09-12-append-entry-drops-section-and-index-row-on-the-params-path]] (old id in the fenced block below), `IC-15`) carrying a refuse-vs-honour decision; the other two are blocked on `IC-17`'s owner field and on Claude Code sending no `progressToken`.
 **Phase:** 3
 **Status:** done
 **Status note:** **done** 2026-09-12 — both passes plus a verification pass over the actionable bucket. Live and archived records triaged; `unverified:` has two machine states and needs three, so the count is partly an artifact of a missing discharged marker. Verifying the still-live bucket against CODE flipped one of four — the loudest — to correctly-parked: a deliberate design decision reads exactly like an unfixed gap in its author's own words
