@@ -90,6 +90,90 @@ pub(crate) async fn run_project_sync(
     state_arc: Arc<Mutex<IndexingState>>,
     sync_abort_for_task: Arc<Mutex<Option<tokio::task::AbortHandle>>>,
 ) {
+    run_project_sync_with(job, state_arc, sync_abort_for_task, sync_once).await
+}
+
+/// The embedding and the store: builds the client and runs `sync_project`, or `sync_worktree`
+/// in a linked worktree. The one part of a project sync that needs an embedder.
+async fn sync_once(
+    root: PathBuf,
+    project_id: String,
+    force: bool,
+    ignore_patterns: Vec<String>,
+) -> anyhow::Result<(crate::retrieval::sync::SyncReport, String)> {
+    tracing::info!("constructing RetrievalClient::from_env");
+    let client = crate::retrieval::client::RetrievalClient::from_env(Some(&root)).await?;
+
+    // A linked worktree gets its own delta sync: reuse main's vectors
+    // for byte-identical files, embed only what differs under
+    // `<main>@<worktree>`, and record the paths main must not be asked
+    // for. `sync_worktree` is reachable ONLY from this path -- never
+    // from `semantic_search`, which stays a pure read with no intent
+    // gate for an embedder failure to surface under.
+    if let Some(main_repo) =
+        crate::prompts::detect_worktree_info(&root).and_then(|info| info.main_repo)
+    {
+        // Both ids derived together, once -- see `worktree_ids`'s doc
+        // comment. `semantic_search`'s query-side branch must land on
+        // the exact same `delta_id`, so this is the ONE call both
+        // sides go through.
+        let (main_project_id, delta_id) = crate::retrieval::sync::worktree_ids(&main_repo, &root);
+        let collection = client.config.collection("code_chunks");
+        tracing::info!(
+            main_repo = ?main_repo,
+            main_project_id = %main_project_id,
+            "worktree detected -- syncing delta against main instead of sync_project"
+        );
+        let report = crate::retrieval::sync::sync_worktree(
+            client.code_store.as_ref(),
+            &root,
+            &main_project_id,
+            &collection,
+            &*client.embedder,
+            force,
+            &ignore_patterns,
+            None,
+            // Production: snapshot the live process inside sync_worktree.
+            None,
+        )
+        .await?;
+
+        // Report what the operator can't see from added/deleted alone:
+        // the delta's total chunk count and how many paths main is now
+        // excluded from serving.
+        let (delta_chunks, _) = client
+            .project_index_stats(&collection, &delta_id)
+            .await
+            .unwrap_or((0, 0));
+        let dirty_count = crate::retrieval::index_state::read_index_state(&root)
+            .map(|s| s.dirty_paths.len())
+            .unwrap_or(0);
+        Ok((
+            report,
+            format!(" delta_chunks={delta_chunks} dirty_paths={dirty_count}"),
+        ))
+    } else {
+        tracing::info!("RetrievalClient ready, calling sync_project");
+        let opts = crate::retrieval::sync::SyncOpts {
+            force_reindex: force,
+            record_index_state: true,
+            ignore_patterns: ignore_patterns.clone(),
+            ..Default::default()
+        };
+        let report = client.sync_project(&project_id, &root, opts).await?;
+        Ok((report, String::new()))
+    }
+}
+
+async fn run_project_sync_with<F, Fut>(
+    job: ProjectSyncJob,
+    state_arc: Arc<Mutex<IndexingState>>,
+    sync_abort_for_task: Arc<Mutex<Option<tokio::task::AbortHandle>>>,
+    sync: F,
+) where
+    F: FnOnce(PathBuf, String, bool, Vec<String>) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<(crate::retrieval::sync::SyncReport, String)>>,
+{
     let ProjectSyncJob {
         root,
         project_id,
@@ -106,72 +190,7 @@ pub(crate) async fn run_project_sync(
 
     tracing::info!("sync task entered");
     crate::heartbeat::note_background_op(&format!("index:{project_id}"));
-    let sync_result: anyhow::Result<(crate::retrieval::sync::SyncReport, String)> = async {
-        tracing::info!("constructing RetrievalClient::from_env");
-        let client = crate::retrieval::client::RetrievalClient::from_env(Some(&root)).await?;
-
-        // A linked worktree gets its own delta sync: reuse main's vectors
-        // for byte-identical files, embed only what differs under
-        // `<main>@<worktree>`, and record the paths main must not be asked
-        // for. `sync_worktree` is reachable ONLY from this path -- never
-        // from `semantic_search`, which stays a pure read with no intent
-        // gate for an embedder failure to surface under.
-        if let Some(main_repo) =
-            crate::prompts::detect_worktree_info(&root).and_then(|info| info.main_repo)
-        {
-            // Both ids derived together, once -- see `worktree_ids`'s doc
-            // comment. `semantic_search`'s query-side branch must land on
-            // the exact same `delta_id`, so this is the ONE call both
-            // sides go through.
-            let (main_project_id, delta_id) =
-                crate::retrieval::sync::worktree_ids(&main_repo, &root);
-            let collection = client.config.collection("code_chunks");
-            tracing::info!(
-                main_repo = ?main_repo,
-                main_project_id = %main_project_id,
-                "worktree detected -- syncing delta against main instead of sync_project"
-            );
-            let report = crate::retrieval::sync::sync_worktree(
-                client.code_store.as_ref(),
-                &root,
-                &main_project_id,
-                &collection,
-                &*client.embedder,
-                force,
-                &ignore_patterns,
-                None,
-                // Production: snapshot the live process inside sync_worktree.
-                None,
-            )
-            .await?;
-
-            // Report what the operator can't see from added/deleted alone:
-            // the delta's total chunk count and how many paths main is now
-            // excluded from serving.
-            let (delta_chunks, _) = client
-                .project_index_stats(&collection, &delta_id)
-                .await
-                .unwrap_or((0, 0));
-            let dirty_count = crate::retrieval::index_state::read_index_state(&root)
-                .map(|s| s.dirty_paths.len())
-                .unwrap_or(0);
-            Ok((
-                report,
-                format!(" delta_chunks={delta_chunks} dirty_paths={dirty_count}"),
-            ))
-        } else {
-            tracing::info!("RetrievalClient ready, calling sync_project");
-            let opts = crate::retrieval::sync::SyncOpts {
-                force_reindex: force,
-                record_index_state: true,
-                ignore_patterns: ignore_patterns.clone(),
-                ..Default::default()
-            };
-            let report = client.sync_project(&project_id, &root, opts).await?;
-            Ok((report, String::new()))
-        }
-    }
-    .await;
+    let sync_result = sync(root, project_id.clone(), force, ignore_patterns).await;
 
     // Drop the MutexGuard before any `.await` — MutexGuard is !Send.
     {
