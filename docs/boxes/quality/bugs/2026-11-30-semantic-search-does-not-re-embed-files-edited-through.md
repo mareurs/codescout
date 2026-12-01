@@ -1,11 +1,12 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: semantic_search does not re-embed files edited through codescout's own write tools; the dirty set has no reader
 anchors:
 - src/agent/mod.rs#Agent/drain_dirty_files sha256:75ac266f46280ce6817352bca0639d890b8d0a9ff34eb87b9656b2906a7ad79d
 - src/tools/semantic/semantic_search.rs#SemanticSearch/call sha256:0feac65f57a1e7e2242085a9a840f023280abf277214d267953451fd376b74ca
 claimed_by: claude-2026-12-01-auto-reindex, worktree .worktrees/auto-reindex-on-edit-20261201
+closed: 2026-12-01
 created: 2026-11-30
 entry_kind: bug
 log:
@@ -14,6 +15,7 @@ log:
 - '2026-12-01 edited:claimed_by codescout:anonymous'
 - '2026-12-01 taken -> landed codescout:anonymous'
 - '2026-12-01 edited:unverified codescout:anonymous'
+- '2026-12-01 landed -> fixed codescout:anonymous'
 related: []
 severity: medium
 status_since: 2026-12-01
