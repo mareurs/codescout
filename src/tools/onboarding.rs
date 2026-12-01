@@ -2,7 +2,7 @@
 //! memory state) and produces a system prompt draft plus a subagent prompt
 //! for exploring the project.
 
-use crate::hardware::{detect_hardware_context, model_options_for_hardware};
+use crate::hardware::{detect_hardware_context, model_options_for_hardware, recommended_option};
 use crate::librarian::identity::repo_name::{self, NameError, RepoName, REPO_FILE_REL};
 use crate::prompts::builders::{
     build_buffered_onboarding_instructions, build_buffered_refresh_instructions, build_heading_map,
@@ -1835,10 +1835,7 @@ async fn perform_full_onboarding(
     // `id` string here is what let the former `id: "url"` sentinel reach
     // `[embeddings].model`; `OptionTarget` splits them so a server option
     // configures `url` and a model option configures `model`.
-    let recommended_embeddings = model_options
-        .first()
-        .expect("model_options_for_hardware guarantees ≥1 entry")
-        .embeddings_section();
+    let recommended_embeddings = recommended_option(&model_options).embeddings_section();
 
     // Create .codescout/project.toml if it doesn't exist
     let config_dir = root.join(".codescout");

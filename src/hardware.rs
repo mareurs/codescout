@@ -326,6 +326,19 @@ pub(crate) fn model_options_for(
     options
 }
 
+/// The entry onboarding writes into `[embeddings]`: the one marked `recommended`, never the first.
+///
+/// The two differ in a remote-only build: the first entry is the hosted OpenAI one (`available:
+/// false`, "your code is sent to OpenAI") and the recommended one is the external server. Choosing
+/// by position wrote `openai:text-embedding-3-small` into a new project that nobody had asked about.
+/// `model_options_exactly_one_recommended` holds the invariant this relies on.
+pub fn recommended_option(options: &[ModelOption]) -> &ModelOption {
+    options
+        .iter()
+        .find(|o| o.recommended)
+        .expect("model_options_for guarantees exactly one recommended entry")
+}
+
 /// Extract a `host:port` string suitable for `TcpStream::connect` from an
 /// Ollama host URL like `http://localhost:11434`.
 pub(crate) fn ollama_tcp_addr(host: &str) -> String {
@@ -507,8 +520,8 @@ pub async fn detect_hardware_context() -> HardwareContext {
 #[cfg(test)]
 mod tests {
     use super::{
-        model_options_for, model_options_for_hardware, ollama_tcp_addr, CompiledBackends, GpuInfo,
-        HardwareContext, OptionTarget,
+        model_options_for, model_options_for_hardware, ollama_tcp_addr, recommended_option,
+        CompiledBackends, GpuInfo, HardwareContext, OptionTarget,
     };
 
     /// Both backends compiled — the shipped `default` feature set.
@@ -653,7 +666,34 @@ mod tests {
         }
     }
 
-    /// `onboarding.rs` calls `.first().expect(...)`, so an empty list is a panic
+    /// Onboarding writes the recommended entry, not the first. In a remote-only build without Ollama
+    /// the first entry is the hosted OpenAI one and the recommended one is the external server, so a
+    /// choice by position put `openai:text-embedding-3-small` into a new `project.toml`.
+    #[test]
+    fn onboarding_takes_the_recommended_entry_and_never_a_hosted_model_by_position() {
+        for backends in [BOTH, NEITHER, REMOTE_ONLY] {
+            for ctx in [
+                host(true, Some(rtx3080()), 32, 16),
+                host(false, None, 8, 4),
+                host(true, None, 16, 8),
+            ] {
+                let opts = model_options_for(&ctx, backends);
+                let chosen = recommended_option(&opts);
+                assert!(chosen.recommended, "{backends:?}: {:?}", chosen.label);
+                let model = chosen.embeddings_section().model;
+                assert!(
+                    !model.as_deref().is_some_and(|m| m.starts_with("openai:")),
+                    "{backends:?}: onboarding would write the hosted model {model:?}"
+                );
+            }
+        }
+        // Why `.first()` was wrong: here the first entry is the hosted one.
+        let opts = model_options_for(&host(false, None, 8, 4), REMOTE_ONLY);
+        assert_eq!(opts[0].label, "OpenAI API");
+        assert_eq!(recommended_option(&opts).label, "External server");
+    }
+
+    /// `recommended_option` expects an entry, so an empty list is a panic
     /// at onboarding time rather than a missing recommendation. The lean lane
     /// compiles neither backend, so this combination really ships.
     #[test]
