@@ -125,8 +125,8 @@ under the agent's current sub-project. The current project resolves from
 cwd → nearest `.git` ancestor → workspace root from the global `librarian/workspace.toml`
 (in your user config directory).
 
-`librarian(action="reindex")` follows the same default: at `scope="project"` it works on the
-current sub-project only.
+`librarian(action="reindex")` follows the same default: at `scope="project"` it embeds the derived
+index of the current checkout and fills its commit history.
 
 | Scope | Coverage |
 |-------|----------|

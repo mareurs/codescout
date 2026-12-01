@@ -3245,16 +3245,16 @@ fn check_missing_file(id: &str, abs_path: &str) -> Option<Violation> {
 /// `doc(action="update")` writes the file at `:688` and upserts the row at `:725`.
 /// When the catalog half fails, the row keeps the pre-edit `file_sha256` while the
 /// file carries the edit. That state is reachable (a second connection holding
-/// `BEGIN IMMEDIATE` past the 5 s `busy_timeout` produces it), repairable by
-/// `reindex`, and — until this check — reported by nothing. `missing_file` is
+/// `BEGIN IMMEDIATE` past the 5 s `busy_timeout` produces it), and — until this
+/// check — reported by nothing. `missing_file` is
 /// adjacent and does not cover it: a changed file is present.
 /// (`docs/issues/archive/2026-09-16-a-catalog-row-behind-its-file-is-repairable-but-invisible.md`)
 ///
 /// **Named for what it OBSERVES, not for the bug that prompted it.** A failed
 /// `update` and a write that never reaches the catalog at all — `edit_file`, native
 /// `Edit`, `git checkout` — produce the identical row, and measured 2026-09-16 the
-/// corpus is dominated by the second. The repair is `reindex` either way, so the
-/// finding is useful for both; calling it `failed_update_divergence` would publish a
+/// corpus is dominated by the second. The finding is useful for both (no reindex
+/// rewrites an old-catalog row now); calling it `failed_update_divergence` would publish a
 /// value correct in one frame under a name asserting another (`IC-24`).
 ///
 /// **No `file_mtime` pre-filter, deliberately, and the bug file proposed one.**
@@ -3326,7 +3326,8 @@ fn check_row_behind_file(
         abs_path,
         format!(
             "catalog holds {} but the file hashes to {} — the row and the file describe \
-             different content; run librarian(action=\"reindex\") to reconcile it",
+             different content. No reindex rewrites an old-catalog row; a checkout that has opted in \
+             reads the file, so the stale row matters only to a reader of the old catalog",
             &stored_sha[..stored_sha.len().min(12)],
             &on_disk[..on_disk.len().min(12)]
         ),
@@ -3495,8 +3496,8 @@ fn check_frontmatter_status_matches_catalog(
              REPAIRED: which side is right is not decidable from here — a write path that moved \
              the row without writing the file leaves the FILE correct, while a hand-edit the \
              catalog never saw leaves the ROW correct. Establish which changed last, then \
-             `doc(action=\"update\", id=\"{id}\", patch={{\"status\": \"...\"}})`, which is the \
-             call that round-trips to both."
+             edit the frontmatter `status:` of the file to the right value (`doc(action=\"update\")` \
+             is refused on a checkout that has not opted in)."
         ),
     ))
 }
@@ -5687,7 +5688,7 @@ fn scan_augmentation_declared_but_absent(
         // a machine that still holds the row. Reporting both under one detail would hide that.
         //
         // A third state: the declared path is REFUSED (it leaves the repository, lexically or
-        // through a link). `reindex` refuses it too, so "Run reindex" would be wrong advice, and
+        // through a link). No reindex attaches it, so "Run reindex" would be wrong advice, and
         // `root.join(rel).is_file()` followed the link and called an outside file "present".
         let refusal: Option<String> = sidecar_rel.as_deref().and_then(|rel| {
             let root =
@@ -5885,7 +5886,7 @@ fn scan_sidecar_shape_drift(
                     } else {
                         format!(
                         "`{rel}` is declared and present but does not parse: {e:#}. Nothing else \
-                             reports this — `reindex` skips an artifact that already has a row, so a \
+                             reports this — no reindex reads it, so a \
                              corrupt committed shape stays unread until the machine holding the row \
                              loses it, which is the one moment it is needed. Repair the YAML by hand, \
                              or delete it and re-run librarian(action=\"doctor\", \
@@ -8045,9 +8046,9 @@ mod tests {
         assert_eq!(v.check, "row_behind_file");
         assert_eq!(v.artifact_id.as_deref(), Some("a1"));
         assert!(
-            v.detail.contains("reindex"),
-            "the finding must name the REPAIR and not only the fault — the whole point of \
-             the check is that the recovery already exists and nothing triggers it. Got: {}",
+            !v.detail.contains("run librarian(action=\"reindex\")"),
+            "no reindex rewrites an old-catalog row, so the finding must not send the reader \
+             to one. Got: {}",
             v.detail
         );
     }
@@ -19427,8 +19428,7 @@ root = "work/elsewhere/ghost"
         );
     }
 
-    /// Reported separately because NOTHING else can see it: `reindex` skips an artifact that
-    /// already has a row, so a corrupt committed shape sits unread until the machine holding
+    /// Reported separately because NOTHING else can see it: no reindex reads a committed sidecar, so a corrupt committed shape sits unread until the machine holding
     /// the row loses it — the one moment it is needed. R-133: an alarm on a path nobody walks.
     #[test]
     fn a_corrupt_sidecar_is_reported_rather_than_read_as_agreement() {

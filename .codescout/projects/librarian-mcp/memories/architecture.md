@@ -72,7 +72,7 @@ src/
    tree: it lists the `.md` files, computes SHA-256, parses frontmatter and classifies via
    first-match glob. No `artifact` row is written.
 3. `reindex` (`tools/reindex_derived.rs`) embeds the chunks of that index whose marker does not
-   hold the current input hash, concurrently (`EMBED_CONCURRENCY=4`) via `codescout_embed`, and
+   hold the current input hash, concurrently (`svc.concurrency()`: `LIBRARIAN_EMBED_CONCURRENCY`, default 1) via `codescout_embed`, and
    writes the vectors to the derived vector store
 
 ## Data Flow: Query (artifact_find)

@@ -69,7 +69,7 @@ impl ChunkGrain {
     ///
     /// **Only a literal `false` opts out.** Absent file / unparseable TOML /
     /// missing key / wrong type all resolve to the default: a config typo must
-    /// not fail a write. Since the default flipped, that silence now fails
+    /// not fail the caller. Since the default flipped, that silence now fails
     /// SAFE — a mistyped opt-out costs embedding time and leaves search working,
     /// where under the old default it cost a third of the corpus its vectors.
     ///

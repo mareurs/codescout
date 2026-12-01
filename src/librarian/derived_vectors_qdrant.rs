@@ -18,14 +18,13 @@ use crate::retrieval::artifact::artifact_point_id;
 use crate::retrieval::qdrant::QdrantWrap;
 
 /// The kind part of every derived collection's name, after the config's collection prefix. It must
-/// stay disjoint from [`ARTIFACT_COLLECTION_PREFIX`]: the old cross-project fan-outs enumerate
-/// collections by that prefix and would sweep the derived ones in.
+/// stay disjoint from [`ARTIFACT_COLLECTION_PREFIX`], so a listing by that prefix never sweeps the derived ones in.
 ///
 /// [`ARTIFACT_COLLECTION_PREFIX`]: super::derived_vectors::ARTIFACT_COLLECTION_PREFIX
 pub const DERIVED_COLLECTION_PREFIX: &str = "derived_chunks_";
 
 /// `prefix` is `config.collection(DERIVED_COLLECTION_PREFIX)`, which must stay disjoint from
-/// `{cfg}artifact_chunks_` (the old fan-outs enumerate by that prefix); the collection of the
+/// `{cfg}artifact_chunks_` (a listing by that prefix must not sweep the derived ones in); the collection of the
 /// checkout at `project_root` is that, the sanitized basename and [`artifact_id_from_abs`] of the root.
 ///
 /// [`artifact_id_from_abs`]: crate::librarian::ids::artifact_id_from_abs

@@ -403,7 +403,7 @@ fn every_open_bug_file_declares_one_known_defect_class() {
         "open bug files with a bad defect-class declaration:\n  {}\n\n\
          Every bug carries exactly one `cluster/<slug>` tag from the closed set in {LEDGER}. \
          Set it with `doc(action=\"update\", id=…, patch={{tags:[…]}})` \
-         or `codescout artifact update <id> --tags …`, or in the file's `tags:` frontmatter. \
+         or `codescout doc update <id> --tags a,b`, or in the file's `tags:` frontmatter. \
          If no existing class fits, add one to the ledger rather than forcing a fit: a wrong \
          class corrupts the counts that promotion reads.",
         found.join("\n  ")

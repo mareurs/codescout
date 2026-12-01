@@ -90,8 +90,7 @@ impl ArtifactBackend {
 }
 
 /// The kind part of every artifact collection's name, after the config's collection prefix: the
-/// callers build the store's prefix as `config.collection(ARTIFACT_COLLECTION_PREFIX)`, and the
-/// cross-project fan-out enumerates collections by it.
+/// callers build the store's prefix as `config.collection(ARTIFACT_COLLECTION_PREFIX)`.
 pub const ARTIFACT_COLLECTION_PREFIX: &str = "artifact_chunks_";
 
 /// Qdrant collection name for one project's artifact chunk vectors.
