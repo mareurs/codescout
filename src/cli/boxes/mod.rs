@@ -1272,7 +1272,30 @@ fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
     if scratch::is_scratch(args) {
         input["tag"] = json!(scratch::USAGE_TAG);
     }
+    if let Some(caller) = caller_of(std::env::var(CALLER_ENV).ok().as_deref()) {
+        input["caller"] = json!(caller);
+    }
     Some(input)
+}
+
+/// The environment variable that names a program calling `codescout box` for itself (a hook), so
+/// the row it leaves is not counted as an agent's own call. The hooks of codescout-companion set it.
+const CALLER_ENV: &str = "CODESCOUT_CALLER";
+
+/// The longest caller name a row keeps.
+const CALLER_MAX: usize = 64;
+
+/// `raw` as a caller name: trimmed, at most [`CALLER_MAX`] characters, made of letters, digits and
+/// `: _ . -`. Anything else is no caller (the row is an agent's), never an error: a usage row must not
+/// fail a call.
+fn caller_of(raw: Option<&str>) -> Option<String> {
+    let name = raw?.trim();
+    let plain = !name.is_empty()
+        && name.chars().count() <= CALLER_MAX
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '.' | '-'));
+    plain.then(|| name.to_string())
 }
 
 /// The result a run of the verb `verb` hands the usage record: exit code `code`, and `reason` for a
@@ -3381,5 +3404,29 @@ mod tests {
         let r = Repo::new();
         let line = open::python_line(Path::new("/nonexistent/codescout"), r.path());
         assert!(line.starts_with("python environment: unknown ("), "{line}");
+    }
+}
+
+#[cfg(test)]
+mod caller_tests {
+    use super::caller_of;
+
+    // mutation: a caller is kept whatever it holds, or a plain one is dropped.
+    #[test]
+    fn a_caller_is_a_short_plain_name_and_anything_else_is_none() {
+        assert_eq!(caller_of(Some("hook")).as_deref(), Some("hook"));
+        assert_eq!(
+            caller_of(Some(" hook:hot-view ")).as_deref(),
+            Some("hook:hot-view")
+        );
+        for bad in ["", "  ", "two words", "a/b", "x\ny"] {
+            assert_eq!(caller_of(Some(bad)), None, "{bad:?}");
+        }
+        assert_eq!(caller_of(Some(&"a".repeat(65))), None);
+        assert_eq!(
+            caller_of(Some(&"a".repeat(64))).as_deref(),
+            Some(&*"a".repeat(64))
+        );
+        assert_eq!(caller_of(None), None);
     }
 }

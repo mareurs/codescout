@@ -311,6 +311,9 @@ def navigation(conn, since):
             data = json.loads(input_json) if input_json else None
         except ValueError:
             data = None
+        if isinstance(data, dict) and data.get("caller"):
+            # A program (the SessionStart hook) called for itself: not the agent's call.
+            continue
         first[session] = isinstance(data, dict) and data.get("key") is None and data.get("verb") == "open"
     refused = conn.execute(
         "select count(*) from tool_calls where tool_name = 'call:box' and called_at >= ? "
@@ -515,10 +518,10 @@ def render(numbers, since, today, days, source, command_line):
         "",
         f"Blind spot: {blind_db} A subagent's call can be the first "
         "`call:box` row of its session, so a session whose "
-        "subagent opened the root view first counts as root-first. The SessionStart hook of "
-        "codescout-companion opens the root view (`codescout box --json`) before the agent's first call, and "
-        "its row has the same `key` null and verb `open`, so a session counts as root-first even when the "
-        "agent never opened the root view; the row does not name its caller. A session that began before the "
+        "subagent opened the root view first counts as root-first. A row that names a `caller` (the "
+        "SessionStart hook of codescout-companion sets it when it opens the root view) is left out; a row "
+        "written before the hook set it, or by an older binary, has the same `key` null and verb `open` as "
+        "an agent's, so such a session counts as root-first even when the agent never opened the root view. A session that began before the "
         "window counts from its first row in the window. A row with no `cc_session_id` is left out. A `call:box` row exists only for a call "
         "made through the binary with `usage.db` present. The transcript count of \"where should this go\" "
         "is a manual probe and is not here.",

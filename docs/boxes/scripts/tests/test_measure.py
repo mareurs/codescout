@@ -148,7 +148,7 @@ def test_a_readme_with_no_terminal_status_falls_back_to_the_verbs_list(world):
 def test_the_navigation_blind_spot_names_the_session_start_hook(world):
     body = file_it(world)
     assert "SessionStart hook" in body
-    assert "the row does not name its caller" in body
+    assert "A row that names a `caller`" in body
 
 
 def test_emergence_counts_grown_boxes_and_rejections(world):
@@ -220,6 +220,21 @@ def test_an_entry_with_no_readable_log_is_named_and_counted_nowhere_else(world):
     body = file_it(world)
     assert "entries with no readable log: 1" in body
     assert "net open 0" in body
+
+
+def test_a_row_that_names_a_caller_is_not_the_agents_first_call(world):
+    hook = ("call:box", stamp(2), json.dumps({"key": None, "verb": "open", "args": [], "caller": "hook"}), "s1")
+    db = make_db(
+        world.root / "usage.db",
+        [
+            hook,
+            box_row("s1", "frictions", "open", days_ago=1),
+            hook[:3] + ("s2",),
+            box_row("s2", None, "open", days_ago=1),
+        ],
+    )
+    body = file_it(world, db=db)
+    assert "root-first sessions: 1 of 2" in body
 
 
 def test_navigation_share_of_root_first_sessions(world):
