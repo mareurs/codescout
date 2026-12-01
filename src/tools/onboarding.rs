@@ -2201,9 +2201,17 @@ mod tests {
         let root = d.path().canonicalize().unwrap();
         std::fs::write(root.join(".gitignore"), "/target\n").unwrap();
         let ctx = project_ctx(&root).await;
+        /// Restores the folder mode on drop, so a panic cannot leave a read-only folder behind.
+        struct Restore(std::path::PathBuf);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let restore = Restore(root.clone());
         let out = Onboarding.call(json!({}), &ctx).await;
-        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        drop(restore);
         let out = out.unwrap();
         let note = out["gitignore_note"].as_str().expect("said");
         assert!(note.contains(".gitignore was not updated"), "{note}");
