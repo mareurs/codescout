@@ -330,7 +330,7 @@ def test_a_warm_scan_uses_the_stored_targets_and_does_not_recompute_them(fp, war
 #
 # The server reads `id` (and `src_id`/`dst_id` of `link`) as a key when it is not a 16-hex id, and
 # resolves it in the session's repository. A transcript holds the raw input, so the key is read
-# against the live catalog rows under the repository root of the call's project, the way the server
+# against the files of the checkout at the repository root of the call's project, the way the server
 # reads it; anything short of one document is no target (UNKNOWN), never a guess.
 
 DOC = "mcp__codescout__doc"
@@ -348,7 +348,7 @@ def _write(root, rels):
         path.write_text("# doc\n")
 
 
-def _key_rows(fp, monkeypatch, root, rels):
+def _key_rows(root, rels):
     """A real git repository at `root` holding `rels` (untracked, not ignored): the files the key
     index lists."""
     root.mkdir(parents=True, exist_ok=True)
@@ -356,9 +356,9 @@ def _key_rows(fp, monkeypatch, root, rels):
     _write(root, rels)
 
 
-def test_a_unique_key_attributes_its_path(fp, tmp_path, monkeypatch):
+def test_a_unique_key_attributes_its_path(fp, tmp_path):
     root = tmp_path / "repo"
-    _key_rows(fp, monkeypatch, root, ["docs/trackers/x.md", "docs/other.md",
+    _key_rows(root, ["docs/trackers/x.md", "docs/other.md",
                                       "docs/research/README.md"])
     for text in ("x", "[[x]]", " [[ x ]] ", "\tx\n"):
         got = list(fp.catalog_targets(DOC, {"action": "update", "id": text}, root))
@@ -370,12 +370,12 @@ def test_a_unique_key_attributes_its_path(fp, tmp_path, monkeypatch):
     assert link == [str(root / "docs/other.md"), str(root / "docs/trackers/x.md")]
 
 
-def test_a_rekey_prefix_attributes_the_ledger_it_names_forced_or_not(fp, tmp_path, monkeypatch):
+def test_a_rekey_prefix_attributes_the_ledger_it_names_forced_or_not(fp, tmp_path):
     """`rekey_prefix` rewrites the ledger `id` names (and its sidecar): a call is a write whose
     target is that document. A dry run (the default) is attributed too, as a dry-run `delete`
     is: the attribution ignores `force`."""
     root = tmp_path / "repo"
-    _key_rows(fp, monkeypatch, root, ["docs/trackers/ledger.md", "docs/other.md"])
+    _key_rows(root, ["docs/trackers/ledger.md", "docs/other.md"])
     for force in (True, False, None):
         call = {"action": "rekey_prefix", "id": "ledger", "from": "T", "to": "SRI"}
         if force is not None:
@@ -386,25 +386,25 @@ def test_a_rekey_prefix_attributes_the_ledger_it_names_forced_or_not(fp, tmp_pat
     assert "rekey_prefix" in fp.ARTIFACT_WRITE_ACTIONS
 
 
-def test_a_shared_or_absent_key_attributes_nothing(fp, tmp_path, monkeypatch):
+def test_a_shared_or_absent_key_attributes_nothing(fp, tmp_path):
     root = tmp_path / "repo"
-    _key_rows(fp, monkeypatch, root, ["docs/a/notes.md", "docs/b/notes.md", "docs/x.md"])
+    _key_rows(root, ["docs/a/notes.md", "docs/b/notes.md", "docs/x.md"])
     for text in ("notes", "nothing-has-this-key"):
         assert list(fp.catalog_targets(DOC, {"action": "update", "id": text}, root)) == [], text
 
 
-def test_a_qualified_entry_uppercase_or_hex_form_attributes_nothing(fp, tmp_path, monkeypatch):
+def test_a_qualified_entry_uppercase_or_hex_form_attributes_nothing(fp, tmp_path):
     root = tmp_path / "repo"
-    _key_rows(fp, monkeypatch, root, ["docs/x.md"])
+    _key_rows(root, ["docs/x.md"])
     for text in ("[[other/x]]", "other/x", "[[x:F-3]]", "x:F-3", "X", "[[X]]",
                  "0123456789abcdef", "docs/x.md"):
         assert list(fp.catalog_targets(DOC, {"action": "update", "id": text}, root)) == [], text
 
 
-def test_a_key_reads_only_this_repository_and_no_worktree_copy(fp, tmp_path, monkeypatch):
+def test_a_key_reads_only_this_repository_and_no_worktree_copy(fp, tmp_path):
     root = tmp_path / "repo"
-    _key_rows(fp, monkeypatch, root, ["docs/x.md", ".worktrees/feat/docs/x.md"])
-    _write(tmp_path, ["elsewhere/docs/x.md", "repo-other/docs/x.md"])
+    _key_rows(root, ["docs/x.md", ".worktrees/feat/docs/x.md"])
+    _key_rows(tmp_path / "repo-other", ["docs/x.md"])  # a sibling repository: never listed
     got = list(fp.catalog_targets(DOC, {"action": "update", "id": "x"}, root))
     assert got == [str(root / "docs/x.md")]
     # From the linked worktree, its own row is the one the key names.
@@ -413,9 +413,9 @@ def test_a_key_reads_only_this_repository_and_no_worktree_copy(fp, tmp_path, mon
     assert got == [str(wt / "docs/x.md")]
 
 
-def test_a_document_created_and_not_yet_committed_resolves_by_key(fp, tmp_path, monkeypatch):
+def test_a_document_created_and_not_yet_committed_resolves_by_key(fp, tmp_path):
     root = tmp_path / "repo"
-    _key_rows(fp, monkeypatch, root, ["docs/old.md"])
+    _key_rows(root, ["docs/old.md"])
     _git(root, "add", "docs/old.md")
     _git(root, "commit", "-q", "-m", "base")
     _write(root, ["docs/trackers/fresh.md"])  # never staged, never committed, in no catalog
@@ -424,9 +424,9 @@ def test_a_document_created_and_not_yet_committed_resolves_by_key(fp, tmp_path, 
 
 
 def test_a_tracked_document_deleted_from_the_working_tree_still_resolves_by_key(
-        fp, tmp_path, monkeypatch):
+        fp, tmp_path):
     root = tmp_path / "repo"
-    _key_rows(fp, monkeypatch, root, ["docs/gone.md"])
+    _key_rows(root, ["docs/gone.md"])
     _git(root, "add", "docs/gone.md")
     _git(root, "commit", "-q", "-m", "base")
     (root / "docs/gone.md").unlink()
@@ -434,7 +434,7 @@ def test_a_tracked_document_deleted_from_the_working_tree_still_resolves_by_key(
     assert got == [str(root / "docs/gone.md")]
 
 
-def test_a_checkout_that_is_not_a_git_repository_attributes_nothing(fp, tmp_path, monkeypatch):
+def test_a_checkout_that_is_not_a_git_repository_attributes_nothing(fp, tmp_path):
     root = tmp_path / "plain"
     _write(root, ["docs/x.md"])  # files, but no repository
     assert fp.checkout_markdown_paths(root) == []
@@ -445,26 +445,25 @@ def test_a_checkout_that_is_not_a_git_repository_attributes_nothing(fp, tmp_path
 
 def test_a_key_index_is_built_once_per_root_in_one_scan(fp, tmp_path, monkeypatch):
     root = tmp_path / "repo"
-    _key_rows(fp, monkeypatch, root, ["docs/x.md", "docs/y.md"])
-    calls = []
-    real = subprocess.run
+    _key_rows(root, ["docs/x.md", "docs/y.md"])
+    builds, real = [], fp.key_index
 
-    def counting(cmd, *a, **kw):
-        calls.append(cmd)
-        return real(cmd, *a, **kw)
+    def counting(r):
+        builds.append(r)
+        return real(r)
 
-    monkeypatch.setattr(fp.subprocess, "run", counting)
+    monkeypatch.setattr(fp, "key_index", counting)
     memo = {}
     for text in ("x", "y", "x", "[[y]]"):
         got = list(fp.catalog_targets(DOC, {"action": "update", "id": text}, root, memo))
         assert len(got) == 1
-    assert len([c for c in calls if c[0] == "git"]) == 1, calls
+    assert builds == [root], builds
 
 
 def test_a_key_without_a_repository_or_in_a_field_the_action_does_not_read_attributes_nothing(
-        fp, tmp_path, monkeypatch):
+        fp, tmp_path):
     root = tmp_path / "repo"
-    _key_rows(fp, monkeypatch, root, ["docs/x.md"])
+    _key_rows(root, ["docs/x.md"])
     assert list(fp.catalog_targets(DOC, {"action": "update", "id": "x"})) == [], "no project"
     for inp in ({"action": "create", "rel_path": "docs/new.md", "id": "x"},
                 {"action": "update", "id": "nothing-has-this-key", "dst_id": "x"},
@@ -478,7 +477,7 @@ def test_a_doc_write_by_key_is_attributed_by_the_scan(fp, checkout, monkeypatch)
     _doc_history(root, env, {"action": "update", "id": "[[x]]", "patch": {"status": "done"}})
     top = Path(fp.checkout_root(str(root)))
     monkeypatch.setattr(fp, "catalog_paths", lambda: {})
-    _key_rows(fp, monkeypatch, top, ["docs/trackers/x.md"])
+    _key_rows(top, ["docs/trackers/x.md"])
     scan = fp.scan_provenance(root, env)
     assert "docs/trackers/x.md" in scan.owners, scan.owners
     assert not [g for g in scan.gaps if g.reason == "write target is not recoverable"], scan.gaps

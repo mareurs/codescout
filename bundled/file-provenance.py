@@ -586,7 +586,10 @@ def key_target(value: object, root: Path, memo: dict | None = None) -> str | Non
     """The path of the one document of the checkout at `root` whose key `value`
     spells, else None: a key two documents share, a key no document of the checkout has and a value that is not
     a key of this repository (`key_text`) all name no target, which reads as UNKNOWN. Not
-    mirrored: the key space file, which can make the server refuse a key this finds."""
+    mirrored: the key space file, which can make the server refuse a key this finds; the server's
+    exclusion of box support files (`is_box_support_path`), and its case-sensitive `.md` extension
+    where `document_key` accepts any case. The holder set here is a superset of the server's, so a
+    key the server resolves to one document can read as shared here (UNKNOWN)."""
     key = key_text(value)
     if key is None:
         return None

@@ -26,7 +26,9 @@ use crate::librarian::tools::find_derived::{
     derived_page, derived_page_scoped, mark_partial, mark_skipped_members, ArchivedCount,
     FanoutNotes,
 };
-use crate::librarian::tools::find_semantic_derived::{semantic_page, semantic_page_scoped};
+use crate::librarian::tools::find_semantic_derived::{
+    semantic_page, semantic_page_scoped, VectorBackendUnavailable,
+};
 use crate::librarian::tools::get_derived::read_fresh;
 use crate::librarian::tools::link_scan::extract::{entry_sections, EntrySection};
 use crate::librarian::tools::scope::{Member, Members, Scope};
@@ -338,8 +340,9 @@ async fn discover_members(
     Ok((found, capped, notes))
 }
 
-/// The candidates of a call with no anchor: a topic (semantic with an embedder and derived vectors,
-/// else a title/topic substring) or the active goal trackers, and whether discovery hit its cap.
+/// The candidates of a call with no anchor: a topic (semantic with an embedder and a reachable
+/// derived vector store, else a title/topic substring) or the active goal trackers, and whether
+/// discovery hit its cap.
 async fn discover(
     ctx: &ToolContext,
     project: &CurrentProject,
@@ -373,15 +376,22 @@ async fn discover(
         let vec = svc.embedder.embed_query(topic).await?;
         // One chunk per document and 51 to see whether the 50 are capped: `context` packs a
         // neighbourhood, and several chunks of one document would crowd the others out.
-        let page = semantic_page(ctx, project, scope, &vec, archived.as_ref(), 1, 51, 0).await?;
-        let capped = page.items.len() > 50 || page.candidates_capped;
-        let docs = page
-            .items
-            .into_iter()
-            .take(50)
-            .map(|i| item_doc(i.row.id.clone(), &i))
-            .collect();
-        return Ok((docs, capped));
+        match semantic_page(ctx, project, scope, &vec, archived.as_ref(), 1, 51, 0).await {
+            Ok(page) => {
+                let capped = page.items.len() > 50 || page.candidates_capped;
+                let docs = page
+                    .items
+                    .into_iter()
+                    .take(50)
+                    .map(|i| item_doc(i.row.id.clone(), &i))
+                    .collect();
+                return Ok((docs, capped));
+            }
+            // A checkout whose vector backend cannot be reached answers as one with no vectors:
+            // the title/topic substring below.
+            Err(e) if e.is::<VectorBackendUnavailable>() => {}
+            Err(e) => return Err(e),
+        }
     }
 
     let page = derived_page(

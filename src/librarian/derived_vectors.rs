@@ -664,6 +664,15 @@ pub mod test_support {
             Ok(Arc::clone(&self.store))
         }
     }
+
+    /// A factory whose every checkout's vector backend cannot be reached.
+    pub struct UnreachableDerivedFactory;
+
+    impl DerivedVectorsFactory for UnreachableDerivedFactory {
+        fn for_checkout(&self, _root: &Path) -> anyhow::Result<Arc<dyn DerivedVectorStore>> {
+            anyhow::bail!("the vector backend refused the connection")
+        }
+    }
 }
 
 #[cfg(test)]

@@ -232,7 +232,7 @@ def test_a_door_write_by_key_is_attributed_by_the_scan(fp, checkout, monkeypatch
                               "\"patch\":{\"status\":\"done\"}}'")
     top = Path(fp.checkout_root(str(root)))
     monkeypatch.setattr(fp, "catalog_paths", lambda: {})
-    _key_rows(fp, monkeypatch, top, ["docs/trackers/x.md"])
+    _key_rows(top, ["docs/trackers/x.md"])
     scan = fp.scan_provenance(root, env)
     assert "docs/trackers/x.md" in scan.owners, scan.owners
     assert not [g for g in scan.gaps if g.reason == "write target is not recoverable"], scan.gaps

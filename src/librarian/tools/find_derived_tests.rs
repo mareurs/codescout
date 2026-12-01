@@ -2489,6 +2489,45 @@ async fn find_semantic_without_a_vector_store_refuses_with_the_backend_text() {
     assert_eq!(embedder.calls(), 0, "the query is never embedded");
 }
 
+/// A semantic `find` whose checkout's vector backend cannot be reached (a derived factory whose
+/// `for_checkout` fails: a lean build with Qdrant selected, Qdrant down) is the same recoverable
+/// backend refusal, with the cause appended, and not a hard error that aborts sibling calls.
+// mutation: let the `for_checkout` error propagate as a plain anyhow error.
+#[tokio::test]
+async fn find_semantic_with_an_unreachable_backend_is_the_recoverable_backend_refusal() {
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
+    let embedder = crate::librarian::embedding::test_support::CountingEmbedder::new(768);
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_root(Root {
+            name: "r".into(),
+            path: root.clone(),
+        })
+        .with_current_project(Arc::new(plain(&root)))
+        .with_embedding(Arc::new(
+            crate::librarian::embedding::EmbeddingService::new(embedder),
+        ))
+        .with_derived_vectors(Arc::new(
+            crate::librarian::derived_vectors::test_support::UnreachableDerivedFactory,
+        ))
+        .build();
+
+    for scope in ["project", "repo"] {
+        let e = find(&ctx, json!({"semantic": "plan", "scope": scope}))
+            .await
+            .unwrap_err();
+        let text = librarian_refusal(&e);
+        assert!(
+            text.starts_with("artifact semantic search backend unavailable"),
+            "{scope}: {text}"
+        );
+        assert!(text.contains("vector_backend"), "{scope}: {text}");
+        assert!(
+            text.contains("the vector backend refused the connection"),
+            "{scope}: the cause is named: {text}"
+        );
+    }
+}
+
 /// A semantic `find` with no embedder is a recoverable refusal naming the retry without `semantic`.
 // mutation: drop the embedder check (the call reaches the store check).
 #[tokio::test]

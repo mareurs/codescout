@@ -324,6 +324,36 @@ async fn without_a_derived_vector_store_the_topic_is_a_substring_over_the_index(
     assert_eq!(included(&beta), [id_at(&root, "docs/b.md")], "{beta}");
 }
 
+/// A topic on an opted-in checkout whose vector backend cannot be reached (the derived factory's
+/// `for_checkout` fails: a lean build with Qdrant selected, Qdrant down) falls to the title/topic
+/// substring over the index, as it does with no derived vector store, and does not fail the call.
+// mutation: let the `for_checkout` error propagate out of the topic discovery.
+#[tokio::test]
+async fn an_unreachable_vector_backend_leaves_the_topic_a_substring_over_the_index() {
+    let doc = |t: &str| md("spec", "active", t, "");
+    let (_tmp, root) = opted_in(&[("docs/a.md", &doc("Alpha")), ("docs/b.md", &doc("Beta"))]);
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_root(Root {
+            name: "r".into(),
+            path: root.clone(),
+        })
+        .with_current_project(Arc::new(plain(&root)))
+        .with_embedding(embedding())
+        .with_derived_vectors(Arc::new(
+            crate::librarian::derived_vectors::test_support::UnreachableDerivedFactory,
+        ))
+        .build();
+
+    let beta = call(&ctx, json!({"topic": "Beta", "max_tokens": 5000}))
+        .await
+        .unwrap();
+    assert_eq!(included(&beta), [id_at(&root, "docs/b.md")], "{beta}");
+    let none = call(&ctx, json!({"topic": TOPIC, "max_tokens": 5000}))
+        .await
+        .unwrap();
+    assert!(included(&none).is_empty(), "{none}");
+}
+
 /// A checkout whose repository git cannot open (its config does not parse) refuses a topic with the
 /// refusal of `derived_checkout` itself, which names no path and not the line to commit, though the
 /// context has a derived store: the opt-in cannot be read, so the call is neither derived nor

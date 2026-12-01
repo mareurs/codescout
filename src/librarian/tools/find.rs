@@ -355,15 +355,25 @@ fn build_hints(
     Ok(Value::Object(hints))
 }
 
-/// The refusal of a semantic `find` in a context that has an embedder and no vector store: the
-/// derived index is ranked from its vectors, and the store is what a configured but unreachable
-/// vector backend leaves unset.
-fn semantic_backend_unavailable_refusal() -> anyhow::Error {
-    LibrarianRecoverableError::new(
-        "artifact semantic search backend unavailable — the configured Qdrant is \
-         unreachable. Set `[librarian] vector_backend = \"sqlite-vec\"` (or \
-         CODESCOUT_ARTIFACT_BACKEND=sqlite-vec) for the offline backend.",
-    )
+/// The refusal of a semantic `find` whose derived index cannot be ranked from vectors: the context
+/// has an embedder and no vector store (`cause` is `None`), or the checkout's configured vector
+/// backend cannot be reached (`cause` is the reason).
+fn semantic_backend_unavailable_refusal(cause: Option<&str>) -> anyhow::Error {
+    let cause = cause.map_or(String::new(), |c| format!(" ({c})"));
+    LibrarianRecoverableError::new(format!(
+        "artifact semantic search backend unavailable — the configured vector backend \
+         cannot be reached{cause}. Set `[librarian] vector_backend = \"sqlite-vec\"` (or \
+         CODESCOUT_ARTIFACT_BACKEND=sqlite-vec) for the offline backend."
+    ))
+}
+
+/// `e`, a semantic page's error, as the backend refusal when it says the checkout's vector backend
+/// cannot be reached, and unchanged otherwise.
+fn unreachable_backend_as_refusal(e: anyhow::Error) -> anyhow::Error {
+    match e.downcast_ref::<super::find_semantic_derived::VectorBackendUnavailable>() {
+        Some(unavailable) => semantic_backend_unavailable_refusal(Some(&unavailable.cause)),
+        None => e,
+    }
 }
 
 /// The `unresolved_hint` of a semantic page (E5a-R6): a derived `reindex` removes the vectors of
@@ -475,7 +485,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             Some(svc) if ctx.derived_vectors.is_some() => {
                 Some(svc.embedder.embed_query(query).await?)
             }
-            Some(_) => return Err(semantic_backend_unavailable_refusal()),
+            Some(_) => return Err(semantic_backend_unavailable_refusal(None)),
             // Correctable by the caller — drop `semantic` and the same query runs
             // as a plain filter. Recoverable, not a hard failure that aborts
             // sibling calls (omnibus 49ee6a03, F11).
@@ -641,7 +651,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 limit,
                 offset,
             )
-            .await?,
+            .await
+            .map_err(unreachable_backend_as_refusal)?,
         ),
         (Some(vec), None, Some(members)) => {
             let (page, notes, coverage) = super::find_semantic_derived::semantic_page_scoped(

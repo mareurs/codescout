@@ -118,6 +118,26 @@ pub(super) async fn semantic_page(
     .await
 }
 
+/// The checkout's configured vector backend cannot be reached: its store could not be resolved or
+/// connected at [`DerivedVectorsFactory::for_checkout`] (a build without the server stack that
+/// selects Qdrant, a Qdrant that is down). A call that can answer without vectors degrades on this
+/// error; a semantic `find` refuses with the recoverable backend refusal.
+///
+/// [`DerivedVectorsFactory::for_checkout`]: crate::librarian::derived_vectors::DerivedVectorsFactory::for_checkout
+#[derive(Debug)]
+pub(super) struct VectorBackendUnavailable {
+    /// Why the backend could not be reached.
+    pub cause: String,
+}
+
+impl std::fmt::Display for VectorBackendUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.cause)
+    }
+}
+
+impl std::error::Error for VectorBackendUnavailable {}
+
 /// How much of one member checkout a scoped semantic page covers: the chunks of its derived index
 /// with text to embed (`chunks`) and those of them with a marker of its store under the embedding
 /// service's model key (`embedded`). Only a member that answered has one.
@@ -372,7 +392,11 @@ pub(super) async fn semantic_page_under(
         .map_or(String::new(), |k| k.as_str().to_owned());
     let root = std::fs::canonicalize(&project.git_root)
         .map_err(|_| anyhow::anyhow!("the checkout root cannot be resolved"))?;
-    let store = factory.for_checkout(&root)?;
+    let store = factory.for_checkout(&root).map_err(|e| {
+        anyhow::Error::new(VectorBackendUnavailable {
+            cause: format!("{e:#}"),
+        })
+    })?;
     let store_id = store.store_id();
     let metric = store.metric();
 

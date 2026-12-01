@@ -217,7 +217,8 @@ mod tests {
     }
 
     /// A Qdrant backend that cannot connect leaves the old `artifact_store` unset, and the derived
-    /// vectors stay wired: each checkout's backend is resolved at `for_checkout`, not here. The
+    /// vectors stay wired with a working factory: each checkout's backend is resolved at
+    /// `for_checkout`, not here, so a checkout that selects sqlite-vec still gets its store. The
     /// `server-stack` build takes the same line when the connect fails; this lean-lane test, where
     /// the `Qdrant` arm always yields `None`, is the proof of it.
     #[cfg(not(feature = "server-stack"))]
@@ -260,9 +261,28 @@ mod tests {
             ctx.artifact_store.is_none(),
             "precondition: the old store did not connect"
         );
+        let factory = ctx
+            .derived_vectors
+            .as_ref()
+            .expect("the derived vectors are wired whether or not the old store connected");
+        // A checkout that selects the offline backend gets a store from the wired factory: the
+        // factory is the production one, which resolves each checkout's backend itself.
+        let offline = base.join("offline");
+        committed_checkout(&offline, &[(".gitignore", &ignore), ("docs/a.md", "# A\n")]);
+        std::fs::create_dir_all(offline.join(".codescout")).unwrap();
+        std::fs::write(
+            offline.join(".codescout/project.toml"),
+            "[librarian]\nvector_backend = \"sqlite-vec\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            ArtifactBackend::resolve_with(None, Some(offline.to_str().unwrap())),
+            ArtifactBackend::SqliteVec,
+            "precondition: the second checkout's project file selects sqlite-vec"
+        );
         assert!(
-            ctx.derived_vectors.is_some(),
-            "the derived vectors are wired whether or not the old store connected"
+            factory.for_checkout(&offline).is_ok(),
+            "the wired factory makes the store of a checkout that selects sqlite-vec"
         );
     }
 }
