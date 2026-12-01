@@ -38,6 +38,10 @@ pub struct SyncOpts {
     /// real runtime dir, and lock files are deliberately never unlinked. See
     /// docs/issues/archive/2026-07-28-index-lock-tests-pollute-runtime-dir.md.
     pub index_lock_dir: Option<std::path::PathBuf>,
+    /// Directory of the index-owner records (see `retrieval::index_owner`). `None` — every production
+    /// caller — resolves the per-user data directory, and in a test build resolves nothing, so the
+    /// check is off. A test that exercises the check names a directory.
+    pub index_owner_dir: Option<std::path::PathBuf>,
     /// Provenance of the process performing this sync. `None` — every production
     /// caller — snapshots the live process via `index_state::current_writer()`.
     ///
@@ -1166,6 +1170,20 @@ impl crate::retrieval::client::RetrievalClient {
             Some(dir) => crate::retrieval::index_lock::acquire_in(dir, project_id)?,
             None => crate::retrieval::index_lock::acquire(project_id)?,
         };
+
+        // A project sync on the shared Qdrant store claims its name for this repository, or refuses
+        // when another repository holds it: the delete pass below removes every chunk of
+        // `project_id` that this tree does not hold, including the other repository's. A library
+        // sync is not a repository, and a sqlite-vec store belongs to its checkout.
+        if opts.record_index_state && !self.lite {
+            if let Some(dir) = opts
+                .index_owner_dir
+                .clone()
+                .or_else(crate::retrieval::index_owner::default_dir)
+            {
+                crate::retrieval::index_owner::claim(&dir, project_id, root)?;
+            }
+        }
 
         let started = std::time::Instant::now();
         let collection = self.config.collection("code_chunks");
@@ -3494,6 +3512,68 @@ mod tests {
             },
             lite: false,
         }
+    }
+
+    /// Two repositories that carry one `[project]` name share one set of chunks in the store, and the delete
+    /// pass of the second removes the first's. The second is refused before it reads or writes the store;
+    /// the first may sync again, and a library sync under the same id is not a repository.
+    #[tokio::test]
+    async fn sync_project_refuses_a_second_repository_with_the_same_project_name() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (locks, owners) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        write_sources(a.path(), 2);
+        write_sources(b.path(), 3);
+        let recording = Arc::new(RecordingStore::default());
+        let store: Arc<dyn CodeVectorStore> = recording.clone();
+        let embedder: Arc<dyn CodeEmbedder> = Arc::new(CeilingEmbedder { dim: 4, limit: 500 });
+        let client = test_retrieval_client_with_embedder(store, embedder);
+        let opts = || SyncOpts {
+            record_index_state: true,
+            index_lock_dir: Some(locks.path().to_path_buf()),
+            index_owner_dir: Some(owners.path().to_path_buf()),
+            ..SyncOpts::default()
+        };
+
+        client
+            .sync_project("widgetsvc", a.path(), opts())
+            .await
+            .expect("the first repository claims the name");
+        let written = recording.upserted.lock().unwrap().len();
+
+        let err = client
+            .sync_project("widgetsvc", b.path(), opts())
+            .await
+            .expect_err("a second repository with the same name must be refused");
+        let rec = err
+            .downcast_ref::<crate::tools::RecoverableError>()
+            .expect("a RecoverableError, not a bail");
+        assert!(
+            rec.message.contains("belongs to another repository"),
+            "{}",
+            rec.message
+        );
+        assert_eq!(
+            recording.upserted.lock().unwrap().len(),
+            written,
+            "the refused sync wrote to the store"
+        );
+        assert!(
+            recording.deleted.lock().unwrap().is_empty(),
+            "the refused sync deleted from the store"
+        );
+
+        client
+            .sync_project("widgetsvc", a.path(), opts())
+            .await
+            .expect("the owner may sync again");
+        let library = SyncOpts {
+            record_index_state: false,
+            ..opts()
+        };
+        client
+            .sync_project("widgetsvc", b.path(), library)
+            .await
+            .expect("a library sync is not a repository");
     }
 
     /// Regression guard for the index-lock wiring in `sync_project` (the
