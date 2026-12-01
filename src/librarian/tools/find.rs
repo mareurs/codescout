@@ -247,11 +247,9 @@ fn claim_hint(items: &[Value], self_session: Option<&str>, today: &str) -> Optio
 /// The hints of a structured page, counted from the derived index the page came from: the page's
 /// own total is the count of this scope (E4a-R9), `more_in_repo` is the index's own count
 /// (E4b2-R11), and the widening hints that would compare two stores are never computed: the page
-/// says `widen_to_umbrella` instead. `cat` is read for the one fact only the old catalog's reindex
-/// records, `catalog_degraded`.
+/// says `widen_to_umbrella` instead.
 #[allow(clippy::too_many_arguments)]
 fn build_hints(
-    cat: &crate::librarian::catalog::Catalog,
     applied: &ScopeApplied,
     ws: &crate::librarian::workspace::WorkspaceConfig,
     current: Option<&crate::librarian::current_project::CurrentProject>,
@@ -323,27 +321,6 @@ fn build_hints(
             "include_archived_hint".into(),
             json!("pass include_archived=true to surface archived/superseded rows"),
         );
-    }
-
-    // Read the durable degraded marker `reindex.rs` persists into `catalog_meta`
-    // (see docs/issues/archive/2026-08-26-catalog-reindex-fails-closed-on-embedding-error.md
-    // step 2). Global, not scope-filtered — the marker is one call's aggregate
-    // across every target that call walked, not a per-artifact fact, so it
-    // surfaces unconditionally.
-    if let Some(count_str) =
-        crate::librarian::catalog::gc::get_meta(&cat.conn, "last_reindex_embed_error_count")?
-    {
-        let count: usize = count_str.parse().unwrap_or(0);
-        if count > 0 {
-            hints.insert("catalog_degraded".into(), json!(count));
-            hints.insert(
-                "catalog_degraded_hint".into(),
-                json!(format!(
-                    "the last librarian(action=\"reindex\") left {count} artifact(s) without a \
-                     vector; semantic_find will not surface them until reindex succeeds cleanly"
-                )),
-            );
-        }
     }
 
     // `more_in_repo` is the one rung whose rows were counted. No entry for the umbrella: its
@@ -945,7 +922,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             let counts = derived_counts
                 .ok_or_else(|| anyhow::anyhow!("a structured find reads a derived page"))?;
             build_hints(
-                &cat,
                 &applied,
                 &ctx.workspace,
                 current,

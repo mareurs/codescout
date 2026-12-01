@@ -2876,37 +2876,6 @@ async fn the_kind_and_status_shortcuts_combine_with_filter_by_and() {
     );
 }
 
-/// The marker `reindex` persists after an embedding failure surfaces on the very next `find`, names
-/// the fix, and clears when a clean reindex clears the marker.
-// mutation: drop the `catalog_degraded` hint; keep it after the marker is zeroed.
-#[tokio::test]
-async fn catalog_degraded_hint_appears_after_a_persisted_embed_failure_then_clears() {
-    use crate::librarian::catalog::gc;
-    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
-    let ctx = derived_ctx(plain(&root), &[]);
-    {
-        let cat = ctx.catalog.lock();
-        gc::set_meta(&cat.conn, "last_reindex_embed_error_count", "2").unwrap();
-    }
-
-    let out = found(&ctx, json!({})).await;
-    assert_eq!(out["hints"]["catalog_degraded"].as_u64(), Some(2), "{out}");
-    assert!(
-        out["hints"]["catalog_degraded_hint"]
-            .as_str()
-            .unwrap()
-            .contains("reindex"),
-        "the hint names the fix: {out}"
-    );
-
-    {
-        let cat = ctx.catalog.lock();
-        gc::set_meta(&cat.conn, "last_reindex_embed_error_count", "0").unwrap();
-    }
-    let after = found(&ctx, json!({})).await;
-    assert!(after["hints"].get("catalog_degraded").is_none(), "{after}");
-}
-
 /// A structured page carries no `distance`: there is no query vector to measure against.
 // mutation: report a distance on a structured page.
 #[tokio::test]

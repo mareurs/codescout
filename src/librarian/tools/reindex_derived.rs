@@ -32,7 +32,8 @@ const PROGRESS_SCOPE: &str = "derived";
 /// queue skips it); each of them is `embedded`, `from_cache`, `up_to_date`, or named in `errors`.
 /// `embedded` counts the vectors the embedder made and `from_cache` those the vector cache
 /// supplied, both once they landed in the store. `removed` counts the vectors of chunks that are
-/// gone, dropped from the store.
+/// gone, dropped from the store. `cache` is named only when the vector cache could not be opened
+/// (`"unavailable"`): every vector then came from the embedder.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct DerivedEmbedReport {
     pub chunks: usize,
@@ -41,6 +42,7 @@ pub struct DerivedEmbedReport {
     pub up_to_date: usize,
     pub removed: usize,
     pub errors: Vec<String>,
+    pub cache: crate::librarian::vector_cache::CacheStatus,
 }
 
 impl DerivedEmbedReport {
@@ -54,12 +56,13 @@ impl DerivedEmbedReport {
     }
 }
 
-/// `errors` is capped at the same 20 as `reindex`'s `embed_errors`, and `error_count` beside it is
-/// exact, so the list never reads as the whole set.
+/// `errors` is capped at [`ERROR_SAMPLE`](super::reindex::ERROR_SAMPLE), and `error_count` beside
+/// it is exact, so the list never reads as the whole set.
 impl serde::Serialize for DerivedEmbedReport {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut st = s.serialize_struct("DerivedEmbedReport", 7)?;
+        let unavailable = self.cache == crate::librarian::vector_cache::CacheStatus::Unavailable;
+        let mut st = s.serialize_struct("DerivedEmbedReport", 7 + usize::from(unavailable))?;
         st.serialize_field("chunks", &self.chunks)?;
         st.serialize_field("embedded", &self.embedded)?;
         st.serialize_field("from_cache", &self.from_cache)?;
@@ -74,6 +77,9 @@ impl serde::Serialize for DerivedEmbedReport {
                 .take(super::reindex::ERROR_SAMPLE)
                 .collect::<Vec<_>>(),
         )?;
+        if unavailable {
+            st.serialize_field("cache", self.cache.as_str())?;
+        }
         st.end()
     }
 }
@@ -482,6 +488,8 @@ pub async fn run(
     if let Err(e) = reindex_progress::clear_in(&sidecar, Table::Sidecar, pid) {
         tracing::warn!("clearing derived progress row failed: {e}");
     }
+    // Read after the loop: the cache file opens at the first lookup, so a failed open shows now.
+    report.cache = svc.cache_status();
     Ok(report)
 }
 /// The derived phase of one umbrella member: the member's name and what [`run`] did there.
@@ -980,6 +988,10 @@ mod tests {
         let live = fx.live();
         assert!(live.len() >= 5, "fixture: several chunks");
         assert_eq!(n(&first, "embedded"), live.len(), "{first}");
+        assert!(
+            first.get("cache").is_none(),
+            "a working cache is not named: {first}"
+        );
         let calls = fx.emb.calls();
 
         let (_ctx, store, d) = rebuilt_run(&fx).await;
@@ -1074,6 +1086,7 @@ mod tests {
             ctx.embedding.as_ref().unwrap().cache_status(),
             crate::librarian::vector_cache::CacheStatus::Unavailable
         );
+        assert_eq!(d["cache"], "unavailable", "the caller is told: {d}");
         assert_eq!(
             std::fs::read(&file).unwrap(),
             garbage,

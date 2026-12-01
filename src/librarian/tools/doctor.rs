@@ -5787,10 +5787,10 @@ fn scan_augmentation_declared_but_absent(
             format!(
                 "frontmatter declares `expects_augmentation: {rel}` and that sidecar is \
                  present, but this catalog holds no augmentation row for it. The shape \
-                 travelled; only the attach is missing. Run librarian(action=\"reindex\") — \
-                 it re-attaches a declared sidecar whenever the row is absent, and never \
-                 overwrites a live one. `params` are deliberately not carried, so the \
-                 restored tracker starts with no rows."
+                 travelled, and the committed sidecar is what the document's writes read, so \
+                 the missing row costs it nothing. No `reindex` attaches one. `params` are \
+                 deliberately not carried, so a tracker cloned from the repository starts \
+                 with no rows."
             )
         } else {
             let named = match sidecar_rel.as_deref() {
@@ -9530,8 +9530,8 @@ mod tests {
 
         let present = detail("has_sidecar");
         assert!(
-            present.contains("reindex"),
-            "a present sidecar's remedy is one reindex; the detail must name it: {present}"
+            present.contains("No `reindex` attaches one"),
+            "a present sidecar's detail must not send the reader to a reindex: {present}"
         );
         assert!(
             !present.contains("export_augmentations"),

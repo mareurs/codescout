@@ -741,9 +741,9 @@ entry-prefix claim against the documents of its checkout's index, in a worktree 
 write is refused in every checkout. Every `doc` write on an opted-in checkout holds the checkout
 write lock, `.codescout/checkout.lock`, for the whole call.
 
-Once every checkout of a repository's umbrellas has opted in, its rows are not kept: `reindex`
-writes none, and `doctor` lists the row checks it did not run under
-`summary.not_run`.
+Once every checkout of a repository's umbrellas has opted in, its rows are not kept, and `doctor`
+lists the row checks it did not run under `summary.not_run`. `reindex` writes no row in any
+checkout.
 
 A box write that goes through `doc` runs from a linked worktree of an opted-in checkout too, in
 the worktree's own folder, whatever the box's `commit` mode. An unbatched `commit: new-entries`

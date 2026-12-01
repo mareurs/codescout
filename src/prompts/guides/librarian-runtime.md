@@ -70,7 +70,7 @@ holds no fact about any document, so losing it costs embed calls only.
 
 `derived_embed.embedded` counts only vectors the embedder made; `from_cache` counts the rest.
 A failing cache never fails a reindex: a failed lookup becomes an embed, a failed write drops
-that batch's rows, and a cache that failed to open is retried by the next reindex.
+that batch's rows, and a cache that failed to open shows as `derived_embed.cache: "unavailable"` and is retried by the next reindex.
 
 The file is never pruned: it grows about 3 KB per distinct embed input at 768 dimensions.
 To remove it, stop every codescout process, then delete `vector-cache.db`,

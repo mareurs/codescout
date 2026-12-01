@@ -92,7 +92,7 @@ The `derived_embed` object of the `reindex` result counts the vectors by source:
 
 `reindex` with `reembed=true` does not read the cache. It embeds each chunk again and writes the new vector to the cache. This replaces the old row.
 
-The cache only saves time. A cache problem never makes `reindex` fail. If the cache file is damaged or of a newer format, the librarian calls the embedding server for each chunk. If another process holds the cache's write lock for more than 250 ms, the librarian does not keep the new vectors of that batch. If the cache file is missing, the librarian makes a new empty file. If the cache file could not be opened, the next `reindex` call tries to open it again.
+The cache only saves time. A cache problem never makes `reindex` fail. If the cache file is damaged or of a newer format, the librarian calls the embedding server for each chunk. If another process holds the cache's write lock for more than 250 ms, the librarian does not keep the new vectors of that batch. If the cache file is missing, the librarian makes a new empty file. If the cache file could not be opened, `derived_embed` carries `cache: "unavailable"`, and the next `reindex` call tries to open it again.
 
 Nothing removes rows from the cache. The file only grows. Each distinct embed input adds about 3 KB for a model with 768 dimensions. A model with more dimensions adds more.
 
