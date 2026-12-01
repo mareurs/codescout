@@ -1,0 +1,28 @@
+---
+kind: entry
+status: open
+title: The onboarding prompt asks the user five times, and onboarding gives it to a subagent that cannot ask
+created: 2026-12-01
+entry_kind: bug
+log:
+- '2026-12-01 open created codescout:648b7f33-a105-4903-aafc-63966f8241ed'
+severity: medium
+status_since: 2026-12-01
+anchors:
+- src/prompts/builders.rs sha256:c9513f2ebe3691b0506a05105fb8cfc75c9f9374a353aca4aed1f2f8ae4704df
+- src/prompts/source.md sha256:50d7f4ba7c764f0adcabb045c1554d9cd74048cfa3e37e6a5f84a391e7fd5b59
+---
+
+**Summary:** `onboarding()` tells the main agent to spawn a subagent and "Do not read the prompt yourself". The prompt the subagent reads asks the user five times and waits. A subagent cannot ask the user, so each choice is skipped or invented.
+
+**Symptom (verbatim, HEAD f52d89b11):** `src/prompts/builders.rs:574` "Spawn a general-purpose subagent with model=sonnet ... Do not read the prompt yourself." `src/prompts/source.md` onboarding slice: Phase 0 "Present this to the user" and "Wait for the user's response"; Phase 1 "Wait for the user's choice before proceeding"; Protected Memories "Wait for user approval"; Rule 6 "Confirm with the user"; Refresh CLAUDE.md "Ask the user once ... Apply? [y/N]".
+
+**Reproduction:** read both texts, or run `onboarding({})` in a fresh repository and read `.codescout/tmp/onboarding-prompt.md` (31,606 bytes).
+
+**Root cause:** the slice was written for the agent that talks to the user. Delegation to a subagent was added later (spec `2026-03-26-onboarding-subagent-delegation-design.md`) and the questions stayed in the delegated text.
+
+**Evidence:** the text is verified. What a subagent does at each wait was NOT measured.
+
+**Fix:** not done. Put each question that needs the user in the response to the main agent (as `repo_name` already does), or make it a default the response reports.
+
+**Resume:** part of the onboarding refactor.
