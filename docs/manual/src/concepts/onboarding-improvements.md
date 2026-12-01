@@ -43,8 +43,8 @@ optional parameter, `repo_name`, and no `force`: a project is onboarded once.
 ## A Project Map That Needs No Refresh
 
 The instructions an agent receives at session start carry a generated
-**project map**: the boxes, the memories and the entry points of the
-project, rendered from the repository. Nothing
+**project map**: the boxes and the memories of the project, rendered from
+the repository. Nothing
 stored in `.codescout/project.toml` ages, so no version counter, no
 regenerated system prompt and no `refresh_prompt` parameter exist.
 
@@ -61,15 +61,19 @@ adds the derived-index and lock lines. It reports that edit and does not
 commit it: the user commits it. The first `codescout box` after the committed
 `.gitignore` line makes the root ledger.
 
+When the map does not fit the persistent channel, it arrives whole in the first
+tool response, and the note that trims the instructions names it.
+
 ---
 
 ## Hardware-Aware Model Selection
 
 Onboarding picks the starting value for `[embeddings]` from the machine it runs
-on, and writes the winner into `.codescout/project.toml`. The full ranked list —
-every option, with the reason it was ranked where it was — travels in
-`subagent_prompt` under **Model options**, so the agent can offer alternatives
-rather than only the one that was chosen.
+on. It writes the recommended option into `.codescout/project.toml` only when
+that option needs no URL and no key; otherwise the built-in default stays and
+the response names the line to set. The full ranked list — every option, with
+the reason it was ranked where it was — travels only in the workspace prompt
+(`subagent_prompt`) under **Model options**.
 
 ### What each probe is evidence for
 

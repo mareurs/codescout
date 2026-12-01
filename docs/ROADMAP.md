@@ -743,8 +743,7 @@ to generate human-facing onboarding material (a written walkthrough, and potenti
 short narrated video/screen-recording) automatically from the same sources codescout
 already indexes: the module map, key abstractions, recent architecture-relevant commits,
 and the existing memory topics (`architecture`, `conventions`, `gotchas`,
-`domain-glossary`). Regeneration would ideally be triggered the same way
-`onboarding(refresh_prompt=true)` is today, so the doc doesn't silently rot the way a
+`domain-glossary`). Regeneration would ideally be triggered by an explicit call, so the doc doesn't silently rot the way a
 hand-written onboarding doc does.
 
 Open questions before this becomes a real proposal: what "video" means in practice (a

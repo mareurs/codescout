@@ -30,7 +30,7 @@ The workspace flow was left untouched by the map design (spec "Calls made by the
 
 ## Evidence
 
-Plan execution ruling R12 (`docs/superpowers/plans/2026-12-01-onboarding-generated-map.md`, "Execution notes"). The companion plugin's generated types (`../claude-plugins/codescout-companion/.claude-plugin/types/claude-code-mcp/index.d.ts`, lines 708, 1283, 1858, 2433) still list `refresh_prompt` as an input of the tool, so the generated types are stale too.
+Plan execution ruling R12 (`docs/superpowers/plans/2026-12-01-onboarding-generated-map.md`, "Execution notes"). The companion plugin's generated types (`../claude-plugins/codescout-companion/.claude-plugin/types/claude-code-mcp/index.d.ts`, lines 708, 1283, 1858, 2433) still list `refresh_prompt` as an input of the tool, so the generated types are stale too. The companion plugin text outside this repository that still teaches the removed flow: `../claude-plugins/codescout-companion/hooks/session-start.mjs:228-236` (line 229 "generates exploration memories"; line 245 the example `topic="architecture"`) and `../claude-plugins/codescout-companion/.claude-plugin/types/claude-code-mcp/index.d.ts:708` (`refresh_prompt?: boolean`).
 
 ## Fix
 
