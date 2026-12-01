@@ -1,94 +1,65 @@
 # Onboarding Improvements
 
-Three improvements to the `onboarding` tool that make it safer for large
-projects, more resilient to tool API changes, and specific to the machine it
-runs on.
+Three properties of the `onboarding` tool that make it safe for large
+projects, keep its guidance current without a refresh step, and specific to
+the machine it runs on.
 
 ---
 
-## Subagent Delegation
+## Where the Exploration Runs
 
-Onboarding now offloads project exploration to a **dedicated subagent**
-instead of performing it inline. This prevents the exploration phase —
-which can involve dozens of tool calls across a large codebase — from
-exhausting the main agent's context window.
+Onboarding keeps project exploration out of the main agent's context window
+where the project is large.
 
 ### How it works
 
-When `onboarding` is called on a project that hasn't been onboarded yet,
-it returns a two-part response:
+When `onboarding` is called on a project that has not been onboarded yet, it
+returns the facts it gathered (languages, entry points, test directories,
+index status) and one prompt:
 
-1. **`main_agent_instructions`** (~200 tokens) — short instructions telling
-   the calling agent to dispatch a Sonnet subagent.
-2. **`subagent_prompt`** — a self-contained prompt the calling agent passes
-   verbatim to the subagent. Contains: preamble, step-by-step exploration
-   instructions, memory templates, and an epilogue.
-
-The subagent performs all exploration (file reads, symbol scans, language
-detection) and writes the project memories. The main agent's context stays
-clean.
+- **One project:** `agent_prompt`. The calling agent follows it itself. It
+  asks for two memories, `development-commands` and `gotchas`, and nothing
+  else.
+- **A workspace of several projects:** `subagent_prompt`. The calling agent
+  passes it verbatim to a subagent, which explores and writes the memories, so
+  the main agent's context stays clean.
 
 ```
 Agent calls onboarding()
-  → receives dispatch instructions + subagent_prompt
-  → spawns subagent with subagent_prompt
-     → subagent explores codebase
-     → subagent writes memory files
-  → main agent continues with fresh context
+  -> receives the gathered facts + agent_prompt (or subagent_prompt)
+  -> writes development-commands and gotchas
+  -> main agent continues
 ```
 
-### Fast path unchanged
+### Fast path
 
-If the project is already onboarded, `onboarding()` returns a short status
-message as before — no subagent is involved.
+If the project is already onboarded, `onboarding()` returns one line that
+points at the project map in the instructions. The map names the memories
+that matter; `memory(action="list")` lists the rest. The tool takes one
+optional parameter, `repo_name`, and no `force`: a project is onboarded once.
 
 ---
 
-## Version-Aware System Prompt Refresh
+## A Project Map That Needs No Refresh
 
-The `onboarding` tool now tracks a version number (`ONBOARDING_VERSION`)
-stored in `.codescout/project.toml`. When a project's stored version is
-older than the current server's version, onboarding **automatically
-dispatches a lightweight refresh subagent** to regenerate the system prompt
-from existing memories — without re-exploring the codebase.
+The instructions an agent receives at session start carry a generated
+**project map**: the boxes, the memories and the entry points of the
+project, rendered from the repository. Nothing
+stored in `.codescout/project.toml` ages, so no version counter, no
+regenerated system prompt and no `refresh_prompt` parameter exist.
 
 ### Why it exists
 
 When codescout's tool API changes (renames, new tools, removed parameters),
-existing projects carry a system prompt that references old tool names. The
-refresh detects the version mismatch and rebuilds the prompt from current
-templates, so the agent's guidance stays accurate without requiring a full
-re-onboard.
+a stored prompt would name the old tools. A map rendered from the current
+state of the repository cannot drift from it.
 
-### Behavior
+### What onboarding leaves behind
 
-| Stored version | Action |
-|---|---|
-| Missing (pre-versioning project) | Triggers refresh |
-| Lower than `ONBOARDING_VERSION` | Triggers refresh |
-| Equal to `ONBOARDING_VERSION` | No-op (already current) |
-| Higher (downgrade scenario) | No-op (avoids churn) |
-
-### refresh_prompt parameter
-
-To force a prompt refresh explicitly — for example, after updating memories
-manually — pass `refresh_prompt=true`:
-
-```
-onboarding(refresh_prompt=true)
-```
-
-This regenerates the system prompt from current memories and templates
-without re-scanning the project. Useful after bulk memory edits or after
-upgrading codescout to a new version that bumps `ONBOARDING_VERSION`.
-
-### What gets refreshed
-
-The refresh subagent reads existing project memories and rewrites the system
-prompt section of `.codescout/project.toml`. It does not re-read source
-files or re-scan the project structure — only the prompt template is
-regenerated.
-
+Onboarding writes the two memories above and, when `.gitignore` lacks them,
+adds the derived-index and lock lines. It reports that edit and does not
+commit it: the user commits it. The first `codescout box` after the committed
+`.gitignore` line makes the root ledger.
 
 ---
 
