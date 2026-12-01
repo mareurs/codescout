@@ -5,7 +5,7 @@
 //! `index(action="status")` can detect when the working tree has moved ahead
 //! via *external* git operations — `checkout`, `pull`, a HEAD change — that the
 //! dirty set never observes. That set tracks files edited *through* codescout's
-//! own write tools; no search call drains it any more (see
+//! own write tools; a background sync takes it after a quiet period (see
 //! `docs/manual/src/concepts/auto-reindex-on-edit.md`).
 //!
 //! Design: O-1 in

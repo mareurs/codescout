@@ -122,8 +122,8 @@ to it. Qdrant-era replacement for the now-frozen legacy `meta.last_indexed_commi
   to describe the actual mechanism rather than the aspiration.
 
 > Covers *external* changes (checkout / pull / HEAD move) only. Edits made *through*
-> codescout's own write tools mark files in an in-memory dirty set; no search call
-> re-embeds them, so they reach the index at the next `index(action='build')`
+> codescout's own write tools mark files in an in-memory dirty set. For a project that
+> already has this sidecar, a background sync takes that set after 5 s without a write
 > (`docs/manual/src/concepts/auto-reindex-on-edit.md`).
 ## `.buddy/` — per-project, buddy-managed
 
