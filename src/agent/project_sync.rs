@@ -190,7 +190,20 @@ async fn run_project_sync_with<F, Fut>(
 
     tracing::info!("sync task entered");
     crate::heartbeat::note_background_op(&format!("index:{project_id}"));
+    // The sync indexes what the tree holds from here on, so it claims the dirty set now: a path
+    // marked while it runs lands in the empty set and survives. A failed sync gives its claim
+    // back. Clearing the whole set at the end would drop a write that landed mid-run.
+    let claimed: Option<HashSet<PathBuf>> = dirty_files_arc
+        .as_ref()
+        .map(|arc| std::mem::take(&mut *arc.lock().unwrap_or_else(|e| e.into_inner())));
     let sync_result = sync(root, project_id.clone(), force, ignore_patterns).await;
+    if sync_result.is_err() {
+        if let (Some(arc), Some(claimed)) = (&dirty_files_arc, claimed) {
+            arc.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .extend(claimed);
+        }
+    }
 
     // Drop the MutexGuard before any `.await` — MutexGuard is !Send.
     {
@@ -233,10 +246,6 @@ async fn run_project_sync_with<F, Fut>(
                             .join(", ")
                     )
                 };
-                // Indexing succeeded — files are now fresh, clear the dirty set.
-                if let Some(ref arc) = dirty_files_arc {
-                    arc.lock().unwrap_or_else(|e| e.into_inner()).clear();
-                }
                 IndexingState::Done {
                     files_indexed: report.added + report.updated,
                     files_deleted: report.deleted,
@@ -327,6 +336,109 @@ mod tests {
         assert!(
             matches!(*agent.indexing.lock().unwrap(), IndexingState::Idle),
             "a refused claim must not leave a stale state in the slot"
+        );
+    }
+
+    // ---- the dirty set around a sync ----
+
+    type Dirty = Arc<Mutex<HashSet<PathBuf>>>;
+
+    fn dirty_of(paths: &[&str]) -> Dirty {
+        Arc::new(Mutex::new(paths.iter().map(PathBuf::from).collect()))
+    }
+
+    fn contents(d: &Dirty) -> HashSet<PathBuf> {
+        d.lock().unwrap().clone()
+    }
+
+    /// Runs the bookkeeping of a sync around a fake sync (no embedder). `during` runs inside
+    /// the sync, as a write tool would; `ok` picks the sync's outcome. Returns the state left.
+    async fn run_fake_sync(dirty: &Dirty, ok: bool, during: impl FnOnce()) -> IndexingState {
+        let state = Arc::new(Mutex::new(IndexingState::Running {
+            done: 0,
+            total: 0,
+            eta_secs: None,
+        }));
+        let job = ProjectSyncJob {
+            root: PathBuf::from("/nonexistent-root"),
+            project_id: "p".into(),
+            force: false,
+            ignore_patterns: Vec::new(),
+            dirty_files: Some(dirty.clone()),
+            progress: None,
+        };
+        run_project_sync_with(
+            job,
+            state.clone(),
+            Arc::new(Mutex::new(None)),
+            move |_root, _id, _force, _ignore| async move {
+                during();
+                if ok {
+                    Ok((crate::retrieval::sync::SyncReport::default(), String::new()))
+                } else {
+                    Err(anyhow::anyhow!("embedder down"))
+                }
+            },
+        )
+        .await;
+        let left = std::mem::replace(&mut *state.lock().unwrap(), IndexingState::Idle);
+        left
+    }
+
+    #[tokio::test]
+    async fn a_successful_sync_clears_the_files_it_indexed() {
+        let dirty = dirty_of(&["a.rs", "b.rs"]);
+        let state = run_fake_sync(&dirty, true, || {}).await;
+        assert!(
+            matches!(state, IndexingState::Done { .. }),
+            "a successful sync leaves Done"
+        );
+        assert!(contents(&dirty).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_file_marked_dirty_during_the_sync_stays_dirty() {
+        let dirty = dirty_of(&["a.rs"]);
+        let d = dirty.clone();
+        run_fake_sync(&dirty, true, move || {
+            d.lock().unwrap().insert(PathBuf::from("new.rs"));
+        })
+        .await;
+        assert_eq!(
+            contents(&dirty),
+            dirty_of(&["new.rs"]).lock().unwrap().clone()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_file_marked_again_during_the_sync_stays_dirty() {
+        let dirty = dirty_of(&["a.rs"]);
+        let d = dirty.clone();
+        run_fake_sync(&dirty, true, move || {
+            d.lock().unwrap().insert(PathBuf::from("a.rs"));
+        })
+        .await;
+        assert_eq!(
+            contents(&dirty),
+            dirty_of(&["a.rs"]).lock().unwrap().clone()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_sync_gives_the_dirty_files_back() {
+        let dirty = dirty_of(&["a.rs"]);
+        let d = dirty.clone();
+        let state = run_fake_sync(&dirty, false, move || {
+            d.lock().unwrap().insert(PathBuf::from("new.rs"));
+        })
+        .await;
+        assert!(
+            matches!(state, IndexingState::Failed(_)),
+            "a failed sync leaves Failed"
+        );
+        assert_eq!(
+            contents(&dirty),
+            dirty_of(&["a.rs", "new.rs"]).lock().unwrap().clone()
         );
     }
 }
