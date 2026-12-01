@@ -81,3 +81,14 @@ The small n limits what the rule can show. The report states each rate with its 
 - The impact-analysis line for the static slice. It is a separate experiment.
 - Workspace (multi-project) mode.
 - Whether memories help. The earlier A/B did not show that they do.
+
+## Amendments
+
+Made before the first pilot run. Nothing paid but the onboarding run and two smoke runs had happened.
+
+1. **Grading.** An answerable question is correct when the final text matches every regex in its `keys` (`scripts/evals/onboarding-map-find-test/questions.yaml`). A blind Haiku grader reads only the three questions with no answer in the repository. Reason: a regex key is more objective than a grader, and it costs nothing.
+2. **Arm T.** One paid run of today's onboarding on the base (0.37 USD, 48 turns) made the memories and `system-prompt.md` of arm T. Arms P and R get only the two memories that the new onboarding writes (`development-commands`, `gotchas`); arm P also gets the map as `.codescout/system-prompt.md`, the file that the persistent channel already carries.
+3. **Arm R.** A PostToolUse hook shows the map once, after the first tool call. In this Claude Code version the first call is ToolSearch, so the map appears before the first codescout call. A check run confirmed that the model sees it.
+4. **Semantic index off.** No arm has a semantic index (`indexing_enabled = false`): 17,935 files, no shared Qdrant namespace. `search_by_description` is therefore not available in any arm.
+5. **Cost.** The smoke runs cost 0.12 to 0.13 USD each, so 70 runs would cost about 9 USD, above the pilot cap of 6 USD. The cap stands. The questions run in an interleaved order (answerable, no-answer and writing questions alternate), so a stop at the cap leaves every kind represented. The report counts the runs that ran. Completing the grid needs the operator to raise the cap or to accept fewer questions.
+6. **Shell tools.** `codescout` on the agent's PATH is the frozen binary `codescout-20261201-cfdc0d911`, so `codescout box` has the same version as the server.
