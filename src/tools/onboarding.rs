@@ -2190,7 +2190,7 @@ mod tests {
         let ctx = project_ctx(&root).await;
         Onboarding.call(json!({}), &ctx).await.unwrap();
         ctx.agent
-            .with_project(|p| {
+            .with_project_at(ctx.workspace_override.as_deref(), |p| {
                 p.memory.write("shared-topic-name", "x")?;
                 p.private_memory.write("private-topic-name", "y")
             })
