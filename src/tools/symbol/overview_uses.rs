@@ -3,7 +3,8 @@
 //!
 //! Horizon entry `2026-11-30-one-call-for-a-whole-file-question-symbols-that-carry-each`
 //! (decision of 2026-11-30): the pass keeps up to `MAX_IN_FLIGHT` requests open and stops at its
-//! budget, cutting every request still open, because one `textDocument/references` request can
+//! budget, no longer waiting for any request still open (it is not dropped: a drop sends the server a
+//! cancel, which breaks pyright), because one `textDocument/references` request can
 //! last 8 to 82 s while the median lasts 6 to 200 ms. Rows keep their source order. A row whose
 //! count is missing is `Unknown`, never 0.
 
@@ -46,14 +47,14 @@ pub(super) struct UsesPass {
 /// Count the uses of each top-level symbol of `path` until `budget` is spent.
 ///
 /// Up to [`MAX_IN_FLIGHT`] requests run at once, so one slow request does not hold back the rows
-/// after it. The rows keep their source order. A request still open at the deadline is cut, and a
-/// row not yet asked at the deadline is never asked.
+/// after it. The rows keep their source order. At the deadline the pass stops waiting for a request still
+/// open and leaves it running (see `ask_row`), and a row not yet asked is never asked.
 ///
 /// It returns a boxed future on purpose: the `Send` bound of the stream below is then proved here,
 /// where every lifetime is a parameter of this function. Left unboxed, the compiler cannot prove
 /// it for the callers' futures (`implementation of Send is not general enough`).
 pub(super) fn count_uses<'a>(
-    client: &'a dyn LspClientOps,
+    client: std::sync::Arc<dyn LspClientOps>,
     path: &'a Path,
     lang: &'a str,
     symbols: &'a [SymbolInfo],
@@ -68,7 +69,8 @@ pub(super) fn count_uses<'a>(
         // compiler infer a closure valid for every lifetime (`FnOnce is not general enough`).
         let mut asks = Vec::with_capacity(symbols.len());
         for (i, sym) in symbols.iter().enumerate() {
-            asks.push(async move { (i, ask_row(client, path, lang, sym, deadline).await) });
+            let client = client.clone();
+            asks.push(async move { (i, ask_row(&client, path, lang, sym, deadline).await) });
         }
         // Unordered on purpose: `buffered` keeps a finished row in its window until every row
         // before it is delivered, so one hung head row would shut the window on the rest.
@@ -98,8 +100,14 @@ pub(super) fn count_uses<'a>(
 
 /// Ask for one row before `deadline`. A named function, not a closure: a closure that borrows
 /// here makes the compiler lose the `Send` bound of the stream's futures.
+///
+/// The request runs in a task of its own. At the deadline the pass stops waiting for the task and
+/// does not stop the task: dropping a request future sends the server `$/cancelRequest`, and
+/// pyright answers every later `references` request with an internal error after one (measured
+/// directly; bug `2026-12-01-a-dropped-lsp-request-sends-cancelrequest-and-pyright-then`). The
+/// cut request ends when the server answers; nothing reads its answer.
 async fn ask_row(
-    client: &dyn LspClientOps,
+    client: &std::sync::Arc<dyn LspClientOps>,
     path: &Path,
     lang: &str,
     sym: &SymbolInfo,
@@ -111,19 +119,20 @@ async fn ask_row(
     if tokio::time::Instant::now() >= deadline {
         return Answer::OutOfBudget;
     }
-    let asked = tokio::time::timeout_at(
-        deadline,
-        client.references(path, sym.start_line, sym.start_col, lang),
-    )
-    .await;
-    match asked {
-        // The request outlived the budget: cut it.
+    let (client, path_owned, lang) = (client.clone(), path.to_path_buf(), lang.to_string());
+    let (line, col) = (sym.start_line, sym.start_col);
+    let task = tokio::spawn(async move { client.references(&path_owned, line, col, &lang).await });
+    match tokio::time::timeout_at(deadline, task).await {
+        // The budget ended while the request was open: stop waiting, leave the request running.
         Err(_) => Answer::OutOfBudget,
-        // A failed request, or an empty answer: with `includeDeclaration` a server that has
-        // resolved the symbol returns at least the declaration, so `[]` means "not answered".
-        Ok(Err(_)) => Answer::Row(Uses::Unknown),
-        Ok(Ok(locations)) if locations.is_empty() => Answer::Row(Uses::Unknown),
-        Ok(Ok(locations)) => Answer::Row(Uses::Count(uses_among(&locations, path, sym.start_line))),
+        // The task panicked, or the request failed: no number.
+        Ok(Err(_)) | Ok(Ok(Err(_))) => Answer::Row(Uses::Unknown),
+        // An empty answer: with `includeDeclaration` a server that has resolved the symbol returns
+        // at least the declaration, so `[]` means "not answered".
+        Ok(Ok(Ok(locations))) if locations.is_empty() => Answer::Row(Uses::Unknown),
+        Ok(Ok(Ok(locations))) => {
+            Answer::Row(Uses::Count(uses_among(&locations, path, sym.start_line)))
+        }
     }
 }
 

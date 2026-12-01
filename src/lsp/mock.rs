@@ -9,6 +9,35 @@ use std::sync::Arc;
 use crate::lsp::ops::{LspClientOps, LspProvider};
 use crate::lsp::SymbolInfo;
 
+/// Counts a request that is dropped before `finish` is called: the mock's picture of a request
+/// the client cancels on the wire.
+struct UnfinishedRequest {
+    counter: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    finished: bool,
+}
+
+impl UnfinishedRequest {
+    fn new(counter: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> Self {
+        Self {
+            counter,
+            finished: false,
+        }
+    }
+
+    fn finish(&mut self) {
+        self.finished = true;
+    }
+}
+
+impl Drop for UnfinishedRequest {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.counter
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
+
 pub struct MockLspClient {
     symbols: HashMap<PathBuf, Vec<SymbolInfo>>,
     /// When set for a path, `document_symbols` fails with this message instead of
@@ -60,6 +89,9 @@ pub struct MockLspClient {
         std::sync::Mutex<std::collections::VecDeque<Result<Vec<lsp_types::Location>, String>>>,
     /// How many times `references` was called.
     pub references_calls: std::sync::atomic::AtomicUsize,
+    /// How many `references` requests were dropped before they finished: a real client sends the
+    /// server `$/cancelRequest` for each, and pyright then fails every later `references` call.
+    pub references_dropped_unfinished: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     /// `references` answers once the script runs out with this error instead of the canned map,
     /// as a dead client does (`with_references_failing_after_script`).
     references_failing_after_script: Option<String>,
@@ -102,6 +134,9 @@ impl MockLspClient {
             references_results: std::sync::Mutex::new(std::collections::HashMap::new()),
             references_sequence: std::sync::Mutex::new(std::collections::VecDeque::new()),
             references_calls: std::sync::atomic::AtomicUsize::new(0),
+            references_dropped_unfinished: std::sync::Arc::new(
+                std::sync::atomic::AtomicUsize::new(0),
+            ),
             references_failing_after_script: None,
             references_delays: std::sync::Mutex::new(std::collections::VecDeque::new()),
             call_hierarchy_delay: std::time::Duration::ZERO,
@@ -289,6 +324,7 @@ impl LspClientOps for MockLspClient {
     ) -> anyhow::Result<Vec<lsp_types::Location>> {
         self.references_calls
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut guard = UnfinishedRequest::new(self.references_dropped_unfinished.clone());
         let delay = self
             .references_delays
             .lock()
@@ -297,6 +333,7 @@ impl LspClientOps for MockLspClient {
         if let Some(delay) = delay {
             tokio::time::sleep(delay).await;
         }
+        guard.finish();
         if let Some(next) = self
             .references_sequence
             .lock()

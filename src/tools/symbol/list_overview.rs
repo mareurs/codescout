@@ -507,7 +507,7 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
                     && json_symbols.len() == symbols.len() =>
             {
                 let pass = super::overview_uses::count_uses(
-                    &*client,
+                    client,
                     &full_path,
                     &lang,
                     &symbols,

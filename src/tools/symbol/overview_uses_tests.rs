@@ -63,7 +63,8 @@ async fn the_declaration_is_not_a_use() {
     ]]);
     let symbols = [sym("helper", SymbolKind::Function, &f, 0)];
 
-    let pass = count_uses(&client, &f, "rust", &symbols, BUDGET).await;
+    let client = std::sync::Arc::new(client);
+    let pass = count_uses(client.clone(), &f, "rust", &symbols, BUDGET).await;
 
     assert_eq!(pass.rows, vec![Uses::Count(2)]);
     assert!(!pass.spent);
@@ -75,7 +76,8 @@ async fn a_symbol_with_only_its_declaration_has_zero_uses() {
     let client = MockLspClient::new().with_references_sequence(vec![vec![at(&f, 0)]]);
     let symbols = [sym("unused", SymbolKind::Function, &f, 0)];
 
-    let pass = count_uses(&client, &f, "rust", &symbols, BUDGET).await;
+    let client = std::sync::Arc::new(client);
+    let pass = count_uses(client.clone(), &f, "rust", &symbols, BUDGET).await;
 
     assert_eq!(pass.rows, vec![Uses::Count(0)]);
 }
@@ -86,7 +88,8 @@ async fn an_empty_answer_is_unknown_never_zero() {
     let client = MockLspClient::new().with_references_sequence(vec![vec![]]);
     let symbols = [sym("helper", SymbolKind::Function, &f, 0)];
 
-    let pass = count_uses(&client, &f, "rust", &symbols, BUDGET).await;
+    let client = std::sync::Arc::new(client);
+    let pass = count_uses(client.clone(), &f, "rust", &symbols, BUDGET).await;
 
     assert_eq!(pass.rows, vec![Uses::Unknown]);
     assert!(!pass.spent, "an empty answer is not a spent budget");
@@ -104,7 +107,8 @@ async fn a_failed_request_is_unknown_and_the_pass_goes_on() {
         sym("second", SymbolKind::Function, &f, 5),
     ];
 
-    let pass = count_uses(&client, &f, "rust", &symbols, BUDGET).await;
+    let client = std::sync::Arc::new(client);
+    let pass = count_uses(client.clone(), &f, "rust", &symbols, BUDGET).await;
 
     assert_eq!(pass.rows, vec![Uses::Unknown, Uses::Count(1)]);
 }
@@ -118,7 +122,8 @@ async fn a_request_in_flight_is_cut_at_the_budget() {
     let symbols = [sym("slow", SymbolKind::Function, &f, 0)];
 
     let started = tokio::time::Instant::now();
-    let pass = count_uses(&client, &f, "rust", &symbols, BUDGET).await;
+    let client = std::sync::Arc::new(client);
+    let pass = count_uses(client.clone(), &f, "rust", &symbols, BUDGET).await;
 
     assert_eq!(pass.rows, vec![Uses::Unknown]);
     assert!(pass.spent);
@@ -150,7 +155,8 @@ async fn a_slow_row_does_not_block_the_rows_after_it() {
         sym("c", SymbolKind::Function, &f, 9),
     ];
 
-    let pass = count_uses(&client, &f, "rust", &symbols, BUDGET).await;
+    let client = std::sync::Arc::new(client);
+    let pass = count_uses(client.clone(), &f, "rust", &symbols, BUDGET).await;
 
     assert_eq!(
         pass.rows,
@@ -170,7 +176,8 @@ async fn only_the_in_flight_limit_is_asked_while_the_requests_hang() {
         .map(|i| sym(&format!("s{i}"), SymbolKind::Function, &f, i as u32 * 3))
         .collect();
 
-    let pass = count_uses(&client, &f, "rust", &symbols, BUDGET).await;
+    let client = std::sync::Arc::new(client);
+    let pass = count_uses(client.clone(), &f, "rust", &symbols, BUDGET).await;
 
     assert!(pass.rows.iter().all(|r| *r == Uses::Unknown));
     assert!(pass.spent);
@@ -192,7 +199,8 @@ async fn modules_and_impl_blocks_are_not_asked_and_carry_no_field() {
         sym("helper", SymbolKind::Function, &f, 7),
     ];
 
-    let pass = count_uses(&client, &f, "rust", &symbols, BUDGET).await;
+    let client = std::sync::Arc::new(client);
+    let pass = count_uses(client.clone(), &f, "rust", &symbols, BUDGET).await;
 
     assert_eq!(
         pass.rows,
@@ -445,7 +453,8 @@ async fn a_slow_first_row_does_not_hold_the_window_shut_for_the_rows_beyond_it()
         .map(|i| sym(&format!("s{i}"), SymbolKind::Function, &f, i as u32 * 3))
         .collect();
 
-    let pass = count_uses(&client, &f, "rust", &symbols, BUDGET).await;
+    let client = std::sync::Arc::new(client);
+    let pass = count_uses(client.clone(), &f, "rust", &symbols, BUDGET).await;
 
     assert_eq!(pass.rows[0], Uses::Unknown, "the head row was cut");
     assert!(
@@ -463,7 +472,8 @@ async fn note_of_a_pass_with_a_missing_number(open: bool) -> String {
         .with_references_sequence(vec![vec![at(&f, 0), at(&other(), 1)]])
         .with_references_delays(vec![Duration::from_secs(60)]);
     let symbols = [sym("slow", SymbolKind::Function, &f, 0)];
-    let pass = count_uses(&client, &f, "rust", &symbols, BUDGET).await;
+    let client = std::sync::Arc::new(client);
+    let pass = count_uses(client.clone(), &f, "rust", &symbols, BUDGET).await;
     let mut rows = vec![json!({"name": "slow"})];
     attach_uses(&mut rows, &pass).expect("a row has no number, so a note says why")
 }
@@ -496,8 +506,33 @@ async fn a_complete_pass_has_no_note_even_in_the_cold_start_window() {
         .with_cold_start_window(true)
         .with_references_sequence(vec![vec![at(&f, 0), at(&other(), 1)]]);
     let symbols = [sym("fast", SymbolKind::Function, &f, 0)];
-    let pass = count_uses(&client, &f, "rust", &symbols, BUDGET).await;
+    let client = std::sync::Arc::new(client);
+    let pass = count_uses(client.clone(), &f, "rust", &symbols, BUDGET).await;
     let mut rows = vec![json!({"name": "fast"})];
 
     assert_eq!(attach_uses(&mut rows, &pass), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_cut_at_the_budget_is_not_dropped_so_no_cancel_reaches_the_server() {
+    // Dropping a request sends `$/cancelRequest`, and pyright answers every later `references`
+    // request with an internal error after one. The pass must stop waiting, not stop the request.
+    let f = file();
+    let client = std::sync::Arc::new(
+        MockLspClient::new()
+            .with_references_sequence(vec![vec![at(&f, 0), at(&other(), 1)]])
+            .with_references_delays(vec![Duration::from_secs(60)]),
+    );
+    let symbols = [sym("slow", SymbolKind::Function, &f, 0)];
+
+    let pass = count_uses(client.clone(), &f, "rust", &symbols, BUDGET).await;
+    assert_eq!(pass.rows, vec![Uses::Unknown]);
+    // Let the cut request run to its end in virtual time.
+    tokio::time::sleep(Duration::from_secs(61)).await;
+
+    assert_eq!(
+        client.references_dropped_unfinished.load(Ordering::SeqCst),
+        0,
+        "the cut request was dropped before it finished, so the server would be sent a cancel"
+    );
 }
