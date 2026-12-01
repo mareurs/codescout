@@ -2,7 +2,7 @@
 //! memory state) and produces a system prompt draft plus a subagent prompt
 //! for exploring the project.
 
-use crate::hardware::{detect_hardware_context, model_options_for_hardware, recommended_option};
+use crate::hardware::{detect_hardware_context, model_options_for_hardware, ModelOption};
 use crate::librarian::identity::repo_name::{self, NameError, RepoName, REPO_FILE_REL};
 use crate::prompts::builders::{
     build_buffered_onboarding_instructions, build_buffered_refresh_instructions, build_heading_map,
@@ -1824,6 +1824,130 @@ async fn gather_per_project_protected(
     (true, Some(Value::Object(map)))
 }
 
+/// The recommended option, only when taking it needs no url and no key: the backend is compiled in
+/// and any server it names is already reachable (`available`), it names no hosted model, and it
+/// does not wait for a url the operator has to supply. `None` otherwise: nobody chose a hosted or
+/// paid backend, so onboarding leaves the built-in default.
+fn safe_embed_choice(options: &[ModelOption]) -> Option<ModelOption> {
+    use crate::hardware::OptionTarget;
+    let option = options.iter().find(|o| o.recommended)?;
+    let hosted = option
+        .target
+        .model()
+        .is_some_and(|m| m.starts_with("openai:"));
+    let needs_url = matches!(&option.target, OptionTarget::Server { url: None, .. });
+    (option.available && !hosted && !needs_url).then(|| option.clone())
+}
+
+/// The `[embeddings]` section to write and one sentence for the response. A safe choice is
+/// written. Otherwise the section is empty (the built-in default stays) and the sentence names the
+/// recommended option and the `project.toml` line that takes it.
+fn embeddings_choice(
+    options: &[ModelOption],
+) -> (crate::config::project::EmbeddingsSection, String) {
+    use crate::hardware::OptionTarget;
+    if let Some(chosen) = safe_embed_choice(options) {
+        let report = format!(
+            "Embedding model: {} is written to [embeddings] in .codescout/project.toml.",
+            chosen.label
+        );
+        return (chosen.embeddings_section(), report);
+    }
+    let report = match options.iter().find(|o| o.recommended) {
+        Some(o) => {
+            let line = match &o.target {
+                OptionTarget::Server { url: None, .. } => {
+                    "url = \"<your OpenAI-compatible /v1 endpoint>\"".to_string()
+                }
+                OptionTarget::Server { url: Some(u), .. } => format!("url = \"{u}\""),
+                OptionTarget::Model { model } if model.starts_with("openai:") => {
+                    format!("model = \"{model}\" and a key in api_key")
+                }
+                OptionTarget::Model { model } => format!("model = \"{model}\""),
+            };
+            format!(
+                "Embedding model: the built-in default stays; the recommended option is {}, \
+                 which needs more than onboarding can set: put `{line}` under [embeddings] in \
+                 .codescout/project.toml.",
+                o.label
+            )
+        }
+        None => "Embedding model: the built-in default stays; set `model = \"...\"` under \
+                 [embeddings] in .codescout/project.toml to change it."
+            .to_string(),
+    };
+    (Default::default(), report)
+}
+
+/// The lines a repository needs in its root `.gitignore` before the box machinery writes: the
+/// derived index (a checkout opts in to it by committing this line) and the two write locks with
+/// their holder records.
+const GITIGNORE_LINES: [&str; 5] = [
+    "/.codescout/derived.db*",
+    "/.codescout/write.lock",
+    "/.codescout/write.lock.holder",
+    "/.codescout/checkout.lock",
+    "/.codescout/checkout.lock.holder",
+];
+
+/// Add the lines of [`GITIGNORE_LINES`] the root `.gitignore` lacks, once. A line counts as present
+/// in its rooted or unrooted spelling. Returns the commit line when the file changed and `None`
+/// when nothing was missing (or the file could not be written: a later onboarding retries).
+/// Never commits.
+fn ensure_gitignore_lines(root: &std::path::Path) -> Option<String> {
+    let path = root.join(".gitignore");
+    let existing = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(_) => return None,
+    };
+    let present = |want: &str| {
+        existing
+            .lines()
+            .map(str::trim_end)
+            .any(|l| l == want || Some(l) == want.strip_prefix('/'))
+    };
+    let missing: Vec<&str> = GITIGNORE_LINES
+        .iter()
+        .copied()
+        .filter(|l| !present(l))
+        .collect();
+    if missing.is_empty() {
+        return None;
+    }
+    let mut text = existing;
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str("# codescout: the derived index and the write locks are local files\n");
+    for line in missing {
+        text.push_str(line);
+        text.push('\n');
+    }
+    std::fs::write(&path, text).ok()?;
+    Some(
+        "git add -- .gitignore && git commit -m \"chore: ignore the codescout derived index and \
+         locks\" -- .gitignore"
+            .to_string(),
+    )
+}
+
+/// Make the root index and the root ledger when they are missing, through the step the first bare
+/// `codescout box` runs. The lines say what was made (and the commit lines of it) or why the ledger
+/// was not; empty when both exist. A ledger needs the derived-index line committed first, so the
+/// call before that commit says so and a later onboarding makes it.
+async fn ensure_root_ledger(root: &std::path::Path) -> anyhow::Result<Vec<String>> {
+    // The make's future is not `Send` (it holds git and sqlite handles across awaits), which a
+    // tool call must be: it runs to the end on a blocking thread instead.
+    let root = root.to_path_buf();
+    let handle = tokio::runtime::Handle::current();
+    let lines = tokio::task::spawn_blocking(move || {
+        handle.block_on(crate::cli::boxes::ensure_root_skeleton(&root))
+    })
+    .await?;
+    Ok(lines)
+}
+
 async fn perform_full_onboarding(
     root: std::path::PathBuf,
     ctx: &ToolContext,
@@ -1838,11 +1962,9 @@ async fn perform_full_onboarding(
     // Resolve hardware detection and derive model options
     let hw = hw_future.await;
     let model_options = model_options_for_hardware(&hw);
-    // The recommended entry names BOTH fields it wants set. Reading a single
-    // `id` string here is what let the former `id: "url"` sentinel reach
-    // `[embeddings].model`; `OptionTarget` splits them so a server option
-    // configures `url` and a model option configures `model`.
-    let recommended_embeddings = recommended_option(&model_options).embeddings_section();
+    // Only a recommended option that needs no url and no key is written; otherwise the built-in
+    // default stays and `embedding_choice` names the line to change.
+    let (recommended_embeddings, embedding_choice) = embeddings_choice(&model_options);
 
     // Create .codescout/project.toml if it doesn't exist
     let config_dir = root.join(".codescout");
@@ -2048,7 +2170,20 @@ async fn perform_full_onboarding(
     // reach here than on the lightweight refresh path.
     record_refresh_request(ctx).await?;
 
+    // What the server writes without asking: reported, never committed.
+    let gitignore_commit = ensure_gitignore_lines(&root);
+    let root_skeleton = ensure_root_ledger(&root)
+        .await
+        .unwrap_or_else(|e| vec![format!("skeleton: the root ledger was not made: {e:#}")]);
+    let embedding_choice = created_config.then_some(embedding_choice);
+
     Ok(json!({
+        "embedding_choice": embedding_choice,
+        "gitignore_commit": gitignore_commit,
+        "gitignore_note": gitignore_commit.as_ref().map(|c| format!(
+            ".gitignore gained the derived-index and lock lines and is not committed. Ask the user, \
+             then run: {c}")),
+        "root_skeleton": root_skeleton,
         "languages": lang_list,
         "top_level": top_level,
         "config_created": created_config,
@@ -2106,6 +2241,217 @@ fn format_onboarding(result: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hardware::{model_options_for, CompiledBackends, HardwareContext, OptionTarget};
+
+    fn host(ollama: bool) -> HardwareContext {
+        HardwareContext {
+            ollama_available: ollama,
+            ollama_host: "http://localhost:11434".into(),
+            gpu: None,
+            ram_gb: 8,
+            cpu_cores: 4,
+        }
+    }
+
+    const LOCAL_ONLY: CompiledBackends = CompiledBackends {
+        local: true,
+        remote: false,
+    };
+    const REMOTE_ONLY: CompiledBackends = CompiledBackends {
+        local: false,
+        remote: true,
+    };
+
+    #[test]
+    fn a_hosted_option_is_never_chosen() {
+        // A remote-only build with no Ollama: the first entry is the hosted OpenAI one and the
+        // recommended entry is the external server, which needs a url nobody gave.
+        let options = model_options_for(&host(false), REMOTE_ONLY);
+        assert!(safe_embed_choice(&options).is_none(), "{options:?}");
+        let (section, report) = embeddings_choice(&options);
+        assert_eq!(section.model, None, "nothing is written: {section:?}");
+        assert_eq!(section.url, None);
+        assert!(!report.contains("openai"), "{report}");
+
+        // Control: even a hosted option marked recommended and available is refused.
+        let mut forged = options.clone();
+        for o in &mut forged {
+            o.recommended =
+                matches!(&o.target, OptionTarget::Model { model } if model.starts_with("openai:"));
+            o.available = o.recommended;
+        }
+        assert!(safe_embed_choice(&forged).is_none(), "{forged:?}");
+        let (section, _) = embeddings_choice(&forged);
+        assert_eq!(section.model, None);
+
+        // A build with both backends lists the hosted option too; the local one is written.
+        let both = model_options_for(
+            &host(false),
+            CompiledBackends {
+                local: true,
+                remote: true,
+            },
+        );
+        assert!(both.iter().any(|o| o.label == "OpenAI API"), "{both:?}");
+        let (section, _) = embeddings_choice(&both);
+        let model = section.model.expect("the local option is written");
+        assert!(model.starts_with("local:"), "{model}");
+    }
+
+    #[test]
+    fn the_recommended_local_option_is_chosen() {
+        let options = model_options_for(&host(false), LOCAL_ONLY);
+        let recommended = options.iter().find(|o| o.recommended).unwrap();
+        let chosen = safe_embed_choice(&options).expect("a local option is safe");
+        assert_eq!(chosen.target, recommended.target);
+        let (section, report) = embeddings_choice(&options);
+        assert_eq!(section.model.as_deref(), recommended.target.model());
+        assert!(section.model.as_deref().unwrap().starts_with("local:"));
+        assert!(report.contains(&recommended.label), "{report}");
+    }
+
+    #[test]
+    fn no_safe_option_leaves_the_default_and_says_which_line_to_change() {
+        let options = model_options_for(&host(false), REMOTE_ONLY);
+        let (section, report) = embeddings_choice(&options);
+        assert!(
+            section.model.is_none() && section.url.is_none(),
+            "the built-in default stays: {section:?}"
+        );
+        assert!(
+            report.contains("External server"),
+            "names the choice: {report}"
+        );
+        assert!(report.contains("[embeddings]"), "{report}");
+        assert!(report.contains("url"), "names the line to change: {report}");
+        assert!(report.contains(".codescout/project.toml"), "{report}");
+        assert_eq!(report.lines().count(), 1, "one sentence: {report}");
+    }
+
+    fn git(dir: &std::path::Path, args: &[&str]) -> std::process::Output {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_WORK_TREE")
+            .output()
+            .unwrap()
+    }
+
+    fn fresh_repo() -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        assert!(git(d.path(), &["init", "-q", "-b", "main"])
+            .status
+            .success());
+        d
+    }
+
+    /// Run the proposed commit line the way the main agent would after asking the user.
+    fn commit_gitignore(dir: &std::path::Path, line: &str) {
+        assert!(line.contains("git add -- .gitignore"), "{line}");
+        assert!(git(dir, &["add", "--", ".gitignore"]).status.success());
+        let out = git(
+            dir,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "-m",
+                "x",
+                "--",
+                ".gitignore",
+            ],
+        );
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[test]
+    fn gitignore_lines_are_added_once() {
+        let d = fresh_repo();
+        std::fs::write(d.path().join(".gitignore"), "/target").unwrap();
+        let line = ensure_gitignore_lines(d.path()).expect("changed the file");
+        assert!(line.contains("git add -- .gitignore"), "{line}");
+        assert!(line.contains("git commit -m"), "{line}");
+        let text = std::fs::read_to_string(d.path().join(".gitignore")).unwrap();
+        for want in [
+            "/target",
+            "/.codescout/derived.db*",
+            "/.codescout/write.lock",
+            "/.codescout/write.lock.holder",
+            "/.codescout/checkout.lock",
+            "/.codescout/checkout.lock.holder",
+        ] {
+            assert_eq!(
+                text.lines().filter(|l| *l == want).count(),
+                1,
+                "{want} once in:\n{text}"
+            );
+        }
+        assert_eq!(ensure_gitignore_lines(d.path()), None);
+
+        // A repository with no .gitignore gets one.
+        let e = fresh_repo();
+        assert!(ensure_gitignore_lines(e.path()).is_some());
+        assert!(e.path().join(".gitignore").exists());
+
+        // The unrooted spelling this repository's own .gitignore uses counts as present.
+        let f = fresh_repo();
+        std::fs::write(
+            f.path().join(".gitignore"),
+            ".codescout/write.lock\n.codescout/write.lock.holder\n.codescout/checkout.lock\n\
+             .codescout/checkout.lock.holder\n/.codescout/derived.db*\n",
+        )
+        .unwrap();
+        assert_eq!(ensure_gitignore_lines(f.path()), None);
+    }
+
+    #[tokio::test]
+    async fn onboarding_twice_changes_nothing_the_second_time() {
+        let d = fresh_repo();
+        let line = ensure_gitignore_lines(d.path()).unwrap();
+        commit_gitignore(d.path(), &line);
+        let first = ensure_root_ledger(d.path()).await.unwrap();
+        assert!(!first.is_empty(), "the first call reports what it made");
+        let before = git(d.path(), &["status", "--porcelain", "-uall"]).stdout;
+
+        assert_eq!(ensure_gitignore_lines(d.path()), None);
+        let second = ensure_root_ledger(d.path()).await.unwrap();
+        assert!(second.is_empty(), "nothing to report: {second:?}");
+        let after = git(d.path(), &["status", "--porcelain", "-uall"]).stdout;
+        assert_eq!(before, after, "the tree is unchanged");
+    }
+
+    #[tokio::test]
+    async fn the_ledger_waits_for_the_committed_line_and_says_so() {
+        let d = fresh_repo();
+        ensure_gitignore_lines(d.path()).unwrap();
+        let said = ensure_root_ledger(d.path()).await.unwrap().join("\n");
+        assert!(said.contains("not made"), "{said}");
+        assert!(!d.path().join("docs/boxes/runtime").exists());
+    }
+
+    #[tokio::test]
+    async fn the_first_box_write_after_onboarding_is_not_refused() {
+        let d = fresh_repo();
+        let line = ensure_gitignore_lines(d.path()).unwrap();
+        commit_gitignore(d.path(), &line);
+        let lines = ensure_root_ledger(d.path()).await.unwrap();
+        let said = lines.join("\n");
+        assert!(!said.contains("not made"), "refused: {said}");
+        assert!(said.contains("made"), "{said}");
+        assert!(
+            d.path().join("docs/boxes/runtime").exists(),
+            "the root ledger exists: {said}"
+        );
+    }
 
     #[test]
     fn detect_languages_skips_tests_fixtures() {
