@@ -1,9 +1,9 @@
 //! The old catalog's row of a document.
 //!
 //! No live writer reads or writes it: a write edits the file and leaves the old catalog alone.
-//! [`row_id_at`] and [`attach_declared_augmentation`] serve the stale-row repair and `reindex`;
-//! [`ensure_old_row`] and [`OldRowFacts`] exist for tests, which seed the row of a document the
-//! subject under test still reads.
+//! [`row_id_at`] serves `delete` of a document whose file is gone; [`ensure_old_row`] and
+//! [`OldRowFacts`] exist for tests, which seed the row of a document the subject under test
+//! still reads.
 
 use std::path::Path;
 #[cfg(test)]
@@ -14,9 +14,6 @@ use rusqlite::{params, OptionalExtension};
 
 #[cfg(test)]
 use super::{LibrarianRecoverableError, ToolContext};
-use crate::librarian::augmentation_sidecar::AugmentationSidecar;
-#[cfg(test)]
-use crate::librarian::augmentation_sidecar::{parse_declaration, read_in, Declaration};
 #[cfg(test)]
 use crate::librarian::catalog::artifact::{self, InsertError};
 use crate::librarian::catalog::Catalog;
@@ -56,18 +53,12 @@ pub(crate) struct OldRowFacts {
     /// The `source` column of a row this inserts: `"generated"` for `create`, `"repo"` (the
     /// indexer's) for every other caller.
     pub source: &'static str,
-    /// The committed sidecar the file declares in `expects_augmentation:`, when it declares one
-    /// that reads.
-    pub sidecar: Option<AugmentationSidecar>,
 }
 
 #[cfg(test)]
 impl OldRowFacts {
     /// Read the facts of the file at `abs_path` (`rel_path` below its git root) through the read
-    /// door, with no catalog lock: its bytes, `derive_metadata`, hash and mtime, and the sidecar
-    /// its frontmatter declares (`parse_declaration`, then `read_in` confined to the file's git
-    /// root). A declared sidecar that does not read is logged and left out: doctor reports it, and
-    /// no augmentation is attached from it.
+    /// door, with no catalog lock: its bytes, `derive_metadata`, hash and mtime.
     pub(crate) fn read(
         ctx: &ToolContext,
         abs_path: &Path,
@@ -86,10 +77,6 @@ impl OldRowFacts {
             body,
             &ctx.rules,
         );
-        let sidecar = fm
-            .as_ref()
-            .and_then(|fm| fm.extra.get("expects_augmentation"))
-            .and_then(|raw| declared_sidecar(abs_path, rel_path, raw));
         let mtime_ms = std::fs::metadata(abs_path)
             .ok()
             .and_then(|m| m.modified().ok())
@@ -103,7 +90,6 @@ impl OldRowFacts {
             sha256: crate::librarian::util::sha_of_bytes(&bytes),
             mtime_ms,
             source,
-            sidecar,
         })
     }
 
@@ -127,34 +113,6 @@ impl OldRowFacts {
             file_mtime: self.mtime_ms,
             file_sha256: self.sha256.clone(),
             confidence: self.meta.confidence,
-        }
-    }
-}
-
-/// The sidecar `raw` (an `expects_augmentation:` value of the file `rel_path`) declares, read
-/// confined to the file's git root; `None` for a declaration with no sidecar path and, logged, for
-/// one that does not read.
-#[cfg(test)]
-fn declared_sidecar(
-    abs_path: &Path,
-    rel_path: &str,
-    raw: &serde_json::Value,
-) -> Option<AugmentationSidecar> {
-    let Declaration::Declared {
-        sidecar: Some(sidecar_rel),
-    } = parse_declaration(raw)
-    else {
-        return None;
-    };
-    let root = crate::librarian::current_project::lookup_git_root(abs_path)?;
-    match read_in(&root, &sidecar_rel) {
-        Ok(sidecar) => Some(sidecar),
-        Err(e) => {
-            tracing::warn!(
-                "`{rel_path}` declares the augmentation sidecar `{sidecar_rel}`, which does not \
-                 read; no augmentation is attached from it: {e:#}"
-            );
-            None
         }
     }
 }
@@ -217,9 +175,6 @@ pub(crate) struct EnsuredRow {
 ///    hash of that path, so it never meets the main checkout's row, which is not changed. An id another
 ///    path's row holds is refused naming both paths below the session's checkout, and nothing is
 ///    written.
-///
-/// In both cases a declared sidecar is attached when the row has no augmentation
-/// ([`attach_declared_augmentation`]).
 #[cfg(test)]
 pub(crate) fn ensure_old_row(
     cat: &mut Catalog,
@@ -233,7 +188,6 @@ pub(crate) fn ensure_old_row(
     if let Some(id) = row_id_at(cat, &facts.abs_path)? {
         let tx = cat.conn.unchecked_transaction()?;
         refresh_old_row_at(cat, facts)?;
-        attach_sidecar(cat, &id, facts)?;
         tx.commit()?;
         return Ok(EnsuredRow {
             id,
@@ -254,21 +208,11 @@ pub(crate) fn ensure_old_row(
         Err(InsertError::Other(e)) => return Err(e),
     }
     artifact::ensure_slug(&cat.conn, &row.id)?;
-    attach_sidecar(cat, &row.id, facts)?;
     tx.commit()?;
     Ok(EnsuredRow {
         id: row.id.clone(),
         made: RowMade::Inserted(row),
     })
-}
-
-/// [`attach_declared_augmentation`] of the sidecar `facts` carry, if any.
-#[cfg(test)]
-fn attach_sidecar(cat: &Catalog, id: &str, facts: &OldRowFacts) -> Result<()> {
-    if let Some(sidecar) = &facts.sidecar {
-        attach_declared_augmentation(cat, id, sidecar)?;
-    }
-    Ok(())
 }
 
 /// The refusal of an insert whose id (the hash of the session's path) a row at another path holds:
@@ -303,21 +247,6 @@ fn id_held_elsewhere(
              doc(action=\"get\", id=\"{id}\")."
         ),
     )
-}
-
-/// Attach `sidecar` as the augmentation of the row `id` when the row has none; `true` when it was
-/// attached. Attach-only-when-absent: a live augmentation's `params` are this machine's state, so
-/// an existing augmentation is never overwritten from the committed shape. Reads no file.
-pub(crate) fn attach_declared_augmentation(
-    cat: &Catalog,
-    id: &str,
-    sidecar: &AugmentationSidecar,
-) -> Result<bool> {
-    if crate::librarian::catalog::augmentation::get(cat, id)?.is_some() {
-        return Ok(false);
-    }
-    crate::librarian::catalog::augmentation::upsert(cat, &sidecar.to_row(id))?;
-    Ok(true)
 }
 
 #[cfg(test)]
@@ -442,7 +371,6 @@ mod tests {
 
     const PLAN: &str = "docs/plan.md";
     const SPEC: &str = "---\nkind: spec\ntitle: Plan\nstatus: draft\n---\n\n# Plan\n\nbody\n";
-    const SIDECAR: &str = "docs/augmentations/plan.yaml";
 
     /// A plain checkout with `files` committed at `<tmp>/checkout`.
     fn checkout(files: &[(&str, &str)]) -> (tempfile::TempDir, std::path::PathBuf) {
@@ -517,12 +445,6 @@ mod tests {
             history_cap: None,
             entry_collection: Some("items".into()),
         }
-    }
-
-    fn declaring(status: &str) -> String {
-        format!(
-            "---\nkind: tracker\ntitle: Plan\nstatus: {status}\nexpects_augmentation: {SIDECAR}\n---\n\n# Plan\n"
-        )
     }
 
     #[test]
@@ -732,52 +654,6 @@ mod tests {
                 "SELECT count(*) FROM events WHERE kind = 'worktree_fork'"
             ),
             0
-        );
-    }
-
-    #[test]
-    fn ensure_old_row_attaches_a_declared_sidecar_augmentation_once() {
-        let text = declaring("active");
-        let (_tmp, root) = checkout(&[(PLAN, text.as_str()), (SIDECAR, "prompt: P1\n")]);
-        let ctx = session(plain(&root), &[]);
-
-        let ensured = ensure(&ctx, PLAN).unwrap();
-        let prompt = |ctx: &ToolContext| {
-            augmentation::get(&ctx.catalog.lock(), &ensured.id)
-                .unwrap()
-                .map(|a| a.prompt)
-        };
-        assert_eq!(prompt(&ctx).as_deref(), Some("P1"));
-
-        std::fs::write(root.join(SIDECAR), "prompt: P2\n").unwrap();
-        assert_eq!(ensure(&ctx, PLAN).unwrap().made, RowMade::Found);
-        assert_eq!(
-            prompt(&ctx).as_deref(),
-            Some("P1"),
-            "an edited sidecar does not overwrite the attached augmentation"
-        );
-    }
-
-    #[test]
-    fn ensure_old_row_attaches_a_sidecar_declared_after_the_row_was_made() {
-        let (_tmp, root) = checkout(&[(PLAN, SPEC)]);
-        let ctx = session(plain(&root), &[]);
-        let ensured = ensure(&ctx, PLAN).unwrap();
-        assert!(augmentation::get(&ctx.catalog.lock(), &ensured.id)
-            .unwrap()
-            .is_none());
-
-        std::fs::write(root.join(PLAN), declaring("draft")).unwrap();
-        std::fs::create_dir_all(root.join("docs/augmentations")).unwrap();
-        std::fs::write(root.join(SIDECAR), "prompt: later\n").unwrap();
-        assert_eq!(ensure(&ctx, PLAN).unwrap().made, RowMade::Found);
-
-        assert_eq!(
-            augmentation::get(&ctx.catalog.lock(), &ensured.id)
-                .unwrap()
-                .map(|a| a.prompt)
-                .as_deref(),
-            Some("later")
         );
     }
 

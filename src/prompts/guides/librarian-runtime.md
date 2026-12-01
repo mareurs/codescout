@@ -44,16 +44,14 @@ clones the project gets only the markdown.
 
 | State | Source of truth | Rebuilt from disk? |
 |---|---|---|
-| Artifact rows (frontmatter, body text) | the `.md` file | Yes, by `reindex` |
-| Augmentation **shape** (`prompt`, `params_schema`, `entry_collection`, `append_mode`, `history_cap`) | the sidecar file under `docs/augmentations/`, declared by `expects_augmentation:` and authored by hand | Yes: `reindex` re-attaches it; `librarian(action="doctor", fix="export_augmentations")` writes a missing sidecar from an augmentation this catalog still holds |
+| Artifact rows (frontmatter, body text) | the `.md` file | Yes: every read takes them from the file |
+| Augmentation **shape** (`prompt`, `params_schema`, `entry_collection`, `append_mode`, `history_cap`) | the sidecar file under `docs/augmentations/`, declared by `expects_augmentation:` and authored by hand | Yes: every use reads the committed sidecar; `librarian(action="doctor", fix="export_augmentations")` writes a missing sidecar from an augmentation this catalog still holds |
 | Augmentation **params** (the live rows) | the catalog only | No: params churn, and committing them would bring back the params-vs-body drift the sidecar avoids |
 
 - `doc(action="augment")` writes nothing: the sidecar under `docs/augmentations/` is a file you
   write and commit, and `create` refuses `augment` for the same reason.
-- Augmentations survive `reindex`, even `force=true`, and `reindex` restores an absent one
-  from a declared sidecar. It repairs and never syncs: a live row is never overwritten, and
-  `augmentations_restored` tells a run that repaired nothing from one with nothing to repair.
-- A restored tracker comes back with its shape and no rows; params never travel.
+- `reindex` never touches an augmentation. A tracker cloned from the repository comes with its
+  shape and no rows; params never travel.
 - A file deleted and recreated gets a new `id` and orphans its augmentation. Relocate a file
   with `doc(action="move")`, a rename: its `expects_augmentation:` declaration goes with it.
 
@@ -66,14 +64,13 @@ remove the cache as below and run `reembed=true` in each project.
 
 The cache fills only from text that is embedded: a new or changed file, or a `reembed=true`
 reindex (which skips cache reads and rewrites the rows). A moved or copied file and a rebuilt
-catalog take vectors from it without calling the embedder. With a remote embedding server the
+vector store take vectors from it without calling the embedder. With a remote embedding server the
 first lookups of a process can miss once, until the server reports its vector size. The cache
 holds no fact about any document, so losing it costs embed calls only.
 
-`reindex` reports it as `embed_cache` (`status` `off`, `on` or `unavailable`, then `hits`,
-`stored`, `errors`); `embedded` counts only vectors the embedder made. A failing cache never
-fails a reindex: a failed lookup becomes an embed, a failed write drops that batch's rows,
-each counted in `errors`, and a cache that failed to open is retried by the next reindex.
+`derived_embed.embedded` counts only vectors the embedder made; `from_cache` counts the rest.
+A failing cache never fails a reindex: a failed lookup becomes an embed, a failed write drops
+that batch's rows, and a cache that failed to open is retried by the next reindex.
 
 The file is never pruned: it grows about 3 KB per distinct embed input at 768 dimensions.
 To remove it, stop every codescout process, then delete `vector-cache.db`,

@@ -894,19 +894,6 @@ pub(crate) fn opt_in_remedy() -> String {
     format!("commit the line `{line}` in its root `.gitignore`")
 }
 
-/// Why a reindex target is left out: it has not opted in; a git checkout is told the line to
-/// commit ([`opt_in_remedy`]), a directory that is not a git repository [`no_git_remedy`].
-pub(crate) fn unopted_reason(no_repository: bool) -> String {
-    if no_repository {
-        format!(
-            "is not a git repository, so it has not opted in to the derived index; {}",
-            no_git_remedy()
-        )
-    } else {
-        format!("has not opted in to the derived index; {}", opt_in_remedy())
-    }
-}
-
 /// Whether the current project's git root holds no git repository (git2's `NotFound`, the same
 /// reading `opted_in` makes). False with no project or for any other git outcome.
 fn project_has_no_repository(ctx: &ToolContext) -> bool {

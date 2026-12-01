@@ -80,7 +80,7 @@ A vector goes into the cache only when the librarian embeds the text. The cache 
 
 The cache fills from text that the librarian embeds after the cache exists. This text comes from a new file, from a changed file, or from a `reindex` with `reembed=true`. To fill the cache for a project, run `reindex` with `reembed=true` for that project. This embeds each chunk again. It takes the full embedding time, one time.
 
-When a file moves inside a project, its chunks get new identifiers. The text does not change. If the cache holds the vectors of that text, the librarian takes them from the cache. It does not call the embedding server. It stores each vector in the search index under the new chunk identifier. A copied file and a rebuilt catalog work the same way. If the cache does not hold the vectors, the librarian embeds the text and keeps the new vectors in the cache.
+When a file moves inside a project, its chunks get new identifiers. The text does not change. If the cache holds the vectors of that text, the librarian takes them from the cache. It does not call the embedding server. It stores each vector in the search index under the new chunk identifier. A copied file and a rebuilt vector store work the same way. If the cache does not hold the vectors, the librarian embeds the text and keeps the new vectors in the cache.
 
 So a file that git moves reuses its vectors only if the librarian embedded its text after the cache existed. Until then, the librarian embeds the moved file one time.
 
@@ -88,20 +88,11 @@ A project can set `chunk_grain` in the `[librarian]` section of its `.codescout/
 
 A remote embedding server reports no vector size until its first embed. So the first lookups of a process can miss one time, and the librarian embeds that text.
 
-The result of `reindex` has an `embed_cache` field. It has four fields:
-
-- `status` is `off` (no cache is in use), `on`, or `unavailable` (the cache file could not be opened).
-- `hits` is the number of vectors that came from the cache.
-- `stored` is the number of vectors written to the cache.
-- `errors` is the number of times the cache failed.
-
-In the `reindex` result, `embedded` counts only the vectors that the embedding server made. The vectors from the cache are in `hits`.
-
-The `backfill-chunks` command uses the cache in the same way. Its result has the same `embed_cache` field. In that result, `embedded` is the number of vectors written. `embed_cache.hits` is the number of vectors that the cache supplied.
+The `derived_embed` object of the `reindex` result counts the vectors by source: `embedded` is the number that the embedding server made, and `from_cache` is the number that the cache supplied. A chunk whose vector came from the cache is marked like any other, so the next `reindex` finds it up to date.
 
 `reindex` with `reembed=true` does not read the cache. It embeds each chunk again and writes the new vector to the cache. This replaces the old row.
 
-The cache only saves time. A cache problem never makes `reindex` or `backfill-chunks` fail. If the cache file is damaged or of a newer format, the librarian calls the embedding server for each chunk. If another process holds the cache's write lock for more than 250 ms, the librarian does not keep the new vectors of that batch. It counts each problem in `embed_cache.errors`. If the cache file is missing, the librarian makes a new empty file. If the cache file could not be opened, the next `reindex` or `backfill-chunks` call tries to open it again.
+The cache only saves time. A cache problem never makes `reindex` fail. If the cache file is damaged or of a newer format, the librarian calls the embedding server for each chunk. If another process holds the cache's write lock for more than 250 ms, the librarian does not keep the new vectors of that batch. If the cache file is missing, the librarian makes a new empty file. If the cache file could not be opened, the next `reindex` call tries to open it again.
 
 Nothing removes rows from the cache. The file only grows. Each distinct embed input adds about 3 KB for a model with 768 dimensions. A model with more dimensions adds more.
 
@@ -134,10 +125,8 @@ under the agent's current sub-project. The current project resolves from
 cwd → nearest `.git` ancestor → workspace root from the global `librarian/workspace.toml`
 (in your user config directory).
 
-`librarian_reindex` follows the same default. A force-wipe under
-`scope="project"` only deletes rows whose `rel_path` starts with the
-current sub-project's subdir — sibling projects under the same workspace
-root are preserved.
+`librarian(action="reindex")` follows the same default: at `scope="project"` it works on the
+current sub-project only.
 
 | Scope | Coverage |
 |-------|----------|

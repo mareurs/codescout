@@ -32,7 +32,7 @@ ephemeral session state (don't persist).
 | Patch frontmatter or body                     | `doc` with `action=update` |
 | Add relation edge (supersedes, implements …)  | `doc` with `action=link`  |
 | Append observation note                       | `doc` with `action=event_create`, `kind=note` |
-| Manual re-scan                                | `librarian` with `action=reindex` |
+| Embed the derived index, backfill commits     | `librarian` with `action=reindex` |
 | Attach or change an augmentation              | write the sidecar the document declares with `expects_augmentation:` and commit it: codescout reads the committed sidecar only (`doc` with `action=augment` is refused) |
 | List/find augmented artifacts                 | `doc` with `action=find`, `augmented: true` |
 
@@ -104,13 +104,11 @@ projects. Use `repo`.
 
 ## Gotchas
 
-- **No file watcher.** Files added/moved outside `doc` `action=create`/`action=update` are
-  invisible until `librarian` with `action=reindex`. On busy workspaces, reindex once at the
-  start of a session.
+- **Vectors follow `reindex`.** Files added or edited are found by `doc` `action=find` at once;
+  their semantic vectors are made by `librarian` with `action=reindex`. Run it when
+  `semantic_coverage` shows `embedded < chunks`.
 - **`librarian` with `action=reindex` is project-scoped by default** (matching read tools).
-  Pass `scope: "repo"|"umbrella"|"all"` to widen. `force=true` only wipes the
-  targeted scope's rows — sibling-project rows under the same workspace root
-  are preserved.
+  Pass `scope: "repo"|"umbrella"|"all"` to widen.
 - **Per-project classifier overrides:** drop a `<project>/.codescout/librarian.toml`
   with `[[rule]]` entries to declare kinds for that project's paths without
   editing the global `workspace.toml`. Project rules > workspace rules > built-in defaults.

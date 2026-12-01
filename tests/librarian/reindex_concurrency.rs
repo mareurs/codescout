@@ -4,12 +4,12 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use codescout::librarian::{
-    artifact_store::ArtifactVectorStore,
     catalog::Catalog,
-    classify::load_rules,
+    current_project::CurrentProject,
+    derived_vectors::{DerivedVector, DerivedVectorStore, DerivedVectorsFactory, DistanceMetric},
     embedding::EmbeddingService,
     tools::{reindex, TempGuardEnv, ToolContext},
-    workspace::{Root, Umbrella, WorkspaceConfig},
+    workspace::{Root, WorkspaceConfig},
 };
 use codescout_embed::Embedder;
 use parking_lot::Mutex;
@@ -53,43 +53,70 @@ impl Embedder for ConcurrentEmbedder {
     }
 }
 
+/// A derived vector store that keeps what it is given: the vector and the file of each chunk.
 #[derive(Default)]
 struct RecordingStore {
-    vectors: Mutex<HashMap<String, Vec<f32>>>,
+    vectors: Mutex<HashMap<String, (String, Vec<f32>)>>,
 }
 
 #[async_trait::async_trait]
-impl ArtifactVectorStore for RecordingStore {
-    async fn upsert(
-        &self,
-        _project_id: &str,
-        chunk_id: &str,
-        _artifact_id: &str,
-        vector: &[f32],
-    ) -> Result<()> {
-        assert!(self
-            .vectors
-            .lock()
-            .insert(chunk_id.to_string(), vector.to_vec())
-            .is_none());
+impl DerivedVectorStore for RecordingStore {
+    fn store_id(&self) -> String {
+        "recording".to_string()
+    }
+
+    fn max_knn_k(&self) -> usize {
+        10
+    }
+
+    async fn upsert(&self, items: &[DerivedVector<'_>]) -> Result<()> {
+        let mut vectors = self.vectors.lock();
+        for item in items {
+            assert!(vectors
+                .insert(
+                    item.chunk_id.to_string(),
+                    (item.rel_path.to_string(), item.vector.to_vec())
+                )
+                .is_none());
+        }
         Ok(())
     }
 
-    async fn delete(&self, _artifact_id: &str) -> Result<()> {
+    async fn remove(&self, chunk_ids: &[String]) -> Result<()> {
+        let mut vectors = self.vectors.lock();
+        for id in chunk_ids {
+            vectors.remove(id);
+        }
         Ok(())
     }
 
-    async fn refile(&self, _old_artifact_id: &str, _new_artifact_id: &str) -> Result<u64> {
-        Ok(0)
-    }
-
-    async fn knn(
-        &self,
-        _project_id: Option<&str>,
-        _query: &[f32],
-        _count: usize,
-    ) -> Result<Vec<(String, f32)>> {
+    async fn knn(&self, _query: &[f32], _k: usize) -> Result<Vec<(String, f32)>> {
         Ok(Vec::new())
+    }
+
+    async fn stored_ids(&self) -> Result<Vec<String>> {
+        Ok(self.vectors.lock().keys().cloned().collect())
+    }
+
+    async fn dimension(&self) -> Result<Option<usize>> {
+        Ok(None)
+    }
+
+    async fn recreate(&self, _dim: usize) -> Result<()> {
+        self.vectors.lock().clear();
+        Ok(())
+    }
+
+    fn metric(&self) -> DistanceMetric {
+        DistanceMetric::L2
+    }
+}
+
+struct OneStore(Arc<RecordingStore>);
+
+impl DerivedVectorsFactory for OneStore {
+    fn for_checkout(&self, _root: &std::path::Path) -> Result<Arc<dyn DerivedVectorStore>> {
+        Ok(self.0.clone())
     }
 }
 
@@ -165,20 +192,18 @@ async fn assert_reindex_concurrency(set_to: Option<usize>, expected_peak: usize)
             }],
             ignore: vec![],
             rules: vec![],
-            // An umbrella whose other member has no git repository keeps the checkout's old-catalog
-            // rows, which this test fills.
-            umbrellas: vec![Umbrella {
-                name: "u".into(),
-                members: vec![root.clone(), "/no-such-member-of-an-umbrella".into()],
-            }],
+            umbrellas: vec![],
         }),
-        rules: Arc::new(
-            load_rules("[[rule]]\nglob = \"**/docs/specs/*.md\"\nkind = \"spec\"\n").unwrap(),
-        ),
+        rules: Arc::new(vec![]),
         embedding: Some(Arc::new(service)),
-        artifact_store: Some(store.clone()),
-        derived_vectors: None,
-        current_project: None,
+        artifact_store: None,
+        derived_vectors: Some(Arc::new(OneStore(store.clone()))),
+        current_project: Some(Arc::new(CurrentProject {
+            abs_path: root.clone(),
+            git_root: root.clone(),
+            main_root: None,
+            umbrella: None,
+        })),
         lsp: codescout::lsp::MockLspProvider::with_client(codescout::lsp::MockLspClient::default()),
         temp_guard: TempGuardEnv::from_env(),
         progress: None,
@@ -186,53 +211,34 @@ async fn assert_reindex_concurrency(set_to: Option<usize>, expected_peak: usize)
         write_lock_timeout_secs: codescout::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
     };
 
-    let result = reindex::call(&ctx, json!({})).await.unwrap();
+    let result = reindex::call(&ctx, json!({"scope": "project"}))
+        .await
+        .unwrap();
 
     assert_eq!(embedder.peak.load(Ordering::SeqCst), expected_peak);
     assert_eq!(embedder.active.load(Ordering::SeqCst), 0);
     assert_eq!(embedder.calls.load(Ordering::SeqCst), 70);
-    assert_eq!(result["embedded"], 69);
-    assert_eq!(result["embed_error_count"], 1);
-    assert_eq!(store.vectors.lock().len(), 69);
-    let catalog = ctx.catalog.lock();
-    let mut statement = catalog
-        .conn
-        .prepare(
-            "SELECT c.chunk_id, a.title, c.embedded_input_hash, a.embedded_sha256
-             FROM artifact_chunk c JOIN artifact a ON a.id = c.artifact_id",
-        )
-        .unwrap();
-    let rows = statement
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, Option<String>>(3)?,
-            ))
-        })
-        .unwrap();
+    let derived = &result["derived_embed"];
+    assert_eq!(derived["chunks"], 70, "{result}");
+    assert_eq!(derived["embedded"], 69, "{result}");
+    assert_eq!(derived["error_count"], 1, "{result}");
+    // Every vector is filed under the chunk it was made from, whatever order the requests finished
+    // in: the embedder's vector tells the index of the file it embedded, and the store records the
+    // file of each chunk. The failed request left its chunk without a vector.
     let vectors = store.vectors.lock();
-    let mut checked = 0;
-    for row in rows {
-        let (chunk_id, title, marker, stamp) = row.unwrap();
-        let index: usize = title
-            .strip_prefix("spec-")
+    assert_eq!(vectors.len(), 69);
+    let mut seen = std::collections::BTreeSet::new();
+    for (rel_path, vector) in vectors.values() {
+        let index: usize = rel_path
+            .strip_prefix("docs/specs/spec-")
             .unwrap()
             .strip_suffix(".md")
             .unwrap()
             .parse()
             .unwrap();
-        if index == 3 {
-            assert!(!vectors.contains_key(&chunk_id));
-            assert!(marker.is_none());
-            assert!(stamp.is_none());
-        } else {
-            assert_eq!(vectors[&chunk_id], vec![1.0, index as f32, 0.0, 0.0]);
-            assert!(marker.is_some());
-            assert!(stamp.is_some());
-        }
-        checked += 1;
+        assert_ne!(index, 3, "the failed request stored a vector");
+        assert_eq!(*vector, vec![1.0, index as f32, 0.0, 0.0], "{rel_path}");
+        seen.insert(index);
     }
-    assert_eq!(checked, 70);
+    assert_eq!(seen.len(), 69);
 }

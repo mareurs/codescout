@@ -4494,7 +4494,7 @@ mod redesign_invariants {
         let runtime = include_str!("guides/librarian-runtime.md");
         // The guide wraps lines, so a phrase is compared with its whitespace collapsed.
         let flat = runtime.split_whitespace().collect::<Vec<_>>().join(" ");
-        for token in ["embed_cache", "reembed=true"] {
+        for token in ["from_cache", "reembed=true"] {
             assert!(
                 flat.contains(token),
                 "librarian-runtime does not mention `{token}`, so the vector cache is undocumented"

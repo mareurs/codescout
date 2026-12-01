@@ -148,7 +148,7 @@ At `umbrella` and `all` scope `find`, `context` and `workspace_state_at` read th
 | Action | What it does |
 |--------|-------------|
 | `context` | A bundle around a `topic`, or the link-graph neighbourhood of `anchor_id`; call it before artifact work. An augmented artifact arrives under a `<!-- [LIVE] -->` header with its prompt as a blockquote: a standing instruction. |
-| `reindex` | Re-scans and classifies markdown. Nothing watches files, so run it after files change outside `doc`. |
+| `reindex` | Embeds a checkout's derived index (`reembed=true`: every chunk again) and backfills its commits for `state_at`. |
 | `link_scan` | Reports the citations that do not resolve (dangling, ambiguous, cross-repo), `malformed` and `legacy_forms`, with edge counts by kind. On a derived-index checkout every edge is derived from the files, so `write=true` is refused. |
 | `tracker_design` | Archetypes for a new tracker; call it before you create one. |
 | `workspace_state_at` | Every artifact as of a commit or timestamp. |

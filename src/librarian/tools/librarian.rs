@@ -47,7 +47,7 @@ impl Tool for Librarian {
     fn description(&self) -> &'static str {
         "Workspace librarian. \
          context: a topic/anchor bundle as markdown. \
-         reindex: re-scan and classify markdown artifacts. status: progress of a running reindex. \
+         reindex: embed the derived index of an opted-in checkout and backfill its commits. status: progress of a running reindex. \
          tracker_design: archetypes and the teaching prompt; call before doc(create) for a tracker. \
          workspace_state_at: every artifact at a commit or timestamp. \
          audit_doc_refs: stale code refs in markdown (paths, symbols, line refs, links); writes an \
@@ -81,11 +81,10 @@ impl Tool for Librarian {
                     "type": "string",
                     "enum": ["project", "repo", "umbrella", "all"],
                     "default": "project",
-                    "description": "context/reindex/workspace_state_at/link_scan/doctor: scope. audit_doc_refs: project-scoped only — any other value is rejected. link_scan: project only. Defaults to the active project on every action; `reindex` alone widens to `all` when no project is active, since there is then no project to re-scan."
+                    "description": "context/reindex/workspace_state_at/link_scan/doctor: scope. audit_doc_refs: project-scoped only — any other value is rejected. link_scan: project only. Defaults to the active project on every action; `reindex` alone widens to `all` when no project is active, since there is then no project to reindex."
                 },
                 "repo": { "type": "string", "description": "reindex: restrict to a specific workspace root" },
-                "force": { "type": "boolean", "description": "reindex: ignore cached file hashes and re-walk every file (re-classification; does NOT by itself force re-embedding — see reembed)" },
-                "reembed": { "type": "boolean", "description": "reindex: re-embed every file, unchanged ones too (after enabling embeddings or switching models; otherwise unchanged files are never re-embedded)." },
+                "reembed": { "type": "boolean", "description": "reindex: re-embed every chunk, unchanged ones too (after enabling embeddings or switching models; otherwise unchanged chunks are never re-embedded)." },
                 "intent": { "type": "string", "description": "tracker_design: free-form intent (optional)" },
                 "archetype": {
                     "type": "string",
@@ -450,9 +449,9 @@ mod tests {
             "librarian",
             &Librarian.input_schema(),
             &spec,
-            // Floor is **action/key pairs**, not keys, and measured not chosen: 35 pairs, read
-            // 2026-11-29 from the sweep's own coverage line (with the floor raised past it the
-            // assertion reports `covered 35`). Was 36 before `limit` left `link_scan` (its
+            // Floor is **action/key pairs**, not keys, and measured not chosen: 34 pairs, read
+            // 2026-12-01 from the sweep's own coverage line (with the floor raised past it the
+            // assertion reports `covered 34`). Was 35 before `force` left `reindex`; 36 before `limit` left `link_scan` (its
             // label is `legibility_scan/doctor/audit_log` now); 39 before `merge_worktree` left the
             // schema; 30 before five prose-labelled keys were re-labelled (`write`, `root`,
             // `old_root`, `new_root`, `confirm`) and `limit` was labelled for all four actions that
@@ -460,7 +459,7 @@ mod tests {
             // only a shared key's first action — see
             // `crate::tools::param_probe::assert_all_honored` for why the margin between floor and
             // count is the number of labels that can go missing in silence.
-            35,
+            34,
             // Pinned from `sweep`'s own `unlabelled`, read 2026-10-10: EIGHT keys are not probed,
             // all labelled `audit_log:` while `audit_log` is NOT in `spec.actions`, on purpose.
             // This generic sweep decides "honored" by whether a call's outcome changes when the
@@ -593,24 +592,37 @@ mod tests {
         let out = Librarian
             .call(
                 &mk_ctx(),
-                json!({"action": "status", "force": true, "write": true}),
+                json!({"action": "status", "reembed": true, "write": true}),
             )
             .await
             .unwrap();
         assert_eq!(
             out["ignored_params"]["keys"],
-            json!(["force", "write"]),
+            json!(["reembed", "write"]),
             "{out}"
         );
         let hint = out["ignored_params"]["hint"].as_str().unwrap();
         assert!(hint.contains("action=status"), "{hint}");
     }
 
+    /// `force` is no parameter of `reindex`: the schema does not list it, and a call that sends it
+    /// still runs, with the key named in `ignored_params` (`reindex` itself accepts and ignores it).
+    // mutation: list `force` in the schema again.
+    #[test]
+    fn force_is_not_in_the_schema_and_is_reported_as_ignored() {
+        let schema = Librarian.input_schema();
+        assert!(schema["properties"].get("force").is_none(), "{schema}");
+        assert_eq!(
+            undeclared_keys(&json!({"action": "reindex", "force": true}), &schema),
+            vec!["force".to_string()]
+        );
+    }
+
     #[test]
     fn a_key_named_for_the_action_or_for_no_action_is_not_reported() {
         let schema = Librarian.input_schema();
-        // `force` is labelled `reindex:`.
-        assert!(keys_for_other_actions(&json!({"force": true}), &schema, "reindex").is_empty());
+        // `reembed` is labelled `reindex:`.
+        assert!(keys_for_other_actions(&json!({"reembed": true}), &schema, "reindex").is_empty());
         // `scope` names `audit_doc_refs` after its label, not in it.
         assert!(
             keys_for_other_actions(&json!({"scope": "project"}), &schema, "audit_doc_refs")
@@ -686,9 +698,9 @@ mod tests {
             "these actions read a key their description does not name, so the key is wrongly \
              reported as ignored — add the action to the key's label: {read:?}"
         );
-        // Floor measured, not chosen: 215 action/key pairs, read 2026-11-27 from this sweep's
-        // own count. A key that loses its label drops out of the sweep and the count with it.
-        assert!(checked >= 215, "the sweep covered only {checked} pairs");
+        // Floor measured, not chosen: 208 action/key pairs, read 2026-12-01 from this sweep's
+        // own count (215 on 2026-11-27, before `force` left `reindex`). A key that loses its label drops out of the sweep and the count with it.
+        assert!(checked >= 208, "the sweep covered only {checked} pairs");
     }
 
     /// `tracker_design`'s response tells the caller, twice (`archetype_detail`

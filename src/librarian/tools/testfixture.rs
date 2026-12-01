@@ -350,7 +350,6 @@ pub(crate) fn seed_indexed_rows(
                 .unwrap()
                 .as_millis() as i64,
             source: "repo",
-            sidecar: None,
         };
         let mut row = facts.new_row();
         match artifact::get(cat, &row.id).unwrap() {

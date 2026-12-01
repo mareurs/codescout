@@ -278,7 +278,7 @@ async fn recover_dimension(
 }
 
 /// Best-effort write of the derived phase's progress row into the sidecar. Never propagates, as
-/// the old phase's `publish_progress`: a diagnostic must not fail the run it describes.
+/// a diagnostic must not fail the run it describes.
 fn publish_sidecar_progress(sidecar: &Connection, p: &ReindexProgress) {
     if let Err(e) = reindex_progress::publish_in(sidecar, Table::Sidecar, p) {
         tracing::warn!("publishing derived progress failed: {e}");
@@ -339,14 +339,14 @@ pub async fn run(
     // `(chunk_id, store_id)`, so a chunk that died under an older model has a marker only here.
     let marked_any_model = vectors::marked_ids(&sidecar, &store_id)?;
 
-    // `reembed=true` ignores every marker, as in the old phase: the escape for a marker that lies.
+    // `reembed=true` ignores every marker: the escape for a marker that lies.
     let todo: Vec<&Item> = items
         .iter()
         .filter(|item| reembed || marked.get(&item.chunk_id) != Some(&item.input_hash))
         .collect();
     report.up_to_date = items.len() - todo.len();
 
-    // The progress row, as the old phase publishes it: dead rows pruned, published before the
+    // The progress row: dead rows pruned, published before the
     // first embed, throttled in the loop, cleared when the loop and its writes are over.
     let pid = std::process::id();
     let started_ms = reindex_progress::now_ms();
@@ -368,7 +368,7 @@ pub async fn run(
 
     // Nothing from here to the clear below returns early, so the row never outlives the loop.
     let mut unwritten: Vec<(&Item, Vec<f32>, bool)> = Vec::new();
-    // Indices, not `&Item`s, into the stream, as the old phase does: a closure over a reference
+    // Indices, not `&Item`s, into the stream: a closure over a reference
     // argument is not general enough for the `Send` bound on the tool's future.
     let todo = &todo;
     let embeddings = stream::iter(0..todo.len())
@@ -400,7 +400,7 @@ pub async fn run(
                         &mut report,
                     )
                     .await;
-                    // One cache transaction beside each store batch, as the old phase does.
+                    // One cache transaction beside each store batch.
                     let _ = svc.flush_cache();
                     if refused {
                         stopped_on_dimension = true;
@@ -412,7 +412,7 @@ pub async fn run(
                 .errors
                 .push(format!("{}: embed failed: {e}", item.chunk_id)),
         }
-        // Per item processed, failed ones included, as the old phase counts.
+        // Per item processed, failed ones included.
         done = done.saturating_add(1);
         let now = reindex_progress::now_ms();
         if reindex_progress::should_publish(last_published_ms, now) {
@@ -607,8 +607,7 @@ mod tests {
     }
 
     /// A context that reads `project`'s derived index, with an embedder and, when given, the
-    /// derived store. No old artifact store: the old phase walks the catalog and embeds nothing,
-    /// so every embed the counting embedder sees is the derived phase's.
+    /// derived store: every embed the counting embedder sees is the derived phase's.
     fn ctx_for(
         project: crate::librarian::current_project::CurrentProject,
         svc: EmbeddingService,
@@ -949,6 +948,170 @@ mod tests {
         assert_eq!(fx.emb.calls(), 2 * live.len());
     }
 
+    /// The same checkout under a store it has never filled (a store id no marker names) and the
+    /// same cache and embedder: the context, the store and what the reindex says.
+    async fn rebuilt_run(fx: &Fx) -> (ToolContext, Arc<Named>, Value) {
+        let store = Arc::new(Named {
+            id: "derived_chunks_rebuilt",
+            inner: InMemoryDerivedStore::new(),
+        });
+        let ctx = ctx_for(
+            plain(&fx.root),
+            service(&fx.emb, &fx.cache, "test-model"),
+            Some(store.clone()),
+            Catalog::open_in_memory().unwrap(),
+        );
+        let v = super::super::reindex::call(&ctx, project_args())
+            .await
+            .unwrap();
+        (ctx, store, v["derived_embed"].clone())
+    }
+
+    /// A rebuilt store reuses the cache: the vectors of a store that was lost or replaced come from
+    /// the cache the first run filled, so the embedder is not asked again and every chunk lands
+    /// in the new store.
+    ///
+    /// Mutation: pass `false` as `read_cache` to `embed_artifact_cached`: every chunk is embedded
+    /// again and `from_cache` is 0.
+    #[tokio::test]
+    async fn a_rebuilt_store_reuses_the_cache() {
+        let fx = fx();
+        let first = fx.derived(project_args()).await;
+        let live = fx.live();
+        assert!(live.len() >= 5, "fixture: several chunks");
+        assert_eq!(n(&first, "embedded"), live.len(), "{first}");
+        let calls = fx.emb.calls();
+
+        let (_ctx, store, d) = rebuilt_run(&fx).await;
+
+        assert_eq!(n(&d, "from_cache"), live.len(), "{d}");
+        assert_eq!(n(&d, "embedded"), 0, "{d}");
+        assert_eq!(n(&d, "error_count"), 0, "{d}");
+        assert_eq!(fx.emb.calls(), calls, "a rebuild made an embed call: {d}");
+        assert_eq!(
+            store.inner.chunk_ids().into_iter().collect::<BTreeSet<_>>(),
+            live,
+            "every chunk lands in the rebuilt store"
+        );
+    }
+
+    /// A vector that came from the cache is marked like any landed vector, so the next run finds
+    /// every chunk up to date: it reads no cache, calls no embedder and writes no batch.
+    ///
+    /// Mutation: skip the marker of a `from_cache` item in `flush_batch`: the next run embeds
+    /// (or reads the cache for) every chunk again and `up_to_date` is 0.
+    #[tokio::test]
+    async fn a_chunk_that_came_from_the_cache_is_up_to_date_on_the_next_run() {
+        let fx = fx();
+        fx.derived(project_args()).await;
+        let live = fx.live();
+        let (ctx, store, d) = rebuilt_run(&fx).await;
+        assert_eq!(n(&d, "from_cache"), live.len(), "{d}");
+        let calls = fx.emb.calls();
+        let batches = store.inner.upsert_batches().len();
+
+        let v = super::super::reindex::call(&ctx, project_args())
+            .await
+            .unwrap();
+        let d = &v["derived_embed"];
+
+        assert_eq!(n(d, "up_to_date"), live.len(), "{d}");
+        assert_eq!(n(d, "embedded"), 0, "{d}");
+        assert_eq!(n(d, "from_cache"), 0, "{d}");
+        assert_eq!(fx.emb.calls(), calls, "{d}");
+        assert_eq!(store.inner.upsert_batches().len(), batches, "no new batch");
+    }
+
+    /// The checkout of `fx`, its ledger embedded through a cache whose file is not a database.
+    fn fx_over_a_cache_file(
+        file: &Path,
+    ) -> (
+        tempfile::TempDir,
+        PathBuf,
+        Arc<VectorCache>,
+        ToolContext,
+        Arc<CountingEmbedder>,
+    ) {
+        let ledger = ledger(2);
+        let (tmp, root) = opted_in(&[("docs/notes.md", NOTES), ("docs/ledger.md", &ledger)]);
+        let emb = CountingEmbedder::new(4);
+        let cache = Arc::new(VectorCache::open(file));
+        let ctx = ctx_for(
+            plain(&root),
+            service(&emb, &cache, "test-model"),
+            Some(Arc::new(InMemoryDerivedStore::new())),
+            Catalog::open_in_memory().unwrap(),
+        );
+        (tmp, root, cache, ctx, emb)
+    }
+
+    /// A cache file that is not a database must not fail the reindex: every vector comes from the
+    /// embedder, nothing else changes, the service reports the cache as unavailable (the server
+    /// log carries the cause), and the file is left as it was.
+    ///
+    /// The status is read after the run: the open fails lazily, at the first lookup.
+    #[tokio::test]
+    async fn a_cache_that_cannot_open_never_fails_the_reindex_and_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir
+            .path()
+            .join(crate::librarian::vector_cache::VECTOR_CACHE_FILE);
+        let garbage: Vec<u8> = (0..200u32).map(|i| (i * 7 + 3) as u8).collect();
+        std::fs::write(&file, &garbage).unwrap();
+        let (_tmp, root, _cache, ctx, emb) = fx_over_a_cache_file(&file);
+        let live = live_of(&root);
+
+        let v = super::super::reindex::call(&ctx, project_args())
+            .await
+            .expect("an unusable cache never fails the reindex");
+        let d = &v["derived_embed"];
+
+        assert_eq!(n(d, "embedded"), live.len(), "{d}");
+        assert_eq!(n(d, "from_cache"), 0, "{d}");
+        assert_eq!(n(d, "error_count"), 0, "{d}");
+        assert_eq!(emb.calls(), live.len());
+        assert_eq!(
+            ctx.embedding.as_ref().unwrap().cache_status(),
+            crate::librarian::vector_cache::CacheStatus::Unavailable
+        );
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            garbage,
+            "a corrupt cache file is left untouched"
+        );
+    }
+
+    /// The server keeps one cache for its life, so a failed open must not stick: the next reindex
+    /// tries again. Here the bad file is gone, so the retry opens a new one and fills it.
+    #[tokio::test]
+    async fn a_cache_that_failed_to_open_is_retried_by_the_next_reindex() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir
+            .path()
+            .join(crate::librarian::vector_cache::VECTOR_CACHE_FILE);
+        std::fs::write(&file, vec![0x5a_u8; 200]).unwrap();
+        let (_tmp, root, cache, ctx, _emb) = fx_over_a_cache_file(&file);
+        let live = live_of(&root);
+        super::super::reindex::call(&ctx, project_args())
+            .await
+            .unwrap();
+        assert_eq!(
+            ctx.embedding.as_ref().unwrap().cache_status(),
+            crate::librarian::vector_cache::CacheStatus::Unavailable
+        );
+
+        std::fs::remove_file(&file).unwrap();
+        super::super::reindex::call(&ctx, json!({"scope": "project", "reembed": true}))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            ctx.embedding.as_ref().unwrap().cache_status(),
+            crate::librarian::vector_cache::CacheStatus::On
+        );
+        assert_eq!(cache.len(), live.len(), "the retry filled the new file");
+    }
+
     #[tokio::test]
     async fn a_failing_batch_leaves_no_marker_for_its_chunks() {
         // More chunks than one store batch, so the second upsert has chunks of its own.
@@ -1254,10 +1417,10 @@ mod tests {
     }
 
     /// A checkout whose repository git cannot open (its config does not parse): `derived_checkout`
-    /// refuses, and the reindex still returns the old phase's output, with the cause in
+    /// refuses, and the reindex still returns the rest of its answer, with the cause in
     /// `derived_embed.errors`.
     #[tokio::test]
-    async fn a_checkout_git_cannot_open_keeps_the_old_output_and_names_the_cause() {
+    async fn a_checkout_git_cannot_open_keeps_the_rest_of_the_answer_and_names_the_cause() {
         let tmp = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
         committed_checkout(&root, &[("docs/notes.md", NOTES)]);
@@ -1303,7 +1466,7 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&wired_out).unwrap(),
             serde_json::to_string(&base_out).unwrap(),
-            "the old phase's output is intact"
+            "the rest of the answer is intact"
         );
         assert!(store.upsert_batches().is_empty());
     }
@@ -1435,7 +1598,7 @@ mod tests {
             None,
             Catalog::open_in_memory().unwrap(),
         );
-        // E7e-1: refused before the old phase, with or without a derived store, and neither the
+        // E7e-1: refused before anything is written, with or without a derived store, and neither the
         // embedder nor the store is touched.
         for ctx in [&wired, &base] {
             let err = super::super::reindex::call(ctx, project_args())

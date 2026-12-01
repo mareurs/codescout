@@ -742,7 +742,7 @@ write is refused in every checkout. Every `doc` write on an opted-in checkout ho
 write lock, `.codescout/checkout.lock`, for the whole call.
 
 Once every checkout of a repository's umbrellas has opted in, its rows are not kept: `reindex`
-skips its old phase (`old_phase_skipped`), and `doctor` lists the row checks it did not run under
+writes none, and `doctor` lists the row checks it did not run under
 `summary.not_run`.
 
 A box write that goes through `doc` runs from a linked worktree of an opted-in checkout too, in
