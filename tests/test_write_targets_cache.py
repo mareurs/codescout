@@ -8,6 +8,7 @@ from __future__ import annotations
 import importlib.util
 import pickle
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -335,9 +336,24 @@ def test_a_warm_scan_uses_the_stored_targets_and_does_not_recompute_them(fp, war
 DOC = "mcp__codescout__doc"
 
 
+def _git(root, *args):
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=Fixture", "-c",
+                    "user.email=x@example.invalid", *args], check=True, capture_output=True)
+
+
+def _write(root, rels):
+    for rel in rels:
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# doc\n")
+
+
 def _key_rows(fp, monkeypatch, root, rels):
-    paths = [str(root / rel) for rel in rels]
-    monkeypatch.setattr(fp, "catalog_live_paths", lambda: list(paths))
+    """A real git repository at `root` holding `rels` (untracked, not ignored): the files the key
+    index lists."""
+    root.mkdir(parents=True, exist_ok=True)
+    _git(root, "init", "-q")
+    _write(root, rels)
 
 
 def test_a_unique_key_attributes_its_path(fp, tmp_path, monkeypatch):
@@ -387,15 +403,62 @@ def test_a_qualified_entry_uppercase_or_hex_form_attributes_nothing(fp, tmp_path
 
 def test_a_key_reads_only_this_repository_and_no_worktree_copy(fp, tmp_path, monkeypatch):
     root = tmp_path / "repo"
-    rows = [str(root / "docs/x.md"), str(root / ".worktrees/feat/docs/x.md"),
-            str(tmp_path / "elsewhere/docs/x.md"), str(tmp_path / "repo-other/docs/x.md")]
-    monkeypatch.setattr(fp, "catalog_live_paths", lambda: list(rows))
+    _key_rows(fp, monkeypatch, root, ["docs/x.md", ".worktrees/feat/docs/x.md"])
+    _write(tmp_path, ["elsewhere/docs/x.md", "repo-other/docs/x.md"])
     got = list(fp.catalog_targets(DOC, {"action": "update", "id": "x"}, root))
     assert got == [str(root / "docs/x.md")]
     # From the linked worktree, its own row is the one the key names.
     wt = root / ".worktrees/feat"
     got = list(fp.catalog_targets(DOC, {"action": "update", "id": "x"}, wt))
     assert got == [str(wt / "docs/x.md")]
+
+
+def test_a_document_created_and_not_yet_committed_resolves_by_key(fp, tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    _key_rows(fp, monkeypatch, root, ["docs/old.md"])
+    _git(root, "add", "docs/old.md")
+    _git(root, "commit", "-q", "-m", "base")
+    _write(root, ["docs/trackers/fresh.md"])  # never staged, never committed, in no catalog
+    got = list(fp.catalog_targets(DOC, {"action": "update", "id": "fresh"}, root))
+    assert got == [str(root / "docs/trackers/fresh.md")]
+
+
+def test_a_tracked_document_deleted_from_the_working_tree_still_resolves_by_key(
+        fp, tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    _key_rows(fp, monkeypatch, root, ["docs/gone.md"])
+    _git(root, "add", "docs/gone.md")
+    _git(root, "commit", "-q", "-m", "base")
+    (root / "docs/gone.md").unlink()
+    got = list(fp.catalog_targets(DOC, {"action": "delete", "id": "gone"}, root))
+    assert got == [str(root / "docs/gone.md")]
+
+
+def test_a_checkout_that_is_not_a_git_repository_attributes_nothing(fp, tmp_path, monkeypatch):
+    root = tmp_path / "plain"
+    _write(root, ["docs/x.md"])  # files, but no repository
+    assert fp.checkout_markdown_paths(root) == []
+    assert list(fp.catalog_targets(DOC, {"action": "update", "id": "x"}, root)) == []
+    missing = tmp_path / "does-not-exist"
+    assert list(fp.catalog_targets(DOC, {"action": "update", "id": "x"}, missing)) == []
+
+
+def test_a_key_index_is_built_once_per_root_in_one_scan(fp, tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    _key_rows(fp, monkeypatch, root, ["docs/x.md", "docs/y.md"])
+    calls = []
+    real = subprocess.run
+
+    def counting(cmd, *a, **kw):
+        calls.append(cmd)
+        return real(cmd, *a, **kw)
+
+    monkeypatch.setattr(fp.subprocess, "run", counting)
+    memo = {}
+    for text in ("x", "y", "x", "[[y]]"):
+        got = list(fp.catalog_targets(DOC, {"action": "update", "id": text}, root, memo))
+        assert len(got) == 1
+    assert len([c for c in calls if c[0] == "git"]) == 1, calls
 
 
 def test_a_key_without_a_repository_or_in_a_field_the_action_does_not_read_attributes_nothing(
@@ -415,7 +478,7 @@ def test_a_doc_write_by_key_is_attributed_by_the_scan(fp, checkout, monkeypatch)
     _doc_history(root, env, {"action": "update", "id": "[[x]]", "patch": {"status": "done"}})
     top = Path(fp.checkout_root(str(root)))
     monkeypatch.setattr(fp, "catalog_paths", lambda: {})
-    monkeypatch.setattr(fp, "catalog_live_paths", lambda: [str(top / "docs" / "trackers" / "x.md")])
+    _key_rows(fp, monkeypatch, top, ["docs/trackers/x.md"])
     scan = fp.scan_provenance(root, env)
     assert "docs/trackers/x.md" in scan.owners, scan.owners
     assert not [g for g in scan.gaps if g.reason == "write target is not recoverable"], scan.gaps

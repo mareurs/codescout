@@ -53,7 +53,7 @@ checkout, three profiles: 756 subagent transcript files, 755 carrying the flag, 
 records, newest same-day under 2.1.267 — a version the superseded claim named as
 emitting none. **Bash is the one real blind spot.** A `doc` write that names its document
 by key rather than by id (`doc(action="update", id="conventions")`) is resolved against the
-catalog as the server resolves it (`catalog_targets`); a key that names no single catalogued
+checkout's own files as the server resolves it (`catalog_targets`); a key that names no single
 document of the call's repository, or a call whose project the stream cannot place, yields no
 target, which reads as UNKNOWN.
 
@@ -134,8 +134,9 @@ _CATALOG: dict[str, str] | None = None
 
 
 def catalog_paths() -> dict[str, str]:
-    """artifact id -> abs_path, read once, read-only. Empty on any failure: an
-    unresolvable id must degrade to UNKNOWN, never to a guess."""
+    """artifact id -> abs_path, read once, read-only. A 16-hex id resolves only while a machine
+    catalog file exists; once it is gone, a hex id in an old transcript stays UNKNOWN. Empty on
+    any failure: an unresolvable id must degrade to UNKNOWN, never to a guess."""
     global _CATALOG
     if _CATALOG is not None:
         return _CATALOG
@@ -151,34 +152,6 @@ def catalog_paths() -> dict[str, str]:
     except Exception:
         pass
     return _CATALOG
-
-
-_LIVE: list[str] | None = None
-
-
-def catalog_live_paths() -> list[str]:
-    """abs_path of every catalog row not marked missing, read once, read-only: the rows a document
-    key is resolved against (`catalog_targets`). A catalog with no `missing_since` column gives
-    every row. Empty on any other failure, so an unresolvable key degrades to UNKNOWN."""
-    global _LIVE
-    if _LIVE is not None:
-        return _LIVE
-    _LIVE = []
-    db = os.environ.get("FILE_PROVENANCE_CATALOG") or str(
-        Path.home() / ".local/share/librarian/catalog.db")
-    try:
-        import sqlite3
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-        try:
-            rows = con.execute("SELECT abs_path FROM artifact "
-                               "WHERE abs_path IS NOT NULL AND missing_since IS NULL").fetchall()
-        except sqlite3.OperationalError:
-            rows = con.execute("SELECT abs_path FROM artifact WHERE abs_path IS NOT NULL").fetchall()
-        _LIVE = [p for (p,) in rows]
-        con.close()
-    except Exception:
-        pass
-    return _LIVE
 
 
 def repo_root() -> Path:
@@ -487,8 +460,8 @@ def normalize(p: str, root: Path, base: Path | None = None) -> str | None:
 
 def catalog_targets(name: str, inp: object, key_root: Path | None = None,
                     memo: dict | None = None):
-    """The doc tool's document lookups: ids, and keys, in `inp` resolved to paths through the
-    live catalog. Never cached across scans: a catalog row can move between two scans, and
+    """The doc tool's document lookups: ids in `inp` resolved to paths through the catalog, and
+    keys through the files of the checkout. Never cached across scans: a catalog row can move between two scans, and
     `static_targets` (write_targets.py) holds everything that is a pure function of the call.
 
     A value that is not a catalog id is read as a document key in the fields where the server
@@ -572,20 +545,35 @@ def key_text(value: object) -> str | None:
     return text
 
 
-def key_index(root: Path) -> dict[str, set[str]]:
-    """key -> the paths of the live catalog rows that hold it in the repository at `root`.
+def checkout_markdown_paths(root: Path) -> list[str]:
+    """The absolute, normalised paths of the files of the git checkout at `root` that git lists
+    as tracked or as untracked and not ignored (`git ls-files --cached --others
+    --exclude-standard`), whatever their extension, joined to `root` as passed. Tracked files
+    count even when the working tree no longer has them. `[]` on any failure (no `git`, not a
+    repository, a non-zero exit, a timeout): an unresolvable key degrades to UNKNOWN."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if out.returncode != 0:
+        return []
+    return [os.path.normpath(os.path.join(str(root), os.fsdecode(rel)))
+            for rel in out.stdout.split(b"\0") if rel]
 
-    A row counts when its path lies below `root` (as written, or with `root` resolved) and no
-    component of the remainder is `.worktrees`: a linked worktree's copy is another checkout's
-    document. `a//b` is `a/b`, so two spellings of one path are one holder."""
-    prefixes = {str(r).rstrip(os.sep) + os.sep for r in (root, root.resolve())}
+
+def key_index(root: Path) -> dict[str, set[str]]:
+    """key -> the paths of the files of the checkout at `root` that hold it.
+
+    The files are the ones git lists (`checkout_markdown_paths`), so a document created and not
+    yet committed is in the index. A tracked file deleted from the working tree stays listed: a
+    `delete` by key is attributed after the file is gone. A path with a `.worktrees` component is
+    skipped: a linked worktree's copy is another checkout's document."""
+    prefix = str(root).rstrip(os.sep) + os.sep
     index: dict[str, set[str]] = {}
-    for raw in catalog_live_paths():
-        path = os.path.normpath(raw)
-        prefix = next((p for p in prefixes if path.startswith(p)), None)
-        if prefix is None:
-            continue
-        rel = path[len(prefix):].replace(os.sep, "/")
+    for path in checkout_markdown_paths(root):
+        rel = path[len(prefix):].replace(os.sep, "/") if path.startswith(prefix) else path
         if ".worktrees" in rel.split("/"):
             continue
         key = document_key(rel)
@@ -595,8 +583,8 @@ def key_index(root: Path) -> dict[str, set[str]]:
 
 
 def key_target(value: object, root: Path, memo: dict | None = None) -> str | None:
-    """The path of the one catalogued document of the repository at `root` whose key `value`
-    spells, else None: a key two documents share, a key no document has and a value that is not
+    """The path of the one document of the checkout at `root` whose key `value`
+    spells, else None: a key two documents share, a key no document of the checkout has and a value that is not
     a key of this repository (`key_text`) all name no target, which reads as UNKNOWN. Not
     mirrored: the key space file, which can make the server refuse a key this finds."""
     key = key_text(value)

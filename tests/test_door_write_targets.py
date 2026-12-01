@@ -15,7 +15,7 @@ import pytest
 
 from test_harness_history import claude_call, claude_result, history
 from test_harness_provenance import checkout  # noqa: F401  (checkout is a fixture)
-from test_write_targets_cache import CATALOG, fp, wt  # noqa: F401  (fixtures)
+from test_write_targets_cache import CATALOG, _key_rows, fp, wt  # noqa: F401  (fixtures)
 
 BUNDLED = Path(__file__).resolve().parent.parent / "bundled"
 sys.path.insert(0, str(BUNDLED))
@@ -232,7 +232,7 @@ def test_a_door_write_by_key_is_attributed_by_the_scan(fp, checkout, monkeypatch
                               "\"patch\":{\"status\":\"done\"}}'")
     top = Path(fp.checkout_root(str(root)))
     monkeypatch.setattr(fp, "catalog_paths", lambda: {})
-    monkeypatch.setattr(fp, "catalog_live_paths", lambda: [str(top / "docs" / "trackers" / "x.md")])
+    _key_rows(fp, monkeypatch, top, ["docs/trackers/x.md"])
     scan = fp.scan_provenance(root, env)
     assert "docs/trackers/x.md" in scan.owners, scan.owners
     assert not [g for g in scan.gaps if g.reason == "write target is not recoverable"], scan.gaps
@@ -243,7 +243,6 @@ def test_a_door_write_whose_target_is_not_recoverable_is_a_gap(fp, checkout, mon
     env = env | {"FILE_PROVENANCE_CACHE_DIR": ""}
     _shell_history(root, env, "codescout call doc '{\"action\":\"update\",\"id\":\"unknown-id\"}'")
     monkeypatch.setattr(fp, "catalog_paths", lambda: {})
-    monkeypatch.setattr(fp, "catalog_live_paths", lambda: [])
     scan = fp.scan_provenance(root, env)
     assert [g for g in scan.gaps if g.reason == "write target is not recoverable"], scan.gaps
 
@@ -254,6 +253,5 @@ def test_a_door_read_and_an_unreadable_door_call_are_not_gaps(fp, checkout, monk
     _shell_history(root, env, "codescout call doc '{\"action\":\"find\",\"kind\":\"spec\"}'; "
                               "codescout call doc @in.json")
     monkeypatch.setattr(fp, "catalog_paths", lambda: {})
-    monkeypatch.setattr(fp, "catalog_live_paths", lambda: [])
     scan = fp.scan_provenance(root, env)
     assert not [g for g in scan.gaps if g.reason == "write target is not recoverable"], scan.gaps
