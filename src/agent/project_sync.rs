@@ -33,7 +33,14 @@ pub(crate) struct ProjectSyncJob {
 
 impl Agent {
     /// Claim the `IndexingState` slot for a project sync, or say why not.
-    pub(crate) fn begin_project_sync(&self, project_id: &str) -> Result<(), BeginRefusal> {
+    ///
+    /// `lock_dir` is a test seam, as `SyncOpts::index_lock_dir` is: `None` reads the per-user
+    /// runtime dir where the index lock lives, `Some(dir)` reads `dir` instead.
+    pub(crate) fn begin_project_sync(
+        &self,
+        project_id: &str,
+        lock_dir: Option<&std::path::Path>,
+    ) -> Result<(), BeginRefusal> {
         let mut state = self.indexing.lock().unwrap_or_else(|e| e.into_inner());
         if matches!(*state, IndexingState::Running { .. }) {
             return Err(BeginRefusal::AlreadyRunning);
@@ -44,7 +51,11 @@ impl Agent {
         // never corrupts `self.indexing` with a stale `Failed(...)` that
         // has nothing to do with this agent's own request. See
         // docs/issues/archive/2026-08-24-index-status-lock-contention-reads-as-failed.md.
-        if let Some(holder_pid) = crate::retrieval::index_lock::peek(project_id) {
+        let holder = match lock_dir {
+            Some(dir) => crate::retrieval::index_lock::peek_in(dir, project_id),
+            None => crate::retrieval::index_lock::peek(project_id),
+        };
+        if let Some(holder_pid) = holder {
             return Err(BeginRefusal::HeldElsewhere(holder_pid));
         }
 

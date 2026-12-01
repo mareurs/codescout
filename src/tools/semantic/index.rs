@@ -289,7 +289,7 @@ impl Tool for IndexProject {
             .await?;
 
         // The slot of `IndexingState` is single; a second process holds it by the index lock.
-        match ctx.agent.begin_project_sync(&project_id) {
+        match ctx.agent.begin_project_sync(&project_id, None) {
             Ok(()) => {}
             Err(crate::agent::BeginRefusal::AlreadyRunning) => {
                 return Ok(json!({
