@@ -732,7 +732,7 @@ the old catalog holds is refused, in any of those fields, led by the field. The 
 on the file the text goes into: a worktree copy that is a ledger refuses a note although the main
 checkout's file is a plain document.
 
-No `doc` write makes or changes an old-catalog row: not `create`, `update`, `link`,
+No `doc` write makes an old-catalog row: not `create`, `update`, `link`,
 `append_entry`, `event_create` or `delete`, in a worktree too. `delete` removes the file and
 nothing else: no old-catalog row, event, link or vector goes. A `delete` of a document whose file
 is already gone is the repair above, and drops the old-catalog row. A body write records no

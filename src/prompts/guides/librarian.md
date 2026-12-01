@@ -249,7 +249,7 @@ so is an `id`, a link end, an event target or a 16-hex cite that only the old ca
 holds, which is named instead by its key (a cite by its path); a file the key space keeps out
 has neither. A `create` writes the session's own
 checkout.
-No `doc` write makes or changes an old-catalog row (`create`, `update`, `link`, `append_entry`
+No `doc` write makes an old-catalog row (`create`, `update`, `link`, `append_entry`
 with or without `cites`, `event_create`, `delete`), in a worktree or the main checkout. `update`
 checks an entry-prefix claim against the documents of the checkout, in a worktree too. `delete` of a
 document whose file is gone drops its old-catalog row at that path, and is refused when there is no
