@@ -38,6 +38,9 @@ pub(super) struct UsesPass {
     pub rows: Vec<Uses>,
     /// The budget ran out before every eligible row had a number.
     pub spent: bool,
+    /// The language server is inside its cold-start window: a number that is missing may arrive
+    /// on a later call.
+    pub warming: bool,
 }
 
 /// Count the uses of each top-level symbol of `path` until `budget` is spent.
@@ -84,7 +87,11 @@ pub(super) fn count_uses<'a>(
                 Answer::OutOfBudget => Uses::Unknown,
             })
             .collect();
-        UsesPass { rows, spent }
+        UsesPass {
+            rows,
+            spent,
+            warming: client.cold_start_window_open(),
+        }
     }
     .boxed()
 }
@@ -155,8 +162,15 @@ pub(super) fn attach_uses(symbols: &mut [serde_json::Value], pass: &UsesPass) ->
     } else {
         "the language server gave no answer for the others".to_string()
     };
+    // A number missing right after the server started is not a verdict: say so, so the agent asks
+    // again instead of counting with grep.
+    let retry = if pass.warming {
+        "; the language server is still starting, so call again in a few seconds"
+    } else {
+        ""
+    };
     Some(format!(
-        "uses counted for {counted} of {eligible} symbols: {reason}"
+        "uses counted for {counted} of {eligible} symbols: {reason}{retry}"
     ))
 }
 

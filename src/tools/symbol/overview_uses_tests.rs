@@ -11,7 +11,7 @@ use serde_json::json;
 
 use crate::lsp::mock::MockLspClient;
 use crate::lsp::{SymbolInfo, SymbolKind};
-use crate::tools::symbol::overview_uses::{count_uses, Uses, MAX_IN_FLIGHT};
+use crate::tools::symbol::overview_uses::{attach_uses, count_uses, Uses, MAX_IN_FLIGHT};
 
 fn sym(name: &str, kind: SymbolKind, file: &std::path::Path, line: u32) -> SymbolInfo {
     SymbolInfo {
@@ -453,4 +453,51 @@ async fn a_slow_first_row_does_not_hold_the_window_shut_for_the_rows_beyond_it()
         "rows after the slow head must all be counted: {:?}",
         pass.rows
     );
+}
+
+/// A pass that leaves one row without a number, against a client whose cold-start window is `open`.
+async fn note_of_a_pass_with_a_missing_number(open: bool) -> String {
+    let f = file();
+    let client = MockLspClient::new()
+        .with_cold_start_window(open)
+        .with_references_sequence(vec![vec![at(&f, 0), at(&other(), 1)]])
+        .with_references_delays(vec![Duration::from_secs(60)]);
+    let symbols = [sym("slow", SymbolKind::Function, &f, 0)];
+    let pass = count_uses(&client, &f, "rust", &symbols, BUDGET).await;
+    let mut rows = vec![json!({"name": "slow"})];
+    attach_uses(&mut rows, &pass).expect("a row has no number, so a note says why")
+}
+
+#[tokio::test(start_paused = true)]
+async fn in_the_cold_start_window_the_note_says_the_server_is_still_starting() {
+    let note = note_of_a_pass_with_a_missing_number(true).await;
+
+    assert!(
+        note.contains("still starting") && note.contains("again"),
+        "an agent that meets `uses=?` while the server warms up must be told to ask again: {note}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn once_the_server_is_warm_the_note_does_not_say_it_is_starting() {
+    let note = note_of_a_pass_with_a_missing_number(false).await;
+
+    assert!(
+        !note.contains("starting"),
+        "a warm server is not starting: {note}"
+    );
+    assert!(note.contains("budget"), "the reason stays: {note}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_complete_pass_has_no_note_even_in_the_cold_start_window() {
+    let f = file();
+    let client = MockLspClient::new()
+        .with_cold_start_window(true)
+        .with_references_sequence(vec![vec![at(&f, 0), at(&other(), 1)]]);
+    let symbols = [sym("fast", SymbolKind::Function, &f, 0)];
+    let pass = count_uses(&client, &f, "rust", &symbols, BUDGET).await;
+    let mut rows = vec![json!({"name": "fast"})];
+
+    assert_eq!(attach_uses(&mut rows, &pass), None);
 }
