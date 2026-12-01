@@ -1,5 +1,6 @@
 //! Central orchestrator: manages projects, tool registry, and shared state.
 
+mod auto_reindex;
 pub(crate) mod build_check;
 #[cfg(test)]
 mod declared_member_tests;
@@ -82,6 +83,10 @@ pub struct Agent {
     /// and per-session for the same reason the server is — see
     /// [`build_check`][crate::agent::build_check] for why it needs no session identity.
     pub(crate) build_check: Arc<std::sync::Mutex<build_check::SessionBuildState>>,
+    /// Automatic re-index: the timers of this session's projects. See
+    /// [`auto_reindex`][crate::agent::auto_reindex] for the gates and for why it only keeps an
+    /// existing index fresh.
+    pub(crate) auto_reindex: Arc<std::sync::Mutex<auto_reindex::AutoReindexState>>,
     /// Lazily-constructed semantic memory store (Qdrant-backed).
     /// `OnceCell` so the first caller wins; later callers share the Arc.
     /// Wrapped in `Arc` so `Agent` remains `Clone`.
@@ -1140,6 +1145,9 @@ impl Agent {
             build_check: Arc::new(std::sync::Mutex::new(
                 build_check::SessionBuildState::default(),
             )),
+            auto_reindex: Arc::new(std::sync::Mutex::new(
+                auto_reindex::AutoReindexState::default(),
+            )),
             semantic_memory: Arc::new(tokio::sync::OnceCell::new()),
             memory_embedder: Arc::new(tokio::sync::OnceCell::new()),
             box_doc: Arc::new(std::sync::OnceLock::new()),
@@ -1502,6 +1510,10 @@ impl Agent {
                 Ok(())
             })
             .await;
+        // After the insert: a timer that finds the set empty ends under a lock, and a write that
+        // lands after that must see no timer. See `auto_reindex::debounced_reindex`.
+        self.note_dirty_for_reindex(workspace_override, auto_reindex::AutoReindexEnv::from_env())
+            .await;
     }
 
     /// Author-side build check: note that this session wrote `path`, and start a
@@ -1517,6 +1529,47 @@ impl Agent {
             .await;
         if let Ok(root) = root {
             build_check::on_source_write(&self.build_check, &root, path);
+        }
+    }
+
+    /// Automatic re-index: note that this session wrote a file under the project, and keep the
+    /// project's timer running. Silently no-ops when no project resolves, as
+    /// `note_source_write_for` does.
+    pub(crate) async fn note_dirty_for_reindex(
+        &self,
+        workspace_override: Option<&Path>,
+        env: auto_reindex::AutoReindexEnv,
+    ) {
+        let target = self
+            .with_project_at(workspace_override, |p| {
+                Ok(auto_reindex::ReindexTarget {
+                    root: p.root.clone(),
+                    project_id: p.project_id().to_string(),
+                    ignore_patterns: p.config.ignored_paths.patterns.clone(),
+                    dirty: p.dirty_files.clone(),
+                })
+            })
+            .await;
+        let Ok(target) = target else { return };
+        let start = {
+            let mut st = self.auto_reindex.lock().unwrap_or_else(|e| e.into_inner());
+            auto_reindex::note_write(
+                &mut st,
+                &target.root,
+                tokio::time::Instant::now(),
+                &env,
+                || crate::retrieval::index_state::read_index_state(&target.root).is_some(),
+            )
+        };
+        if start {
+            tokio::spawn(auto_reindex::debounced_reindex(
+                self.clone(),
+                self.auto_reindex.clone(),
+                target,
+                env,
+                None,
+                project_sync::sync_once,
+            ));
         }
     }
 
@@ -5598,6 +5651,72 @@ mod tests {
         assert!(
             edits.is_empty(),
             "a non-Rust write must not arm a cargo check: {edits:?}"
+        );
+    }
+
+    /// THE WIRING of the automatic re-index, as for the build check above: delete the call in
+    /// `mark_file_dirty_for` and this reds. It reads `writes_seen`, which `note_write` counts
+    /// before the env gate and the index gate, so it reads no environment and needs no index.
+    #[tokio::test]
+    async fn marking_a_file_dirty_reaches_the_auto_reindex() {
+        let dir = tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
+
+        agent
+            .mark_file_dirty_for(None, dir.path().join("src/x.rs"))
+            .await;
+
+        let seen = agent
+            .auto_reindex
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .writes_seen;
+        assert_eq!(
+            seen, 1,
+            "mark_file_dirty_for must reach the automatic re-index: the trigger hangs off \
+             this one method so no write tool can forget it"
+        );
+    }
+
+    const INDEX_SIDECAR: &str = r#"{"last_indexed_commit":"abc","last_indexed_at":"2026-01-01T00:00:00Z","schema_version":2,"dirty_paths":[]}"#;
+
+    #[tokio::test]
+    async fn a_first_write_in_an_indexed_project_starts_the_timer() {
+        let dir = tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        std::fs::write(
+            dir.path().join(".codescout/index-state.json"),
+            INDEX_SIDECAR,
+        )
+        .unwrap();
+        let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
+        let root = agent.require_project_root().await.unwrap();
+
+        agent
+            .note_dirty_for_reindex(None, auto_reindex::AutoReindexEnv::default())
+            .await;
+
+        assert!(
+            agent.auto_reindex.lock().unwrap().has_timer(&root),
+            "a project with an index.state sidecar gets a timer on its first write"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_first_write_in_an_unindexed_project_starts_no_timer() {
+        let dir = tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
+        let root = agent.require_project_root().await.unwrap();
+
+        agent
+            .note_dirty_for_reindex(None, auto_reindex::AutoReindexEnv::default())
+            .await;
+
+        assert!(
+            !agent.auto_reindex.lock().unwrap().has_timer(&root),
+            "the first index of a directory is for index(action=build), not for a write"
         );
     }
 

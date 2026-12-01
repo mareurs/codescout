@@ -95,7 +95,7 @@ pub(crate) async fn run_project_sync(
 
 /// The embedding and the store: builds the client and runs `sync_project`, or `sync_worktree`
 /// in a linked worktree. The one part of a project sync that needs an embedder.
-async fn sync_once(
+pub(crate) async fn sync_once(
     root: PathBuf,
     project_id: String,
     force: bool,
@@ -165,7 +165,7 @@ async fn sync_once(
     }
 }
 
-async fn run_project_sync_with<F, Fut>(
+pub(crate) async fn run_project_sync_with<F, Fut>(
     job: ProjectSyncJob,
     state_arc: Arc<Mutex<IndexingState>>,
     sync_abort_for_task: Arc<Mutex<Option<tokio::task::AbortHandle>>>,

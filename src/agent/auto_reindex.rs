@@ -1,0 +1,479 @@
+//! Keeps an existing index in step with the files the write tools change.
+//!
+//! `Agent::mark_file_dirty_for` hands every written path to `note_dirty_for_reindex`, which
+//! starts one timer task per project root. The task waits for a quiet period (no new write for
+//! `debounce`), then runs the same project sync as `index(action=build)`. It takes the dirty set
+//! while it runs (see `run_project_sync_with`), so a write that lands mid-run starts a second run.
+//!
+//! Three gates, cheapest first, and none of them asks the user anything:
+//! - `CODESCOUT_NO_AUTO_REINDEX` set to any value switches it off, as `CODESCOUT_NO_BUILD_CHECK`
+//!   does for the build check.
+//! - It only keeps an index fresh: a root with no `index-state.json` has never been indexed, and
+//!   the first index of a directory is a decision for `index(action=build)` (its scope check can
+//!   ask the user).
+//! - It stops after a failed sync. The next write starts it again; a broken embedder is not retried
+//!   every few seconds.
+//!
+//! The decisions are plain functions over `AutoReindexState`, tested without a clock or an
+//! embedder, as `build_check` does. `debounced_reindex` takes the sync as a parameter for the same
+//! reason.
+
+use super::project_sync::{run_project_sync_with, ProjectSyncJob};
+use super::{Agent, IndexingState};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::time::Instant;
+
+/// Set to any non-empty value to switch the automatic re-index off.
+pub(crate) const DISABLE_ENV: &str = "CODESCOUT_NO_AUTO_REINDEX";
+
+/// How long the files must stay quiet before a sync starts. A refactor that edits ten files
+/// then costs one sync, not ten.
+const DEBOUNCE_DEFAULT: Duration = Duration::from_secs(5);
+
+/// How many times the task waits for a busy slot (a build already running here, or another
+/// process holding the index lock) before it stops. The next write starts it again.
+const MAX_BUSY_RETRIES: u32 = 12;
+
+/// Resolved configuration: one `from_env`, and tests build the struct literally.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AutoReindexEnv {
+    pub enabled: bool,
+    pub debounce: Duration,
+}
+
+impl Default for AutoReindexEnv {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            debounce: DEBOUNCE_DEFAULT,
+        }
+    }
+}
+
+impl AutoReindexEnv {
+    pub(crate) fn from_env() -> Self {
+        Self {
+            enabled: std::env::var_os(DISABLE_ENV).is_none(),
+            debounce: DEBOUNCE_DEFAULT,
+        }
+    }
+}
+
+/// What the timer task needs from the project, captured when the first write arrives.
+#[derive(Clone)]
+pub(crate) struct ReindexTarget {
+    pub root: PathBuf,
+    pub project_id: String,
+    pub ignore_patterns: Vec<String>,
+    pub dirty: Arc<Mutex<HashSet<PathBuf>>>,
+}
+
+/// One session's timers: the instant of the last write, per project root. A root with an entry
+/// has a running timer task.
+#[derive(Default)]
+pub(crate) struct AutoReindexState {
+    /// Every write seen, counted before any gate, so a wiring test reads no environment.
+    pub writes_seen: u64,
+    last_write: HashMap<PathBuf, Instant>,
+}
+
+impl AutoReindexState {
+    /// Whether a timer task runs for `root`.
+    #[cfg(test)]
+    pub(crate) fn has_timer(&self, root: &Path) -> bool {
+        self.last_write.contains_key(root)
+    }
+}
+
+/// A write under `root` at `now`. True when the caller must start the timer task for `root`.
+///
+/// `has_index` runs only for the write that would start a timer, so a burst reads
+/// `index-state.json` once and not once per file.
+pub(crate) fn note_write(
+    st: &mut AutoReindexState,
+    root: &Path,
+    now: Instant,
+    env: &AutoReindexEnv,
+    has_index: impl FnOnce() -> bool,
+) -> bool {
+    st.writes_seen += 1;
+    if !env.enabled {
+        return false;
+    }
+    if let Some(last) = st.last_write.get_mut(root) {
+        *last = now;
+        return false;
+    }
+    if !has_index() {
+        return false;
+    }
+    st.last_write.insert(root.to_path_buf(), now);
+    true
+}
+
+/// How long until the quiet period of `root` ends; `None` when it has ended or no timer runs.
+pub(crate) fn quiet_left(
+    st: &AutoReindexState,
+    root: &Path,
+    now: Instant,
+    debounce: Duration,
+) -> Option<Duration> {
+    let due = *st.last_write.get(root)? + debounce;
+    due.checked_duration_since(now).filter(|d| !d.is_zero())
+}
+
+fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A timer of `root` that ends: the next first write starts a new task.
+fn end_timer(slot: &Mutex<AutoReindexState>, root: &Path) {
+    locked(slot).last_write.remove(root);
+}
+
+/// The timer task of one root. Runs until the dirty set is empty, a sync fails, or the slot stays
+/// busy for `MAX_BUSY_RETRIES` waits. `lock_dir` is the test seam of `begin_project_sync`.
+pub(crate) async fn debounced_reindex<F, Fut>(
+    agent: Agent,
+    slot: Arc<Mutex<AutoReindexState>>,
+    target: ReindexTarget,
+    env: AutoReindexEnv,
+    lock_dir: Option<PathBuf>,
+    sync: F,
+) where
+    F: Fn(PathBuf, String, bool, Vec<String>) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<(crate::retrieval::sync::SyncReport, String)>>,
+{
+    let mut busy = 0u32;
+    loop {
+        // Wait for the quiet period. Every write moves its end, so this can take many rounds.
+        loop {
+            let wait = {
+                let st = locked(&slot);
+                quiet_left(&st, &target.root, Instant::now(), env.debounce)
+            };
+            match wait {
+                Some(wait) => tokio::time::sleep(wait).await,
+                None => break,
+            }
+        }
+
+        // The timer ends under the same lock that finds the set empty, so a write that lands
+        // right after sees no timer and starts a new task.
+        {
+            let mut st = locked(&slot);
+            if locked(&target.dirty).is_empty() {
+                st.last_write.remove(&target.root);
+                return;
+            }
+        }
+
+        // A slot that is busy (a build here, or another process holding the index lock) is not an
+        // error: wait one more quiet period, and give up after a while.
+        let claimed = agent
+            .begin_project_sync(&target.project_id, lock_dir.as_deref())
+            .is_ok();
+        if !claimed && !wait_again(&slot, &target.root, &mut busy) {
+            return;
+        }
+        if !claimed {
+            continue;
+        }
+
+        let job = ProjectSyncJob {
+            root: target.root.clone(),
+            project_id: target.project_id.clone(),
+            force: false,
+            ignore_patterns: target.ignore_patterns.clone(),
+            dirty_files: Some(target.dirty.clone()),
+            progress: None,
+        };
+        run_project_sync_with(
+            job,
+            agent.indexing.clone(),
+            agent.active_sync_abort.clone(),
+            &sync,
+        )
+        .await;
+
+        let state_after = {
+            let st = locked(&agent.indexing);
+            match &*st {
+                IndexingState::Failed(_) => Some(true),
+                // A lost race on the index lock leaves Idle and gives the files back.
+                IndexingState::Idle => Some(false),
+                _ => None,
+            }
+        };
+        match state_after {
+            Some(true) => {
+                end_timer(&slot, &target.root);
+                return;
+            }
+            Some(false) => {
+                if !wait_again(&slot, &target.root, &mut busy) {
+                    return;
+                }
+            }
+            None => busy = 0,
+        }
+    }
+}
+
+/// Count one busy wait and restart the quiet period. False when the task must give up (its timer
+/// is ended); the files stay dirty and the next write starts a new task.
+fn wait_again(slot: &Mutex<AutoReindexState>, root: &Path, busy: &mut u32) -> bool {
+    *busy += 1;
+    if *busy > MAX_BUSY_RETRIES {
+        end_timer(slot, root);
+        return false;
+    }
+    locked(slot)
+        .last_write
+        .insert(root.to_path_buf(), Instant::now());
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn env() -> AutoReindexEnv {
+        AutoReindexEnv {
+            enabled: true,
+            debounce: Duration::from_secs(5),
+        }
+    }
+
+    fn root() -> PathBuf {
+        PathBuf::from("/proj")
+    }
+
+    // ---- the decisions, no clock and no embedder ----
+
+    #[test]
+    fn a_disabled_env_starts_no_timer() {
+        let mut st = AutoReindexState::default();
+        let off = AutoReindexEnv {
+            enabled: false,
+            ..env()
+        };
+        assert!(!note_write(&mut st, &root(), Instant::now(), &off, || true));
+        assert_eq!(st.writes_seen, 1, "the write is counted before the gate");
+        assert!(quiet_left(&st, &root(), Instant::now(), off.debounce).is_none());
+    }
+
+    #[test]
+    fn a_root_with_no_index_starts_no_timer() {
+        let mut st = AutoReindexState::default();
+        assert!(!note_write(
+            &mut st,
+            &root(),
+            Instant::now(),
+            &env(),
+            || false
+        ));
+        assert_eq!(st.writes_seen, 1);
+    }
+
+    #[test]
+    fn the_first_write_starts_the_timer_and_a_second_only_restarts_the_wait() {
+        let mut st = AutoReindexState::default();
+        let t0 = Instant::now();
+        assert!(note_write(&mut st, &root(), t0, &env(), || true));
+        let t3 = t0 + Duration::from_secs(3);
+        assert!(
+            !note_write(&mut st, &root(), t3, &env(), || panic!(
+                "index checked again"
+            )),
+            "a running timer is not started twice, and the index is not read again"
+        );
+        // 3 s after the second write: 2 s of the 5 s quiet period are left.
+        let t6 = t0 + Duration::from_secs(6);
+        assert_eq!(
+            quiet_left(&st, &root(), t6, Duration::from_secs(5)),
+            Some(Duration::from_secs(2))
+        );
+    }
+
+    #[test]
+    fn the_quiet_period_ends_after_the_debounce() {
+        let mut st = AutoReindexState::default();
+        let t0 = Instant::now();
+        note_write(&mut st, &root(), t0, &env(), || true);
+        assert!(quiet_left(
+            &st,
+            &root(),
+            t0 + Duration::from_secs(5),
+            Duration::from_secs(5)
+        )
+        .is_none());
+    }
+
+    // ---- the task, with a fake sync and simulated time ----
+
+    struct Fixture {
+        agent: Agent,
+        slot: Arc<Mutex<AutoReindexState>>,
+        target: ReindexTarget,
+        lock_dir: tempfile::TempDir,
+        calls: Arc<AtomicUsize>,
+    }
+
+    async fn fixture(dirty: &[&str]) -> Fixture {
+        let target = ReindexTarget {
+            root: root(),
+            project_id: "auto-reindex-test".into(),
+            ignore_patterns: Vec::new(),
+            dirty: Arc::new(Mutex::new(dirty.iter().map(PathBuf::from).collect())),
+        };
+        let slot = Arc::new(Mutex::new(AutoReindexState::default()));
+        // As `mark_file_dirty_for` does it: the first write starts the timer.
+        assert!(note_write(
+            &mut slot.lock().unwrap(),
+            &target.root,
+            Instant::now(),
+            &env(),
+            || true
+        ));
+        Fixture {
+            agent: Agent::new(None).await.unwrap(),
+            slot,
+            target,
+            lock_dir: tempfile::tempdir().unwrap(),
+            calls: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    fn timer_runs(f: &Fixture) -> bool {
+        // A timer is gone when a new first write starts one again.
+        let mut st = f.slot.lock().unwrap();
+        let started = note_write(&mut st, &f.target.root, Instant::now(), &env(), || true);
+        !started
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_burst_runs_one_sync_after_the_quiet_period() {
+        let f = fixture(&["a.rs", "b.rs"]).await;
+        let calls = f.calls.clone();
+        debounced_reindex(
+            f.agent.clone(),
+            f.slot.clone(),
+            f.target.clone(),
+            env(),
+            Some(f.lock_dir.path().to_path_buf()),
+            move |_r, _p, _f, _i| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                async { Ok((crate::retrieval::sync::SyncReport::default(), String::new())) }
+            },
+        )
+        .await;
+        assert_eq!(f.calls.load(Ordering::SeqCst), 1);
+        assert!(f.target.dirty.lock().unwrap().is_empty());
+        assert!(
+            !timer_runs(&f),
+            "the task ends its timer when nothing is dirty"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_write_during_the_run_starts_a_second_run() {
+        let f = fixture(&["a.rs"]).await;
+        let calls = f.calls.clone();
+        let (slot, dirty, root) = (
+            f.slot.clone(),
+            f.target.dirty.clone(),
+            f.target.root.clone(),
+        );
+        debounced_reindex(
+            f.agent.clone(),
+            f.slot.clone(),
+            f.target.clone(),
+            env(),
+            Some(f.lock_dir.path().to_path_buf()),
+            move |_r, _p, _f, _i| {
+                let n = calls.fetch_add(1, Ordering::SeqCst);
+                if n == 0 {
+                    // What `mark_file_dirty_for` does when a tool writes during the sync.
+                    dirty.lock().unwrap().insert(PathBuf::from("late.rs"));
+                    note_write(
+                        &mut slot.lock().unwrap(),
+                        &root,
+                        Instant::now(),
+                        &env(),
+                        || true,
+                    );
+                }
+                async { Ok((crate::retrieval::sync::SyncReport::default(), String::new())) }
+            },
+        )
+        .await;
+        assert_eq!(f.calls.load(Ordering::SeqCst), 2);
+        assert!(f.target.dirty.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_sync_stops_the_task_and_keeps_the_files_dirty() {
+        let f = fixture(&["a.rs"]).await;
+        let calls = f.calls.clone();
+        debounced_reindex(
+            f.agent.clone(),
+            f.slot.clone(),
+            f.target.clone(),
+            env(),
+            Some(f.lock_dir.path().to_path_buf()),
+            move |_r, _p, _f, _i| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                async { Err(anyhow::anyhow!("embedder down")) }
+            },
+        )
+        .await;
+        assert_eq!(
+            f.calls.load(Ordering::SeqCst),
+            1,
+            "no retry loop on a broken embedder"
+        );
+        assert_eq!(
+            f.target.dirty.lock().unwrap().len(),
+            1,
+            "the file is still dirty"
+        );
+        assert!(
+            !timer_runs(&f),
+            "the timer ends, so the next write starts a new task"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slot_that_stays_busy_ends_the_task_without_a_sync() {
+        let f = fixture(&["a.rs"]).await;
+        // A build of this process already holds the slot.
+        f.agent
+            .begin_project_sync("auto-reindex-test", Some(f.lock_dir.path()))
+            .unwrap();
+        let calls = f.calls.clone();
+        debounced_reindex(
+            f.agent.clone(),
+            f.slot.clone(),
+            f.target.clone(),
+            env(),
+            Some(f.lock_dir.path().to_path_buf()),
+            move |_r, _p, _f, _i| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                async { Ok((crate::retrieval::sync::SyncReport::default(), String::new())) }
+            },
+        )
+        .await;
+        assert_eq!(f.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            f.target.dirty.lock().unwrap().len(),
+            1,
+            "the write is not lost"
+        );
+        assert!(!timer_runs(&f));
+    }
+}
