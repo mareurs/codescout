@@ -8,8 +8,10 @@
 pub mod gather;
 
 /// Maximum length of the rendered text, in characters.
+// cap-class: RESULT_CAP map.budget — probed
 pub const MAP_BUDGET: usize = 500;
 /// Maximum number of rows (the header line is not a row).
+// cap-class: RESULT_CAP map.rows — probed
 pub const MAP_MAX_ROWS: usize = 8;
 
 /// The first line of a rendered map.
@@ -17,6 +19,7 @@ pub const MAP_HEADER: &str = "Project map (read before searching):";
 const LAST_ROW: &str = "anything else to record: codescout box add";
 
 /// Memory rows shown by name; the rest fold into one `N more topics` row.
+// cap-class: RESULT_CAP map.memory_rows — probed
 const MEMORY_CAP: usize = 3;
 
 /// Memory topics shown by name, in order: (row label, topic).
@@ -87,6 +90,12 @@ fn assemble(rows: &[String]) -> String {
 /// the budget they drop in this order: the project row (whole, never truncated), box rows
 /// from the end, memory rows from the end. The header and the last row never drop, and
 /// `N more collections` stays accurate.
+///
+/// A dropped box row is counted in `N more collections`. The project row is the one row dropped
+/// without a count: it is optional and no caller supplies it today. A memory row never drops at
+/// these bounds: with every box row and the project row gone, the three named rows, `N more
+/// topics`, `N more collections` and the last row are six rows and well under the budget (pinned
+/// by `memory_rows_fit_when_every_other_row_has_dropped`).
 pub fn render(src: &MapSources) -> String {
     let mut topics: Vec<&str> = src.memories.iter().map(String::as_str).collect();
     topics.sort_unstable();
@@ -377,6 +386,109 @@ mod tests {
             .and_then(|l| l.trim_start_matches("- ").split(' ').next())
             .map_or(0, |n| n.parse().unwrap());
         assert_eq!(shown + more, 3, "{text}");
+    }
+
+    /// The number a `N more <what>` row opens with, or 0 when the text has no such row.
+    fn more_count(text: &str, what: &str) -> usize {
+        text.lines()
+            .find(|l| l.contains(&format!("more {what}")))
+            .and_then(|l| l.trim_start_matches("- ").split(' ').next())
+            .map_or(0, |n| n.parse().unwrap())
+    }
+
+    #[test]
+    fn memory_cap_folds_every_other_topic_into_a_counted_more_topics_row() {
+        let mut memories = mem(&[
+            "development-commands",
+            "gotchas",
+            "architecture",
+            "conventions",
+        ]);
+        memories.extend((0..9).map(|i| format!("o{i}")));
+        let text = render(&MapSources {
+            memories,
+            ..Default::default()
+        });
+        assert_eq!(
+            text.lines().filter(|l| l.contains(": memory ")).count(),
+            MEMORY_CAP
+        );
+        // 13 topics, 3 shown by name.
+        assert!(text.contains("10 more topics"), "{text}");
+        assert_eq!(more_count(&text, "topics"), 10, "{text}");
+    }
+
+    #[test]
+    fn an_over_row_cap_map_counts_every_dropped_box_row() {
+        // 3 memory rows + `N more topics` + 3 box rows + `N more collections` + the last row
+        // is 9 rows against `MAP_MAX_ROWS`: one box row drops and the count says so.
+        let mut boxes = vec![
+            b("a/bugs", Some("issues")),
+            b("a/adr", Some("adr")),
+            b("a/frictions", None),
+        ];
+        boxes.extend((0..4).map(|i| b(&format!("m/c{i}"), None)));
+        let mut memories = mem(&["development-commands", "gotchas", "architecture"]);
+        memories.push("extra".to_string());
+        let text = render(&MapSources {
+            memories,
+            boxes,
+            entry_points: None,
+        });
+        assert!(text.lines().count() - 1 <= MAP_MAX_ROWS, "{text}");
+        let named = text
+            .lines()
+            .filter(|l| l.contains(": codescout box ") && !l.contains("more collections"))
+            .filter(|l| !l.contains("anything else"))
+            .count();
+        assert_eq!(named, 2, "{text}");
+        assert!(text.contains("5 more collections"), "{text}");
+        assert_eq!(more_count(&text, "collections"), 5, "{text}");
+    }
+
+    #[test]
+    fn an_over_budget_map_counts_every_dropped_box_row() {
+        let long = "x".repeat(150);
+        let boxes = vec![
+            b(&format!("{long}/bugs"), Some("issues")),
+            b(&format!("{long}/adr"), Some("adr")),
+            b(&format!("{long}/frictions"), None),
+            b("m/other", None),
+        ];
+        let text = render(&MapSources {
+            memories: mem(&["development-commands", "gotchas"]),
+            boxes,
+            entry_points: None,
+        });
+        assert!(text.chars().count() <= MAP_BUDGET, "{text}");
+        let named = text
+            .lines()
+            .filter(|l| l.contains(": codescout box ") && !l.contains("more collections"))
+            .filter(|l| !l.contains("anything else"))
+            .count();
+        assert!(named < 3, "{text}");
+        assert!(text.contains("more collections"), "{text}");
+        assert_eq!(more_count(&text, "collections"), 4 - named, "{text}");
+    }
+
+    /// Pins the claim in `render`'s doc comment. It does not fail on a render that drops
+    /// memory rows; it fails if the constants move so that they would have to.
+    #[test]
+    fn memory_rows_fit_when_every_other_row_has_dropped() {
+        let mut memories = mem(&["development-commands", "gotchas", "architecture"]);
+        memories.extend((0..40).map(|i| format!("topic-with-a-long-name-{i}")));
+        let text = render(&MapSources {
+            memories,
+            boxes: (0..200).map(|i| b(&format!("m/c{i}"), None)).collect(),
+            entry_points: None,
+        });
+        assert!(
+            text.contains("- architecture: memory architecture"),
+            "{text}"
+        );
+        assert_eq!(more_count(&text, "topics"), 40, "{text}");
+        assert_eq!(more_count(&text, "collections"), 200, "{text}");
+        assert!(text.chars().count() <= MAP_BUDGET - 100, "{text}");
     }
 
     #[test]

@@ -251,6 +251,44 @@ pub(crate) fn tally(rows: &[ProbeRow]) -> Tally {
 /// about (`IC-18`). `tests/result_caps.rs`'s correspondence check keeps the
 /// two lists from drifting apart in either direction.
 pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
+    // -- src/map/mod.rs --
+    ProbeRow {
+        // BOUND: the cited test renders 13 memory topics against `MEMORY_CAP` 3; the `10 more
+        // topics` row carries the count. Mutation: not run.
+        id: "map.memory_rows",
+        coverage: Coverage::Probed {
+            marker: Marker::TextContains("more topics"),
+            mutation: Mutation::NotYet(
+                "the more-topics emission was not deleted and the row observed red",
+            ),
+            cited_test: "memory_cap_folds_every_other_topic_into_a_counted_more_topics_row",
+        },
+    },
+    ProbeRow {
+        // BOUND: the cited test renders 9 rows against `MAP_MAX_ROWS` 8; the `N more
+        // collections` row carries the exact count of the dropped box row. The one row dropped
+        // without a count is the optional project row (see `render`). Mutation: not run.
+        id: "map.rows",
+        coverage: Coverage::Probed {
+            marker: Marker::TextContains("more collections"),
+            mutation: Mutation::NotYet(
+                "the more-collections emission was not deleted and the row observed red",
+            ),
+            cited_test: "an_over_row_cap_map_counts_every_dropped_box_row",
+        },
+    },
+    ProbeRow {
+        // BOUND: the cited test makes three box rows of 150-character names, past `MAP_BUDGET`
+        // 500; the `N more collections` row carries the exact count. Mutation: not run.
+        id: "map.budget",
+        coverage: Coverage::Probed {
+            marker: Marker::TextContains("more collections"),
+            mutation: Mutation::NotYet(
+                "the more-collections emission was not deleted and the row observed red",
+            ),
+            cited_test: "an_over_budget_map_counts_every_dropped_box_row",
+        },
+    },
     // -- src/tools/core/guide_emit.rs --
     ProbeRow {
         id: "guide_emit.auto_inject_bound",
