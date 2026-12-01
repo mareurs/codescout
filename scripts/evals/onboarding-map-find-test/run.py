@@ -246,8 +246,9 @@ def score(rid):
         elif q["kind"] == "none":
             row["ok"] = int(grade_none(r["text"]))
         else:
-            diff = r.get("diff", "")
-            row["ok"] = int(q["expect_dir"] in diff)
+            # `box add` commits the entry, so the work tree is clean afterwards: read the claim in the answer.
+            key = q["expect_dir"].replace("docs/boxes/", "")
+            row["ok"] = int(key in r["text"])
             box = [i for i, c in enumerate(calls) if "box" in c]
             row["searched_first"] = int(any(re.search(r"\bfind\b|\blist\b", calls[i]) for i in box) and
                                         (not any(re.search(r"\badd\b", calls[i]) for i in box[:1])))

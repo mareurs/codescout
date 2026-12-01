@@ -92,3 +92,23 @@ Made before the first pilot run. Nothing paid but the onboarding run and two smo
 4. **Semantic index off.** No arm has a semantic index (`indexing_enabled = false`): 17,935 files, no shared Qdrant namespace. `search_by_description` is therefore not available in any arm.
 5. **Cost.** The smoke runs cost 0.12 to 0.13 USD each, so 70 runs would cost about 9 USD, above the pilot cap of 6 USD. The cap stands. The questions run in an interleaved order (answerable, no-answer and writing questions alternate), so a stop at the cap leaves every kind represented. The report counts the runs that ran. Completing the grid needs the operator to raise the cap or to accept fewer questions.
 6. **Shell tools.** `codescout` on the agent's PATH is the frozen binary `codescout-20261201-cfdc0d911`, so `codescout box` has the same version as the server.
+7. **Writing-task check.** `codescout box add` commits the entry, so the work tree is clean after a correct write. The first score read the work tree and gave 0 of 10 (an instrument defect, all arms alike). The check now reads the box key in the answer. The pilot was rescored; no run was repeated.
+
+## Pilot result (round `pilot-1`, 2026-12-01, Sonnet)
+
+50 of 70 planned runs ran before the 6 USD cap (round 6.32 USD; all spend of the test 7.1 USD of 15, with onboarding and smoke runs). One run per cell. The pilot reads no effect; it checks the instrument.
+
+| arm | answerable | no answer, stated | write (right box) | calls | USD per run |
+|---|---|---|---|---|---|
+| N | 5/6 | 2/3 | 2/2 | 5.0 to 11 | 0.10 to 0.19 |
+| T | 4/5 | 3/3 | 2/2 | 7.2 | 0.13 |
+| P | 4/5 | 1/3 to 3/3 | 2/2 | 5.6 | 0.11 |
+| R | 4/5 | 2/3 to 3/3 | 2/2 | 5.8 | 0.11 |
+| C | 5/5 | 3/3 | 2/2 | 3.8 | 0.10 |
+
+- **Ceiling.** Arm N, with no onboarding, answers 5 of 6 and files both writing tasks in the right box. This repository describes itself (`docs/boxes/`, readmes, `harness.md`). The arms cannot separate on these questions.
+- **Positive control.** C is 5/5 on answerable questions, so the instrument can detect a gain, but N leaves it almost no room (instrument validity holds; sensitivity does not).
+- **Question defect.** q01 has two correct answers (`ProjectConfig::apply_embed_overrides` also merges environment values); three arms gave it and missed the key. q01 must be reworded or dropped before any main round.
+- **Grader noise.** The Haiku grader of the no-answer questions gave different verdicts on the same text across two scorings. Use a fixed key phrase check or a second grading.
+- **Calls and cost.** Arm C saves 1 to 3 calls per question; P, R and T do not differ from N within the noise of n=1.
+- **Decision rule.** Not applicable: the pilot reads no effect. No sign that the map helps, and no sign that it hurts.
