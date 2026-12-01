@@ -123,6 +123,12 @@ All gates hold. No effect is read from these numbers. Per run, primary measure /
 
 The main round (30 runs) waits for the operator's go. At the pilot's cost per run it is about 3.5 USD.
 
+## Amendment 4, 2026-12-01, written while the main round ran and before any of its results was read
+
+The decision rule above no longer decides the form of onboarding. The operator asked what is measured, and the answer is: whether planted onboarding text changes unprompted impact analysis on one task. The round reports that and its cost. The labels "keep six" and "minimal" become descriptions of this task only.
+
+The operator's goal for onboarding, stated the same day: after it, the agent knows how to use the boxes, knows where to find information, and has a map of the project that leads to it. No measure of this round tests any of the three. A second evaluation is needed for them.
+
 ## What this cannot show
 
 - One synthetic Python repository, one task. Nothing here speaks for Rust, large repositories or multi-session work.
