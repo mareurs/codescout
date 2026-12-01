@@ -247,7 +247,7 @@ pub(super) async fn migrate(
             Err(e) => super::not_done(json, &one_line(&e)),
         };
     }
-    let _guard = match lock(root).await {
+    let _guard = match lock(root, "box migrate").await {
         Ok(guard) => guard,
         Err(e) => return super::not_done(json, &one_line(&e)),
     };
@@ -330,7 +330,7 @@ pub(super) async fn migrate(
 }
 
 /// A refusal: `NOT DONE — <reason>`, then one `problem:` line each. Exit 2.
-fn refused(json: bool, reason: &str, problems: &[String]) -> Outcome {
+pub(super) fn refused(json: bool, reason: &str, problems: &[String]) -> Outcome {
     let stdout = if json {
         format!(
             "{}\n",
@@ -347,7 +347,7 @@ fn refused(json: bool, reason: &str, problems: &[String]) -> Outcome {
 }
 
 /// `a, b, c`, or the first [`NAMED`] and `and N more`.
-fn named(items: &[String]) -> String {
+pub(super) fn named(items: &[String]) -> String {
     let shown = items
         .iter()
         .take(NAMED)
@@ -403,20 +403,20 @@ fn load_mapping(
 
 /// Take the project write lock, as `cli::write_lock::take` does, without opening the catalog: the
 /// lock root is the nearest folder from `root` that holds `.codescout/project.toml`.
-async fn lock(root: &Path) -> Result<crate::agent::WriteGuard> {
+pub(super) async fn lock(root: &Path, label: &str) -> Result<crate::agent::WriteGuard> {
     let lock_root = crate::cli::write_lock::lock_root_for(root, root);
     let config = crate::config::project::ProjectConfig::load_or_default(&lock_root)
         .context("reading the project's write-lock timeout")?;
     crate::cli::write_lock::take_at(
         &lock_root,
         std::time::Duration::from_secs(config.security.write_lock_timeout_secs),
-        "box migrate",
+        label,
     )
     .await
 }
 
 /// `git <args>` in `root`; its stdout, or an error with its stderr.
-fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
+pub(super) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let out = Command::new("git")
         .arg("-C")
         .arg(root)
@@ -435,7 +435,7 @@ fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
 
 /// The NUL-separated fields of `bytes`, each as UTF-8; a field that is not UTF-8 is `Err` with its
 /// lossy form.
-fn fields(bytes: &[u8]) -> Vec<Result<String, String>> {
+pub(super) fn fields(bytes: &[u8]) -> Vec<Result<String, String>> {
     bytes
         .split(|b| *b == 0)
         .filter(|f| !f.is_empty())
@@ -444,7 +444,7 @@ fn fields(bytes: &[u8]) -> Vec<Result<String, String>> {
 }
 
 /// The paths `git status` reports as changed against `HEAD` or the index, both sides of a rename.
-fn dirty_paths(root: &Path) -> Result<Vec<String>> {
+pub(super) fn dirty_paths(root: &Path) -> Result<Vec<String>> {
     let out = git(
         root,
         &["status", "--porcelain=v1", "-z", "--untracked-files=no"],
@@ -1546,9 +1546,9 @@ const PROGRESS: &str = "codescout-migrate.progress";
 
 /// Files and folders, repo-relative.
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-struct Touched {
-    files: BTreeSet<String>,
-    dirs: BTreeSet<String>,
+pub(super) struct Touched {
+    pub(super) files: BTreeSet<String>,
+    pub(super) dirs: BTreeSet<String>,
 }
 
 impl Touched {
@@ -1656,6 +1656,22 @@ fn outermost(paths: &BTreeSet<String>) -> Vec<String> {
 /// git knows neither in the index nor in `HEAD` would fail the commit). The kept mapping goes in
 /// when it is new or changed, whichever run wrote it.
 fn commit_line(root: &Path, touched: &Touched) -> Result<String, String> {
+    commit_line_for(
+        root,
+        touched,
+        "git commit -m 'docs(boxes): move the trackers to docs/boxes' --",
+        true,
+    )
+}
+
+/// [`commit_line`] with the commit `message` (the words up to the paths, ending in `--`) and
+/// whether the kept mapping goes in when it changed.
+pub(super) fn commit_line_for(
+    root: &Path,
+    touched: &Touched,
+    message: &str,
+    with_kept_mapping: bool,
+) -> Result<String, String> {
     let head: BTreeSet<String> = git(root, &["ls-tree", "-r", "--name-only", "-z", "HEAD"])
         .map(|bytes| fields(&bytes).into_iter().filter_map(Result::ok).collect())
         .unwrap_or_default();
@@ -1668,7 +1684,8 @@ fn commit_line(root: &Path, touched: &Touched) -> Result<String, String> {
                 .is_some_and(|q| q.starts_with(&prefix))
     };
     let mut all: BTreeSet<String> = touched.files.union(&touched.dirs).cloned().collect();
-    let kept_changed = root.join(KEPT_MAPPING).is_file()
+    let kept_changed = with_kept_mapping
+        && root.join(KEPT_MAPPING).is_file()
         && git(root, &["status", "--porcelain", "--", KEPT_MAPPING]).is_ok_and(|o| !o.is_empty());
     if kept_changed {
         all.insert(KEPT_MAPPING.to_string());
@@ -1701,7 +1718,6 @@ fn commit_line(root: &Path, touched: &Touched) -> Result<String, String> {
     if committed.is_empty() {
         return Ok("none: git tracks nothing this run moved".to_string());
     }
-    let message = "git commit -m 'docs(boxes): move the trackers to docs/boxes' --";
     if added.is_empty() {
         return Ok(format!("{message} {committed}"));
     }
@@ -1869,7 +1885,7 @@ fn remove_empty_tree(dir: &Path) {
 }
 
 /// Refresh the derived index of a checkout that has opted in; `None` for one that has not.
-async fn refresh_derived(root: &Path) -> Option<String> {
+pub(super) async fn refresh_derived(root: &Path) -> Option<String> {
     match crate::librarian::derived::guard::opted_in(root) {
         Ok(true) => {}
         Ok(false) => return None,

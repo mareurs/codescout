@@ -167,6 +167,7 @@ pub const ROOT_HELP: &str = concat!(
     "  codescout box flush  commit this session's batched entries (codescout box flush --help)\n",
     "  codescout box scratch add|list|promote  this session's notes, outside git\n",
     "  codescout box migrate  move the old docs/trackers layout to docs/boxes (codescout box help migrate)\n",
+    "  codescout box mv <from> <to>  move a collection to another box, citations repointed (codescout box help mv)\n",
     "  codescout box add|list|show|now|close|edit ...  act on the root ledger runtime/runtime\n",
     "  codescout box runtime/runtime ...  the same ledger, as a normal collection view\n",
     "  codescout box find <text>  search every live box\n",
@@ -299,6 +300,9 @@ pub fn help_text(root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<S
     }
     if key.is_none() && verb == "migrate" {
         return Ok(super::migrate::MIGRATE_USAGE.to_string());
+    }
+    if key.is_none() && verb == "mv" {
+        return Ok(super::mv::MV_USAGE.to_string());
     }
     // The collection `key` names; a key that names none has no script verbs.
     let address = key.and_then(|k| resolve(root, k).ok());

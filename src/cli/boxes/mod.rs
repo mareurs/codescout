@@ -68,6 +68,7 @@ pub mod judge;
 mod judge_fixtures;
 mod liveness;
 pub mod migrate;
+pub mod mv;
 mod names;
 pub use names::reserved_words;
 pub mod new;
@@ -298,6 +299,13 @@ fn show(
         (Some("migrate"), _) => Ok(not_done(
             json,
             "a migrate runs in `run`, not in `evaluate`: nothing is read or moved here",
+        )),
+        // `mv` is async too (its `--apply` takes the write lock) and runs in `run`
+        // (`mv::mv_run`); its help is answered here.
+        (Some("mv"), _) if mv::asks_for_help(args) => help(json, root, None, Some("mv")),
+        (Some("mv"), _) => Ok(not_done(
+            json,
+            "a mv runs in `run`, not in `evaluate`: nothing is read or moved here",
         )),
         // `new` is a reserved key too: `codescout box new` lists the templates, and its help in any
         // spelling is the usage of `new`. `box <key> help new` stays the lookup of a script verb.
@@ -674,7 +682,7 @@ fn wants_json(args: &BoxArgs) -> bool {
 fn is_root_command(args: &BoxArgs) -> bool {
     matches!(
         args.key.as_deref(),
-        Some("flush" | "help" | "migrate" | "new" | "decisions" | "timeline")
+        Some("flush" | "help" | "migrate" | "mv" | "new" | "decisions" | "timeline")
     )
 }
 
@@ -1213,6 +1221,13 @@ fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
                 "migrate",
                 verb.map(str::to_string).into_iter().chain(rest()).collect(),
             ),
+            // `mv` is the binary's own command too, with no box key.
+            (Some("mv"), _) if mv::asks_for_help(args) => (None, "help", vec!["mv".to_string()]),
+            (Some("mv"), verb) => (
+                None,
+                "mv",
+                verb.map(str::to_string).into_iter().chain(rest()).collect(),
+            ),
             // A root view is the verb with no box: its help is `help` of the verb, and a run is
             // the verb with what follows the key.
             (Some(view @ ("decisions" | "timeline")), _) if root_view_asks_for_help(args) => {
@@ -1388,6 +1403,8 @@ pub async fn run(args: BoxArgs) -> Result<()> {
         flush::flush_run(&args, &cwd, &session).await
     } else if migrate::is_migrate(&args) {
         migrate::migrate_run(&args, &cwd).await
+    } else if mv::is_mv(&args) {
+        mv::mv_run(&args, &cwd).await
     } else {
         evaluate_run(
             &args,

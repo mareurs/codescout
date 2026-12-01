@@ -873,6 +873,40 @@ pub fn rewrite_citations(
     Rewriter::new(paths, keys).rewrite(text)
 }
 
+/// What [`rewrite_body`] found in one text.
+pub(crate) struct BodyRewrite {
+    /// The text with its body rewritten and every frontmatter byte kept.
+    pub text: String,
+    /// The citations rewritten in the body.
+    pub count: usize,
+    /// The 1-based lines of the frontmatter that name an old path or key (left as they are).
+    pub frontmatter_lines: Vec<usize>,
+}
+
+/// [`rewrite_citations`] on the body of `text` only: a frontmatter is never rewritten (a splice
+/// keeps its bytes), and the lines of it that name an old path or key are listed.
+pub(crate) fn rewrite_body(
+    text: &str,
+    paths: &[(String, String)],
+    keys: &[(String, String)],
+) -> BodyRewrite {
+    let rewriter = Rewriter::new(paths, keys);
+    let body_start = front(text).map_or(0, |f| f.body);
+    let (head, body) = text.split_at(body_start);
+    let frontmatter_lines = head
+        .split_inclusive('\n')
+        .enumerate()
+        .filter(|(_, line)| rewriter.rewrite(line).1 > 0)
+        .map(|(i, _)| i + 1)
+        .collect();
+    let (new_body, count) = rewriter.rewrite(body);
+    BodyRewrite {
+        text: format!("{head}{new_body}"),
+        count,
+        frontmatter_lines,
+    }
+}
+
 /// The compiled form of [`rewrite_citations`]: build once, rewrite many texts.
 struct Rewriter {
     /// `(old, new)`, the longest `old` first, so of two that start at one place the longer wins.

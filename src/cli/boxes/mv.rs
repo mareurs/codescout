@@ -1,0 +1,775 @@
+//! `codescout box mv <from> <to> [--apply] [--json]`: move a collection to another box, and
+//! repoint every citation of it.
+//!
+//! A collection is the folder `docs/boxes/<box>/<collection>`, and its key is `<box>-<collection>`.
+//! A move to another box changes both, so every citation of the old place stops resolving. The
+//! command moves the folder (and its state folder), makes the destination box when it is new,
+//! removes the readme of a source box that holds nothing else, and rewrites in the tracked
+//! markdown files and in `roles.toml`: the path, the address `<box>/<collection>` and the
+//! citation `[[<box>-<collection>]]` (with `:TOKEN`). A frontmatter is never rewritten
+//! (the rule of `migrate`): a line of one that names the old place, and a file that is not
+//! markdown and names it, are listed `by hand`.
+//!
+//! Without `--apply` it plans and prints, and writes nothing. With `--apply` it takes the
+//! project write lock, plans again, refuses while a path it writes holds uncommitted changes, writes
+//! the rewrites first, then moves the folder, so a run that stops is finished by running it again.
+//! It commits nothing: it prints the commit line, and refreshes the derived index.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use serde_json::json;
+
+use super::migrate::{
+    commit_line_for, dirty_paths, fields, git, lock, named, refresh_derived, refused, Touched,
+};
+use super::names::{is_root_ledger, STATE_DIR};
+use super::roles::ROLES_FILE;
+use super::{BoxArgs, Evaluated};
+use crate::cli::hot_view::{one_line, Outcome};
+use crate::librarian::lifecycle::address::{parse_target, Address, Target};
+use crate::librarian::lifecycle::collection::resolve;
+use crate::librarian::lifecycle::layout::BOXES_DIR;
+use crate::librarian::lifecycle::relayout::rewrite_body;
+
+/// The usage of `codescout box mv`, the answer of every spelling of its help.
+pub const MV_USAGE: &str = concat!(
+    "codescout box mv <from> <to> [--apply] [--json]\n",
+    "  Move a collection to another box, and repoint every citation of it.\n",
+    "  <from>  a collection: <box>/<collection>, or its bare name when one box holds it.\n",
+    "  <to>    <box>/<collection> (the collection is renamed), or a box (it keeps its name).\n",
+    "  A dry run (the default) lists what would change and writes nothing. --apply writes,\n",
+    "  commits nothing, and prints the commit line.\n",
+    "It moves the folder and its state folder, makes the box when it is new, and removes the readme\n",
+    "of a source box left with no other file. In the tracked markdown files (not under\n",
+    "  .codescout/audit/ or docs/research/data/) and in .codescout/box/roles.toml it rewrites the\n",
+    "path docs/boxes/<box>/<collection>, the address <box>/<collection> and the citation\n",
+    "[[<box>-<collection>]] (with :TOKEN). A frontmatter is never rewritten: a line of one that\n",
+    "names the old place, and a file that is not markdown and names it, are listed by hand.\n",
+    "Refused: a destination that exists, the root ledger, a name box reserves, and (--apply) a path it\n",
+    "writes that holds uncommitted changes.\n",
+);
+
+/// Files and folders that a rewrite never reads.
+const SKIP: [&str; 2] = [".codescout/audit/", "docs/research/data/"];
+
+/// Extensions of the files that are not markdown and are still read, to list a mention by hand.
+const READ_FOR_MENTIONS: [&str; 8] = ["rs", "py", "toml", "json", "yml", "yaml", "sh", "txt"];
+
+/// The largest file read for a mention.
+const MAX_READ: u64 = 2_000_000;
+
+/// How many files a dry run names before it counts the rest.
+const SHOWN: usize = 10;
+
+/// Whether the call is `codescout box mv`.
+pub(super) fn is_mv(args: &BoxArgs) -> bool {
+    args.key.as_deref() == Some("mv")
+}
+
+/// Whether the call asks for the help of `mv`: `--help` the parser took, or `--help` or `-h`
+/// among the words after it.
+pub(super) fn asks_for_help(args: &BoxArgs) -> bool {
+    is_mv(args)
+        && (args.help
+            || args
+                .verb
+                .iter()
+                .chain(args.args.iter())
+                .any(|a| a == "--help" || a == "-h"))
+}
+
+/// Run `codescout box mv`.
+pub(super) async fn mv_run(args: &BoxArgs, cwd: &Path) -> Evaluated {
+    let json = super::wants_json(args);
+    let root = match super::project_root(args, cwd) {
+        Ok(root) => root,
+        Err(e) => {
+            let reason = one_line(&e);
+            return Evaluated {
+                outcome: super::not_done(json, &reason),
+                root: None,
+                reason,
+            };
+        }
+    };
+    let words: Vec<String> = args.verb.iter().chain(args.args.iter()).cloned().collect();
+    let mut outcome = mv(&root, &words, args.help, json).await;
+    outcome.stdout = super::record::commit_line_from(&outcome.stdout, &root, cwd, json);
+    let reason = super::refusal_reason(&outcome.stdout);
+    Evaluated {
+        outcome,
+        root: Some(root),
+        reason,
+    }
+}
+
+/// The words after `mv`.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Options {
+    from: Option<String>,
+    to: Option<String>,
+    apply: bool,
+    json: bool,
+    help: bool,
+}
+
+fn options(words: &[String]) -> Result<Options, String> {
+    let mut opts = Options::default();
+    for word in words {
+        match word.as_str() {
+            "--apply" => opts.apply = true,
+            "--json" => opts.json = true,
+            "--help" | "-h" => opts.help = true,
+            other if other.starts_with('-') => return Err(format!("`mv` does not take `{other}`")),
+            other if opts.from.is_none() => opts.from = Some(other.to_string()),
+            other if opts.to.is_none() => opts.to = Some(other.to_string()),
+            other => return Err(format!("`mv` takes two names, and `{other}` is a third")),
+        }
+    }
+    Ok(opts)
+}
+
+/// One file the move rewrites.
+struct Edit {
+    rel: String,
+    text: String,
+    count: usize,
+}
+
+/// What a run would do.
+struct Plan {
+    from: Address,
+    to: Address,
+    /// The readme of the destination box, when the box is new.
+    box_made: Option<String>,
+    /// The readme of the source box, when nothing else is left in it.
+    box_removed: Option<String>,
+    /// The state folder, from and to, when the source has one.
+    state: Option<(String, String)>,
+    edits: Vec<Edit>,
+    by_hand: Vec<(String, String)>,
+}
+
+impl Plan {
+    /// The folders and files the apply writes, moves or removes, for the dirty check.
+    fn touched(&self) -> Touched {
+        let mut touched = Touched::default();
+        touched.dirs.insert(self.from.dir());
+        touched.dirs.insert(self.to.dir());
+        touched
+            .files
+            .extend(self.edits.iter().map(|e| e.rel.clone()));
+        touched.files.extend(self.box_made.iter().cloned());
+        touched.files.extend(self.box_removed.iter().cloned());
+        touched
+    }
+}
+
+/// The readme text of a new box.
+fn box_readme(box_key: &str) -> String {
+    let mut title = box_key.replace('-', " ");
+    if let Some(first) = title.get(..1) {
+        title = format!("{}{}", first.to_uppercase(), &title[1..]);
+    }
+    format!("---\nkind: box\ntitle: {title}\n---\n\n# {title}\n")
+}
+
+/// Read the call and the checkout into a plan, or the one-line reason it cannot be one.
+fn plan(root: &Path, from_arg: &str, to_arg: &str) -> Result<Plan, String> {
+    let from = resolve(root, from_arg).map_err(|e| format!("{from_arg}: {e}"))?;
+    let to = match parse_target(to_arg)? {
+        Target::Address(address) => address,
+        Target::Bare(box_key) => Address {
+            box_key,
+            collection: from.collection.clone(),
+        },
+    };
+    if from == to {
+        return Err(format!("{from} is already there: nothing to move"));
+    }
+    if is_root_ledger(&from) || is_root_ledger(&to) {
+        return Err("the root ledger stays where it is".to_string());
+    }
+    for name in [to.box_key.as_str(), to.collection.as_str()] {
+        if super::new::RESERVED_KEYS.contains(&name) {
+            return Err(format!("{name} is a word box reserves: use another name"));
+        }
+    }
+    if root.join(to.dir()).exists() {
+        return Err(format!("{} exists: it is not overwritten", to.dir()));
+    }
+    let box_dir = |b: &Address| format!("{BOXES_DIR}/{}", b.box_key);
+    let readme = |b: &Address| format!("{}/readme.md", box_dir(b));
+    let same_box = from.box_key == to.box_key;
+    let box_made = (!same_box && !root.join(readme(&to)).is_file()).then(|| readme(&to));
+    let box_removed = (!same_box && root.join(readme(&from)).is_file() && {
+        let left: Vec<String> = std::fs::read_dir(root.join(box_dir(&from)))
+            .map(|d| {
+                d.flatten()
+                    .filter_map(|e| e.file_name().to_str().map(str::to_string))
+                    .filter(|n| {
+                        n != "readme.md" && n != "__pycache__" && n != from.collection.as_str()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        left.is_empty()
+    })
+    .then(|| readme(&from));
+    let state_from = format!("{STATE_DIR}/{}/{}", from.box_key, from.collection);
+    let state_to = format!("{STATE_DIR}/{}/{}", to.box_key, to.collection);
+    let state = root
+        .join(&state_from)
+        .is_dir()
+        .then_some((state_from, state_to));
+    if let Some((_, to_state)) = &state {
+        if root.join(to_state).exists() {
+            return Err(format!("{to_state} exists: it is not overwritten"));
+        }
+    }
+
+    let paths = vec![(from.dir(), to.dir()), (from.to_string(), to.to_string())];
+    let keys = if from.readme_key() == to.readme_key() {
+        Vec::new()
+    } else {
+        vec![(from.readme_key().to_string(), to.readme_key().to_string())]
+    };
+    let mut edits = Vec::new();
+    let mut by_hand = Vec::new();
+    let listed = git(root, &["ls-files", "-z"]).map_err(|e| one_line(&e))?;
+    for path in fields(&listed).into_iter().flatten() {
+        if SKIP.iter().any(|s| path.starts_with(s)) {
+            continue;
+        }
+        let markdown = path.ends_with(".md");
+        let roles = path == ROLES_FILE;
+        let ext = path.rsplit_once('.').map_or("", |(_, e)| e);
+        if !markdown && !roles && !READ_FOR_MENTIONS.contains(&ext) {
+            continue;
+        }
+        let full = root.join(&path);
+        let small = std::fs::metadata(&full).is_ok_and(|m| m.is_file() && m.len() <= MAX_READ);
+        let Some(text) = small.then(|| std::fs::read_to_string(&full).ok()).flatten() else {
+            continue;
+        };
+        let found = rewrite_body(&text, &paths, &keys);
+        if markdown {
+            for line in &found.frontmatter_lines {
+                by_hand.push((format!("{path}:{line}"), "in frontmatter".to_string()));
+            }
+            if found.count > 0 {
+                edits.push(Edit {
+                    rel: path,
+                    text: found.text,
+                    count: found.count,
+                });
+            }
+        } else if roles {
+            if found.count > 0 || !found.frontmatter_lines.is_empty() {
+                // A roles file has no frontmatter: the whole text is the body.
+                edits.push(Edit {
+                    rel: path,
+                    text: found.text,
+                    count: found.count.max(found.frontmatter_lines.len()),
+                });
+            }
+        } else if found.count > 0 || !found.frontmatter_lines.is_empty() {
+            by_hand.push((
+                path,
+                "names the old place; not markdown, not rewritten".to_string(),
+            ));
+        }
+    }
+    by_hand.sort();
+    Ok(Plan {
+        from,
+        to,
+        box_made,
+        box_removed,
+        state,
+        edits,
+        by_hand,
+    })
+}
+
+/// Write the plan: the rewrites first (a rerun finds them done), then the moves.
+fn apply(root: &Path, plan: &Plan) -> Result<()> {
+    for edit in &plan.edits {
+        std::fs::write(root.join(&edit.rel), &edit.text)
+            .with_context(|| format!("cannot write {}", edit.rel))?;
+    }
+    let target = root.join(plan.to.dir());
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).context("cannot make the destination box folder")?;
+    }
+    if let Some(readme) = &plan.box_made {
+        std::fs::write(root.join(readme), box_readme(plan.to.box_key.as_str()))
+            .with_context(|| format!("cannot write {readme}"))?;
+    }
+    std::fs::rename(root.join(plan.from.dir()), &target)
+        .with_context(|| format!("cannot move {} to {}", plan.from.dir(), plan.to.dir()))?;
+    if let Some((from, to)) = &plan.state {
+        let to = root.join(to);
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent).context("cannot make the state folder")?;
+        }
+        std::fs::rename(root.join(from), &to).with_context(|| format!("cannot move {from}"))?;
+    }
+    if let Some(readme) = &plan.box_removed {
+        std::fs::remove_file(root.join(readme))
+            .with_context(|| format!("cannot remove {readme}"))?;
+        let _ = std::fs::remove_dir(root.join(format!("{BOXES_DIR}/{}", plan.from.box_key)));
+    }
+    Ok(())
+}
+
+/// `codescout box mv` in the checkout `root`, with the words after `mv`.
+pub(super) async fn mv(root: &Path, words: &[String], help: bool, json: bool) -> Outcome {
+    let opts = match options(words) {
+        Ok(opts) => opts,
+        Err(why) => {
+            return super::not_done(
+                json,
+                &format!("{why}; usage: codescout box mv <from> <to> [--apply] [--json]"),
+            )
+        }
+    };
+    let json = json || opts.json;
+    if help || opts.help {
+        return Outcome {
+            code: 0,
+            stdout: super::help_stdout(json, MV_USAGE.to_string()),
+        };
+    }
+    let (Some(from), Some(to)) = (opts.from.as_deref(), opts.to.as_deref()) else {
+        return super::not_done(
+            json,
+            "`mv` takes two names; usage: codescout box mv <from> <to> [--apply] [--json]",
+        );
+    };
+    let planned = match plan(root, from, to) {
+        Ok(planned) => planned,
+        Err(why) => return super::not_done(json, &why),
+    };
+    if !opts.apply {
+        return render(json, &planned, None);
+    }
+    let _guard = match lock(root, "box mv").await {
+        Ok(guard) => guard,
+        Err(e) => return super::not_done(json, &one_line(&e)),
+    };
+    // The lock is held: plan again, so the plan is of the files as they stand now.
+    let planned = match plan(root, from, to) {
+        Ok(planned) => planned,
+        Err(why) => return super::not_done(json, &why),
+    };
+    let touched = planned.touched();
+    match dirty_paths(root) {
+        Ok(dirty) => {
+            let held: Vec<String> = dirty
+                .into_iter()
+                .filter(|p| {
+                    touched.files.contains(p)
+                        || touched
+                            .dirs
+                            .iter()
+                            .any(|d| p == d || p.starts_with(&format!("{d}/")))
+                })
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            if !held.is_empty() {
+                return refused(
+                    json,
+                    &format!(
+                        "{} path(s) this run writes hold uncommitted changes: {}; commit or stash them, then run it again",
+                        held.len(),
+                        named(&held)
+                    ),
+                    &[],
+                );
+            }
+        }
+        Err(e) => return super::not_done(json, &one_line(&e)),
+    }
+    if let Err(e) = apply(root, &planned) {
+        let reason = format!("{e:#}");
+        let stdout = if json {
+            format!("{}\n", json!({"done": false, "failed": reason}))
+        } else {
+            format!("failed: {reason}\nwhat was written stays; run codescout box mv again: it takes up where this run stopped\n")
+        };
+        return Outcome { code: 1, stdout };
+    }
+    let derived = refresh_derived(root).await;
+    let message = format!(
+        "git commit -m 'docs(boxes): move {} to {}' --",
+        planned.from, planned.to
+    );
+    let commit = commit_line_for(root, &touched, &message, false);
+    render(json, &planned, Some((derived, commit)))
+}
+
+fn render(
+    json: bool,
+    plan: &Plan,
+    applied: Option<(Option<String>, Result<String, String>)>,
+) -> Outcome {
+    let citations: usize = plan.edits.iter().map(|e| e.count).sum();
+    let summary = {
+        let stats = format!(
+            "{} -> {}: {} file(s) rewritten ({citations} citation(s)), {} by hand",
+            plan.from,
+            plan.to,
+            plan.edits.len(),
+            plan.by_hand.len()
+        );
+        match &applied {
+            Some(_) => format!("{stats}; applied, nothing committed"),
+            None => format!("{stats}; a dry run, nothing written: run it again with --apply"),
+        }
+    };
+    if json {
+        let (derived, commit) = match &applied {
+            Some((d, c)) => (
+                d.clone(),
+                Some(c.clone().unwrap_or_else(|why| format!("by hand: {why}"))),
+            ),
+            None => (None, None),
+        };
+        let v = json!({
+            "from": plan.from.to_string(),
+            "to": plan.to.to_string(),
+            "move": {"from": plan.from.dir(), "to": plan.to.dir()},
+            "state": plan.state.as_ref().map(|(f, t)| json!({"from": f, "to": t})),
+            "box_made": plan.box_made,
+            "box_removed": plan.box_removed,
+            "rewrites": plan.edits.iter().map(|e| json!({"path": e.rel, "citations": e.count})).collect::<Vec<_>>(),
+            "by_hand": plan.by_hand.iter().map(|(p, r)| json!({"path": p, "reason": r})).collect::<Vec<_>>(),
+            "summary": summary,
+            "applied": applied.is_some(),
+            "derived_index": derived,
+            "commit": commit,
+        });
+        return Outcome {
+            code: 0,
+            stdout: format!("{v}\n"),
+        };
+    }
+    let mut out = format!("move {} -> {}\n", plan.from.dir(), plan.to.dir());
+    if let Some((from, to)) = &plan.state {
+        out.push_str(&format!("move {from} -> {to}\n"));
+    }
+    if let Some(readme) = &plan.box_made {
+        out.push_str(&format!("box {readme}: made\n"));
+    }
+    if let Some(readme) = &plan.box_removed {
+        out.push_str(&format!(
+            "box {readme}: removed, the box holds nothing else\n"
+        ));
+    }
+    for edit in plan.edits.iter().take(SHOWN) {
+        out.push_str(&format!(
+            "rewrite {}: {} citation(s)\n",
+            edit.rel, edit.count
+        ));
+    }
+    if plan.edits.len() > SHOWN {
+        out.push_str(&format!(
+            "rewrite and {} more file(s); --json lists them all\n",
+            plan.edits.len() - SHOWN
+        ));
+    }
+    for (path, reason) in plan.by_hand.iter().take(SHOWN) {
+        out.push_str(&format!("by hand {path}: {reason}\n"));
+    }
+    if plan.by_hand.len() > SHOWN {
+        out.push_str(&format!(
+            "by hand and {} more; --json lists them all\n",
+            plan.by_hand.len() - SHOWN
+        ));
+    }
+    out.push_str(&format!("summary: {summary}\n"));
+    if let Some((derived, commit)) = applied {
+        if let Some(derived) = derived {
+            out.push_str(&format!("derived index: {derived}\n"));
+        }
+        match commit {
+            Ok(line) => out.push_str(&format!("commit: {line}\n")),
+            Err(why) => out.push_str(&format!("commit: by hand: {why}\n")),
+        }
+    }
+    Outcome {
+        code: 0,
+        stdout: out,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sh(root: &Path, args: &[&str]) {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn put(root: &Path, rel: &str, text: &str) {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    /// A repository with the box `runtime` (the collections `recon` and, when asked, `probes`),
+    /// the box `quality`, citations of `runtime/recon` in every shape the move treats, committed.
+    fn fixture(second_collection: bool) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let r = dir.path();
+        sh(r, &["init", "-q"]);
+        put(
+            r,
+            "docs/boxes/runtime/readme.md",
+            "---\nkind: box\ntitle: Runtime\n---\n\n# Runtime\n",
+        );
+        put(
+            r,
+            "docs/boxes/runtime/recon/readme.md",
+            "---\nkind: collection\ntitle: Recon\n---\n",
+        );
+        put(
+            r,
+            "docs/boxes/runtime/recon/e1.md",
+            "---\nkind: entry\ntitle: One\nrelated: '[[runtime-recon:R-2]]'\n---\n\nSee [[runtime-recon:R-2]] and docs/boxes/runtime/recon/e2.md.\n",
+        );
+        put(
+            r,
+            "docs/boxes/runtime/recon/e2.md",
+            "---\nkind: entry\ntitle: Two\n---\n\nbody\n",
+        );
+        if second_collection {
+            put(
+                r,
+                "docs/boxes/runtime/probes/readme.md",
+                "---\nkind: collection\ntitle: Probes\n---\n",
+            );
+        }
+        put(
+            r,
+            "docs/boxes/quality/readme.md",
+            "---\nkind: box\ntitle: Quality\n---\n",
+        );
+        put(
+            r,
+            "docs/boxes/quality/bugs/readme.md",
+            "---\nkind: collection\ntitle: Bugs\n---\n",
+        );
+        put(
+            r,
+            "docs/boxes/quality/bugs/b1.md",
+            "---\nkind: entry\ntitle: B\n---\n\nCites [[runtime-recon:R-1]], [[runtime-recon]], and runtime/recon. Not [[runtime-recon-extra]].\n",
+        );
+        put(
+            r,
+            ".codescout/box/roles.toml",
+            "[roles]\nrecon = \"runtime/recon\"\n",
+        );
+        put(
+            r,
+            "src/x.rs",
+            "const P: &str = \"docs/boxes/runtime/recon\";\n",
+        );
+        put(r, ".codescout/audit/log.md", "docs/boxes/runtime/recon\n");
+        put(r, ".codescout/box/state/runtime/recon/state.json", "{}");
+        sh(r, &["add", "-A"]);
+        sh(r, &["commit", "-q", "-m", "fixture"]);
+        dir
+    }
+
+    async fn run(root: &Path, words: &[&str]) -> Outcome {
+        let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+        mv(root, &words, false, false).await
+    }
+
+    fn read(root: &Path, rel: &str) -> String {
+        std::fs::read_to_string(root.join(rel)).unwrap()
+    }
+
+    // mutation: the dry run writes, or it skips a kind of citation, or it rewrites a frontmatter.
+    #[tokio::test]
+    async fn a_dry_run_names_every_rewrite_and_writes_nothing() {
+        let dir = fixture(true);
+        let r = dir.path();
+        let before = read(r, "docs/boxes/quality/bugs/b1.md");
+        let out = run(r, &["recon", "codescout"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        let s = &out.stdout;
+        assert!(
+            s.contains("move docs/boxes/runtime/recon -> docs/boxes/codescout/recon"),
+            "{s}"
+        );
+        assert!(
+            s.contains("box docs/boxes/codescout/readme.md: made"),
+            "{s}"
+        );
+        assert!(!s.contains("removed"), "runtime still holds probes: {s}");
+        assert!(
+            s.contains("rewrite docs/boxes/quality/bugs/b1.md: 3 citation(s)"),
+            "{s}"
+        );
+        assert!(
+            s.contains("rewrite .codescout/box/roles.toml: 1 citation(s)"),
+            "{s}"
+        );
+        assert!(
+            s.contains("by hand docs/boxes/runtime/recon/e1.md:4: in frontmatter"),
+            "{s}"
+        );
+        assert!(s.contains("by hand src/x.rs: names the old place"), "{s}");
+        assert!(!s.contains("audit"), "an audit log is never read: {s}");
+        assert!(s.contains("a dry run, nothing written"), "{s}");
+        assert_eq!(read(r, "docs/boxes/quality/bugs/b1.md"), before);
+        assert!(r.join("docs/boxes/runtime/recon/e1.md").is_file());
+        assert!(!r.join("docs/boxes/codescout").exists());
+    }
+
+    // mutation: a citation is rewritten past its token (`runtime-recon-extra`), the roles file is left, or
+    // the folder, the state folder or the box readme do not move.
+    #[tokio::test]
+    async fn apply_moves_the_folder_and_the_state_and_repoints_citations() {
+        let dir = fixture(false);
+        let r = dir.path();
+        let out = run(r, &["runtime/recon", "codescout", "--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(r.join("docs/boxes/codescout/recon/e2.md").is_file());
+        assert!(!r.join("docs/boxes/runtime/recon").exists());
+        assert!(r.join("docs/boxes/codescout/readme.md").is_file());
+        assert!(
+            !r.join("docs/boxes/runtime").exists(),
+            "runtime held nothing else: its readme goes"
+        );
+        assert!(r
+            .join(".codescout/box/state/codescout/recon/state.json")
+            .is_file());
+        assert_eq!(
+            read(r, "docs/boxes/quality/bugs/b1.md"),
+            "---\nkind: entry\ntitle: B\n---\n\nCites [[codescout-recon:R-1]], [[codescout-recon]], and codescout/recon. Not [[runtime-recon-extra]].\n"
+        );
+        assert_eq!(
+            read(r, ".codescout/box/roles.toml"),
+            "[roles]\nrecon = \"codescout/recon\"\n"
+        );
+        let e1 = read(r, "docs/boxes/codescout/recon/e1.md");
+        assert!(
+            e1.contains("related: '[[runtime-recon:R-2]]'"),
+            "a frontmatter stays: {e1}"
+        );
+        assert!(
+            e1.contains("See [[codescout-recon:R-2]] and docs/boxes/codescout/recon/e2.md."),
+            "{e1}"
+        );
+        assert_eq!(
+            read(r, "src/x.rs"),
+            "const P: &str = \"docs/boxes/runtime/recon\";\n"
+        );
+        assert!(out.stdout.contains("commit: "), "{}", out.stdout);
+        assert!(
+            out.stdout
+                .contains("docs(boxes): move runtime/recon to codescout/recon"),
+            "{}",
+            out.stdout
+        );
+    }
+
+    // mutation: the box readme of the source is removed although another collection stays in it.
+    #[tokio::test]
+    async fn a_box_that_keeps_another_collection_keeps_its_readme() {
+        let dir = fixture(true);
+        let r = dir.path();
+        let out = run(r, &["recon", "codescout/log", "--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(r.join("docs/boxes/runtime/readme.md").is_file());
+        assert!(r.join("docs/boxes/runtime/probes/readme.md").is_file());
+        assert!(r.join("docs/boxes/codescout/log/e1.md").is_file());
+        assert!(read(r, "docs/boxes/quality/bugs/b1.md").contains("[[codescout-log:R-1]]"));
+    }
+
+    // mutation: the plan is not idempotent, so a rerun after a stop rewrites again or fails.
+    #[tokio::test]
+    async fn after_an_apply_nothing_is_left_to_rewrite() {
+        let dir = fixture(false);
+        let r = dir.path();
+        run(r, &["recon", "codescout", "--apply"]).await;
+        let old = [("docs/boxes/runtime/recon".to_string(), "x".to_string())];
+        let keys = [("runtime-recon".to_string(), "x".to_string())];
+        let left = rewrite_body(&read(r, "docs/boxes/quality/bugs/b1.md"), &old, &keys);
+        assert_eq!(
+            left.count, 0,
+            "no citation of the old key is left: {}",
+            left.text
+        );
+        let again = run(r, &["recon", "codescout", "--apply"]).await;
+        assert_eq!(again.code, 2, "{}", again.stdout);
+    }
+
+    #[tokio::test]
+    async fn the_refusals_name_their_reason() {
+        let dir = fixture(false);
+        let r = dir.path();
+        for (words, reason) in [
+            (vec!["recon", "runtime"], "already there"),
+            (vec!["recon", "quality/bugs"], "exists"),
+            (vec!["recon", "new"], "reserves"),
+            (vec!["nothing", "codescout"], "nothing"),
+            (vec!["recon"], "takes two names"),
+            (vec!["recon", "codescout", "extra"], "third"),
+            (vec!["recon", "codescout", "--now"], "does not take"),
+        ] {
+            let out = run(r, &words).await;
+            assert_eq!(out.code, 2, "{words:?}: {}", out.stdout);
+            assert!(out.stdout.contains(reason), "{words:?}: {}", out.stdout);
+        }
+    }
+
+    // mutation: the dirty check is skipped, so an uncommitted edit of a file the run writes is overwritten.
+    #[tokio::test]
+    async fn apply_refuses_while_a_file_it_writes_holds_uncommitted_changes() {
+        let dir = fixture(false);
+        let r = dir.path();
+        let path = "docs/boxes/quality/bugs/b1.md";
+        let edited = format!("{}\nmore\n", read(r, path));
+        std::fs::write(r.join(path), &edited).unwrap();
+        let out = run(r, &["recon", "codescout", "--apply"]).await;
+        assert_eq!(out.code, 2, "{}", out.stdout);
+        assert!(out.stdout.contains("uncommitted"), "{}", out.stdout);
+        assert_eq!(read(r, path), edited, "nothing was written");
+        assert!(r.join("docs/boxes/runtime/recon").is_dir());
+    }
+
+    #[test]
+    fn the_options_read_two_names_and_the_flags() {
+        let w = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let o = options(&w(&["a/b", "--apply", "c", "--json"])).unwrap();
+        assert_eq!(
+            o,
+            Options {
+                from: Some("a/b".into()),
+                to: Some("c".into()),
+                apply: true,
+                json: true,
+                help: false
+            }
+        );
+    }
+}
