@@ -367,7 +367,7 @@ fn derived_unresolved_hint_text(unresolved: usize) -> String {
 
 /// The text of `semantic_exhausted_hint`, for a semantic page that came back short.
 ///
-/// `capped` is `SemanticPage::candidates_capped`: the search stopped at its candidate budget, so
+/// `capped` is `DerivedSemanticPage::candidates_capped`: the search stopped at its candidate budget, so
 /// farther matches may exist and the page is not the whole answer. Without it the corpus itself ran
 /// out, and the page is every artifact that matches. The two must not share a sentence: the first
 /// used to claim completeness for both.

@@ -1120,6 +1120,43 @@ mod backend_tests {
         assert_eq!(ArtifactBackend::parse("nonsense"), None);
     }
 
+    /// Each project's file picks its own backend, and the env var outranks the file. Two projects
+    /// with opposite settings, so a resolver that reads one project's file for both fails.
+    // mutation: read the project file before the env var in `resolve_with`.
+    #[test]
+    fn the_env_var_outranks_the_project_file_and_each_project_takes_its_own() {
+        let project = |backend: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir(dir.path().join(".codescout")).unwrap();
+            std::fs::write(
+                dir.path().join(".codescout/project.toml"),
+                format!("[librarian]\nvector_backend = \"{backend}\"\n"),
+            )
+            .unwrap();
+            dir
+        };
+        let (qdrant, sqlite) = (project("qdrant"), project("sqlite-vec"));
+        let (q, s) = (qdrant.path().to_str(), sqlite.path().to_str());
+
+        assert_eq!(
+            ArtifactBackend::resolve_with(None, q),
+            ArtifactBackend::Qdrant
+        );
+        assert_eq!(
+            ArtifactBackend::resolve_with(None, s),
+            ArtifactBackend::SqliteVec
+        );
+        assert_eq!(
+            ArtifactBackend::resolve_with(Some("sqlite-vec"), q),
+            ArtifactBackend::SqliteVec,
+            "the env var outranks the project file"
+        );
+        assert_eq!(
+            ArtifactBackend::resolve_with(Some("qdrant"), s),
+            ArtifactBackend::Qdrant
+        );
+    }
+
     /// Two projects sharing a basename get DIFFERENT collections.
     ///
     /// This is the whole reason the name carries a hash as well as a basename.

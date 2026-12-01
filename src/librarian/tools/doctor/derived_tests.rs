@@ -155,7 +155,6 @@ async fn a_doctor_report_keeps_its_by_check_key_set_and_row_bytes() {
             "open_bug_under_live_edit",
             "premature_archive_citation",
             "retired_object_still_present",
-            "retired_vector_collection_present",
             "row_behind_file",
             "sidecar_shape_drift",
             "sidecar_unparseable",
@@ -842,7 +841,7 @@ fn rooted(text: &str, root: &std::path::Path) -> String {
 
 /// The checks that read the old catalog on every path (E4d-R9: rows, augmentation and
 /// schema), and the three that read no catalog.
-const CATALOG_AND_NO_CATALOG_CHECKS: [&str; 19] = [
+const CATALOG_AND_NO_CATALOG_CHECKS: [&str; 18] = [
     "abs_path_must_be_absolute",
     "backslash_in_abs_path",
     "ads_colon_in_abs_path",
@@ -861,12 +860,11 @@ const CATALOG_AND_NO_CATALOG_CHECKS: [&str; 19] = [
     "sidecar_unparseable",
     "declared_root_missing",
     "unregistered_worktree_dir",
-    "retired_vector_collection_present",
 ];
 
-/// A report that refused nothing: checks 1-24 and 45-47 are each a key of `by_check`, the
+/// A report that refused nothing: every check of `CATALOG_AND_NO_CATALOG_CHECKS` is a key of `by_check`, the
 /// failure fixture's row whose file is gone is reported (`missing_file`, a row check of the
-/// old catalog: direct evidence that checks 1-24 ran, not only that their keys were seeded),
+/// old catalog: direct evidence that the row checks ran, not only that their keys were seeded),
 /// and the fixture's unterminated fence, a file-grain row of the old catalog, is reported.
 /// Its premise is a checkout whose old-catalog rows are kept: an opted-in checkout's caller
 /// runs with its rows kept (E6b-R20); otherwise the catalog-row checks are `not_run` there.

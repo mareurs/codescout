@@ -707,7 +707,7 @@ fn backup_db(db_path: &Path) -> Result<()> {
 /// CHECKPOINTED; everything committed since lives in the `-wal` sidecar, which a
 /// single-file copy leaves behind. Measured 2026-09-15 against a WAL catalog in
 /// this shape: **51** rows visible to the live connection, **1** row in the copy.
-/// The loss is not the vectors — those regenerate from `backfill-chunks` — it is
+/// The loss is not the vectors, which are rebuilt from the documents, but
 /// every artifact, event and augmentation committed since the last checkpoint, and
 /// augmentations are not in git.
 ///

@@ -244,15 +244,6 @@ impl Check {
     /// condition and never for the one that does not.
     /// (`docs/issues/2026-09-15-a-one-shot-migrations-drop-is-undone-by-an-older-binarys-if-not-exists-bootstrap.md`)
     ///
-    /// `retired_vector_collection_present` fires when a vector collection this build no
-    /// longer reads or writes still exists on the Qdrant daemon. It opens with
-    /// `informational:` and meets the bar on its second half hardest: the only repair is
-    /// deleting a collection in a store shared by every project on the host, and the
-    /// 2026-09-24 measurement in the bug file found it still GROWING with no writer in this
-    /// tree — so the one action that would silence the row may destroy live data from a
-    /// binary or checkout this repo cannot see. There is deliberately no `fix=` for it.
-    /// (`docs/issues/archive/2026-09-06-the-legacy-artifacts-qdrant-collection-is-orphaned-not-cleaned-up.md`)
-    ///
     /// Adding a variant here silently changes two published numbers (`summary.defects`
     /// and the CLI's exit code), and neither the compiler nor
     /// `summary_total_partitions_by_check` can notice — `total` still partitions
@@ -278,7 +269,6 @@ impl Check {
                 | Check::ClaimUnresolvableHere
                 | Check::OpenBugUnderLiveEdit
                 | Check::RetiredObjectStillPresent
-                | Check::RetiredVectorCollectionPresent
         )
     }
 
@@ -422,7 +412,6 @@ declare_checks! {
     OpenBugUnderLiveEdit => "open_bug_under_live_edit",
     PrematureArchiveCitation => "premature_archive_citation",
     RetiredObjectStillPresent => "retired_object_still_present",
-    RetiredVectorCollectionPresent => "retired_vector_collection_present",
     RowBehindFile => "row_behind_file",
     SidecarShapeDrift => "sidecar_shape_drift",
     SidecarUnparseable => "sidecar_unparseable",
@@ -750,64 +739,6 @@ fn scan_retired_objects(conn: &rusqlite::Connection) -> Result<Vec<Violation>> {
     Ok(out)
 }
 
-/// Vector collections the artifact store's naming scheme retired that still exist on the
-/// backend, reported with their exact point counts.
-///
-/// **Reports only, and will not grow a `fix=`.** The only repair is deleting a collection in a
-/// store shared by every project on the host, and the bug file's 2026-09-24 re-measurement
-/// found this very collection still GROWING (2425 to 5394 points) with no writer in this
-/// tree. So the row says what exists and tells the reader NOT to delete it until the writer is
-/// identified — the same point at which this check stops being the right instrument, which is
-/// why the destructive half is left out rather than gated.
-/// `docs/issues/archive/2026-09-06-the-legacy-artifacts-qdrant-collection-is-orphaned-not-cleaned-up.md`
-///
-/// Backend-grain, so it is a named `EXEMPT` entry in
-/// `every_declared_check_is_scope_gated_or_a_named_exemption` rather than a row-grain check:
-/// the subject is a collection on the daemon this run is already talking to, with no artifact,
-/// repo or project in the finding for a scope gate to test.
-///
-/// **Must run before the catalog lock is taken** — the store call awaits, and `ToolContext`'s
-/// catalog is a `parking_lot` mutex. A store that cannot answer (no backend, daemon down) yields
-/// no rows and a log line: this is an inventory, and an unreachable daemon is not a finding about
-/// the inventory. The default `ArtifactVectorStore::retired_collections` is empty, so the
-/// sqlite-vec backend and every test store are silent without opting out.
-async fn scan_retired_vector_collections(ctx: &ToolContext) -> Vec<Violation> {
-    let Some(store) = ctx.artifact_store.as_ref() else {
-        return Vec::new();
-    };
-    let found = match store.retired_collections().await {
-        Ok(found) => found,
-        Err(e) => {
-            tracing::warn!("doctor: could not list retired vector collections: {e:#}");
-            return Vec::new();
-        }
-    };
-    found
-        .into_iter()
-        .map(|c| {
-            Violation::new(
-                Check::RetiredVectorCollectionPresent.as_str(),
-                None,
-                format!("qdrant:{}", c.name),
-                format!(
-                    "informational: vector collection `{name}` holds {points} points under a \
-                     naming scheme this build no longer reads or writes — artifact vectors moved \
-                     to per-project `artifact_chunks_*` collections. Search, delete and refile \
-                     cannot reach it. DO NOT delete it on the strength of this row: the same \
-                     collection was measured GROWING on 2026-09-24 (2425 to 5394 points) with no \
-                     writer in this source tree, so a process or checkout this repo cannot see \
-                     may still be writing to it, and a DROP would destroy live data. Identify \
-                     the writer first — re-run this check and compare the count, then look for \
-                     codescout processes on an older binary and for older checkouts \
-                     (`/proc/<pid>/exe`). There is deliberately no `fix=` for this check.",
-                    name = c.name,
-                    points = c.points
-                ),
-            )
-        })
-        .collect()
-}
-
 /// MCP entry point. Runs every invariant check and returns a structured
 /// report. Reads-only; safe to invoke against a live catalog.
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
@@ -872,9 +803,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // lock. See `scan_unregistered_worktree_dirs`.
     let (unregistered_worktree_violations, unregistered_worktree_health) =
         scan_unregistered_worktree_dirs(ctx);
-    // Backend state, and it AWAITS — so it must run before the `parking_lot` catalog lock below,
-    // never inside it. See `scan_retired_vector_collections`.
-    let retired_vector_violations = scan_retired_vector_collections(ctx).await;
     // The derived checks read the derived index, which is opened (and refreshed, when the checkout
     // has moved) on a blocking thread, so they run here, before the catalog lock below, never under
     // it (E4d-R17): a refresh behind that lock would block every other catalog user. They never
@@ -897,7 +825,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     all_violations.extend(declared_root_violations);
     all_violations.extend(unregistered_worktree_violations);
-    all_violations.extend(retired_vector_violations);
     // The derived checks' rows, and which checks ran and which did not (E4d-R10, R14).
     let DerivedChecks {
         rows: derived_rows,
@@ -8288,124 +8215,6 @@ mod tests {
         );
     }
 
-    /// A store whose only opinion is which collections its naming scheme retired — every
-    /// other method is inert, because `scan_retired_vector_collections` reads nothing else.
-    struct RetiredOnlyStore(Vec<crate::librarian::artifact_store::RetiredCollection>);
-
-    #[async_trait::async_trait]
-    impl crate::librarian::artifact_store::ArtifactVectorStore for RetiredOnlyStore {
-        async fn upsert(&self, _: &str, _: &str, _: &str, _: &[f32]) -> Result<()> {
-            Ok(())
-        }
-        async fn delete(&self, _: &str) -> Result<()> {
-            Ok(())
-        }
-        async fn refile(&self, _: &str, _: &str) -> Result<u64> {
-            Ok(0)
-        }
-        async fn knn(&self, _: Option<&str>, _: &[f32], _: usize) -> Result<Vec<(String, f32)>> {
-            Ok(Vec::new())
-        }
-        async fn retired_collections(
-            &self,
-        ) -> Result<Vec<crate::librarian::artifact_store::RetiredCollection>> {
-            Ok(self.0.clone())
-        }
-    }
-
-    /// Reports a retired collection with its exact count, as informational, with no artifact
-    /// id — and says plainly NOT to delete it. The controls run first: no store, and a store
-    /// that keeps the trait's default, must both be silent, or a check that fires for every
-    /// backend would pass the positive assertion just the same.
-    #[tokio::test]
-    async fn a_retired_vector_collection_is_reported_with_its_count_and_a_do_not_delete_warning() {
-        use crate::librarian::artifact_store::test_support::InMemoryArtifactStore;
-        use crate::librarian::artifact_store::RetiredCollection;
-
-        let no_store = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
-        assert!(
-            scan_retired_vector_collections(&no_store).await.is_empty(),
-            "no vector backend, nothing to report"
-        );
-
-        let default_store = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-            .with_artifact_store(std::sync::Arc::new(InMemoryArtifactStore::default()))
-            .build();
-        assert!(
-            scan_retired_vector_collections(&default_store)
-                .await
-                .is_empty(),
-            "a store that keeps ArtifactVectorStore::retired_collections' default has nothing \
-             retired — the sqlite-vec backend must be silent without opting out"
-        );
-
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-            .with_artifact_store(std::sync::Arc::new(RetiredOnlyStore(vec![
-                RetiredCollection {
-                    name: "artifacts".into(),
-                    points: 5394,
-                },
-            ])))
-            .build();
-        let found = scan_retired_vector_collections(&ctx).await;
-        assert_eq!(found.len(), 1, "{found:?}");
-        let v = &found[0];
-        assert_eq!(v.check, Check::RetiredVectorCollectionPresent.as_str());
-        assert!(
-            v.artifact_id.is_none(),
-            "backend-grain: no artifact id — the property its EXEMPT entry rests on"
-        );
-        assert_eq!(v.path, "qdrant:artifacts");
-        assert!(v.detail.starts_with("informational:"), "{}", v.detail);
-        assert!(v.detail.contains("5394"), "exact count: {}", v.detail);
-        assert!(
-            v.detail.contains("DO NOT delete"),
-            "the row must say the one thing the evidence supports: {}",
-            v.detail
-        );
-        assert!(
-            Check::from_wire(&v.check).is_some_and(Check::is_informational),
-            "must not count as a defect: the only repair is a destructive one on a shared \
-             store, and the exit code must not demand it"
-        );
-    }
-
-    /// An unreachable backend is not a finding about the inventory: it yields no rows and does
-    /// not fail the whole doctor run.
-    #[tokio::test]
-    async fn a_store_that_cannot_list_collections_yields_no_row_not_a_failed_doctor() {
-        struct Down;
-        #[async_trait::async_trait]
-        impl crate::librarian::artifact_store::ArtifactVectorStore for Down {
-            async fn upsert(&self, _: &str, _: &str, _: &str, _: &[f32]) -> Result<()> {
-                Ok(())
-            }
-            async fn delete(&self, _: &str) -> Result<()> {
-                Ok(())
-            }
-            async fn refile(&self, _: &str, _: &str) -> Result<u64> {
-                Ok(0)
-            }
-            async fn knn(
-                &self,
-                _: Option<&str>,
-                _: &[f32],
-                _: usize,
-            ) -> Result<Vec<(String, f32)>> {
-                Ok(Vec::new())
-            }
-            async fn retired_collections(
-                &self,
-            ) -> Result<Vec<crate::librarian::artifact_store::RetiredCollection>> {
-                anyhow::bail!("connection refused")
-            }
-        }
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-            .with_artifact_store(std::sync::Arc::new(Down))
-            .build();
-        assert!(scan_retired_vector_collections(&ctx).await.is_empty());
-    }
-
     /// A resurrected object is informational, so `summary.defects` and the CLI exit code do
     /// not move.
     ///
@@ -14881,12 +14690,6 @@ mod tests {
             // foreign-repo row for a scope gate to refuse. Same structural reason as
             // DeclaredRootMissing: there is no other project's tree for it to have read.
             Check::UnregisteredWorktreeDir.as_str(),
-            // scan_retired_vector_collections asks the artifact store which collections its
-            // retired naming scheme left behind and emits id: None with a `qdrant:<name>` path
-            // it just read off the daemon — never a catalogued artifact's abs_path, so there
-            // is no foreign-repo row for a scope gate to refuse. The subject is the shared
-            // backend itself, which no project owns.
-            Check::RetiredVectorCollectionPresent.as_str(),
             // The two key checks (E4d Task 2) read the SESSION'S OWN checkout's derived `problem`
             // table (`read_key_violations`) and never a catalog row, so they call no `admit()`:
             // the table holds the problems of one checkout, which is the project this report is
@@ -14990,12 +14793,6 @@ mod tests {
              listed itself, so there is no artifact for relevance to be a property OF"
         );
         assert!(
-            !Check::RetiredVectorCollectionPresent.admits_relevance_exemption(),
-            "RetiredVectorCollectionPresent must stay excluded — it emits id: None for a \
-             collection on the shared backend, so there is no artifact for relevance to be a \
-             property OF"
-        );
-        assert!(
             !Check::DuplicateKey.admits_relevance_exemption()
                 && !Check::InvalidKey.admits_relevance_exemption(),
             "the key checks must stay excluded — they read the derived `problem` table of the \
@@ -15004,7 +14801,7 @@ mod tests {
         );
         assert_eq!(
             Check::ALL.len() - allow_listed,
-            6,
+            5,
             "Check::ALL grew or shrank without a matching, deliberate update to \
              admits_relevance_exemption's matches! arms — a new check defaults to \
              EXCLUDED (the safe polarity), but that exclusion must be a choice this \

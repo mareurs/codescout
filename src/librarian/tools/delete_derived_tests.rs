@@ -1,7 +1,7 @@
 //! The derived arm of `doc(delete)` (E6a Task 3): on an opted-in checkout the call resolves its key
 //! over the derived index and removes the file in the session's own checkout. It writes no
-//! old-catalog row and no vector (E8-1a): every old row, its history and its vectors stay as they
-//! were, in a worktree session too. The stale-row repair of a document whose file is gone
+//! old-catalog row and no vector (E8-1a): every old row and its history stay as they were, in a
+//! worktree session too. The stale-row repair of a document whose file is gone
 //! (`call_gone`) is the one path that still drops a row.
 
 use std::path::Path;
@@ -10,8 +10,6 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use super::{artifact::Artifact, Tool, ToolContext};
-use crate::librarian::artifact_store::test_support::InMemoryArtifactStore;
-use crate::librarian::artifact_store::ArtifactVectorStore;
 use crate::librarian::catalog::artifact;
 use crate::librarian::catalog::augmentation::{self, AugmentationRow};
 use crate::librarian::catalog::entry_cite::{self, EntryCiteRow};
@@ -159,16 +157,6 @@ fn no_history() -> Value {
            "links_in": 0, "observations": 0, "entry_cite_out": 0})
 }
 
-/// Two chunk vectors under `id`.
-async fn vectors(store: &InMemoryArtifactStore, id: &str) {
-    for chunk in ["c1", "c2"] {
-        store
-            .upsert("p", &format!("{id}-{chunk}"), id, &[1.0, 0.0])
-            .await
-            .unwrap();
-    }
-}
-
 /// R6: a delete by key (bare or bracketed) removes the file and names the document by `key` and
 /// `rel_path`, never by an absolute path; an old row is not needed.
 #[tokio::test]
@@ -238,18 +226,14 @@ async fn a_keyless_document_is_named_by_rel_path_and_id() {
 
 /// E8-1a: a forced delete removes the file and nothing else. The answer is exactly the file's
 /// (`deleted: true`, no `old_catalog_row`, `cascades` or `vectors_deleted`), and the old row at the
-/// path, its whole history and its vectors, like every other document's, are as they were.
+/// path and its whole history, like every other document's, are as they were.
 // mutation: call `artifact::delete` on the row at the target's path in `call_derived`.
 #[tokio::test]
 async fn a_forced_delete_removes_the_file_and_answers_deleted_true_with_no_old_row() {
     let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str()), (BETA, beta.as_str())]);
-    let store = Arc::new(InMemoryArtifactStore::default());
     let (a, b) = (id_at(&root, ALPHA), id_at(&root, BETA));
-    vectors(&store, &a).await;
-    vectors(&store, &b).await;
-    let mut ctx = derived_ctx(plain(&root), &[row(&root, ALPHA), row(&root, BETA)]);
-    ctx.artifact_store = Some(store.clone());
+    let ctx = derived_ctx(plain(&root), &[row(&root, ALPHA), row(&root, BETA)]);
     give_history(&ctx, &a, "alpha-slug", &b);
     events::insert(
         &ctx.catalog.lock(),
@@ -273,42 +257,31 @@ async fn a_forced_delete_removes_the_file_and_answers_deleted_true_with_no_old_r
         "the row and its history stay"
     );
     assert_eq!(old_row(&ctx, &root, ALPHA), alpha_row);
-    assert_eq!(store.chunks_under(&a), 2, "its vectors stay");
-    assert_eq!(store.chunks_under(&b), 2, "another document's vectors");
     assert_eq!(count(&ctx, "artifact"), 2);
     assert_eq!(history_of(&ctx, &b, "beta-slug"), beta_before);
 }
 
-/// No old row at the path is a success: the file goes, nothing in the old catalog changes, and
-/// no vector is asked for.
+/// No old row at the path is a success: the file goes and nothing in the old catalog changes.
 #[tokio::test]
 async fn delete_with_no_old_row_succeeds() {
     let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str()), (BETA, beta.as_str())]);
-    let store = Arc::new(InMemoryArtifactStore::default());
-    vectors(&store, &id_at(&root, BETA)).await;
-    let mut ctx = derived_ctx(plain(&root), &[row(&root, BETA)]);
-    ctx.artifact_store = Some(store.clone());
+    let ctx = derived_ctx(plain(&root), &[row(&root, BETA)]);
 
     let out = delete(&ctx, "alpha", true).await.unwrap();
     assert_eq!(out["deleted"], json!(true), "{out}");
     assert!(!root.join(ALPHA).exists());
     assert_eq!(count(&ctx, "artifact"), 1, "the other row stays");
-    assert_eq!(store.chunks_under(&id_at(&root, BETA)), 2);
 }
 
 /// Review Focus 4: a worktree session's delete removes the worktree's file; the main checkout's
-/// file, row, events, params, links and vectors stay. The vectors that stay are those of the main
-/// path's id, which is the id `old_id` names in a worktree.
+/// file, row, events, params and links stay.
 #[tokio::test]
-async fn delete_in_a_worktree_leaves_the_main_row_its_events_params_and_vectors() {
+async fn delete_in_a_worktree_leaves_the_main_row_its_events_and_params() {
     let alpha = spec_text("Alpha");
     let (_tmp, main, wt, project) = linked_worktree(&[(ALPHA, alpha.as_str()), (BETA, "# Beta\n")]);
-    let store = Arc::new(InMemoryArtifactStore::default());
     let (a, b) = (id_at(&main, ALPHA), id_at(&main, BETA));
-    vectors(&store, &a).await;
-    let mut ctx = derived_ctx(project, &[row(&main, ALPHA), row(&main, BETA)]);
-    ctx.artifact_store = Some(store.clone());
+    let ctx = derived_ctx(project, &[row(&main, ALPHA), row(&main, BETA)]);
     give_history(&ctx, &a, "alpha-slug", &b);
     let main_file = std::fs::read(main.join(ALPHA)).unwrap();
     let main_row = old_row(&ctx, &main, ALPHA);
@@ -346,26 +319,21 @@ async fn delete_in_a_worktree_leaves_the_main_row_its_events_params_and_vectors(
             main_history,
             "{text}: its history"
         );
-        assert_eq!(store.chunks_under(&a), 2, "{text}: the main row's vectors");
         assert_eq!(count(&ctx, "artifact"), 2, "{text}");
     }
 }
 
 /// E8-1a: a shadow row left by an earlier fork has the worktree's path, and the worktree delete
-/// leaves it too: it, its cascade and its vectors, like the main row's, stay.
+/// leaves it too: it and its cascade, like the main row, stay.
 #[tokio::test]
 async fn delete_in_a_worktree_leaves_a_shadow_row_at_the_worktree_path() {
     let alpha = spec_text("Alpha");
     let (_tmp, main, wt, project) = linked_worktree(&[(ALPHA, alpha.as_str()), (BETA, "# Beta\n")]);
-    let store = Arc::new(InMemoryArtifactStore::default());
     let (main_id, shadow_id) = (id_at(&main, ALPHA), id_at(&wt, ALPHA));
-    vectors(&store, &main_id).await;
-    vectors(&store, &shadow_id).await;
-    let mut ctx = derived_ctx(
+    let ctx = derived_ctx(
         project,
         &[row(&main, ALPHA), row(&wt, ALPHA), row(&main, BETA)],
     );
-    ctx.artifact_store = Some(store.clone());
     give_history(&ctx, &main_id, "main-slug", &id_at(&main, BETA));
     give_history(&ctx, &shadow_id, "shadow-slug", &id_at(&main, BETA));
     let main_row = old_row(&ctx, &main, ALPHA);
@@ -385,10 +353,8 @@ async fn delete_in_a_worktree_leaves_a_shadow_row_at_the_worktree_path() {
         shadow_history,
         "the shadow's cascade"
     );
-    assert_eq!(store.chunks_under(&shadow_id), 2, "the shadow's vectors");
     assert_eq!(old_row(&ctx, &main, ALPHA), main_row, "the main row");
     assert_eq!(history_of(&ctx, &main_id, "main-slug"), main_history);
-    assert_eq!(store.chunks_under(&main_id), 2, "the main row's vectors");
     assert_eq!(count(&ctx, "artifact"), 3);
 }
 
@@ -400,11 +366,8 @@ async fn delete_in_a_worktree_leaves_a_shadow_row_at_the_worktree_path() {
 async fn a_delete_dry_run_answers_file_git_state_and_no_catalog_keys() {
     let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
     let (tmp, root) = opted_in(&[(ALPHA, alpha.as_str()), (BETA, beta.as_str())]);
-    let store = Arc::new(InMemoryArtifactStore::default());
     let a = id_at(&root, ALPHA);
-    vectors(&store, &a).await;
-    let mut ctx = derived_ctx(plain(&root), &[row(&root, ALPHA)]);
-    ctx.artifact_store = Some(store.clone());
+    let ctx = derived_ctx(plain(&root), &[row(&root, ALPHA)]);
     give_history(&ctx, &a, "alpha-slug", &id_at(&root, ALPHA));
     let before = history_of(&ctx, &a, "alpha-slug");
 
@@ -450,7 +413,6 @@ async fn a_delete_dry_run_answers_file_git_state_and_no_catalog_keys() {
         before,
         "no row or history went"
     );
-    assert_eq!(store.chunks_under(&a), 2, "no vector went");
 }
 
 /// A directory is not a document, and a file outside the managed roots is not the derived arm's:
@@ -521,16 +483,13 @@ async fn a_document_behind_a_link_out_of_the_repository_is_not_deleted() {
 }
 
 /// R1: a derived index that cannot be read refuses the delete, with the index's own refusal: the
-/// file, the old row and the vectors stay.
+/// file and the old row stay.
 #[tokio::test]
 async fn a_broken_index_refuses_the_delete_and_keeps_the_file() {
     let alpha = spec_text("Alpha");
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str())]);
-    let store = Arc::new(InMemoryArtifactStore::default());
     let a = id_at(&root, ALPHA);
-    vectors(&store, &a).await;
-    let mut ctx = derived_ctx(plain(&root), &[row(&root, ALPHA)]);
-    ctx.artifact_store = Some(store.clone());
+    let ctx = derived_ctx(plain(&root), &[row(&root, ALPHA)]);
     let before = std::fs::read(root.join(ALPHA)).unwrap();
     break_derived_index(&root);
 
@@ -542,7 +501,6 @@ async fn a_broken_index_refuses_the_delete_and_keeps_the_file() {
     }
     assert_eq!(std::fs::read(root.join(ALPHA)).unwrap(), before);
     assert!(old_row(&ctx, &root, ALPHA).is_some());
-    assert_eq!(store.chunks_under(&a), 2);
 }
 
 /// E4a-R10: no refusal of the derived arm names an absolute path or `reindex`.
@@ -643,7 +601,7 @@ async fn a_hex_id_the_index_does_not_hold_is_refused() {
 }
 
 /// R1 (E7c-1): a delete in a checkout that has not opted in is refused with the line to commit,
-/// before any change, dry run and force alike: the file's bytes, the old row, its vectors and the
+/// before any change, dry run and force alike: the file's bytes, the old row and the
 /// catalog are as they were.
 #[tokio::test]
 async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_nothing() {
@@ -651,19 +609,16 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
     crate::librarian::derived::testkit::committed_checkout(&root, &[(ALPHA, alpha.as_str())]);
-    // One old row for the document, with its vectors, so "nothing changes" can go red.
+    // One old row for the document, so "nothing changes" can go red.
     let cat = Catalog::open_in_memory().unwrap();
     artifact::upsert(&cat, &row(&root, ALPHA)).unwrap();
-    let store = Arc::new(InMemoryArtifactStore::default());
     let a = id_at(&root, ALPHA);
-    vectors(&store, &a).await;
     let ctx = crate::librarian::tools::TestToolContextBuilder::new(cat)
         .with_root(crate::librarian::workspace::Root {
             name: "r".into(),
             path: root.clone(),
         })
         .with_current_project(Arc::new(plain(&root)))
-        .with_artifact_store(store.clone())
         .build();
     let file_before = std::fs::read(root.join(ALPHA)).unwrap();
     let catalog_before = catalog_snapshot(&ctx, &root);
@@ -692,7 +647,6 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
     }
     assert_eq!(std::fs::read(root.join(ALPHA)).unwrap(), file_before);
     assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
-    assert_eq!(store.chunks_under(&a), 2, "the vectors stay");
 }
 
 /// A checkout whose derived catalog git ignores only through `.git/info/exclude` has not opted in
@@ -728,22 +682,18 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
 }
 
 /// E6b-R25, the stale-row repair: a committed document the working tree deleted, whose old row is
-/// still at its path, is deleted again by key and by hex id. The row goes with its cascade and its
-/// vectors, the answer says the file was already gone and names no absolute path, and the other
-/// document's row, history and vectors stay. A dry run first drops nothing and names the row.
+/// still at its path, is deleted again by key and by hex id. The row goes with its cascade, the
+/// answer says the file was already gone, names no absolute path and has no `vectors_deleted`, and
+/// the other document's row stays. A dry run first drops nothing and names the row.
 // mutation: answer `Write(refusal)` for every resolver refusal in `resolve_for_delete` (no `Gone`).
 #[tokio::test]
-async fn delete_of_a_document_deleted_from_the_working_tree_drops_its_row_and_vectors() {
+async fn delete_of_a_document_deleted_from_the_working_tree_drops_its_row() {
     let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
     for by in ["key", "hex"] {
         let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str()), (BETA, beta.as_str())]);
         std::fs::remove_file(root.join(ALPHA)).unwrap();
-        let store = Arc::new(InMemoryArtifactStore::default());
         let (a, b) = (id_at(&root, ALPHA), id_at(&root, BETA));
-        vectors(&store, &a).await;
-        vectors(&store, &b).await;
-        let mut ctx = derived_ctx(plain(&root), &[row(&root, ALPHA), row(&root, BETA)]);
-        ctx.artifact_store = Some(store.clone());
+        let ctx = derived_ctx(plain(&root), &[row(&root, ALPHA), row(&root, BETA)]);
         give_history(&ctx, &a, "alpha-slug", &b);
         let id = if by == "key" {
             "alpha".to_string()
@@ -757,23 +707,16 @@ async fn delete_of_a_document_deleted_from_the_working_tree_drops_its_row_and_ve
         assert_eq!(dry["old_catalog_row"], json!(true), "{by}: {dry}");
         assert_eq!(dry["cascades"]["has_events"], json!(true), "{by}: {dry}");
         assert!(history_of(&ctx, &a, "alpha-slug")["row"] == json!(true));
-        assert_eq!(store.chunks_under(&a), 2, "{by}: a dry run drops nothing");
 
         let out = delete(&ctx, &id, true).await.unwrap();
         assert_eq!(
             out,
             json!({"key": "alpha", "rel_path": ALPHA, "deleted": true,
-                   "file": "already gone", "vectors_deleted": true}),
+                   "file": "already gone"}),
             "{by}: {out}"
         );
         assert!(!out.to_string().contains(&root.display().to_string()));
         assert_eq!(history_of(&ctx, &a, "alpha-slug"), no_history(), "{by}");
-        assert_eq!(store.chunks_under(&a), 0, "{by}: its vectors");
-        assert_eq!(
-            store.chunks_under(&b),
-            2,
-            "{by}: another document's vectors"
-        );
         assert!(old_row(&ctx, &root, BETA).is_some(), "{by}");
         assert!(root.join(BETA).exists(), "{by}");
     }

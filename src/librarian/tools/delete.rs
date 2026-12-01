@@ -34,9 +34,8 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
     parse_args(args.clone()).map(|_| ())
 }
 
-/// Delete a document: remove its file from the session's checkout. The old catalog and the vector
-/// store are not touched, except by the stale-row repair of a document whose file is already gone
-/// ([`call_gone`]).
+/// Delete a document: remove its file from the session's checkout. The old catalog is not touched,
+/// except by the stale-row repair of a document whose file is already gone ([`call_gone`]).
 ///
 /// The checkout must have opted in to the derived index ([`super::derived_checkout_for_write`]
 /// refuses one that has not, before any change). `id` is the text the caller typed (the door leaves
@@ -46,12 +45,6 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
 /// working-tree file is gone has its row at that path dropped (the stale-row repair, E6b-R25,
 /// [`call_gone`]), and one with no row there is refused. A file that vanishes between the
 /// resolution and the removal is tolerated.
-///
-/// **`call_gone` needs an explicit vector delete, and only on Qdrant.** The catalog delete cascades
-/// (FK `ON DELETE CASCADE`) to the row's augmentation, links, observations and events, and on
-/// sqlite `artifact_chunk`'s cascade plus `artifact_vec_v2_cascade_delete` take the vectors too.
-/// Qdrant has no foreign keys and keeps every point, so the vector store is asked after the
-/// catalog delete.
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let a = parse_args(args)?;
     let force = a.force.unwrap_or(false);
@@ -198,8 +191,8 @@ async fn call_derived(
 
 /// The stale-row repair of the derived arm (E6b-R25): the document's working-tree file is gone
 /// (`DeleteResolution::Gone`), so `delete` drops the old-catalog row at `<git root>/<rel>` (in a
-/// linked worktree the worktree's own path, never the main checkout's row) with its cascade, then
-/// that row's vectors. No file is removed. A dry run reports the row's cascades and drops nothing.
+/// linked worktree the worktree's own path, never the main checkout's row) with its cascade.
+/// No file is removed. A dry run reports the row's cascades and drops nothing.
 /// With no row at that path there is nothing to delete: the call is refused and writes nothing.
 /// The answer names the document by `key` and `rel_path`, and by the row's `id` only when no key
 /// names it; no text names an absolute path or `reindex`.
@@ -257,40 +250,11 @@ async fn call_gone(
         let existed = artifact::delete(&cat, &id)?;
         (id, existed)
     };
-    // The vectors of the row that went, after the catalog delete. If the vector delete fails, the
-    // file's row is already gone and only orphan vectors remain: the error names them
-    // (`file_and_row_deleted_but_vectors_kept`).
-    let vectors_deleted = match ctx.artifact_store.as_ref() {
-        Some(store) => {
-            store
-                .delete(&id)
-                .await
-                .map_err(|e| file_and_row_deleted_but_vectors_kept(e, rel, &id))?;
-            true
-        }
-        None => false,
-    };
     if key.is_none() {
         out["id"] = json!(id);
     }
     out["deleted"] = json!(existed);
-    out["vectors_deleted"] = json!(vectors_deleted);
     Ok(out)
-}
-
-/// The file and the catalog row are gone and the vector delete failed: the error says so, and that
-/// nothing finishes it. A second `delete` is refused (no file, no row), and `delete` and `reindex`
-/// both start from a row, so no `doc` action reaches the vectors of `id`. Names the file by `rel`.
-fn file_and_row_deleted_but_vectors_kept(e: anyhow::Error, rel: &str, id: &str) -> anyhow::Error {
-    super::LibrarianRecoverableError::with_hint(
-        "doc(action=\"delete\") removed the file and its catalog row but not its vectors",
-        format!(
-            "`{rel}` and its catalog row `{id}` are deleted. The vectors of `{id}` are still in the \
-             vector store and still answer semantic search. Delete again is refused (no file, no \
-             row), and no `doc` action reaches vectors without a row, so nothing here removes them. \
-             Underlying error: {e}"
-        ),
-    )
 }
 
 /// The file half of the dry run's `recoverable` sentence for a `file_git_state` value.
@@ -439,30 +403,15 @@ mod tests {
     const ID: &str = "dddd11112222eeee";
 
     fn mk_ctx(tmp: &std::path::Path) -> ToolContext {
-        mk_ctx_with_store(tmp, None)
+        mk_ctx_in(tmp, Catalog::open_in_memory().unwrap())
     }
 
-    /// `mk_ctx`'s store-aware twin. Parameterised rather than duplicated so the
-    /// vector tests cannot drift from the fixture every other test in this module
-    /// asserts against -- a second copy would let them disagree silently about what
-    /// a "doomed" artifact looks like.
-    fn mk_ctx_with_store(
-        tmp: &std::path::Path,
-        store: Option<Arc<dyn crate::librarian::artifact_store::ArtifactVectorStore>>,
-    ) -> ToolContext {
-        mk_ctx_in(tmp, Catalog::open_in_memory().unwrap(), store)
-    }
-
-    /// [`mk_ctx_with_store`] over the catalog `cat`, so a test can give it an on-disk one. The
+    /// [`mk_ctx`] over the catalog `cat`, so a test can give it an on-disk one. The
     /// context is the only one a `doc(delete)` can run on (E7c-1): `tmp` is an opted-in git
     /// checkout (the committed opt-in line) that reads its derived index, and the document
     /// `docs/trackers/doomed.md` (key `doomed`) is in its working tree, uncommitted. The old
     /// catalog holds the row `ID` at that path, with an augmentation.
-    fn mk_ctx_in(
-        tmp: &std::path::Path,
-        cat: Catalog,
-        store: Option<Arc<dyn crate::librarian::artifact_store::ArtifactVectorStore>>,
-    ) -> ToolContext {
+    fn mk_ctx_in(tmp: &std::path::Path, cat: Catalog) -> ToolContext {
         use crate::librarian::derived::guard::IGNORE_LINE;
         let root = std::fs::canonicalize(tmp).unwrap();
         crate::librarian::derived::testkit::committed_checkout(
@@ -513,16 +462,13 @@ mod tests {
         )
         .unwrap();
 
-        let builder = TestToolContextBuilder::new(cat)
+        let ctx = TestToolContextBuilder::new(cat)
             .with_root(Root {
                 name: "r".into(),
                 path: root.clone(),
             })
-            .with_current_project(Arc::new(crate::librarian::tools::testfixture::plain(&root)));
-        let ctx = match store {
-            Some(s) => builder.with_artifact_store(s).build(),
-            None => builder.build(),
-        };
+            .with_current_project(Arc::new(crate::librarian::tools::testfixture::plain(&root)))
+            .build();
         assert!(
             crate::librarian::tools::derived_checkout(&ctx)
                 .unwrap()
@@ -532,14 +478,12 @@ mod tests {
         ctx
     }
 
-    /// With no vector backend reachable, `delete` still succeeds, and its answer makes no claim
-    /// about vectors: it asks no store and keeps the old row.
-    ///
-    /// A lean build or an unreachable Qdrant leaves `ctx.artifact_store` as `None`.
+    /// `delete` of a live document removes its file, keeps the old row, and its answer makes no
+    /// claim about vectors.
     #[tokio::test]
-    async fn delete_without_a_vector_backend_still_deletes() {
+    async fn delete_removes_the_file_and_keeps_the_old_row() {
         let tmp = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx(tmp.path()); // no store attached
+        let ctx = mk_ctx(tmp.path());
 
         let v = delete::call(&ctx, serde_json::json!({"id": "doomed", "force": true}))
             .await
@@ -912,110 +856,5 @@ mod tests {
             );
             assert!(outside.path().join("a.md").exists(), "force {force}");
         }
-    }
-    /// The derived target of the fixture row `ID` (its file is `docs/trackers/doomed.md`).
-    #[cfg(unix)]
-    fn doomed_target(tmp: &std::path::Path) -> crate::librarian::tools::write_target::WriteTarget {
-        use crate::librarian::derived::query::DocumentRow;
-        crate::librarian::tools::write_target::WriteTarget {
-            rel_path: "docs/trackers/doomed.md".into(),
-            abs_path: tmp.join("docs/trackers/doomed.md"),
-            key: Some("doomed".into()),
-            row: DocumentRow {
-                rel_path: "docs/trackers/doomed.md".into(),
-                key: Some("doomed".into()),
-                kind: "tracker".into(),
-                status: "active".into(),
-                title: None,
-                owners: vec![],
-                tags: vec![],
-                topic: None,
-                time_scope: None,
-                confidence: 1.0,
-                uncommitted: false,
-                created_at_ms: None,
-                updated_at_ms: None,
-            },
-            old_id: ID.into(),
-        }
-    }
-
-    /// A vector store whose `delete` fails.
-    #[cfg(unix)]
-    struct FailingDeleteStore;
-
-    #[cfg(unix)]
-    #[async_trait::async_trait]
-    impl crate::librarian::artifact_store::ArtifactVectorStore for FailingDeleteStore {
-        async fn upsert(&self, _: &str, _: &str, _: &str, _: &[f32]) -> anyhow::Result<()> {
-            Ok(())
-        }
-        async fn delete(&self, _: &str) -> anyhow::Result<()> {
-            anyhow::bail!("vector store unreachable")
-        }
-        async fn refile(&self, _: &str, _: &str) -> anyhow::Result<u64> {
-            Ok(0)
-        }
-        async fn knn(
-            &self,
-            _: Option<&str>,
-            _: &[f32],
-            _: usize,
-        ) -> anyhow::Result<Vec<(String, f32)>> {
-            Ok(vec![])
-        }
-    }
-
-    /// E8-1a: the derived arm asks no vector store (the row it left is not its to drop), and the
-    /// stale-row repair, the one path that still drops a row, says on a vector failure that the
-    /// vectors stay and that nothing here removes them (E6a final review I-2).
-    ///
-    /// mutation: return the bare error of `store.delete` from `call_gone` (drop the
-    /// `file_and_row_deleted_but_vectors_kept` wrap); the message is then "vector store unreachable"
-    /// alone.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_derived_delete_whose_vector_delete_fails_says_the_file_and_row_are_gone() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx = mk_ctx_with_store(tmp.path(), Some(Arc::new(FailingDeleteStore)));
-
-        // The derived arm asks no store: the failing one is never reached, and the row stays.
-        let out = super::call_derived(&ctx, true, doomed_target(tmp.path()))
-            .await
-            .expect("the derived arm writes no vector");
-        assert_eq!(out["deleted"], true);
-        assert!(!tmp.path().join("docs/trackers/doomed.md").exists());
-        assert!(artifact::get(&ctx.catalog.lock(), ID).unwrap().is_some());
-
-        // The stale-row repair drops the row of the file that is gone, then asks the store.
-        let project = crate::librarian::tools::derived_checkout_for_write(&ctx).unwrap();
-        let err = super::call_gone(&ctx, project, true, "docs/trackers/doomed.md", None)
-            .await
-            .expect_err("the vector delete fails");
-
-        let rec = err
-            .downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
-            .expect("a recoverable error, so it routes isError:false");
-        assert!(
-            rec.message
-                .contains("removed the file and its catalog row but not its vectors"),
-            "{}",
-            rec.message
-        );
-        let hint = rec.hint.as_deref().unwrap_or("");
-        for part in [
-            &format!("`docs/trackers/doomed.md` and its catalog row `{ID}` are deleted"),
-            &format!("The vectors of `{ID}` are still in the vector store"),
-            "Delete again is refused",
-            "nothing here removes them",
-            "vector store unreachable",
-        ] {
-            assert!(hint.contains(part), "missing {part:?}: {hint}");
-        }
-        assert!(
-            !hint.contains(&tmp.path().display().to_string()),
-            "names an absolute path: {hint}"
-        );
-        assert!(artifact::get(&ctx.catalog.lock(), ID).unwrap().is_none());
     }
 }

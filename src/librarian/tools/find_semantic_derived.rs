@@ -41,9 +41,8 @@ pub(super) struct DerivedSemanticPage {
     pub widenings: u32,
     /// The page is short: the store, or the KNN's budget, ran out (`semantic_exhausted`).
     pub exhausted: bool,
-    /// The KNN reached its budget with a short page; farther candidates may exist. Kept beside
-    /// `exhausted` as the old path's `SemanticPage` keeps it; `context` reads it, and `find` passes
-    /// it to `exhausted_hint` as it does the old page's (bug
+    /// The KNN reached its budget with a short page; farther candidates may exist. `context` reads
+    /// it, and `find` passes it to `exhausted_hint`
     /// 2026-11-22-doc-find-with-semantic-tells-the-caller-that-a-short-page-is).
     pub candidates_capped: bool,
     /// Chunks of matched documents dropped by `max_per_doc` (`cap_suppressed`).
@@ -350,7 +349,7 @@ fn interleave_by_rank(per_member: Vec<Vec<PageItem>>) -> Vec<PageItem> {
 ///
 /// [`Member::prefixes`]: super::scope::Member::prefixes
 ///
-/// The loop is [`semantic_find`]'s: `k` starts at `max((limit + offset) · 5 · max_per_doc, 200)`,
+/// The loop: `k` starts at `max((limit + offset) · 5 · max_per_doc, 200)`,
 /// clamped by the store's `max_knn_k`, and doubles per widening up to [`K_CAP`] (or the store's
 /// clamp) until the page holds `limit + offset` hits, the store returns fewer than `k`, `k` is at
 /// the clamp, or the filter matches no document of the scope (then the first pass ends it, with the
@@ -373,7 +372,6 @@ fn interleave_by_rank(per_member: Vec<Vec<PageItem>>) -> Vec<PageItem> {
 /// read, under a lock that ends with [`old_ids`].
 ///
 /// [`DerivedVectorStore`]: crate::librarian::derived_vectors::DerivedVectorStore
-/// [`semantic_find`]: crate::librarian::catalog::find::semantic_find
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn semantic_page_under(
     ctx: &ToolContext,

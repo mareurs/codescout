@@ -556,7 +556,7 @@ fn build_create_tool_args(args: &CreateArgs) -> Result<Value> {
 /// (`event_create`, not `event-create`).
 ///
 /// Neither records usage nor takes the write lock: a write verb keeps its own
-/// `write_lock::take`, as before. `doctor`, `audit-doc-refs` and `backfill-chunks` are not doc
+/// `write_lock::take`, as before. `doctor` and `audit-doc-refs` are not doc
 /// actions and do not come through here.
 pub(crate) async fn via_artifact(
     ctx: &crate::librarian::tools::ToolContext,

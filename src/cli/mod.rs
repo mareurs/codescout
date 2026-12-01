@@ -10,7 +10,6 @@ pub mod observations;
 pub mod anchor_gate;
 pub mod anchors;
 pub mod audit_doc_refs;
-pub mod backfill_chunks;
 pub mod boxes;
 pub mod call;
 mod call_help;
@@ -216,9 +215,9 @@ mod tests {
         );
     }
 
-    /// A Qdrant backend that cannot connect leaves the old `artifact_store` unset, and the derived
-    /// vectors stay wired with a working factory: each checkout's backend is resolved at
-    /// `for_checkout`, not here, so a checkout that selects sqlite-vec still gets its store. The
+    /// A Qdrant backend that cannot connect leaves the derived vectors wired with a working
+    /// factory: each checkout's backend is resolved at `for_checkout`, not here, so a checkout that
+    /// selects sqlite-vec still gets its store. The
     /// `server-stack` build takes the same line when the connect fails; this lean-lane test, where
     /// the `Qdrant` arm always yields `None`, is the proof of it.
     #[cfg(not(feature = "server-stack"))]
@@ -257,14 +256,10 @@ mod tests {
             ArtifactBackend::Qdrant,
             "precondition: the project file selects the Qdrant backend"
         );
-        assert!(
-            ctx.artifact_store.is_none(),
-            "precondition: the old store did not connect"
-        );
         let factory = ctx
             .derived_vectors
             .as_ref()
-            .expect("the derived vectors are wired whether or not the old store connected");
+            .expect("the derived vectors are wired whether or not the Qdrant connection succeeded");
         // A checkout that selects the offline backend gets a store from the wired factory: the
         // factory is the production one, which resolves each checkout's backend itself.
         let offline = base.join("offline");

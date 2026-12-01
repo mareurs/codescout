@@ -224,8 +224,8 @@ pub struct ChunkHit {
     pub content: String,
 }
 
-/// The largest `k` a semantic `find` widens its KNN to, on the old catalog's path
-/// ([`semantic_find`]) and on the derived index's (`find_semantic_derived::semantic_page`).
+/// The largest `k` a semantic `find` widens its KNN to, on the derived index's path
+/// (`find_semantic_derived::semantic_page`).
 // cap-class: RESULT_CAP catalog.semantic_k — probed
 pub(crate) const K_CAP: usize = 8000;
 

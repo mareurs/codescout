@@ -400,16 +400,6 @@ enum Commands {
     /// Run the command for the live list rather than trusting a count here.
     Doctor(codescout::cli::doctor::DoctorArgs),
 
-    /// Give every artifact with no chunk rows a chunked, embedded
-    /// representation, WITHOUT going through the indexer's walk.
-    ///
-    /// The artifacts this reaches are the ones an ordinary reindex declines to
-    /// process: their content is stamped as seen while unembedded, so
-    /// `content_unchanged` is true and the embed is skipped forever. Resumable;
-    /// safe to interrupt. Run it from a shell, never from the MCP server — it
-    /// holds the catalog lock for the whole run.
-    BackfillChunks(codescout::cli::backfill_chunks::BackfillChunksArgs),
-
     /// Measure how far a derived index of one commit is from the machine's old catalog.
     /// Builds the derived index of `--rev` into a scratch file in a temporary directory, opens
     /// the old catalog read-only (it is never created or migrated, and nothing is written to it
@@ -834,9 +824,6 @@ async fn run_main() -> Result<()> {
         }
         Commands::Doctor(args) => {
             codescout::cli::doctor::run(args).await?;
-        }
-        Commands::BackfillChunks(args) => {
-            codescout::cli::backfill_chunks::run(args).await?;
         }
         Commands::DeriveShadow(args) => {
             codescout::cli::derive_shadow::run(args).await?;

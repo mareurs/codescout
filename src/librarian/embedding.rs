@@ -31,8 +31,8 @@ struct CacheSeam {
 /// each store write give one cache transaction per page or batch; this guard is the backstop for
 /// every other way out. A run that reaches its report has flushed after its last write, so the
 /// flush here finds nothing staged and does nothing, as long as one run at a time uses the cache.
-/// Today the CLI calls the backfill once per process and `index_repo` has no production caller
-/// (its only caller is test code), so the other user of a shared cache would be a concurrent
+/// Today the derived reindex phase is the one production run that embeds through the cache (the
+/// backfill has test callers only), so the other user of a shared cache would be a concurrent
 /// reindex call.
 /// The flush outcome is not reported.
 ///
@@ -679,11 +679,9 @@ mod tests {
         );
     }
     /// Same device as the budget test above, for the operator's concurrency setting. The behavioural
-    /// test in `librarian::tests` reaches the `build_tool_context_with` site only; `reindex_cli`
-    /// builds its own service and no test can observe how many embeds it runs at once, so a site that
-    /// forgot `with_concurrency` would pass everything and ignore `LIBRARIAN_EMBED_CONCURRENCY`
-    /// there. Counting both forms ties them together: a new construction site that omits the setting
-    /// makes the two counts differ.
+    /// test in `librarian::tests` reaches the `build_tool_context_with` site, the one production
+    /// construction site. Counting both forms ties them together: a new construction site that
+    /// omits the setting makes the two counts differ.
     #[test]
     fn every_production_construction_site_passes_the_concurrency_setting() {
         let src =
@@ -696,9 +694,9 @@ mod tests {
             .count();
 
         assert!(
-            sites >= 2,
-            "the librarian builds the service at two production sites (the tool context and the \
-         reindex CLI); found {sites}"
+            sites >= 1,
+            "the librarian builds the service at its production site (the tool context); \
+         found {sites}"
         );
         assert_eq!(
             passing, sites,
@@ -1189,7 +1187,7 @@ mod tests {
     ///
     /// The bare calls are exactly the seam's two (the pass-through of a service without a cache,
     /// and the miss path) and the one inside `probe_dimensions`, all three in `embedding.rs`. The cached calls are the reindex tool's
-    /// derived phase and the two sites of the indexer (the backfill and `index_repo`), so a site
+    /// derived phase and the indexer's backfill, so a site
     /// that loses its call cannot pass: the absence check on bare calls alone is monotone under removal.
     ///
     /// Named blind spots:
@@ -1262,14 +1260,14 @@ mod tests {
         );
 
         let want_cached: BTreeMap<String, usize> = [
-            ("src/librarian/indexer.rs".to_string(), 2),
+            ("src/librarian/indexer.rs".to_string(), 1),
             ("src/librarian/tools/reindex_derived.rs".to_string(), 1),
         ]
         .into();
         assert_eq!(
             cached, want_cached,
-            "the three embed sites that go through the vector cache: the derived reindex \
-             phase, the backfill and `index_repo`. A site that loses its call embeds around the cache"
+            "the two embed sites that go through the vector cache: the derived reindex \
+             phase and the backfill. A site that loses its call embeds around the cache"
         );
     }
 }

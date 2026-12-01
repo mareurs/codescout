@@ -862,7 +862,7 @@ struct Entry {
 const NOT_ENTRIES: [&str; 3] = ["readme.md", "index.md", "statistics.md"];
 
 /// How many chunk hits of one artifact a `doc(find, semantic=…)` page can hold: `doc(find)` keeps
-/// the best two chunks per artifact (the `2` passed to `semantic_find` in
+/// the best two chunks per artifact (the `2` passed to `semantic_page` in
 /// `src/librarian/tools/find.rs`). A box query sizes its page by it, so that entries counted once
 /// can still fill `limit`.
 const HITS_PER_ARTIFACT: usize = 2;

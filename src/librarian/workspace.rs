@@ -55,10 +55,10 @@ pub fn load(path: &Path) -> Result<WorkspaceConfig> {
     if !cfg.roots.is_empty() {
         // `debug`, not `warn`: every CLI call is a new process, so a warning here repeated on
         // every `codescout call` and `codescout box` and filled the captured stderr. The
-        // registry is still read (`reindex_cli`, `scan_roots_for`), so
+        // registry is still read (`scan_roots_for`), so
         // the file must not be told to drop it.
         tracing::debug!(
-            "[[roots]] in {} is a legacy registry that reindex_cli and the checkout scan still read",
+            "[[roots]] in {} is a legacy registry that the checkout scan still reads",
             path.display()
         );
     }
