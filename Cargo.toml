@@ -301,9 +301,3 @@ path = "tests/cli_doc.rs"
 [[test]]
 name = "librarian"
 path = "tests/librarian/main.rs"
-
-# Spawns the real binary against a scratch librarian runtime and observes the two hooks the
-# server installs. The binary must register the `doc` tool, and the test reads the catalog schema.
-[[test]]
-name = "server_installs_librarian_hooks"
-path = "tests/server_installs_librarian_hooks.rs"

@@ -4429,3 +4429,66 @@ async fn a_markdown_range_page_text_counts_the_lines_it_shows() {
         text.lines().rev().take(3).collect::<Vec<_>>().join(" | ")
     );
 }
+
+/// A frontmatter edit writes the file and nothing else: the old catalog row of the document
+/// is not touched. (Replaces the contract that the server's frontmatter hook upserted an
+/// existing row from the file's frontmatter after the write.)
+#[tokio::test]
+async fn a_frontmatter_edit_leaves_the_old_catalog_row_byte_identical() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("bug.md");
+    std::fs::write(
+        &path,
+        "---\nkind: bug\nstatus: open\n---\n\n## Summary\n\nold\n",
+    )
+    .unwrap();
+    let abs = std::fs::canonicalize(&path).unwrap();
+    let id = crate::librarian::ids::artifact_id_from_abs(&abs);
+
+    let lib = crate::librarian::tools::TestToolContextBuilder::new(
+        crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
+    )
+    .build();
+    let row = crate::librarian::preview::row::TestArtifactRowBuilder::new(&id)
+        .with_abs_path(&abs)
+        .with_kind("bug")
+        .with_status("open")
+        .build();
+    crate::librarian::catalog::artifact::upsert(&lib.catalog.lock(), &row).unwrap();
+    let before = crate::librarian::catalog::artifact::get(&lib.catalog.lock(), &id)
+        .unwrap()
+        .expect("seeded row");
+
+    crate::tools::edit_file::EditFile
+        .call(
+            json!({ "path": path.to_str().unwrap(), "frontmatter": { "set": { "status": "fixed" } } }),
+            &ctx,
+        )
+        .await
+        .expect("the frontmatter edit succeeds");
+
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("status: fixed"),
+        "the file carries the edit"
+    );
+    let after = crate::librarian::catalog::artifact::get(&lib.catalog.lock(), &id)
+        .unwrap()
+        .expect("the row is still there");
+    assert_eq!(
+        (
+            &after.status,
+            after.updated_at,
+            &after.file_sha256,
+            after.file_mtime
+        ),
+        (
+            &before.status,
+            before.updated_at,
+            &before.file_sha256,
+            before.file_mtime
+        ),
+        "no writer touches the old row after a frontmatter edit"
+    );
+}

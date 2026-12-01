@@ -444,9 +444,6 @@ impl CodeScoutServer {
             if let Some(lib_ctx) =
                 crate::librarian::try_build_runtime_with(lsp.clone(), &env.librarian).await
             {
-                // The catalog frontmatter sync: a direct frontmatter edit moves catalog-indexed
-                // columns, and nothing else brings the row back into step. BL-48.
-                crate::librarian::install_catalog_frontmatter_sync(&lib_ctx);
                 let adapters = crate::librarian::adapters_for(lib_ctx);
                 // The box route of `memory` calls `doc` in-process, so it gets the registered
                 // tool itself. Without the runtime the slot stays empty and box actions refuse.

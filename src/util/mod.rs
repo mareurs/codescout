@@ -6,7 +6,6 @@ pub mod librarian_guard;
 pub mod librarian_response;
 #[cfg(test)]
 mod librarian_response_collection_tests;
-pub mod librarian_sync;
 pub mod long_path;
 pub mod markdown_fence;
 pub mod path_security;
