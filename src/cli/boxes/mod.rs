@@ -84,7 +84,6 @@ pub mod root;
 pub mod run_verb;
 mod scratch;
 mod skeleton;
-pub(crate) use skeleton::ensure_at as ensure_root_skeleton;
 pub mod templates;
 pub mod timeline;
 mod topics;

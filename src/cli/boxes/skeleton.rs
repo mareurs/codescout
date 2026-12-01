@@ -111,22 +111,6 @@ pub(super) async fn ensure(args: &BoxArgs, cwd: &Path) -> Vec<String> {
     ensure_with(args, cwd, |a, c| async move { make_box(&a, &c).await }).await
 }
 
-/// [`ensure`] for the bare root view of the repository at `root`: the step `onboarding` runs so the
-/// root index and ledger exist before the first box call. Idempotent: the lines are empty when
-/// nothing was missing.
-pub(crate) async fn ensure_at(root: &Path) -> Vec<String> {
-    let args = BoxArgs {
-        key: None,
-        verb: None,
-        args: Vec::new(),
-        project: Some(root.to_path_buf()),
-        json: false,
-        help: false,
-        root_form: false,
-    };
-    ensure(&args, root).await
-}
-
 /// [`ensure`] with the make of the ledger given: a test passes a fake, because the real make goes
 /// through the `doc` door into the shared catalog.
 async fn ensure_with<F, Fut>(args: &BoxArgs, cwd: &Path, make: F) -> Vec<String>

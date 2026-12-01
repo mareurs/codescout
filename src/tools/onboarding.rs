@@ -1835,8 +1835,11 @@ fn safe_embed_choice(options: &[ModelOption]) -> Option<ModelOption> {
         .target
         .model()
         .is_some_and(|m| m.starts_with("openai:"));
-    let needs_url = matches!(&option.target, OptionTarget::Server { url: None, .. });
-    (option.available && !hosted && !needs_url).then(|| option.clone())
+    // A server option is never written: its config carries a url (the one detected on this host,
+    // or the one the operator has still to supply), and nobody chose that server.
+    let names_a_server = matches!(&option.target, OptionTarget::Server { .. })
+        || option.embeddings_section().url.is_some();
+    (option.available && !hosted && !names_a_server).then(|| option.clone())
 }
 
 /// The `[embeddings]` section to write and one sentence for the response. A safe choice is
@@ -1883,29 +1886,30 @@ fn embeddings_choice(
 /// derived index (a checkout opts in to it by committing this line) and the two write locks with
 /// their holder records.
 const GITIGNORE_LINES: [&str; 5] = [
-    "/.codescout/derived.db*",
+    crate::librarian::derived::guard::IGNORE_LINE,
     "/.codescout/write.lock",
     "/.codescout/write.lock.holder",
     "/.codescout/checkout.lock",
     "/.codescout/checkout.lock.holder",
 ];
 
-/// Add the lines of [`GITIGNORE_LINES`] the root `.gitignore` lacks, once. A line counts as present
-/// in its rooted or unrooted spelling. Returns the commit line when the file changed and `None`
-/// when nothing was missing (or the file could not be written: a later onboarding retries).
-/// Never commits.
-fn ensure_gitignore_lines(root: &std::path::Path) -> Option<String> {
+/// Add the lines of [`GITIGNORE_LINES`] the root `.gitignore` lacks, once. The derived-index line
+/// must match exactly (that is what the opt-in reads at `HEAD`); a lock line also counts as present
+/// in its unrooted spelling. Returns the commit line when the file changed and `Ok(None)` when
+/// nothing was missing; `Err` says why the file could not be read or written. Never commits.
+fn ensure_gitignore_lines(root: &std::path::Path) -> Result<Option<String>, String> {
     let path = root.join(".gitignore");
     let existing = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(_) => return None,
+        Err(e) => return Err(format!("cannot read it: {e}")),
     };
     let present = |want: &str| {
-        existing
-            .lines()
-            .map(str::trim_end)
-            .any(|l| l == want || Some(l) == want.strip_prefix('/'))
+        existing.lines().map(str::trim_end).any(|l| {
+            l == want
+                || (want != crate::librarian::derived::guard::IGNORE_LINE
+                    && Some(l) == want.strip_prefix('/'))
+        })
     };
     let missing: Vec<&str> = GITIGNORE_LINES
         .iter()
@@ -1913,7 +1917,7 @@ fn ensure_gitignore_lines(root: &std::path::Path) -> Option<String> {
         .filter(|l| !present(l))
         .collect();
     if missing.is_empty() {
-        return None;
+        return Ok(None);
     }
     let mut text = existing;
     if !text.is_empty() && !text.ends_with('\n') {
@@ -1924,28 +1928,15 @@ fn ensure_gitignore_lines(root: &std::path::Path) -> Option<String> {
         text.push_str(line);
         text.push('\n');
     }
-    std::fs::write(&path, text).ok()?;
-    Some(
-        "git add -- .gitignore && git commit -m \"chore: ignore the codescout derived index and \
-         locks\" -- .gitignore"
-            .to_string(),
-    )
-}
-
-/// Make the root index and the root ledger when they are missing, through the step the first bare
-/// `codescout box` runs. The lines say what was made (and the commit lines of it) or why the ledger
-/// was not; empty when both exist. A ledger needs the derived-index line committed first, so the
-/// call before that commit says so and a later onboarding makes it.
-async fn ensure_root_ledger(root: &std::path::Path) -> anyhow::Result<Vec<String>> {
-    // The make's future is not `Send` (it holds git and sqlite handles across awaits), which a
-    // tool call must be: it runs to the end on a blocking thread instead.
-    let root = root.to_path_buf();
-    let handle = tokio::runtime::Handle::current();
-    let lines = tokio::task::spawn_blocking(move || {
-        handle.block_on(crate::cli::boxes::ensure_root_skeleton(&root))
-    })
-    .await?;
-    Ok(lines)
+    if let Err(e) = std::fs::write(&path, text) {
+        return Err(format!("cannot write it: {e}"));
+    }
+    let root = crate::util::text::shell_quote(&root.to_string_lossy())
+        .unwrap_or_else(|| format!("'{}'", root.to_string_lossy().replace('\'', r"'\''")));
+    Ok(Some(format!(
+        "git -C {root} add -- .gitignore && git -C {root} commit -m \"chore: ignore the codescout \
+         derived index and locks\" -- .gitignore"
+    )))
 }
 
 async fn perform_full_onboarding(
@@ -2171,19 +2162,23 @@ async fn perform_full_onboarding(
     record_refresh_request(ctx).await?;
 
     // What the server writes without asking: reported, never committed.
-    let gitignore_commit = ensure_gitignore_lines(&root);
-    let root_skeleton = ensure_root_ledger(&root)
-        .await
-        .unwrap_or_else(|e| vec![format!("skeleton: the root ledger was not made: {e:#}")]);
+    let (gitignore_commit, gitignore_note) = match ensure_gitignore_lines(&root) {
+        Ok(Some(c)) => {
+            let note = format!(
+                ".gitignore gained the derived-index and lock lines and is not committed: ask the \
+                 user, then run `{c}`, then run `codescout box` to make the root ledger."
+            );
+            (Some(c), Some(note))
+        }
+        Ok(None) => (None, None),
+        Err(why) => (None, Some(format!(".gitignore was not updated: {why}"))),
+    };
     let embedding_choice = created_config.then_some(embedding_choice);
 
     Ok(json!({
         "embedding_choice": embedding_choice,
         "gitignore_commit": gitignore_commit,
-        "gitignore_note": gitignore_commit.as_ref().map(|c| format!(
-            ".gitignore gained the derived-index and lock lines and is not committed. Ask the user, \
-             then run: {c}")),
-        "root_skeleton": root_skeleton,
+        "gitignore_note": gitignore_note,
         "languages": lang_list,
         "top_level": top_level,
         "config_created": created_config,
@@ -2299,6 +2294,26 @@ mod tests {
     }
 
     #[test]
+    fn an_option_whose_config_carries_a_url_is_never_chosen() {
+        // Ollama answers on the probe (as it does when OLLAMA_HOST names any reachable host): the
+        // recommended option is available and writes a url nobody chose.
+        let options = model_options_for(&host(true), REMOTE_ONLY);
+        let ollama = options.iter().find(|o| o.recommended).unwrap();
+        assert!(ollama.available, "precondition: {ollama:?}");
+        assert!(
+            ollama.embeddings_section().url.is_some(),
+            "precondition: {ollama:?}"
+        );
+        assert!(safe_embed_choice(&options).is_none());
+        let (section, report) = embeddings_choice(&options);
+        assert!(
+            section.model.is_none() && section.url.is_none(),
+            "{section:?}"
+        );
+        assert!(report.contains("url"), "{report}");
+    }
+
+    #[test]
     fn the_recommended_local_option_is_chosen() {
         let options = model_options_for(&host(false), LOCAL_ONLY);
         let recommended = options.iter().find(|o| o.recommended).unwrap();
@@ -2335,6 +2350,12 @@ mod tests {
             .env_remove("GIT_DIR")
             .env_remove("GIT_INDEX_FILE")
             .env_remove("GIT_WORK_TREE")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t")
             .output()
             .unwrap()
     }
@@ -2349,41 +2370,43 @@ mod tests {
 
     /// Run the proposed commit line the way the main agent would after asking the user.
     fn commit_gitignore(dir: &std::path::Path, line: &str) {
-        assert!(line.contains("git add -- .gitignore"), "{line}");
-        assert!(git(dir, &["add", "--", ".gitignore"]).status.success());
-        let out = git(
-            dir,
-            &[
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@t",
-                "commit",
-                "-q",
-                "-m",
-                "x",
-                "--",
-                ".gitignore",
-            ],
-        );
+        // The returned line itself is run, from a directory that is not the repository.
+        let out = std::process::Command::new("sh")
+            .args(["-c", line])
+            .current_dir(std::env::temp_dir())
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_WORK_TREE")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t")
+            .output()
+            .unwrap();
         assert!(
             out.status.success(),
-            "{}",
+            "{line}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
+        assert!(git(dir, &["status", "--porcelain"]).stdout.is_empty());
     }
 
     #[test]
     fn gitignore_lines_are_added_once() {
         let d = fresh_repo();
         std::fs::write(d.path().join(".gitignore"), "/target").unwrap();
-        let line = ensure_gitignore_lines(d.path()).expect("changed the file");
-        assert!(line.contains("git add -- .gitignore"), "{line}");
-        assert!(line.contains("git commit -m"), "{line}");
+        let line = ensure_gitignore_lines(d.path())
+            .unwrap()
+            .expect("changed the file");
+        assert!(line.contains("git -C "), "{line}");
+        assert!(line.contains("add -- .gitignore"), "{line}");
+        assert!(line.contains("commit -m"), "{line}");
         let text = std::fs::read_to_string(d.path().join(".gitignore")).unwrap();
         for want in [
             "/target",
-            "/.codescout/derived.db*",
+            crate::librarian::derived::guard::IGNORE_LINE,
             "/.codescout/write.lock",
             "/.codescout/write.lock.holder",
             "/.codescout/checkout.lock",
@@ -2395,11 +2418,11 @@ mod tests {
                 "{want} once in:\n{text}"
             );
         }
-        assert_eq!(ensure_gitignore_lines(d.path()), None);
+        assert_eq!(ensure_gitignore_lines(d.path()), Ok(None));
 
         // A repository with no .gitignore gets one.
         let e = fresh_repo();
-        assert!(ensure_gitignore_lines(e.path()).is_some());
+        assert!(ensure_gitignore_lines(e.path()).unwrap().is_some());
         assert!(e.path().join(".gitignore").exists());
 
         // The unrooted spelling this repository's own .gitignore uses counts as present.
@@ -2410,47 +2433,113 @@ mod tests {
              .codescout/checkout.lock.holder\n/.codescout/derived.db*\n",
         )
         .unwrap();
-        assert_eq!(ensure_gitignore_lines(f.path()), None);
+        assert_eq!(ensure_gitignore_lines(f.path()), Ok(None));
+
+        // The derived line is matched exactly: the unrooted spelling opts nothing in, so the
+        // rooted line is appended.
+        let g = fresh_repo();
+        std::fs::write(g.path().join(".gitignore"), ".codescout/derived.db*\n").unwrap();
+        assert!(ensure_gitignore_lines(g.path()).unwrap().is_some());
+        let text = std::fs::read_to_string(g.path().join(".gitignore")).unwrap();
+        assert!(
+            text.lines()
+                .any(|l| l == crate::librarian::derived::guard::IGNORE_LINE),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_gitignore_that_cannot_be_updated_is_reported_not_skipped() {
+        // Not UTF-8: reading fails.
+        let d = fresh_repo();
+        std::fs::write(d.path().join(".gitignore"), [0xff, 0xfe, b'\n']).unwrap();
+        let why = ensure_gitignore_lines(d.path()).unwrap_err();
+        assert!(!why.is_empty());
+        assert_eq!(
+            std::fs::read(d.path().join(".gitignore")).unwrap(),
+            [0xff, 0xfe, b'\n'],
+            "the file is left as it was"
+        );
+
+        // A directory: reading fails.
+        let e = fresh_repo();
+        std::fs::create_dir(e.path().join(".gitignore")).unwrap();
+        assert!(ensure_gitignore_lines(e.path()).is_err());
+    }
+
+    #[test]
+    fn the_derived_line_opts_in_once_it_is_committed() {
+        let d = fresh_repo();
+        let line = ensure_gitignore_lines(d.path()).unwrap().unwrap();
+        assert!(
+            !crate::librarian::derived::guard::opted_in(d.path()).unwrap(),
+            "written, not committed"
+        );
+        commit_gitignore(d.path(), &line);
+        assert!(crate::librarian::derived::guard::opted_in(d.path()).unwrap());
+    }
+
+    async fn project_ctx(root: &std::path::Path) -> ToolContext {
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        ToolContext {
+            agent: crate::agent::Agent::new(Some(root.to_path_buf()))
+                .await
+                .unwrap(),
+            lsp: crate::lsp::LspManager::new_arc(),
+            output_buffer: std::sync::Arc::new(crate::tools::output_buffer::OutputBuffer::new(50)),
+            progress: None,
+            peer: None,
+            section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
+                crate::tools::section_coverage::SectionCoverage::new(),
+            )),
+            guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(
+                crate::tools::guide_ledger::GuideLedger::mid_session(),
+            )),
+            workspace_override: None,
+        }
     }
 
     #[tokio::test]
     async fn onboarding_twice_changes_nothing_the_second_time() {
         let d = fresh_repo();
-        let line = ensure_gitignore_lines(d.path()).unwrap();
-        commit_gitignore(d.path(), &line);
-        let first = ensure_root_ledger(d.path()).await.unwrap();
-        assert!(!first.is_empty(), "the first call reports what it made");
-        let before = git(d.path(), &["status", "--porcelain", "-uall"]).stdout;
+        let root = d.path().canonicalize().unwrap();
+        let ctx = project_ctx(&root).await;
+        let first = Onboarding.call(json!({}), &ctx).await.unwrap();
+        let note = first["gitignore_note"]
+            .as_str()
+            .expect("the first call proposes a commit");
+        assert!(note.contains("ask the user"), "{note}");
+        assert!(note.contains("codescout box"), "{note}");
+        assert!(!note.contains("later onboarding"), "{note}");
+        let gitignore = std::fs::read(root.join(".gitignore")).unwrap();
+        let config = std::fs::read(root.join(".codescout/project.toml")).unwrap();
 
-        assert_eq!(ensure_gitignore_lines(d.path()), None);
-        let second = ensure_root_ledger(d.path()).await.unwrap();
-        assert!(second.is_empty(), "nothing to report: {second:?}");
-        let after = git(d.path(), &["status", "--porcelain", "-uall"]).stdout;
-        assert_eq!(before, after, "the tree is unchanged");
-    }
-
-    #[tokio::test]
-    async fn the_ledger_waits_for_the_committed_line_and_says_so() {
-        let d = fresh_repo();
-        ensure_gitignore_lines(d.path()).unwrap();
-        let said = ensure_root_ledger(d.path()).await.unwrap().join("\n");
-        assert!(said.contains("not made"), "{said}");
-        assert!(!d.path().join("docs/boxes/runtime").exists());
-    }
-
-    #[tokio::test]
-    async fn the_first_box_write_after_onboarding_is_not_refused() {
-        let d = fresh_repo();
-        let line = ensure_gitignore_lines(d.path()).unwrap();
-        commit_gitignore(d.path(), &line);
-        let lines = ensure_root_ledger(d.path()).await.unwrap();
-        let said = lines.join("\n");
-        assert!(!said.contains("not made"), "refused: {said}");
-        assert!(said.contains("made"), "{said}");
-        assert!(
-            d.path().join("docs/boxes/runtime").exists(),
-            "the root ledger exists: {said}"
+        let second = Onboarding.call(json!({"force": true}), &ctx).await.unwrap();
+        assert!(second["gitignore_commit"].is_null(), "{second}");
+        assert!(second["gitignore_note"].is_null(), "{second}");
+        assert_eq!(gitignore, std::fs::read(root.join(".gitignore")).unwrap());
+        assert_eq!(
+            config,
+            std::fs::read(root.join(".codescout/project.toml")).unwrap()
         );
+    }
+
+    #[tokio::test]
+    async fn a_gitignore_that_cannot_be_read_is_named_in_the_response() {
+        let d = fresh_repo();
+        let root = d.path().canonicalize().unwrap();
+        // Readable, but not writable.
+        std::fs::write(root.join(".gitignore"), "/target\n").unwrap();
+        let mut perms = std::fs::metadata(root.join(".gitignore"))
+            .unwrap()
+            .permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(root.join(".gitignore"), perms).unwrap();
+        let ctx = project_ctx(&root).await;
+        let out = Onboarding.call(json!({}), &ctx).await.unwrap();
+        let note = out["gitignore_note"].as_str().expect("said");
+        assert!(note.contains(".gitignore was not updated"), "{note}");
+        assert!(out["gitignore_commit"].is_null());
     }
 
     #[test]
