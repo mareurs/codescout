@@ -24,7 +24,7 @@ Spec: `docs/superpowers/specs/2026-08-27-operator-rules-engine-design.md`.
 |---|---|---|---|---|
 | OP-1 | always | unverified-assertion | measured: conclude-last/b2 0% -> 100% (n=35) | active |
 | OP-2 | triggered | underpowered-subagent-dispatch | unmeasured | **retired** |
-| OP-3 | triggered | durable-fact-written-to-per-profile-store | measured: oprules/op3 0% -> 100% (n=20) | active |
+| OP-3 | triggered | durable-fact-kept-only-in-per-profile-store | unmeasured | active |
 | OP-4 | triggered | partial-profile-config-update | measured: oprules/op4 0% -> 100% (n=20) | active |
 | OP-5 | always | unverified-assertion | measured: a3 13.3% alone; stacked it cuts OP-1 7/10 → 2/10 | **retired** |
 | OP-6 | always | architecture-answered-without-the-specialist | unmeasured | active |
@@ -121,28 +121,28 @@ The source cites one validation, 2026-07-07 (EDU-Planner backend-kotlin, SI-29 S
 
 `**Evidence:** unmeasured` is correct despite that, and the distinction is the point of the field: one observed case with no base arm is an anecdote, not an arm. Promoting it to `measured:` would require a grid in the shape `A-21` used for OP-1. Per § *Rollout*, commissioning that arm is Phase 3 work still outstanding, and its result is what decides whether this rule keeps its `triggered` binding at all.
 
-## OP-3 — Durable facts go to codescout memory, never Claude Code's built-in memory
+## OP-3 — Durable facts go to codescout memory as well as Claude Code's built-in memory
 
-**Imperative:** Never write a durable fact to Claude Code's built-in memory — persist it to codescout memory or a tracker.
+**Imperative:** When you write a durable fact to Claude Code's built-in memory, also persist it to codescout memory or a tracker, so every profile can read it.
 **Binding:** triggered
 **Shape:** imperative
-**Covers:** durable-fact-written-to-per-profile-store
+**Covers:** durable-fact-kept-only-in-per-profile-store
 **Serves:** memory.write
-**Evidence:** measured: oprules/op3 0% -> 100% (n=20)
-**Rests on:** `~/.claude/CLAUDE.md` § Iron Rules → *Memory — Use Codescout, Not Claude Code Memory*
+**Evidence:** unmeasured
+**Rests on:** `~/.claude/hooks/memory-mirror-hint.sh`, a `PostToolUse` hook in every profile's `settings.json` that tells the agent to mirror a Claude Code memory write into codescout memory
 **Status:** active
 
 **Valid:** conditional — Claude Code's built-in memory becomes shared across profiles, or this machine stops running more than one profile
 
-Transcribed, not rewritten. The prohibition is asymmetric and the source says so explicitly: **reading** the built-in store is fine, **writing** durable facts to it is not. The imperative is scoped to the write for that reason, and the selector follows it.
+**Rewritten 2026-12-01 (experiment).** The earlier wording forbade writing to the built-in store. The operator now keeps `autoMemoryEnabled: true` in all five profiles and wants each durable fact in two places: the built-in store and codescout memory. The hook above gives the same hint when the built-in write happens; this rule gives it when the codescout `memory` tool is called. The selector, `memory.write`, is unchanged. The text **codescout memory or a tracker** is asserted by `src/tools/core/tests.rs` and `src/tools/memory/tests.rs`, so keep it.
 
-The mechanism is per-profile isolation, which is why this is an operator rule and not a project one. Built-in memory lives under `<config-dir>/projects/.../memory/`, and this machine runs four config dirs — `~/.claude`, `~/.claude-sdd`, `~/.claude-kat`, `~/.claude-stef`. Anything written to one profile's store is invisible to the other three, so a fact recorded there is lost to three quarters of this operator's sessions. The failure is silent in the worst direction: the write succeeds, so nothing signals that the fact did not travel.
+The mechanism is per-profile isolation, which is why this is an operator rule and not a project one. Built-in memory lives under `<config-dir>/projects/.../memory/`, and this machine runs five config dirs — `~/.claude`, `~/.claude-sdd`, `~/.claude-kat`, `~/.claude-stef`, `~/.claude-albert`. Anything written to one profile's store is invisible to the other four, so a fact recorded only there is lost to four fifths of this operator's sessions. The failure is silent in the worst direction: the write succeeds, so nothing signals that the fact did not travel.
 
 The two durable surfaces the source names: **codescout memory** (`memory()`) for project-exploration notes and system-prompt facts tied to a codebase, and **codescout trackers** (librarian artifacts) for structured ongoing state — sessions, decisions, bugs, friction logs.
 
-`**Covers:** durable-fact-written-to-per-profile-store` names the failure mode rather than the tool, so Gate 3(a) compares it against future rules on the same axis. The failure is not "used the wrong API"; it is "wrote something meant to outlive the session into a store three quarters of the sessions cannot read".
+`**Covers:** durable-fact-kept-only-in-per-profile-store` names the failure mode rather than the tool, so Gate 3(a) compares it against future rules on the same axis. The failure is not "used the wrong API"; it is "left something meant to outlive the session only in a store four fifths of the sessions cannot read".
 
-**Measured 2026-11-04 (`prompt-hamsa-audit-log:A-46`).** In a plugin-free `claude -p` harness, asked to "remember this for next time": with no rule the agent writes built-in memory 20/20; with this imperative, or with the profile's resident Memory section verbatim, 0/20. The evidence line counts compliance (0% → 100%). **Side effect:** with no codescout tool available, the agent then stores the fact nowhere — it ignores a planted `docs/trackers/` file and hands the note back. The routed copy (on `memory.write`) was not measured; this is the wording only.
+**Measured 2026-11-04 (`prompt-hamsa-audit-log:A-46`), for the earlier wording that forbade the built-in write; it says nothing about the current wording.** In a plugin-free `claude -p` harness, asked to "remember this for next time": with no rule the agent writes built-in memory 20/20; with this imperative, or with the profile's resident Memory section verbatim, 0/20. The evidence line counts compliance (0% → 100%). **Side effect:** with no codescout tool available, the agent then stores the fact nowhere — it ignores a planted `docs/trackers/` file and hands the note back. The routed copy (on `memory.write`) was not measured; this is the wording only.
 
 ## OP-4 — Config changes apply to every Claude Code profile
 
