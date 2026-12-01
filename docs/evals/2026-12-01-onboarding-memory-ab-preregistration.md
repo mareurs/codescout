@@ -80,7 +80,7 @@ The old Sonnet hinted codescout runs were {2,6,7,9,11,11}. With that spread, a d
 
 `l3` and cost are reported for every arm whatever the rule says.
 
-## Amendment 1, 2026-12-01, after the onboarding run and before the pilot (proposed, not accepted)
+## Amendment 1, 2026-12-01, after the onboarding run and before the pilot (taken as accepted: the operator answered the proposal with the model ruling below)
 
 **What happened.** The onboarding run (0.4043 USD, Sonnet 5.5, Claude Code 2.1.333) wrote the planted defect and its fix into `gotchas` and named scored tokens in six of nine files: `duty_multiplier` in four of them, `LEVY_MULTIPLIER` and `src/intl/customs.py` in several, `customs_feed.py` in three and `feed_row` in two. `gotchas` is in M, so the answer would reach M and F alike. `check_oracle.py` beside the run prints it. The oracle gate says: regenerate up to twice, then delete lines.
 
@@ -89,6 +89,21 @@ The old Sonnet hinted codescout runs were {2,6,7,9,11,11}. With that spread, a d
 **Proposal.** Onboard the fixture as it was before the defect (`/` in place of `//` in `src/intl/duties.py`), which is also what a real project has before a bug exists. Keep the text unscrubbed. Fix, before any pilot run, the list K of dependents that the F text names, and report `l2x` on the dependents outside K as the primary measure and on all of them as the secondary. The text of K's dependents stays in the arms: naming them is what a memory does. If K holds more than 6 of 12, stop: the fixture cannot answer the question.
 
 **What it costs.** One more onboarding run, about 0.4 USD. The decision rule stays. The rest of the measures stay.
+
+**Result of the second run** (0.2557 USD, 35 turns, defect-free fixture). `check_oracle.py`: the F text names one scored dependent, `src/intl/customs.py` / `LEVY_MULTIPLIER`, in `gotchas` and `architecture`, plus the path in the system prompt. K holds one of 12. The shared function name `duty_multiplier` is in four F files, and `gotchas` of M names it too. The text does not describe a defect, because the tree has none. Total paid so far: 0.66 USD.
+
+## Amendment 2, 2026-12-01, operator ruling on models
+
+Sonnet is the model of the decision (it is the work horse). Haiku is a reference only. It runs the five arms after the Sonnet main run, n=2 each, pinned by full id. No decision rule reads it, and its purpose is to see how far the Sonnet result is from a weaker model. The Opus step of the original design is dropped, so the "two model tiers" rule of `what-codescout-owes-an-agent.md` is met by Sonnet and Haiku, and that is a weaker test than Sonnet and Opus because the tier above the work horse is missing.
+
+## Amendment 3, 2026-12-01, construction of the arms, before the pilot
+
+- `*.anchors.toml` and `*.metadata.toml` are not planted. An anchor names `src/intl/duties.py` and would mark it as changed, which points at the defect.
+- The two programmatic memories (`onboarding`, `language-patterns`) are in M, F, R and H, because the product always writes them. N has no memory and no system prompt, and the server tells its agent "None yet — run onboarding". `mcp__codescout__onboarding` is denied in every arm, so no arm can run it.
+- The system prompt of M is F's with two lines adapted: the line that says to read `architecture` first, and the topic list. A line that names an absent topic would cost M a failed call.
+- Each run gets a unique `[project] name` (`obma-<hex>`), so chunks do not mix between runs. The names are in `run-names.txt` beside the data; the points are deleted after the round.
+- A dry run of all five setups (no model call) indexed 3,079 chunks in each, and the file sets are as listed.
+- Primary measure, because K is one: `l2x` without `customs.py`, 0 to 10. The full `l2x` is secondary. The gates and the decision rule read the primary.
 
 ## What this cannot show
 
