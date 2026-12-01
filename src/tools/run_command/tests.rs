@@ -5105,7 +5105,8 @@ fn system_prompt_points_to_tool_guide_resource() {
     // onboarded projects cache the rendered prompt; see src/prompts/README.md.
     // Version 39: the Phase 0 menu names real option fields, the prompt no longer orders a
     // read_only switch, and a single project gets only the templates it writes.
-    assert_eq!(ONBOARDING_VERSION, 39);
+    // Version 40: no step of the single-project prompt waits for the user.
+    assert_eq!(ONBOARDING_VERSION, 40);
 }
 
 #[test]

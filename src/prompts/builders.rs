@@ -491,6 +491,7 @@ pub(crate) fn build_subagent_preamble() -> String {
     s.push_str("that will be used by every future session.\n\n");
     s.push_str("FIRST ACTION: Call workspace(action=\"activate\", path=\".\") to initialize the ");
     s.push_str("project context. All subsequent tool calls depend on this.\n\n");
+    s.push_str("You cannot ask the user anything. Where the instructions below offer a choice, take the default they name, and list every such choice in your final summary.\n\n");
     s.push_str("Then follow the exploration and memory-writing instructions below exactly.\n\n");
     s.push_str("---\n\n");
     s
@@ -571,8 +572,10 @@ Onboarding required — this project has not been explored yet.
 Spawn a general-purpose subagent with model=sonnet to explore the project and write the memories. \
 Tell it: {read} Do not read the prompt yourself.
 
-Wait for it before other work, report its summary to the user, then read the memories \
-your task needs with memory(action=\"read\", topic=...). Without subagents, do it yourself."
+Wait for it before other work. It cannot ask the user, so its summary lists the choices it left \
+open (the embedding model, the semantic index, protected memories, the CLAUDE.md table). Report \
+the summary to the user, apply the choices the user accepts, then read the memories your task \
+needs with memory(action=\"read\", topic=...). Without subagents, do it yourself."
         )
     } else {
         format!(

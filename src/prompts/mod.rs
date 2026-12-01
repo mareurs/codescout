@@ -1255,46 +1255,40 @@ mod tests {
         }
     }
 
-    /// The Phase 0 menu names fields of each model option. A field the options JSON does not
-    /// have makes the agent print an empty or invented value, and no other test reads those names.
+    /// The single-project prompt runs in a subagent that cannot ask the user: no step may wait
+    /// for an answer, and each gate names the default the subagent takes.
     #[test]
-    fn phase_0_menu_names_only_fields_a_model_option_has() {
-        let option = crate::hardware::ModelOption {
-            target: crate::hardware::OptionTarget::Model {
-                model: "local:x".into(),
-            },
-            label: "x".into(),
-            dims: 1,
-            context_tokens: 1,
-            reason: "r".into(),
-            available: true,
-            recommended: true,
-        };
-        let json = serde_json::to_value(&option).unwrap();
+    fn the_single_project_prompt_never_waits_for_the_user() {
         let prompt = load_prompt("onboarding_prompt.md");
-        let phase_0 = prompt
-            .split("## Phase 0: Embedding Model Selection")
-            .nth(1)
-            .and_then(|rest| rest.split("## Phase 1").next())
-            .expect("the prompt has a Phase 0 section");
-        let mut named = Vec::new();
-        for part in phase_0.split("opt.").skip(1) {
-            let field: String = part
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                .collect();
-            named.push(field);
-        }
-        assert!(
-            named.len() >= 4,
-            "the menu should name the option fields; found {named:?}"
-        );
-        for field in &named {
+        for waits in [
+            "Wait for the user",
+            "Wait for user",
+            "Present this to the user",
+            "Announce to the user",
+            "Confirm with the user",
+            "Apply? [y/N]",
+            "Ask the user",
+            "ask the user **once**",
+            "ask the user for",
+        ] {
             assert!(
-                json.get(field).is_some(),
-                "Phase 0 names `opt.{field}`, which a ModelOption does not serialize: {json}"
+                !prompt.contains(waits),
+                "the subagent cannot ask the user, but the prompt says `{waits}`"
             );
         }
+        for default in [
+            "Keep it: do not edit `project.toml`",
+            "do not build it",
+            "Do not write the topic",
+            "Do not edit `CLAUDE.md`",
+        ] {
+            assert!(
+                prompt.contains(default),
+                "the default is missing: {default}"
+            );
+        }
+        let preamble = builders::build_subagent_preamble();
+        assert!(preamble.contains("cannot ask the user"), "{preamble}");
     }
 
     /// `workspace(action="activate")` ignores `read_only`: every activation is read-write. A prompt
@@ -1781,15 +1775,15 @@ mod tests {
             is_workspace: false,
         });
         assert!(result.contains("Semantic index:** built (42 files, 350 chunks)"));
-        // The instruction that tells the agent what to announce must not call a stored
-        // index ready: stored chunks say nothing about the embedder answering a query.
+        // The instruction must not call a stored index ready: stored chunks say nothing about
+        // the embedder answering a query, so Phase 1 names the fallback for a failed query.
         assert!(
             !result.contains("Semantic index is ready"),
-            "the Phase 1 announcement must not promise a working index"
+            "Phase 1 must not promise a working index"
         );
         assert!(
-            result.contains("Semantic index is built"),
-            "the Phase 1 announcement must state the stored fact"
+            result.contains("fall back to\n  `grep` if a query fails"),
+            "Phase 1 must name the fallback for a query that fails"
         );
     }
 

@@ -67,88 +67,22 @@ These gates are non-negotiable. There are no exceptions.
 ## Phase 0: Embedding Model Selection
 
 The `onboarding` tool has already written a recommended model to `.codescout/project.toml`
-based on your system hardware. Memory recall and code search both read this model. The
-environment variables `CODESCOUT_EMBEDDING_MODEL` and `CODESCOUT_EMBEDDING_URL` override
-it. If `search_by_description` already works, you can skip Phase 0/1 unless they want
-semantic memories.
+based on the hardware. Memory recall and code search both read this model. The environment
+variables `CODESCOUT_EMBEDDING_MODEL` and `CODESCOUT_EMBEDDING_URL` override it.
 
-Use the `model_options` array from the Gathered Project Data below to build the menu.
-Use the `hardware` field for the one-line system summary.
+Keep it: do not edit `project.toml`. In your final summary, name the model and the
+label of each other entry of `model_options` in the Gathered Project Data below, and say that
+`[embeddings]` in `.codescout/project.toml` changes the choice.
 
-Present this to the user:
-
-> **Choose an embedding model.**
->
-> Based on your system ({hardware.cpu_cores} CPU cores
-> {if hardware.gpu: ", {hardware.gpu.name}"}
-> {if hardware.ollama_available: ", Ollama running" else: ", no Ollama detected"}):
->
-> {for i, opt in model_options:}
-> {i+1}. {if opt.recommended: "★ "}`{opt.label}` — {opt.dims}d, {opt.context_tokens}-token context
->    {opt.reason}{if opt.recommended: " ← **Recommended**"}{if not opt.available: " *(not currently available)*"}
-> {end}
->
-> Press Enter to accept the ★ option, or type a number to choose a different one.
->
-> **Tip:** For multi-project workspaces, running a dedicated embedding server is
-> recommended over the bundled model. Set `url` in `.codescout/project.toml` to
-> point at any OpenAI-compatible endpoint (llama.cpp, Ollama, vLLM, TEI).
-
-Wait for the user's response, then:
-
-- **User presses Enter or types the ★ number:** The config is already correct — proceed to Phase 1.
-- **User types another number:** Call `edit_file` on `.codescout/project.toml`.
-  Write the option's target into `[embeddings]`: a model target sets `model`;
-  a server target sets `url` and `model`. If its `url` is null, ask the user for
-  their server URL. Confirm the edit, then proceed to Phase 1.
-- **User types a custom model string:** Use that string directly in the `edit_file` call.
-  If it looks like a URL, suggest adding it as `url` instead.
-
-Then proceed to Phase 1 (Semantic Index Check).
 ## Phase 1: Semantic Index Check
 
 Check the **Semantic index** line in the Gathered Project Data below.
 
-### If the index is BUILT:
-
-Announce to the user:
-
-> "Semantic index is built ({files} files, {chunks} chunks). I'll try
-> `search_by_description` for concept-level exploration in Phase 2, and fall back to
-> `grep` if a query fails because the embedder is unavailable."
-
-Proceed to Phase 2.
-
-### If the index is NOT BUILT:
-
-Semantic search is **strongly recommended** for thorough onboarding. Present
-this to the user:
-
-> **Semantic search is not set up yet.**
->
-> The embedding index powers concept-level code exploration (`search_by_description`),
-> which finds code by meaning — not just by name or text pattern. Without it,
-> onboarding relies on symbol tools and regex search, which work but may miss
-> non-obvious connections.
->
-> **Options:**
-> 1. **Build now** — I'll call `index(action='build')` and wait for it to finish.
->    Requires an embedding backend (bundled ONNX by default; Ollama or OpenAI optional).
->    Takes 1–5 minutes depending on codebase size.
-> 2. **Build from CLI** — Run `codescout index --project .` in another
->    terminal, then restart onboarding with `onboarding(force: true)`.
-> 3. **Skip** — Proceed without semantic search. Exploration will use
->    `grep` (regex) instead of `search_by_description`. You can always
->    build the index later.
-
-Wait for the user's choice before proceeding.
-
-- **Option 1:** Call `index(action='build')`. Poll `index(action='status')` every 15
-  seconds until the response shows completion or failure. If it fails, inform
-  the user of the error and fall back to option 3.
-- **Option 2:** Stop and wait for the user to return.
-- **Option 3:** Proceed to Phase 2. Concept searches will use `grep` instead
-  of `search_by_description`.
+- **Built:** use `search_by_description` for concept-level exploration in Phase 2, and fall back to
+  `grep` if a query fails because the embedder is unavailable.
+- **Not built, or not checked (the line says why):** do not build it (it takes minutes and needs an embedding
+  backend). Explore with symbol tools and `grep`. In your final summary, say that
+  `index(action='build')` or `codescout index --project .` builds it.
 
 ---
 
@@ -262,7 +196,7 @@ Now write the memories. Your Phase 2 exploration must inform every memory — es
 3. **Memories capture gaps, not summaries** — Ask: "Would a future AI session know this from CLAUDE.md, the README, or the referenced docs?" If yes, skip it or point to the source. Only write it if the answer is no.
 4. **Be specific where you do write** — Include file paths, exact command names, concrete patterns. "Uses clean architecture" is useless. "`api/ → service/ → repository/` with interface+impl pattern in `src/`" is useful.
 5. **Be concise** — Each memory should be 15–40 lines. Longer means too much detail or duplication.
-6. **Confirm with the user** — After creating all 6 memories, summarize what you wrote and ask if anything needs correction.
+6. **Report, do not ask** — After creating all 6 memories, list what you wrote in your final summary. You cannot ask the user, so every choice is a default you report.
 7. **Private memories** — Use `memory(action: "write", topic: ..., content: ..., private: true)` for project-local notes that should not appear in system instructions (e.g. personal debugging notes, temporary state). Standard `memory(action: "write", ...)` creates shared memories visible to all agents.
 
 ### Protected Memories
@@ -274,7 +208,7 @@ each memory you are about to write, check whether it appears there:
 
 **If `protected_memories[topic].exists == true` AND `staleness.untracked == false`
 AND `staleness.stale_files` is empty:** The memory is fresh — all anchored source
-files are unchanged. **Skip writing this topic entirely.** Tell the user:
+files are unchanged. **Skip writing this topic entirely.** Put this in your final summary:
 > "Kept `[topic]` unchanged (all references still valid)."
 
 **If `protected_memories[topic].exists == true` AND (`staleness.untracked == true`
@@ -286,12 +220,14 @@ OR `staleness.stale_files` is non-empty):** Run the merge flow:
    to verify whether each entry is still accurate.
 3. Identify new discoveries from your Phase 2 exploration that belong in
    this memory.
-4. Present a diff-style summary to the user:
+4. **Do not write the topic.** The user protected it, and you cannot ask. Put this in your final
+   summary under the topic's name:
    - **Stale (recommend removing):** [entries no longer accurate, with reason]
    - **Still valid (keeping):** [verified entries]
    - **New findings:** [discoveries from exploration]
    - **Proposed merged version:** [full content]
-5. **Wait for user approval** before calling `memory(action="write")`.
+
+   The main agent shows it to the user and writes the topic only if the user approves.
 
 **If a topic is NOT in `protected_memories`:** Write it as normal (overwrite).
 
@@ -354,7 +290,7 @@ After confirming all 6 memories and the system prompt with the user, deliver thi
 
 > **For workspace repos:** The above applies to single-project repos. For workspace repos,
 > the subagent deep dives + workspace synthesis flow replaces this section. Summarize
-> all per-project and workspace-level memories in one confirmation pass.
+> all per-project and workspace-level memories in one report.
 
 ---
 
@@ -364,17 +300,9 @@ Compute the canonical memory table from what was written this run. Each row's "W
 
 Read existing `CLAUDE.md`. Locate `## codescout Memories` (or propose adding it). Generate a unified diff for the table block.
 
-Ask the user **once**:
-
-```
-Proposed CLAUDE.md memory-table update:
-
-  [unified diff]
-
-Apply? [y/N]
-```
-
-On `y`: `edit_file(path: "CLAUDE.md", action: "replace", heading: "## codescout Memories", body: <new table>)`. On `N` or no answer: log `claude_md: skipped (user declined)` for the final summary. No follow-up questions.
+Do not edit `CLAUDE.md`. Put the proposed diff in your final summary under `claude_md:`. The main
+agent applies it with `edit_file(path: "CLAUDE.md", action: "replace", heading: "## codescout Memories", body: <new table>)`
+only if the user agrees.
 ## Optional: Private Memories
 
 After creating the 6 shared memories above, check if any personal context is worth

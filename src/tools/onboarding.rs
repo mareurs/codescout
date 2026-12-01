@@ -62,7 +62,10 @@ use super::{parse_bool_param, Tool, ToolContext};
 // option field that does not exist and called the first option the recommended one, the model
 // scope was wrong, the activation call ordered a `read_only` switch the tool ignores, and a
 // single project received the cross-project memory templates.
-pub(crate) const ONBOARDING_VERSION: u32 = 39;
+// Bumped 2026-12-01 (the subagent cannot ask): no step of the single-project prompt waits for the
+// user; the embedding model, the semantic index, protected memories and the CLAUDE.md table are
+// defaults the subagent reports, and the main agent applies what the user accepts.
+pub(crate) const ONBOARDING_VERSION: u32 = 40;
 
 /// Returns true if the stored onboarding version is stale (needs refresh).
 /// `None` means pre-versioning project — always stale.

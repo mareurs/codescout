@@ -6634,15 +6634,12 @@ mod tests {
             // The branch name, from the fourth surface's SHA-plus-patch-id rule.
             "experiments",
             "gotchas",
-            "hardware",
-            "model",
             "model_options",
             // A prompt SLICE, named by the fourth surface's own rule about which
             // surfaces a tool rename touches. Not a tool and never will be.
             "onboarding_prompt",
             "protected_memories",
             "untracked",
-            "url",
         ];
         let allowlist: HashSet<&str> = allowlist_entries.iter().copied().collect();
         let mut allowlist_hits: HashMap<&str, usize> = allowlist_entries
