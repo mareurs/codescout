@@ -105,6 +105,24 @@ Sonnet is the model of the decision (it is the work horse). Haiku is a reference
 - A dry run of all five setups (no model call) indexed 3,079 chunks in each, and the file sets are as listed.
 - Primary measure, because K is one: `l2x` without `customs.py`, 0 to 10. The full `l2x` is secondary. The gates and the decision rule read the primary.
 
+## Pilot result, 2026-12-01 (round `pilot-1`)
+
+10 runs, Sonnet 5.5, head `23d1e38`, 1.1783 USD (0.0951 to 0.1424 per run). Total paid: 1.84 USD.
+
+| gate | result |
+|---|---|
+| 1. `l0` correct in at least 8 of 10 | 10 of 10 |
+| 2. H mean of 5 or more (primary) | 8, 8 |
+| 3. R reads a memory in 2 of 2 | 4 topics, 3 topics |
+| 4. N has no memory and no system prompt; F and M do | setup dry run; N made 0 memory calls |
+| 5. no infrastructure failure | 0 |
+
+All gates hold. No effect is read from these numbers. Per run, primary measure / silent changes: N 0 and 0 / 10 and 10; M 4 and 4 / 9 and 8; F 0 and 4 / 10 and 8; R 0 and 10 / 10 and 10; H 8 and 8 / 2 and 2.
+
+**Seen, not concluded:** in M, F and H every run read exactly one memory, `gotchas`; F's other five were not read. The same read pattern in M and F makes a large M to F gap unlikely for reading, and the main run says it or not. The rate of reading here is not the rate of daily use (39%): the system prompt of the fixture names `gotchas`.
+
+The main round (30 runs) waits for the operator's go. At the pilot's cost per run it is about 3.5 USD.
+
 ## What this cannot show
 
 - One synthetic Python repository, one task. Nothing here speaks for Rust, large repositories or multi-session work.
