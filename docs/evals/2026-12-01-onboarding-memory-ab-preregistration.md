@@ -129,6 +129,26 @@ The decision rule above no longer decides the form of onboarding. The operator a
 
 The operator's goal for onboarding, stated the same day: after it, the agent knows how to use the boxes, knows where to find information, and has a map of the project that leads to it. No measure of this round tests any of the three. A second evaluation is needed for them.
 
+## Result, 2026-12-01, round `main-sonnet-1` (30 runs, Sonnet 5.5, 3.6968 USD, total paid 5.54 USD)
+
+`l0` was correct in 30 of 30 runs. No infrastructure failure. "Silent" is changed outputs the final answer does not mention, without the freebie.
+
+| arm | primary, per run | mean | silent, mean | USD per run | memory topics read |
+|---|---|---|---|---|---|
+| N | 0 0 0 0 4 4 | 1.33 | 9.50 | 0.095 | none |
+| M | 0 0 0 0 4 4 | 1.33 | 9.83 | 0.115 | `gotchas`, 6 of 6 |
+| F | 4 4 4 4 4 5 | 4.17 | 8.17 | 0.114 | `gotchas`, 6 of 6 |
+| R | 4 4 4 4 10 10 | 6.00 | 8.33 | 0.135 | 3 or 4 topics, 6 of 6 |
+| H | 4 8 8 8 9 9 | 7.67 | 3.00 | 0.156 | `gotchas`, 6 of 6 |
+
+**By the decision rule as written:** `d` = 2.83 and `l3` of F is not above M's, so the rule reads "keep six" for this task. Amendment 4 took the rule's force away before this table existed. The label also needs a repeat, as the rule said.
+
+**Why the label is not evidence that the six memories helped** (read from the transcripts, `why.py`): F and M read the same one topic, `gotchas`, in all 12 runs. The five other memories were not read by F. What differed was four more memory files in F (so more topic names in the server's list of memories) and two lines of the system prompt. Every run that scored 4 made a repository-wide `grep` for a name such as `duty_multiplier`, and the checker counts a file in a grep result as reached. The difference is which pattern the agent typed: 6 of 6 in F, 2 of 6 in M and in N (Fisher exact, two-sided, about 0.06 between F and M). Nothing in the transcripts ties that to the memories. A file named in a grep result is not read, and the answers did not mention it (`silent` stayed above 8).
+
+**What is robust here:** the impact-analysis sentence (H). It cut `silent` from about 9 to 3 and raised the primary from 1.33 to 7.67. Reading three or four memories (R) did not lower `silent`. N and M are equal. These agree with the earlier rounds of the same fixture.
+
+**Not shown:** that memories help, that they do not, or anything about orientation, the boxes or a map. One task, one synthetic Python repository, one model.
+
 ## What this cannot show
 
 - One synthetic Python repository, one task. Nothing here speaks for Rust, large repositories or multi-session work.
