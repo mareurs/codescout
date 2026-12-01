@@ -1,17 +1,20 @@
 ---
 kind: entry
-status: open
+status: taken
 title: semantic_search does not re-embed files edited through codescout's own write tools; the dirty set has no reader
+anchors:
+- src/agent/mod.rs#Agent/drain_dirty_files sha256:75ac266f46280ce6817352bca0639d890b8d0a9ff34eb87b9656b2906a7ad79d
+- src/tools/semantic/semantic_search.rs#SemanticSearch/call sha256:0feac65f57a1e7e2242085a9a840f023280abf277214d267953451fd376b74ca
+claimed_by: claude-2026-12-01-auto-reindex, worktree .worktrees/auto-reindex-on-edit-20261201
 created: 2026-11-30
 entry_kind: bug
 log:
 - '2026-11-30 open created codescout:c9d44e71-4f1d-454f-8007-bea8929516a8'
+- '2026-12-01 open -> taken codescout:anonymous'
+- '2026-12-01 edited:claimed_by codescout:anonymous'
 related: []
 severity: medium
-status_since: 2026-11-30
-anchors:
-- src/agent/mod.rs#Agent/drain_dirty_files sha256:75ac266f46280ce6817352bca0639d890b8d0a9ff34eb87b9656b2906a7ad79d
-- src/tools/semantic/semantic_search.rs#SemanticSearch/call sha256:0feac65f57a1e7e2242085a9a840f023280abf277214d267953451fd376b74ca
+status_since: 2026-12-01
 ---
 
 **What happens:** After an agent edits a file with `edit_file`, `edit_code` or `create_file`, the next `semantic_search` queries the index as it was last built. It returns the old text of that file. The write tools still add the file to `dirty_files` (`Agent/mark_file_dirty_for`), but no production code reads that set for search.
