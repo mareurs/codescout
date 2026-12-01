@@ -119,37 +119,10 @@ pub fn catalog_summary(
     })
 }
 
-/// Shift all `?N` parameter placeholders in a SQL fragment by `offset`.
-/// e.g. shift_param_indices("x = ?1 AND y = ?2", 3) → "x = ?4 AND y = ?5"
-fn shift_param_indices(sql: &str, offset: usize) -> String {
-    // Replace ?N tokens with ?{N+offset}. Walk char-by-char to avoid regex dep.
-    let mut out = String::with_capacity(sql.len() + 8);
-    let mut chars = sql.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '?' {
-            // Collect digits following '?'
-            let mut digits = String::new();
-            while chars.peek().map(|d| d.is_ascii_digit()).unwrap_or(false) {
-                digits.push(chars.next().unwrap());
-            }
-            if digits.is_empty() {
-                out.push('?');
-            } else {
-                let n: usize = digits.parse().unwrap_or(1);
-                out.push('?');
-                out.push_str(&(n + offset).to_string());
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
 /// Direct-id lookup, NO filter and NO visibility predicate applied. This is the
 /// forensic bypass: `doc(action="get")`-style and `doctor`-style access to
 /// a row (including ones hidden by the grace-period visibility predicate) must
-/// go through here, never through `find`/`find_by_ids_filtered`.
+/// go through here, never through `find`.
 pub fn find_by_ids(cat: &Catalog, ids: &[String]) -> Result<Vec<ArtifactRow>> {
     if ids.is_empty() {
         return Ok(vec![]);
@@ -172,67 +145,6 @@ pub fn find_by_ids(cat: &Catalog, ids: &[String]) -> Result<Vec<ArtifactRow>> {
     let mut stmt = cat.conn.prepare(&sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), row_from_sql)?;
     rows.collect::<Result<_, _>>().map_err(Into::into)
-}
-
-/// Hydrate + filter a set of KNN candidate ids into artifact rows, preserving
-/// the candidate (KNN-distance) order. Applies the caller's filter AST as a
-/// post-filter and returns ALL matching rows (no pagination) — the caller
-/// decides retry/pagination. Empty `candidate_ids` → empty. Shared by both
-/// vector backends (sqlite-vec + Qdrant) so semantic results are identical
-/// regardless of where the KNN ran.
-///
-/// This IS a search path — the grace-period visibility predicate applies
-/// (`cutoff_ms`). For the unfiltered forensic bypass see `find_by_ids`.
-pub fn find_by_ids_filtered(
-    cat: &Catalog,
-    candidate_ids: &[String],
-    filter: Option<&FilterNode>,
-    cutoff_ms: i64,
-) -> Result<Vec<ArtifactRow>> {
-    if candidate_ids.is_empty() {
-        return Ok(vec![]);
-    }
-
-    // Candidate ids occupy ?1..?N; the filter fragment's ?M are shifted past N.
-    let n = candidate_ids.len();
-    let placeholders: String = (1..=n)
-        .map(|i| format!("?{i}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    // CASE WHEN id = ?1 THEN 0 ... preserves the candidate (KNN) order.
-    let order_case: String = (0..n)
-        .map(|i| format!("WHEN id = ?{} THEN {}", i + 1, i))
-        .collect::<Vec<_>>()
-        .join(" ");
-
-    let mut sql = format!(
-        "SELECT id, abs_path, kind, status, title, owners, tags, \
-         topic, time_scope, source, created_at, updated_at, file_mtime, \
-         file_sha256, confidence FROM artifact \
-         WHERE id IN ({placeholders}) AND {}",
-        super::gc::visibility_sql(cutoff_ms),
-    );
-
-    let mut params: Vec<rusqlite::types::Value> = candidate_ids
-        .iter()
-        .map(|id| rusqlite::types::Value::Text(id.clone()))
-        .collect();
-
-    if let Some(f) = filter {
-        let frag = compile(f)?;
-        let shifted = shift_param_indices(&frag.sql, n);
-        sql.push_str(" AND ");
-        sql.push_str(&shifted);
-        params.extend(frag.params);
-    }
-
-    sql.push_str(&format!(" ORDER BY CASE {order_case} ELSE {n} END"));
-
-    let mut stmt = cat.conn.prepare(&sql)?;
-    let rows: Vec<ArtifactRow> = stmt
-        .query_map(rusqlite::params_from_iter(params.iter()), row_from_sql)?
-        .collect::<rusqlite::Result<Vec<ArtifactRow>>>()?;
-    Ok(rows)
 }
 
 #[cfg(test)]
@@ -629,29 +541,6 @@ mod tests {
         assert_eq!(
             s.augmented, 0,
             "hidden row excluded from the augmented subquery too"
-        );
-    }
-
-    #[test]
-    fn find_by_ids_filtered_excludes_hidden_rows() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &art("live", "spec", "active")).unwrap();
-        artifact::upsert(&cat, &art("old", "spec", "active")).unwrap();
-        cat.conn
-            .execute(
-                "UPDATE artifact SET missing_since = 100 WHERE id = 'old'",
-                [],
-            )
-            .unwrap();
-
-        let cutoff = 1000i64;
-        let ids = vec!["live".to_string(), "old".to_string()];
-        let rows = find_by_ids_filtered(&cat, &ids, None, cutoff).unwrap();
-        let ids_out: Vec<_> = rows.iter().map(|r| r.id.clone()).collect();
-        assert!(ids_out.contains(&"live".to_string()));
-        assert!(
-            !ids_out.contains(&"old".to_string()),
-            "hidden row excluded from id-set lookup"
         );
     }
 

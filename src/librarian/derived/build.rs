@@ -1490,6 +1490,26 @@ pub fn first_h1(body: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::librarian::derived::scan::open_commit;
+    use crate::librarian::derived::schema::{
+        dump_all, dump_tree, open as open_index, open_in_memory,
+    };
+    use crate::librarian::derived::testkit::{
+        clone_repo, git, repo_with, repo_with_commit, repo_with_raw_tree, FILE, LINK,
+    };
+    use crate::librarian::text::event_text::{render_event_section, EventSource};
+    use rusqlite::types::Value;
+    use sha2::{Digest, Sha256};
+
+    const NULL: Value = Value::Null;
+
+    fn t(s: &str) -> Value {
+        Value::Text(s.to_owned())
+    }
+
+    fn sha_hex(bytes: &[u8]) -> String {
+        format!("{:x}", Sha256::digest(bytes))
+    }
 
     #[test]
     fn first_h1_extracts_title() {
@@ -1518,26 +1538,6 @@ mod tests {
     fn first_h1_ignores_h1_inside_code_fence() {
         let body = "```\n# not a heading\n```\n\n# Real Heading\n";
         assert_eq!(first_h1(body), Some("Real Heading".into()));
-    }
-    use crate::librarian::derived::scan::open_commit;
-    use crate::librarian::derived::schema::{
-        dump_all, dump_tree, open as open_index, open_in_memory,
-    };
-    use crate::librarian::derived::testkit::{
-        clone_repo, git, repo_with, repo_with_commit, repo_with_raw_tree, FILE, LINK,
-    };
-    use crate::librarian::text::event_text::{render_event_section, EventSource};
-    use rusqlite::types::Value;
-    use sha2::{Digest, Sha256};
-
-    const NULL: Value = Value::Null;
-
-    fn t(s: &str) -> Value {
-        Value::Text(s.to_owned())
-    }
-
-    fn sha_hex(bytes: &[u8]) -> String {
-        format!("{:x}", Sha256::digest(bytes))
     }
 
     // mutation: widen one field of `BuildInput` to `pub(crate)` or `pub`. The compile_fail doctest

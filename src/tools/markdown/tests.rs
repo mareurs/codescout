@@ -4430,9 +4430,11 @@ async fn a_markdown_range_page_text_counts_the_lines_it_shows() {
     );
 }
 
-/// A frontmatter edit writes the file and nothing else: the old catalog row of the document
-/// is not touched. (Replaces the contract that the server's frontmatter hook upserted an
-/// existing row from the file's frontmatter after the write.)
+/// A frontmatter edit writes the file. What this test pins is the file half: the edit lands in
+/// the file. The row half is a regression pin only: the catalog is local to the test and the
+/// `ToolContext` of `EditFile` holds none, so a writer that reached a catalog could not reach this
+/// one, and the comparison below cannot fail by itself. (Replaces the contract that the server's
+/// frontmatter hook upserted an existing row from the file's frontmatter after the write.)
 #[tokio::test]
 async fn a_frontmatter_edit_leaves_the_old_catalog_row_byte_identical() {
     let (dir, ctx) = project_ctx().await;
@@ -4477,18 +4479,7 @@ async fn a_frontmatter_edit_leaves_the_old_catalog_row_byte_identical() {
         .unwrap()
         .expect("the row is still there");
     assert_eq!(
-        (
-            &after.status,
-            after.updated_at,
-            &after.file_sha256,
-            after.file_mtime
-        ),
-        (
-            &before.status,
-            before.updated_at,
-            &before.file_sha256,
-            before.file_mtime
-        ),
+        after, before,
         "no writer touches the old row after a frontmatter edit"
     );
 }

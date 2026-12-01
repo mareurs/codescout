@@ -248,7 +248,6 @@ fn claim_hint(items: &[Value], self_session: Option<&str>, today: &str) -> Optio
 /// own total is the count of this scope (E4a-R9), `more_in_repo` is the index's own count
 /// (E4b2-R11), and the widening hints that would compare two stores are never computed: the page
 /// says `widen_to_umbrella` instead.
-#[allow(clippy::too_many_arguments)]
 fn build_hints(
     applied: &ScopeApplied,
     ws: &crate::librarian::workspace::WorkspaceConfig,
@@ -715,8 +714,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         let page_len = rows.len();
 
         // A row whose file the read door refuses and which still holds values a walk took from
-        // that file (an older catalog's outward link, before the next reindex clears or reclaims
-        // it) is DROPPED, not just masked: its presence under a filter on those fields, under
+        // that file (an older catalog's outward link; no reindex rewrites an old row) is DROPPED,
+        // not just masked: its presence under a filter on those fields, under
         // the default hiding of archived statuses, or in a semantic ranking answers a question
         // about the outside file (review round 2, R2-3). A cleared row stays, with nothing to leak.
         let door = crate::librarian::read_door::ReadDoor::new(super::managed_roots(ctx));

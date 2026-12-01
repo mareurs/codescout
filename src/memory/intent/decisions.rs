@@ -924,17 +924,6 @@ mod tests {
         out
     }
 
-    /// Gives every markdown file of the checkout its old-catalog row, as the old indexer did, so a
-    /// file written by hand has a row.
-    fn reindex(c: &Checkout) {
-        let cat = c.ctx.catalog.lock();
-        crate::librarian::tools::testfixture::seed_indexed_rows(
-            &cat,
-            &crate::librarian::classify::default_rules().unwrap(),
-            &c.root,
-        );
-    }
-
     /// Files a decision in box `key` through `box_add` and returns its key and repo-relative path.
     async fn add_decision(door: &LibrarianDoor<'_>, key: &str, title: &str) -> (String, String) {
         let added = box_add(door, key, "decision", title, "We chose it.\n", None)
@@ -1126,7 +1115,6 @@ mod tests {
                 "lifetime: stream\nended: 2026-11-20\n",
             ),
         );
-        reindex(&c);
         assert_eq!(kept_rel, format!("docs/boxes/z/z/{kept}.md"));
         assert!(c.root.join(&kept_rel).exists());
 
@@ -1165,7 +1153,6 @@ mod tests {
             "docs/boxes/a/a/2026-11-01-shipped.md",
             "---\nentry_kind: decision\ntitle: Shipped\nstatus: done\nstatus_since: 2026-11-05\ncreated: 2026-11-01\nclosed: 2026-11-05\nlog:\n  - \"2026-11-01 open created me\"\n  - \"2026-11-05 open -> done me\"\n---\nWe chose it.\n\n## Closed\n\nShipped in the November release.\n\n## Notes\n\nKeep this note.\n",
         );
-        reindex(&c);
         let door = LibrarianDoor::new(&c.ctx).unwrap();
 
         let done = box_supersede(
@@ -1238,7 +1225,6 @@ mod tests {
             "docs/boxes/k/k/2026-01-03-stray.md",
             "---\nentry_kind: decision\ntitle: Stray\nstatus: open\nstatus_since: 2026-01-03\ncreated: 2026-01-03\n---\nBody.\n",
         );
-        reindex(&c);
         // The same key in two boxes, and a key that names no file.
         put(
             &c.root,
@@ -1393,7 +1379,6 @@ mod tests {
                 "files:\n  decision:\n    required: [why.txt]\n    hidden: []\n---\nA box.\n",
             ),
         );
-        reindex(&c);
         let before = snapshot(&c.root);
         let err = box_supersede(
             &door,
@@ -1556,7 +1541,6 @@ mod tests {
             &LIB_RS.replace("    1\n", "    100\n"),
         );
         commit_all(&c.root);
-        reindex(&c);
         let door = LibrarianDoor::new(&c.ctx).unwrap();
         let State::Suspect(reasons) = state_of(&c, "2026-11-01-rests") else {
             panic!("the decision is suspect before it is reaffirmed");
@@ -1725,7 +1709,6 @@ mod tests {
             &LIB_RS.replace("    1\n", "    100\n"),
         );
         commit_all(&c.root);
-        reindex(&c);
         let door = LibrarianDoor::new(&c.ctx).unwrap();
         let before = snapshot(&c.root);
 
@@ -1748,7 +1731,6 @@ mod tests {
 
         // The date moves, and the same call succeeds and re-hashes the anchor.
         put(&c.root, rel, &entry("2099-01-01"));
-        reindex(&c);
         let done = box_reaffirm(&door, "p", "2026-11-01-parked", None, None)
             .await
             .unwrap_or_else(|e| panic!("reaffirm after the date moved: {e:#}"));
@@ -1841,7 +1823,6 @@ mod tests {
             "{corrupt}"
         );
         put(&c.root, &rel, &corrupt);
-        reindex(&c);
         put(&c.root, "src/lib.rs", LIB_RS);
         commit_all(&c.root);
         let before = snapshot(&c.root);
@@ -1886,7 +1867,6 @@ mod tests {
             .collect();
         assert!(corrupt.contains("not an anchor"), "{corrupt}");
         put(&c.root, &rel, &corrupt);
-        reindex(&c);
         commit_all(&c.root);
 
         box_reaffirm(
@@ -2008,7 +1988,6 @@ mod tests {
             &LIB_RS.replace("    1\n", "    100\n"),
         );
         commit_all(&c.root);
-        reindex(&c);
         let door = LibrarianDoor::new(&c.ctx).unwrap();
 
         let done = box_reaffirm(&door, "l", "2026-11-01-never", None, Some("still true"))
@@ -2045,7 +2024,6 @@ mod tests {
     async fn reaffirm_refuses_a_kind_the_box_does_not_anchor_and_names_the_kinds() {
         let c = checkout();
         let (_, _) = law_box(&c);
-        reindex(&c);
         let door = LibrarianDoor::new(&c.ctx).unwrap();
         let before = snapshot(&c.root);
 
@@ -2078,7 +2056,6 @@ mod tests {
             "---\nentry_kind: finding\ntitle: Seen\nstatus: open\nstatus_since: 2026-11-01\n\
              created: 2026-11-01\nlog:\n  - \"2026-11-01 open created me\"\n---\nSeen.\n",
         );
-        reindex(&c);
         let door = LibrarianDoor::new(&c.ctx).unwrap();
         let before = snapshot(&c.root);
 

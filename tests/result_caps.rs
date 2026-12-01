@@ -10,7 +10,7 @@
 //! Instrument A alone would ship `IC-18` (`selector-narrower-than-its-
 //! population`) inside the gate for `IC-13`: its name regex cannot see a cap
 //! called `PAGE_SIZE`, and cannot see a bare `.next()` at all. The
-//! `indexer.rs` first-chunk-only member (fixed at `488192e8`) was exactly
+//! librarian indexer's first-chunk-only member (fixed at `488192e8`; that file is gone) was exactly
 //! that shape — no constant anywhere — which is why B exists.
 //!
 //! Scans `src/` and never `tests/`: this file contains `cap-class:` strings
@@ -1249,8 +1249,8 @@ fn every_cap_constant_is_classified() {
 
 /// Truncation OPERATIONS, the scope instrument A cannot reach.
 ///
-/// `.next()` is included because the `indexer.rs` first-chunk-only member
-/// (fixed at `488192e8`) was a bare `.next()` on a chunk iterator with no
+/// `.next()` is included because the librarian indexer's first-chunk-only member
+/// (fixed at `488192e8`; that file is gone) was a bare `.next()` on a chunk iterator with no
 /// constant anywhere — invisible to a declaration scan by construction.
 ///
 /// Exactly one shape is excluded: `.next().await` — an async stream drain,
@@ -1445,6 +1445,17 @@ fn truncation_sites_reach_the_real_corpus() {
     // `.next().await` on a stream is iteration, not capping — this
     // real drain site must never be reported.
     let (file, line) = ("src/librarian/tools/reindex_derived.rs", 392usize);
+    // The pin is a bare line number: assert it still names the drain, so a moved line fails here
+    // with a message about the pin rather than passing for the wrong reason.
+    let drain_src = std::fs::read_to_string(repo_root().join(file))
+        .unwrap_or_else(|e| panic!("failed to read {file}: {e}"));
+    assert!(
+        drain_src
+            .lines()
+            .nth(line - 1)
+            .is_some_and(|l| l.contains(".next().await")),
+        "{file}:{line} no longer holds the `.next().await` drain: move the pin to its line"
+    );
     assert!(
         !all_sites.iter().any(|s| s.file == file && s.line == line),
         "{file}:{line} is a `.next().await` stream drain, not a cap — \

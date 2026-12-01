@@ -484,12 +484,17 @@ mod tests {
     async fn delete_removes_the_file_and_keeps_the_old_row() {
         let tmp = tempfile::tempdir().unwrap();
         let ctx = mk_ctx(tmp.path());
+        let file = std::fs::canonicalize(tmp.path())
+            .unwrap()
+            .join("docs/trackers/doomed.md");
+        assert!(file.exists(), "precondition: the document is in the tree");
 
         let v = delete::call(&ctx, serde_json::json!({"id": "doomed", "force": true}))
             .await
             .unwrap();
 
         assert_eq!(v["deleted"], true);
+        assert!(!file.exists(), "the file is gone");
         assert!(
             artifact::get(&ctx.catalog.lock(), ID).unwrap().is_some(),
             "the old row stays"
