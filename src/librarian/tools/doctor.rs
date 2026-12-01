@@ -3486,7 +3486,7 @@ fn check_frontmatter_id_matches_catalog(
     // Abstaining HERE is the whole guard, deliberately. A row that never becomes a
     // violation cannot reach the writer, so a second check inside `run_fix` would be
     // unreachable code — and an unreachable guard is one no planted violation can
-    // exercise, which is the failure recorded as `prompt-surface-compaction-session-log:F-5`.
+    // exercise, which is the failure recorded as `knowledge-prompt-surface-compaction-session-log:F-5`.
     // The two sibling fixes each carry their own registration guard because each has a
     // reachable path that needs one; this one does not.
     //

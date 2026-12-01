@@ -2656,7 +2656,7 @@ mod tests {
         }
     }
     /// `CLAUDE.md` rides into every session, so its size is a cost every session pays on every
-    /// turn, and nothing else prices an addition (`prompt-surface-compaction-session-log:F-14`).
+    /// turn, and nothing else prices an addition (`knowledge-prompt-surface-compaction-session-log:F-14`).
     ///
     /// **The budget is a decision, not a measurement of today.** A budget re-set to each new
     /// total is a ratchet that never brakes (`F-12` of the same log). So this number is lowered
