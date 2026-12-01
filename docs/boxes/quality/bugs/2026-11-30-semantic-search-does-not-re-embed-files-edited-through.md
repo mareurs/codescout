@@ -17,7 +17,7 @@ log:
 related: []
 severity: medium
 status_since: 2026-12-01
-unverified: 'Not run through a live MCP session: no real embedder, and no edit followed by a search on a built index. The unit tests drive run_project_sync_with, debounced_reindex and mark_file_dirty_for with a fake sync.'
+unverified: 'CLEARED 2026-12-01 for the sqlite-vec backend, n=1 per arm: a worktree binary (f3f1c66d9, debug build, default features) ran as an MCP stdio server on a 2-file project in /dev/shm with the local embedder at 127.0.0.1:48081. After index(action=build), edit_file changed a marker in src/alpha.rs and search_by_description showed the new text after 7.0 s; the server log shows "sync task succeeded added=1 deleted=1". With CODESCOUT_NO_AUTO_REINDEX=1 the new text did not show within 40 s. Not run: the Qdrant hybrid stack (server-stack feature), the reranker, a linked worktree, a large project.'
 ---
 
 **What happens:** After an agent edits a file with `edit_file`, `edit_code` or `create_file`, the next `semantic_search` queries the index as it was last built. It returns the old text of that file. The write tools still add the file to `dirty_files` (`Agent/mark_file_dirty_for`), but no production code reads that set for search.
@@ -34,4 +34,4 @@ unverified: 'Not run through a live MCP session: no real embedder, and no edit f
 
 **Landed (2026-12-01, branch `feat/auto-reindex-on-edit-20261201`, not yet in `experiments`):** the open question is answered with the first option, moved from search time to write time. `mark_file_dirty_for` starts one timer task per project root; after 5 s without a write the task runs the project sync (`src/agent/auto_reindex.rs`). `semantic_search` stays a pure read. Three commits matter for the cause: `02bb1b5c3` (the sync cleared the whole dirty set, so a write that landed mid-run was dropped), `6d511f06e` (the trigger), `7323f71c3` (the manual page). Switch off: `CODESCOUT_NO_AUTO_REINDEX`. It never builds a first index.
 
-**Resume:** run it through a live MCP session on a built index: edit a file with `edit_file`, wait 6 s, `search_by_description` for the new text. Then `fixed` with `codescout box bugs provenance <entry> <sha>` after the merge.
+**Resume:** the live run is done for the sqlite-vec backend (see `unverified`). Left: the same run on the Qdrant stack (`cargo rb` build) and in a linked worktree, then the integration gate, then `fixed` with `codescout box bugs provenance <entry> <sha>` after the merge.
