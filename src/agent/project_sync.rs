@@ -261,3 +261,53 @@ pub(crate) async fn run_project_sync(
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = None;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::retrieval::index_lock;
+
+    fn is_running(agent: &Agent) -> bool {
+        matches!(
+            *agent.indexing.lock().unwrap(),
+            IndexingState::Running { .. }
+        )
+    }
+
+    #[tokio::test]
+    async fn a_free_slot_is_claimed_and_left_running() {
+        let agent = Agent::new(None).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(agent.begin_project_sync("p-free", Some(dir.path())), Ok(()));
+        assert!(is_running(&agent), "a claimed slot reads Running");
+    }
+
+    #[tokio::test]
+    async fn a_running_slot_is_refused_and_stays_running() {
+        let agent = Agent::new(None).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        agent
+            .begin_project_sync("p-twice", Some(dir.path()))
+            .unwrap();
+        assert_eq!(
+            agent.begin_project_sync("p-twice", Some(dir.path())),
+            Err(BeginRefusal::AlreadyRunning)
+        );
+        assert!(is_running(&agent), "the first claim is not released");
+    }
+
+    #[tokio::test]
+    async fn a_lock_held_by_another_run_is_refused_and_the_slot_stays_idle() {
+        let agent = Agent::new(None).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let _held = index_lock::acquire_in(dir.path(), "p-held").unwrap();
+        assert_eq!(
+            agent.begin_project_sync("p-held", Some(dir.path())),
+            Err(BeginRefusal::HeldElsewhere(Some(std::process::id())))
+        );
+        assert!(
+            matches!(*agent.indexing.lock().unwrap(), IndexingState::Idle),
+            "a refused claim must not leave a stale state in the slot"
+        );
+    }
+}
