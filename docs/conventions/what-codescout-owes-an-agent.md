@@ -40,6 +40,6 @@ Figures marked *usage* come from `.codescout/usage.db` of this checkout, `client
 
 **The agent that talks to the user asks the questions; the subagent only explores.** Broken today: [[2026-12-01-the-onboarding-prompt-asks-the-user-five-times-and]].
 
-**A memory holds what the code and the docs do not say.** `language-patterns` holds general advice for each language, which a current model knows. *Usage:* 55 of 408 sessions (13%) read a memory by topic. The three topics read most hold the state of a work stream, and `architecture` was read 5 times. Nobody measured whether a read changed a result.
+**A memory holds what the code and the docs do not say.** `language-patterns` holds general advice for each language, which a current model knows. *Usage*, actors with at least 20 calls: 42 of 107 main sessions (39%) and 14 of 182 subagents (8%) read a memory; 3 of the 107 read `architecture`. An earlier window gave 63.8% and 8.9% ([[2026-11-23-baseline-memories-are-read-by-name-at-session-start-and]]). The topics read most hold the state of a work stream. Nobody measured whether a read changed a result.
 
 **The answer to "is this project onboarded" is one line.** Broken today: [[2026-12-01-onboarding-on-an-onboarded-project-prints-5-8-kb-and-lists]].
