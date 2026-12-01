@@ -1,13 +1,14 @@
 ---
 id: afaa9e16642a8da9
 kind: bug
-status: investigating
+status: wontfix
 title: Admission archive assumes every verified source/input is inside the worktree
 tags:
 - effort-steering
 - evidence-custody
 - cluster/unclassified
 topic: effort-steering
+closed: 2026-12-01
 opened: 2026-11-11
 owner: marius
 severity: medium

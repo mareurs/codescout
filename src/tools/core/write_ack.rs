@@ -282,7 +282,7 @@ mod tests {
 
     // ---- a LEAF that is itself a symlink: the ack flow follows the classifier -------------------
     //
-    // `docs/issues/2026-10-17-write-allowlist-canonicalizes-only-the-parent-so-a-leaf-symlink-or-a-missing-subdir-escapes.md`
+    // `docs/issues/archive/2026-10-17-write-allowlist-canonicalizes-only-the-parent-so-a-leaf-symlink-or-a-missing-subdir-escapes.md`
     //
     // The outside targets below do not exist and are never created: a DANGLING link names them, and
     // the classifier judges the path a write through it would create. They sit under `/var`, which

@@ -169,7 +169,7 @@ proc_state() {
 #
 # A session can have MORE THAN ONE codescout child: a /mcp spawns a replacement and the
 # harness does not always close the old one, which lives on with nobody talking to it
-# (docs/issues/2026-09-25-mcp-reconnect-can-leave-the-replaced-server-connected.md). The
+# (docs/issues/archive/2026-09-25-mcp-reconnect-can-leave-the-replaced-server-connected.md). The
 # session talks to the NEWEST, so that is the one reported, by start time. Until
 # 2026-09-25 this kept whichever child the glob visited last. The glob sorts lexically, so
 # a leaked stale server with a longer pid masked a current one, and the row read

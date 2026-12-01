@@ -161,7 +161,7 @@ eq "and counts rows that cannot answer for the summary" "yes" \
 echo
 echo "== a session with two codescout children =="
 # A /mcp can leave the replaced server alive beside its replacement
-# (docs/issues/2026-09-25-mcp-reconnect-can-leave-the-replaced-server-connected.md). The
+# (docs/issues/archive/2026-09-25-mcp-reconnect-can-leave-the-replaced-server-connected.md). The
 # stand-in session is a subshell whose two children are a copy of sleep named `codescout`,
 # the second started at least one clock tick after the first. The real scan runs over
 # the real /proc, and its entries for this subshell's pid are ours alone.

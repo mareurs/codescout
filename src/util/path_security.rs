@@ -10125,7 +10125,7 @@ EOF"#;
     }
     // ── a LEAF that is itself a symlink: the classifier judges where the write lands ────────────
     //
-    // `docs/issues/2026-10-17-write-allowlist-canonicalizes-only-the-parent-so-a-leaf-symlink-or-a-missing-subdir-escapes.md`
+    // `docs/issues/archive/2026-10-17-write-allowlist-canonicalizes-only-the-parent-so-a-leaf-symlink-or-a-missing-subdir-escapes.md`
     //
     // Every case builds its own canonical tree with the temp dir, home and cwd INJECTED
     // (`LeafTree::env`), so only the roots a case names can admit a write and nothing is read from

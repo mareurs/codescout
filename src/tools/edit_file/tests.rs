@@ -421,7 +421,7 @@ async fn edit_file_on_a_leaf_link_to_a_harmless_file_still_replaces_the_link_and
 /// the same `atomic_write` as the text grammar, so on an in-root link to a harmless file OUTSIDE the
 /// project it must also replace the link and spare the file it pointed at. The issue file lists this
 /// as run by a reviewer and never by the session that fixed the classifier.
-/// `docs/issues/2026-10-17-write-allowlist-canonicalizes-only-the-parent-so-a-leaf-symlink-or-a-missing-subdir-escapes.md`
+/// `docs/issues/archive/2026-10-17-write-allowlist-canonicalizes-only-the-parent-so-a-leaf-symlink-or-a-missing-subdir-escapes.md`
 #[cfg(unix)]
 #[tokio::test]
 async fn edit_file_heading_grammar_on_a_leaf_link_replaces_the_link_and_spares_the_victim() {
@@ -1814,7 +1814,7 @@ async fn create_file_overwrites_with_explicit_flag() {
 }
 
 /// A leaf symlink to a file outside the project, as a `create_file` target with `overwrite`.
-/// `docs/issues/2026-10-17-write-allowlist-canonicalizes-only-the-parent-so-a-leaf-symlink-or-a-missing-subdir-escapes.md`
+/// `docs/issues/archive/2026-10-17-write-allowlist-canonicalizes-only-the-parent-so-a-leaf-symlink-or-a-missing-subdir-escapes.md`
 /// recorded that only `edit_file` had been run against one. `create_file` reads the existing
 /// target (through the link) for its shrink guard, then writes through `atomic_write`, whose
 /// rename replaces the link: the victim keeps its bytes, the in-project path becomes a

@@ -1,10 +1,11 @@
 ---
 id: '96a60491203bc120'
 kind: bug
-status: investigating
+status: wontfix
 title: Pilot reserve charges cache reads as cache writes and aborts before repair
 tags:
 - cluster/unclassified
+closed: 2026-12-01
 opened: 2026-11-04
 owner: marius
 severity: high

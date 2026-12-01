@@ -218,7 +218,7 @@ def stamp_message(repo, text):
 def test_a_bare_co_author_token_is_named_on_stderr_and_left_in_place(repo):
     # 867546ab6 carried a Codex thread id here with no `codex:` prefix, and the guard reads a
     # bare token as a Claude session. The hook cannot tell the harness from the uuid, so it
-    # names the token and edits nothing (docs/issues/2026-11-06-codex-coauthor-trailer-missing-namespace.md).
+    # names the token and edits nothing (docs/issues/archive/2026-11-06-codex-coauthor-trailer-missing-namespace.md).
     text, result = stamp_message(
         repo, f"work\n\nCo-Authored-Session-Id: {OTHER}\n")
     assert f"Co-Authored-Session-Id: {OTHER}" in text

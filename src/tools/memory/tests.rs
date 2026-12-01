@@ -1895,7 +1895,7 @@ async fn read_refuses_a_topic_that_is_a_symlink_to_a_secret() {
 /// The memory store writes through `tempfile::NamedTempFile::persist`, not `atomic_write`, and no
 /// write classifier is consulted. The issue file lists a write onto a leaf link as never run. Whatever
 /// the store does with the link, it must not modify the file the link points at.
-/// `docs/issues/2026-10-17-write-allowlist-canonicalizes-only-the-parent-so-a-leaf-symlink-or-a-missing-subdir-escapes.md`
+/// `docs/issues/archive/2026-10-17-write-allowlist-canonicalizes-only-the-parent-so-a-leaf-symlink-or-a-missing-subdir-escapes.md`
 #[cfg(unix)]
 #[tokio::test]
 async fn a_memory_write_onto_a_leaf_link_never_modifies_the_file_it_points_at() {

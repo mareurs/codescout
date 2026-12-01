@@ -12090,7 +12090,7 @@ async fn edit_code_replace_splices_the_body_as_written_when_reindent_is_false() 
 }
 
 /// A leaf that is itself a symlink to a file OUTSIDE the project, as an `edit_code` target.
-/// `docs/issues/2026-10-17-write-allowlist-canonicalizes-only-the-parent-so-a-leaf-symlink-or-a-missing-subdir-escapes.md`
+/// `docs/issues/archive/2026-10-17-write-allowlist-canonicalizes-only-the-parent-so-a-leaf-symlink-or-a-missing-subdir-escapes.md`
 /// recorded that only `edit_file` had been run against one. The write goes through
 /// `atomic_write`, whose rename replaces the link rather than writing through it: the victim
 /// keeps its bytes and the in-project path becomes a regular file holding the edit.

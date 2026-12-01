@@ -765,7 +765,7 @@ The branch failed in 2 of 6 lane runs and `experiments` failed in 1 of 6, which 
 
 **Rests on:** A gate result is evidence about the tree it ran on. An intermittent test needs a rate on the base tree before a branch can be blamed for it or cleared of it.
 
-**Fix idea / Pointer:** `docs/issues/2026-11-12-lsp-external-write-tests-fail-intermittently-in-the-full-suite.md`
+**Fix idea / Pointer:** `docs/issues/archive/2026-11-12-lsp-external-write-tests-fail-intermittently-in-the-full-suite.md`
 
 ---
 

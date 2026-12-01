@@ -14,7 +14,7 @@ closed: 2026-11-03
 opened: 2026-08-31
 owner: marius
 related:
-- docs/issues/2026-08-31-cross-account-agents-cannot-see-each-other.md
+- docs/issues/archive/2026-08-31-cross-account-agents-cannot-see-each-other.md
 severity: medium
 ---
 
@@ -83,7 +83,7 @@ thing. The working tree is the shared mutable state, and `git add` has no notion
 "mine".
 
 This is the write-side twin of
-`docs/issues/2026-08-31-cross-account-agents-cannot-see-each-other.md`. That file is about
+`docs/issues/archive/2026-08-31-cross-account-agents-cannot-see-each-other.md`. That file is about
 **discovery** — a session cannot enumerate who else might write. This one is about what
 happens once one of them does: discovery would have let this session *know*, but even a
 fully-informed peer running `git add -A` would still have captured these files. The two

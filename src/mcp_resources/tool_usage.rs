@@ -506,7 +506,7 @@ mod tests {
     /// The recorder is mounted on the MCP server boundary, so every count in this
     /// report is a count over codescout MCP calls only. A zero for a native tool
     /// would otherwise read as "never used" rather than "never recorded".
-    /// docs/issues/2026-09-01-tool-call-recorder-cannot-see-the-arm-under-evaluation.md
+    /// docs/issues/archive/2026-09-01-tool-call-recorder-cannot-see-the-arm-under-evaluation.md
     const EXPECTED_SCOPE: &str = "codescout MCP calls only; native harness tools \
         (Read, Grep, Glob, Bash, Agent, WebFetch) are not recorded";
 

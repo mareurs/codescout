@@ -171,4 +171,4 @@ Each ruling states what was decided and what it costs if wrong.
 | Second merge (`experiments` at `c7b80749d`) | The lean lane failed two peer LSP tests. The default lane passed. |
 | Third merge (`experiments` at `56b3eb525`) | The lean lane passed. The default lane failed one peer LSP test. |
 
-The LSP failures are tracked in `docs/issues/2026-11-12-lsp-external-write-tests-fail-intermittently-in-the-full-suite.md` and in session-log entry F-13.
+The LSP failures are tracked in `docs/issues/archive/2026-11-12-lsp-external-write-tests-fail-intermittently-in-the-full-suite.md` and in session-log entry F-13.

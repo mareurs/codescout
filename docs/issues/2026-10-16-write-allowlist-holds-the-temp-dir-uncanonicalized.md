@@ -78,7 +78,7 @@ SHAs and change if the commits are rebased or cherry-picked, so re-cite after la
   dir or project root was refused. Measured against `299395e5` with a symlinked TMPDIR:
   `classify_in_project_is_allowed` and `create_text_file_creates_parent_dirs` went green -> red under
   `4915b443` alone. It now resolves through the deepest existing ancestor. This also closed shape 2 of
-  `docs/issues/2026-10-17-write-allowlist-canonicalizes-only-the-parent-so-a-leaf-symlink-or-a-missing-subdir-escapes.md`,
+  `docs/issues/archive/2026-10-17-write-allowlist-canonicalizes-only-the-parent-so-a-leaf-symlink-or-a-missing-subdir-escapes.md`,
   a real escape (`create_file` wrote outside the project root through a symlinked directory).
 - Review follow-ups. `9bad4fac` injects home and cwd (`WriteEnv`) with no behaviour change; `abdb0b03`
   then fixes what the review found in `2c71a473`:
@@ -92,7 +92,7 @@ SHAs and change if the commits are rebased or cherry-picked, so re-cite after la
   - **L1** (superseded for the temp site by MED-3 below): `abdb0b03` refused the temp root and the cwd
     root when they are an ANCESTOR of the canonical `$HOME`, not only equal to it. `validate_approve_path`
     is NOT changed (it still tests equality with `$HOME` alone): follow-up, see
-    `docs/issues/2026-10-17-write-allowlist-canonicalizes-only-the-parent-so-a-leaf-symlink-or-a-missing-subdir-escapes.md`.
+    `docs/issues/archive/2026-10-17-write-allowlist-canonicalizes-only-the-parent-so-a-leaf-symlink-or-a-missing-subdir-escapes.md`.
   - **L1 consequence at `abdb0b03`, measured and then reversed for the temp site**: refusing a temp root
     above `$HOME` failed `write_to_tmp_allowed` with `HOME=<s>/homelink` (symlink to `<s>/T/realhome`) and
     `TMPDIR=<s>/T`, and a sandbox with `HOME=$TMPDIR/home` lost scratch writes. It was also undone by
@@ -190,7 +190,7 @@ All in `src/util/path_security.rs`, none mutating `TMPDIR`, `HOME` or the cwd (t
 ## Resume
 
 Nothing for the temp-dir root. Open follow-up: a leaf that is itself a symlink, filed in
-`docs/issues/2026-10-17-write-allowlist-canonicalizes-only-the-parent-so-a-leaf-symlink-or-a-missing-subdir-escapes.md`.
+`docs/issues/archive/2026-10-17-write-allowlist-canonicalizes-only-the-parent-so-a-leaf-symlink-or-a-missing-subdir-escapes.md`.
 
 ## References
 

@@ -18,7 +18,7 @@ severity: high
 
 ## Summary
 
-Independent review of the isolated Codex publish-hold extension found that its copied legacy lookup policy treated a broken loose hold ref as absent. Push with CODESCOUT_PUSH_ACK=all passed, and release printed no hold with exit 0. The existing Claude push limitation is already KNOWN in docs/issues/2026-09-06-a-push-publishes-commits-their-author-was-withholding.md; this record tracks preventing that error policy from extending into the new Codex namespace and release path.
+Independent review of the isolated Codex publish-hold extension found that its copied legacy lookup policy treated a broken loose hold ref as absent. Push with CODESCOUT_PUSH_ACK=all passed, and release printed no hold with exit 0. The existing Claude push limitation is already KNOWN in docs/issues/archive/2026-09-06-a-push-publishes-commits-their-author-was-withholding.md; this record tracks preventing that error policy from extending into the new Codex namespace and release path.
 
 ## Class fit
 

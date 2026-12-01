@@ -35,7 +35,7 @@
 # Native-provenance fence state (counter + lock): runtime files codescout writes into the active
 # project's .codescout/. Unignored they were untracked in every worktree a write tool ran in, and
 # `git worktree remove` refuses a worktree with untracked files. See
-# docs/issues/2026-11-12-git-worktree-remove-refuses-after-codescout-and-agent-briefs-leave-untracked-files-in-a-worktree.md
+# docs/issues/archive/2026-11-12-git-worktree-remove-refuses-after-codescout-and-agent-briefs-leave-untracked-files-in-a-worktree.md
 /.codescout/native-provenance-v1.counter
 /.codescout/native-provenance-v1.lock
 # The same files again, for any crate with its own .codescout/ (one activated as its own project).

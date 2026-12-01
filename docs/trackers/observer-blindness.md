@@ -534,7 +534,7 @@ lean lane has replaced it; and `./scripts/gate.sh` — the leading form in that 
 writes the shared path at all. **What this condition does NOT cover, said
 because the two are easy to conflate:** the concurrency hole in that same guarantee — a
 peer's lean-lane build landing inside your own lane's run phase — is a separate live record
-(`docs/issues/2026-09-14-the-gate-ordering-guarantee-is-false-under-concurrency.md`), and is
+(`docs/issues/archive/2026-09-14-the-gate-ordering-guarantee-is-false-under-concurrency.md`), and is
 not what reopens this entry. This one is about the documented ORDER; that one is about the
 order being insufficient.
 
@@ -2416,7 +2416,7 @@ Raised by sessionId `b0b9bc40-5358-4a44-b342-a2a71dc50fad`, who named the two-la
 
 ### Second instance, 2026-09-13 — the founding instance PREDICTED the middle state; this one COUNTS it
 
-Instance: `docs/issues/2026-09-06-a-push-publishes-commits-their-author-was-withholding.md`
+Instance: `docs/issues/archive/2026-09-06-a-push-publishes-commits-their-author-was-withholding.md`
 § *Instance 2026-09-13*. 80 unpushed commits, five live sessions, one operator's authorisation.
 All four foreign authors were messaged before the push and **all four replied**. Outcome:
 **one** operator consulted, **59** foreign commits published, **three** replies landing in this

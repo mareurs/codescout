@@ -1,13 +1,13 @@
 ---
 id: b8c35dc28bd3e8dd
 kind: bug
-status: open
+status: wontfix
 title: '--setting-sources local skips the project CLAUDE.md, so eval arms never saw the task CLAUDE.md'
 owners:
 - marius
 tags:
 - cluster/declared-not-wired
-closed: null
+closed: 2026-12-01
 opened: 2026-11-04
 related:
 - cffe594cbf26fd72

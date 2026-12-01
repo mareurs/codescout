@@ -4,7 +4,7 @@ opened: 2026-10-17
 closed: 2026-10-17
 severity: high
 owner: marius
-related: [docs/issues/2026-10-17-write-allowlist-canonicalizes-only-the-parent-so-a-leaf-symlink-or-a-missing-subdir-escapes.md, docs/issues/archive/2026-08-31-atomic-write-tmp-path-collides-across-same-stem-files.md]
+related: [docs/issues/archive/2026-10-17-write-allowlist-canonicalizes-only-the-parent-so-a-leaf-symlink-or-a-missing-subdir-escapes.md, docs/issues/archive/2026-08-31-atomic-write-tmp-path-collides-across-same-stem-files.md]
 tags:
 - cluster/unclassified
 unverified: 'Windows behaviour of CREATE_NEW against a planted reparse point was not run; no end-to-end plant was run against edit_file, edit_markdown or memory writes (read from callers). The fix SHAs recorded here are those of the review branch and may not survive a rebase: use the patch-ids.'
@@ -239,5 +239,5 @@ reach `atomic_write` (read from the callers); memory TOPIC writes do not (they u
 
 ## References
 
-- `docs/issues/2026-10-17-write-allowlist-canonicalizes-only-the-parent-so-a-leaf-symlink-or-a-missing-subdir-escapes.md`
+- `docs/issues/archive/2026-10-17-write-allowlist-canonicalizes-only-the-parent-so-a-leaf-symlink-or-a-missing-subdir-escapes.md`
 - `docs/issues/archive/2026-08-31-atomic-write-tmp-path-collides-across-same-stem-files.md`

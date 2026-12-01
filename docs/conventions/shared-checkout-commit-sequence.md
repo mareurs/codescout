@@ -348,7 +348,7 @@ The native pre-commit dispatcher, `scripts/pre-commit-run.sh`, also refuses comm
   different case from the hold's is not matched. (The ack comparison is the exception: it ignores case.)
 
 The record is in
-`docs/issues/2026-09-06-a-push-publishes-commits-their-author-was-withholding.md`.
+`docs/issues/archive/2026-09-06-a-push-publishes-commits-their-author-was-withholding.md`.
 
 ## The empty intersection, which no sequence fixes
 

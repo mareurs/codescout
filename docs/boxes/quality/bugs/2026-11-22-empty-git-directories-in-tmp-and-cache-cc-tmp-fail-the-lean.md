@@ -74,4 +74,4 @@ Ask whoever runs sessions on this machine whether something creates `.git` at th
 
 - SDD report `task-5-report.md`, concern 4, in the git-ignored workspace `.superpowers/sdd/2026-11-19-memory-intent-core-step-1/`
 - `docs/trackers/issue-clusters/IC-5-repro-env-diverges-from-gate-env.md`
-- Possible duplicate of `docs/issues/2026-11-19-targeted-cargo-test-fails-under-the-ambient-tmpdir-that-the-gate-avoids.md` (a peer's file: the same ambient `TMPDIR`, with a `.git` directory at its root); not merged, since the peer's file says it did not tie every failing test to that directory.
+- Possible duplicate of `docs/issues/archive/2026-11-19-targeted-cargo-test-fails-under-the-ambient-tmpdir-that-the-gate-avoids.md` (a peer's file: the same ambient `TMPDIR`, with a `.git` directory at its root); not merged, since the peer's file says it did not tie every failing test to that directory.

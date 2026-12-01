@@ -43,7 +43,7 @@ use tempfile::TempDir;
 /// alive, so leaking them is not free.
 ///
 /// `cluster/transient-shared-state-lies-to-readers` —
-/// `docs/issues/2026-09-14-the-gate-ordering-guarantee-is-false-under-concurrency.md`
+/// `docs/issues/archive/2026-09-14-the-gate-ordering-guarantee-is-false-under-concurrency.md`
 fn pinned_binary() -> &'static std::path::Path {
     static PIN: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
     PIN.get_or_init(|| {

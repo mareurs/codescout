@@ -109,7 +109,7 @@ eq "neither stale says nothing at all"          "" "$(bash "$SRC" --remedy 0 0)"
 
 echo
 echo "== the second axis: CONN =="
-# docs/issues/2026-09-25-mcp-reconnect-can-leave-the-replaced-server-connected.md. A /mcp
+# docs/issues/archive/2026-09-25-mcp-reconnect-can-leave-the-replaced-server-connected.md. A /mcp
 # can leave the replaced server alive with its stdin open and nobody sending requests.
 # STATUS is about the binary, so on a live binary it said `current`. Driven through
 # `--conn`, which calls the same mark_superseded the live loop does. Input lines are

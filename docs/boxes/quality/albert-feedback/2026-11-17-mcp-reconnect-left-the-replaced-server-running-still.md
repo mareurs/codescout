@@ -25,6 +25,6 @@ Source: Albert's batch `albert-feedback-2026-11-part1`, finding A-003, reported 
 
 **Cost:** None for the work itself: one idle server's memory, and some confusion about which server the session uses.
 
-**Known?** Yes: `docs/issues/2026-09-25-mcp-reconnect-can-leave-the-replaced-server-connected.md` (status mitigated; the leak is attributed to the harness; the upstream report is not filed). This entry adds a data point: it still happens on Claude Code 2.1.325, while that file measured 2.1.282. The data point is recorded in that file's Evidence section (2026-11-16).
+**Known?** Yes: `docs/issues/archive/2026-09-25-mcp-reconnect-can-leave-the-replaced-server-connected.md` (status mitigated; the leak is attributed to the harness; the upstream report is not filed). This entry adds a data point: it still happens on Claude Code 2.1.325, while that file measured 2.1.282. The data point is recorded in that file's Evidence section (2026-11-16).
 
 **Idea:** File the drafted upstream report. The version range now spans 2.1.282 to 2.1.325.

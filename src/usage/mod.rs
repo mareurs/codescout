@@ -12,7 +12,7 @@ pub(crate) mod observed;
 /// writer. A zero for one of those reads as "never used" when the truth is "never
 /// recorded". One constant so the readers (`doctor://tool-usage`, the dashboard
 /// `/api/usage`) cannot drift apart.
-/// docs/issues/2026-09-01-tool-call-recorder-cannot-see-the-arm-under-evaluation.md
+/// docs/issues/archive/2026-09-01-tool-call-recorder-cannot-see-the-arm-under-evaluation.md
 pub const RECORDER_SCOPE: &str = "codescout MCP calls only; native harness tools \
     (Read, Grep, Glob, Bash, Agent, WebFetch) are not recorded";
 

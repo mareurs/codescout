@@ -1,11 +1,12 @@
 ---
 id: '2622024ed547c915'
 kind: bug
-status: open
+status: wontfix
 title: Shared checkout gate fails onboarding block-count and librarian path assertions during hint-authority audit
 tags:
 - cluster/unclassified
 - verification
+closed: 2026-12-01
 opened: 2026-11-04
 owner: marius
 severity: medium

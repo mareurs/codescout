@@ -1255,7 +1255,7 @@ async fn a_focused_member_does_not_double_the_prefix() {
 /// `beta`. `beta`'s directory is not under the focused root (`crates/alpha`), so the prefix is the
 /// path from the focused root to it: `../beta`. The hit then opens with `read_file`, which resolves
 /// a relative path against the focused root, as the tool's documentation says.
-/// BUG docs/issues/2026-11-08-semantic-search-sibling-member-project-id-returns-member-relative-paths-and-the-call-site-is-untested.md
+/// BUG docs/issues/archive/2026-11-08-semantic-search-sibling-member-project-id-returns-member-relative-paths-and-the-call-site-is-untested.md
 #[tokio::test]
 async fn sibling_member_hits_resolve_against_the_focused_root() {
     let (_host, root) = two_member_workspace();
@@ -1306,7 +1306,7 @@ fn relative_path_between_climbs_out_of_the_first_directory_and_descends_into_the
 }
 /// The page `SemanticSearch::call` returns, for a session focused on member `alpha`, as the
 /// `file_path` of its one hit. The store keeps the hit relative to `crates/beta`.
-/// BUG docs/issues/2026-11-08-semantic-search-sibling-member-project-id-returns-member-relative-paths-and-the-call-site-is-untested.md
+/// BUG docs/issues/archive/2026-11-08-semantic-search-sibling-member-project-id-returns-member-relative-paths-and-the-call-site-is-untested.md
 async fn page_path_for_a_beta_hit(input: serde_json::Value, is_library: bool) -> String {
     let (_host, root) = two_member_workspace();
     let agent = Agent::new(Some(root.clone())).await.unwrap();

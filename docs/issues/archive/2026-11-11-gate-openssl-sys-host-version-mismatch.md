@@ -1,10 +1,11 @@
 ---
 id: '59194cab7289f3f8'
 kind: bug
-status: investigating
+status: wontfix
 title: Research gate cannot build openssl-sys against host OpenSSL4.1
 tags:
 - cluster/unclassified
+closed: 2026-12-01
 opened: 2026-11-11
 owner: marius
 severity: high

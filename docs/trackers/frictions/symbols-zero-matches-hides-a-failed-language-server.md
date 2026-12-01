@@ -43,7 +43,7 @@ Calls in the next three, same session and agent (of 70 rows): `run_command` 29, 
 
 ## Known
 
-- `docs/issues/2026-11-02-a-second-client-that-spawns-a-rust-mux-loses-the-lock-race-and-fails-the-start-instead-of-connecting-to-the-winner.md` (mitigated): the mux-lock cause.
+- `docs/issues/archive/2026-11-02-a-second-client-that-spawns-a-rust-mux-loses-the-lock-race-and-fails-the-start-instead-of-connecting-to-the-winner.md` (mitigated): the mux-lock cause.
 - `docs/issues/archive/2026-06-11-mux-failure-masks-rocksdb-lock-collision.md` (fixed): the same masking class.
 - The "answered with null" variant: not checked against the ledger. [[2026-11-10-edit-code-was-retried-ten-times-on-a-null-documentsymbol:FR-12]] covers the `edit_code` side of the same null.
 

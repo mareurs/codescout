@@ -1,12 +1,13 @@
 ---
 id: d06194e58297a768
 kind: bug
-status: open
+status: wontfix
 title: External prepared-entry native profile check admits conflicting equals-form Docker options
 tags:
 - cluster/unclassified
 - evaluation
 - runtime
+closed: 2026-12-01
 opened: 2026-11-05
 owner: marius
 severity: medium

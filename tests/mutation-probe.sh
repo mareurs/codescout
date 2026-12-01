@@ -264,7 +264,7 @@ has  "10 names how many were selected" "$OUT" "2 test(s) selected over 1 'runnin
 
 # 10b. The count is a SUM over every `running N tests` line, and the label says so.
 #      A nested harness or an ignored test is in the sum, so "ran" would overstate it
-#      (docs/issues/2026-11-10-mutation-probe-counts-nested-and-ignored-tests-as-executed.md).
+#      (docs/issues/archive/2026-11-10-mutation-probe-counts-nested-and-ignored-tests-as-executed.md).
 R=$(newrepo)
 run "$R" "$SID" --shared --file src/lib.rs --find 'guard();' --replace '' \
     -- sh -c 'echo "running 2 tests"; echo "running 1 test"; echo "test result: ok. 2 passed; 0 failed; 1 ignored"; exit 0'

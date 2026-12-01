@@ -23,7 +23,7 @@ reconnect.
 **Cost:** none for the work itself; one idle server's memory, and some confusion about which
 server the session uses.
 
-**Known?** Yes: `docs/issues/2026-09-25-mcp-reconnect-can-leave-the-replaced-server-connected.md`
+**Known?** Yes: `docs/issues/archive/2026-09-25-mcp-reconnect-can-leave-the-replaced-server-connected.md`
 (status mitigated; the leak is attributed to the harness, the upstream report not filed). This adds
 a data point: still happens on Claude Code 2.1.325 (that file measured 2.1.282).
 

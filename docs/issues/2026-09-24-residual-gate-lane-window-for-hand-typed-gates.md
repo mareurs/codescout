@@ -10,20 +10,20 @@ no_fix_commit: 'The mitigation is a decision and a measurement, not a code chang
 opened: 2026-09-24
 owner: marius
 related:
-- docs/issues/2026-09-14-the-gate-ordering-guarantee-is-false-under-concurrency.md
+- docs/issues/archive/2026-09-14-the-gate-ordering-guarantee-is-false-under-concurrency.md
 - docs/issues/archive/2026-08-30-shared-target-dir-feature-clobber-reds-the-cli-tests.md
 severity: low
 ---
 
 ## Summary
 
-Remaining work split out of `docs/issues/2026-09-14-the-gate-ordering-guarantee-is-false-under-concurrency.md`, `docs/issues/archive/2026-08-30-shared-target-dir-feature-clobber-reds-the-cli-tests.md`, whose `unverified:` caveat named it and was, until this file, the only surface reporting it. Routed here on 2026-09-24 so the open-bug query reaches it: the parent caveat now opens `TRACKED <this file's id>`, and `doctor`'s `terminal_status_with_caveat` reports the parent again if this file closes or moves without the work.
+Remaining work split out of `docs/issues/archive/2026-09-14-the-gate-ordering-guarantee-is-false-under-concurrency.md`, `docs/issues/archive/2026-08-30-shared-target-dir-feature-clobber-reds-the-cli-tests.md`, whose `unverified:` caveat named it and was, until this file, the only surface reporting it. Routed here on 2026-09-24 so the open-bug query reaches it: the parent caveat now opens `TRACKED <this file's id>`, and `doctor`'s `terminal_status_with_caveat` reports the parent again if this file closes or moves without the work.
 
 **The work:** Close the cli_doc/lean-lane race for sessions that run the four gate commands by hand (per-session CARGO_TARGET_DIR is only applied by scripts/gate.sh).
 
 ## Parent caveat, verbatim
 
-`docs/issues/2026-09-14-the-gate-ordering-guarantee-is-false-under-concurrency.md` (status `mitigated`):
+`docs/issues/archive/2026-09-14-the-gate-ordering-guarantee-is-false-under-concurrency.md` (status `mitigated`):
 
 > The race itself is NOT closed -- only its legibility, and its arming for whoever runs scripts/gate.sh. cli_doc now names the cause instead of reading as the reader's own feature-gating regression, and the gate lanes build in a per-session CARGO_TARGET_DIR keyed on CLAUDE_CODE_SESSION_ID. WHAT REMAINS IS ADOPTION, NOT A DECISION -- the earlier form of this field named direction 1 as an unmade operator call, and a scoped variant of it shipped in 58b6bafc; four sessions had adopted it by 2026-09-15, 61 G across four isolated trees. A session that types the four commands by hand still shares target/ and can still replace target/debug/codescout inside another lane's run phase, so the script is a mechanism for whoever runs it and a policy for everyone else. RETRACTED 2026-09-15: this field previously named tests/cross_process_write_lock.rs and tests/librarian/mcp_integration.rs as carrying the same by-path exposure. Neither does -- mcp_integration is #[ignore]d against a binary the 2026-05-16 dissolution deleted, and cross_process_write_lock declares no required-features so it runs in both lanes and passes against a lean binary (measured, 5.04s). cli_doc is the only detector this corpus can have, which is why it must never be made to skip. Measured cost of the isolated lanes, first cold run: 13 G and 3m10s, against 358 G free and a 113 G shared tree.
 
@@ -49,5 +49,5 @@ So hand-typed gate commands are about 0.1% of the cargo traffic. The window in `
 
 ## References
 
-- `docs/issues/2026-09-14-the-gate-ordering-guarantee-is-false-under-concurrency.md` — parent
+- `docs/issues/archive/2026-09-14-the-gate-ordering-guarantee-is-false-under-concurrency.md` — parent
 - `docs/issues/archive/2026-08-30-shared-target-dir-feature-clobber-reds-the-cli-tests.md` — parent

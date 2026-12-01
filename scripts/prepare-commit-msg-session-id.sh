@@ -116,7 +116,7 @@ fi
 # A BARE `Co-Authored-Session-Id:` TOKEN. The guard resolves a token with no `codex:` or
 # `claude-code:` prefix to a CLAUDE hold ref (`publish_hold_ref`), on purpose: legacy trailers are
 # bare Claude ids. A Codex thread id written bare is therefore read as a Claude session, and its
-# hold is looked up in the wrong namespace (867546ab6; docs/issues/2026-11-06-codex-coauthor-trailer-missing-namespace.md).
+# hold is looked up in the wrong namespace (867546ab6; docs/issues/archive/2026-11-06-codex-coauthor-trailer-missing-namespace.md).
 # A uuid does not name its harness, so this cannot tell a legacy Claude id from a mistaken Codex
 # one. It NAMES the token and changes nothing, like the Session-Id check above: stderr here is the
 # committing session's own output, and that session can amend the message. Only the final

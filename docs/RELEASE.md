@@ -377,7 +377,7 @@ substitute.
 - **In a linked worktree, the unit's own checks are the targeted tests (`scripts/with-slot.sh cargo test …`), and the gate runs once, at integration** (§ Integrating a Branch into a Moving `experiments`). Operator decision 2026-11-21, for now: one gate run takes 9 to 11 minutes. What this gives up, and why the integration gate stays, is in [`conventions/gate-ordering.md`](conventions/gate-ordering.md) § *A linked worktree gates once, at integration*. No rate of reds at the integration gate was measured before the change, so there is no baseline to revert on. Record one before you argue either way.
 - **Memory, tracker and doc edits are units too.** Commit them when written, by pathspec, as for code.
 - **Commit only your own paths**, by the sequence in `docs/conventions/shared-checkout-commit-sequence.md`. This rule is about when to commit, not what: it never licenses a broad `git add`.
-- **Push only when asked.** A push publishes every commit on the branch, including those a peer was withholding (`docs/issues/2026-09-06-a-push-publishes-commits-their-author-was-withholding.md`). Accumulate local commits; when asked, push by refspec.
+- **Push only when asked.** A push publishes every commit on the branch, including those a peer was withholding (`docs/issues/archive/2026-09-06-a-push-publishes-commits-their-author-was-withholding.md`). Accumulate local commits; when asked, push by refspec.
 
 ## Chained Git Commands — End With a State-Check
 

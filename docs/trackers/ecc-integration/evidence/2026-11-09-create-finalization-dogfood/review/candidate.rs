@@ -561,7 +561,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // A failed write attempts to take the catalog row back (`undo_failed_create`): it was written above,
     // so without this a full disk or a quota error leaves a row for a missing or empty file, and
     // the next create of the path is refused as "path exists".
-    // docs/issues/2026-10-29-artifact-create-partial-filesystem-failure.md
+    // docs/issues/archive/2026-10-29-artifact-create-partial-filesystem-failure.md
     let written = (|| -> std::io::Result<()> {
         if let Some(parent) = full.parent() {
             std::fs::create_dir_all(parent)?;

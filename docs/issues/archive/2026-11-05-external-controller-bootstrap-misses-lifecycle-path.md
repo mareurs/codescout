@@ -1,11 +1,12 @@
 ---
 id: f6eef24a60b8698e
 kind: bug
-status: open
+status: wontfix
 title: New external pilot controller bootstrap omits the lifecycle import directory
 tags:
 - cluster/unclassified
 - evaluation
+closed: 2026-12-01
 opened: 2026-11-05
 severity: low
 ---

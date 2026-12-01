@@ -84,7 +84,7 @@
 #   STATUS answers "is this the binary on disk?". It cannot answer "is anyone connected?",
 #   and the two come apart. A `/mcp` spawns a new server, but the harness does not always
 #   close the old one's stdin, so the old process lives on with nobody to send it a request
-#   (docs/issues/2026-09-25-mcp-reconnect-can-leave-the-replaced-server-connected.md). On a
+#   (docs/issues/archive/2026-09-25-mcp-reconnect-can-leave-the-replaced-server-connected.md). On a
 #   live binary it read `current` here, the one label guaranteed to stop a reader looking.
 #   CONN marks a server:
 #     live        the NEWEST server under a Claude Code session: the one it talks to
@@ -233,7 +233,7 @@ remedy() {
         echo "does, and the session's live server is unaffected. Killing one is the operator's"
         echo "call for that session. Before doing it, check that its stdin peer is still the"
         echo "session's claude process and that a newer server is live:"
-        echo "docs/issues/2026-09-25-mcp-reconnect-can-leave-the-replaced-server-connected.md."
+        echo "docs/issues/archive/2026-09-25-mcp-reconnect-can-leave-the-replaced-server-connected.md."
     fi
     if [ "$stale_muxes" -gt 0 ]; then
         echo "MUXES: no action, and there is no session to reconnect. A mux is spawned by a"

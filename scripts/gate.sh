@@ -4,7 +4,7 @@
 # lane cannot be corrupted by — or corrupt — another session sharing this checkout.
 #
 # WHY THIS EXISTS, and why ordering the lanes correctly is not enough.
-# `docs/issues/2026-09-14-the-gate-ordering-guarantee-is-false-under-concurrency.md`
+# `docs/issues/archive/2026-09-14-the-gate-ordering-guarantee-is-false-under-concurrency.md`
 #
 #   Measured 2026-09-14, with the control that makes it a measurement: cargo holds
 #   `target/debug/.cargo-lock` through the BUILD phase (holder pid observed on four

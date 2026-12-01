@@ -2340,7 +2340,7 @@ pub trait Tool: Send + Sync {
     /// property. Task 7 of the parameter-alias-collapse plan owes an
     /// `every_declared_alias_is_absent_from_the_schema` guard in `src/server.rs`
     /// to enforce that; as of this task (Task 3) it does not exist yet — see
-    /// `docs/issues/2026-09-02-a-doc-comment-announcing-unbuilt-work-outlives-the-work.md`
+    /// `docs/issues/archive/2026-09-02-a-doc-comment-announcing-unbuilt-work-outlives-the-work.md`
     /// for why this note names the gap in the future tense rather than the present.
     ///
     /// Defaults to empty: a tool opts in.

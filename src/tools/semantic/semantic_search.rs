@@ -1403,7 +1403,7 @@ fn has_explicit_project_id(input: &Value) -> bool {
 ///
 /// A function of its own so that a test reaches this decision with hits it supplies:
 /// `SemanticSearch::call` builds its retrieval client from the environment and has no seam for one.
-/// docs/issues/2026-11-08-semantic-search-sibling-member-project-id-returns-member-relative-paths-and-the-call-site-is-untested.md
+/// docs/issues/archive/2026-11-08-semantic-search-sibling-member-project-id-returns-member-relative-paths-and-the-call-site-is-untested.md
 pub(crate) async fn rooted_search_response(
     ctx: &ToolContext,
     input: &Value,

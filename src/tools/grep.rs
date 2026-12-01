@@ -1872,7 +1872,7 @@ mod tests {
         if let Some(found) = ambient_git_above(dir.path()) {
             panic!(
                 "this test needs a directory with no `.git` or `.jj` above it, but `{}` holds one (the tempdir is `{}`). \
-             Another process may have put it there; see docs/issues/2026-09-24-grep-outside-git-repo-tests-flaked-once-in-the-default-lane.md",
+             Another process may have put it there; see docs/issues/archive/2026-09-24-grep-outside-git-repo-tests-flaked-once-in-the-default-lane.md",
                 found.display(),
                 dir.path().display()
             );

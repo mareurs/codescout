@@ -40,7 +40,7 @@ Top non-success messages in the window: shell-on-source refusal on `run_command`
 
 ### 3. Rust mux lock failures: 15 in 8 days, falling
 
-15 rust `lsp_events` rows failed with "another mux instance holds the lock" (9, 2, 2, 1, 1 per day from 2026-10-28), against 229 successes, each failed start taking 1,028 to 1,144 ms. Cause not established. Filed as `docs/issues/2026-11-02-a-second-client-that-spawns-a-rust-mux-loses-the-lock-race-and-fails-the-start-instead-of-connecting-to-the-winner.md`; the parent bug (`2026-10-17-mux-connect-path-lock-races.md`) was marked `fixed` while this race stayed open, so it was invisible to the open-bug query.
+15 rust `lsp_events` rows failed with "another mux instance holds the lock" (9, 2, 2, 1, 1 per day from 2026-10-28), against 229 successes, each failed start taking 1,028 to 1,144 ms. Cause not established. Filed as `docs/issues/archive/2026-11-02-a-second-client-that-spawns-a-rust-mux-loses-the-lock-race-and-fails-the-start-instead-of-connecting-to-the-winner.md`; the parent bug (`2026-10-17-mux-connect-path-lock-races.md`) was marked `fixed` while this race stayed open, so it was invisible to the open-bug query.
 
 Other LSP failures in the window: java, 21 "LSP server disconnected" (last 2026-10-31); kotlin, a run of "mux process failed to start" rows on 2026-10-30 whose stored error is the server's stderr banner (`Picked up JAVA_TOOL_OPTIONS`), so the real cause is not in the row. Not investigated.
 
@@ -98,10 +98,10 @@ The lowest first-retry success is `worktree_activate_required` (77%). This is no
 
 ### 12. Filed from this audit (nothing fixed)
 
-- `docs/issues/2026-11-02-a-second-client-that-spawns-a-rust-mux-loses-the-lock-race-and-fails-the-start-instead-of-connecting-to-the-winner.md` (id `8e6268a0577ff543`)
+- `docs/issues/archive/2026-11-02-a-second-client-that-spawns-a-rust-mux-loses-the-lock-race-and-fails-the-start-instead-of-connecting-to-the-winner.md` (id `8e6268a0577ff543`)
 - `docs/issues/archive/2026-11-02-edit-file-replace-all-answers-a-bare-ok-with-no-count-of-the-sites-it-replaced.md` (`0a2b075281ab6c82`; fixed at `f77ac83c9`)
 - `docs/issues/archive/2026-11-02-119-non-success-rows-carry-no-err-family-after-the-three-shape-fix.md` (`5da4c4cdf95bf3c4`; fixed at `423d812b4`, measured afterwards: 52 NULL rows of 1,130 instead of 119 of 1,113)
-- `docs/issues/2026-11-02-call-graph-fails-with-a-bare-disk-io-error-and-the-rows-record-no-input.md` (`cd85dbae70c76670`)
+- `docs/issues/archive/2026-11-02-call-graph-fails-with-a-bare-disk-io-error-and-the-rows-record-no-input.md` (`cd85dbae70c76670`)
 - friction `U-52` in `docs/trackers/codescout-usage-frictions.md`
 - evidence added to the open bug `35bcf086deeb7cbe` (the null `documentSymbol` window), under its Resume section
 - `docs/issues/archive/2026-11-02-doc-by-id-fails-with-a-bare-enoent-when-the-catalog-row-points-into-a-removed-worktree.md` (`c7777ef798c5361f`; fixed at `d1b47ab5b`)

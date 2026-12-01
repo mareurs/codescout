@@ -155,7 +155,7 @@ text says so — which is § *The class: a limit read off the default form* once
 here being read off a count that cannot mean what its shape implies.
 
 Full instance, with the post-push byte-level verification and the notification that followed:
-`docs/issues/2026-09-06-a-push-publishes-commits-their-author-was-withholding.md`
+`docs/issues/archive/2026-09-06-a-push-publishes-commits-their-author-was-withholding.md`
 § *Instance 2026-09-16 (second)*.
 
 ### Instance 2026-09-23 — the last case before the rule, and it is CORROBORATION rather than a counterexample
@@ -269,7 +269,7 @@ Directions if a mechanism is wanted, none free and none yet chosen:
   - `ec0a017dd099d5a61805d287f9c2ccd0ba9cb2e6` (`46f345b4`): `scripts/hold-publish.sh` records a per-session hold in `refs/holds/<session-id>`.
   - `57b00dc36213b3ebfbd7af28f5ca32b46029bc68` (`4362cb3f`): the pre-push guard refuses a held session's commits, even under `CODESCOUT_PUSH_ACK=all`.
   - `f7c928aab7d8eab03a4330d56edb3440a5fc7d3c` (`79c4a4fe`): the hold check also covers tag and other-ref pushes and fails closed on an unlistable range.
-  - Spec: `docs/superpowers/specs/2026-10-06-publish-hold-design.md`. The sibling bug `docs/issues/2026-09-06-a-push-publishes-commits-their-author-was-withholding.md` carries the full account, the live check and the limits.
+  - Spec: `docs/superpowers/specs/2026-10-06-publish-hold-design.md`. The sibling bug `docs/issues/archive/2026-09-06-a-push-publishes-commits-their-author-was-withholding.md` carries the full account, the live check and the limits.
 - **Where the rule lives now:** `docs/conventions/shared-checkout-commit-sequence.md` § *A session that cannot publish must not commit*, and a bullet in `docs/RELEASE.md` § *Concurrent-Work Rules*. It is not in `CLAUDE.md`, by the operator's choice.
 - **Still not covered** (the `unverified:` caveat): nothing reminds an author to run `hold-publish.sh set` when they commit, so an author who forgets leaves the original situation unchanged. A push with no session id, a squash merge of a held branch (it launders the trailer), and a checkout whose guard predates the merge also still publish held commits. Trailerless commits are not matched.
 - **History.** On 2026-09-24 a `CLAUDE.md` rule mitigated this (SHA `a3dcff7213b60a3141261c54f58785763c62a36e`, patch-id `10592b9ddcc2570fab6ddf99aa389f8dfc029d36`). The operator removed it on 2026-10-04 when § *Git Workflow* became a pointer, so the bug reopened. That 2026-09-24 entry also said the marker direction was declined, because a fail-open hook nobody has installed reproduces the defect while reading as a fix. That reason no longer applies: the pre-push guard is installed through `scripts/install-hooks.sh`, and every session on this checkout runs it. The marker direction was therefore built on 2026-10-06, on top of that guard.

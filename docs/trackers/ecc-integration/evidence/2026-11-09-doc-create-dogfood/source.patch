@@ -10,7 +10,7 @@ index 509f5a158..278a17808 100644
 +    // A failed write attempts to take the catalog row back (`undo_failed_create`): it was written above,
      // so without this a full disk or a quota error leaves a row for a missing or empty file, and
      // the next create of the path is refused as "path exists".
-     // docs/issues/2026-10-29-artifact-create-partial-filesystem-failure.md
+     // docs/issues/archive/2026-10-29-artifact-create-partial-filesystem-failure.md
 @@ -560,7 +560,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
      if let Err(e) = written {
          undo_failed_create(&ctx.catalog.lock(), &id, &full);
