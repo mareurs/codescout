@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: open
+status: landed
 title: The code index is keyed on [project] name alone, so two checkouts with one name delete and return each other's chunks
+anchors:
+- src/agent/mod.rs sha256:8ba8fdb1268b9a55f6343d05ead4f2ffeb02ace6bbb7e86a57abac792d9b7fa9
 created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 open created codescout:648b7f33-a105-4903-aafc-63966f8241ed'
+- '2026-12-01 open -> landed codescout:anonymous'
 severity: high
 status_since: 2026-12-01
-anchors:
-- src/agent/mod.rs sha256:8ba8fdb1268b9a55f6343d05ead4f2ffeb02ace6bbb7e86a57abac792d9b7fa9
 ---
 
 **Summary:** The code index is keyed on `[project] name` alone. Two checkouts with the same name (default: the directory name) share one set of chunks in Qdrant. Indexing one deletes the other's chunks, and a search in one can return the other's code. No message names the collision.
@@ -28,6 +29,13 @@ a again  added=1 updated=0 deleted=1
 
 **Evidence:** found while indexing a fixture named `widgetsvc`, the name that every copy of the eval fixtures uses: the index answered `added=0 deleted=77`. The 77 chunks were not recorded, so I do not know which files they were. After it the store holds exactly the fixture's 274 files.
 
-**Fix:** not done. The key needs the checkout, or a collision must be refused or named. The `repo_name` check in onboarding compares repository names, not this key; I did not check whether it can be reused.
+**Fix:** `cab0088d3` (`experiments`). The key stays `[project] name`. `sync_project` (a project sync on Qdrant, `record_index_state` and not `lite`) now claims the name for the repository in `src/retrieval/index_owner.rs` and refuses when another repository holds it, naming both and the remedy. The owner is the main checkout (`worktree_main_root`), so a linked worktree keeps the main + delta overlay. Not checked: a library sync, a sqlite-vec store (one per checkout). The record is one file per name in the per-user data directory, so it covers one machine, and is taken over when the recorded owner directory is gone. An index written before this change has no record: the first repository to sync afterwards becomes the owner, right or wrong.
 
-**Resume:** decide the key, and what a rename of `[project] name` does to the stored chunks.
+**Tests added:** six in `retrieval::index_owner::tests` and `retrieval::sync::tests::sync_project_refuses_a_second_repository_with_the_same_project_name`. With the `claim` call removed from `sync_project` the sync test fails. Not run: a real Qdrant, and the reproduction of this entry with two directories.
+
+**Resume:** run the reproduction of this entry on a `server-stack` binary with a Qdrant; the second `codescout index` must refuse. Then `close … fixed`. Open: `bin/sync_project.rs` and the other sync callers pass `record_index_state: true`, so they are checked; whether the dashboard should show the owner is not decided.
+
+## Fix provenance
+
+- **SHA:** `cab0088d37f52c7009d212a9c81903335a94481a` (`experiments`)
+- **patch-id:** `674d25b887576d4995240bfd701b85084ef93ab6`
