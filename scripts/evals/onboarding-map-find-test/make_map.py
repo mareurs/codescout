@@ -30,25 +30,29 @@ BOX_ROWS = [
 ]
 
 
-def template_of(coll):
-    """The `template:` key of the collection readme, or None."""
-    for name in ("readme.md", "README.md"):
-        f = coll / name
-        if f.exists():
-            m = re.search(r"^template:\s*(\S+)", f.read_text(), re.M)
-            return m.group(1) if m else None
+def readme_of(coll):
+    """The text of the collection readme (`readme.md`, any case), or None when there is none."""
+    for f in sorted(coll.iterdir()):
+        if f.is_file() and f.name.lower() == "readme.md":
+            return f.read_text()
     return None
 
 
 def collections(root):
-    """[(address, key, template)] for every `docs/boxes/<box>/<coll>`, in address order."""
+    """[(address, key, template)] for every live `docs/boxes/<box>/<coll>`, in address order.
+
+    A collection is a sub-folder of a box that holds a readme; a collection whose readme has an
+    `ended:` key is dropped. Mirrors `gather` in src/map/gather.rs.
+    """
     out = []
     base = root / "docs" / "boxes"
     for box in sorted(p for p in base.iterdir() if p.is_dir()) if base.exists() else []:
-        subs = sorted(p for p in box.iterdir() if p.is_dir())
-        for c in subs or [box]:
-            addr = f"{box.name}/{c.name}" if c is not box else box.name
-            out.append((addr, addr.rsplit("/", 1)[-1], template_of(c)))
+        for c in sorted(p for p in box.iterdir() if p.is_dir()):
+            text = readme_of(c)
+            if text is None or re.search(r"^ended:\s*\S", text, re.M):
+                continue
+            m = re.search(r"^template:\s*(\S+)", text, re.M)
+            out.append((f"{box.name}/{c.name}", c.name, m.group(1) if m else None))
     return out
 
 

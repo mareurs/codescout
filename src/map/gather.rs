@@ -4,10 +4,13 @@
 use std::path::Path;
 
 use super::{BoxRow, MapSources};
-use crate::cli::boxes::open::collections;
-use crate::memory::MemoryStore;
+use crate::librarian::frontmatter;
+use crate::librarian::identity::key::is_folder_index;
+use crate::librarian::lifecycle::box_folder::collection_addresses;
+use crate::librarian::lifecycle::schema::parse_schema;
 
-/// The sources of the map of the repository at `root`.
+/// The sources of the map of the repository checked out at `root`: it reads `root` as given, so
+/// a linked worktree reads its own boxes. No box entry is read.
 pub fn gather(root: &Path) -> MapSources {
     MapSources {
         memories: memory_topics(root),
@@ -16,28 +19,54 @@ pub fn gather(root: &Path) -> MapSources {
     }
 }
 
-/// The memory topic names (file stems of `.codescout/memories/*.md`), sorted.
+/// The memory topic names: the file stems of the top-level `*.md` files of
+/// `.codescout/memories`, sorted. An unreadable directory gives none.
 fn memory_topics(root: &Path) -> Vec<String> {
-    let store = MemoryStore::from_dir_readonly(root.join(".codescout/memories"));
-    let mut topics = store.list().unwrap_or_default();
+    let Ok(read) = std::fs::read_dir(root.join(".codescout/memories")) else {
+        return Vec::new();
+    };
+    let mut topics: Vec<String> = read
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| {
+            let path = e.path();
+            if path.extension()? != "md" {
+                return None;
+            }
+            Some(path.file_stem()?.to_str()?.to_string())
+        })
+        .collect();
     topics.sort();
     topics
 }
 
-/// Every live box collection, sorted one path level at a time (box name, then collection name),
-/// without repeats.
+/// The readme frontmatter of the collection folder `dir`; `None` when it has none or cannot be read.
+fn readme_frontmatter(dir: &Path) -> Option<frontmatter::Frontmatter> {
+    let name = std::fs::read_dir(dir).ok()?.flatten().find_map(|e| {
+        let n = e.file_name().into_string().ok()?;
+        (is_folder_index(&n) && e.file_type().is_ok_and(|t| !t.is_dir())).then_some(n)
+    })?;
+    let text = std::fs::read_to_string(dir.join(name)).ok()?;
+    frontmatter::parse(&text).ok()?.0
+}
+
+/// Every live box collection: a folder with a readme, its `template:` from the readme
+/// frontmatter. An ended collection is dropped; a readme that does not parse keeps the collection
+/// with no template. Sorted one path level at a time (box name, then collection name).
 fn box_rows(root: &Path) -> Vec<BoxRow> {
-    let today = chrono::Local::now().date_naive();
-    let mut rows: Vec<BoxRow> = collections(root, today)
+    let mut rows: Vec<BoxRow> = collection_addresses(root)
         .into_iter()
-        .map(|c| {
-            let address = c.address.to_string();
-            let key = address.rsplit('/').next().unwrap_or(&address).to_string();
-            BoxRow {
-                address,
-                key,
-                template: c.template,
+        .filter_map(|a| {
+            let schema =
+                readme_frontmatter(&root.join(a.dir())).and_then(|fm| parse_schema(&fm).ok());
+            if schema.as_ref().is_some_and(|s| s.ended.is_some()) {
+                return None;
             }
+            Some(BoxRow {
+                address: a.to_string(),
+                key: a.collection.to_string(),
+                template: schema.and_then(|s| s.template_name),
+            })
         })
         .collect();
     rows.sort_by(|a, b| a.address.split('/').cmp(b.address.split('/')));
@@ -126,10 +155,51 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_memories_dir_gives_no_memories() {
+    fn a_memories_path_that_is_a_file_gives_no_memories() {
         let d = tempfile::tempdir().unwrap();
-        // a file where the directory should be
         write(d.path(), ".codescout/memories", "not a directory");
         assert!(gather(d.path()).memories.is_empty());
+    }
+
+    #[test]
+    fn a_nested_memory_topic_is_ignored() {
+        let d = tempfile::tempdir().unwrap();
+        write(d.path(), ".codescout/memories/gotchas.md", "x");
+        write(d.path(), ".codescout/memories/research/x.md", "x");
+        assert_eq!(gather(d.path()).memories, vec!["gotchas"]);
+    }
+
+    #[test]
+    fn a_file_that_is_not_markdown_is_no_memory_topic() {
+        let d = tempfile::tempdir().unwrap();
+        write(d.path(), ".codescout/memories/gotchas.md", "x");
+        write(d.path(), ".codescout/memories/notes.txt", "x");
+        write(d.path(), ".codescout/memories/gotchas.anchors.toml", "x");
+        assert_eq!(gather(d.path()).memories, vec!["gotchas"]);
+    }
+
+    #[test]
+    fn an_ended_collection_is_dropped() {
+        let d = tempfile::tempdir().unwrap();
+        write(d.path(), "docs/boxes/work/live/readme.md", &readme(""));
+        write(
+            d.path(),
+            "docs/boxes/work/done/readme.md",
+            &readme("exit_when: it ships\nended: 2026-11-01\n").replace("ledger", "stream"),
+        );
+        assert_eq!(addresses(&gather(d.path())), vec!["work/live"]);
+    }
+
+    #[test]
+    fn a_collection_whose_readme_does_not_parse_is_kept_without_a_template() {
+        let d = tempfile::tempdir().unwrap();
+        write(
+            d.path(),
+            "docs/boxes/work/odd/readme.md",
+            "no frontmatter at all\n",
+        );
+        let s = gather(d.path());
+        assert_eq!(addresses(&s), vec!["work/odd"]);
+        assert_eq!(s.boxes[0].template, None);
     }
 }

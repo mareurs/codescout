@@ -174,8 +174,8 @@ mod tests {
 
     // Goldens: the output of `scripts/evals/onboarding-map-find-test/make_map.py` on the same
     // tree, built here as plain data. Regenerate a golden by building the tree on disk
-    // (`.codescout/memories/<topic>.md`, `docs/boxes/<box>/<coll>/` with an optional
-    // `readme.md` holding `template: <t>`) and running the command above it.
+    // (`.codescout/memories/<topic>.md`, `docs/boxes/<box>/<coll>/readme.md`, a folder
+    // without one is no collection, holding `template: <t>` when the box has a template) and running the command above it.
 
     // This repository's shape: the 6 fixed topics and 22 others, 3 named boxes, 37 others.
     // python3 scripts/evals/onboarding-map-find-test/make_map.py <tree a>
