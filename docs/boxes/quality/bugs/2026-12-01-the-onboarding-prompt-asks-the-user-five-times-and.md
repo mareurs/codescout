@@ -1,16 +1,17 @@
 ---
 kind: entry
-status: open
+status: landed
 title: The onboarding prompt asks the user five times, and onboarding gives it to a subagent that cannot ask
+anchors:
+- src/prompts/builders.rs sha256:c9513f2ebe3691b0506a05105fb8cfc75c9f9374a353aca4aed1f2f8ae4704df
+- src/prompts/source.md sha256:50d7f4ba7c764f0adcabb045c1554d9cd74048cfa3e37e6a5f84a391e7fd5b59
 created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 open created codescout:648b7f33-a105-4903-aafc-63966f8241ed'
+- '2026-12-01 open -> landed codescout:anonymous'
 severity: medium
 status_since: 2026-12-01
-anchors:
-- src/prompts/builders.rs sha256:c9513f2ebe3691b0506a05105fb8cfc75c9f9374a353aca4aed1f2f8ae4704df
-- src/prompts/source.md sha256:50d7f4ba7c764f0adcabb045c1554d9cd74048cfa3e37e6a5f84a391e7fd5b59
 ---
 
 **Summary:** `onboarding()` tells the main agent to spawn a subagent and "Do not read the prompt yourself". The prompt the subagent reads asks the user five times and waits. A subagent cannot ask the user, so each choice is skipped or invented.
