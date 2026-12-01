@@ -194,6 +194,94 @@ fn promoted_without_target(root: &Path, loaded: &LoadedCollection) -> Vec<String
         .collect()
 }
 
+/// How many paths of one entry a note names before it counts the rest.
+const OUTSIDE_NAMED: usize = 3;
+
+/// The paths of `text` outside the repository that a session leaves behind: below a user's
+/// `.cache`, `/tmp`, `/var/tmp` or `/dev/shm`, in the order they appear, each once. The character
+/// before a path is not part of a longer path (`docs/tmp/x` is no `/tmp/x`), and the punctuation
+/// that ends a sentence is not part of it.
+fn outside_paths(text: &str) -> Vec<String> {
+    static PATH: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = PATH.get_or_init(|| {
+        regex::Regex::new(
+            r#"(?:^|[^A-Za-z0-9_./~-])((?:(?:~|/home/[A-Za-z0-9._-]+)/\.cache/|/tmp/|/var/tmp/|/dev/shm/)[^\s`)"'<>\]]+)"#,
+        )
+        .expect("valid regex")
+    });
+    let mut found: Vec<String> = Vec::new();
+    for caps in re.captures_iter(text) {
+        let path = caps[1].trim_end_matches(['.', ',', ';', ':']);
+        if !found.iter().any(|p| p == path) {
+            found.push(path.to_string());
+        }
+    }
+    found
+}
+
+/// Whether the outside path `path` (`~/` is the home of `home`) is on this machine.
+fn outside_path_exists(path: &str, home: Option<&Path>) -> bool {
+    match (path.strip_prefix("~/"), home) {
+        (Some(rest), Some(home)) => home.join(rest).exists(),
+        (Some(_), None) => false,
+        (None, _) => Path::new(path).exists(),
+    }
+}
+
+/// One note for each entry of `loaded` that cites a path outside the repository: the evidence of a
+/// session scratchpad or `/tmp` is lost with the machine's cleanup, so the note says which paths are
+/// gone and names the remedy. A note, not a finding: a path quoted as an example is read the same.
+fn outside_evidence(root: &Path, loaded: &LoadedCollection) -> Vec<String> {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    loaded
+        .tree
+        .collections
+        .iter()
+        .filter(|c| c.dir == loaded.dir)
+        .flat_map(|c| &c.entries)
+        .filter_map(|e| {
+            let text = std::fs::read_to_string(root.join(&e.rel_path)).ok()?;
+            let paths = outside_paths(&text);
+            if paths.is_empty() {
+                return None;
+            }
+            let alive = paths
+                .iter()
+                .any(|p| outside_path_exists(p, home.as_deref()));
+            let shown: Vec<String> = paths
+                .iter()
+                .take(OUTSIDE_NAMED)
+                .map(|p| {
+                    let state = if outside_path_exists(p, home.as_deref()) {
+                        "on this machine only"
+                    } else {
+                        "gone"
+                    };
+                    format!("{p} ({state})")
+                })
+                .collect();
+            let more = match paths.len().saturating_sub(OUTSIDE_NAMED) {
+                0 => String::new(),
+                n => format!(" and {n} more"),
+            };
+            let remedy = if alive {
+                format!(
+                    "keep what must stay with `codescout box {} edit {} --attach <path>` (`--hidden` when it must not be committed)",
+                    loaded.address, e.key
+                )
+            } else {
+                "the files are gone: say in the entry what they held".to_string()
+            };
+            Some(format!(
+                "{}: cites {} outside the repository: {}{more}; {remedy}",
+                e.rel_path,
+                if paths.len() == 1 { "a path" } else { "paths" },
+                shown.join(", "),
+            ))
+        })
+        .collect()
+}
+
 /// The readme findings about `judged_kinds`: a kind that `anchored_kinds` does not list cannot be
 /// judged, and a box that judges a kind but declares neither ending status keeps every entry in
 /// force. A box that sets no `judged_kinds` has none.
@@ -358,6 +446,7 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
             ));
         }
     }
+    notes.extend(outside_evidence(root, &loaded));
     let promoted_without_target = promoted_without_target(root, &loaded);
     Ok(Findings {
         address: loaded.address.clone(),
@@ -2331,5 +2420,37 @@ mod tests {
             assert!(!format!("{e}").is_empty());
         }
         assert!(out.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod outside_evidence_tests {
+    use super::*;
+
+    // mutation: a path inside the repository is read as outside, a trailing full stop stays in the
+    // path, a longer path that merely contains /tmp/ is taken, or a path is listed twice.
+    #[test]
+    fn the_paths_outside_the_repository_are_read_from_prose() {
+        let text = "Evidence: /tmp/probe/out.txt. Also ~/.cache/cc-tmp/s/x.py, and `/home/me/.cache/cc-tmp/y.log` \
+                    twice /tmp/probe/out.txt. Inside: docs/tmp/x.md and ./tmp/z and /srv/tmp/q. Shm (/dev/shm/a/b).";
+        assert_eq!(
+            outside_paths(text),
+            [
+                "/tmp/probe/out.txt",
+                "~/.cache/cc-tmp/s/x.py",
+                "/home/me/.cache/cc-tmp/y.log",
+                "/dev/shm/a/b"
+            ]
+        );
+        assert!(outside_paths("nothing here, docs/boxes/a/b.md").is_empty());
+    }
+
+    #[test]
+    fn a_tilde_path_is_looked_up_under_the_given_home() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join(".cache/x")).unwrap();
+        assert!(outside_path_exists("~/.cache/x", Some(home.path())));
+        assert!(!outside_path_exists("~/.cache/y", Some(home.path())));
+        assert!(!outside_path_exists("~/.cache/x", None));
     }
 }
