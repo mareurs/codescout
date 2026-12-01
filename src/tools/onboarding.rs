@@ -378,9 +378,9 @@ impl Tool for Onboarding {
     ///
     /// The emission's `_guide_hint` is dropped: it is a field written into a primary JSON
     /// block, and `onboarding` builds its blocks as text. The blocks the engines append carry
-    /// the guide content itself. `overflowing` is `false` because `onboarding` answers with a
-    /// short instruction block and a path, never an oversized envelope, so the
-    /// progressive-disclosure hint would not apply.
+    /// the guide content itself. `overflowing` is `false` because `onboarding` answers with one
+    /// prompt block, never an oversized envelope, so the progressive-disclosure hint would not
+    /// apply.
     async fn call_content(
         &self,
         input: Value,
@@ -440,11 +440,6 @@ impl Tool for Onboarding {
                 let sections = build_heading_map(prompt);
 
                 let subagent = ctx.client_can_spawn_subagents();
-
-                let instructions = format!(
-                    "read_file(\"{rel_path}\") returns its heading map; read the sections in \
-                     file order and follow them."
-                );
 
                 // For workspaces, also write per-project and synthesis prompt files.
                 let workspace_fields = if val["workspace_mode"].as_bool().unwrap_or(false) {
@@ -519,30 +514,23 @@ impl Tool for Onboarding {
                     None
                 };
 
-                let mut response = if let Some((project_prompts, synthesis_path, ws_instructions)) =
-                    workspace_fields
-                {
-                    let pp_json: Vec<Value> = project_prompts
-                        .iter()
-                        .map(|(id, path)| serde_json::json!({ "id": id, "path": path }))
-                        .collect();
-
-                    serde_json::json!({
-                        "prompt_path": rel_path,
-                        "summary": compact,
-                        "sections": sections,
-                        "project_prompts": pp_json,
-                        "synthesis_prompt_path": synthesis_path,
-                        "instructions": ws_instructions,
-                    })
-                } else {
-                    serde_json::json!({
-                        "prompt_path": rel_path,
-                        "summary": compact,
-                        "sections": sections,
-                        "instructions": instructions,
-                    })
-                };
+                // A subagent prompt exists only in workspace mode, whose response lists the projects.
+                let (project_prompts, synthesis_path, ws_instructions) = workspace_fields
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("a workspace onboarding response lists no projects")
+                    })?;
+                let pp_json: Vec<Value> = project_prompts
+                    .iter()
+                    .map(|(id, path)| serde_json::json!({ "id": id, "path": path }))
+                    .collect();
+                let mut response = serde_json::json!({
+                    "prompt_path": rel_path,
+                    "summary": compact,
+                    "sections": sections,
+                    "project_prompts": pp_json,
+                    "synthesis_prompt_path": synthesis_path,
+                    "instructions": ws_instructions,
+                });
 
                 carried(&mut response);
 
@@ -1186,6 +1174,15 @@ fn set_repo_name(root: &std::path::Path, raw: &str, edge: &NameEdge) -> anyhow::
     }))
 }
 
+/// The one line an onboarded project gets.
+fn already_onboarded_message() -> String {
+    format!(
+        "Already onboarded. Where to look: the map headed \"{}\"; \
+         `memory(action=\"list\")` lists the memories.",
+        crate::map::MAP_HEADER
+    )
+}
+
 /// Returns `Some(response)` if the project is already onboarded (caller should return it),
 /// or `None` if onboarding hasn't been done yet (caller should proceed with full scan).
 ///
@@ -1206,8 +1203,7 @@ async fn handle_already_onboarded(ctx: &ToolContext) -> anyhow::Result<Option<Va
         "onboarded": true,
         "has_config": true,
         "has_onboarding_memory": true,
-        "message": "Already onboarded. The `## Map` in your instructions says where to look; \
-                    `memory(action=\"list\")` lists the memories.",
+        "message": already_onboarded_message(),
     })))
 }
 
@@ -2223,6 +2219,17 @@ mod tests {
         let text = blocks[0].as_text().map(|t| t.text.as_str()).unwrap_or("");
         assert!(text.starts_with(message), "{text}");
         assert!(!text.contains("shared-topic-name"), "{text}");
+    }
+
+    /// The one line points at the map by the header the map really carries, and the real map
+    /// starts with that header.
+    #[test]
+    fn the_one_line_names_the_header_the_map_carries() {
+        let message = already_onboarded_message();
+        assert!(message.contains(crate::map::MAP_HEADER), "{message}");
+        assert_eq!(message.lines().count(), 1, "{message}");
+        assert!(crate::map::render(&crate::map::MapSources::default())
+            .starts_with(crate::map::MAP_HEADER));
     }
 
     /// The tool takes a repo name and nothing else: a project is onboarded once, and no prompt is

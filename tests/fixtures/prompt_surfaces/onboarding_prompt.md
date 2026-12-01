@@ -5,7 +5,7 @@ the one change onboarding left uncommitted.
 
 Read the key files under "Gathered Project Data", then write each memory with
 `memory(action="write", topic=<name>, content=<text>)`. A memory starts with one prose line
-that says what the topic answers: the map in your instructions points at the topic by it.
+that says what the topic answers, so a reader choosing between memories picks the right one.
 
 - `development-commands`: first line "How to build, test, lint and run this project." Then the exact commands, what each is for, and the one to run before a commit.
 - `gotchas`: first line "Traps to know before an edit." Then one line per trap: what breaks, where, and the way round it. With none found, write the first line and "None recorded yet."

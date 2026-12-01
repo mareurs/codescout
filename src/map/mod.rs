@@ -12,7 +12,8 @@ pub const MAP_BUDGET: usize = 500;
 /// Maximum number of rows (the header line is not a row).
 pub const MAP_MAX_ROWS: usize = 8;
 
-const HEADER: &str = "Project map (read before searching):";
+/// The first line of a rendered map.
+pub const MAP_HEADER: &str = "Project map (read before searching):";
 const LAST_ROW: &str = "anything else to record: codescout box add";
 
 /// Memory rows shown by name; the rest fold into one `N more topics` row.
@@ -73,7 +74,7 @@ fn one_line(s: &str) -> String {
 }
 
 fn assemble(rows: &[String]) -> String {
-    let mut text = String::from(HEADER);
+    let mut text = String::from(MAP_HEADER);
     for r in rows {
         text.push_str("\n- ");
         text.push_str(r);
@@ -387,7 +388,7 @@ mod tests {
         };
         let text = render(&src);
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines[0], HEADER);
+        assert_eq!(lines[0], MAP_HEADER);
         assert!(lines[1..].iter().all(|l| l.starts_with("- ")), "{text}");
         assert!(
             text.contains("- entry points: src/main.rs cargo build\n"),

@@ -8972,6 +8972,35 @@ async fn onboarding_call_content_includes_workspace_info() {
     );
 }
 
+/// The facts the server settled ride in a workspace response as they do in a single-project one.
+#[tokio::test]
+async fn the_workspace_response_carries_the_embedding_choice_and_the_commit_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    setup_workspace_dirs(root);
+    let ctx = project_ctx_at(root).await;
+    let content = onboarding_own_blocks(json!({}), &ctx).await.unwrap();
+    assert_eq!(content.len(), 1);
+    let text = content[0].as_text().map(|t| t.text.as_str()).unwrap_or("");
+    let parsed: serde_json::Value = serde_json::from_str(text).expect("must be JSON");
+    assert!(
+        parsed.get("project_prompts").is_some(),
+        "a workspace: {text}"
+    );
+    assert!(
+        parsed["embedding_choice"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("Embedding model:")),
+        "{text}"
+    );
+    assert!(
+        parsed["gitignore_commit"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("git -C")),
+        "{text}"
+    );
+}
+
 #[tokio::test]
 async fn onboarding_call_content_workspace_writes_per_project_files() {
     let dir = tempfile::tempdir().unwrap();

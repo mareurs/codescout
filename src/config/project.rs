@@ -569,7 +569,7 @@ pub struct MemorySection {
     /// Number of top chunks to consider for semantic anchoring
     #[serde(default = "default_semantic_anchor_top_n")]
     pub semantic_anchor_top_n: usize,
-    /// Memory topics protected from blind overwrite during force re-onboarding.
+    /// Memory topics protected from blind overwrite when onboarding writes.
     /// Protected topics go through a staleness-check + merge + user-approval flow.
     #[serde(default = "default_protected_topics")]
     pub protected: Vec<String>,

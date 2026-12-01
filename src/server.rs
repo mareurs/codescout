@@ -6586,7 +6586,7 @@ mod tests {
     /// surfaces and `CLAUDE.md` as the agent does: the two `source.md` slices, the
     /// `build_system_prompt_draft` output, `.codescout/system-prompt.md`, then `CLAUDE.md`.
     #[tokio::test]
-    async fn the_prompt_surfaces_name_the_same_tools() {
+    async fn no_prompt_surface_names_a_removed_onboarding_parameter() {
         let (_dir, server) = make_server().await;
         let onboarding = server
             .tools

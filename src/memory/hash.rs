@@ -8,7 +8,7 @@ use anyhow::Result;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
-/// The most bytes of one file [`hash_file`] / [`hash_file_or_empty`] will read. A memory anchor
+/// The most bytes of one file [`hash_file`] will read. A memory anchor
 /// names a source file of the project, so this is generous (no source file approaches it); it is
 /// there so that a path which is not what it was when anchored (a link to `/dev/zero`, a data
 /// dump committed under a source name) cannot fill memory. A file over it is refused like a
@@ -45,25 +45,6 @@ pub fn is_refusal(err: &anyhow::Error) -> bool {
         Some(BoundedReadError::NotRegular | BoundedReadError::TooLarge { .. })
     )
 }
-/// Hash a file's content for change detection, treating an unreadable file as
-/// empty content.
-///
-/// Change detection needs a **total** function. A caller recording "what the
-/// content was when I asked for this to be rewritten" has to be able to record a
-/// baseline before the file exists, and `hash_file`'s `Err` gives it nothing to
-/// store — so the absent case would have to be encoded as a sentinel by every
-/// caller separately. Absent and empty are the same state for this purpose.
-///
-/// This deliberately absorbs a permission error into the same value as absence.
-/// A path that is not a regular file (a FIFO, a device, a directory) or is over
-/// [`MAX_HASHED_FILE_BYTES`] is absorbed the same way, and never read to its end.
-/// That is safe only for change detection, where the consequence is a hash that
-/// fails to move and therefore reports "not yet regenerated" — the conservative
-/// direction. Do not use it where the distinction carries meaning.
-pub fn hash_file_or_empty(path: &Path) -> String {
-    hash_file(path).unwrap_or_else(|_| hex::encode(Sha256::digest(b"")))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,7 +70,7 @@ mod tests {
         assert_ne!(hash_file(&f1).unwrap(), hash_file(&f2).unwrap());
     }
 }
-/// The hashed paths come from memory anchors and from `.codescout/system-prompt.md`: repository
+/// The hashed paths come from memory anchors: repository
 /// content, so a FIFO or a link to a device can stand where a file was.
 /// docs/issues/2026-10-20-reads-of-repository-files-that-remain-unbounded-after-the-config-loader-fix.md
 #[cfg(all(test, unix))]
@@ -102,8 +83,7 @@ mod bounded_hash_tests {
     }
 
     #[test]
-    fn a_fifo_or_a_link_to_one_is_refused_by_hash_file_and_hashes_empty_in_the_total_form() {
-        let empty = sha_hex(b"");
+    fn a_fifo_or_a_link_to_one_is_refused_by_hash_file() {
         for linked in [false, true] {
             let dir = tempfile::tempdir().unwrap();
             let file = dir.path().join("system-prompt.md");
@@ -117,11 +97,6 @@ mod bounded_hash_tests {
             let f = file.clone();
             let err = within_deadline("hash_file on a FIFO", move || hash_file(&f)).unwrap_err();
             assert!(is_refusal(&err), "linked={linked}: {err:#}");
-            let f = file.clone();
-            let total = within_deadline("hash_file_or_empty on a FIFO", move || {
-                hash_file_or_empty(&f)
-            });
-            assert_eq!(total, empty, "linked={linked}");
         }
     }
 
@@ -132,7 +107,6 @@ mod bounded_hash_tests {
         let file = dir.path().join("dev");
         std::os::unix::fs::symlink("/dev/null", &file).unwrap();
         assert!(is_refusal(&hash_file(&file).unwrap_err()));
-        assert_eq!(hash_file_or_empty(&file), sha_hex(b""));
     }
 
     /// A directory is refused too; before, the read failed and the callers saw an I/O error.
@@ -150,7 +124,6 @@ mod bounded_hash_tests {
         let file = dir.path().join("a.rs");
         std::fs::write(&file, b"fn a() {}").unwrap();
         assert_eq!(hash_file(&file).unwrap(), sha_hex(b"fn a() {}"));
-        assert_eq!(hash_file_or_empty(&file), sha_hex(b"fn a() {}"));
 
         let link = dir.path().join("link.rs");
         std::os::unix::fs::symlink(&file, &link).unwrap();
@@ -163,12 +136,10 @@ mod bounded_hash_tests {
         let missing = dir.path().join("missing.rs");
         let err = hash_file(&missing).unwrap_err();
         assert!(!is_refusal(&err), "{err:#}");
-        assert_eq!(hash_file_or_empty(&missing), sha_hex(b""));
     }
 
     /// The streamed digest equals the digest of the raw bytes at every size around the 64 KiB
-    /// read chunk (one byte, one under, exact, one over, two chunks, two chunks and a byte), for
-    /// the fallible and the total form alike.
+    /// read chunk (one byte, one under, exact, one over, two chunks, two chunks and a byte).
     #[test]
     fn a_multi_chunk_file_hashes_to_the_digest_of_its_bytes() {
         let dir = tempfile::tempdir().unwrap();
@@ -177,7 +148,6 @@ mod bounded_hash_tests {
             let body: Vec<u8> = (0..size).map(|i| (i % 253) as u8).collect();
             std::fs::write(&file, &body).unwrap();
             assert_eq!(hash_file(&file).unwrap(), sha_hex(&body), "size {size}");
-            assert_eq!(hash_file_or_empty(&file), sha_hex(&body), "size {size}");
         }
     }
 
@@ -202,6 +172,5 @@ mod bounded_hash_tests {
         file.set_len(MAX_HASHED_FILE_BYTES + 1).unwrap();
         drop(file);
         assert!(is_refusal(&hash_file(&path).unwrap_err()));
-        assert_eq!(hash_file_or_empty(&path), sha_hex(b""));
     }
 }
