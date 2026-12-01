@@ -138,6 +138,17 @@ increase.
   delta can hide an addition minus an already-applied trim. Settle it with a **two-state
   measurement**: revert the file to `HEAD`'s bytes, re-run, observe the baseline pass.
 
+## The prompt surface moves with the behaviour
+
+When a fix, feature or behaviour change lands, update every text an agent reads to learn the behaviour in the same change:
+
+- CLI help cards (`codescout box help`, `codescout box help <verb>`);
+- MCP tool descriptions and schemas;
+- `get_guide` topics, skill and template text, onboarding and system-prompt text;
+- error and hint messages.
+
+Verify by running the built binary's help and comparing it with the new behaviour, not by reading the diff. A change that works but is not in the help is not shipped: an agent that reads only the help concludes the behaviour does not exist.
+
 ## Versioning — when to bump ONBOARDING_VERSION
 
 Bump `ONBOARDING_VERSION` in `src/tools/onboarding.rs` when changing a surface that produces the **stored per-project system prompt** — the `onboarding_prompt` slice of `source.md`, or `build_system_prompt_draft()` in `builders.rs`. The bump triggers automatic system-prompt regeneration for all projects onboarded with the previous version.
