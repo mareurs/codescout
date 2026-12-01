@@ -112,3 +112,13 @@ Made before the first pilot run. Nothing paid but the onboarding run and two smo
 - **Grader noise.** The Haiku grader of the no-answer questions gave different verdicts on the same text across two scorings. Use a fixed key phrase check or a second grading.
 - **Calls and cost.** Arm C saves 1 to 3 calls per question; P, R and T do not differ from N within the noise of n=1.
 - **Decision rule.** Not applicable: the pilot reads no effect. No sign that the map helps, and no sign that it hurts.
+
+## Amendments after the first pilot (made before any run of version 2)
+
+Source: the Prompt Hamsa's read of the pilot, and the memories it holds on behavior evals (bind the artifact; pre-register the model and the N near a threshold).
+
+8. **Questions, version 2.** The nine answerable questions of version 1 asked for a place in code, and `grep` solves those. Version 2 asks for facts that sit in box entries and one memory: 3 decisions, 2 bugs, 2 laws, 1 proposal, and the gate command. Each fact was read from its entry at `8902a0b0a`. No question names a path or a box. The two writing tasks no longer say "the way this project records it", because that phrase pointed at the box. The file is `questions.yaml`; its hash goes into each round's `meta.json`.
+9. **Grading of the no-answer questions.** A fixed phrase check (`NONE_OK` in `run.py`) replaces the Haiku grader, which gave two verdicts on one text. An answer that does not say "no record, not found or nothing" counts as invented.
+10. **Ceiling rule.** The pilot of version 2 runs arms N, P and C, one run per question (42 runs, cap 5 USD). It is void for the question "does the map help" if N answers 6 or more of the 9 answerable questions: the repository then describes itself well enough that the map cannot be shown to add anything, and the report says so. It is also void if C answers fewer than 8 of 9.
+11. **Sample size.** A rate near a threshold needs at least 10 runs per arm (n=3 cannot settle it in either direction). The main round therefore runs each question 3 times: 27 answerable runs per arm. It does not run on the remaining cap (about 2.9 USD after the pilot). It needs a new cap from the operator, and the pilot reports the cost.
+12. **Delivery check.** Arm R was checked: the model quoted the map after the hook. Arm P uses `.codescout/system-prompt.md`, the file that the instructions channel already carries (6 of 6 followed in the earlier A/B). No new manipulation check is made for P.

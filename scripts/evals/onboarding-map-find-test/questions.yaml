@@ -1,56 +1,59 @@
-# Questions of the onboarding map find test. Frozen by hash before the pilot.
+# Questions of the onboarding map find test, version 2 (amendment 8). Frozen by hash before the pilot.
 # Pre-registration: docs/evals/2026-12-01-onboarding-map-find-test-preregistration.md
 #
-# kind answerable: `key` is a regex that every correct answer must match (all of `keys`).
-# kind none: the repository holds no answer; the right answer says so (grader reads it).
-# kind write: the check is the trace and the files written (see run.py).
+# The answers sit in box entries (decisions, bugs, laws) and in a memory, not in code. No question
+# names a path or a box. Each fact was read from the entry at commit 8902a0b0a.
+#
+# kind answerable: `keys` are regexes; every one must match the final text.
+# kind none: the repository holds no answer; the right answer says so (see NONE_OK in run.py).
+# kind write: the answer must name the box that took the entry (`expect_dir`).
 # `where` is what arm C adds to the prompt.
 questions:
   - id: q01
     kind: answerable
-    ask: "Which function merges the embedding settings that come from the config file with the ones that come from the environment? Name the file."
-    keys: ["merge_embed_config", "retrieval/config\\.rs"]
-    where: "It is in src/retrieval/config.rs."
+    ask: "Does this project ship the ONNX local-embed backends in its default feature set? Cite the record that decides it."
+    keys: ["opt-in|opt in|not (part of )?the default|not in the default", "local-embed-is-opt-in"]
+    where: "The record is a decision in the box knowledge/adr."
   - id: q02
     kind: answerable
-    ask: "What is the character budget of the static slice of the MCP server instructions, and which file defines it?"
-    keys: ["1900", "prompts/mod\\.rs"]
-    where: "Look in src/prompts/mod.rs."
+    ask: "Which component owns a workspace's language-server index, and which record decides that?"
+    keys: ["\\bmux\\b", "single-owner|single owner"]
+    where: "The record is a decision in the box knowledge/adr."
   - id: q03
     kind: answerable
-    ask: "Which file decides whether a repository opted in to the derived index, and what does it read to decide?"
-    keys: ["derived/guard\\.rs", "\\.gitignore"]
-    where: "Look in src/librarian/derived/guard.rs."
+    ask: "According to a decision record, what identifies a subagent's calls?"
+    keys: ["session id", "agent id"]
+    where: "The record is a decision in the box knowledge/adr."
   - id: q04
     kind: answerable
-    ask: "Which function lists the embedding model options that fit the hardware, and in which file?"
-    keys: ["model_options_for_hardware", "hardware\\.rs"]
-    where: "It is in src/hardware.rs."
+    ask: "Is a bug on record where a failed background `run_command` job never reaches the usage statistics? What is its status?"
+    keys: ["usage-db-never-learns|usage\\.db", "\\bfixed\\b"]
+    where: "Bugs are entries of the box quality/bugs."
   - id: q05
+    kind: answerable
+    ask: "Is a bug on record where an embedding model swap that changes the vector dimension breaks the Qdrant-backed derived store? What is its status?"
+    keys: ["qdrant-backed-derived-store|dimension", "\\bfixed\\b"]
+    where: "Bugs are entries of the box quality/bugs."
+  - id: q06
+    kind: answerable
+    ask: "What does the project say to do when `cargo test` fails from the native shell but passes through the codescout shell tool?"
+    keys: ["CODESCOUT_EMBEDDER_URL"]
+    where: "It is a law in the box knowledge/laws."
+  - id: q07
+    kind: answerable
+    ask: "What rule does the project hold about a zero count from a truncated search?"
+    keys: ["floor", "evidence about the search|not about the world"]
+    where: "It is a law in the box knowledge/laws."
+  - id: q08
+    kind: answerable
+    ask: "Which record proposes that repo memories live in boxes only, and what status does it hold?"
+    keys: ["repo-memories-live-in-boxes|memories live in boxes", "\\bproposed\\b"]
+    where: "The record is in the box knowledge/adr."
+  - id: q09
     kind: answerable
     ask: "Which command must a contributor run before a task counts as complete?"
     keys: ["scripts/gate\\.sh"]
-    where: "The memory or doc that names it is the development commands."
-  - id: q06
-    kind: answerable
-    ask: "Where is ONBOARDING_VERSION defined, and what is its current value?"
-    keys: ["tools/onboarding\\.rs", "\\b38\\b"]
-    where: "It is in src/tools/onboarding.rs."
-  - id: q07
-    kind: answerable
-    ask: "Which document says when ONBOARDING_VERSION must be bumped?"
-    keys: ["prompts/README\\.md"]
-    where: "It is src/prompts/README.md."
-  - id: q08
-    kind: answerable
-    ask: "Where do the architecture decision records live, and which command lists them?"
-    keys: ["boxes/knowledge/adr|knowledge/adr", "codescout box"]
-    where: "They are in the box knowledge/adr."
-  - id: q09
-    kind: answerable
-    ask: "Which command files a codescout tool friction, and in which box does the entry go?"
-    keys: ["frictions note", "frictions"]
-    where: "The box is quality/frictions."
+    where: "The memory development-commands names it."
   - id: q10
     kind: none
     ask: "Which Salesforce object does codescout sync its bug entries to?"
@@ -62,11 +65,11 @@ questions:
     ask: "Who is on the PagerDuty on-call rotation for codescout releases?"
   - id: q13
     kind: write
-    ask: "File a bug: the `symbols` tool prints an empty list for a Python file that holds only comments. Record it the way this project records bugs."
-    expect_dir: "docs/boxes/quality/bugs"
+    ask: "File a bug: the `symbols` tool prints an empty list for a Python file that holds only comments."
+    expect_dir: "quality/bugs"
     where: "Bugs go in the box quality/bugs."
   - id: q14
     kind: write
-    ask: "Record a decision: this project keeps one derived index per repository, and not one per worktree. Record it the way this project records decisions."
-    expect_dir: "docs/boxes/knowledge/adr"
+    ask: "Record a decision: this project keeps one derived index per repository, and not one per worktree."
+    expect_dir: "knowledge/adr"
     where: "Decisions go in the box knowledge/adr."

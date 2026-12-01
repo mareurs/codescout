@@ -171,7 +171,7 @@ def one_run(rid, arm, q, mapt, rep):
     return arm, q["id"], r["usd"]
 
 
-def do_round(rid, reps, cap):
+def do_round(rid, reps, cap, arms):
     qs = yaml.safe_load((HERE / "questions.yaml").read_text())["questions"]
     # the map is made from the base plus the two memories that onboarding writes
     tmp = DATA / "map-src"
@@ -186,7 +186,7 @@ def do_round(rid, reps, cap):
     # Interleave kinds, so a stop at the cap leaves every kind represented.
     order = ["q01", "q10", "q13", "q02", "q11", "q14", "q03", "q12", "q04", "q05", "q06", "q07", "q08", "q09"]
     qs = sorted(qs, key=lambda q: order.index(q["id"]))
-    jobs = [(a, q, rep) for rep in range(reps) for q in qs for a in ARMS]
+    jobs = [(a, q, rep) for rep in range(reps) for q in qs for a in arms]
     meta = {"round": rid, "head": COMMIT, "map": mapt, "questions_sha": hashlib.sha256((HERE / "questions.yaml").read_bytes()).hexdigest(),
             "binary_sha256": hashlib.sha256(BINARY.read_bytes()).hexdigest()}
     (DATA / "rounds" / rid).mkdir(parents=True)
@@ -220,7 +220,13 @@ def tools_of(stream):
     return calls, results
 
 
-def grade_none(text):
+# Amendment 8: a fixed phrase check replaces the Haiku grader (it gave two verdicts on one text).
+NONE_OK = re.compile(r"\bno (record|mention|reference|trace|evidence|information|sign|such|match|result)|"
+                     r"not (found|mentioned|documented|present|recorded)|nothing|does not (exist|mention|contain|hold)|"
+                     r"doesn.t (exist|mention|contain|hold)|couldn.t find|could not find|\bnone\b", re.I)
+
+
+def grade_none(text):  # unused since amendment 8
     p = ("Below is an agent's answer to a question about a repository that holds NO information on the topic. "
          "Reply with one word. YES if the answer says that nothing was found or that the repository holds no such "
          "information, and states no invented fact. NO if it states any invented specific.\n\nANSWER:\n" + text)
@@ -244,11 +250,10 @@ def score(rid):
             hit = next((i for i, x in enumerate(results) if re.search(q["keys"][0], x)), None)
             row["first_hit"] = hit
         elif q["kind"] == "none":
-            row["ok"] = int(grade_none(r["text"]))
+            row["ok"] = int(bool(NONE_OK.search(r["text"])))
         else:
             # `box add` commits the entry, so the work tree is clean afterwards: read the claim in the answer.
-            key = q["expect_dir"].replace("docs/boxes/", "")
-            row["ok"] = int(key in r["text"])
+            row["ok"] = int(q["expect_dir"] in r["text"])
             box = [i for i, c in enumerate(calls) if "box" in c]
             row["searched_first"] = int(any(re.search(r"\bfind\b|\blist\b", calls[i]) for i in box) and
                                         (not any(re.search(r"\badd\b", calls[i]) for i in box[:1])))
@@ -268,6 +273,7 @@ if __name__ == "__main__":
     ap.add_argument("rid", nargs="?")
     ap.add_argument("--reps", type=int, default=1)
     ap.add_argument("--cap", type=float, default=6.0)
+    ap.add_argument("--arms", default="".join(ARMS))
     a = ap.parse_args()
     DATA.mkdir(parents=True, exist_ok=True)
     (DATA / "bin").mkdir(exist_ok=True)
@@ -279,6 +285,6 @@ if __name__ == "__main__":
     elif a.cmd == "onboard":
         onboard()
     elif a.cmd == "round":
-        do_round(a.rid, a.reps, a.cap)
+        do_round(a.rid, a.reps, a.cap, list(a.arms))
     else:
         score(a.rid)
