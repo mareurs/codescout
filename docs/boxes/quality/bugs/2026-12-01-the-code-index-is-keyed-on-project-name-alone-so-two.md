@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: The code index is keyed on [project] name alone, so two checkouts with one name delete and return each other's chunks
 anchors:
 - src/agent/mod.rs sha256:8ba8fdb1268b9a55f6343d05ead4f2ffeb02ace6bbb7e86a57abac792d9b7fa9
+closed: 2026-12-01
 created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 open created codescout:648b7f33-a105-4903-aafc-63966f8241ed'
 - '2026-12-01 open -> landed codescout:anonymous'
+- '2026-12-01 landed -> fixed codescout:anonymous'
 severity: high
 status_since: 2026-12-01
 ---
@@ -39,3 +41,7 @@ a again  added=1 updated=0 deleted=1
 
 - **SHA:** `cab0088d37f52c7009d212a9c81903335a94481a` (`experiments`)
 - **patch-id:** `674d25b887576d4995240bfd701b85084ef93ab6`
+
+## Closed
+
+Reproduced end to end on a server-stack binary against the local Qdrant, with a private XDG_DATA_HOME: two git directories a and b, same [project] name, one different .py file each. codescout index in a: added=1. In b: refused, naming both repositories, the remedy (rename under [project], or delete the named owner record) and "Nothing was changed". In a again: added=0 deleted=0, so a's chunk survived. The test point was deleted from code_chunks afterwards. Fix cab0088d3. Not checked: a sqlite-vec store (one per checkout), the dashboard owner display.
