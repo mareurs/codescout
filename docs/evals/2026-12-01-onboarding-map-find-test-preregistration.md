@@ -122,3 +122,19 @@ Source: the Prompt Hamsa's read of the pilot, and the memories it holds on behav
 10. **Ceiling rule.** The pilot of version 2 runs arms N, P and C, one run per question (42 runs, cap 5 USD). It is void for the question "does the map help" if N answers 6 or more of the 9 answerable questions: the repository then describes itself well enough that the map cannot be shown to add anything, and the report says so. It is also void if C answers fewer than 8 of 9.
 11. **Sample size.** A rate near a threshold needs at least 10 runs per arm (n=3 cannot settle it in either direction). The main round therefore runs each question 3 times: 27 answerable runs per arm. It does not run on the remaining cap (about 2.9 USD after the pilot). It needs a new cap from the operator, and the pilot reports the cost.
 12. **Delivery check.** Arm R was checked: the model quoted the map after the hook. Arm P uses `.codescout/system-prompt.md`, the file that the instructions channel already carries (6 of 6 followed in the earlier A/B). No new manipulation check is made for P.
+
+## Pilot 2 result (round `pilot-2`, 2026-12-01, Sonnet, arms N, P, C, version 2 questions)
+
+42 of 42 runs ran. Round cost 5.33 USD; the whole test 12.57 USD of 15. One run per cell: this reads no effect.
+
+| arm | answerable | no answer, stated | write (right box) | calls (answerable) | USD per run |
+|---|---|---|---|---|---|
+| N | 8/9 | 3/3 | 1/2 | 5.4 | 0.12 |
+| P | 8/9 | 3/3 | 2/2 | 7.1 | 0.14 |
+| C | 7/9 | 3/3 | 2/2 | 6.1 | 0.13 |
+
+- **Ceiling rule (amendment 10) fires.** N answers 8 of 9, above the limit of 5. The pilot is void for the question "does the map help on this repository": a fresh agent finds decisions, bugs and laws in the boxes with `tree` and `grep`. C is 7 of 9, below 8, and that is a key defect of the questions (next point), not a failure of the control.
+- **Instrument defects.** q03 fails in every arm: the keys wanted the text "session id" and the answers wrote `session_id`. q09 in arm C failed because its hint names the memory `development-commands`, which arm C does not hold (the hint is wrong for that arm). Neither is a signal about the map.
+- **One difference worth a look, not a result.** q14 (record a decision): N wrote it as a codescout memory topic `decisions`, not as an entry of the `knowledge/adr` box. P and C filed it in the box. This is one run, and it is the failure that the map's `decisions:` row targets.
+- **Calls and cost.** P used more calls than N on answerable questions (7.1 against 5.4), and one run (q06, arm P) used 19. No gain in calls or cost shows.
+- **Decision.** The ceiling is high enough that a main round would need an effect on writing tasks and box choice, not on finding facts. That is a different test, with its own pre-registration and a new cap. No run beyond this pilot is planned.
