@@ -1174,13 +1174,27 @@ fn set_repo_name(root: &std::path::Path, raw: &str, edge: &NameEdge) -> anyhow::
     }))
 }
 
-/// The one line an onboarded project gets.
-fn already_onboarded_message() -> String {
-    format!(
+/// The memories the agent writes after the server's part of onboarding.
+const AGENT_MEMORIES: [&str; 2] = ["development-commands", "gotchas"];
+
+/// The one line an onboarded project gets. `missing` names the memories of [`AGENT_MEMORIES`]
+/// that do not exist: the server wrote the `onboarding` memory before the agent's part, so a run
+/// that stopped there is finished by writing them, and no second onboarding call can.
+fn already_onboarded_message(missing: &[&str]) -> String {
+    let base = format!(
         "Already onboarded. Where to look: the map headed \"{}\"; \
          `memory(action=\"list\")` lists the memories.",
         crate::map::MAP_HEADER
-    )
+    );
+    if missing.is_empty() {
+        return base;
+    }
+    let names = missing
+        .iter()
+        .map(|m| format!("`{m}`"))
+        .collect::<Vec<_>>()
+        .join(" and ");
+    format!("{base} Not written yet: {names}; write them with `memory(action=\"write\")`.")
 }
 
 /// Returns `Some(response)` if the project is already onboarded (caller should return it),
@@ -1188,12 +1202,17 @@ fn already_onboarded_message() -> String {
 ///
 /// The answer is one line with no topic lists: the map in the instructions says where to look.
 async fn handle_already_onboarded(ctx: &ToolContext) -> anyhow::Result<Option<Value>> {
-    let (has_config, has_onboarding_memory) = ctx
+    let (has_config, has_onboarding_memory, missing) = ctx
         .agent
         .with_project_at(ctx.workspace_override.as_deref(), |p| {
             let has_config = p.root.join(".codescout").join("project.toml").exists();
-            let has_onboarding_memory = p.memory.list()?.iter().any(|m| m == "onboarding");
-            Ok((has_config, has_onboarding_memory))
+            let topics = p.memory.list()?;
+            let has_onboarding_memory = topics.iter().any(|m| m == "onboarding");
+            let missing: Vec<&'static str> = AGENT_MEMORIES
+                .into_iter()
+                .filter(|m| !topics.iter().any(|t| t == m))
+                .collect();
+            Ok((has_config, has_onboarding_memory, missing))
         })
         .await?;
     if !has_config || !has_onboarding_memory {
@@ -1203,7 +1222,7 @@ async fn handle_already_onboarded(ctx: &ToolContext) -> anyhow::Result<Option<Va
         "onboarded": true,
         "has_config": true,
         "has_onboarding_memory": true,
-        "message": already_onboarded_message(),
+        "message": already_onboarded_message(&missing),
     })))
 }
 
@@ -2201,6 +2220,8 @@ mod tests {
         Onboarding.call(json!({}), &ctx).await.unwrap();
         ctx.agent
             .with_project_at(ctx.workspace_override.as_deref(), |p| {
+                p.memory.write("development-commands", "x")?;
+                p.memory.write("gotchas", "x")?;
                 p.memory.write("shared-topic-name", "x")?;
                 p.private_memory.write("private-topic-name", "y")
             })
@@ -2231,13 +2252,45 @@ mod tests {
         assert!(!text.contains("shared-topic-name"), "{text}");
     }
 
+    /// A run that stopped after the server's part (the `onboarding` memory exists, the agent's two
+    /// memories do not) is answered with the names still to write, in the one line.
+    #[tokio::test]
+    async fn an_interrupted_onboarding_names_the_memories_still_to_write() {
+        let d = fresh_repo();
+        let root = d.path().canonicalize().unwrap();
+        let ctx = project_ctx(&root).await;
+        Onboarding.call(json!({}), &ctx).await.unwrap();
+        let said = |out: &Value| out["message"].as_str().expect("a message").to_string();
+
+        let both = said(&Onboarding.call(json!({}), &ctx).await.unwrap());
+        assert!(
+            both.contains("`development-commands` and `gotchas`"),
+            "{both}"
+        );
+        assert!(both.contains(crate::map::MAP_HEADER), "{both}");
+        assert_eq!(both.lines().count(), 1, "{both}");
+
+        ctx.agent
+            .with_project_at(ctx.workspace_override.as_deref(), |p| {
+                p.memory.write("development-commands", "x")
+            })
+            .await
+            .unwrap();
+        let one = said(&Onboarding.call(json!({}), &ctx).await.unwrap());
+        assert!(one.contains("`gotchas`"), "{one}");
+        assert!(!one.contains("`development-commands`"), "{one}");
+        assert_eq!(one.lines().count(), 1, "{one}");
+    }
+
     /// The one line points at the map by the header the map really carries, and the real map
     /// starts with that header.
     #[test]
     fn the_one_line_names_the_header_the_map_carries() {
-        let message = already_onboarded_message();
-        assert!(message.contains(crate::map::MAP_HEADER), "{message}");
-        assert_eq!(message.lines().count(), 1, "{message}");
+        for missing in [&[][..], &["gotchas"][..], &AGENT_MEMORIES[..]] {
+            let message = already_onboarded_message(missing);
+            assert!(message.contains(crate::map::MAP_HEADER), "{message}");
+            assert_eq!(message.lines().count(), 1, "{message}");
+        }
         assert!(crate::map::render(&crate::map::MapSources::default())
             .starts_with(crate::map::MAP_HEADER));
     }
