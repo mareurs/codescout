@@ -80,7 +80,6 @@ use crate::librarian::identity::index::{DocInput, IndexProblem, KeyIndex, Resolu
 use crate::librarian::identity::key::{key_of, Key, KeyError};
 use crate::librarian::identity::key_space::{KeySpace, KEY_SPACE_FILE_REL};
 use crate::librarian::identity::repo_name::{self, RepoName, REPO_FILE_REL};
-use crate::librarian::indexer::first_h1;
 use crate::librarian::lifecycle::entry::parse_entry;
 use crate::librarian::lifecycle::relations::{rel_of_label, relation_labels};
 use crate::librarian::statements::Validity;
@@ -1461,9 +1460,67 @@ pub(super) fn json_array(items: &[String]) -> String {
     serde_json::Value::from(items.to_vec()).to_string()
 }
 
+/// Return the text of the first H1 in a markdown body, or `None` if none is
+/// found. Handles both ATX (`# Title`) and setext (`Title\n=====`) headings.
+/// Text inside fenced code blocks is correctly ignored.
+pub fn first_h1(body: &str) -> Option<String> {
+    use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
+    let parser = Parser::new(body);
+    let mut in_h1 = false;
+    let mut title = String::new();
+    for event in parser {
+        match event {
+            Event::Start(Tag::Heading {
+                level: HeadingLevel::H1,
+                ..
+            }) => in_h1 = true,
+            Event::End(TagEnd::Heading(HeadingLevel::H1)) => {
+                if !title.trim().is_empty() {
+                    return Some(title.trim().to_string());
+                }
+                in_h1 = false;
+                title.clear();
+            }
+            Event::Text(t) if in_h1 => title.push_str(&t),
+            Event::Code(t) if in_h1 => title.push_str(&t),
+            _ => {}
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_h1_extracts_title() {
+        assert_eq!(first_h1("# Hello\n\nbody text"), Some("Hello".to_string()));
+    }
+
+    #[test]
+    fn first_h1_skips_blank_and_code_fences() {
+        let body = "\n```\n# not a header\n```\n\n# Real\n\nbody";
+        assert_eq!(first_h1(body), Some("Real".to_string()));
+    }
+
+    #[test]
+    fn first_h1_none_when_missing() {
+        assert_eq!(first_h1("## Only H2\n\nno h1 here"), None);
+        assert_eq!(first_h1(""), None);
+    }
+
+    #[test]
+    fn first_h1_extracts_setext_heading() {
+        let body = "Setext Title\n===========\n\nbody";
+        assert_eq!(first_h1(body), Some("Setext Title".into()));
+    }
+
+    #[test]
+    fn first_h1_ignores_h1_inside_code_fence() {
+        let body = "```\n# not a heading\n```\n\n# Real Heading\n";
+        assert_eq!(first_h1(body), Some("Real Heading".into()));
+    }
     use crate::librarian::derived::scan::open_commit;
     use crate::librarian::derived::schema::{
         dump_all, dump_tree, open as open_index, open_in_memory,

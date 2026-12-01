@@ -308,6 +308,60 @@ pub(crate) fn rows_kept_umbrella(
     }]
 }
 
+/// The old-catalog rows the old indexer made for every markdown file below `root` (the walk's
+/// standard filters, so hidden paths and ignored files get none), as a seed for a test whose
+/// subject is not the walk: each row has the id `artifact_id_from_abs` of the file's path and the
+/// kind, status, title, owners, tags, topic and time scope `derive_metadata` gives it under
+/// `rules` (the indexer's formula), source `repo`, the file's hash and mtime, and a minted slug.
+/// No chunks, as the walk made none with no embedder. A row already at the path keeps its
+/// `created_at` and is refreshed. Returns the number of rows that were new.
+pub(crate) fn seed_indexed_rows(
+    cat: &crate::librarian::catalog::Catalog,
+    rules: &[crate::librarian::classify::CompiledRule],
+    root: &std::path::Path,
+) -> usize {
+    use crate::librarian::catalog::artifact;
+    let mut added = 0;
+    for entry in ignore::WalkBuilder::new(root)
+        .standard_filters(true)
+        .build()
+        .flatten()
+    {
+        let path = entry.path();
+        if !path.is_file() || path.extension().and_then(|e| e.to_str()) != Some("md") {
+            continue;
+        }
+        let rel = crate::librarian::util::normalize_rel_path(
+            &path.strip_prefix(root).unwrap().to_string_lossy(),
+        );
+        let bytes = std::fs::read(path).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        let (fm, body) = crate::librarian::frontmatter::parse(&text).unwrap_or((None, ""));
+        let facts = super::old_row::OldRowFacts {
+            abs_path: path.to_path_buf(),
+            rel_path: rel.clone(),
+            meta: crate::librarian::derived::build::derive_metadata(&rel, fm.as_ref(), body, rules),
+            sha256: crate::librarian::util::sha_of_bytes(&bytes),
+            mtime_ms: std::fs::metadata(path)
+                .unwrap()
+                .modified()
+                .unwrap()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as i64,
+            source: "repo",
+            sidecar: None,
+        };
+        let mut row = facts.new_row();
+        match artifact::get(cat, &row.id).unwrap() {
+            Some(existing) => row.created_at = existing.created_at,
+            None => added += 1,
+        }
+        artifact::upsert_and_mint_slug(cat, &row).unwrap();
+    }
+    added
+}
+
 /// `create`, then the old-catalog row of the file it wrote, as a typed write that needs one
 /// makes it: a seed for a test whose subject is a writer that still reads or writes that row.
 pub(crate) async fn create_with_old_row(

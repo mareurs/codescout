@@ -51,19 +51,13 @@ fn catalogued_outward_link(victim_text: &str) -> (TempDir, TempDir, ToolContext,
     let link = root.path().join("outward.md");
     std::fs::write(&link, victim_text).unwrap();
     let ctx = mk_ctx(root.path());
-    let ignore = globset::GlobSet::empty();
-    let (report, _) = crate::librarian::indexer::index_repo_sync(
+    let added = crate::librarian::tools::testfixture::seed_indexed_rows(
         &ctx.catalog.lock(),
         &md_rules(),
         root.path(),
-        &ignore,
-        false,
-        false,
-        false,
-    )
-    .unwrap();
+    );
     // The precondition the whole file rests on: the row exists before the swap.
-    assert_eq!(report.added, 1, "the walk must catalog the regular file");
+    assert_eq!(added, 1, "the regular file must have a row");
     std::fs::remove_file(&link).unwrap();
     std::os::unix::fs::symlink(&victim, &link).unwrap();
     let id = crate::librarian::ids::artifact_id_from_abs(&link);

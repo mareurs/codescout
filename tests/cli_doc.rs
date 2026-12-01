@@ -733,7 +733,7 @@ fn create_note(tmp: &TempDir, work: &std::path::Path, rel_path: &str) -> serde_j
 }
 
 /// A note at `rel_path` in a project that has not opted in, with the old-catalog row the old
-/// indexer makes for it (a `doc create` needs an opted-in checkout, E7c-1, and makes no row there):
+/// indexer made for it (a `doc create` needs an opted-in checkout, E7c-1, and makes no row there):
 /// the tests of the old catalog's key door run over such a project. Returns `{"id": <hex id>}`.
 fn seeded_note(tmp: &TempDir, work: &std::path::Path, rel_path: &str) -> serde_json::Value {
     let full = work.join(rel_path);
@@ -744,14 +744,37 @@ fn seeded_note(tmp: &TempDir, work: &std::path::Path, rel_path: &str) -> serde_j
     )
     .unwrap();
     let cat = codescout::librarian::catalog::Catalog::open(&tmp.path().join("cat.db")).unwrap();
-    codescout::librarian::indexer::index_repo_sync(
+    // The row the old indexer made for this file with no rules: the frontmatter's kind, title and
+    // status, no owners, tags, topic or time scope, source `repo`, confidence 1.0 (a stated
+    // kind), the file's hash and mtime, a minted slug.
+    let bytes = std::fs::read(&full).unwrap();
+    let mtime = std::fs::metadata(&full)
+        .unwrap()
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let now = chrono::Utc::now().timestamp_millis();
+    codescout::librarian::catalog::artifact::upsert_and_mint_slug(
         &cat,
-        &[],
-        work,
-        &globset::GlobSet::empty(),
-        false,
-        false,
-        false,
+        &codescout::librarian::preview::row::ArtifactRow {
+            id: codescout::librarian::ids::artifact_id_from_abs(&full),
+            abs_path: full.clone(),
+            kind: "note".into(),
+            status: "draft".into(),
+            title: Some(rel_path.to_string()),
+            owners: Vec::new(),
+            tags: Vec::new(),
+            topic: None,
+            time_scope: None,
+            source: Some("repo".into()),
+            created_at: now,
+            updated_at: now,
+            file_mtime: mtime,
+            file_sha256: format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&bytes)),
+            confidence: 1.0,
+        },
     )
     .unwrap();
     serde_json::json!({"id": codescout::librarian::ids::artifact_id_from_abs(&full)})

@@ -924,19 +924,15 @@ mod tests {
         out
     }
 
-    /// Indexes the checkout into the catalog, as a reindex does, so a file written by hand has a row.
+    /// Gives every markdown file of the checkout its old-catalog row, as the old indexer did, so a
+    /// file written by hand has a row.
     fn reindex(c: &Checkout) {
         let cat = c.ctx.catalog.lock();
-        crate::librarian::indexer::index_repo_sync(
+        crate::librarian::tools::testfixture::seed_indexed_rows(
             &cat,
             &crate::librarian::classify::default_rules().unwrap(),
             &c.root,
-            &globset::GlobSet::empty(),
-            false,
-            false,
-            false,
-        )
-        .unwrap();
+        );
     }
 
     /// Files a decision in box `key` through `box_add` and returns its key and repo-relative path.
