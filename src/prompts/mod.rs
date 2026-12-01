@@ -1716,6 +1716,7 @@ mod tests {
             memories,
             boxes,
             entry_points: None,
+            root_ledger: true,
         });
         assert!(map.contains("25 more topics"), "{map}");
         assert!(map.contains("39 more collections"), "{map}");

@@ -14,6 +14,9 @@ import pathlib, re, sys
 BUDGET, MAX_ROWS, MEMORY_CAP = 500, 8, 3
 HEADER = "Project map (read before searching):"
 LAST_ROW = "anything else to record: codescout box add"
+# The root ledger is the collection `runtime/runtime`; `codescout box add` refuses without it.
+ROOT_LEDGER = "runtime/runtime"
+NO_LEDGER_ROW = "boxes: run codescout box once; it makes the root ledger"
 MEMORY_ROWS = [
     ("commands", "development-commands"),
     ("traps", "gotchas"),
@@ -77,6 +80,7 @@ def render(root, entry_points=None):
         memory.append(f'{other} more topics: memory(action="list")')
 
     cols = collections(root)
+    last_row = LAST_ROW if any(c[0] == ROOT_LEDGER for c in cols) else NO_LEDGER_ROW
     picked = []
     for label, template, names, preferred in BOX_ROWS:
         hit = pick(cols, template, names, preferred)
@@ -94,7 +98,7 @@ def render(root, entry_points=None):
             rows.append(f"{rest} more collections: codescout box")
         if project:
             rows.append(project)
-        rows.append(LAST_ROW)
+        rows.append(last_row)
         text = assemble(rows)
         if len(rows) <= MAX_ROWS and len(text) <= BUDGET:
             return text
@@ -105,7 +109,7 @@ def render(root, entry_points=None):
         elif memory:
             memory.pop()
         else:
-            return assemble([LAST_ROW])
+            return assemble([last_row])
 
 
 if __name__ == "__main__":

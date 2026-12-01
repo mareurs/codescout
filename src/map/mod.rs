@@ -17,6 +17,8 @@ pub const MAP_MAX_ROWS: usize = 8;
 /// The first line of a rendered map.
 pub const MAP_HEADER: &str = "Project map (read before searching):";
 const LAST_ROW: &str = "anything else to record: codescout box add";
+/// The last row of a repository with no root ledger, where `codescout box add` refuses.
+const NO_LEDGER_ROW: &str = "boxes: run codescout box once; it makes the root ledger";
 
 /// Memory rows shown by name; the rest fold into one `N more topics` row.
 // cap-class: RESULT_CAP map.memory_rows — probed
@@ -52,6 +54,8 @@ pub struct MapSources {
     pub boxes: Vec<BoxRow>,
     /// Entry points and build command, from the project files.
     pub entry_points: Option<String>,
+    /// Whether the root ledger exists: `codescout box add` works only then.
+    pub root_ledger: bool,
 }
 
 /// The collection that answers one question: a template match or a key match, the one
@@ -142,6 +146,11 @@ pub fn render(src: &MapSources) -> String {
         .filter(|s| !s.is_empty())
         .map(|s| format!("entry points: {s}"));
 
+    let last_row = if src.root_ledger {
+        LAST_ROW
+    } else {
+        NO_LEDGER_ROW
+    };
     loop {
         let mut rows = memory.clone();
         rows.extend(
@@ -154,7 +163,7 @@ pub fn render(src: &MapSources) -> String {
             rows.push(format!("{rest} more collections: codescout box"));
         }
         rows.extend(project.clone());
-        rows.push(LAST_ROW.to_string());
+        rows.push(last_row.to_string());
         let text = assemble(&rows);
         if rows.len() <= MAP_MAX_ROWS && text.chars().count() <= MAP_BUDGET {
             return text;
@@ -162,7 +171,7 @@ pub fn render(src: &MapSources) -> String {
         if project.take().is_some() || picked.pop().is_some() || memory.pop().is_some() {
             continue;
         }
-        return assemble(&[LAST_ROW.to_string()]);
+        return assemble(&[last_row.to_string()]);
     }
 }
 
@@ -175,6 +184,14 @@ mod tests {
             address: address.to_string(),
             key: address.rsplit('/').next().unwrap().to_string(),
             template: template.map(str::to_string),
+        }
+    }
+
+    /// Sources of a repository with the root ledger and nothing else.
+    fn ledger() -> MapSources {
+        MapSources {
+            root_ledger: true,
+            ..Default::default()
         }
     }
 
@@ -208,6 +225,7 @@ mod tests {
             memories,
             boxes,
             entry_points: None,
+            root_ledger: true,
         };
         let golden = "Project map (read before searching):\n\
 - commands: memory development-commands\n\
@@ -226,7 +244,24 @@ mod tests {
     fn matches_make_map_py_on_an_empty_tree() {
         let golden = "Project map (read before searching):\n\
 - anything else to record: codescout box add";
-        assert_eq!(render(&MapSources::default()), golden);
+        assert_eq!(render(&ledger()), golden);
+    }
+
+    // python3 scripts/evals/onboarding-map-find-test/make_map.py <tree d: docs/boxes/quality/bugs/readme.md, no runtime/runtime>
+    #[test]
+    fn the_last_row_names_the_call_that_makes_the_ledger_when_there_is_none() {
+        let src = MapSources {
+            boxes: vec![b("quality/bugs", None)],
+            ..Default::default()
+        };
+        let golden = "Project map (read before searching):\n\
+- bugs: codescout box quality/bugs\n\
+- boxes: run codescout box once; it makes the root ledger";
+        assert_eq!(render(&src), golden);
+        assert_eq!(
+            render(&MapSources::default()),
+            "Project map (read before searching):\n- boxes: run codescout box once; it makes the root ledger"
+        );
     }
 
     // python3 scripts/evals/onboarding-map-find-test/make_map.py <empty tree b> "src/main.rs
@@ -235,7 +270,7 @@ mod tests {
     fn matches_make_map_py_on_a_short_entry_points_text() {
         let src = MapSources {
             entry_points: Some("src/main.rs\n  cargo build".to_string()),
-            ..Default::default()
+            ..ledger()
         };
         let golden = "Project map (read before searching):\n\
 - entry points: src/main.rs cargo build\n\
@@ -256,6 +291,7 @@ mod tests {
                 b("quality/frictions", None),
             ],
             entry_points: Some("src/main.rs; cargo build --release; ".repeat(10)),
+            root_ledger: true,
         };
         let golden = "Project map (read before searching):\n\
 - commands: memory development-commands\n\
@@ -272,7 +308,7 @@ mod tests {
         let src = MapSources {
             boxes: vec![b("a/adr", Some("adr")), b("a/bugs", Some("issues"))],
             entry_points: Some("é".repeat(600)),
-            ..Default::default()
+            ..ledger()
         };
         let text = render(&src);
         assert!(text.contains("- bugs: codescout box a/bugs"), "{text}");
@@ -291,7 +327,7 @@ mod tests {
                 "gotchas",
                 "development-commands",
             ]),
-            ..Default::default()
+            ..ledger()
         };
         let text = render(&src);
         let labels: Vec<&str> = text
@@ -315,7 +351,7 @@ mod tests {
     fn unknown_topics_collapse_into_one_row() {
         let src = MapSources {
             memories: mem(&["gotchas", "zeta", "alpha", "alpha"]),
-            ..Default::default()
+            ..ledger()
         };
         let text = render(&src);
         assert!(
@@ -328,7 +364,7 @@ mod tests {
     #[test]
     fn an_empty_repository_renders_only_the_last_row() {
         assert_eq!(
-            render(&MapSources::default()),
+            render(&ledger()),
             "Project map (read before searching):\n- anything else to record: codescout box add"
         );
     }
@@ -345,6 +381,7 @@ mod tests {
             memories: (0..30).map(|i| format!("topic-{i}")).collect(),
             boxes,
             entry_points: Some("src/main.rs; cargo build ".repeat(20)),
+            root_ledger: true,
         };
         let text = render(&src);
         assert!(
@@ -369,6 +406,7 @@ mod tests {
                 b(&format!("{long}/frictions"), None),
             ],
             entry_points: None,
+            root_ledger: true,
         };
         let text = render(&src);
         assert!(text.chars().count() <= MAP_BUDGET);
@@ -407,7 +445,7 @@ mod tests {
         memories.extend((0..9).map(|i| format!("o{i}")));
         let text = render(&MapSources {
             memories,
-            ..Default::default()
+            ..ledger()
         });
         assert_eq!(
             text.lines().filter(|l| l.contains(": memory ")).count(),
@@ -434,6 +472,7 @@ mod tests {
             memories,
             boxes,
             entry_points: None,
+            root_ledger: true,
         });
         assert!(text.lines().count() - 1 <= MAP_MAX_ROWS, "{text}");
         let named = text
@@ -459,6 +498,7 @@ mod tests {
             memories: mem(&["development-commands", "gotchas"]),
             boxes,
             entry_points: None,
+            root_ledger: true,
         });
         assert!(text.chars().count() <= MAP_BUDGET, "{text}");
         let named = text
@@ -481,6 +521,7 @@ mod tests {
             memories,
             boxes: (0..200).map(|i| b(&format!("m/c{i}"), None)).collect(),
             entry_points: None,
+            root_ledger: true,
         });
         assert!(
             text.contains("- architecture: memory architecture"),
@@ -497,6 +538,7 @@ mod tests {
             memories: mem(&["gotchas"]),
             boxes: vec![b("a/bugs", Some("issues"))],
             entry_points: Some("src/main.rs\n  cargo build\n".to_string()),
+            root_ledger: true,
         };
         let text = render(&src);
         let lines: Vec<&str> = text.lines().collect();
