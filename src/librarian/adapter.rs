@@ -2870,7 +2870,7 @@ mod tests {
     ///
     /// This pins the NAME only. It is not a feature: the server cannot serve that umbrella either,
     /// because `umbrella_of` looks the name up in the global registry alone
-    /// (docs/issues/2026-11-20-scope-umbrella-cannot-find-an-umbrella-the-project-declares-only-in-its-own-workspace-toml.md).
+    /// (docs/boxes/quality/bugs/2026-12-01-scope-umbrella-refuses-a-project-that-declares-its-umbrella.md).
     #[tokio::test]
     async fn a_project_local_umbrella_is_the_servers_and_not_the_clis() {
         use crate::librarian::derived::testkit::opted_in;

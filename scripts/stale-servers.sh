@@ -78,7 +78,7 @@
 #   pre-existing server is on the replaced inode, the builder's own included, so the list
 #   is normally EVERY session, and the builder's row is marked. That is the point, not
 #   noise: a fix reaches exactly the sessions that reconnect
-#   (docs/issues/2026-09-17-a-rebuild-reaches-one-session-and-the-rest-keep-serving-the-replaced-binary.md).
+#   (docs/boxes/quality/bugs/2026-12-01-a-rebuild-reaches-the-rebuilding-session-only-every-other.md).
 #
 # THE SECOND AXIS: CONN, whether anything still TALKS to a server (added 2026-09-25)
 #   STATUS answers "is this the binary on disk?". It cannot answer "is anyone connected?",

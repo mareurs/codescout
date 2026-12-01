@@ -46,7 +46,7 @@
 # (docs/trackers/issue-clusters.md IC-14) shipped inside a guard against capture.
 #
 # Full record of both shapes:
-#   docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md
+#   docs/boxes/quality/bugs/2026-12-01-a-peer-session-s-commit-captured-this-session-s-in-flight.md
 #
 # MECHANISM
 # ---------

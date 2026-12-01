@@ -865,7 +865,7 @@ eq "a patch on stdin over-refuses (no filename in argv)" "$(owner_of s.txt)" "-"
 # hook can exit 0 for entirely the wrong reason — an unmatched log key reads as "all mine"
 # and passes silently, which is the false green that cost a probe upstream.
 echo "== named route attributes a path by WRITE when the record shows a peer wrote it"
-# docs/issues/2026-09-07-the-stage-log-records-the-stager-so-git-add--A-makes-you-the-owner.md
+# docs/boxes/quality/bugs/2026-12-01-staging-a-path-by-name-records-the-stager-as-its-owner-so-a.md
 # `git add <peer's untracked file>` used to record the stager as its owner (route `named`),
 # and the guard then had nothing to refuse. The recorder now asks usage.db whether another
 # session wrote the path through a codescout tool since its last commit, and if the stager

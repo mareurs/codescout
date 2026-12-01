@@ -150,7 +150,7 @@ eq "and does NOT tell them to reconnect"       "no"  "$(has 'Reconnect those ses
 
 echo
 echo "== the per-session fleet report (--sessions, run by rb.sh) =="
-# docs/issues/2026-09-17-a-rebuild-reaches-one-session-and-the-rest-keep-serving-the-replaced-binary.md.
+# docs/boxes/quality/bugs/2026-12-01-a-rebuild-reaches-the-rebuilding-session-only-every-other.md.
 # Driven through `--sessions-report`, the same sessions_report the live `--sessions` pipes
 # into. Lines are `pid|ppid|kind|flag|conn|cwd|self`, with CONN already computed.
 fleet() { printf '%s\n' "$@" | bash "$SRC" --sessions-report; }

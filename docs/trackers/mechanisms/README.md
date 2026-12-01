@@ -15,7 +15,7 @@ tags:
 
 ## Purpose
 
-In `superpowers:subagent-driven-development` runs, Opus reviews the implementer's work and finds many defects. This folder holds experiments, observations, mechanisms and scripts that aim to stop those defects before the review. Idea from the user, 2026-11-11. Bug-style pointer: `docs/issues/2026-11-11-opus-review-finds-many-defects-the-implementer-should-not-ship.md` (severity high).
+In `superpowers:subagent-driven-development` runs, Opus reviews the implementer's work and finds many defects. This folder holds experiments, observations, mechanisms and scripts that aim to stop those defects before the review. Idea from the user, 2026-11-11. Bug-style pointer: `docs/boxes/quality/bugs/2026-12-01-opus-review-in-subagent-driven-development-finds-many.md` (severity high).
 
 ## Contents
 

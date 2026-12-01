@@ -1603,7 +1603,7 @@ fn cli_with_project_naming_another_repository_reads_that_repository() {
 /// an umbrella in its own `.codescout/workspace.toml` has one in a server call (the lib test
 /// `a_project_local_umbrella_is_the_servers_and_not_the_clis` pins that side) and none here, so
 /// scope `umbrella` is refused. The server's umbrella is only a name: it cannot serve it either
-/// (docs/issues/2026-11-20-scope-umbrella-cannot-find-an-umbrella-the-project-declares-only-in-its-own-workspace-toml.md).
+/// (docs/boxes/quality/bugs/2026-12-01-scope-umbrella-refuses-a-project-that-declares-its-umbrella.md).
 #[test]
 fn cli_ignores_a_project_local_umbrella_and_refuses_scope_umbrella() {
     let tmp = TempDir::new().unwrap();

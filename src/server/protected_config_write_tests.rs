@@ -11,7 +11,7 @@
 //! Not everything in the file is protected: `[embeddings]` is edited through `edit_file` by the
 //! onboarding prompt's embedding-model step, and that flow must keep working (the controls below).
 //!
-//! docs/issues/2026-10-17-project-toml-under-the-writable-project-root-can-set-security-profile-root.md
+//! docs/boxes/quality/bugs/2026-12-01-codescout-project-toml-sits-under-the-always-writable.md
 
 use super::config_reload_tests::call;
 use super::test_support::make_server_with_project_toml;

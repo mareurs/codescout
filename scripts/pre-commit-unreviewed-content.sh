@@ -10,7 +10,7 @@
 # your commit message.
 #
 # That is not hypothetical. It has happened repeatedly in this repo, documented in
-# docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md. In
+# docs/boxes/quality/bugs/2026-12-01-a-peer-session-s-commit-captured-this-session-s-in-flight.md. In
 # instance 4 the capturing session was actively guarding against the mechanism, used
 # path-scoped committing (the remedy that file recommended), and captured a peer's
 # complete tracker entry anyway. Detection was luck: `--stat` reported 32 changed
@@ -154,7 +154,7 @@ done < <(GIT_INDEX_FILE="$idx" git diff-index --cached --name-only HEAD)
         echo "\`git commit -- <paths>\` commits the WORKING TREE at those paths, not the index."
         echo "On this shared checkout that includes anything a concurrent session wrote to the"
         echo "same file since you last looked. Such captures are recorded in"
-        echo "docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md."
+        echo "docs/boxes/quality/bugs/2026-12-01-a-peer-session-s-commit-captured-this-session-s-in-flight.md."
         echo
         echo "Do this instead — FOUR SEPARATE calls. Not one batched command:"
         echo

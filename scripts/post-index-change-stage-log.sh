@@ -13,7 +13,7 @@
 # 16 foreign staged files; a bare `git commit` would have taken all 16. Separately,
 # a peer's entire OB-6 promotion was committed this way inside a commit about
 # something else. Full record:
-#   docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md
+#   docs/boxes/quality/bugs/2026-12-01-a-peer-session-s-commit-captured-this-session-s-in-flight.md
 #
 # This hook does the recording; scripts/pre-commit-foreign-index.sh does the refusing.
 # They are separate because the two moments are separate git hooks, and because
@@ -568,7 +568,7 @@ main_checkout_root() {
 # WHY THE RECORDER ASKS. `git add <path>` names a path, and the `named` route has always
 # made the stager its owner. A peer's untracked file is exactly as nameable as your own, so
 # naming it made it yours on the record and the guard then had nothing to refuse
-# (docs/issues/2026-09-07-the-stage-log-records-the-stager-so-git-add--A-makes-you-the-owner.md,
+# (docs/boxes/quality/bugs/2026-12-01-staging-a-path-by-name-records-the-stager-as-its-owner-so-a.md,
 # reproduced 2026-10-01: a bare commit carried the peer's file). The stager is who STAGED;
 # the decision needs whose CONTENT it is, and the working tree cannot say.
 #

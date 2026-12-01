@@ -942,7 +942,7 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
                      the languages of that prefix with no flag: a tree with more source \
                      files ranks by its first 1000, so the caller reads a partial count as \
                      the answer (the wrong primary language of the reported friction)",
-            bug: "docs/issues/2026-11-28-language-scan-bounds-end-the-walk-silently-and-the-caller-reads-a-partial-count-as-the-answer.md",
+            bug: "docs/boxes/quality/bugs/2026-12-01-scan-languages-by-dominance-stops-at-its-source-file-cap-and.md",
         },
     },
     ProbeRow {
@@ -951,7 +951,7 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
             reason: "the scan stops after 20_000 visited entries and returns what it has with \
                      no flag: 20_001 unrecognised files ahead of a source file give an empty \
                      language list for a tree that holds source",
-            bug: "docs/issues/2026-11-28-language-scan-bounds-end-the-walk-silently-and-the-caller-reads-a-partial-count-as-the-answer.md",
+            bug: "docs/boxes/quality/bugs/2026-12-01-scan-languages-by-dominance-stops-at-its-source-file-cap-and.md",
         },
     },
     // -- src/librarian/derived/chunk.rs --

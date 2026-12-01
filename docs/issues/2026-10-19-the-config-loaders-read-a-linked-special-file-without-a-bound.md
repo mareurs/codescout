@@ -4,7 +4,7 @@ opened: 2026-10-19
 closed: 2026-10-20
 severity: low
 owner: marius
-related: [docs/issues/2026-10-17-project-toml-under-the-writable-project-root-can-set-security-profile-root.md]
+related: [docs/boxes/quality/bugs/2026-12-01-codescout-project-toml-sits-under-the-always-writable.md]
 tags:
 - cluster/unclassified
 kind: bug
@@ -221,4 +221,4 @@ the two adjacent unbounded reads named under `unverified`.
 
 ## References
 
-- `docs/issues/2026-10-17-project-toml-under-the-writable-project-root-can-set-security-profile-root.md`
+- `docs/boxes/quality/bugs/2026-12-01-codescout-project-toml-sits-under-the-always-writable.md`

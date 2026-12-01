@@ -27,7 +27,7 @@
 # session's — so each installed stage adds a window in which a peer's in-flight work
 # transiently reverts to HEAD and `git status` reports it clean. That is an observed
 # harm on this checkout, not a projected one; see "The read-side twin" in
-#   docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md
+#   docs/boxes/quality/bugs/2026-12-01-a-peer-session-s-commit-captured-this-session-s-in-flight.md
 # Routing a second stage through the framework would double the number of those
 # windows for every session, to buy discoverability that this script already provides.
 #

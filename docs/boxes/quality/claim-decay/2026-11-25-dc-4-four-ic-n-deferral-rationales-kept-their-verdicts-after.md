@@ -12,7 +12,7 @@ status_since: 2026-11-25
 **Old id:** DC-4
 **Date:** 2026-09-01
 **Title:** Four IC-N deferral rationales kept their verdicts after the counts beneath them moved — in the file whose own subject is unrepaired judgement
-**Site:** docs/trackers/issue-clusters.md — the `**Promotes to:**` fields of [[ic-4-config-propagation-is-additive:IC-4]], [[ic-5-repro-env-diverges-from-gate-env:IC-5]], [[ic-6-addressing-without-an-escape-hatch:IC-6]] and [[ic-7-lazy-warmup-bills-the-first-caller:IC-7]]; and `## Candidate remedies` in docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md, superseded by `### Re-ranking, third time` in its own file
+**Site:** docs/trackers/issue-clusters.md — the `**Promotes to:**` fields of [[ic-4-config-propagation-is-additive:IC-4]], [[ic-5-repro-env-diverges-from-gate-env:IC-5]], [[ic-6-addressing-without-an-escape-hatch:IC-6]] and [[ic-7-lazy-warmup-bills-the-first-caller:IC-7]]; and `## Candidate remedies` in docs/boxes/quality/bugs/2026-12-01-a-peer-session-s-commit-captured-this-session-s-in-flight.md, superseded by `### Re-ranking, third time` in its own file
 **Decay kind:** deferral-rationale
 **Surface:** tracker-entry
 **Repair trigger:** none
@@ -31,7 +31,7 @@ status_since: 2026-11-25
 
 **Site:** `docs/trackers/issue-clusters.md`, the `**Promotes to:**` fields of `IC-4`, `IC-5`,
 `IC-6`, `IC-7`. Same shape in a bug file: `## Candidate remedies` in
-`docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md` still ranked
+`docs/boxes/quality/bugs/2026-12-01-a-peer-session-s-commit-captured-this-session-s-in-flight.md` still ranked
 path-scoping first as *"cheapest, degrades safely"* while `### Re-ranking, third time` in the
 same file had already withdrawn it.
 

@@ -23,7 +23,7 @@ related:
   - docs/issues/archive/2026-09-02-comm-filter-misses-version-pinned-claude-processes.md
   - docs/issues/archive/2026-09-02-greedy-name-regex-reads-a-former-session-name-as-the-current-one.md
   - docs/issues/2026-08-30-listagents-omits-cross-profile-sessions-in-the-same-checkout.md
-  - docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md
+  - docs/boxes/quality/bugs/2026-12-01-a-peer-session-s-commit-captured-this-session-s-in-flight.md
 tags:
   - cluster/gate-keyed-on-unobservable-event
 kind: bug

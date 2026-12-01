@@ -1282,7 +1282,7 @@ def session_grain_note(scan: ProvenanceScan, rel: str, principal: str, indent: s
     The asker's own agent id is not available here for Claude Code, whose native environment carries
     none (only Codex's `CODEX_THREAD_ID` and an explicit context file do), so the note names the
     writers and leaves "was that me?" to the reader.
-    docs/issues/2026-09-19-file-provenance-answers-at-session-grain-so-sibling-subagents-are-one-writer.md
+    docs/boxes/quality/bugs/2026-12-01-file-provenance-answers-at-session-grain-so-n-parallel.md
     """
     agents = scan.streams.get(rel, {}).get(principal, set())
     if not any(agent is not None for agent in agents):

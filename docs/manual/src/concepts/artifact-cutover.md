@@ -818,7 +818,7 @@ Three things differ from a server call:
   CLI, and `scope="umbrella"` is refused ("scope=umbrella but no umbrella declared"). On
   the server it has an umbrella name that nothing can serve, and the same scope is refused
   ("umbrella `<name>` not found"). Both doors refuse; the record is
-  `docs/issues/2026-11-20-scope-umbrella-cannot-find-an-umbrella-the-project-declares-only-in-its-own-workspace-toml.md`.
+  `docs/boxes/quality/bugs/2026-12-01-scope-umbrella-refuses-a-project-that-declares-its-umbrella.md`.
 - **The timeout.** The CLI does not read the project's `tool_timeout_secs`; it uses the
   default, 60 seconds. At scope `umbrella` or `all` the member opens share a deadline of
   half of it: 30 seconds (see Partial answers).
@@ -854,7 +854,7 @@ added to its errors, not the release binary itself). In a dev build, which is th
 processes had no failure, and 3 of 3 runs of 5 processes had 2 failed processes each. A
 repeat call succeeds, because the index exists by then; run one read first when you
 start many. The remedy is not decided. The record is
-`docs/issues/2026-11-19-concurrent-cold-doc-reads-on-one-checkout-fail-with-database-is-locked.md`,
+`docs/boxes/quality/bugs/2026-12-01-concurrent-cold-codescout-doc-processes-on-one-opted-in.md`,
 and the probe is `docs/boxes/quality/probes/files/2026-11-26-how-long-does-one-codescout-doc-process-take-when-the-cli/probe-cli-derived-timing.py`.
 
 ## Keys in output

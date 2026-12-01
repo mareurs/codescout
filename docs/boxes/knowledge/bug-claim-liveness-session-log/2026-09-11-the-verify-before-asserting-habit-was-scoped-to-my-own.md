@@ -39,7 +39,7 @@ committing them. I could have opened any of them in one call. What stopped me wa
 
 **The conflation, stated plainly.** This checkout's discipline is *do not WRITE a peer's
 uncommitted file* — `fmt-mine.sh` refuses it, `git commit` by pathspec exists for it, and
-`docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md` measures the
+`docs/boxes/quality/bugs/2026-12-01-a-peer-session-s-commit-captured-this-session-s-in-flight.md` measures the
 cost of getting it wrong. Somewhere that became *do not TOUCH a peer's file*, and reading is
 not touching. The write prohibition is load-bearing and correct; extending it to reads removes
 the only thing that would have stopped me making a false public claim about their work.

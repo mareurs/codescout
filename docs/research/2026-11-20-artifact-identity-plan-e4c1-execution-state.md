@@ -45,10 +45,10 @@ Reviews: every task and fix round reviewed by Opus; whole-branch Opus review "re
 
 ## Items for the operator
 
-- **Concurrent cold CLI reads fail `database is locked`** (bug `docs/issues/2026-11-19-concurrent-cold-doc-reads-on-one-checkout-fail-with-database-is-locked.md`): N=5 release 3 of 15 runs, N=8 3 of 8, warm none; each cold process builds the index itself and `DELETE FROM checkout` (`build.rs:467`) waits past `BUSY_TIMEOUT_MS` (5000). Hooks run the CLI, so this is real exposure once the branch reaches a released binary. Remedy options: single-flight build per checkout, longer busy timeout, a CLI retry. Not decided.
+- **Concurrent cold CLI reads fail `database is locked`** (bug `docs/boxes/quality/bugs/2026-12-01-concurrent-cold-codescout-doc-processes-on-one-opted-in.md`): N=5 release 3 of 15 runs, N=8 3 of 8, warm none; each cold process builds the index itself and `DELETE FROM checkout` (`build.rs:467`) waits past `BUSY_TIMEOUT_MS` (5000). Hooks run the CLI, so this is real exposure once the branch reaches a released binary. Remedy options: single-flight build per checkout, longer busy timeout, a CLI retry. Not decided.
 - **`doc link --json` and `doc augment --json` change from the string `"ok"` to an object** `{status, abs_path, rel_path}` (R6; no consumer found in this repository or the companion repository).
-- **Bug filed:** `docs/issues/2026-11-20-scope-umbrella-cannot-find-an-umbrella-the-project-declares-only-in-its-own-workspace-toml.md` (the server refuses a local-only umbrella too).
-- **Bug filed:** `docs/issues/2026-11-20-the-human-doc-find-table-is-unreachable-because-infer-shape-needs-total-and-find-returns-count.md` (R10).
+- **Bug filed:** `docs/boxes/quality/bugs/2026-12-01-scope-umbrella-refuses-a-project-that-declares-its-umbrella.md` (the server refuses a local-only umbrella too).
+- **Bug filed:** `docs/boxes/quality/bugs/2026-12-01-the-human-codescout-doc-find-table-is-unreachable-because.md` (R10).
 - **p50 byte margin is 7 B** (12,237 of 12,244). The next byte added to § Artifact Model moves it.
 - **Timing gap:** E4a/E4b-1 measured 1.8 s refresh and 5-18 s cold; the Task 4 probe measures 0.13 s and 5.5 s (release). Neither is a bound; the manual says so.
 - The CLI now writes `<git root>/.codescout/derived.db` on first read and logs one INFO line to stderr. The companion plugin's hook timeouts were not checked (other repository).

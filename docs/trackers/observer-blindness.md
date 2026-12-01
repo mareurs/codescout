@@ -185,7 +185,7 @@ measured into existence. Three of that night's four qualify, and the grading is 
   append-only transcript. `Write` 8 and `doctor.rs` mentions 80 were true when published and
   read 9 and 187 within the hour. The author's context supplies the instant for free.
 - The withdrawn `same-session — 0` row in
-  `docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md` — a **count**
+  `docs/boxes/quality/bugs/2026-12-01-a-peer-session-s-commit-captured-this-session-s-in-flight.md` — a **count**
   omitting its denominator, which was 1 and not 11, inviting a 100% rate off n=1.
 - The blind `grep` on the same page — a **query result** omitting the key, which enumerated
   only entries already known to exist and so could not match the one arriving. This is the
@@ -1101,7 +1101,7 @@ For the harness-scoped half add a fourth move, from `post_compact`'s design note
 
 **Valid:** invariant
 
-**Rests on:** `docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md` (six instances); `issue-clusters:IC-1`, whose stated falsification condition this entry records as **fired**.
+**Rests on:** `docs/boxes/quality/bugs/2026-12-01-a-peer-session-s-commit-captured-this-session-s-in-flight.md` (six instances); `issue-clusters:IC-1`, whose stated falsification condition this entry records as **fired**.
 
 **Class:** a resource shared by construction carries **no ownership record**, so the question *"is anyone else holding this right now?"* has no representation to consult. Not a missing lock — a missing **field**. Nothing models the resource as owned, so there is nothing for a careful party to read.
 
@@ -1921,7 +1921,7 @@ The escape exists and is documented, in the gate's own text: leave the bug file 
 
 **Mechanism status:** none yet — and a correctness gate is **not among the candidates**, which is the part that reads like an oversight and is not. `ledger-counts` can check a `+1:` because membership is *decidable*: the stem either appears on the field's line or it does not. An adjudication has no comparand — whether a class's spread was re-judged correctly is a **judgement**, and there is nothing for a gate to diff it against. So the concluding field is not merely ungated, it is **ungateable by the same kind of check**, and every viable remedy is therefore a *reminder* or a *read* rather than a rule. (Structural point from `codescout-69`, sessionId `f2ab55f8-e3ac-4e0a-9eef-3b92d77bac20`, 2026-09-04.) The cheapest candidate is a **read**, not a rule: have `ledger-counts` report, on refusal, whether the class file it names is currently dirty and by whom — it already reads the index (`git show :path`), so the working-tree check is one more call, and it converts *"add your line"* into *"add your line, but this file is held; wait."* That reframes the refusal without changing what it enforces. A second, independent candidate is to let the two halves land in **either order** within a short window rather than the same commit, which dissolves the lock at the cost of a transient red state.
 
-**Instances:** the 2026-09-04 hold (this entry); `docs/issues/archive/2026-09-04-patch-must-be-a-json-object-refusal-is-unreproduced.md`, untracked as a direct consequence; `bug-fix-session-log:F-114` and the peer-commit capture recorded as Instance 9 in `docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md`, which is the same shared-index substrate reached by a different route.
+**Instances:** the 2026-09-04 hold (this entry); `docs/issues/archive/2026-09-04-patch-must-be-a-json-object-refusal-is-unreproduced.md`, untracked as a direct consequence; `bug-fix-session-log:F-114` and the peer-commit capture recorded as Instance 9 in `docs/boxes/quality/bugs/2026-12-01-a-peer-session-s-commit-captured-this-session-s-in-flight.md`, which is the same shared-index substrate reached by a different route.
 
 **Status:** open — **2 instances**, 4 sessions, 2026-09-04.
 
@@ -2629,7 +2629,7 @@ author's *context* while present in the recipient's.
 **Valid:** invariant
 
 **Rests on:** `bug-fix-session-log:F-124`;
-`docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md` § *Instance 10*
+`docs/boxes/quality/bugs/2026-12-01-a-peer-session-s-commit-captured-this-session-s-in-flight.md` § *Instance 10*
 (the measured case); `CLAUDE.md` § *Reaching a Peer Session* — *report the scope you searched*
 and *check independence, not agreement*.
 

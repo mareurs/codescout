@@ -80,7 +80,7 @@ EOF
 # session's codescout server runs, and each of them keeps the OLD inode until its own
 # operator types /mcp. Nothing reported that split, so a fix was "shipped" from the
 # builder's side and absent everywhere else
-# (docs/issues/2026-09-17-a-rebuild-reaches-one-session-and-the-rest-keep-serving-the-replaced-binary.md).
+# (docs/boxes/quality/bugs/2026-12-01-a-rebuild-reaches-the-rebuilding-session-only-every-other.md).
 # This is the one place that knows a rebuild just happened, so it prints the per-session
 # fleet here instead of leaving it to a pull instrument nobody thinks to run.
 #

@@ -5613,7 +5613,7 @@ mod tests {
     /// 120,562-row `usage.db`, pages evicted: the `UPDATE` took about 2.6 s with a full `SCAN`
     /// (the same order as the 2.2 to 3.3 s `update_scan_ms` values in `usage-lock-holds.log`) and
     /// 0.4 ms once a partial index served it.
-    /// (docs/issues/2026-11-10-user-version-restamp-loop-between-binaries-of-different-fingerprints.md)
+    /// (docs/boxes/quality/bugs/2026-12-01-binaries-of-different-err-family-fingerprints-share-one.md)
     #[test]
     fn the_backfill_scans_are_served_by_partial_indexes() {
         fn plan(conn: &Connection, sql: &str, args: &[&str]) -> String {

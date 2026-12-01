@@ -190,7 +190,7 @@ has "argv forwarded"                   "$(cat "$BUILDMARK")" "ARGS:--locked"
 
 echo
 echo "== after a successful build, the fleet is reported =="
-# docs/issues/2026-09-17-a-rebuild-reaches-one-session-and-the-rest-keep-serving-the-replaced-binary.md:
+# docs/boxes/quality/bugs/2026-12-01-a-rebuild-reaches-the-rebuilding-session-only-every-other.md:
 # every other session keeps the replaced binary until its operator types /mcp, and nothing
 # told the builder who that was. rb.sh is the one place that knows a rebuild just happened.
 new_pair

@@ -20,7 +20,7 @@ status_since: 2026-11-24
 
 **Root cause:** `git add <path>` stages the whole current content of the path. The two guards do not look at who else wrote the file: "refuse a pathspec commit carrying unstaged content" passes because B's own `add` staged everything, and "refuse an index commit carrying another session's staged paths" (`scripts/pre-commit-foreign-index.sh`) passes because the commit is a pathspec commit and the path is B's own. `grep -l -i provenance scripts/pre-commit-*.sh` finds no file (exit 1): `bundled/file-provenance.py` is not consulted at commit time.
 
-**Evidence:** [[bug-fix-session-log:F-130]]. The capturing session recorded the same event as Instance 10 in `docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md`. Attribution by trailer: `git log -1 --format='%(trailers:key=Session-Id,valueonly)' 4a2ee82d`.
+**Evidence:** [[bug-fix-session-log:F-130]]. The capturing session recorded the same event as Instance 10 in `docs/boxes/quality/bugs/2026-12-01-a-peer-session-s-commit-captured-this-session-s-in-flight.md`. Attribution by trailer: `git log -1 --format='%(trailers:key=Session-Id,valueonly)' 4a2ee82d`.
 
 **Fix:** A pre-commit advisory, not a refusal, that names staged files whose last writer per `bundled/file-provenance.py` is another session. Not built. The parent file lists it under Candidate remedies.
 

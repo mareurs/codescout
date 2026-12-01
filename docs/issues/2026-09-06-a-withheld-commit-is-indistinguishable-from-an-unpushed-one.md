@@ -353,7 +353,7 @@ a refspec carries its whole prefix.
 
 ## References
 
-- `docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md` — the adjacent
+- `docs/boxes/quality/bugs/2026-12-01-a-peer-session-s-commit-captured-this-session-s-in-flight.md` — the adjacent
   case: a peer's *commit* capturing uncommitted work. This is its downstream twin, one step later
   in the pipeline, and the two share a resource but not a remedy.
 - `docs/issues/archive/2026-09-03-the-gates-first-step-reformats-every-peers-uncommitted-rust.md` — same

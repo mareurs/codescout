@@ -147,7 +147,7 @@ def _block(result, name):
 
 
 def test_writes_by_several_agents_of_one_session_say_the_attribution_is_session_grain(checkout):
-    """docs/issues/2026-09-19-file-provenance-answers-at-session-grain-so-sibling-subagents-are-one-writer.md
+    """docs/boxes/quality/bugs/2026-12-01-file-provenance-answers-at-session-grain-so-n-parallel.md
 
     Every subagent a session spawns runs under its parent's session id, so a path written by sibling
     subagents is "written by THIS session" for all of them: true, and coarser than the question. The

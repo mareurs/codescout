@@ -3019,7 +3019,7 @@ sys.exit(1)
 
     /// A temp dir whose `mux.sock` fits in `sun_path` whatever `TMPDIR` is. `tempfile::tempdir()`
     /// roots under `TMPDIR`, and a socket bound there stops fitting once `TMPDIR` is about 87 bytes
-    /// long (docs/issues/2026-10-28-long-tmpdir-breaks-mux-manager-socket-fixtures.md).
+    /// long (docs/boxes/quality/bugs/2026-12-01-long-tmpdir-prevents-mux-manager-tests-from-binding-their.md).
     #[cfg(unix)]
     fn short_sock_dir() -> tempfile::TempDir {
         let base = crate::socket_discovery::short_per_user_runtime_dir().unwrap();
