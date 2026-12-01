@@ -20,11 +20,11 @@ memory is under 40 lines. Leave out what a reader finds by reading the code.
 
 You talk to the user; no one else will. In one message, ask only what the files cannot answer:
 which command must pass before a commit when several could, traps that live in people's
-heads, rules for the project; and whether you may commit what onboarding wrote (`.gitignore`
-when it changed, `.codescout/project.toml`, the memories). Fold the answers into the two
-memories. A
-`.codescout/system-prompt.md` holds only rules of the user: write one only when they give you
-rules, in their words.
+heads, rules for the project; and whether you may commit what onboarding wrote: `.gitignore`
+when it changed, `.codescout/project.toml`, the memories, and the index and root ledger that
+`codescout box` makes after the yes and prints the commit lines for. One yes covers all of it.
+Fold the answers into the two memories. A `.codescout/system-prompt.md` holds only
+rules of the user: write one only when they give you rules, in their words.
 
 ## What the response carries
 
@@ -35,10 +35,11 @@ rules, in their words.
 
 ## Finish
 
-1. With the user's yes: run `gitignore_commit` when present, then commit the other files you wrote.
-2. Run `codescout box` with `run_command`: it makes the index and the root ledger once the `.gitignore` change is committed, and prints the commit lines for them; run those lines too.
-3. No yes, no git repository, or a linked worktree (`codescout box` then points at the main checkout): run no commit line and leave the files as they are.
-4. Tell the user in three lines or fewer what you wrote and what you could not verify.
+1. No yes, or no git repository: stop. Commit nothing, run no `codescout box`, and leave the files as they are.
+2. With the yes: run `gitignore_commit` when present, then commit the other files you wrote.
+3. Run `codescout box` with `run_command`. It makes the index, and prints the commit lines for what it made; run those lines too. It makes the root ledger only when the `.gitignore` line of `gitignore_commit` is committed; without that line it says so, and you repeat the call once the line is committed.
+4. In a linked worktree `codescout box` makes nothing and names the main checkout: run no commit line.
+5. Tell the user in three lines or fewer what you wrote and what you could not verify.
 
 ## Gathered Project Data
 
