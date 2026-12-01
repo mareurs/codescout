@@ -864,7 +864,7 @@ async fn resolve_projects(root: &std::path::Path) -> Result<Vec<DiscoveredProjec
 /// `$HOME` and every directory a session once opened, and a manifest walk of those would be
 /// slow and meaningless. A member of a parent that never wrote a `workspace.toml` gets `None`
 /// and keeps the key the caller already has.
-/// docs/issues/2026-10-31-the-cli-index-keys-a-declared-member-by-its-directory-name-not-its-declared-id.md
+/// docs/issues/archive/2026-10-31-the-cli-index-keys-a-declared-member-by-its-directory-name-not-its-declared-id.md
 pub async fn workspace_member_id(member_root: &std::path::Path) -> Option<String> {
     let member = std::fs::canonicalize(member_root).ok()?;
     for ancestor in member.ancestors().skip(1) {
@@ -2275,7 +2275,7 @@ impl Agent {
         // `index(action="status")` read one store. This used to be
         // `.codescout/embeddings/project.db`.exists(), a legacy file the retrieval
         // stack neither writes nor reads.
-        // docs/issues/2026-11-04-semantic-bootstrap-disagrees-with-queryable-index.md
+        // docs/issues/archive/2026-11-04-semantic-bootstrap-disagrees-with-queryable-index.md
         let has_index = crate::tools::config::check_has_index_cached(&name, &probe_root).await;
 
         // Phase 3: workspace summary (acquires its own read-lock)
@@ -2506,7 +2506,7 @@ impl Agent {
     /// A caller that works on a pinned root must read the project list from the same
     /// workspace. Reading the default's list described the home workspace's projects while
     /// writing into the pinned directory.
-    /// docs/issues/2026-10-28-a-nested-git-repo-cannot-join-a-workspace-as-a-project-and-pinned-onboarding-mixes-in-the-home-workspace.md
+    /// docs/issues/archive/2026-10-28-a-nested-git-repo-cannot-join-a-workspace-as-a-project-and-pinned-onboarding-mixes-in-the-home-workspace.md
     pub async fn discovered_projects_at(
         &self,
         workspace_override: Option<&Path>,
