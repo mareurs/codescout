@@ -88,8 +88,11 @@ One Markdown block, under 500 characters, at most 8 rows, one line each:
 
 ## Open for the operator
 
-1. **The user's prompt and the map.** The map ranks above the user's prompt (the prompt overflows to the first response, as a long prompt does today), or below it (the map leaves when both do not fit). Recommendation: above, with the map held to 500 characters.
-2. **`.gitignore`.** The box opt-in is read from the committed `.gitignore`. Onboarding writes the lines and returns the commit line, and the main agent asks the user and commits; or the opt-in is read from the working tree; or onboarding commits by itself. Recommendation: the first. It costs one question, and the first box write after it is not refused.
+Both decisions are made (operator, 2026-12-01, "as you recommend").
+
+1. **The user's prompt and the map.** The map ranks above the user's prompt, held to 500 characters. The prompt overflows to the first response, as a long prompt does today.
+2. **`.gitignore`.** Onboarding writes the lines and returns the commit line. The main agent asks the user and commits. It costs one question, and the first box write after it is not refused.
+3. **Paid test.** The find test is paid and small. It has its own pre-registration (`docs/evals/2026-12-01-onboarding-map-find-test-preregistration.md`) and its own cap, and it waits for the operator's go on that document.
 
 ## Parts
 

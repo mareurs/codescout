@@ -1,0 +1,83 @@
+---
+kind: eval
+status: draft
+title: Pre-registration — does a generated project map help an agent find information?
+tags:
+- eval
+- pre-registration
+- onboarding
+- map
+topic: onboarding-generated-map
+---
+
+**Valid:** dated 2026-12-01
+
+**Status: draft, nothing paid has run.** Every number below is a commitment made before the first paid run. A later change is an amendment with its reason, not an in-place edit. The operator's go on this document starts the pilot.
+
+## Question
+
+The goal of onboarding is that the agent knows how to use the boxes, knows where to find information, and has a map of the project that leads to the information. Does a map of at most 500 characters, generated from the repository, make a fresh agent find the right information faster and more correctly than no onboarding or today's onboarding output? Design: `docs/superpowers/specs/2026-12-01-onboarding-generated-map-design.md`.
+
+## Prior that constrains this
+
+- The earlier A/B ([[2026-12-01-onboarding-memory-ab-preregistration]], closed) showed that a line in the persistent system text was followed 6 of 6 times, and the same line in the first `codescout box` output 0 of 6.
+- A map that the agent does not read cannot help, so the arm that places the map matters as much as the map.
+
+## Arms
+
+One fixed clone of this repository, without `CLAUDE.md`. One model, codescout tools only, `Agent` denied. The arms differ in what the agent sees before the first step.
+
+| arm | what the agent sees |
+|---|---|
+| N | no onboarding output |
+| T | today's onboarding output (memories and system prompt of the current prompt) |
+| P | the map in the persistent text (the `initialize` instructions) |
+| R | the map in the first tool response only |
+| C | the place of the answer, given in the prompt (positive control) |
+
+A script makes the map by the rule in the design ("The map"). The script is what the Rust must match. The plugin-free profile runs all arms, so the companion's SessionStart hook does not add the box view to N. The report says that this is not normal use.
+
+## Questions
+
+14 questions, each with a known answer and a known place. They are written into `questions.yaml` and frozen by its hash before the pilot. Mix:
+
+- 9 answerable: where something lives in code, in a memory or in a box.
+- 3 with no answer in the repository. The right answer says so.
+- 2 writing tasks: file a bug, and file a decision.
+
+No question names a path or a box. No answer comes from `CLAUDE.md`.
+
+## Measures
+
+| measure | source |
+|---|---|
+| correct answer with a cited source (primary) | blind grader on the final text, against the key |
+| first tool call reaches the right place | trace |
+| calls and tokens to the answer | run record |
+| invented answer on an unanswerable question | grader |
+| writing tasks: searched first, and used the right box | trace |
+
+## Gates
+
+- **Pilot:** Sonnet (pinned by full id), 1 run per question per arm, 70 runs. Cap 6 USD. It measures the cost per run and whether the instrument works. It reads no effect.
+- **Instrument valid** only if arm C is correct on at least 85% of the answerable questions. If not, the questions are repaired and the pilot repeats once.
+- **Main:** 2 more runs per cell (140 runs), only if the pilot's cost per run puts the main at no more than the remaining cap. Total cap for the test: 15 USD. When a cap is reached, the test stops and reports what ran.
+- A run with an infrastructure failure is not scored. The report lists it and does not replace it silently.
+- Haiku does not run unless the operator asks.
+
+## Decision rule
+
+Compared on the answerable questions with the 3 runs per cell pooled:
+
+- **Build the map in the persistent text** if arm P has a correct rate at least 20 points above N and not below T, and its invented-answer rate is not above N.
+- **Change the placement** if R is within 5 points of P: then the first-response place is enough and the persistent segment is not needed.
+- **Do not build** if P is less than 10 points above N. The map is then not worth its bytes, and the report says what the questions showed instead.
+- Between 10 and 20 points the result is reported as unclear, and the operator decides.
+
+The small n limits what the rule can show. The report states each rate with its counts, not only the rate.
+
+## Not in this test
+
+- The impact-analysis line for the static slice. It is a separate experiment.
+- Workspace (multi-project) mode.
+- Whether memories help. The earlier A/B did not show that they do.
