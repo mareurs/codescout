@@ -13,6 +13,9 @@ pub const MAP_MAX_ROWS: usize = 8;
 const HEADER: &str = "Project map (read before searching):";
 const LAST_ROW: &str = "anything else to record: codescout box add";
 
+/// Memory rows shown by name; the rest fold into one `N more topics` row.
+const MEMORY_CAP: usize = 3;
+
 /// Memory topics shown by name, in order: (row label, topic).
 const MEMORY_ROWS: [(&str, &str); 6] = [
     ("commands", "development-commands"),
@@ -76,29 +79,28 @@ fn assemble(rows: &[String]) -> String {
     text
 }
 
-/// Render the map. When the rows exceed the budget they are dropped from the least to the
-/// most important: box rows from the end, the `N more collections` row, the project row,
-/// memory rows from the end. The last row is always present and `N more` stays accurate.
+/// Render the map. At most [`MEMORY_CAP`] memory rows show (the first existing topics of the
+/// fixed list); every other topic folds into one `N more topics` row. When the rows exceed
+/// the budget they drop in this order: the project row (whole, never truncated), box rows
+/// from the end, memory rows from the end. The header and the last row never drop, and
+/// `N more collections` stays accurate.
 pub fn render(src: &MapSources) -> String {
-    let mut memory: Vec<String> = Vec::new();
-    for (label, topic) in MEMORY_ROWS {
-        if src.memories.iter().any(|m| m == topic) {
-            memory.push(format!("{label}: memory {topic}"));
-        }
-    }
-    let mut other: Vec<&str> = src
-        .memories
+    let mut topics: Vec<&str> = src.memories.iter().map(String::as_str).collect();
+    topics.sort_unstable();
+    topics.dedup();
+    let fixed: Vec<(&str, &str)> = MEMORY_ROWS
         .iter()
-        .map(String::as_str)
-        .filter(|m| !MEMORY_ROWS.iter().any(|(_, t)| t == m))
+        .copied()
+        .filter(|(_, t)| topics.contains(t))
+        .take(MEMORY_CAP)
         .collect();
-    other.sort_unstable();
-    other.dedup();
-    if !other.is_empty() {
-        memory.push(format!(
-            "{} more topics: memory(action=\"list\")",
-            other.len()
-        ));
+    let mut memory: Vec<String> = fixed
+        .iter()
+        .map(|(label, topic)| format!("{label}: memory {topic}"))
+        .collect();
+    let folded = topics.len() - fixed.len();
+    if folded > 0 {
+        memory.push(format!("{folded} more topics: memory(action=\"list\")"));
     }
 
     let candidates = [
@@ -121,15 +123,13 @@ pub fn render(src: &MapSources) -> String {
         }
     }
     let total = src.boxes.len();
-    let project = src
+    let mut project = src
         .entry_points
         .as_deref()
         .map(one_line)
         .filter(|s| !s.is_empty())
         .map(|s| format!("entry points: {s}"));
 
-    let mut show_more = true;
-    let mut show_project = project.is_some();
     loop {
         let mut rows = memory.clone();
         rows.extend(
@@ -138,25 +138,19 @@ pub fn render(src: &MapSources) -> String {
                 .map(|(l, b)| format!("{l}: codescout box {}", b.address)),
         );
         let rest = total - picked.len();
-        if show_more && rest > 0 {
+        if rest > 0 {
             rows.push(format!("{rest} more collections: codescout box"));
         }
-        if show_project {
-            rows.extend(project.clone());
-        }
+        rows.extend(project.clone());
         rows.push(LAST_ROW.to_string());
         let text = assemble(&rows);
         if rows.len() <= MAP_MAX_ROWS && text.chars().count() <= MAP_BUDGET {
             return text;
         }
-        if picked.pop().is_some() {
-        } else if show_more {
-            show_more = false;
-        } else if show_project {
-            show_project = false;
-        } else if memory.pop().is_none() {
-            return assemble(&[LAST_ROW.to_string()]);
+        if project.take().is_some() || picked.pop().is_some() || memory.pop().is_some() {
+            continue;
         }
+        return assemble(&[LAST_ROW.to_string()]);
     }
 }
 
@@ -176,28 +170,102 @@ mod tests {
         names.iter().map(|s| s.to_string()).collect()
     }
 
+    // Goldens: the output of `scripts/evals/onboarding-map-find-test/make_map.py` on the same
+    // tree, built here as plain data. Regenerate a golden by building the tree on disk
+    // (`.codescout/memories/<topic>.md`, `docs/boxes/<box>/<coll>/` with an optional
+    // `readme.md` holding `template: <t>`) and running the command above it.
+
+    // This repository's shape: the 6 fixed topics and 22 others, 3 named boxes, 37 others.
+    // python3 scripts/evals/onboarding-map-find-test/make_map.py <tree a>
     #[test]
-    fn renders_the_reference_text_for_this_repository_shape() {
-        let mut boxes = vec![
-            b("knowledge/adr", Some("adr")),
-            b("quality/bugs", None),
-            b("quality/frictions", None),
-        ];
+    fn matches_make_map_py_on_this_repository_shape() {
+        let mut memories = mem(&[
+            "development-commands",
+            "gotchas",
+            "architecture",
+            "conventions",
+            "domain-glossary",
+            "project-overview",
+        ]);
+        memories.extend((0..22).map(|i| format!("o{i}")));
+        let mut boxes = vec![b("knowledge/adr", Some("adr"))];
         boxes.extend((0..37).map(|i| b(&format!("misc/c{i}"), None)));
+        boxes.push(b("quality/bugs", None));
+        boxes.push(b("quality/frictions", None));
         let src = MapSources {
-            memories: mem(&["development-commands", "gotchas"]),
+            memories,
             boxes,
             entry_points: None,
         };
-        let expected = "Project map (read before searching):\n\
+        let golden = "Project map (read before searching):\n\
+- commands: memory development-commands\n\
+- traps: memory gotchas\n\
+- architecture: memory architecture\n\
+- 25 more topics: memory(action=\"list\")\n\
+- bugs: codescout box quality/bugs\n\
+- decisions: codescout box knowledge/adr\n\
+- 38 more collections: codescout box\n\
+- anything else to record: codescout box add";
+        assert_eq!(render(&src), golden);
+    }
+
+    // python3 scripts/evals/onboarding-map-find-test/make_map.py <empty tree b>
+    #[test]
+    fn matches_make_map_py_on_an_empty_tree() {
+        let golden = "Project map (read before searching):\n\
+- anything else to record: codescout box add";
+        assert_eq!(render(&MapSources::default()), golden);
+    }
+
+    // python3 scripts/evals/onboarding-map-find-test/make_map.py <empty tree b> "src/main.rs
+    //   cargo build"
+    #[test]
+    fn matches_make_map_py_on_a_short_entry_points_text() {
+        let src = MapSources {
+            entry_points: Some("src/main.rs\n  cargo build".to_string()),
+            ..Default::default()
+        };
+        let golden = "Project map (read before searching):\n\
+- entry points: src/main.rs cargo build\n\
+- anything else to record: codescout box add";
+        assert_eq!(render(&src), golden);
+    }
+
+    // A 360-character entry-points text does not fit beside the rows: the project row drops
+    // whole and every other row stays.
+    // python3 scripts/evals/onboarding-map-find-test/make_map.py <tree c> "$(printf 'src/main.rs; cargo build --release; %.0s' 1 2 3 4 5 6 7 8 9 10)"
+    #[test]
+    fn matches_make_map_py_on_a_long_entry_points_text() {
+        let src = MapSources {
+            memories: mem(&["gotchas", "development-commands"]),
+            boxes: vec![
+                b("knowledge/adr", None),
+                b("quality/bugs", Some("issues")),
+                b("quality/frictions", None),
+            ],
+            entry_points: Some("src/main.rs; cargo build --release; ".repeat(10)),
+        };
+        let golden = "Project map (read before searching):\n\
 - commands: memory development-commands\n\
 - traps: memory gotchas\n\
 - bugs: codescout box quality/bugs\n\
 - decisions: codescout box knowledge/adr\n\
 - frictions: codescout box quality/frictions\n\
-- 37 more collections: codescout box\n\
 - anything else to record: codescout box add";
-        assert_eq!(render(&src), expected);
+        assert_eq!(render(&src), golden);
+    }
+
+    #[test]
+    fn a_long_project_row_never_evicts_a_box_row() {
+        let src = MapSources {
+            boxes: vec![b("a/adr", Some("adr")), b("a/bugs", Some("issues"))],
+            entry_points: Some("é".repeat(600)),
+            ..Default::default()
+        };
+        let text = render(&src);
+        assert!(text.contains("- bugs: codescout box a/bugs"), "{text}");
+        assert!(text.contains("- decisions: codescout box a/adr"), "{text}");
+        assert!(!text.contains("entry points"), "{text}");
     }
 
     #[test]
@@ -225,9 +293,7 @@ mod tests {
                 "commands",
                 "traps",
                 "architecture",
-                "conventions",
-                "glossary",
-                "overview",
+                "3 more topics",
                 "anything else to record"
             ]
         );
@@ -276,6 +342,8 @@ mod tests {
         );
         assert!(text.lines().count() - 1 <= MAP_MAX_ROWS, "{text}");
         assert!(text.ends_with("- anything else to record: codescout box add"));
+        assert!(text.contains("- bugs: codescout box a/bugs"), "{text}");
+        assert!(text.contains("- decisions: codescout box a/adr"), "{text}");
     }
 
     #[test]
