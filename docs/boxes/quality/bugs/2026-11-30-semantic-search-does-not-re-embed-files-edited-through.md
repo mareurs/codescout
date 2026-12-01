@@ -32,6 +32,13 @@ unverified: 'CLEARED 2026-12-01 for the sqlite-vec backend, n=1 per arm: a workt
 
 **Open question:** whether the removal was deliberate (a stack-backed search may need a different freshness path) or a regression. The fix is either to restore an edit-time or search-time sync through the retrieval stack, or to close this as wontfix and keep the corrected docs.
 
-**Landed (2026-12-01, branch `feat/auto-reindex-on-edit-20261201`, not yet in `experiments`):** the open question is answered with the first option, moved from search time to write time. `mark_file_dirty_for` starts one timer task per project root; after 5 s without a write the task runs the project sync (`src/agent/auto_reindex.rs`). `semantic_search` stays a pure read. Three commits matter for the cause: `02bb1b5c3` (the sync cleared the whole dirty set, so a write that landed mid-run was dropped), `6d511f06e` (the trigger), `7323f71c3` (the manual page). Switch off: `CODESCOUT_NO_AUTO_REINDEX`. It never builds a first index.
+**Landed (2026-12-01, on `experiments` at `33137b080`):** the open question is answered with the first option, moved from search time to write time. `mark_file_dirty_for` starts one timer task per project root; after 5 s without a write the task runs the project sync (`src/agent/auto_reindex.rs`). `semantic_search` stays a pure read. Three commits matter for the cause: `ef779af37` (the sync cleared the whole dirty set, so a write that landed mid-run was dropped), `d48bb712c` (the trigger), `6def54e5f` (the manual page). Switch off: `CODESCOUT_NO_AUTO_REINDEX`. It never builds a first index.
 
-**Resume:** the live run is done for the sqlite-vec backend (see `unverified`). Left: the same run on the Qdrant stack (`cargo rb` build) and in a linked worktree, then the integration gate, then `fixed` with `codescout box bugs provenance <entry> <sha>` after the merge.
+**Resume:** the integration gate passed (14,677 and 14,777 tests, 0 failed) and the branch is merged. Left: the same live run on the Qdrant stack (`cargo rb` build) and in a linked worktree; then `codescout box bugs close <entry> fixed`.
+
+## Fix provenance
+
+- **SHA:** `ef779af37a577b258f4db7d4507285b0cff8e6d3` (`experiments`)
+- **patch-id:** `2d44226ae7fc5ae1a1d4d85c0dab448c4ec674ed`
+- **SHA:** `d48bb712c496b941377b2d4392e22b32bdb21614` (`experiments`)
+- **patch-id:** `c3fa6e31cea99eeb9b2a93e899b41215700a0f25`
