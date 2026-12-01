@@ -16,7 +16,7 @@ HEADER = "Project map (read before searching):"
 LAST_ROW = "anything else to record: codescout box add"
 # The root ledger is the collection `runtime/runtime`; `codescout box add` refuses without it.
 ROOT_LEDGER = "runtime/runtime"
-NO_LEDGER_ROW = "boxes: run codescout box once; it makes the root ledger"
+NO_LEDGER_ROW = "boxes: run codescout box; it says how to make the root ledger"
 MEMORY_ROWS = [
     ("commands", "development-commands"),
     ("traps", "gotchas"),

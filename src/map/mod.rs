@@ -18,7 +18,7 @@ pub const MAP_MAX_ROWS: usize = 8;
 pub const MAP_HEADER: &str = "Project map (read before searching):";
 const LAST_ROW: &str = "anything else to record: codescout box add";
 /// The last row of a repository with no root ledger, where `codescout box add` refuses.
-const NO_LEDGER_ROW: &str = "boxes: run codescout box once; it makes the root ledger";
+const NO_LEDGER_ROW: &str = "boxes: run codescout box; it says how to make the root ledger";
 
 /// Memory rows shown by name; the rest fold into one `N more topics` row.
 // cap-class: RESULT_CAP map.memory_rows — probed
@@ -267,11 +267,11 @@ mod tests {
         };
         let golden = "Project map (read before searching):\n\
 - bugs: codescout box quality/bugs\n\
-- boxes: run codescout box once; it makes the root ledger";
+- boxes: run codescout box; it says how to make the root ledger";
         assert_eq!(render(&src), golden);
         assert_eq!(
             render(&MapSources::default()),
-            "Project map (read before searching):\n- boxes: run codescout box once; it makes the root ledger"
+            "Project map (read before searching):\n- boxes: run codescout box; it says how to make the root ledger"
         );
     }
 
