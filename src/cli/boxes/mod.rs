@@ -78,6 +78,7 @@ pub mod promote;
 pub mod read;
 pub mod readme;
 pub mod record;
+pub mod roles;
 pub mod root;
 pub mod run_verb;
 mod scratch;
@@ -836,6 +837,7 @@ fn moved(args: BoxArgs, cwd: &Path) -> BoxArgs {
     let Ok(root) = project_root(&args, cwd) else {
         return args;
     };
+    let args = roles::apply(args, &root);
     let args = root::root_form(args);
     if args.root_form {
         return args;

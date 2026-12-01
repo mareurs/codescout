@@ -65,6 +65,7 @@ pub const NEW_USAGE: &str = concat!(
     "  [--json]                 one JSON object\n",
     "A --project <dir> goes before the template name: codescout box new --project <dir> <template> ...\n",
     "A template is a name or the path of a template folder: built in, or a folder .codescout/box/templates/<name>/ of the repository, or any folder given by path (readme.md, scripts/<verb>.py, scripts/tests/test_<verb>.py); a name no template has is read as the folder ./<name> when it holds readme.md. box new copies the scripts/ folder of the template into docs/boxes/<box>/<collection>/scripts/.\n",
+    "A role of .codescout/box/roles.toml ([roles] recon = \"codescout/recon\") stands for its address, as the target of new and as a box key; a live box of that key wins.\n",
     "A -h or --help after new asks for this help, also when it stands where a value would.\n",
     "A singleton template of a repository needs .codescout/box/templates under exclude in .codescout/key-space.toml.\n",
 );
