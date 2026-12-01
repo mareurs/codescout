@@ -1266,10 +1266,26 @@ pub(crate) async fn box_set(
     status: Option<&str>,
     planned: &[PlannedFile],
 ) -> Result<Value> {
-    if title.is_none() && fields.is_empty() && status.is_none() {
+    box_set_with_tags(door, box_key, subject, title, fields, status, None, planned).await
+}
+
+/// [`box_set`] that also replaces the entry's `tags` with `tags` when it is `Some`: the caller has
+/// the entry's current tags and gives the whole list that results, so the write is still one update.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn box_set_with_tags(
+    door: &dyn DocDoor,
+    box_key: &str,
+    subject: &str,
+    title: Option<&str>,
+    fields: &serde_json::Map<String, Value>,
+    status: Option<&str>,
+    tags: Option<&[String]>,
+    planned: &[PlannedFile],
+) -> Result<Value> {
+    if title.is_none() && fields.is_empty() && status.is_none() && tags.is_none() {
         return Err(refuse(
-            "nothing to change: neither a title, a field nor a status was given",
-            "give `title`, `status`, or `fields` such as {\"confidence\": \"medium\"}; `null` deletes a field",
+            "nothing to change: neither a title, a field, a status nor a tag was given",
+            "give `title`, `status`, or `fields` such as {\"confidence\": \"medium\"}; `null` deletes a field; `--tag T` and `--untag T` change the tags",
         ));
     }
     let bx = open_box(door, box_key, Opening::Write).await?;
@@ -1346,6 +1362,9 @@ pub(crate) async fn box_set(
     }
     if let Some(status) = status {
         patch["status"] = json!(status);
+    }
+    if let Some(tags) = tags {
+        patch["tags"] = json!(tags);
     }
     let updated = door
         .call(json!({ "action": "update", "id": entry.id, "patch": patch }))

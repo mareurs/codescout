@@ -288,6 +288,8 @@ struct ListArgs {
     all: bool,
     /// Keep the entries whose `tags` hold this word.
     tag: Option<String>,
+    /// Keep the entries of these kinds (`--kind a,b`; a repeated flag adds kinds).
+    kind: Vec<String>,
 }
 
 /// The arguments after `list`, and the notes for what was read differently from how it was written:
@@ -298,6 +300,7 @@ fn list_args(args: &[String]) -> (ListArgs, Vec<String>) {
         status: None,
         all: false,
         tag: None,
+        kind: Vec::new(),
     };
     let mut notes = Vec::new();
     let mut rest = args.iter();
@@ -306,15 +309,18 @@ fn list_args(args: &[String]) -> (ListArgs, Vec<String>) {
             "--all" => out.all = true,
             "--status" => set_status(&mut out.status, rest.next().map(String::as_str), &mut notes),
             "--tag" => set_tag(&mut out.tag, rest.next().map(String::as_str), &mut notes),
+            "--kind" => set_kind(&mut out.kind, rest.next().map(String::as_str), &mut notes),
             other => match (
                 other.strip_prefix("--status="),
                 other.strip_prefix("--tag="),
+                other.strip_prefix("--kind="),
             ) {
-                (Some(word), _) => set_status(&mut out.status, Some(word), &mut notes),
-                (_, Some(word)) => set_tag(&mut out.tag, Some(word), &mut notes),
-                (None, None) => notes.push(format!(
-                    "ignored {}: `list` takes --all, --status S and --tag T; `find <text>` looks \
-                     for a text",
+                (Some(word), _, _) => set_status(&mut out.status, Some(word), &mut notes),
+                (_, Some(word), _) => set_tag(&mut out.tag, Some(word), &mut notes),
+                (_, _, Some(word)) => set_kind(&mut out.kind, Some(word), &mut notes),
+                (None, None, None) => notes.push(format!(
+                    "ignored {}: `list` takes --all, --status S, --tag T and --kind K; `find <text>` \
+                     looks for a text",
                     clipped(other)
                 )),
             },
@@ -379,6 +385,46 @@ fn set_tag(slot: &mut Option<String>, word: Option<&str>, notes: &mut Vec<String
 /// Whether the entry carries `tag` (any entry when `tag` is `None`).
 fn has_tag(row: &Row<'_>, tag: Option<&str>) -> bool {
     tag.is_none_or(|t| row.node.meta.tags.iter().any(|x| x == t))
+}
+
+/// Whether `args` hold a filter that `find` also reads: `--tag`, `--kind` or `--status`, as a flag or
+/// as `--flag=word`. A `list` without a box key that holds one is read as a `find` over every box.
+pub(super) fn asks_a_filter(args: &[String]) -> bool {
+    args.iter().any(|a| {
+        ["--tag", "--kind", "--status"]
+            .iter()
+            .any(|f| a == f || a.strip_prefix(f).is_some_and(|rest| rest.starts_with('=')))
+    })
+}
+
+/// Add the kinds of `--kind` to `slot`: the word is a list separated by commas, and a second
+/// `--kind` adds to the first. A word that is missing or empty is ignored; each says so in `notes`.
+fn set_kind(slot: &mut Vec<String>, word: Option<&str>, notes: &mut Vec<String>) {
+    let kinds: Vec<&str> = word
+        .map(|w| {
+            w.split(',')
+                .map(str::trim)
+                .filter(|k| !k.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    if kinds.is_empty() {
+        notes.push("`--kind` had no kind word; ignored".to_string());
+        return;
+    }
+    for kind in kinds {
+        if !slot.iter().any(|k| k.eq_ignore_ascii_case(kind)) {
+            slot.push(kind.to_string());
+        }
+    }
+}
+
+/// Whether the entry is of one of `kinds` (any entry when `kinds` is empty), compared without case.
+fn has_kind(row: &Row<'_>, kinds: &[String]) -> bool {
+    kinds.is_empty()
+        || kinds
+            .iter()
+            .any(|k| k.eq_ignore_ascii_case(&row.node.meta.entry_kind))
 }
 
 /// The tags the entries of the box carry, sorted and without repeats, as the clause a refusal to find
@@ -475,6 +521,7 @@ pub(super) fn list_in(
             .as_deref()
             .is_none_or(|word| row.node.meta.status == word)
             && has_tag(row, opts.tag.as_deref())
+            && has_kind(row, &opts.kind)
     };
     let mut shown: Vec<&Row<'_>> = all
         .iter()
@@ -581,14 +628,21 @@ pub(super) fn list_in(
                 clipped(&row.node.meta.title)
             ));
         }
-        if shown.is_empty() && (opts.status.is_some() || opts.tag.is_some()) {
+        if shown.is_empty()
+            && (opts.status.is_some() || opts.tag.is_some() || !opts.kind.is_empty())
+        {
             let searched_count = all.iter().filter(|row| searched(row)).count();
-            let asked = match (&opts.status, &opts.tag) {
-                (Some(word), Some(tag)) => format!("the status {word} and the tag {tag}"),
-                (Some(word), None) => format!("the status {word}"),
-                (None, Some(tag)) => format!("the tag {tag}"),
-                (None, None) => unreachable!("one of the two is set"),
-            };
+            let mut parts: Vec<String> = Vec::new();
+            if let Some(word) = &opts.status {
+                parts.push(format!("the status {word}"));
+            }
+            if let Some(tag) = &opts.tag {
+                parts.push(format!("the tag {tag}"));
+            }
+            if !opts.kind.is_empty() {
+                parts.push(format!("the kind {}", opts.kind.join(" or ")));
+            }
+            let asked = parts.join(" and ");
             text.push_str(&format!(
                 "no entry has {asked} among the {searched_count} entries searched"
             ));
@@ -991,11 +1045,16 @@ fn heading_list(headings: &[String]) -> String {
     }
 }
 /// What `find` was asked for.
+#[derive(Default)]
 struct FindArgs {
     text: String,
     all: bool,
     /// Search only the entries whose `tags` hold this word.
     tag: Option<String>,
+    /// Search only the entries of these kinds (`--kind a,b`).
+    kind: Vec<String>,
+    /// Search only the entries of this status; a box reads the word as `list --status` does.
+    status: Option<String>,
 }
 
 /// The arguments after `find`, and the notes for what was read differently from how it was written.
@@ -1008,12 +1067,16 @@ fn find_args(args: &[String]) -> Result<(FindArgs, Vec<String>), String> {
     let mut notes = Vec::new();
     let mut all = false;
     let mut tag = None;
+    let mut kind: Vec<String> = Vec::new();
+    let mut status = None;
     let mut words: Vec<&str> = Vec::new();
     let mut rest = args.iter().peekable();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--all" => all = true,
             "--tag" => set_tag(&mut tag, rest.next().map(String::as_str), &mut notes),
+            "--kind" => set_kind(&mut kind, rest.next().map(String::as_str), &mut notes),
+            "--status" => set_status(&mut status, rest.next().map(String::as_str), &mut notes),
             "--limit" => {
                 let value = rest.next_if(|v| v.parse::<usize>().is_ok());
                 notes.push(format!(
@@ -1022,38 +1085,60 @@ fn find_args(args: &[String]) -> Result<(FindArgs, Vec<String>), String> {
                     value.map_or_else(String::new, |v| format!(" {v}"))
                 ));
             }
-            other => match other.strip_prefix("--tag=") {
-                Some(word) => set_tag(&mut tag, Some(word), &mut notes),
-                None if other.starts_with("--limit=") => notes.push(format!(
+            other => match (
+                other.strip_prefix("--tag="),
+                other.strip_prefix("--kind="),
+                other.strip_prefix("--status="),
+            ) {
+                (Some(word), _, _) => set_tag(&mut tag, Some(word), &mut notes),
+                (_, Some(word), _) => set_kind(&mut kind, Some(word), &mut notes),
+                (_, _, Some(word)) => set_status(&mut status, Some(word), &mut notes),
+                _ if other.starts_with("--limit=") => notes.push(format!(
                     "ignored {}: a text search lists every entry that holds the text; `--limit` \
                      belongs to `--meaning`",
                     clipped(other)
                 )),
-                None => words.push(other),
+                _ => words.push(other),
             },
         }
     }
     let text = words.join(" ");
     if text.trim().is_empty() {
-        // A tag with no text is a search by tag: every entry that carries it, with no line to show.
-        if tag.is_none() {
+        // A filter with no text is a search by filter: every entry that matches it, with no line to
+        // show.
+        if tag.is_none() && kind.is_empty() && status.is_none() {
             return Err(format!(
                 "`find` needs a text to look for; usage: {}",
                 usage("find")
             ));
         }
-        notes.push("no text given: every entry that carries the tag is listed".to_string());
+        notes.push(if kind.is_empty() && status.is_none() {
+            "no text given: every entry that carries the tag is listed".to_string()
+        } else {
+            "no text given: every entry that matches the filter is listed".to_string()
+        });
     }
-    Ok((FindArgs { text, all, tag }, notes))
+    Ok((
+        FindArgs {
+            text,
+            all,
+            tag,
+            kind,
+            status,
+        },
+        notes,
+    ))
 }
 
-/// What the scope line says the entries do: `hold "<text>"`, or `carry the tag` when the call gave
-/// a tag and no text.
-fn held(text: &str) -> String {
-    if text.trim().is_empty() {
+/// What the scope line says the entries do: `hold "<text>"`, or, when the call gave filters and no
+/// text, `carry the tag` (a tag alone) or `match the filter`.
+fn held(opts: &FindArgs) -> String {
+    if !opts.text.trim().is_empty() {
+        format!("hold \"{}\"", clipped(&opts.text))
+    } else if opts.kind.is_empty() && opts.status.is_none() {
         "carry the tag".to_string()
     } else {
-        format!("hold \"{}\"", clipped(text))
+        "match the filter".to_string()
     }
 }
 
@@ -1087,11 +1172,31 @@ fn find_in(
     let all = rows(loaded);
     // A literal, case-insensitive substring: both sides in lowercase, no pattern built.
     let needle = opts.text.to_lowercase();
-    // With `--tag`, an entry of another tag is neither searched nor left out: `--all` would not add it.
+    // The status word is read against this box's statuses, as `list --status` reads it; a box that
+    // does not declare it holds no entry of that status.
+    let status = opts
+        .status
+        .as_deref()
+        .map(|word| resolve_status(loaded.node().schema.statuses.keys(), word).map(str::to_string));
+    // With `--tag`, `--kind` or `--status`, an entry of another tag, kind or status is neither
+    // searched nor left out: `--all` would not add it. A status asked for by name reaches the
+    // terminal entries, as in `list`.
     let (searched, left_out): (Vec<&Row<'_>>, Vec<&Row<'_>>) = all
         .iter()
         .filter(|row| has_tag(row, opts.tag.as_deref()))
-        .partition(|row| opts.all || row.live);
+        .filter(|row| has_kind(row, &opts.kind))
+        .filter(|row| match &status {
+            None => true,
+            Some(declared) => declared.as_deref() == Some(row.node.meta.status.as_str()),
+        })
+        .partition(|row| {
+            opts.all
+                || if status.is_some() {
+                    !row.node.archived
+                } else {
+                    row.live
+                }
+        });
     // A row that is left out and not archived is terminal.
     let not_terminal = left_out.iter().filter(|row| !row.node.archived).count();
     let not_archived = left_out.len() - not_terminal;
@@ -1128,6 +1233,8 @@ fn find_in(
                     "key": row.node.key.as_str(),
                     "status": row.node.meta.status,
                     "title": row.node.meta.title,
+                    "kind": row.node.meta.entry_kind,
+                    "tags": row.node.meta.tags,
                     "path": row.node.rel_path,
                     "line": line.as_ref().map(|(n, _)| n),
                     "match": line.as_ref().map_or(row.node.meta.title.as_str(), |(_, text)| text.as_str()),
@@ -1139,6 +1246,8 @@ fn find_in(
             "key": key,
             "text": opts.text,
             "tag": opts.tag,
+            "kind": opts.kind,
+            "status": opts.status,
             "hits": hits,
             "searched": searched.len(),
             "not_searched": {"terminal": not_terminal, "archived": not_archived},
@@ -1171,6 +1280,12 @@ fn find_in(
                 scope.push(format!("no entry has the tag; {}", tags_in_use(&all)));
             }
         }
+        if !opts.kind.is_empty() {
+            scope.push(format!("kind {}", opts.kind.join(" or ")));
+        }
+        if let Some(word) = &opts.status {
+            scope.push(format!("status {word}"));
+        }
         if not_read > 0 {
             let files = if not_read == 1 { "file" } else { "files" };
             scope.push(format!("{not_read} {files} not read"));
@@ -1193,7 +1308,7 @@ fn find_in(
             "{} of {} {which} of {key} {} ({})\n",
             hits.len(),
             searched.len(),
-            held(&opts.text),
+            held(opts),
             scope.join("; ")
         ));
         text
@@ -1334,6 +1449,9 @@ fn find_over(
         let value = json!({
             "shown": true,
             "text": opts.text,
+            "tag": opts.tag,
+            "kind": opts.kind,
+            "status": opts.status,
             "hits": hits,
             "boxes_searched": boxes,
             "searched": searched,
@@ -1355,8 +1473,14 @@ fn find_over(
     } else {
         let mut text = String::new();
         for hit in &hits {
+            // An agent that asks by kind sees the kind of each hit; the other searches keep the line.
+            let kind = if opts.kind.is_empty() {
+                String::new()
+            } else {
+                format!("{}  ", hit["kind"].as_str().unwrap_or_default())
+            };
             text.push_str(&format!(
-                "{}  {}  {}  {}\n",
+                "{}  {}  {kind}{}  {}\n",
                 hit["box"].as_str().unwrap_or_default(),
                 hit["key"].as_str().unwrap_or_default(),
                 hit["status"].as_str().unwrap_or_default(),
@@ -1376,6 +1500,15 @@ fn find_over(
             text.push_str(&format!("not searched: {key}: {reason}\n"));
         }
         let mut scope = vec!["title and body".to_string()];
+        if let Some(tag) = &opts.tag {
+            scope.push(format!("tag {tag}"));
+        }
+        if !opts.kind.is_empty() {
+            scope.push(format!("kind {}", opts.kind.join(" or ")));
+        }
+        if let Some(word) = &opts.status {
+            scope.push(format!("status {word}"));
+        }
         if not_read > 0 {
             let files = if not_read == 1 { "file" } else { "files" };
             scope.push(format!("{not_read} {files} not read"));
@@ -1429,7 +1562,7 @@ fn find_over(
         text.push_str(&format!(
             "{} of {searched} {which} of {over} {} ({})\n",
             hits.len(),
-            held(&opts.text),
+            held(&opts),
             scope.join("; ")
         ));
         text
@@ -1467,9 +1600,13 @@ fn meaning_args(args: &[String]) -> Result<Option<(MeaningArgs, Vec<String>)>, S
         return Ok(None);
     }
     let is_flag = |a: &str| {
-        matches!(a, "--limit" | "--all" | "--tag" | "--meaning")
-            || a.starts_with("--limit=")
+        matches!(
+            a,
+            "--limit" | "--all" | "--tag" | "--kind" | "--status" | "--meaning"
+        ) || a.starts_with("--limit=")
             || a.starts_with("--tag=")
+            || a.starts_with("--kind=")
+            || a.starts_with("--status=")
             || a.starts_with("--meaning=")
     };
     let mut notes = Vec::new();
@@ -1510,10 +1647,10 @@ fn meaning_args(args: &[String]) -> Result<Option<(MeaningArgs, Vec<String>)>, S
                  always are"
                     .to_string(),
             ),
-            "--tag" => {
+            "--tag" | "--kind" | "--status" => {
                 let value = rest.next_if(|v| !is_flag(v));
                 notes.push(format!(
-                    "ignored --tag{}: a search by meaning does not filter by tag",
+                    "ignored {arg}{}: a search by meaning does not filter by tag, kind or status",
                     value.map_or_else(String::new, |v| format!(" {}", clipped(v)))
                 ));
             }
@@ -1528,9 +1665,12 @@ fn meaning_args(args: &[String]) -> Result<Option<(MeaningArgs, Vec<String>)>, S
                     words.push(query.to_string());
                 } else if let Some(value) = other.strip_prefix("--limit=") {
                     set_limit(Some(value), &mut notes);
-                } else if other.starts_with("--tag=") {
+                } else if other.starts_with("--tag=")
+                    || other.starts_with("--kind=")
+                    || other.starts_with("--status=")
+                {
                     notes.push(format!(
-                        "ignored {}: a search by meaning does not filter by tag",
+                        "ignored {}: a search by meaning does not filter by tag, kind or status",
                         clipped(other)
                     ));
                 } else {
@@ -1617,8 +1757,7 @@ fn find_the_text(
     let loaded = load_collection_lenient(root, key)?;
     let text = FindArgs {
         text: word.to_string(),
-        all: false,
-        tag: None,
+        ..FindArgs::default()
     };
     Ok(with_notes(
         find_in(root, key, &loaded, &text, json),
@@ -3651,8 +3790,7 @@ mod tests {
         std::fs::write(r.path().join("docs/boxes/k/k/2026-11-05-bad.md"), bytes).unwrap();
         let opts = FindArgs {
             text: "needle".to_string(),
-            all: false,
-            tag: None,
+            ..FindArgs::default()
         };
         let out = find_in(r.path(), "k", &loaded, &opts, false);
         assert_eq!(out.code, 0, "{out:?}");
@@ -3736,8 +3874,7 @@ mod tests {
         .unwrap();
         let opts = FindArgs {
             text: "needle".to_string(),
-            all: false,
-            tag: None,
+            ..FindArgs::default()
         };
         let out = find_in(r.path(), "k", &loaded, &opts, false);
         let last = out.stdout.lines().last().unwrap();
@@ -3900,11 +4037,15 @@ mod tests {
                 "key": "k",
                 "text": "needle",
                 "tag": null,
+                "kind": [],
+                "status": null,
                 "hits": [
                     {"key": "2026-11-07-title", "status": "open", "title": "A needle title",
+                     "kind": "f", "tags": [],
                      "path": "docs/boxes/k/k/2026-11-07-title.md",
                      "line": null, "match": "A needle title"},
                     {"key": "2026-11-06-body", "status": "open", "title": "Body hit",
+                     "kind": "f", "tags": [],
                      "path": "docs/boxes/k/k/2026-11-06-body.md",
                      "line": 9, "match": "the NEEDLE is here"},
                 ],
@@ -5052,5 +5193,225 @@ mod tests {
         let v = parse(&out);
         assert_eq!(v["tag"], "system");
         assert!(parse(&find_of(&r, &["one", "--json"]))["tag"].is_null());
+    }
+
+    /// The box `a` (kinds decision and bug) and the box `b` (kinds bug and lesson), each with
+    /// entries of those kinds; `b` declares the status `fixed` as terminal, `a` does not.
+    fn kinds_boxes() -> Repo {
+        let r = Repo::new();
+        for (key, kinds, statuses) in [
+            ("a", "decision, bug", "open: open, dropped: terminal"),
+            ("b", "bug, lesson", "open: open, fixed: terminal"),
+        ] {
+            r.write(
+                &format!("docs/boxes/{key}/{key}/readme.md"),
+                &format!(
+                    "---\ntitle: {key}\nlifetime: ledger\nentry_kinds: [{kinds}]\nstatuses: {{{statuses}}}\ninitial_status: open\n---\nThe readme body.\n"
+                ),
+            );
+        }
+        for (key, name, kind, title, status, tags) in [
+            (
+                "a",
+                "2026-11-05-keep-wal",
+                "decision",
+                "Keep the WAL",
+                "open",
+                "[retrieval]",
+            ),
+            (
+                "a",
+                "2026-11-04-old-lock",
+                "bug",
+                "Old lock",
+                "open",
+                "[retrieval]",
+            ),
+            (
+                "b",
+                "2026-11-06-xlsx-off",
+                "lesson",
+                "Xlsx lane is off",
+                "open",
+                "[retrieval]",
+            ),
+            (
+                "b",
+                "2026-11-03-stale-index",
+                "bug",
+                "Stale index",
+                "fixed",
+                "[retrieval]",
+            ),
+            (
+                "b",
+                "2026-11-02-gen-bug",
+                "bug",
+                "Generation bug",
+                "open",
+                "[generation]",
+            ),
+        ] {
+            r.write(
+                &format!("docs/boxes/{key}/{key}/{name}.md"),
+                &format!(
+                    "---\nentry_kind: {kind}\ntitle: {title}\nstatus: {status}\nstatus_since: 2026-11-01\ncreated: 2026-11-01\ntags: {tags}\n---\nBody.\n"
+                ),
+            );
+        }
+        r
+    }
+
+    // `find --kind K --tag T` with no text and no box key lists the entries of that kind and tag in
+    // every box, and each line names its kind. mutation: `has_kind` always answers true, or the
+    // kind column is dropped from `find_over`.
+    #[test]
+    fn find_by_kind_and_tag_spans_every_box_and_names_the_kind() {
+        let r = kinds_boxes();
+        let out = find_all_of(&r, &["--kind", "decision", "--tag", "retrieval"], false);
+        assert_eq!(out.code, 0, "{out:?}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert_eq!(
+            lines[0], "a  2026-11-05-keep-wal  decision  open  Keep the WAL",
+            "{out:?}"
+        );
+        assert!(lines[1].starts_with("1 of "), "{out:?}");
+        assert!(lines[1].contains("match the filter"), "{out:?}");
+        assert!(lines[1].contains("kind decision"), "{out:?}");
+        assert!(out.stdout.contains("note: no text given"), "{out:?}");
+    }
+
+    // A kind list is split at commas, a repeated flag adds kinds, and the kind compares without case.
+    #[test]
+    fn find_kind_takes_a_list_and_ignores_case() {
+        let r = kinds_boxes();
+        for rest in [
+            &["--kind", "Decision,lesson", "--tag", "retrieval"][..],
+            &["--kind=decision", "--kind", "LESSON", "--tag", "retrieval"],
+        ] {
+            let out = find_all_of(&r, rest, false);
+            let hits: Vec<&str> = out
+                .stdout
+                .lines()
+                .filter(|l| l.starts_with("a  ") || l.starts_with("b  "))
+                .collect();
+            assert_eq!(hits.len(), 2, "{rest:?}: {out:?}");
+            assert!(
+                out.stdout.contains("2026-11-05-keep-wal"),
+                "{rest:?}: {out:?}"
+            );
+            assert!(
+                out.stdout.contains("2026-11-06-xlsx-off"),
+                "{rest:?}: {out:?}"
+            );
+        }
+    }
+
+    // A status asked for by name reaches the terminal entries of the boxes that declare it; a box that
+    // does not declare it holds none. Without a status, a terminal entry is not searched.
+    // mutation: `find_in` drops the status filter, or reads a terminal entry as not searched.
+    #[test]
+    fn find_status_reads_the_word_per_box_and_reaches_terminal_entries() {
+        let r = kinds_boxes();
+        let out = find_all_of(&r, &["--kind", "bug", "--status", "fixed"], false);
+        assert!(
+            out.stdout
+                .contains("b  2026-11-03-stale-index  bug  fixed  Stale index"),
+            "{out:?}"
+        );
+        assert!(!out.stdout.contains("2026-11-04-old-lock"), "{out:?}");
+        assert!(!out.stdout.contains("2026-11-02-gen-bug"), "{out:?}");
+        let out = find_all_of(&r, &["--kind", "bug"], false);
+        assert!(
+            !out.stdout.contains("2026-11-03-stale-index"),
+            "terminal stays hidden: {out:?}"
+        );
+        let out = find_all_of(&r, &["--kind", "bug", "--status", "open", "--json"], true);
+        let v = parse(&out);
+        let keys: Vec<&str> = v["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["key"].as_str().unwrap())
+            .collect();
+        assert_eq!(keys.len(), 2, "{v}");
+        assert_eq!(v["hits"][0]["kind"], "bug", "{v}");
+        assert_eq!(v["kind"], json!(["bug"]), "{v}");
+    }
+
+    // `list` in a box keeps the entries of a kind, and a keyless `list` with a filter is a `find`
+    // over every box. mutation: `list_in` ignores `--kind`, or the keyless route is removed.
+    #[test]
+    fn list_kind_filters_one_box_and_a_keyless_list_with_a_filter_reads_every_box() {
+        let r = kinds_boxes();
+        let out = call(
+            &r,
+            Some("b"),
+            Some("list"),
+            &["--kind", "lesson"],
+            false,
+            false,
+        );
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout
+                .starts_with("2026-11-06-xlsx-off  open  Xlsx lane is off\n"),
+            "{out:?}"
+        );
+        assert!(!out.stdout.contains("gen-bug"), "{out:?}");
+        let out = call(
+            &r,
+            Some("b"),
+            Some("list"),
+            &["--kind", "decision"],
+            false,
+            false,
+        );
+        assert!(
+            out.stdout.contains("no entry has the kind decision"),
+            "{out:?}"
+        );
+        let out = call(
+            &r,
+            Some("list"),
+            Some("--kind"),
+            &["decision", "--tag", "retrieval"],
+            false,
+            false,
+        );
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout
+                .contains("a  2026-11-05-keep-wal  decision  open  Keep the WAL"),
+            "{out:?}"
+        );
+        assert!(
+            out.stdout.contains(
+                "note: read `list` with a filter and no box key as `find` over every box"
+            ),
+            "{out:?}"
+        );
+    }
+
+    // A search by meaning names the filters it ignores.
+    #[test]
+    fn meaning_ignores_kind_and_status_and_says_so() {
+        let (_, notes) = meaning_args(&strings(&[
+            "--meaning",
+            "q",
+            "--kind",
+            "bug",
+            "--status=open",
+        ]))
+        .unwrap()
+        .unwrap();
+        assert!(
+            notes.iter().any(|n| n.contains("ignored --kind bug")),
+            "{notes:?}"
+        );
+        assert!(
+            notes.iter().any(|n| n.contains("ignored --status=open")),
+            "{notes:?}"
+        );
     }
 }

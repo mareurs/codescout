@@ -105,7 +105,10 @@ pub fn refusal(args: &BoxArgs, root: &Path, asks_for_help: bool) -> Option<Strin
              reserved), or use codescout box {ROOT_LEDGER} {word}"
         ));
     }
-    let needs_ledger = !asks_for_help && args.verb.as_deref() != Some("find");
+    // `find`, and `list` with a filter (read as a `find`), search every box and never read the ledger.
+    let searches_every_box = args.verb.as_deref() == Some("find")
+        || (args.verb.as_deref() == Some("list") && super::read::asks_a_filter(&args.args));
+    let needs_ledger = !asks_for_help && !searches_every_box;
     (needs_ledger && !is_live_collection(root, ROOT_LEDGER)).then(|| {
         let mut reason = format!(
             "this repository has no root ledger; make it with: codescout box new {ROOT_LEDGER_NAME} --title Runtime"

@@ -29,7 +29,7 @@ use crate::cli::text_fields::TextArg;
 use crate::librarian::lifecycle::collection::load_collection_lenient;
 use crate::librarian::lifecycle::schema::CommitMode;
 use crate::memory::intent::boxes::{
-    box_close_with, box_edit, box_now, box_set, linked_worktree, normalise, DocDoor,
+    box_close_with, box_edit, box_now, box_set_with_tags, linked_worktree, normalise, DocDoor,
 };
 
 /// The verbs that change an entry that exists. Each place that depends on the verb matches it
@@ -91,6 +91,9 @@ pub(super) enum Change {
         title: Option<String>,
         fields: Map<String, Value>,
         status: Option<String>,
+        /// Tags to add (`--tag`) and to remove (`--untag`); the entry keeps its other tags.
+        tag_add: Vec<String>,
+        tag_remove: Vec<String>,
     },
     /// Move the entry to the terminal status `status`, with the `reason` when one is given.
     Close {
@@ -128,6 +131,9 @@ struct RewriteArgs {
     attach: Vec<String>,
     /// `--hidden` (`edit`, with `--attach`): the files go to `.hidden/<entry-key>/`.
     hidden: bool,
+    /// Each `--tag <T>` and `--untag <T>` (`edit`), in the order given.
+    tag: Vec<String>,
+    untag: Vec<String>,
 }
 
 /// Read the arguments of `verb`: the entry, the status after it (`close`), `--old`, `--new` and
@@ -159,6 +165,25 @@ fn rewrite_flags(
                     None => notes.push(no_value_note(arg)),
                 }
                 i += 2;
+            }
+            "--tag" | "--untag" if verb.takes_old_and_new() => {
+                match args.get(i + 1).map(|v| v.trim()).filter(|v| !v.is_empty()) {
+                    Some(value) if arg == "--tag" => a.tag.push(value.to_string()),
+                    Some(value) => a.untag.push(value.to_string()),
+                    None => notes.push(no_value_note(arg)),
+                }
+                i += 2;
+            }
+            _ if verb.takes_old_and_new()
+                && (arg.starts_with("--tag=") || arg.starts_with("--untag=")) =>
+            {
+                let (name, value) = arg.split_once('=').unwrap_or((arg, ""));
+                match value.trim() {
+                    "" => notes.push(no_value_note(name)),
+                    value if name == "--tag" => a.tag.push(value.to_string()),
+                    value => a.untag.push(value.to_string()),
+                }
+                i += 1;
             }
             "--text" => {
                 a.texts.push(text_arg(args, i)?);
@@ -235,6 +260,25 @@ fn rewrite_flags(
 /// no entry. The words that no use is found for are not reported here.
 pub(super) fn entry_word(verb: RewriteVerb, args: &[String]) -> Option<String> {
     rewrite_flags(verb, args, &mut Vec::new()).ok()?.entry
+}
+
+/// The whole tag list after `--tag` and `--untag`: the tags the entry has, without those to remove,
+/// then those to add that it lacks. `None` when neither flag was given, so the tags stay as they are.
+fn tags_after(current: &[String], add: &[String], remove: &[String]) -> Option<Vec<String>> {
+    if add.is_empty() && remove.is_empty() {
+        return None;
+    }
+    let mut tags: Vec<String> = current
+        .iter()
+        .filter(|t| !remove.contains(t))
+        .cloned()
+        .collect();
+    for tag in add {
+        if !tags.contains(tag) {
+            tags.push(tag.clone());
+        }
+    }
+    Some(tags)
 }
 
 /// The note for a flag that only `edit` has, given to another verb: it is ignored.
@@ -326,6 +370,8 @@ fn change_of(verb: RewriteVerb, obj: &Map<String, Value>) -> Result<Change, Refu
                     title,
                     fields,
                     status,
+                    tag_add: Vec::new(),
+                    tag_remove: Vec::new(),
                 });
             }
             if !body {
@@ -454,10 +500,45 @@ pub(super) fn rewrite_args(
     };
     // Nothing else is given: stdin is read as a plain `edit` reads it, and with `--attach` an empty
     // stdin means the files alone.
-    let change = match input_of(&src, stdin) {
-        Ok(obj) => Some(change_of(verb, &obj)?),
-        Err(r) if !a.attach.is_empty() && nothing_to_change && r.reason == none_given => None,
-        Err(r) => return Err(r),
+    let tag_edit = !a.tag.is_empty() || !a.untag.is_empty();
+    let change = if tag_edit && nothing_to_change {
+        // `--tag` and `--untag` alone are the whole change: stdin is not read.
+        None
+    } else {
+        match input_of(&src, stdin) {
+            Ok(obj) => Some(change_of(verb, &obj)?),
+            Err(r) if !a.attach.is_empty() && nothing_to_change && r.reason == none_given => None,
+            Err(r) => return Err(r),
+        }
+    };
+    let change = match (change, tag_edit) {
+        (None, true) => Some(Change::Set {
+            title: None,
+            fields: Map::new(),
+            status: None,
+            tag_add: a.tag.clone(),
+            tag_remove: a.untag.clone(),
+        }),
+        (
+            Some(Change::Set {
+                title,
+                fields,
+                status,
+                ..
+            }),
+            true,
+        ) => Some(Change::Set {
+            title,
+            fields,
+            status,
+            tag_add: a.tag.clone(),
+            tag_remove: a.untag.clone(),
+        }),
+        (Some(Change::Edit { .. }), true) => return Err(Refusal::new(
+            "`--old` and `--new` change the body, `--tag` and `--untag` change the frontmatter; \
+                 give one kind of change per call",
+        )),
+        (change, _) => change,
     };
     let mut attach = Vec::new();
     if !a.attach.is_empty() {
@@ -542,7 +623,7 @@ pub(super) async fn rewrite(
     let root = door.root();
     let entry = rw.entry.as_str();
     let change = rw.change.as_ref();
-    let (subject, located, plan, held) = match load_collection_lenient(root, key) {
+    let (subject, located, plan, held, current_tags) = match load_collection_lenient(root, key) {
         Ok(loaded) if loaded.unread.is_empty() => {
             let all = rows(&loaded);
             let row = match resolve(&all, entry, key) {
@@ -572,9 +653,10 @@ pub(super) async fn rewrite(
                     row.node.meta.entry_kind.clone(),
                     row.node.meta.status.clone(),
                 )),
+                row.node.meta.tags.clone(),
             )
         }
-        _ => (entry.to_string(), None, None, None),
+        _ => (entry.to_string(), None, None, None, Vec::new()),
     };
     // The file contract of the readme: a move into a status it binds is made only on an entry that
     // keeps it, the files of `--attach` counted. A write that keeps the status is `check`'s to judge.
@@ -648,14 +730,18 @@ pub(super) async fn rewrite(
                     title,
                     fields,
                     status,
+                    tag_add,
+                    tag_remove,
                 } => {
-                    box_set(
+                    let tags = tags_after(&current_tags, tag_add, tag_remove);
+                    box_set_with_tags(
                         door,
                         key,
                         &subject,
                         title.as_deref(),
                         fields,
                         status.as_deref(),
+                        tags.as_deref(),
                         &planned,
                     )
                     .await
@@ -1005,7 +1091,7 @@ mod tests {
     };
     use super::*;
     use crate::librarian::lifecycle::file_contract::PlannedFile;
-    use crate::memory::intent::boxes::box_close;
+    use crate::memory::intent::boxes::{box_close, box_set};
     use serde_json::json;
 
     // mutation: `now` or `close` of a batched box prints the commit line or records no pre-image.
@@ -1877,6 +1963,8 @@ mod tests {
                 title: None,
                 fields: Map::new(),
                 status: Some("zombie".to_string()),
+                tag_add: Vec::new(),
+                tag_remove: Vec::new(),
             })
         );
         // The flag form `--status S` reads as the same change.
@@ -1900,6 +1988,8 @@ mod tests {
                 title: None,
                 fields: Map::new(),
                 status: Some("zombie".to_string()),
+                tag_add: Vec::new(),
+                tag_remove: Vec::new(),
             })
         );
     }
@@ -3830,5 +3920,67 @@ mod tests {
         let out = rewrite_through(&door, "edit", &args, "", false).await;
         assert_eq!(out.code, 2, "{out:?}");
         assert!(!out.stdout.contains(".gitignore"), "{}", out.stdout);
+    }
+
+    #[test]
+    fn tags_after_removes_then_adds_without_repeats_and_is_none_without_a_flag() {
+        let s = |v: &[&str]| v.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        assert_eq!(tags_after(&s(&["a", "b"]), &[], &[]), None);
+        assert_eq!(
+            tags_after(&s(&["a", "b"]), &s(&["b", "c"]), &s(&["a"])),
+            Some(s(&["b", "c"]))
+        );
+        assert_eq!(
+            tags_after(&[], &s(&["x", "x"]), &s(&["zz"])),
+            Some(s(&["x"]))
+        );
+    }
+
+    // `edit --tag T --untag U` changes the tags in the one update that `edit` makes, reads no stdin,
+    // and a body change with a tag change is refused. mutation: the flags are read and dropped.
+    #[tokio::test]
+    async fn edit_tag_and_untag_send_the_whole_tag_list_in_one_update() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &[
+                "cache",
+                "--tag",
+                "retrieval",
+                "--tag=ignored",
+                "--untag",
+                "none",
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let updates: Vec<Value> = door
+            .calls()
+            .into_iter()
+            .filter(|c| c["action"] == "update")
+            .collect();
+        assert_eq!(updates.len(), 1, "{updates:?}");
+        assert_eq!(
+            updates[0]["patch"]["tags"],
+            json!(["retrieval", "ignored"]),
+            "{updates:?}"
+        );
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &["cache", "--old", "x", "--new", "y", "--tag", "t"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains("one kind of change per call"),
+            "{out:?}"
+        );
     }
 }

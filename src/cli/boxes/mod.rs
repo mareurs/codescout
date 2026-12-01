@@ -476,6 +476,16 @@ fn run_in_collection(
             let (rest, _) = read::without_json(&args.args, json);
             return help(json, root, Some(key), rest.first().map(String::as_str));
         }
+        // `list` without a box key reads the root ledger; a filter asks for entries by what they are,
+        // so it is a `find` over every box.
+        "list" if args.root_form && read::asks_a_filter(&args.args) => {
+            let out = read::find_all(root, &args.args, json)?;
+            return Ok(read::with_notes(
+                out,
+                &["read `list` with a filter and no box key as `find` over every box".to_string()],
+                json,
+            ));
+        }
         "list" => return read::list(root, key, &args.args, json),
         "show" if args.root_form => return read::show_keyless(root, key, &args.args, json),
         "show" => return read::show(root, key, &args.args, json),

@@ -272,6 +272,8 @@ struct Source {
     dir: String,
     schema: CollectionSchema,
     kind: String,
+    /// The tags of the entry: the new entry carries them, so the area survives the move.
+    tags: Vec<String>,
 }
 
 /// Where the lesson went.
@@ -359,6 +361,7 @@ fn source_of(root: &Path, key: &str, entry: &str) -> Result<Source, Refusal> {
         dir: loaded.dir.clone(),
         schema: loaded.node().schema.clone(),
         kind: row.node.meta.entry_kind.clone(),
+        tags: row.node.meta.tags.clone(),
     })
 }
 
@@ -810,7 +813,7 @@ async fn deliver(
                 body: &body,
                 status: None,
                 fields: None,
-                tags: &[],
+                tags: &source.tags,
             };
             let ctx = AddContext {
                 planned: &target.planned,
@@ -1745,6 +1748,34 @@ mod tests {
         assert!(
             source.contains("Cache everything."),
             "the body stays: {source}"
+        );
+    }
+
+    // The new entry carries the tags of the source, so the area survives the move.
+    // mutation: `deliver` files the new entry with no tags.
+    #[tokio::test]
+    async fn promote_carries_the_tags_of_the_source_to_the_new_entry() {
+        let r = boxes();
+        r.write(
+            SRC,
+            "---\nentry_kind: finding\ntitle: Cache policy\nstatus: open\nstatus_since: 2026-11-05\ncreated: 2026-11-05\ntags: [retrieval, system]\n---\nCache everything.\n",
+        );
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let created: Vec<Value> = door
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c["action"] == "create")
+            .cloned()
+            .collect();
+        assert_eq!(created.len(), 1, "{created:?}");
+        assert_eq!(
+            created[0]["tags"],
+            json!(["retrieval", "system"]),
+            "{created:?}"
         );
     }
 
