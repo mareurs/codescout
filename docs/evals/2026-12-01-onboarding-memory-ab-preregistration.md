@@ -92,10 +92,12 @@ The old Sonnet hinted codescout runs were {2,6,7,9,11,11}. With that spread, a d
 - The runner is a clean worktree of `prompt-engineering` at a recorded commit. The main checkout there has uncommitted edits of other sessions to `src/prompt_tdd/cli.py` and `src/prompt_tdd/adapters/anthropic_mcp.py`.
 - The codescout binary is a frozen copy, with its sha256 and `git_sha` recorded. The eval-bins binary is of August and does not match today's tools.
 - Claude Code version is recorded. Output directories are reserved exclusively.
+- Each run gets its own `[project] name`, because the code index is keyed on that name and the fixture's shared name `widgetsvc` let one run delete or return another run's chunks ([[2026-12-01-the-code-index-is-keyed-on-project-name-alone-so-two]]). The points of a run's name are deleted after it.
 - Every run writes a row before aggregation. Nothing is aggregated over missing rows.
 
 ## Not settled
 
-- Login: the isolation profiles for accounts `default` and `kat` report `loggedIn: false` (2026-12-01). The account is the operator's choice.
-- Whether the frozen current binary answers `search_by_description` in the fixture: the index step needs an embedding backend.
+- Account, settled 2026-12-01 before any run: `default` in `~/.prompt-tdd/accounts.toml` is `~/.claude`, by operator decision. Cell `default/blast-radius-cs` is linked to it and reports `loggedIn: true`. Rounds of before that date were paid by `sdd`, and their cells were under the same path.
+- Checked 2026-12-01: the frozen binary (`cfdc0d911`, sha256 `0af6a567…`) indexes the fixture's 274 files against the local CodeRankEmbed server. `search_by_description` in a run is not yet checked.
+- The old rounds used the shared name `widgetsvc`. Whether any earlier result was affected by it is unknown.
 - Whether the existing checker reads the tool names of the current binary.
