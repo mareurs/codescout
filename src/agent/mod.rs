@@ -893,6 +893,15 @@ pub async fn workspace_member_id(member_root: &std::path::Path) -> Option<String
 // cap-class: NOT_A_CAP — bounds how many bytes of an INPUT file are read; a file over it is treated as absent, no result is shortened and nothing is presented as complete
 const MAX_SYSTEM_PROMPT_FILE_BYTES: u64 = 256 * 1024;
 
+/// The memory names the project map is rendered from: the top-level topics of the merged
+/// memory list (no `/` in the name), sorted and deduplicated.
+fn map_memories(all: &[String]) -> Vec<String> {
+    let mut names: Vec<String> = all.iter().filter(|m| !m.contains('/')).cloned().collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// The project's system prompt as the `initialize` instructions serve it: the text of
 /// `.codescout/system-prompt.md` when that is a regular file (a link is never served, as its
 /// target can be any readable file), else `default_prompt` (the `system_prompt` of
@@ -2266,7 +2275,11 @@ impl Agent {
             }
             let system_prompt = read_system_prompt_file(&prompt_file, default_prompt);
             let worktree = crate::prompts::detect_worktree_info(&project_root);
-            let map = crate::map::render(&crate::map::gather::gather(&project_root));
+            // The boxes come from the project root; the memory names from the merged list
+            // above, because a workspace sub-project keeps its memories in the workspace layout.
+            let mut sources = crate::map::gather::gather(&project_root);
+            sources.memories = map_memories(&memories);
+            let map = crate::map::render(&sources);
             (memories, system_prompt, worktree, map)
         })
         .await
@@ -4763,6 +4776,55 @@ mod tests {
             map.starts_with("Project map (read before searching):"),
             "{map}"
         );
+        assert!(map.contains("traps: memory gotchas"), "{map}");
+    }
+
+    #[test]
+    fn map_memories_keeps_top_level_names_sorted_and_unique() {
+        let all: Vec<String> = ["gotchas", "notes/2026-01-01-x", "architecture", "gotchas"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(map_memories(&all), vec!["architecture", "gotchas"]);
+    }
+
+    /// A workspace sub-project keeps its memories at `<ws>/.codescout/projects/<id>/memories`,
+    /// not under its own root; the map must show those rows.
+    #[tokio::test]
+    async fn the_map_of_a_workspace_sub_project_lists_its_workspace_layout_memories() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let sub = root.join("packages").join("api");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(
+            sub.join("package.json"),
+            r#"{"name":"api","scripts":{"build":"tsc"}}"#,
+        )
+        .unwrap();
+        let agent = Agent::new(Some(root.clone())).await.unwrap();
+        agent.activate_within_workspace("api", None).await.unwrap();
+        let mem_dir = {
+            let inner = agent.inner.read().await;
+            inner
+                .default_workspace()
+                .unwrap()
+                .memory_dir_for_project("api")
+        };
+        std::fs::create_dir_all(&mem_dir).unwrap();
+        std::fs::write(mem_dir.join("gotchas.md"), "x\n").unwrap();
+        assert!(!sub
+            .join(".codescout")
+            .join("memories")
+            .join("gotchas.md")
+            .exists());
+
+        let status = agent.project_status().await.unwrap();
+        assert!(
+            status.memories.contains(&"gotchas".to_string()),
+            "{:?}",
+            status.memories
+        );
+        let map = status.map.expect("a map");
         assert!(map.contains("traps: memory gotchas"), "{map}");
     }
 

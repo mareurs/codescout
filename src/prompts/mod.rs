@@ -253,7 +253,8 @@ fn build_project_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
 ///
 /// `UserAuthored` stays because it is the user's own project rules and nothing else
 /// surfaces them; losing those to a compaction is worse than losing a memories list. It
-/// overflows to the response channel when it does not fit, rather than being dropped.
+/// overflows to the response channel when it does not fit, rather than being dropped. `Map`, the
+/// generated project map, stays for the same reason and overflows the same way, after the prompt.
 fn persistent_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
     build_project_status_segments(status)
         .into_iter()
@@ -262,8 +263,8 @@ fn persistent_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
 }
 
 /// The segments of `## Project Status` that the 2048-character instructions channel could not
-/// carry, rendered for the tool-response channel: the `Substitutable` ones, and a `UserAuthored`
-/// one that did not fit.
+/// carry, rendered for the tool-response channel: the `Substitutable` ones, and a `Map` or
+/// `UserAuthored` one that did not fit.
 ///
 /// Returns `None` when there is nothing to say. The `Substitutable` segments are those whose own
 /// tier definition is *"reachable on demand elsewhere"*, which is exactly the property that
@@ -272,9 +273,9 @@ fn persistent_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
 /// write. They are also the first dropped from the persistent channel, so this block is
 /// where they arrive. Ephemeral-and-complete beats absent.
 ///
-/// A `UserAuthored` segment is here only when it did not fit the persistent channel, and then it
-/// is carried whole: the trim note still says it left, and this block is where it went. A prompt
-/// that fits stays persistent and is NOT repeated here, because the same text in both channels
+/// A `Map` or `UserAuthored` segment is here only when it did not fit the persistent channel, and
+/// then it is carried whole: the trim note still says it left, and this block is where it went. A
+/// segment that fits stays persistent and is NOT repeated here, because the same text in both channels
 /// would spend the budget twice.
 ///
 /// No length cap and no fitting: the response channel has no 2048-character ceiling.
@@ -1474,8 +1475,8 @@ mod tests {
     /// checkout commits to the wrong branch. It must outlive everything else in the
     /// persistent channel.
     ///
-    /// Only `UserAuthored` competes with the anchors, so forcing the trimming path takes a
-    /// genuinely large custom prompt; the control below proves the fixture reaches it.
+    /// Only `Map` and `UserAuthored` compete with the anchors, so forcing the trimming path takes
+    /// a genuinely large custom prompt; the control below proves the fixture reaches it.
     #[test]
     fn an_overflowing_status_keeps_the_worktree_banner() {
         let status = ProjectStatus {
@@ -1511,8 +1512,8 @@ mod tests {
     }
 
     /// `persistent_status_segments` promises that `UserAuthored` overflows to the response
-    /// channel when it does not fit. A custom prompt larger than the dynamic budget (a few hundred
-    /// characters) must arrive, not only be named in the trim note: a project's
+    /// channel when it does not fit. A custom prompt larger than the dynamic budget
+    /// (`channel_budget(SERVER_INSTRUCTIONS)`) must arrive, not only be named in the trim note: a project's
     /// `.codescout/system-prompt.md` can hold the only statement of how to call `doc` when
     /// `[librarian] doc_over_mcp = false` (friction U-58).
     ///
@@ -1692,6 +1693,123 @@ mod tests {
         }
     }
 
+    /// The map `crate::map::render` returns for this repository's shape: 3 named memory rows,
+    /// 25 more topics, 2 named boxes (the row cap drops frictions), 39 more collections.
+    fn realistic_map() -> String {
+        use crate::map::{BoxRow, MapSources};
+        let row = |address: &str, template: Option<&str>| BoxRow {
+            address: address.to_string(),
+            key: address.rsplit('/').next().unwrap().to_string(),
+            template: template.map(str::to_string),
+        };
+        let mut memories: Vec<String> = ["development-commands", "gotchas", "architecture"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        memories.extend((0..25).map(|i| format!("topic-{i}")));
+        let mut boxes = vec![
+            row("quality/bugs", None),
+            row("knowledge/adr", Some("adr")),
+            row("quality/frictions", None),
+        ];
+        boxes.extend((0..38).map(|i| row(&format!("misc/c{i}"), None)));
+        let map = crate::map::render(&MapSources {
+            memories,
+            boxes,
+            entry_points: None,
+        });
+        assert!(map.contains("25 more topics"), "{map}");
+        assert!(map.contains("39 more collections"), "{map}");
+        map
+    }
+
+    fn worktree_of(path: &str) -> WorktreeInfo {
+        WorktreeInfo {
+            branch: Some("feat/onboarding-generated-map".into()),
+            main_repo: Some(std::path::PathBuf::from(path)),
+            name: Some("onboarding-map".into()),
+        }
+    }
+
+    /// The load-bearing case: a realistic map beside the 5,832-byte prompt, in the main checkout.
+    /// The prompt moves to the response block; the map stays persistent; the whole text fits.
+    #[test]
+    fn a_realistic_map_stays_persistent_when_a_5832_byte_prompt_overflows() {
+        let map = realistic_map();
+        let prompt = "y".repeat(5832);
+        let mut status = status_with_map(Some(&map), Some(prompt.clone()));
+        status.name = "codescout".into();
+        status.path = "/home/marius/work/claude/codescout".into();
+
+        let rendered = build_server_instructions(Some(&status));
+        assert!(rendered.contains(&map), "the map is persistent: {rendered}");
+        assert!(!rendered.contains(&prompt[..100]), "{rendered}");
+        assert!(
+            rendered.contains("status trimmed: custom instructions"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.chars().count() <= CLIENT_INSTRUCTIONS_CHAR_LIMIT,
+            "{} chars",
+            rendered.chars().count()
+        );
+        let block = build_status_response_block(&status, &[]).expect("a response block");
+        assert!(block.contains(&prompt), "the prompt arrives whole");
+        assert!(!block.contains("Project map"), "{block}");
+    }
+
+    /// The same map beside the worktree banner and the long paths of this very worktree.
+    #[test]
+    fn a_realistic_map_still_fits_beside_the_worktree_banner_and_long_paths() {
+        let map = realistic_map();
+        let mut status = status_with_map(Some(&map), Some("y".repeat(5832)));
+        status.name = "onboarding-map".into();
+        status.path = "/home/marius/work/claude/codescout/.worktrees/onboarding-map".into();
+        status.worktree = Some(worktree_of("/home/marius/work/claude/codescout"));
+
+        let rendered = build_server_instructions(Some(&status));
+        assert!(rendered.contains(&map), "the map is persistent: {rendered}");
+        assert!(rendered.contains("**Worktree:**"), "{rendered}");
+        assert!(
+            !rendered.contains("status trimmed: map"),
+            "the map was not dropped: {rendered}"
+        );
+        assert!(
+            rendered.chars().count() <= CLIENT_INSTRUCTIONS_CHAR_LIMIT - CHANNEL_SAFETY_MARGIN,
+            "{} chars",
+            rendered.chars().count()
+        );
+    }
+
+    /// The degraded path: a map larger than what is left after the anchors, the trim note and the
+    /// static slice does not fit; it overflows whole to the response block and the note names it.
+    #[test]
+    fn a_map_larger_than_the_remaining_budget_overflows_whole_and_the_note_names_it() {
+        let bare = status_with_map(None, None);
+        let anchors: usize = build_project_status_segments(&bare)
+            .iter()
+            .filter(|s| s.priority == StatusPriority::Anchor)
+            .map(|s| s.text.chars().count())
+            .sum();
+        let note = trim_note(&["map"]).chars().count();
+        let room = channel_budget(SERVER_INSTRUCTIONS) - anchors - note;
+        // One line more than the room that is left.
+        let map = format!("Project map (read before searching):\n{}", "m".repeat(room));
+        assert!(map.chars().count() + 2 > room);
+        let status = status_with_map(Some(&map), None);
+
+        let rendered = build_server_instructions(Some(&status));
+        assert!(
+            rendered.contains("status trimmed: map"),
+            "the note names the map: {rendered}"
+        );
+        assert!(!rendered.contains("Project map"), "{rendered}");
+        assert!(rendered.chars().count() <= CLIENT_INSTRUCTIONS_CHAR_LIMIT - CHANNEL_SAFETY_MARGIN);
+        let block = build_status_response_block(&status, &[]).expect("a response block");
+        assert!(block.contains(&map), "whole: {block}");
+        assert_eq!(block.matches("Project map").count(), 1);
+    }
+
     /// U-58: with `doc` out of the MCP list, a refusal that says `doc(action="get", …)` names a tool the
     /// agent cannot call. The note says what the same words are through the shell.
     #[test]
@@ -1743,7 +1861,7 @@ mod tests {
             memories: (0..30).map(|i| format!("memory-topic-{i}")).collect(),
             has_index: true,
             map: None,
-            // The only droppable segment left in the persistent channel, sized to force it.
+            // A droppable segment of the persistent channel (no map here), sized to force it.
             system_prompt: Some("Always run the integration suite before pushing. ".repeat(20)),
             workspace: None,
             worktree: None,
@@ -1794,13 +1912,13 @@ mod tests {
             "got: {note}"
         );
 
-        // The dynamic budget is ~289 chars (2048 − 48 − a 1711-char static slice) and a
-        // status line runs 40–85, so a note past ~90 spends a line's worth of room on
+        // The dynamic budget is `channel_budget(SERVER_INSTRUCTIONS)`: the 2048-char limit, less
+        // the safety margin, less the static slice. A status line runs 40–85, so a note past ~90 spends a line's worth of room on
         // bookkeeping. A wording like "status trimmed to fit the MCP instructions
         // channel: …" measures 116 here, and is what this bound refuses.
         assert!(
             note.chars().count() <= 90,
-            "the note costs {} chars of a ~289-char budget, a status line's worth of \
+            "the note costs {} chars of the dynamic budget, a status line's worth of \
              bookkeeping: {note}",
             note.chars().count()
         );
@@ -1824,7 +1942,7 @@ mod tests {
         assert!(five.contains("a, b, c, +2 more"), "got: {five}");
         assert!(
             five.chars().count() < 90,
-            "the note must stay small next to the ~289-char budget it reports on: {five}"
+            "the note must stay small next to the dynamic budget it reports on: {five}"
         );
     }
 

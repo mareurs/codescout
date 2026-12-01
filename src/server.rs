@@ -1326,8 +1326,8 @@ impl CodeScoutServer {
         }
 
         // The half of `## Project Status` that the 2048-char instructions channel could not
-        // carry: the `Substitutable` segments, and the user's own custom instructions when they
-        // did not fit (the trim note says they left; this is where they went). A segment the
+        // carry: the `Substitutable` segments, and the project map or the user's own custom
+        // instructions when they did not fit (the trim note says they left; this is where they went). A segment the
         // response already holds (a `workspace(activate)` answer's `memories`) is not repeated.
         //
         // Status is fetched only when the gate is open, so the ordinary path costs one
