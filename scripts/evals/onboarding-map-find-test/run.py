@@ -16,8 +16,8 @@ import yaml
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-DATA = pathlib.Path("/home/marius/.cache/codescout-resident/codescout/onboarding-map-find")
-BIN_DIR = pathlib.Path("/home/marius/work/claude/eval-bins")
+DATA = pathlib.Path(os.environ.get("ONBOARDING_MAP_FIND_DATA", pathlib.Path.home() / ".cache/codescout-resident/codescout/onboarding-map-find"))
+BIN_DIR = pathlib.Path(os.environ.get("ONBOARDING_MAP_FIND_BINS", pathlib.Path.home() / "work/claude/eval-bins"))
 BINARY = BIN_DIR / "codescout-20261201-cfdc0d911"
 PROFILE = pathlib.Path.home() / ".prompt-tdd/profiles/default/blast-radius-cs"
 MODEL = "claude-sonnet-5-5"
