@@ -21,7 +21,7 @@ anchors:
 
 **Root cause:** the slice was written for the agent that talks to the user. Delegation to a subagent was added later (spec `2026-03-26-onboarding-subagent-delegation-design.md`) and the questions stayed in the delegated text.
 
-**Evidence:** the text is verified. What a subagent does at each wait was NOT measured.
+**Evidence:** the text is verified. What a subagent does at each wait was NOT measured. One headless run (2026-12-01, Sonnet 5.5, agent and user both absent by prompt) took the repository name and skipped the menu and the CLAUDE.md step.
 
 **Fix:** not done. Put each question that needs the user in the response to the main agent (as `repo_name` already does), or make it a default the response reports.
 

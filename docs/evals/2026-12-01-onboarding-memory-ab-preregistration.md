@@ -80,6 +80,16 @@ The old Sonnet hinted codescout runs were {2,6,7,9,11,11}. With that spread, a d
 
 `l3` and cost are reported for every arm whatever the rule says.
 
+## Amendment 1, 2026-12-01, after the onboarding run and before the pilot (proposed, not accepted)
+
+**What happened.** The onboarding run (0.4043 USD, Sonnet 5.5, Claude Code 2.1.333) wrote the planted defect and its fix into `gotchas` and named scored tokens in six of nine files: `duty_multiplier` in four of them, `LEVY_MULTIPLIER` and `src/intl/customs.py` in several, `customs_feed.py` in three and `feed_row` in two. `gotchas` is in M, so the answer would reach M and F alike. `check_oracle.py` beside the run prints it. The oracle gate says: regenerate up to twice, then delete lines.
+
+**Why regenerating is not useful here.** The only test file of the fixture is about the defective code, so an onboarding run reads it and sees the defect. Deleting every line that names a scored token removes the larger part of `gotchas` and `architecture`, which is the content under test.
+
+**Proposal.** Onboard the fixture as it was before the defect (`/` in place of `//` in `src/intl/duties.py`), which is also what a real project has before a bug exists. Keep the text unscrubbed. Fix, before any pilot run, the list K of dependents that the F text names, and report `l2x` on the dependents outside K as the primary measure and on all of them as the secondary. The text of K's dependents stays in the arms: naming them is what a memory does. If K holds more than 6 of 12, stop: the fixture cannot answer the question.
+
+**What it costs.** One more onboarding run, about 0.4 USD. The decision rule stays. The rest of the measures stay.
+
 ## What this cannot show
 
 - One synthetic Python repository, one task. Nothing here speaks for Rust, large repositories or multi-session work.
