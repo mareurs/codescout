@@ -387,7 +387,8 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
 }
 
 /// `<entry path>: <problem>` for each field of an entry of `loaded` that the readme does not
-/// declare or whose value does not fit its declared type (`validate_entry`).
+/// declare, whose value does not fit its declared type, or whose tag the readme's `entry_tags` does
+/// not list (`validate_entry`).
 fn field_problems(loaded: &LoadedCollection) -> Vec<String> {
     use crate::librarian::lifecycle::entry::{validate_entry, EntryProblem};
     loaded
@@ -400,7 +401,9 @@ fn field_problems(loaded: &LoadedCollection) -> Vec<String> {
                 .filter(|p| {
                     matches!(
                         p,
-                        EntryProblem::FieldType { .. } | EntryProblem::FieldUndeclared(_)
+                        EntryProblem::FieldType { .. }
+                            | EntryProblem::FieldUndeclared(_)
+                            | EntryProblem::TagUndeclared { .. }
                     )
                 })
                 .map(move |p| format!("{}: {p}", e.rel_path))

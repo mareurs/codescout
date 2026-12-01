@@ -184,6 +184,65 @@ fn the_file_carries_kind_entry_and_no_id() {
     assert_eq!(fm.id, None);
 }
 
+/// The schema of `schema()` with the tags `retrieval` and `readiness` declared.
+fn tagged_schema() -> CollectionSchema {
+    parse_schema(&fm(&format!(
+        "{SCHEMA_YAML}key_style: dated\nentry_tags: [retrieval, readiness]\n"
+    )))
+    .unwrap()
+}
+
+// mutation: `validate_entry` skips the `entry_tags` loop.
+#[test]
+fn a_collection_that_declares_its_tags_refuses_another_at_add_and_names_the_list() {
+    let mut i = input("friction", "Tagged");
+    i.tags = vec!["retrieval".into()];
+    let ok = new_entry(&tagged_schema(), DIR, None, &i, d("2026-11-14"), ACTOR).unwrap();
+    assert_eq!(meta(&ok.text).tags, vec!["retrieval".to_string()]);
+
+    i.tags = vec!["retreival".into()];
+    let problems = new_entry(&tagged_schema(), DIR, None, &i, d("2026-11-14"), ACTOR).unwrap_err();
+    assert_eq!(
+        invalid(&problems),
+        vec![EntryProblem::TagUndeclared {
+            tag: "retreival".into(),
+            declared: vec!["retrieval".into(), "readiness".into()],
+        }]
+    );
+    assert!(
+        problems[0]
+            .to_string()
+            .contains("(the tags are: retrieval, readiness)"),
+        "{}",
+        problems[0]
+    );
+}
+
+#[test]
+fn a_collection_that_declares_no_tags_takes_any_tag() {
+    let mut i = input("friction", "Tagged");
+    i.tags = vec!["anything-at-all".into()];
+    assert!(make(&i).is_ok());
+}
+
+// mutation: `update_entry` does not re-validate the tags it sets.
+#[test]
+fn an_edit_refuses_an_undeclared_tag_and_takes_a_declared_one() {
+    let spec = |t: &str| UpdateSpec {
+        tags: Some(vec![t.to_string()]),
+        ..UpdateSpec::default()
+    };
+    let text = doc("open");
+    let ok = update_entry(&text, &tagged_schema(), &spec("readiness"), d1(), ACTOR).unwrap();
+    assert_eq!(meta(&ok).tags, vec!["readiness".to_string()]);
+    let problems =
+        update_entry(&text, &tagged_schema(), &spec("readyness"), d1(), ACTOR).unwrap_err();
+    assert!(
+        matches!(invalid(&problems).as_slice(), [EntryProblem::TagUndeclared { tag, .. }] if tag == "readyness"),
+        "{problems:?}"
+    );
+}
+
 #[test]
 fn tags_valid_and_fields_are_written() {
     let mut i = input("friction", "Tagged");

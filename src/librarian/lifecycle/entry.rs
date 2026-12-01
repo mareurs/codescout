@@ -280,6 +280,8 @@ pub fn parse_entry(fm: &Frontmatter) -> Result<EntryMeta, Vec<EntryError>> {
 pub enum EntryProblem {
     #[error("entry_kind {0:?} is not declared in the collection readme")]
     KindUndeclared(String),
+    #[error("tag {tag:?} is not declared in the collection readme (the tags are: {})", declared.join(", "))]
+    TagUndeclared { tag: String, declared: Vec<String> },
     #[error("status {0:?} is not declared in the collection readme")]
     StatusUndeclared(String),
     #[error("status {status:?} needs a revisit_by date")]
@@ -369,6 +371,15 @@ pub fn validate_entry(schema: &CollectionSchema, meta: &EntryMeta) -> Vec<EntryP
                 (false, true) => probs.push(EntryProblem::ClosedOnNonTerminal { status: status() }),
                 _ => {}
             }
+        }
+    }
+
+    if !schema.entry_tags.is_empty() {
+        for tag in meta.tags.iter().filter(|t| !schema.entry_tags.contains(t)) {
+            probs.push(EntryProblem::TagUndeclared {
+                tag: tag.clone(),
+                declared: schema.entry_tags.clone(),
+            });
         }
     }
 

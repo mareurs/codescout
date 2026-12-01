@@ -241,6 +241,9 @@ pub struct CollectionSchema {
     /// The files an entry of a kind must own, keyed by entry kind; empty when the readme has no
     /// `files` key.
     pub files: BTreeMap<String, FileContract>,
+    /// The tags an entry of the collection may carry (`entry_tags`). Empty means a tag is free
+    /// text; a collection that lists some refuses `add` and `edit --tag` with any other tag.
+    pub entry_tags: Vec<String>,
 }
 
 /// The `files` contract of one entry kind: which files an entry folder must hold.
@@ -323,6 +326,9 @@ impl CollectionSchema {
                 "shares anchors: {}",
                 self.shared_anchor_kinds.join(", ")
             ));
+        }
+        if !self.entry_tags.is_empty() {
+            parts.push(format!("tags: {}", self.entry_tags.join(", ")));
         }
         (!parts.is_empty()).then(|| format!("write: {}", parts.join("; ")))
     }
@@ -429,9 +435,11 @@ pub const KEY_SINK: &str = "sink";
 pub const KEY_HINTS: &str = "hints";
 /// The readme key that maps an entry kind to the files an entry of that kind must own.
 pub const KEY_FILES: &str = "files";
+/// The readme key that lists the tags an entry may carry; absent, a tag is free text.
+pub const KEY_ENTRY_TAGS: &str = "entry_tags";
 
 /// Every schema key, in the order a readme lists them.
-pub const SCHEMA_KEYS: [&str; 26] = [
+pub const SCHEMA_KEYS: [&str; 27] = [
     KEY_LIFETIME,
     KEY_ENTRY_KINDS,
     KEY_STATUSES,
@@ -458,6 +466,7 @@ pub const SCHEMA_KEYS: [&str; 26] = [
     KEY_SINK,
     KEY_HINTS,
     KEY_FILES,
+    KEY_ENTRY_TAGS,
 ];
 
 fn malformed(key: &'static str, detail: impl Into<String>) -> SchemaError {
@@ -1117,6 +1126,9 @@ pub fn parse_schema(fm: &Frontmatter) -> Result<CollectionSchema, Vec<SchemaErro
     let ended = parse_ended(fm, &mut errs);
     let writer = optional_string(fm, KEY_WRITER, &mut errs);
     let review_every_days = parse_days(fm, KEY_REVIEW_EVERY, &mut errs);
+    let entry_tags = present(fm, KEY_ENTRY_TAGS)
+        .and_then(|v| string_list(v, KEY_ENTRY_TAGS, "`entry_tags`", &mut errs))
+        .unwrap_or_default();
     let hot_cap = parse_hot_cap(fm, &mut errs);
     let stale_after_days = parse_days(fm, KEY_STALE_AFTER, &mut errs);
     let commit = parse_commit(fm, &mut errs);
@@ -1196,6 +1208,7 @@ pub fn parse_schema(fm: &Frontmatter) -> Result<CollectionSchema, Vec<SchemaErro
             judged_kinds,
             ranking,
             files,
+            entry_tags,
         }),
         _ => Err(errs),
     }
@@ -1412,7 +1425,7 @@ mod tests {
 
     #[test]
     fn schema_keys_hold_files_and_collection_readme_keeps_it() {
-        assert_eq!(SCHEMA_KEYS.len(), 26);
+        assert_eq!(SCHEMA_KEYS.len(), 27);
         assert_eq!(SCHEMA_KEYS[25], "files");
         assert_eq!(KEY_FILES, "files");
     }
@@ -1429,6 +1442,30 @@ mod tests {
             Some("scripts/expected.schema.json")
         );
         assert_eq!(s.files.len(), 1);
+    }
+
+    #[test]
+    fn entry_tags_are_read_and_absent_is_empty() {
+        assert_eq!(
+            laws("entry_tags: [retrieval, readiness]\n")
+                .unwrap()
+                .entry_tags,
+            ["retrieval", "readiness"]
+        );
+        assert!(laws("").unwrap().entry_tags.is_empty());
+        for bad in ["retrieval", "[]", "[1]", "['']"] {
+            let errs = laws(&format!("entry_tags: {bad}\n")).unwrap_err();
+            assert!(
+                errs.iter().any(|e| matches!(
+                    e,
+                    SchemaError::Malformed {
+                        key: "entry_tags",
+                        ..
+                    }
+                )),
+                "{bad}: {errs:?}"
+            );
+        }
     }
 
     #[test]
@@ -1502,8 +1539,8 @@ mod tests {
     }
 
     #[test]
-    fn schema_keys_has_twenty_six_keys_and_the_write_keys_come_last() {
-        assert_eq!(SCHEMA_KEYS.len(), 26);
+    fn schema_keys_has_twenty_seven_keys_and_the_write_keys_come_last() {
+        assert_eq!(SCHEMA_KEYS.len(), 27);
         assert_eq!(SCHEMA_KEYS[0], "lifetime");
         assert_eq!(SCHEMA_KEYS[8], "ended");
         assert_eq!(SCHEMA_KEYS[13], "commit");
@@ -1879,6 +1916,15 @@ mod tests {
             "{detail}"
         );
         assert!(laws("judged_kinds: law\n").is_err(), "not a list");
+    }
+
+    // mutation: `write_contract` leaves out the tags.
+    #[test]
+    fn the_write_contract_lists_the_declared_tags() {
+        let line = laws("entry_tags: [retrieval, readiness]\n")
+            .unwrap()
+            .write_contract();
+        assert_eq!(line.as_deref(), Some("write: tags: retrieval, readiness"));
     }
 
     #[test]

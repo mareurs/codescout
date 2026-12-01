@@ -55,7 +55,7 @@ fields:
 
 `add` and `edit` refuse a key that is no entry, or an entry whose status is not in `status`. `codescout box <box> check` reports, as `refs`, a live entry whose key stopped to hold (the target left `status`, or is gone), and a `to` that names no collection or a `status` the target does not declare; a closed entry is not read.
 
-A memory is an entry of kind `memory`, and `add --kind memory` sets the kind up in a collection. The readme key `memory_kinds` (default `[memory]`) names the kinds the open view lists after the hot view (laws: `[law, gotcha]`); another collection reaches a memory only through `[[key]]` links. The readme key `judged_kinds` (default `[decision]`) names the anchored kinds that `check`, the hot view, the open view and `codescout box <key> decisions` judge by their anchors (laws: `[law, gotcha]`).
+A memory is an entry of kind `memory`, and `add --kind memory` sets the kind up in a collection. The readme key `memory_kinds` (default `[memory]`) names the kinds the open view lists after the hot view (laws: `[law, gotcha]`); another collection reaches a memory only through `[[key]]` links. The readme key `judged_kinds` (default `[decision]`) names the anchored kinds that `check`, the hot view, the open view and `codescout box <key> decisions` judge by their anchors (laws: `[law, gotcha]`). The readme key `entry_tags` lists the tags an entry may carry; absent, a tag is free text. With it, `add`, `edit --tag` and `check` refuse any other tag and print the list, so a typo cannot split an area.
 
 ## Making a box
 
