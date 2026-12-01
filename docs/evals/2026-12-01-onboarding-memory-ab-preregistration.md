@@ -149,6 +149,10 @@ The operator's goal for onboarding, stated the same day: after it, the agent kno
 
 **Not shown:** that memories help, that they do not, or anything about orientation, the boxes or a map. One task, one synthetic Python repository, one model.
 
+## Closed, 2026-12-01
+
+The operator stopped the runs. The Haiku reference of amendment 2 was not run, and no further paid run follows from this file. Total paid: 5.54 USD of 40.
+
 ## What this cannot show
 
 - One synthetic Python repository, one task. Nothing here speaks for Rust, large repositories or multi-session work.
