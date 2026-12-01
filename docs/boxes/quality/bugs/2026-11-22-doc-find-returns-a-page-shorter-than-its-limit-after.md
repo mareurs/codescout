@@ -75,8 +75,8 @@ Only the semantic path remains (see Fix). Write one test in `src/librarian/tools
 
 - `src/librarian/tools/find.rs`, `src/memory/intent/boxes.rs`, `src/librarian/read_door.rs`
 - `docs/trackers/issue-clusters/IC-13-capped-result-presented-as-complete.md`
-- `docs/issues/2026-11-17-find-more-in-scope-undercounts-by-the-main-twins-before-the-offset-in-a-worktree-session.md` (the same overlay arithmetic for the hint counts)
-- `docs/issues/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md` (the branch that found it)
+- `docs/issues/archive/2026-11-17-find-more-in-scope-undercounts-by-the-main-twins-before-the-offset-in-a-worktree-session.md` (the same overlay arithmetic for the hint counts)
+- `docs/issues/archive/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md` (the branch that found it)
 - `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
 
 ## Closed

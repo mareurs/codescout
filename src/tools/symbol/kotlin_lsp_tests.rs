@@ -14,7 +14,7 @@
 //!   `lsp: warming` marker reaches the reader.
 //!
 //! docs/issues/2026-10-17-symbols-overview-of-a-kotlin-file-omits-members-and-top-level-functions.md
-//! docs/issues/2026-10-17-symbols-include-body-on-kotlin-lsp-results-is-shifted-up-one-line.md
+//! docs/issues/archive/2026-10-17-symbols-include-body-on-kotlin-lsp-results-is-shifted-up-one-line.md
 
 use super::*;
 use crate::agent::Agent;

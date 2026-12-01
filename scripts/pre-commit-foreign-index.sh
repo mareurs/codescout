@@ -367,7 +367,7 @@ fi
 # every commit until something clears it is what teaches `--no-verify`. One refusal is enough
 # to tell you; the decision is then yours. Chosen by the owner 2026-11-01, over warn-only and
 # refuse-until-cleared, after a review found notes that nothing could clear.
-# docs/issues/2026-09-02-staging-is-not-a-state-you-can-hold.md (8941001da3c21636)
+# docs/issues/archive/2026-09-02-staging-is-not-a-state-you-can-hold.md (8941001da3c21636)
 lost_log="$git_dir/session-lost-stage-log"
 if ! ((pathspec)) && [ -s "$lost_log" ] && . "$_identity_dir/lost-stage.sh" 2>/dev/null; then
     lost=()

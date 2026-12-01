@@ -3,7 +3,7 @@
 On Windows `os.kill(pid, 0)` is not a probe. `signal.CTRL_C_EVENT` is 0, so the call asks the console
 to deliver Ctrl+C, every process attached to that console receives it, and the call never raises for
 a pid that is gone
-(docs/issues/2026-11-07-pid-alive-probe-os-kill-0-sends-ctrl-c-to-the-whole-console-on-windows.md).
+(docs/issues/archive/2026-11-07-pid-alive-probe-os-kill-0-sends-ctrl-c-to-the-whole-console-on-windows.md).
 
 Load-bearing: every behavioural case runs in a CHILD that owns its console (`CREATE_NEW_CONSOLE` on
 Windows). On the broken code the call interrupts whatever shares the caller's console, which here

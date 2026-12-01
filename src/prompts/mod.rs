@@ -1067,7 +1067,7 @@ mod tests {
     }
     /// A complete stored index does not establish that a query embedding can be produced
     /// when the query runs, so the banner must not promise a working `search_by_description`.
-    /// (docs/issues/2026-11-10-semantic-ready-banner-unreachable-embedder.md)
+    /// (docs/issues/archive/2026-11-10-semantic-ready-banner-unreachable-embedder.md)
     #[test]
     fn built_index_banner_does_not_promise_semantic_search_works() {
         let status = ProjectStatus {
@@ -1698,7 +1698,7 @@ mod tests {
     /// A probe that could not look (no retrieval client, a failed statistics call) knows nothing
     /// about the index, so the prompt must not say "not built": Phase 1 then offers to build an
     /// index that may exist. The line names why the check failed and routes to `index(action='status')`.
-    /// BUG docs/issues/2026-11-11-onboarding-probe-failure-is-reported-as-index-not-built.md
+    /// BUG docs/issues/archive/2026-11-11-onboarding-probe-failure-is-reported-as-index-not-built.md
     #[test]
     fn build_onboarding_does_not_call_an_unchecked_index_not_built() {
         let render = |ready: bool, unchecked: Option<&str>| {

@@ -3,7 +3,7 @@
 # A session's staged pair (blob, path) can leave the shared index two ways: it was committed,
 # or a git command took it out (`git restore --staged`, `git reset`). Only the second loses
 # work, and only silently from a bare commit or scripts/commit-mine.sh
-# (docs/issues/2026-09-02-staging-is-not-a-state-you-can-hold.md, 8941001da3c21636). A
+# (docs/issues/archive/2026-09-02-staging-is-not-a-state-you-can-hold.md, 8941001da3c21636). A
 # peer's `git add -A` over your blob, or a `git rm --cached`, also removes your pair, but
 # leaves a pair of THEIRS at the path, which the foreign-index guard already reports.
 #

@@ -80,7 +80,7 @@ class MechanismToolsRegistryProblems(unittest.TestCase):
 
         self.assertEqual([], problems)
 class MissingGuideIsNotNoRules(unittest.TestCase):
-    """docs/issues/2026-09-24-residual-section-use-signatures-for-nine-topics.md (missing-guide half).
+    """docs/issues/archive/2026-09-24-residual-section-use-signatures-for-nine-topics.md (missing-guide half).
 
     `topics_with_rules()` used to swallow a missing guide file with `continue`, so a deleted
     guide fell out of `measurable` and `main` refused it as "no SECTION_SIGNATURES rule matches"

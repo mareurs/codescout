@@ -9,7 +9,7 @@ entry_kind: residual
 log:
 - '2026-11-21 open created codescout:150acfa9-7af0-461a-b307-7948c276939a'
 - '2026-11-22 open -> done codescout:b6cd198c-8280-4006-a34f-b121939c5779'
-source: docs/issues/2026-11-21-singleton-repo-template-collides-with-its-own-key.md
+source: docs/issues/archive/2026-11-21-singleton-repo-template-collides-with-its-own-key.md
 status_since: 2026-11-22
 ---
 

@@ -10,7 +10,7 @@ use super::{LibrarianRecoverableError, Tool, ToolContext};
 /// `deser_error`, like every other wrongly typed parameter: `doc(action="x"): invalid type: …`.
 /// Telling the two apart matters because `requires 'id'` sent to a caller whose call carries an
 /// `id` makes the caller audit a parameter that is only mistyped.
-/// docs/issues/2026-11-20-a-wrongly-typed-doc-parameter-is-refused-under-a-message-that-says-the-action-requires-id.md
+/// docs/issues/archive/2026-11-20-a-wrongly-typed-doc-parameter-is-refused-under-a-message-that-says-the-action-requires-id.md
 fn flatten_id<'a>(args: &'a Value, action: &str, requires: &str, hint: &str) -> Result<&'a str> {
     match args.get("id") {
         Some(Value::String(id)) => Ok(id),

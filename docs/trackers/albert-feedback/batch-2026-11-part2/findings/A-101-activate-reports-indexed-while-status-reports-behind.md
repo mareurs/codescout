@@ -25,7 +25,7 @@ compare the `index` fields.
 
 **Cost:** none here (status had been read first). Risk: a stale index is trusted after activation.
 
-**Known?** Related but not the same: codescout docs/issues/2026-11-04-semantic-bootstrap-disagrees-with-queryable-index.md
+**Known?** Related but not the same: codescout docs/issues/archive/2026-11-04-semantic-bootstrap-disagrees-with-queryable-index.md
 (status fixed; that one is a bootstrap saying "not built" while the index is queryable). No open
 issue found for activate hiding "behind".
 

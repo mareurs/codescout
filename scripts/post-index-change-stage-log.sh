@@ -922,7 +922,7 @@ done < <(git diff --cached --raw --no-renames 2>/dev/null |
 # path, and a bare commit or commit-mine then lands without it, silently.
 # This writes the note; pre-commit-foreign-index.sh refuses the owner's next index commit on
 # it, ONCE: the refusal drops the note.
-# docs/issues/2026-09-02-staging-is-not-a-state-you-can-hold.md (8941001da3c21636)
+# docs/issues/archive/2026-09-02-staging-is-not-a-state-you-can-hold.md (8941001da3c21636)
 #
 # Candidates are rows that were STAGED at the previous write (no `retained` marker) and are
 # not staged now, and scripts/lost-stage.sh decides whether one is a loss. Two gates come

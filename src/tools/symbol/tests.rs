@@ -1938,7 +1938,7 @@ async fn tag_external_path_returns_project_for_internal() {
 /// project root is held canonical (`\\?\C:\…`). `Path::starts_with` compares components, and
 /// `VerbatimDisk` != `Disk`, so the project's own file was not "inside the project" and fell
 /// through to the library registry
-/// (`docs/issues/2026-11-07-symbol-at-tags-a-project-file-with-the-first-path-less-library-in-the-registry.md`).
+/// (`docs/issues/archive/2026-11-07-symbol-at-tags-a-project-file-with-the-first-path-less-library-in-the-registry.md`).
 /// Windows-only: no other platform has the two spellings.
 #[cfg(windows)]
 #[tokio::test]
@@ -1960,7 +1960,7 @@ async fn tag_external_path_returns_project_for_a_uri_spelled_path_under_a_verbat
 /// `C:\…` while the project root is held canonical (`\\?\C:\…`). `Path::starts_with` compares
 /// components and the two prefixes differ, so the file was taken for an external one and then
 /// handed to whichever registered library matched first
-/// (`docs/issues/2026-11-07-symbol-at-tags-a-project-file-with-the-first-path-less-library-in-the-registry.md`).
+/// (`docs/issues/archive/2026-11-07-symbol-at-tags-a-project-file-with-the-first-path-less-library-in-the-registry.md`).
 /// Off Windows both spellings are one and this passes without exercising the defect.
 #[tokio::test]
 async fn tag_external_path_returns_project_for_a_uri_spelled_internal_path() {

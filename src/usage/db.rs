@@ -8,7 +8,7 @@ pub fn open_db(project_root: &Path) -> Result<Connection> {
     // deleted under a running call re-created the project (and a pinned one with it). A missing
     // root is `NotFound` here, and the caller's recording is best-effort. `create_dir` is also
     // atomic against the delete, where an `is_dir` check before `create_dir_all` is not.
-    // docs/issues/2026-10-19-a-pinned-directory-deleted-during-a-call-is-recreated-by-the-write-or-the-usage-recorder.md
+    // docs/issues/archive/2026-10-19-a-pinned-directory-deleted-during-a-call-is-recreated-by-the-write-or-the-usage-recorder.md
     if let Some(parent) = path.parent() {
         match std::fs::create_dir(parent) {
             Ok(()) => {}
@@ -2015,7 +2015,7 @@ mod tests {
     /// `open_db` creates `<root>/.codescout/`, never `<root>` itself: a project root that was
     /// deleted under a running call must stay deleted, because `create_dir_all` over the
     /// missing parent chain re-created it (and a pinned project with it).
-    /// docs/issues/2026-10-19-a-pinned-directory-deleted-during-a-call-is-recreated-by-the-write-or-the-usage-recorder.md
+    /// docs/issues/archive/2026-10-19-a-pinned-directory-deleted-during-a-call-is-recreated-by-the-write-or-the-usage-recorder.md
     #[test]
     fn open_db_does_not_recreate_a_deleted_project_root() {
         let dir = tempfile::tempdir().unwrap();

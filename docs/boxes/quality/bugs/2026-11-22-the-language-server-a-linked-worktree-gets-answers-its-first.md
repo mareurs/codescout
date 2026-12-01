@@ -130,6 +130,6 @@ The first call to a new worktree is slow, the next ones are not. Removing a work
 
 ## References
 
-- `docs/issues/2026-11-18-documentsymbol-is-null-for-a-file-in-a-linked-worktree-because-the-main-rust-analyzer-excludes-dot-worktrees.md` (`e0e36385bef18e11`)
-- `docs/issues/2026-11-18-rename-and-references-sweep-the-project-root-so-an-edit-in-a-linked-worktree-meets-the-main-checkouts-copy-of-the-file.md` (`1e05f4a3bb804f98`)
+- `docs/issues/archive/2026-11-18-documentsymbol-is-null-for-a-file-in-a-linked-worktree-because-the-main-rust-analyzer-excludes-dot-worktrees.md` (`e0e36385bef18e11`)
+- `docs/issues/archive/2026-11-18-rename-and-references-sweep-the-project-root-so-an-edit-in-a-linked-worktree-meets-the-main-checkouts-copy-of-the-file.md` (`1e05f4a3bb804f98`)
 - `src/lsp/init_options.rs`, `src/lsp/manager.rs`

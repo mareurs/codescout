@@ -89,5 +89,5 @@ To close the leak, not only bound it, a test process would have to own and remov
 ## References
 
 - `src/tools/native_provenance_fence.rs`
-- `docs/issues/2026-11-17-formatter-tests-fail-on-a-reused-pid-because-the-test-coordination-directory-is-named-by-pid-alone.md` (the fix of that bug made the directory name unique per process)
+- `docs/issues/archive/2026-11-17-formatter-tests-fail-on-a-reused-pid-because-the-test-coordination-directory-is-named-by-pid-alone.md` (the fix of that bug made the directory name unique per process)
 - `.superpowers/sdd/2026-11-17-python-script-runner/task-5-report.md`, sections "Round 2 (flake)" and "Round 3"

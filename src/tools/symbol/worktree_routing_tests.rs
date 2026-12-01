@@ -6,7 +6,7 @@
 //! it asked for. A provider that ignores the root (`MockLspProvider`) cannot show this, so these
 //! tests use `RootRecordingProvider`.
 //!
-//! docs/issues/2026-11-18-documentsymbol-is-null-for-a-file-in-a-linked-worktree-because-the-main-rust-analyzer-excludes-dot-worktrees.md
+//! docs/issues/archive/2026-11-18-documentsymbol-is-null-for-a-file-in-a-linked-worktree-because-the-main-rust-analyzer-excludes-dot-worktrees.md
 
 use super::*;
 use crate::agent::Agent;

@@ -4,7 +4,7 @@ opened: 2026-10-18
 closed: 2026-10-18
 severity: high
 owner: marius
-related: [docs/issues/2026-10-18-opening-the-private-memory-store-copies-a-gitignore-symlink-targets-bytes-into-the-project.md, docs/issues/2026-10-14-pi-memory-write-guard-reencodes-invalid-utf8-before-backup.md]
+related: [docs/issues/2026-10-18-opening-the-private-memory-store-copies-a-gitignore-symlink-targets-bytes-into-the-project.md, docs/issues/archive/2026-10-14-pi-memory-write-guard-reencodes-invalid-utf8-before-backup.md]
 tags:
 - cluster/unclassified
 unverified: 'Windows behaviour was not run. The walk is symlink_metadata per component; the final read now opens with O_NOFOLLOW and checks the descriptor (unix only), but a PARENT directory swapped for a link after the walk is not closed. OPEN DECISION, not changed: a store ROOT that is a link serves every *.md under its target (see Open decisions). anchors::hash_file still reads project paths named inside a sidecar and was not changed: it reveals a SHA-256, not content. The SQLite semantic memory database file was not examined for a leaf link. The onboarding protocol in src/prompts/source.md has no branch for the new unreadable state. The fix SHAs are on the review branch and may not survive a rebase: use the patch-ids.'

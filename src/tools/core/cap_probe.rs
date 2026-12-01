@@ -574,7 +574,7 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
         // and names the population the count ranges over. The cited test has no active
         // project (everything in scope); `call_splits_the_withheld_count_by_the_active_scope`
         // is the project-rooted case that pins the split.
-        // docs/issues/2026-10-16-doctor-exposure-floor-drops-worklist-rows-without-a-count.md
+        // docs/issues/archive/2026-10-16-doctor-exposure-floor-drops-worklist-rows-without-a-count.md
         id: "doctor.exposure_threshold",
         coverage: Coverage::Probed {
             marker: Marker::JsonPath("$.summary.below_exposure_floor.in_scope"),
@@ -1471,7 +1471,7 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
         // drives `call()` over 4,002 in-window commits against the real 4,000 bound, and
         // `open_bug_cited_from_source_health_says_when_the_walk_was_truncated` injects a small
         // ceiling through `scan_open_bug_cited_from_source_walking` for the harmless side.
-        // docs/issues/2026-10-16-doctor-recently-touched-walk-returns-a-bare-set-at-its-cap.md
+        // docs/issues/archive/2026-10-16-doctor-recently-touched-walk-returns-a-bare-set-at-its-cap.md
         id: "doctor.recently_touched_walk",
         coverage: Coverage::Probed {
             marker: Marker::JsonPath("$.catalog_health.open_bug_source_citations.walk_truncated"),

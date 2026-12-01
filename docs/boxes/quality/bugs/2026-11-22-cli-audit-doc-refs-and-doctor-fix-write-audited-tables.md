@@ -15,7 +15,7 @@ unverified: 'doctor --fix was read, not run: the DELETE paths of run_fix were no
 
 ## Summary
 
-Over MCP, `Librarian::call` stamps `librarian.<action>` into `audit_ctx` before it dispatches. The CLI commands `codescout audit-doc-refs` and `codescout doctor --fix` call the tool functions directly, set no stamp, and write to audited tables. Their audit rows carry `verb` NULL. This is the same gap that `docs/issues/2026-11-17-cli-doc-verbs-skip-the-audit-verb-stamp-that-the-mcp-doc-tool-sets.md` closed for the `doc` write verbs.
+Over MCP, `Librarian::call` stamps `librarian.<action>` into `audit_ctx` before it dispatches. The CLI commands `codescout audit-doc-refs` and `codescout doctor --fix` call the tool functions directly, set no stamp, and write to audited tables. Their audit rows carry `verb` NULL. This is the same gap that `docs/issues/archive/2026-11-17-cli-doc-verbs-skip-the-audit-verb-stamp-that-the-mcp-doc-tool-sets.md` closed for the `doc` write verbs.
 
 ## Symptom (Effect)
 
@@ -64,7 +64,7 @@ Reproduce `doctor --fix` first (scratch catalog with one artifact whose file is 
 
 ## References
 
-- `docs/issues/2026-11-17-cli-doc-verbs-skip-the-audit-verb-stamp-that-the-mcp-doc-tool-sets.md`
+- `docs/issues/archive/2026-11-17-cli-doc-verbs-skip-the-audit-verb-stamp-that-the-mcp-doc-tool-sets.md`
 
 ## Closed
 

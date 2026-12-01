@@ -69,7 +69,7 @@ call() {
     # WITHOUT a newline, and doing it that way is how a body, and an overview, once looked one
     # line short. This parameter expansion cuts at the marker whichever binary answered, so it
     # stays: an older binary on PATH still glues.
-    # docs/issues/2026-10-17-symbols-include-body-on-kotlin-lsp-results-is-shifted-up-one-line.md
+    # docs/issues/archive/2026-10-17-symbols-include-body-on-kotlin-lsp-results-is-shifted-up-one-line.md
     RESULT="${RESULT%%<!-- auto-injected*}"
 }
 
@@ -210,7 +210,7 @@ test_symbols_search() {
 # `search` is an expression-bodied member (`fun search(...) =` then the expression on the next
 # line); the body must reach the LAST line, `items.filter { it.searchText()... }`, which is the
 # line an off-by-one at the end of the slice drops.
-# docs/issues/2026-10-17-symbols-include-body-on-kotlin-lsp-results-is-shifted-up-one-line.md
+# docs/issues/archive/2026-10-17-symbols-include-body-on-kotlin-lsp-results-is-shifted-up-one-line.md
 test_symbols_with_body() {
     call symbols '{"name": "Catalog/search", "path": "src/main/kotlin/library/services/Catalog.kt", "include_body": true}'
     if assert_contains "fun search(query: String)" && assert_contains "items.filter" \

@@ -183,7 +183,7 @@ impl LibraryRegistry {
     /// An entry with no `path` (a `manifest_scan` library whose sources were never resolved)
     /// owns no file: an empty path is a prefix of every path, so counting it would hand the first
     /// such entry to every file asked about
-    /// (`docs/issues/2026-11-07-symbol-at-tags-a-project-file-with-the-first-path-less-library-in-the-registry.md`).
+    /// (`docs/issues/archive/2026-11-07-symbol-at-tags-a-project-file-with-the-first-path-less-library-in-the-registry.md`).
     pub fn is_library_path(&self, absolute_path: &Path) -> Option<&LibraryEntry> {
         // Compare spellings that name one location: a read path is canonical (`\\?\C:\…`, long
         // names on Windows) while a registered path is what the caller typed.
@@ -346,7 +346,7 @@ mod tests {
         assert!(reg.is_library_path(Path::new("/other/file.rs")).is_none());
     }
     /// A `manifest_scan` entry whose sources were never resolved is stored with an empty `path`
-    /// (`docs/issues/2026-11-07-symbol-at-tags-a-project-file-with-the-first-path-less-library-in-the-registry.md`).
+    /// (`docs/issues/archive/2026-11-07-symbol-at-tags-a-project-file-with-the-first-path-less-library-in-the-registry.md`).
     /// An empty path is a prefix of every path, so such an entry must not claim any file.
     #[test]
     fn a_library_with_no_path_owns_no_file() {

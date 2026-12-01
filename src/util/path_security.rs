@@ -4847,7 +4847,7 @@ mod tests {
 
     /// The shell is outside the read deny list on purpose: an operator decision of 2026-10-29,
     /// recorded in
-    /// `docs/issues/2026-10-27-run-command-reads-files-on-the-read-deny-list-because-only-the-file-tools-check-it.md`.
+    /// `docs/issues/archive/2026-10-27-run-command-reads-files-on-the-read-deny-list-because-only-the-file-tools-check-it.md`.
     /// `run_command` takes a command string, and variable expansion, `bash -c`, `eval` and command
     /// substitution defeat any parser of it. The manual says so under "Read Policy"
     /// (`docs/manual/src/concepts/security.md`). If a shell gate starts consulting the deny list,

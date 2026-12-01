@@ -9,7 +9,7 @@ entry_kind: residual
 log:
 - '2026-11-18 open created codescout:305b2f32-c048-42f9-a16d-0fdd4ef56073'
 - '2026-11-20 open -> done codescout:305b2f32-c048-42f9-a16d-0fdd4ef56073'
-source: docs/issues/2026-11-17-find-hints-hidden-archived-more-in-repo-and-more-in-umbrella-still-count-main-twins-in-a-worktree-session.md
+source: docs/issues/archive/2026-11-17-find-hints-hidden-archived-more-in-repo-and-more-in-umbrella-still-count-main-twins-in-a-worktree-session.md
 status_since: 2026-11-20
 ---
 

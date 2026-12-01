@@ -358,7 +358,7 @@ mod runtime_dir_trust {
         .unwrap();
         assert_eq!(got, xdg.path());
     }
-    /// The defect of `docs/issues/2026-11-07-two-kotlin-muxes-for-one-workspace-when-the-runtime-dir-differs-between-launchers.md`:
+    /// The defect of `docs/issues/archive/2026-11-07-two-kotlin-muxes-for-one-workspace-when-the-runtime-dir-differs-between-launchers.md`:
     /// one launcher with `XDG_RUNTIME_DIR=/run/user/<uid>` and one without it named two different
     /// directories for one workspace's mux socket, so two muxes and two JVMs served it.
     #[test]

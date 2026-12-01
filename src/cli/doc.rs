@@ -798,7 +798,7 @@ mod tests {
     // would be the same operation under no name from the CLI and `doc.create` from the MCP tool
     // and the door. The exact VALUE is the assertion, not non-nullness: it must equal what
     // `Artifact::call` stamps for the action.
-    // `docs/issues/2026-11-17-cli-doc-verbs-skip-the-audit-verb-stamp-that-the-mcp-doc-tool-sets.md`
+    // `docs/issues/archive/2026-11-17-cli-doc-verbs-skip-the-audit-verb-stamp-that-the-mcp-doc-tool-sets.md`
     //
     // The target does not need to exist: the stamp lands at dispatch, before the tool looks
     // anything up (a read with no project, or no index to read, is refused first and leaves no

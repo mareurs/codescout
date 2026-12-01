@@ -1080,7 +1080,7 @@ mod tests {
     async fn resolve_callees_via_ts_rust_excludes_calls_inside_a_nested_fn() {
         // `right()` is called by the nested `helper`, not by `entry`. The edge
         // `entry -> right` is wrong; `entry -> helper` is right.
-        // (docs/issues/2026-11-10-call-graph-collector-includes-nested-function-bodies.md)
+        // (docs/issues/archive/2026-11-10-call-graph-collector-includes-nested-function-bodies.md)
         let src = "fn entry() {\n    fn helper() {\n        right();\n    }\n    helper();\n}\nfn right() {}\n";
 
         let dir = tempfile::tempdir().unwrap();

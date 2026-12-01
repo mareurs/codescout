@@ -1641,7 +1641,7 @@ Ordering is pinned without a clock: the captured session's *next* call was
 the commit landed between its own `add` and that read.
 
 So this is **not** a scope gap in either guard, and not a sweeping command. It is
-`docs/issues/2026-09-02-staging-is-not-a-state-you-can-hold.md`: a two-step index operation on a
+`docs/issues/archive/2026-09-02-staging-is-not-a-state-you-can-hold.md`: a two-step index operation on a
 shared checkout, where the window sits between one session's `git status` and its own
 `git commit`, and the occupant was another session's `git add`. **The fix direction follows from
 that and is the practical half — widening the guards' scope cannot close a race they win and

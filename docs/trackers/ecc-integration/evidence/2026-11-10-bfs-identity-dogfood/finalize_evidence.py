@@ -22,7 +22,7 @@ DOCS={
 'docs/issues/archive/2026-11-10-call-graph-display-dedupe-erases-endpoints.md':'278ed8254992c41a',
 'docs/issues/archive/2026-11-10-call-graph-new-identity-guards-unpinned.md':'09a013c4d59dfc24',
 'docs/issues/2026-11-10-symbols-stale-ranges-after-source-formatting.md':'4e7ec7bfc047ac7b',
-'docs/issues/2026-11-10-call-graph-collector-includes-nested-function-bodies.md':'0f9e7f9b87799265',
+'docs/issues/archive/2026-11-10-call-graph-collector-includes-nested-function-bodies.md':'0f9e7f9b87799265',
 }
 DELETED='docs/issues/2026-11-10-call-graph-multihop-collapses-same-name-definitions.md'
 OLD_IDS=['fed27cae5971c526','fd52f94e3abcee11','c5a8392b9db622a1','7a968049bb26b84e']

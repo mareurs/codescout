@@ -884,7 +884,7 @@ mod tests {
     /// Observed failing by mutation rather than by a pre-fix run, deliberately: a
     /// reproduction-first red in this shared checkout is indistinguishable from a real
     /// regression to every peer compiling against it
-    /// (`docs/issues/2026-09-14-a-reproduction-first-red-is-a-true-red-no-observer-can-attribute.md`).
+    /// (`docs/issues/archive/2026-09-14-a-reproduction-first-red-is-a-true-red-no-observer-can-attribute.md`).
     #[test]
     fn the_notice_names_its_scope_so_silence_is_not_an_all_clear() {
         let n = render_notice("  src/mine.rs:1  boom");

@@ -2671,7 +2671,7 @@ rm -rf "$T"
 # ---------------------------------------------------------------------------
 # 13. A PAIR YOU STAGED THAT A PEER TOOK OUT OF THE INDEX
 #
-# docs/issues/2026-09-02-staging-is-not-a-state-you-can-hold.md (8941001da3c21636), the
+# docs/issues/archive/2026-09-02-staging-is-not-a-state-you-can-hold.md (8941001da3c21636), the
 # LOSING half: a peer's `git restore --staged` or `git reset` drops your staged pair, and a
 # bare commit or commit-mine then lands without it, silently. The recorder notes an owned
 # pair that leaves the index without reaching HEAD, when the path is no longer staged at all

@@ -5,8 +5,8 @@ closed: 2026-10-18
 severity: low
 owner: marius
 related:
-- docs/issues/2026-10-17-p50-emission-budget-fixture-never-archives-a-bug-file-so-the-largest-doc-move-delivery-is-unbudgeted.md
-- docs/issues/2026-10-17-doc-list-stale-on-an-augmented-tracker-routes-to-tracker-conventions-and-gets-only-the-preamble.md
+- docs/issues/archive/2026-10-17-p50-emission-budget-fixture-never-archives-a-bug-file-so-the-largest-doc-move-delivery-is-unbudgeted.md
+- docs/issues/archive/2026-10-17-doc-list-stale-on-an-augmented-tracker-routes-to-tracker-conventions-and-gets-only-the-preamble.md
 tags:
 - cluster/selector-narrower-than-its-population
 kind: bug
@@ -66,7 +66,7 @@ At `integration/open-issues-2026-10-17`, base `4b173071` (`git rev-parse HEAD` b
 `0b353283`):
 
 ```
-git show 31f0041c^:docs/issues/2026-10-17-p50-emission-budget-fixture-never-archives-a-bug-file-so-the-largest-doc-move-delivery-is-unbudgeted.md > glued.md
+git show 31f0041c^:docs/issues/archive/2026-10-17-p50-emission-budget-fixture-never-archives-a-bug-file-so-the-largest-doc-move-delivery-is-unbudgeted.md > glued.md
 python3 -I -c "import yaml,re; yaml.safe_load(re.match(r'---\n(.*?)\n---\n', open('glued.md').read(), re.S).group(1))"
 ```
 

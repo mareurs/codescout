@@ -27,9 +27,9 @@ Source: Albert's batch `albert-feedback-2026-11-part2`, finding A-102, reported 
 
 **Evidence:** None kept.
 
-**Re-check 2026-11-17 (server build `325a43f86`):** reproduces. The first activation of the session, with no other project active, answered "Returned to home project". Filed as `docs/issues/2026-11-17-workspace-activate-says-returned-to-home-project-when-the-project-was-already-home.md`.
+**Re-check 2026-11-17 (server build `325a43f86`):** reproduces. The first activation of the session, with no other project active, answered "Returned to home project". Filed as `docs/issues/archive/2026-11-17-workspace-activate-says-returned-to-home-project-when-the-project-was-already-home.md`.
 
-**Fixed:** 2026-11-17 at `7eab3a15d` (patch-id `f9c0fb70b38f`). `activate` says `Already the active home project; nothing changed` when the root did not change. Issue: `docs/issues/2026-11-17-workspace-activate-says-returned-to-home-project-when-the-project-was-already-home.md`.
+**Fixed:** 2026-11-17 at `7eab3a15d` (patch-id `f9c0fb70b38f`). `activate` says `Already the active home project; nothing changed` when the root did not change. Issue: `docs/issues/archive/2026-11-17-workspace-activate-says-returned-to-home-project-when-the-project-was-already-home.md`.
 
 **Verified live:** 2026-11-17 on server build `60382d8d6`: re-activating the active home project answers `Already the active home project; nothing changed.`
 

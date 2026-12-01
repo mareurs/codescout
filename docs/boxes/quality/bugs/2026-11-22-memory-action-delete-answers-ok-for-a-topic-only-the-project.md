@@ -76,7 +76,7 @@ Add the check to the `delete` arm before the semantic-point deletion, with a red
 
 ## References
 
-- `docs/issues/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md` (the branch that found it)
+- `docs/issues/archive/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md` (the branch that found it)
 - `docs/trackers/capability-proposals.md` `CAP-14`
 - `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
 

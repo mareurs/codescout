@@ -33,7 +33,7 @@ impl Drop for AbortOnDrop {
 /// `SIGKILL`. A `git commit` killed while its pre-commit hook runs leaves `.git/index.lock`, and
 /// every later git write in the checkout then fails until someone deletes it. Measured with git
 /// 2.56.1: `SIGTERM` leaves no lock file, `SIGKILL` leaves two
-/// (`docs/issues/2026-11-19-a-run-command-timeout-sigkills-a-git-commit-and-leaves-index-lock-that-blocks-every-later-git-write.md`).
+/// (`docs/issues/archive/2026-11-19-a-run-command-timeout-sigkills-a-git-commit-and-leaves-index-lock-that-blocks-every-later-git-write.md`).
 /// Two seconds is long enough for a handler and short enough that a process which ignores
 /// `SIGTERM` does not outlive its call by much. The escalation runs on a thread of this process:
 /// if the server exits inside the grace, a group that ignores `SIGTERM` is not killed.

@@ -48,7 +48,7 @@ Read on 2026-11-19 (commit `2ab2be97d`). `update::call` in `src/librarian/tools/
 
 - The 19 update answers, each with an id that differs from the id passed.
 - `git status` in both checkouts after the calls: all 19 files modified in the worktree, none in the main checkout.
-- Related: `docs/issues/2026-11-17-find-more-in-scope-undercounts-by-the-main-twins-before-the-offset-in-a-worktree-session.md`, `docs/issues/2026-11-17-find-hints-hidden-archived-more-in-repo-and-more-in-umbrella-still-count-main-twins-in-a-worktree-session.md`, and the memory `worktree-merge-catalog-reconciliation`.
+- Related: `docs/issues/archive/2026-11-17-find-more-in-scope-undercounts-by-the-main-twins-before-the-offset-in-a-worktree-session.md`, `docs/issues/archive/2026-11-17-find-hints-hidden-archived-more-in-repo-and-more-in-umbrella-still-count-main-twins-in-a-worktree-session.md`, and the memory `worktree-merge-catalog-reconciliation`.
 
 ## Hypotheses tried
 

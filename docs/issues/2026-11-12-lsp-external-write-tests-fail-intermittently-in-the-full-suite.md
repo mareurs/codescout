@@ -64,7 +64,7 @@ Linux, rust-analyzer started by the tests, a repo with 28 linked worktrees under
 
 ## Root cause
 
-Unknown — see Hypotheses tried. Measured 2026-11-12: the failures are in the tests named above, the same step passes alone, and the tests belong to the peer fix for `docs/issues/2026-11-11-symbol-at-and-hover-answer-from-stale-lsp-content-after-an-external-edit.md`. Inferred, not measured: a race between the external write and the language server's view of the file.
+Unknown — see Hypotheses tried. Measured 2026-11-12: the failures are in the tests named above, the same step passes alone, and the tests belong to the peer fix for `docs/issues/archive/2026-11-11-symbol-at-and-hover-answer-from-stale-lsp-content-after-an-external-edit.md`. Inferred, not measured: a race between the external write and the language server's view of the file.
 
 **Update 2026-11-12 (session `5f715d8f`), for the rename test:** the failing step is the rename request itself, not an assertion about the edit. The server answered `null`, which the protocol allows (`lsp_types::request::Rename::Result` is `Option<WorkspaceEdit>`); `LspClient::rename` decodes into a plain `WorkspaceEdit` and so turns it into an error, and the test helper retried only a cancelled request. So it is the same family as the three tests fixed in `b398b53d2`: an empty answer right after an outside write, on a loaded host. Not established: why the server answered `null`. It is the failing variant only (`resync_other = false`, a same-size swap); the other three rename tests passed in those iterations.
 
@@ -138,7 +138,7 @@ Second series (2026-11-14, started 10:32:29 UTC, ended 10:58:35 UTC, 1444 s): `s
 ## References
 
 - `docs/trackers/artifact-identity-session-log.md` F-13
-- `docs/issues/2026-11-11-symbol-at-and-hover-answer-from-stale-lsp-content-after-an-external-edit.md`
+- `docs/issues/archive/2026-11-11-symbol-at-and-hover-answer-from-stale-lsp-content-after-an-external-edit.md`
 - `src/lsp/client.rs`
 
 - `9391e97eeb937e90` (`LspClient::rename` and a legal `null` answer)

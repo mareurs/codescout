@@ -9,7 +9,7 @@ closed: 2026-10-31
 opened: 2026-10-31
 related:
 - docs/issues/archive/2026-10-23-documentsymbol-null-window-outlasts-the-5s-cold-budget-because-rust-analyzer-scans-the-nested-worktrees.md
-- docs/issues/2026-10-30-references-treats-every-new-mux-connection-as-a-cold-server-and-re-asks-for-5-s.md
+- docs/issues/archive/2026-10-30-references-treats-every-new-mux-connection-as-a-cold-server-and-re-asks-for-5-s.md
 severity: high
 unverified: 'The move has not been done, so no run shows the nulls ending. That the watcher follows symlinks rests on reading rust-analyzer `master` (`crates/vfs-notify`) and notify 8.2.0 (`follow_symlinks: true` by default), not the shipped 1.97.1 source, plus one subagent measurement of 34,425 inotify watches on `resident-private` directories. The null rate in `usage.db` began on 2026-10-23, before any of these links, so the links explain only part of the nulls.'
 ---
@@ -178,5 +178,5 @@ Open:
 ## References
 
 - `docs/issues/archive/2026-10-23-documentsymbol-null-window-outlasts-the-5s-cold-budget-because-rust-analyzer-scans-the-nested-worktrees.md`: the same family. Nested worktrees stretched the null window. The fix there was the exclusion in `src/lsp/init_options.rs`.
-- `docs/issues/2026-10-30-references-treats-every-new-mux-connection-as-a-cold-server-and-re-asks-for-5-s.md`
+- `docs/issues/archive/2026-10-30-references-treats-every-new-mux-connection-as-a-cold-server-and-re-asks-for-5-s.md`
 - `src/lsp/init_options.rs`, `src/lsp/mux/process.rs`

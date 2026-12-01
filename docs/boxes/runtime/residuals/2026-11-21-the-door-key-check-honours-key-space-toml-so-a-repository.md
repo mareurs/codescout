@@ -12,7 +12,7 @@ log:
 - '2026-11-21 done created codescout:150acfa9-7af0-461a-b307-7948c276939a'
 - '2026-11-22 done confirmed codescout:c49182f2-8453-42a6-ac0e-5ec4bc58f43a'
 - '2026-11-26 done confirmed codescout:e3d5a776-3201-4d4e-b1bf-38c3a6e15aea'
-source: docs/issues/2026-11-21-singleton-repo-template-collides-with-its-own-key.md
+source: docs/issues/archive/2026-11-21-singleton-repo-template-collides-with-its-own-key.md
 status_since: 2026-11-26
 ---
 

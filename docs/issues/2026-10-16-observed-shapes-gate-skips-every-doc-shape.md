@@ -12,7 +12,7 @@ unverified: 'Gate 2 still cannot judge shapes added after the census was recorde
 owner: marius
 severity: low
 related:
-- docs/issues/2026-09-24-residual-tracker-conventions-serves-sections.md
+- docs/issues/archive/2026-09-24-residual-tracker-conventions-serves-sections.md
 ---
 
 # BUG: the observed-shapes gate checks the librarian.* rows and none of the doc.* ones
@@ -101,7 +101,7 @@ plan-doc snippet that needs real transcripts); the rows are read through recorde
   `docs/boxes/quality/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md`). `doc.list_stale`
   is the exception: its result carries `items[].abs_path`, so a real call on an augmented tracker routes to
   `tracker-conventions` and is served only the preamble. Filed as
-  `docs/issues/2026-10-17-doc-list-stale-on-an-augmented-tracker-routes-to-tracker-conventions-and-gets-only-the-preamble.md`
+  `docs/issues/archive/2026-10-17-doc-list-stale-on-an-augmented-tracker-routes-to-tracker-conventions-and-gets-only-the-preamble.md`
   (open); the waiver names it.\n  Superseded at integration (2026-10-17): that issue is fixed and its waiver token deleted, and `move` is no\n  longer waived either (the archive sections declare it); the waiver now carries the remaining shapes only.
 
 Fix commits, on branch `worktree-agent-ab7a7e0e672e14d3a` (based on `experiments`): `53a53782` (patch-id
@@ -171,6 +171,6 @@ probes that shape with a real result (`threshold_hours`, `probe_as_the_shape_ret
 ## References
 
 - `src/prompts/shape_census.txt`
-- `docs/issues/2026-09-24-residual-tracker-conventions-serves-sections.md`
+- `docs/issues/archive/2026-09-24-residual-tracker-conventions-serves-sections.md`
 - `docs/boxes/quality/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md` (open ledger entry for the write shapes)
-- `docs/issues/2026-10-17-doc-list-stale-on-an-augmented-tracker-routes-to-tracker-conventions-and-gets-only-the-preamble.md` (open)
+- `docs/issues/archive/2026-10-17-doc-list-stale-on-an-augmented-tracker-routes-to-tracker-conventions-and-gets-only-the-preamble.md` (open)

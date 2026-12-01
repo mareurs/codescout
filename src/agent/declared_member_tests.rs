@@ -4,7 +4,7 @@
 //! Before this, `Agent::new` and `Agent::activate` built the member list from the manifest walk
 //! alone and read only `discovery_max_depth` and `exclude_projects` from the file, so a declared
 //! entry was parsed and then ignored.
-//! docs/issues/2026-10-28-a-nested-git-repo-cannot-join-a-workspace-as-a-project-and-pinned-onboarding-mixes-in-the-home-workspace.md
+//! docs/issues/archive/2026-10-28-a-nested-git-repo-cannot-join-a-workspace-as-a-project-and-pinned-onboarding-mixes-in-the-home-workspace.md
 
 use super::*;
 use tempfile::tempdir;
@@ -131,7 +131,7 @@ async fn a_reload_keeps_a_declared_member_keyed_by_its_declared_id() {
 
 /// The CLI `index` and `migrate-memories` open a member by its directory. The key they need is
 /// the one the workspace above gives it, not the name on disk.
-/// docs/issues/2026-10-31-the-cli-index-keys-a-declared-member-by-its-directory-name-not-its-declared-id.md
+/// docs/issues/archive/2026-10-31-the-cli-index-keys-a-declared-member-by-its-directory-name-not-its-declared-id.md
 #[tokio::test]
 async fn a_member_opened_by_its_directory_resolves_its_declared_id() {
     let (_host, root) = workspace_declaring_a_manifestless_member();

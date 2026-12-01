@@ -7,7 +7,7 @@ tags:
 opened: 2026-10-17
 owner: marius
 related:
-- docs/issues/2026-10-17-symbols-include-body-on-kotlin-lsp-results-is-shifted-up-one-line.md
+- docs/issues/archive/2026-10-17-symbols-include-body-on-kotlin-lsp-results-is-shifted-up-one-line.md
 severity: low
 closed: 2026-10-18
 ---
@@ -122,5 +122,5 @@ Cut the guide with parameter expansion, `${RESULT%%<!-- auto-injected*}` (what `
 
 ## References
 
-- `docs/issues/2026-10-17-symbols-include-body-on-kotlin-lsp-results-is-shifted-up-one-line.md`
+- `docs/issues/archive/2026-10-17-symbols-include-body-on-kotlin-lsp-results-is-shifted-up-one-line.md`
 - `tests/mcp-smoke-kotlin.sh` (`call`)

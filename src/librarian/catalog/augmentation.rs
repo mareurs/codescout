@@ -470,7 +470,7 @@ pub fn allocate_entry_id_with_cites(
         // No write, so no row refresh from `write_entry_into_ledger`. The section and the mark
         // are on disk because an earlier call put them there and its commit failed; that
         // rollback took the row refresh with it, so the row may still hash the older bytes.
-        // docs/issues/2026-11-14-adopted-append-entry-with-no-write-never-records-the-file-on-the-row.md
+        // docs/issues/archive/2026-11-14-adopted-append-entry-with-no-write-never-records-the-file-on-the-row.md
         crate::librarian::catalog::dual_write::record_written_file(
             &tx,
             artifact_id,

@@ -7,7 +7,7 @@ closed: 2026-10-30
 opened: 2026-10-29
 owner: marius
 related:
-- docs/issues/2026-10-28-a-nested-git-repo-cannot-join-a-workspace-as-a-project-and-pinned-onboarding-mixes-in-the-home-workspace.md
+- docs/issues/archive/2026-10-28-a-nested-git-repo-cannot-join-a-workspace-as-a-project-and-pinned-onboarding-mixes-in-the-home-workspace.md
 severity: medium
 unverified: 'TRACKED 4b2dacc49345f964 — the CLI index and migrate-memories open a member by its directory and key it by the directory name. Read 2026-10-31 and found consistent with the declared id: project_status and the activation response (display), the prompt builder''s preference key, and the keys in semantic_search, index and onboarding. Not run: a member whose own project.toml names a project differently from its id; the dashboard on a member root (display only, noted in the tracked issue). The earlier doubt about a clean-tree gate was CLEARED 2026-10-30.'
 ---
@@ -82,5 +82,5 @@ These cover the pure function. The wiring in `SemanticSearch::call` has no unit 
 **Re-verified and closed 2026-10-30 on a clean worktree** (branch worktree-agent-a3aee1a8919a0949f, fast-forwarded to experiments 573825fb7, which contains b358e9aab). `ActiveProject.member_id` (src/agent/mod.rs:488), its set in `activate_within_workspace` (:1903-1948) and its reapply in `reload_config_from_disk` (:533) are present, and the `declared_member_tests` / `empty_result_scope_hint` tests ran green (targeted run, 112 passed together with `tools::memory`), and the full gate was green on this tree, so the two [[operator-rules:OP-2]] failures were the peer's uncommitted files. Fix b358e9aab, patch-id `5baf23783161b647444ee3326be8d59e00d12377`. Not archived: no `doc(move)` run from the worktree.
 
 ## References
-- docs/issues/2026-10-28-a-nested-git-repo-cannot-join-a-workspace-as-a-project-and-pinned-onboarding-mixes-in-the-home-workspace.md (Evidence 7)
+- docs/issues/archive/2026-10-28-a-nested-git-repo-cannot-join-a-workspace-as-a-project-and-pinned-onboarding-mixes-in-the-home-workspace.md (Evidence 7)
 - docs/trackers/issue-clusters/IC-3-declared-not-wired.md

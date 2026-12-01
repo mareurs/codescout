@@ -488,7 +488,7 @@ UNMEASURABLE_TOPICS: dict[str, str] = {
         "OUT OF SCOPE (decided 2026-10-17: widening the tool scope needs its own self-trigger control per tool; not staffed): injected in 57% of all sessions and 78% of main sessions, "
         "so a population exists. Engagement is following @ref handles through read_file / grep / "
         "run_command, none of which `scan_transcript` counts. Would need a per-topic tool scope and its "
-        "own self-trigger control; see docs/issues/2026-09-24-residual-section-use-signatures-for-nine-topics.md."
+        "own self-trigger control; see docs/issues/archive/2026-09-24-residual-section-use-signatures-for-nine-topics.md."
     ),
     "symbol-navigation": (
         "OUT OF SCOPE (decided 2026-10-17: widening the tool scope needs its own self-trigger control per tool; not staffed): injected in 62% of all sessions. Engagement is symbols / "
@@ -560,7 +560,7 @@ def signatures_for(topic: str) -> dict[str, list[tuple[str | None, list[str]]]]:
     `SECTION_SIGNATURES` is keyed `topic -> heading`, never by heading alone: headings collide
     across the ten guides (`Related` appears in four, `Anti-patterns` and `Path-relative
     annotation` in two, and `(preamble)` in all ten), so a heading-only key credits one topic's
-    rule to another's section. docs/issues/2026-09-24-residual-section-use-signatures-for-nine-topics.md
+    rule to another's section. docs/issues/archive/2026-09-24-residual-section-use-signatures-for-nine-topics.md
     """
     return SECTION_SIGNATURES.get(topic, {})
 
@@ -594,7 +594,7 @@ def topics_with_missing_guide() -> list[str]:
     topic (it cannot be measured), but "cannot be measured because the file is gone" and "cannot
     be measured because no rule is keyed on its headings" are different defects with different
     fixes, so this reports the first apart from the second. A deleted guide used to present as a
-    rules gap. docs/issues/2026-09-24-residual-section-use-signatures-for-nine-topics.md
+    rules gap. docs/issues/archive/2026-09-24-residual-section-use-signatures-for-nine-topics.md
     """
     out = []
     for t in TOPICS:
@@ -979,7 +979,7 @@ def main() -> int:
     #
     # A missing guide file is refused DISTINCTLY from "no rule matches" (`refusal_for_topic`):
     # the first is a registered topic with no file behind it, not a rules gap.
-    # docs/issues/2026-09-24-residual-section-use-signatures-for-nine-topics.md
+    # docs/issues/archive/2026-09-24-residual-section-use-signatures-for-nine-topics.md
     refusal = refusal_for_topic(args.topic)
     if refusal is not None:
         print(refusal, file=sys.stderr)

@@ -7,7 +7,7 @@
 //! The paths a reply names stay relative to the PROJECT, so that one copied from a reply points at
 //! the worktree's file and not at the main checkout's.
 //!
-//! docs/issues/2026-11-18-rename-and-references-sweep-the-project-root-so-an-edit-in-a-linked-worktree-meets-the-main-checkouts-copy-of-the-file.md
+//! docs/issues/archive/2026-11-18-rename-and-references-sweep-the-project-root-so-an-edit-in-a-linked-worktree-meets-the-main-checkouts-copy-of-the-file.md
 
 use super::*;
 use crate::agent::Agent;

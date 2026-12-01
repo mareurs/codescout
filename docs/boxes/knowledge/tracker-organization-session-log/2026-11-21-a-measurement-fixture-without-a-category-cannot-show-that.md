@@ -21,6 +21,6 @@ status_since: 2026-11-21
 
 **Rule for the next measurement:** before writing "no change" about a variable, name the inputs the command treats differently (tracked, untracked, ignored, in a subfolder, upper-case extension) and put one of each in the fixture. A "no change" result carries the list of kinds it covered.
 
-**Related:** the git spawn audit of the same day found two more production calls with the same exposure; the second measurement used the fuller fixture and found real effects (`docs/issues/2026-11-21-two-production-git-calls-answer-wrongly-and-silently-when-a-git-variable-is-exported.md`).
+**Related:** the git spawn audit of the same day found two more production calls with the same exposure; the second measurement used the fuller fixture and found real effects (`docs/issues/archive/2026-11-21-two-production-git-calls-answer-wrongly-and-silently-when-a-git-variable-is-exported.md`).
 
 **Index row:** | F-13 | 2026-11-21 | med | process-gap | open | **A measurement fixture without a category cannot show that category's effect** — `GIT_COMMON_DIR` read as "no change" on a fixture of committed files only; its effect is on untracked files; the brief turned the result into a prohibition and the review found it |

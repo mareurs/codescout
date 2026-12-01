@@ -433,7 +433,7 @@ Codified so the Index column means the same thing across sessions.
 
 **Rests on:** a repair that deletes state is a data-loss path until it proves the state exists elsewhere.
 
-**Fix idea / Pointer:** bug `99a4d0be1318c3c1` (`docs/issues/2026-11-11-reindex-deletes-local-history-of-a-file-moved-outside-this-catalog.md`).
+**Fix idea / Pointer:** bug `99a4d0be1318c3c1` (`docs/issues/archive/2026-11-11-reindex-deletes-local-history-of-a-file-moved-outside-this-catalog.md`).
 
 ## W-1 — Builder check against the code caught a cross-binary break in an operator choice
 

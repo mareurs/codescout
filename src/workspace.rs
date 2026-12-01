@@ -467,7 +467,7 @@ fn lexically_normalize(path: &Path) -> PathBuf {
 ///   have validated it, see `Workspace::memory_dir_for_project`):
 ///   `<workspace>/.codescout/projects/<id>/memories`.
 ///
-/// docs/issues/2026-10-28-a-nested-git-repo-cannot-join-a-workspace-as-a-project-and-pinned-onboarding-mixes-in-the-home-workspace.md
+/// docs/issues/archive/2026-10-28-a-nested-git-repo-cannot-join-a-workspace-as-a-project-and-pinned-onboarding-mixes-in-the-home-workspace.md
 pub fn member_memory_dir(
     workspace_root: &Path,
     project_id: &str,

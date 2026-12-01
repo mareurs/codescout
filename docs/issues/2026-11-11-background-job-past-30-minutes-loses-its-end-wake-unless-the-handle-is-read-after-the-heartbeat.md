@@ -205,5 +205,5 @@ Settle the open points in this order. All are read-only.
 - Server side: `src/tools/job_record.rs` (the record), `src/tools/run_command/inner.rs:167-171` (spawn hint).
 - Guides: `src/prompts/guides/project-activation-bootstrap.md:19-20`, `src/prompts/guides/progressive-disclosure.md:123-136`.
 - Design: `docs/superpowers/specs/2026-10-29-background-job-wake-design.md` (section 4, line 139-145; non-goal at line 76).
-- Related issues: `docs/issues/2026-11-10-wake-hook-promotion-effect-on-polling-is-unmeasured.md` (sessions poll although a wake exists; this issue is a cause of that polling that was not named there), `docs/issues/2026-11-01-the-wake-plugins-v1-engine-never-writes-delivered-so-the-log-reaper-grace-never-fires.md`.
+- Related issues: `docs/issues/2026-11-10-wake-hook-promotion-effect-on-polling-is-unmeasured.md` (sessions poll although a wake exists; this issue is a cause of that polling that was not named there), `docs/issues/archive/2026-11-01-the-wake-plugins-v1-engine-never-writes-delivered-so-the-log-reaper-grace-never-fires.md`.
 - Sessions (transcripts under `~/.claude*/projects/*/<id>.jsonl`): A `be7356ea-b0e8-4ba3-8375-9ca446490fb5` (`~/.claude-stef`), C `fbe38184-5a8d-4bc3-89dd-fdd3024c909a` (`~/.claude-kat`), B `74fdade4-0164-427c-82cc-8b933b74ec4c` (`~/.claude`).

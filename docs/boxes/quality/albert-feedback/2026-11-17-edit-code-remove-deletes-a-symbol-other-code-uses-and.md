@@ -36,9 +36,9 @@ Case A leaves `caller()` calling a function that no longer exists. Case B breaks
 
 **Repro:** 2/2 (a subagent saw the same in a separate run).
 
-**Re-check 2026-11-17 (server build `325a43f86`):** reproduces for the Python case (`remove` answered `ok`, then `ImportError: cannot import name 'duty_multiplier'`). The Rust case was not re-run. Filed as `docs/issues/2026-11-17-edit-code-remove-deletes-a-symbol-other-code-uses-and-answers-ok.md`.
+**Re-check 2026-11-17 (server build `325a43f86`):** reproduces for the Python case (`remove` answered `ok`, then `ImportError: cannot import name 'duty_multiplier'`). The Rust case was not re-run. Filed as `docs/issues/archive/2026-11-17-edit-code-remove-deletes-a-symbol-other-code-uses-and-answers-ok.md`.
 
-**Fixed:** 2026-11-17 at `7eab3a15d` (patch-id `f9c0fb70b38f`), as a warning and not a refusal. After a removal, a textual sweep adds `remaining_references` and a `warning` when a source file still names the symbol. Issue: `docs/issues/2026-11-17-edit-code-remove-deletes-a-symbol-other-code-uses-and-answers-ok.md`. The report builder is unit-tested; the wiring in `do_remove` needs a language server and was read, not run.
+**Fixed:** 2026-11-17 at `7eab3a15d` (patch-id `f9c0fb70b38f`), as a warning and not a refusal. After a removal, a textual sweep adds `remaining_references` and a `warning` when a source file still names the symbol. Issue: `docs/issues/archive/2026-11-17-edit-code-remove-deletes-a-symbol-other-code-uses-and-answers-ok.md`. The report builder is unit-tested; the wiring in `do_remove` needs a language server and was read, not run.
 
 **Verified live:** 2026-11-17 on server build `60382d8d6`, Python fixture: `remove` answered `ok` with `remaining_references` naming `library/pricing/__init__.py` line 9 and a `warning`. This supersedes "read, not run" above for the Python case; the Rust case was not run.
 

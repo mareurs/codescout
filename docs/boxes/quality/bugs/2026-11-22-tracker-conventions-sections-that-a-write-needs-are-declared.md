@@ -9,7 +9,7 @@ log:
 - '2026-11-22 investigating created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 - '2026-11-23 investigating -> fixed codescout:005a8613-5cd2-4c5b-8841-ce5e30f918bb'
 related:
-- docs/issues/2026-09-24-residual-tracker-conventions-serves-sections.md
+- docs/issues/archive/2026-09-24-residual-tracker-conventions-serves-sections.md
 - docs/issues/archive/2026-08-31-a-served-section-can-be-unreachable-via-topic-routing.md
 severity: low
 status_since: 2026-11-23
@@ -76,7 +76,7 @@ primary block:
 **Correction 2026-10-17:** the `list_stale` entry in that last row is wrong. `list_stale` returns
 `items[].abs_path`, which the scan reads, so a real call against an augmented tracker DOES route to
 `tracker-conventions` (preamble only); filed as
-`docs/issues/2026-10-17-doc-list-stale-on-an-augmented-tracker-routes-to-tracker-conventions-and-gets-only-the-preamble.md`.
+`docs/issues/archive/2026-10-17-doc-list-stale-on-an-augmented-tracker-routes-to-tracker-conventions-and-gets-only-the-preamble.md`.
 `gather`, `graph`, `event_create` and `event_list` were re-measured the same day and name no tracker path.
 
 The adapter's own doc comment claimed `update` and `move` return a top-level path; it is corrected in
@@ -416,9 +416,9 @@ Reading: auto-injection already reaches most closing sessions (101 of 121), but 
 
 ## References
 
-- `docs/issues/2026-10-17-p50-emission-budget-fixture-never-archives-a-bug-file-so-the-largest-doc-move-delivery-is-unbudgeted.md`
+- `docs/issues/archive/2026-10-17-p50-emission-budget-fixture-never-archives-a-bug-file-so-the-largest-doc-move-delivery-is-unbudgeted.md`
   (no session-level byte budget covers a bug-file archive move)
-- `docs/issues/2026-09-24-residual-tracker-conventions-serves-sections.md` (the residual this follows)
+- `docs/issues/archive/2026-09-24-residual-tracker-conventions-serves-sections.md` (the residual this follows)
 - `src/prompts/mod.rs` `SECTION_WAIVERS`, `TRACKER_SECTION_NEEDS_A_WRITE`
 
 ## Closed

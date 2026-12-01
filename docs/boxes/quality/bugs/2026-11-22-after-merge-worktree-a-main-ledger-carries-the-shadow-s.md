@@ -15,7 +15,7 @@ unverified: The 55-row count is of main rows with a self-named fork event; how m
 
 ## Summary
 
-`merge_worktree` re-points the shadow's `worktree_fork` event onto the main row on purpose, as an audit trail. `has_fork_record` (added by the fix of `docs/issues/2026-11-08-is-worktree-shadow-guard-covers-worktree-sessions-only.md`) reads any `worktree_fork` event as the mark of a shadow. So after one worktree merge, `append_entry` on the main ledger is refused with `id allocation is not supported on a worktree's copy of a ledger`, from the main checkout, for good. 55 main rows in 4 repositories carry such an event today.
+`merge_worktree` re-points the shadow's `worktree_fork` event onto the main row on purpose, as an audit trail. `has_fork_record` (added by the fix of `docs/issues/archive/2026-11-08-is-worktree-shadow-guard-covers-worktree-sessions-only.md`) reads any `worktree_fork` event as the mark of a shadow. So after one worktree merge, `append_entry` on the main ledger is refused with `id allocation is not supported on a worktree's copy of a ledger`, from the main checkout, for good. 55 main rows in 4 repositories carry such an event today.
 
 ## Symptom (Effect)
 
@@ -79,7 +79,7 @@ Write the failing test in `src/librarian/tools/append_entry.rs` tests next to `p
 
 ## References
 
-- `docs/issues/2026-11-08-is-worktree-shadow-guard-covers-worktree-sessions-only.md` (the fix that added `has_fork_record`)
+- `docs/issues/archive/2026-11-08-is-worktree-shadow-guard-covers-worktree-sessions-only.md` (the fix that added `has_fork_record`)
 - `src/librarian/tools/merge_worktree.rs` (`merge_one`), `src/librarian/catalog/graft.rs` (`repoint_history`), `src/librarian/tools/worktree.rs` (`has_fork_record`), `src/librarian/tools/append_entry.rs`
 
 ## Closed

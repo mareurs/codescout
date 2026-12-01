@@ -60,7 +60,7 @@ Reproduce first (the proposed steps), to settle `unverified`. Then write the red
 
 ## References
 
-- `docs/issues/2026-11-19-a-run-command-timeout-sigkills-a-git-commit-and-leaves-index-lock-that-blocks-every-later-git-write.md`
+- `docs/issues/archive/2026-11-19-a-run-command-timeout-sigkills-a-git-commit-and-leaves-index-lock-that-blocks-every-later-git-write.md`
 
 ## Fix provenance
 

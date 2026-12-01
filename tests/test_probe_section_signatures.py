@@ -1,6 +1,6 @@
 """Coverage for the `(topic, heading)` keying of scripts/probe_guide_section_use.py's signatures.
 
-docs/issues/2026-09-24-residual-section-use-signatures-for-nine-topics.md. Before this,
+docs/issues/archive/2026-09-24-residual-section-use-signatures-for-nine-topics.md. Before this,
 `SECTION_SIGNATURES` was keyed by section HEADING alone, so a rule authored for one topic's
 section would be credited to any other topic's section sharing the heading (`Related` is in four
 guides, `(preamble)` in all ten), and the only measurable topic was whichever one the keys

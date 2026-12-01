@@ -511,7 +511,7 @@ pub fn index_repo_sync(
         // purpose ("skipping it would trade a silent duplicate for a silent omission"), and its
         // target, whatever it was (`notes.md -> ~/.ssh/id_rsa`), was read, chunked into the
         // catalog and sent to the embedder
-        // (docs/issues/2026-10-17-the-librarian-applies-no-read-deny-list-to-a-catalogued-outward-link.md).
+        // (docs/issues/archive/2026-10-17-the-librarian-applies-no-read-deny-list-to-a-catalogued-outward-link.md).
         // The main walk never descends a symlinked directory (see
         // `a_symlinked_directory_is_not_descended_into_by_the_walk`); `force_include_candidates`
         // runs `WalkBuilder::new(<anchor>)`, which follows a symlinked ROOT, so a file below an
@@ -1028,7 +1028,7 @@ fn chunk_grain_for_file(
 
 /// Clear a KEPT row, an escaping one or a vanished one, of everything its file supplied (decision
 /// D4 of
-/// `docs/issues/2026-10-17-the-librarian-applies-no-read-deny-list-to-a-catalogued-outward-link.md`).
+/// `docs/issues/archive/2026-10-17-the-librarian-applies-no-read-deny-list-to-a-catalogued-outward-link.md`).
 /// A vanished row is cleared by the same rule because it may be a former escaping row whose link
 /// was removed: the file behind the link is outside the repository whatever the row's path is now.
 ///
@@ -2308,7 +2308,7 @@ kind = "memory"
     /// A symlink pointing back INSIDE the walk root is a second name for one document and must not
     /// become a second artifact; one pointing OUTSIDE the repository is refused by the read door, and
     /// REPORTED, so its omission is a stated one (until 2026-10-18 it was kept and its target read:
-    /// docs/issues/2026-10-17-the-librarian-applies-no-read-deny-list-to-a-catalogued-outward-link.md).
+    /// docs/issues/archive/2026-10-17-the-librarian-applies-no-read-deny-list-to-a-catalogued-outward-link.md).
     ///
     /// Both halves are in ONE test on purpose. Neither link gets a row now, by two different rules,
     /// and only the REPORT tells them apart: the outward link must be in `escaping_skipped_paths` and
@@ -6915,7 +6915,7 @@ kind = "memory"
             "a surviving file lost its vectors"
         );
     }
-    /// Reproduction for `docs/issues/2026-11-11-reindex-deletes-local-history-of-a-file-moved-outside-this-catalog.md`.
+    /// Reproduction for `docs/issues/archive/2026-11-11-reindex-deletes-local-history-of-a-file-moved-outside-this-catalog.md`.
     ///
     /// A plain rename stands in for a move another host made and a `git pull` brought here: the
     /// artifact id is `sha256(abs_path)`, so the old row is `gone` at the next reindex. The row

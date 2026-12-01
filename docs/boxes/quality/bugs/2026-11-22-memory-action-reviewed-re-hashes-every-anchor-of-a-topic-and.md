@@ -93,4 +93,4 @@ None. Fixed.
 
 - `docs/trackers/prompt-hamsa-audit-log.md` — `A-54`, where the case was found and undone.
 - `docs/issues/archive/2026-09-08-refresh-anchors-schema-says-re-derives-but-the-code-only-re-hashes.md` — the earlier gap in how the action describes itself.
-- `docs/issues/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md` — another open gap in the same tool.
+- `docs/issues/archive/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md` — another open gap in the same tool.

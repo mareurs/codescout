@@ -451,7 +451,7 @@ async fn project_status_returns_all_sections() {
 /// `Agent::project_status` used to ask whether the legacy
 /// `.codescout/embeddings/project.db` file existed, so a populated retrieval store
 /// with no such file read "Not built" while `index(status)` said queryable.
-/// docs/issues/2026-11-04-semantic-bootstrap-disagrees-with-queryable-index.md
+/// docs/issues/archive/2026-11-04-semantic-bootstrap-disagrees-with-queryable-index.md
 async fn bootstrap_has_index_with(name: &str, store_has_chunks: bool, legacy_marker: bool) -> bool {
     let dir = tempdir().unwrap();
     let config_dir = dir.path().join(".codescout");

@@ -1079,7 +1079,7 @@ pub(crate) fn action_required_error(known: &[String]) -> anyhow::Error {
 /// arrived and was refused: it keeps the tool and action as its lead, drops `requires`, and
 /// the hint says a parameter has the wrong type or value. A wrongly typed optional parameter
 /// used to be refused as `requires 'id'` with a valid `id` in the call.
-/// docs/issues/2026-11-20-a-wrongly-typed-doc-parameter-is-refused-under-a-message-that-says-the-action-requires-id.md
+/// docs/issues/archive/2026-11-20-a-wrongly-typed-doc-parameter-is-refused-under-a-message-that-says-the-action-requires-id.md
 ///
 /// The lead of the last two cases is the text of `required_message` before ` requires `, which
 /// is `doc(action="x")` or `librarian(action="x")` at every call site; `action` is the
@@ -1577,7 +1577,7 @@ mod required_param_routing_tests {
         }
     }
 
-    /// docs/issues/2026-11-20-a-wrongly-typed-doc-parameter-is-refused-under-a-message-that-says-the-action-requires-id.md
+    /// docs/issues/archive/2026-11-20-a-wrongly-typed-doc-parameter-is-refused-under-a-message-that-says-the-action-requires-id.md
     ///
     /// A wrongly typed argument must not be refused as a missing one. With a valid `id` in the
     /// call, `requires 'id'` sends the reader to audit a parameter that is correct, while the real

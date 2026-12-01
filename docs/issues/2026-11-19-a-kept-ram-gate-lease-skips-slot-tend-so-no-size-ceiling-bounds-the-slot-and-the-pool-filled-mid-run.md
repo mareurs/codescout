@@ -116,6 +116,6 @@ First check the ceiling on the real pool: `grep event=ceiling ~/.local/state/cod
 ## References
 
 - `docs/issues/archive/2026-09-24-the-gate-pool-bounds-how-many-trees-not-how-big-each-grows.md` (bug `503fa887ab0ec144`): the disk fix this bug lacks on the RAM path.
-- `docs/issues/2026-11-04-gate-disk-slots-have-no-idle-age-bound.md` (bug `e7442516ad9fa057`): its caveat says the ceiling is checked only at lease start.
+- `docs/issues/archive/2026-11-04-gate-disk-slots-have-no-idle-age-bound.md` (bug `e7442516ad9fa057`): its caveat says the ceiling is checked only at lease start.
 - `docs/issues/2026-10-30-the-gate-wall-time-is-recorded-nowhere-and-dev-debug-info-makes-huge-test-binaries.md` (bug `e1515917e4215c93`): test binaries of 300 to 582 MB.
 - `docs/conventions/gate-ram-tier.md`

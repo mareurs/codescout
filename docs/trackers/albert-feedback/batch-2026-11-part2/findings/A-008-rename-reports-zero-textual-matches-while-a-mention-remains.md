@@ -46,6 +46,6 @@ __init__.py:9: from library.pricing.duties import duty_factor as apply_duty
 
 **Cost:** an agent that trusts `0` skips its own `grep` and leaves stale names in comments and docstrings.
 
-**Known?** Related, not the same: `docs/issues/archive/2026-08-08-edit-code-rename-under-reaches-and-reports-ok.md` (fixed, introduced the sweep) and open `docs/issues/2026-11-07-references-and-rename-textual-matches-rewrite-a-backslash-in-a-file-name.md` (same sweep, a path bug).
+**Known?** Related, not the same: `docs/issues/archive/2026-08-08-edit-code-rename-under-reaches-and-reports-ok.md` (fixed, introduced the sweep) and open `docs/issues/archive/2026-11-07-references-and-rename-textual-matches-rewrite-a-backslash-in-a-file-name.md` (same sweep, a path bug).
 
 **Idea:** include edited files in the sweep and list remaining mentions with line numbers; if some files are excluded, say which and why (a zero must name its scope).

@@ -17427,7 +17427,7 @@ root = "work/elsewhere/ghost"
         );
     }
     /// The exposure floor drops candidates; the report must say how many and name what the
-    /// count ranges over (`docs/issues/2026-10-16-doctor-exposure-floor-drops-worklist-rows-without-a-count.md`).
+    /// count ranges over (`docs/issues/archive/2026-10-16-doctor-exposure-floor-drops-worklist-rows-without-a-count.md`).
     ///
     /// Driven through `call()`, because the field lives in `summary` and the direct-scan
     /// boundary tests never build one. Each of the three floor-gated checks gets one

@@ -205,7 +205,7 @@ premise that every addition falsifies.
   Do **not** `#[ignore]` it: that is the same hole with no message, hides a live defect, and
   rots into false coverage if the fix is abandoned. Remove the marker in the fix commit. A
   `///` doc comment does not count: an observer reading a red never sees it. Record and
-  derivation → `docs/issues/2026-09-14-a-reproduction-first-red-is-a-true-red-no-observer-can-attribute.md`.
+  derivation → `docs/issues/archive/2026-09-14-a-reproduction-first-red-is-a-true-red-no-observer-can-attribute.md`.
 - **A plausible value is not a verification: before an irreversible or outward-facing step, verify
   with an instrument that can tell "checked and clean" from "did not check that".** A zero invites a
   second look; a confident, non-empty value suppresses one. So the failure grows with diligence: the

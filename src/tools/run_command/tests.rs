@@ -7120,7 +7120,7 @@ async fn a_pipe_reports_the_producers_exit_code_beside_the_filters() {
 /// nothing in it. The text is the only news there is, so such a reply is typed from its content and
 /// keeps the head and tail of that text. The two controls keep the scope: a run that does state a
 /// verdict, and a producer that succeeded, are still typed `test`.
-/// BUG docs/issues/2026-11-09-run-command-test-summary-shows-exit-0-passed-0-after-a-failed-build.md
+/// BUG docs/issues/archive/2026-11-09-run-command-test-summary-shows-exit-0-passed-0-after-a-failed-build.md
 #[cfg(unix)]
 #[tokio::test]
 async fn a_failed_producer_with_no_test_verdict_is_not_typed_as_a_test_run() {
@@ -7164,7 +7164,7 @@ async fn a_failed_producer_with_no_test_verdict_is_not_typed_as_a_test_run() {
 /// `timeout_hint`. A detached job applies no timeout: its supervisor waits on the child with no
 /// deadline, so the hint named a duration nothing used. A background call therefore carries none,
 /// for the oversize value and for `0` ("using default of 30s"); the foreground call keeps both.
-/// BUG docs/issues/2026-11-11-background-command-timeout-hint-is-not-applied.md
+/// BUG docs/issues/archive/2026-11-11-background-command-timeout-hint-is-not-applied.md
 #[cfg(unix)]
 #[tokio::test]
 async fn a_background_job_carries_no_timeout_hint_because_no_timeout_applies() {
@@ -9897,7 +9897,7 @@ async fn workspace_onboarding_full_flow() {
 /// Onboarding a pinned directory must describe THAT directory. It used to read the
 /// project list of the home workspace, so a manifest-less nested repo got the home
 /// workspace's `[[project]]` table written into its own `.codescout/workspace.toml`.
-/// docs/issues/2026-10-28-a-nested-git-repo-cannot-join-a-workspace-as-a-project-and-pinned-onboarding-mixes-in-the-home-workspace.md
+/// docs/issues/archive/2026-10-28-a-nested-git-repo-cannot-join-a-workspace-as-a-project-and-pinned-onboarding-mixes-in-the-home-workspace.md
 #[tokio::test]
 async fn a_pinned_onboarding_describes_the_pinned_directory_not_the_home_workspace() {
     let home = tempfile::tempdir().unwrap();
@@ -9925,7 +9925,7 @@ async fn a_pinned_onboarding_describes_the_pinned_directory_not_the_home_workspa
 /// Onboarding writes a member's memory where `Workspace::memory_dir_for_project` says it
 /// lives. A member that is its own git repository keeps its memory in its own `.codescout/`;
 /// onboarding used to build the workspace layout itself and wrote it into the parent.
-/// docs/issues/2026-10-28-a-nested-git-repo-cannot-join-a-workspace-as-a-project-and-pinned-onboarding-mixes-in-the-home-workspace.md
+/// docs/issues/archive/2026-10-28-a-nested-git-repo-cannot-join-a-workspace-as-a-project-and-pinned-onboarding-mixes-in-the-home-workspace.md
 #[tokio::test]
 async fn onboarding_writes_a_nested_repo_members_memory_into_the_member() {
     let dir = tempfile::tempdir().unwrap();

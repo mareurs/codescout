@@ -1466,7 +1466,7 @@ impl LspClient {
     /// answers about other files too, from the server's copy of each, and a rename edit is
     /// written to disk at the ranges the server computed. Repairing only the named file
     /// let a stale range overwrite the wrong bytes of another one
-    /// (`docs/issues/2026-11-11-edit-code-rename-writes-a-stale-lsp-range-into-the-wrong-bytes-and-reports-ok.md`).
+    /// (`docs/issues/archive/2026-11-11-edit-code-rename-writes-a-stale-lsp-range-into-the-wrong-bytes-and-reports-ok.md`).
     ///
     /// Only fires for files with a recorded signature. A file we have never sent is
     /// `did_open`'s business, not this function's.

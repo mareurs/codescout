@@ -34,9 +34,9 @@ A one-byte regular file named `trail` exists. The reply names `trail/`.
 
 **Repro:** 1/1 (a subagent saw the same).
 
-**Re-check 2026-11-17 (server build `325a43f86`):** reproduces. A one-byte regular file `trail` was created and the reply named `trail/`. Filed as `docs/issues/2026-11-17-create-file-with-a-path-ending-in-a-slash-creates-a-regular-file.md`.
+**Re-check 2026-11-17 (server build `325a43f86`):** reproduces. A one-byte regular file `trail` was created and the reply named `trail/`. Filed as `docs/issues/archive/2026-11-17-create-file-with-a-path-ending-in-a-slash-creates-a-regular-file.md`.
 
-**Fixed:** 2026-11-17 at `7eab3a15d` (patch-id `f9c0fb70b38f`). `create_file` refuses a path with a trailing slash and writes nothing. Issue: `docs/issues/2026-11-17-create-file-with-a-path-ending-in-a-slash-creates-a-regular-file.md`.
+**Fixed:** 2026-11-17 at `7eab3a15d` (patch-id `f9c0fb70b38f`). `create_file` refuses a path with a trailing slash and writes nothing. Issue: `docs/issues/archive/2026-11-17-create-file-with-a-path-ending-in-a-slash-creates-a-regular-file.md`.
 
 **Verified live:** 2026-11-17 on server build `60382d8d6`: the call is refused (`has a trailing slash, which names a directory`) and nothing is written.
 

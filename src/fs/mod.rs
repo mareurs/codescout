@@ -635,7 +635,7 @@ pub(crate) fn path_in_excluded_dir(path: &std::path::Path) -> bool {
 /// `\\?\C:\…` on Windows while a language server reports `C:\…` (a `file://` URI cannot carry the
 /// marker), and `Path::starts_with` would treat the project's own file as external, register its
 /// directory as a library and tag it `lib:<dir>`
-/// (`docs/issues/2026-11-07-symbol-at-tags-a-project-file-with-the-first-path-less-library-in-the-registry.md`).
+/// (`docs/issues/archive/2026-11-07-symbol-at-tags-a-project-file-with-the-first-path-less-library-in-the-registry.md`).
 pub(crate) async fn tag_external_path(
     path: &std::path::Path,
     project_root: &std::path::Path,

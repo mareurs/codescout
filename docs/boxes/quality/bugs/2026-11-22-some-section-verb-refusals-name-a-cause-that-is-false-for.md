@@ -71,7 +71,7 @@ Add red tests that assert the refusal text for the inputs in Symptom 1 to 3, the
 ## References
 
 - `src/memory/intent/text.rs`
-- `docs/issues/2026-11-19-a-same-level-heading-inside-the-text-of-a-section-verb-splits-the-section-and-new-section-reports-the-shortened-one.md` (the fix that added these refusals)
+- `docs/issues/archive/2026-11-19-a-same-level-heading-inside-the-text-of-a-section-verb-splits-the-section-and-new-section-reports-the-shortened-one.md` (the fix that added these refusals)
 - `docs/trackers/issue-clusters/IC-22-hint-composed-without-the-request.md`
 
 ## Closed

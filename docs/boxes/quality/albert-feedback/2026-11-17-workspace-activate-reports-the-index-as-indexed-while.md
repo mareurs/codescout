@@ -30,6 +30,6 @@ Source: Albert's batch `albert-feedback-2026-11-part2`, finding A-101, reported 
 
 **Cost:** None here (status had been read first). Risk: a stale index is trusted after activation.
 
-**Known?** Related, not the same: `docs/issues/2026-11-04-semantic-bootstrap-disagrees-with-queryable-index.md` (a bootstrap that says "not built" while the index is queryable). Albert found no open issue for activate hiding "behind".
+**Known?** Related, not the same: `docs/issues/archive/2026-11-04-semantic-bootstrap-disagrees-with-queryable-index.md` (a bootstrap that says "not built" while the index is queryable). Albert found no open issue for activate hiding "behind".
 
 **Idea:** Reuse the status payload's index fields (`status`, `behind_commits`) in the activate response, or say "indexed (6 commits behind HEAD)".

@@ -74,7 +74,7 @@ none.
 ## References
 
 - `src/memory/intent/boxes.rs`, `src/memory/intent/text.rs`
-- `docs/issues/2026-11-19-a-section-subject-cannot-be-spelled-by-the-box-verbs-and-a-level-changing-add-moves-the-topics-section-level.md` (the fix that made the box verbs follow the entry's levels)
+- `docs/issues/archive/2026-11-19-a-section-subject-cannot-be-spelled-by-the-box-verbs-and-a-level-changing-add-moves-the-topics-section-level.md` (the fix that made the box verbs follow the entry's levels)
 - `docs/trackers/issue-clusters/IC-24-value-correct-in-a-frame-its-name-does-not-state.md`
 
 ## Closed

@@ -1036,7 +1036,7 @@ async fn call_in_worktree(ctx: &ToolContext) -> Value {
 
 /// The main checkout's `src/lib.rs` names `helper` too, but it is the same file in another tree and
 /// not a use of the worktree's symbol: the corroboration scan must not offer it as one.
-/// docs/issues/2026-11-18-rename-and-references-sweep-the-project-root-so-an-edit-in-a-linked-worktree-meets-the-main-checkouts-copy-of-the-file.md
+/// docs/issues/archive/2026-11-18-rename-and-references-sweep-the-project-root-so-an-edit-in-a-linked-worktree-meets-the-main-checkouts-copy-of-the-file.md
 #[tokio::test]
 async fn the_main_checkouts_copy_of_a_worktree_file_is_not_offered_as_a_use_in_another_file() {
     let (_dir, ctx) = worktree_fixture(false).await;

@@ -255,7 +255,7 @@ def _pid_alive_windows(pid: object) -> bool:
     is 0, so the call asks the console to deliver Ctrl+C: every process attached to the
     caller's console receives it (measured 2026-11-07: the probed process AND the caller), and
     it does not raise for a pid that is gone, so a dead pid read as alive
-    (docs/issues/2026-11-07-pid-alive-probe-os-kill-0-sends-ctrl-c-to-the-whole-console-on-windows.md).
+    (docs/issues/archive/2026-11-07-pid-alive-probe-os-kill-0-sends-ctrl-c-to-the-whole-console-on-windows.md).
 
     `OpenProcess` with the narrowest right that still allows `GetExitCodeProcess` answers
     without touching the process. Access denied means it exists and is not ours: alive, the

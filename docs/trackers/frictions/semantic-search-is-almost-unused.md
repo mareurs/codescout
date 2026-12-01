@@ -27,8 +27,8 @@ About 4,700 of the 9,189 `grep` patterns are plain multi-word text, by a crude g
 
 ## Known
 
-- `docs/issues/2026-11-04-semantic-bootstrap-disagrees-with-queryable-index.md` (fixed).
-- `docs/issues/2026-11-10-semantic-ready-banner-unreachable-embedder.md` (open): the ready banner, not the worktree case.
+- `docs/issues/archive/2026-11-04-semantic-bootstrap-disagrees-with-queryable-index.md` (fixed).
+- `docs/issues/archive/2026-11-10-semantic-ready-banner-unreachable-embedder.md` (open): the ready banner, not the worktree case.
 
 ## Not verified
 
