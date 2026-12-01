@@ -63,14 +63,18 @@ pub(super) fn count_uses<'a>(
         // Built up front: a future does nothing until the stream polls it, so the limit below
         // still decides how many requests are open. A `map` closure inside the stream made the
         // compiler infer a closure valid for every lifetime (`FnOnce is not general enough`).
-        let asks: Vec<_> = symbols
-            .iter()
-            .map(|sym| ask_row(client, path, lang, sym, deadline))
-            .collect();
-        let answers: Vec<Answer> = futures::stream::iter(asks)
-            .buffered(MAX_IN_FLIGHT)
+        let mut asks = Vec::with_capacity(symbols.len());
+        for (i, sym) in symbols.iter().enumerate() {
+            asks.push(async move { (i, ask_row(client, path, lang, sym, deadline).await) });
+        }
+        // Unordered on purpose: `buffered` keeps a finished row in its window until every row
+        // before it is delivered, so one hung head row would shut the window on the rest.
+        let mut done: Vec<(usize, Answer)> = futures::stream::iter(asks)
+            .buffer_unordered(MAX_IN_FLIGHT)
             .collect()
             .await;
+        done.sort_by_key(|(i, _)| *i);
+        let answers: Vec<Answer> = done.into_iter().map(|(_, a)| a).collect();
 
         let spent = answers.iter().any(|a| matches!(a, Answer::OutOfBudget));
         let rows = answers

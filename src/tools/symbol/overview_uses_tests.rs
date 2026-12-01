@@ -429,3 +429,28 @@ fn the_overview_text_shows_each_count_and_the_note() {
         "the note must reach the reader: {text}"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_first_row_does_not_hold_the_window_shut_for_the_rows_beyond_it() {
+    let f = file();
+    // One request hangs at the head. Every later request answers at once. The window must keep
+    // moving past the answered rows, or the rows beyond `MAX_IN_FLIGHT` are never asked.
+    let rows = MAX_IN_FLIGHT + 4;
+    let mut delays = vec![Duration::ZERO; rows];
+    delays[0] = Duration::from_secs(60);
+    let client = MockLspClient::new()
+        .with_references_sequence(vec![vec![at(&f, 0), at(&other(), 1)]; rows])
+        .with_references_delays(delays);
+    let symbols: Vec<SymbolInfo> = (0..rows)
+        .map(|i| sym(&format!("s{i}"), SymbolKind::Function, &f, i as u32 * 3))
+        .collect();
+
+    let pass = count_uses(&client, &f, "rust", &symbols, BUDGET).await;
+
+    assert_eq!(pass.rows[0], Uses::Unknown, "the head row was cut");
+    assert!(
+        pass.rows[1..].iter().all(|r| *r == Uses::Count(2)),
+        "rows after the slow head must all be counted: {:?}",
+        pass.rows
+    );
+}
