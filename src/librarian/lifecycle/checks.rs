@@ -41,8 +41,9 @@ use crate::librarian::identity::key::Key;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckPolicy {
     /// Days a terminal ledger entry may stay without an `archived:` line after its `closed` date. The
-    /// default is 30; the measurement behind it is entry W-3 of
-    /// `docs/trackers/tracker-organization-session-log.md`.
+    /// default is 30; the measurement behind it is the entry
+    /// `2026-11-11-measuring-the-ledger-before-ruling-on-two-spec-ambiguities` (W-3) of the
+    /// collection `knowledge/tracker-organization-session-log`.
     pub terminal_grace_days: u32,
 }
 
