@@ -955,11 +955,9 @@ pub struct OnboardingContext<'a> {
 
 /// Build the onboarding prompt, substituting detected project information.
 ///
-/// In workspace mode (multiple projects discovered) the single-project
-/// `ONBOARDING_PROMPT` is omitted entirely — its Phase 1/Phase 2
-/// instructions make orchestrators spawn an extra "root"
-/// subagent in addition to the per-project ones, duplicating exploration of
-/// the dominant sub-project.
+/// In workspace mode (multiple projects discovered) the workspace prompt replaces the
+/// single-project one: its steps would make orchestrators spawn an extra "root" subagent next to
+/// the per-project ones, duplicating exploration of the dominant sub-project.
 pub fn build_onboarding_prompt(ctx: &OnboardingContext) -> String {
     let workspace_mode = ctx.is_workspace && ctx.projects.len() > 1;
 
@@ -1008,7 +1006,7 @@ pub fn build_onboarding_prompt(ctx: &OnboardingContext) -> String {
 
     if !ctx.key_files.is_empty() {
         prompt.push_str(&format!(
-            "**Key files to read during Phase 1:**\n{}\n\n",
+            "**Key files to read:**\n{}\n\n",
             ctx.key_files
                 .iter()
                 .map(|f| format!("- `{f}`"))
@@ -1215,14 +1213,15 @@ mod tests {
     #[test]
     fn onboarding_prompt_contains_key_sections() {
         let prompt = load_prompt("onboarding_prompt.md");
-        assert!(prompt.contains("## THE IRON LAW"));
-        assert!(prompt.contains("## Phase 0: Embedding Model Selection"));
-        assert!(prompt.contains("## Phase 1: Semantic Index Check"));
-        assert!(prompt.contains("## Phase 2: Explore the Code"));
-        assert!(prompt.contains("### project-scope: project-overview"));
-        assert!(prompt.contains("### project-scope: architecture"));
-        assert!(prompt.contains("## Coverage Verification"));
-        assert!(prompt.contains("### Refresh CLAUDE.md"));
+        for heading in [
+            "## Memories",
+            "## Ask the user",
+            "## What the response carries",
+            "## Finish",
+            "## Gathered Project Data",
+        ] {
+            assert!(prompt.contains(heading), "missing {heading}");
+        }
     }
 
     #[test]
@@ -1370,7 +1369,7 @@ mod tests {
             projects: &[],
             is_workspace: false,
         });
-        assert!(result.contains("## Rules"));
+        assert!(result.contains("## Memories"));
         assert!(!result.contains("Detected languages"));
     }
 
@@ -2052,16 +2051,9 @@ mod tests {
             is_workspace: false,
         });
         assert!(result.contains("Semantic index:** built (42 files, 350 chunks)"));
-        // The instruction must not call a stored index ready: stored chunks say nothing about
-        // the embedder answering a query, so Phase 1 names the fallback for a failed query.
-        assert!(
-            !result.contains("Semantic index is ready"),
-            "Phase 1 must not promise a working index"
-        );
-        assert!(
-            result.contains("fall back to\n  `grep` if a query fails"),
-            "Phase 1 must name the fallback for a query that fails"
-        );
+        // The data line states the stored fact; it never calls a stored index ready, because
+        // stored chunks say nothing about the embedder answering a query.
+        assert!(!result.contains("Semantic index is ready"), "{result}");
     }
 
     #[test]
@@ -2083,7 +2075,7 @@ mod tests {
         assert!(result.contains("Semantic index:** not built"));
     }
     /// A probe that could not look (no retrieval client, a failed statistics call) knows nothing
-    /// about the index, so the prompt must not say "not built": Phase 1 then offers to build an
+    /// about the index, so the prompt must not say "not built": the agent then offers to build an
     /// index that may exist. The line names why the check failed and routes to `index(action='status')`.
     /// BUG docs/issues/archive/2026-11-11-onboarding-probe-failure-is-reported-as-index-not-built.md
     #[test]
@@ -2849,35 +2841,34 @@ mod tests {
         // The prompts mention the prohibited call inside a "Do NOT" clause,
         // so we assert the POSITIVE `create_file` instruction plus absence of the
         // affirmative `topic: "system-prompt", content: ...)` form, not bare absence.
-        for name in ["onboarding_prompt.md", "workspace_onboarding_prompt.md"] {
-            let prompt = load_prompt(name);
-            assert!(
-                prompt.contains("create_file"),
-                "{name} must instruct a direct `create_file` write of the system prompt"
-            );
-            assert!(
-                !prompt.contains("topic: \"system-prompt\", content"),
-                "{name} must NOT instruct memory(write, topic=\"system-prompt\", content=...) \
-                 for the system prompt"
-            );
-        }
+        let name = "workspace_onboarding_prompt.md";
+        let prompt = load_prompt(name);
+        assert!(
+            prompt.contains("create_file"),
+            "{name} must instruct a direct `create_file` write of the system prompt"
+        );
+        assert!(
+            !prompt.contains("topic: \"system-prompt\", content"),
+            "{name} must NOT instruct memory(write, topic=\"system-prompt\", content=...) \
+             for the system prompt"
+        );
     }
 
     #[test]
     fn onboarding_prompts_have_the_system_prompt_carry_the_scribe_pointer() {
         // A pointer must sit in text the agent has before its first step: the system prompt
-        // (src/prompts/README.md rule 11). Onboarding writes that file, so both onboarding
-        // prompts must tell the writer to include the line verbatim.
-        for name in ["onboarding_prompt.md", "workspace_onboarding_prompt.md"] {
-            let prompt = load_prompt(name);
-            assert!(
-                prompt.contains(
-                    "A tracker job of about ten entries or twenty box writes, with work left \
-                     for you, goes to a background fork. See get_guide(\"scribe\")."
-                ),
-                "{name} must have the system prompt carry the scribe pointer verbatim"
-            );
-        }
+        // (src/prompts/README.md rule 11). The workspace onboarding writes that file, so its
+        // prompt must tell the writer to include the line verbatim. The single-project prompt
+        // writes none.
+        let name = "workspace_onboarding_prompt.md";
+        let prompt = load_prompt(name);
+        assert!(
+            prompt.contains(
+                "A tracker job of about ten entries or twenty box writes, with work left \
+                 for you, goes to a background fork. See get_guide(\"scribe\")."
+            ),
+            "{name} must have the system prompt carry the scribe pointer verbatim"
+        );
     }
 
     #[test]
@@ -2915,41 +2906,6 @@ mod tests {
             assert!(
                 workspace.contains(topic),
                 "workspace prompt missing topic name: {topic}"
-            );
-        }
-    }
-
-    #[test]
-    fn onboarding_prompt_uses_include_marker() {
-        // The raw file (pre-substitution) must have the marker
-        let raw = RAW_ONBOARDING_PROMPT;
-        assert!(
-            raw.contains("{{include: memory-templates.md}}"),
-            "onboarding_prompt.md must contain the include marker"
-        );
-        // After load_prompt, marker is replaced by template content
-        let loaded = load_prompt("onboarding_prompt.md");
-        assert!(!loaded.contains("{{include:"));
-        assert!(loaded.contains("### project-scope: project-overview"));
-    }
-
-    #[test]
-    fn onboarding_prompt_phase_0_has_stable_heading_marker() {
-        let raw = RAW_ONBOARDING_PROMPT;
-        assert!(
-            raw.contains("STABLE-HEADING"),
-            "Phase 0 must carry a STABLE-HEADING comment to prevent cross-prompt drift"
-        );
-    }
-    #[test]
-    fn workspace_phase_0_reference_resolves() {
-        let single = load_prompt("onboarding_prompt.md");
-        let workspace = load_prompt("workspace_onboarding_prompt.md");
-        let referenced = "## Phase 0: Embedding Model Selection";
-        if workspace.contains(referenced) {
-            assert!(
-                single.contains(referenced),
-                "workspace prompt references heading missing from single-project prompt"
             );
         }
     }
@@ -4325,6 +4281,74 @@ mod redesign_invariants {
             rendered.len(),
             STATIC_SLICE_CHAR_BUDGET,
             crate::prompts::CLIENT_INSTRUCTIONS_CHAR_LIMIT,
+        );
+    }
+
+    /// The agent writes two memories, `development-commands` and `gotchas`, and each starts
+    /// with a prose line that says what the topic answers: the map's rows point at them.
+    #[test]
+    fn the_onboarding_prompt_names_only_two_memories() {
+        let prompt = load_prompt("onboarding_prompt.md");
+        for (topic, first_line) in [
+            (
+                "development-commands",
+                "How to build, test, lint and run this project.",
+            ),
+            ("gotchas", "Traps to know before an edit."),
+        ] {
+            assert!(prompt.contains(&format!("`{topic}`")), "{topic}: {prompt}");
+            assert!(prompt.contains(first_line), "{topic}: {prompt}");
+        }
+        for other in [
+            "project-overview",
+            "architecture",
+            "conventions",
+            "domain-glossary",
+            "language-patterns",
+        ] {
+            assert!(
+                !prompt.contains(other),
+                "`{other}` is not written by onboarding: {prompt}"
+            );
+        }
+        assert_eq!(
+            prompt.matches("memory(action=\"write\"").count(),
+            1,
+            "one write form, used for both topics: {prompt}"
+        );
+    }
+
+    /// The agent that reads the prompt is the agent that talks to the user, so the prompt has no
+    /// subagent, no system-prompt draft, no CLAUDE.md step and no pointer to `scribe`, `librarian`
+    /// or `doc`. It says what it asks of the user and how it finishes.
+    #[test]
+    fn the_onboarding_prompt_has_no_subagent_step() {
+        let prompt = load_prompt("onboarding_prompt.md");
+        for gone in [
+            "ubagent",
+            "Draft",
+            "CLAUDE.md",
+            "scribe",
+            "librarian",
+            "doc(",
+            "create_file",
+            "ONBOARDING_VERSION",
+            "refresh_prompt",
+            "force",
+        ] {
+            assert!(!prompt.contains(gone), "`{gone}` is in: {prompt}");
+        }
+        for present in [
+            "`embedding_choice`",
+            "`gitignore_commit`",
+            "`codescout box`",
+            "rules of the user",
+        ] {
+            assert!(prompt.contains(present), "`{present}` is missing: {prompt}");
+        }
+        assert!(
+            prompt.lines().count() <= 60,
+            "a prompt the agent reads in one response stays short"
         );
     }
 

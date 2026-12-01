@@ -167,10 +167,14 @@ async fn a_declined_dialog_is_remembered_and_not_asked_again() {
     assert!(!wire.dir.path().join(".codescout/repo.toml").exists());
     let second = wire.call_tool(3, "onboarding", json!({}), json!({})).await;
     assert_eq!(wire.elicit_asked, 1, "the decline is a decision: {second}");
-    assert_eq!(
-        native_context_output(&second)["repo_name"]["declined"],
-        true
-    );
+    // The second call answers with the one-line status, then the repo-name block.
+    let text = second["result"]["content"][0]["text"].as_str().unwrap();
+    let line = text
+        .lines()
+        .find_map(|l| l.strip_prefix("repo_name: "))
+        .unwrap_or_else(|| panic!("no repo_name line: {second}"));
+    let block: Value = serde_json::from_str(line).unwrap();
+    assert_eq!(block["declined"], true, "{second}");
 }
 
 #[tokio::test]

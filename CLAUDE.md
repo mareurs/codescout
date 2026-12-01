@@ -60,7 +60,7 @@ Conventions and architecture → memories `conventions` and `architecture`. Befo
 
 ## Prompt Surface Consistency
 
-The prompt surfaces (the `src/prompts/` ones and `.codescout/system-prompt.md`), when to bump `ONBOARDING_VERSION`, the slice cap, the style guide and the rule that a behaviour change updates them in the same change → [`src/prompts/README.md`](src/prompts/README.md). Agent-facing prompt text states the current situation only, with no history ("was removed", "formerly"); history belongs in bugs, memories and trackers.
+The prompt surfaces (the `src/prompts/` ones and `.codescout/system-prompt.md`), the slice cap, the style guide and the rule that a behaviour change updates them in the same change → [`src/prompts/README.md`](src/prompts/README.md). Agent-facing prompt text states the current situation only, with no history ("was removed", "formerly"); history belongs in bugs, memories and trackers.
 
 ## Companion Plugin: codescout-companion
 

@@ -2462,7 +2462,7 @@ fn format_activate_project_no_legacy_banner_when_absent() {
 }
 
 #[test]
-fn format_activate_project_stacks_legacy_under_stale_warning() {
+fn format_activate_project_puts_the_legacy_banner_above_the_summary() {
     let result = json!({
         "status": "ok",
         "project": "my-project",
@@ -2471,18 +2471,13 @@ fn format_activate_project_stacks_legacy_under_stale_warning() {
         "memories": [],
         "index": {"status": "indexed"},
         "legacy_semantic_index": { "path": "/x/y", "hint": "..." },
-        "system_prompt_stale": {
-            "stored_version": 1,
-            "current_version": 5,
-        },
         "hint": "CWD: /home/user/my-project"
     });
     let compact = format_activate_project(&result);
     let lines: Vec<&str> = compact.lines().collect();
-    assert_eq!(lines.len(), 3, "expected 3 lines, got:\n{compact}");
-    assert!(lines[0].contains("SYSTEM PROMPT STALE"));
-    assert!(lines[1].contains("LEGACY INDEX"));
-    assert!(lines[2].starts_with("activated · "));
+    assert_eq!(lines.len(), 2, "expected 2 lines, got:\n{compact}");
+    assert!(lines[0].contains("LEGACY INDEX"));
+    assert!(lines[1].starts_with("activated · "));
 }
 
 #[test]
@@ -3173,46 +3168,6 @@ async fn workspace_action_post_compact_means_the_flag() {
 }
 
 #[tokio::test]
-async fn activation_response_includes_stale_warning_when_no_stored_version() {
-    // No project.toml → onboarding_version = None → stale
-    let dir = tempdir().unwrap();
-    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
-    let ctx = ToolContext {
-        agent: Agent::new(None).await.unwrap(),
-        lsp: lsp(),
-        output_buffer: Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
-        progress: None,
-        peer: None,
-        section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
-            crate::tools::section_coverage::SectionCoverage::new(),
-        )),
-        guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
-        workspace_override: None,
-    };
-    let result = ActivateProject
-        .call(json!({ "path": dir.path().to_str().unwrap() }), &ctx)
-        .await
-        .unwrap();
-    let stale = &result["system_prompt_stale"];
-    assert!(
-        stale.is_object(),
-        "system_prompt_stale missing; got: {result}"
-    );
-    assert!(
-        stale["stored_version"].is_null(),
-        "stored_version should be null for None"
-    );
-    assert_eq!(
-        stale["current_version"].as_u64().unwrap(),
-        crate::tools::onboarding::ONBOARDING_VERSION as u64
-    );
-    assert!(
-        stale["action"].as_str().unwrap().contains("refresh_prompt"),
-        "action should mention refresh_prompt"
-    );
-}
-
-#[tokio::test]
 async fn activation_response_emits_legacy_index_when_db_present() {
     let dir = tempdir().unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap();
@@ -3276,136 +3231,44 @@ async fn activation_response_omits_legacy_index_when_db_absent() {
     );
 }
 
+/// An `onboarding_version` left in `project.toml` by an earlier release is not read: activation
+/// raises no stale-prompt warning for any value, and the file keeps the key.
 #[tokio::test]
-async fn activation_response_no_stale_warning_when_version_current() {
-    let dir = tempdir().unwrap();
-    let cs_dir = dir.path().join(".codescout");
-    std::fs::create_dir_all(&cs_dir).unwrap();
-    // Write project.toml with current onboarding version
-    std::fs::write(
-        cs_dir.join("project.toml"),
-        format!(
-            "[project]\nname = \"test\"\nlanguages = []\nonboarding_version = {}\n",
-            crate::tools::onboarding::ONBOARDING_VERSION
-        ),
-    )
-    .unwrap();
-    let ctx = ToolContext {
-        agent: Agent::new(None).await.unwrap(),
-        lsp: lsp(),
-        output_buffer: Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
-        progress: None,
-        peer: None,
-        section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
-            crate::tools::section_coverage::SectionCoverage::new(),
-        )),
-        guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
-        workspace_override: None,
-    };
-    let result = ActivateProject
-        .call(json!({ "path": dir.path().to_str().unwrap() }), &ctx)
-        .await
-        .unwrap();
-    assert!(
-        result["system_prompt_stale"].is_null(),
-        "system_prompt_stale should be absent; got: {result}"
-    );
-}
-
-#[tokio::test]
-async fn activation_response_includes_stale_warning_when_version_outdated() {
-    let dir = tempdir().unwrap();
-    let cs_dir = dir.path().join(".codescout");
-    std::fs::create_dir_all(&cs_dir).unwrap();
-    // Write project.toml with an outdated onboarding version
-    std::fs::write(
-        cs_dir.join("project.toml"),
-        format!(
-            "[project]\nname = \"test\"\nlanguages = []\nonboarding_version = {}\n",
-            crate::tools::onboarding::ONBOARDING_VERSION.saturating_sub(1)
-        ),
-    )
-    .unwrap();
-    let ctx = ToolContext {
-        agent: Agent::new(None).await.unwrap(),
-        lsp: lsp(),
-        output_buffer: Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
-        progress: None,
-        peer: None,
-        section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
-            crate::tools::section_coverage::SectionCoverage::new(),
-        )),
-        guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
-        workspace_override: None,
-    };
-    let result = ActivateProject
-        .call(json!({ "path": dir.path().to_str().unwrap() }), &ctx)
-        .await
-        .unwrap();
-    let stale = &result["system_prompt_stale"];
-    assert!(
-        stale.is_object(),
-        "system_prompt_stale missing; got: {result}"
-    );
-    assert_eq!(
-        stale["stored_version"].as_u64().unwrap(),
-        crate::tools::onboarding::ONBOARDING_VERSION.saturating_sub(1) as u64,
-        "stored_version should reflect the outdated version"
-    );
-    assert_eq!(
-        stale["current_version"].as_u64().unwrap(),
-        crate::tools::onboarding::ONBOARDING_VERSION as u64
-    );
-}
-
-#[test]
-fn format_activate_project_prepends_warning_when_stale() {
-    let result = json!({
-        "status": "ok",
-        "project": "my-project",
-        "project_root": "/home/user/my-project",
-        "read_only": false,
-        "memories": ["arch"],
-        "index": {"status": "not_indexed"},
-        "system_prompt_stale": {
-            "stored_version": 20,
-            "current_version": 23,
-            "action": "Run onboarding(refresh_prompt=true) — tool names or signatures have changed."
-        },
-        "hint": "CWD: /home/user/my-project"
-    });
-    let compact = format_activate_project(&result);
-    assert!(
-        compact.starts_with("⚠ SYSTEM PROMPT STALE (v20 → v23):"),
-        "compact should start with stale warning but was: {compact}"
-    );
-    assert!(
-        compact.contains("activated · my-project (rw)"),
-        "compact should still contain activation summary but was: {compact}"
-    );
-
-    // The remedy must name a call form the tool ACCEPTS. `onboarding`'s schema
-    // declares `force` and `refresh_prompt` (a boolean) and no `action` parameter
-    // at all, so `action="refresh_prompt"` leaves `refresh_prompt` absent — false —
-    // and falls through to the already-onboarded path, which then instructs the
-    // real form. The caller recovers on a second round trip having been told to do
-    // the wrong thing once.
-    //
-    // This half of the banner was untested by construction: the two assertions
-    // above stop one character before the remedy, so nothing reached the call form.
-    // Asserted as SHAPE rather than as a pinned sentence — pinning the prose reds
-    // on every rewording and would rightly be deleted, while these two red exactly
-    // on the regression that happened and survive any rewrite that keeps the form
-    // callable.
-    assert!(
-        compact.contains("refresh_prompt=true"),
-        "the banner must name the call form the tool accepts; got: {compact}"
-    );
-    assert!(
-        !compact.contains("action=\""),
-        "the banner must not name an `action` parameter — onboarding declares none; \
-         got: {compact}"
-    );
+async fn activation_response_ignores_a_stored_onboarding_version() {
+    for version in [0, 1, 29, 9999] {
+        let dir = tempdir().unwrap();
+        let cs_dir = dir.path().join(".codescout");
+        std::fs::create_dir_all(&cs_dir).unwrap();
+        let toml =
+            format!("[project]\nname = \"test\"\nlanguages = []\nonboarding_version = {version}\n");
+        std::fs::write(cs_dir.join("project.toml"), &toml).unwrap();
+        let ctx = ToolContext {
+            agent: Agent::new(None).await.unwrap(),
+            lsp: lsp(),
+            output_buffer: Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
+            progress: None,
+            peer: None,
+            section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
+                crate::tools::section_coverage::SectionCoverage::new(),
+            )),
+            guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
+            workspace_override: None,
+        };
+        let result = ActivateProject
+            .call(json!({ "path": dir.path().to_str().unwrap() }), &ctx)
+            .await
+            .unwrap();
+        assert_eq!(result["status"], "ok", "{result}");
+        assert!(
+            result.get("system_prompt_stale").is_none(),
+            "version {version}: {result}"
+        );
+        assert!(!result.to_string().contains("refresh_prompt"), "{result}");
+        assert_eq!(
+            std::fs::read_to_string(cs_dir.join("project.toml")).unwrap(),
+            toml
+        );
+    }
 }
 
 #[test]
@@ -3427,29 +3290,6 @@ fn format_activate_project_no_warning_when_current() {
     assert_eq!(
         compact,
         "activated · my-project (rw) · 1 memories · index: not_indexed"
-    );
-}
-
-#[test]
-fn format_activate_project_prepends_warning_with_none_stored_version() {
-    let result = json!({
-        "status": "ok",
-        "project": "my-project",
-        "project_root": "/home/user/my-project",
-        "read_only": false,
-        "memories": [],
-        "index": {"status": "not_indexed"},
-        "system_prompt_stale": {
-            "stored_version": null,
-            "current_version": 23,
-            "action": "Run onboarding(refresh_prompt=true) — tool names or signatures have changed."
-        },
-        "hint": "CWD: /home/user/my-project"
-    });
-    let compact = format_activate_project(&result);
-    assert!(
-        compact.starts_with("⚠ SYSTEM PROMPT STALE (none → v23):"),
-        "should show 'none' not 'v0' for null stored_version; got: {compact}"
     );
 }
 

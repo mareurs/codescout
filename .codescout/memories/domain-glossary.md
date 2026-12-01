@@ -22,7 +22,7 @@
 | `Agent` / `ActiveProject` | Project state holder (config, memory, write locking); tools call `with_project(|p| ...)` |
 | `call_content()` | MCP entry point for tools — handles buffer routing; `call()` is the inner logic |
 | `server_instructions` | MCP session-start injected prompt surface (built in `CodeScoutServer::from_parts_with_env` for each new server and rebuilt by `refresh_instructions` after project activation; no stored copy to version). A mid-conversation `/mcp` reconnect does NOT refresh it in the same conversation — the host composes `instructions` once (`src/prompts/README.md` § Versioning) |
-| `onboarding_prompt` | Stored per-project system prompt surface (cached; bump `ONBOARDING_VERSION` to refresh) |
+| `onboarding_prompt` | The prompt `onboarding` returns for one project (two memories, questions for the user, the commit line); not stored |
 | `librarian` | SQLite-backed artifact registry indexing markdown docs (specs, plans, ADRs, trackers) |
 
 ## codescout-embed specific

@@ -56,29 +56,6 @@ pub struct ProjectSection {
     /// This field is still read as a fallback if the file doesn't exist.
     #[serde(default)]
     pub system_prompt: Option<String>,
-    /// The ONBOARDING_VERSION a system-prompt regeneration was last *stamped* for.
-    /// `None` means pre-versioning — treated as stale.
-    ///
-    /// This records a **completed** regeneration, witnessed via
-    /// `system_prompt_sha256` below. It used to be written when a refresh was
-    /// merely requested, which certified work that had not happened yet — see
-    /// `docs/issues/archive/2026-09-04-refresh-prompt-stamps-the-version-before-the-work.md`.
-    #[serde(default)]
-    pub onboarding_version: Option<u32>,
-    /// SHA-256 of `.codescout/system-prompt.md` as it stood when a refresh was last
-    /// requested — the content the pending regeneration is expected to supersede.
-    /// A hash that has since moved is positive evidence the regeneration happened,
-    /// which is the only signal available: nothing in this process writes that file,
-    /// so a subagent does it later, or never. An absent file hashes as empty content
-    /// so a project whose prompt is not yet written still records a baseline.
-    ///
-    /// `None` means no request has ever been recorded on this machine, and is
-    /// deliberately NOT read as a difference. `project.toml` is gitignored while
-    /// `system-prompt.md` is tracked, so `None` beside a present file is exactly the
-    /// state a fresh clone arrives in — treating that as a witnessed regeneration
-    /// would report another machine's stale prompt as current.
-    #[serde(default)]
-    pub system_prompt_sha256: Option<String>,
     /// The user declined the repo-name dialog `onboarding` opens, and the choice is remembered so
     /// that it does not ask again. Written by `onboarding` only when it declines; removed when a
     /// name is confirmed. `project.toml` is gitignored, so the choice is this machine's.
@@ -1038,8 +1015,6 @@ impl ProjectConfig {
                 encoding: default_encoding(),
                 tool_timeout_secs: default_timeout(),
                 system_prompt: None,
-                onboarding_version: None,
-                system_prompt_sha256: None,
                 repo_name_declined: false,
             },
             embeddings: EmbeddingsSection::default(),
@@ -1597,6 +1572,24 @@ fetch_timeout_secs = 120
         );
     }
     #[test]
+    fn a_project_toml_that_still_carries_onboarding_version_loads() {
+        // Projects onboarded earlier hold `onboarding_version` and `system_prompt_sha256` in
+        // `[project]`. The keys are no longer read, and the file must still load, with the keys
+        // left in place: `ProjectSection` carries no `deny_unknown_fields`.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        std::fs::write(
+            dir.path().join(".codescout/project.toml"),
+            "[project]\nname = \"old\"\nlanguages = [\"rust\"]\nonboarding_version = 29\n\
+             system_prompt_sha256 = \"abc\"\n",
+        )
+        .unwrap();
+        let config = ProjectConfig::load_or_default(dir.path()).unwrap();
+        assert_eq!(config.project.name, "old");
+        assert_eq!(config.project.languages, vec!["rust".to_string()]);
+    }
+
+    #[test]
     fn doc_over_mcp_defaults_to_true_and_reads_false_from_the_librarian_section() {
         // No section, an empty section and a section with another key all leave `doc` advertised:
         // only an explicit `false` takes it out of the list.
@@ -1617,27 +1610,6 @@ fetch_timeout_secs = 120
                 .librarian
                 .doc_over_mcp
         );
-    }
-
-    #[test]
-    fn project_section_deserializes_onboarding_version() {
-        let toml_with = r#"
-            name = "test"
-            languages = ["rust"]
-            onboarding_version = 2
-        "#;
-        let section: ProjectSection = toml::from_str(toml_with).unwrap();
-        assert_eq!(section.onboarding_version, Some(2));
-    }
-
-    #[test]
-    fn project_section_deserializes_without_onboarding_version() {
-        let toml_without = r#"
-            name = "test"
-            languages = ["rust"]
-        "#;
-        let section: ProjectSection = toml::from_str(toml_without).unwrap();
-        assert_eq!(section.onboarding_version, None);
     }
 
     #[test]

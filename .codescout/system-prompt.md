@@ -43,6 +43,6 @@
 - At the end of a session, file each open item that no box takes with `codescout box add`; it goes to the root ledger (`codescout box runtime/runtime`). Give it a topic: `codescout box add '{"title":"...","kind":"note","body":"...","fields":{"topics":["<topic>"]}}'`. `codescout box` shows what is open
 - `codescout box check` reports box candidates (a topic that at least candidate_min open root-ledger entries hold) and prints how to grow or reject one
 - `RecoverableError` for expected failures, `anyhow::bail!` for genuine bugs
-- Tool rename/addition touches FOUR prompt surfaces (two `source.md` slices, `builders.rs`, this file); bump `ONBOARDING_VERSION` for the `onboarding_prompt` slice or `builders.rs`, never for the server-instructions slice
+- Tool rename/addition touches FOUR prompt surfaces (two `source.md` slices, `builders.rs`, this file); no surface carries a version
 - To work in another project, pass workspace=<absolute root> on each call: activating replaces the active project for every caller on this server. If you did activate, activate home again before the turn ends
 - Cite a fix by SHA **and** patch-id — `experiments` is rebased routinely and the SHA alone dies

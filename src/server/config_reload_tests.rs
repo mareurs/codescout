@@ -1067,7 +1067,7 @@ async fn the_failed_reload_notice_rides_a_successful_onboarding_response() {
         .unwrap();
     let (err, text) = call(&server, "onboarding", json!({})).await;
     assert!(
-        !err && text.contains("prompt_path") && text.contains("_workspace_notice"),
+        !err && text.contains("instructions") && text.contains("_workspace_notice"),
         "a successful onboarding response is a JSON object and carries the notice: {text}"
     );
 }

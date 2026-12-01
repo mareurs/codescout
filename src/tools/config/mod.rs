@@ -2,10 +2,6 @@
 
 use super::{optional_bool_param, parse_bool_param, Tool, ToolContext};
 use crate::tools::library::{ListLibraries, RegisterLibrary};
-use crate::tools::onboarding::{
-    hash_system_prompt, onboarding_version_stale, stamp_witnessed_refresh, system_prompt_stale,
-    ONBOARDING_VERSION,
-};
 use crate::util::fs::to_forward_slash;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -1136,8 +1132,6 @@ async fn build_activation_response(
         read_only,
         memories,
         security_profile,
-        stored_onboarding_version,
-        stored_prompt_sha256,
     ) = ctx
         .agent
         .with_project_at(ctx.workspace_override.as_deref(), |p| {
@@ -1157,8 +1151,6 @@ async fn build_activation_response(
                 p.read_only,
                 memories,
                 security_profile,
-                p.config.project.onboarding_version,
-                p.config.project.system_prompt_sha256.clone(),
             ))
         })
         .await?;
@@ -1183,28 +1175,6 @@ async fn build_activation_response(
     // activation response.
     let has_index = check_has_index_cached(&project_name, &project_root_path).await;
     timer.lap("check_has_index");
-
-    // The stored version records that a refresh was *requested*, not that one
-    // completed — nothing in this process writes `.codescout/system-prompt.md`, a
-    // subagent does, later or never. So witness the artifact: a prompt whose content
-    // has moved since the baseline was recorded has demonstrably been regenerated.
-    let current_prompt_sha = hash_system_prompt(&project_root_path);
-    let version_stale = system_prompt_stale(
-        stored_onboarding_version,
-        stored_prompt_sha256.as_deref(),
-        &current_prompt_sha,
-    );
-    // Persist the witness here as well as in the tool's own re-entry path. A
-    // witnessed-but-unstamped regeneration reads correctly until the next
-    // ONBOARDING_VERSION bump, at which point the stale baseline still differs from
-    // the current file and would keep vouching for a regeneration that predates the
-    // new templates. Activation runs constantly, so this is the reader that reliably
-    // closes it; a failure here must never fail the activation.
-    if !version_stale && onboarding_version_stale(stored_onboarding_version) {
-        if let Err(e) = stamp_witnessed_refresh(ctx).await {
-            tracing::warn!("could not stamp a witnessed system-prompt refresh: {e}");
-        }
-    }
 
     let index = activation_index::activation_index(
         has_index,
@@ -1412,20 +1382,6 @@ async fn build_activation_response(
         });
     }
 
-    // stored > ONBOARDING_VERSION (downgrade scenario) intentionally treated as current by onboarding_version_stale
-    if version_stale {
-        result["system_prompt_stale"] = json!({
-            "stored_version": stored_onboarding_version,
-            "current_version": ONBOARDING_VERSION,
-            // `refresh_prompt` is a boolean parameter, not an `action` value — the tool
-            // declares only `force` and `refresh_prompt` in its schema. The old text
-            // named a parameter that does not exist and appeared to work only because
-            // the ignored flag fell through to the already-onboarded path, which
-            // instructed a refresh by a different route.
-            "action": "Run onboarding(refresh_prompt=true) — tool names or signatures have changed."
-        });
-    }
-
     // A repo whose name was never confirmed, or whose name file cannot be read. Named block, not
     // a second `hint`; see `repo_name_note` for what it reads and when it stays silent.
     if let Some((key, note)) = repo_name_note(&project_root_path, read_only) {
@@ -1491,15 +1447,14 @@ fn format_activate_project(result: &Value) -> String {
 
     let body = parts.join(" · ");
 
-    // Prepend severity-ordered banners. System prompt staleness is higher
-    // priority than the legacy-index hint — show both when both fire.
+    // Prepend severity-ordered banners: the legacy-index hint, then the repo name.
     let legacy_banner = if result["legacy_semantic_index"].is_object() {
         Some("⚠ LEGACY INDEX: run `codescout migrate-memories` to port memories to Qdrant.")
     } else {
         None
     };
     // The repo-name banner, when the response carries `repo_name_unconfirmed` or
-    // `repo_name_error`. Like the stale banner below it is the only place a caller on the
+    // `repo_name_error`. It is the only place a caller on the
     // buffered-overflow path reads the remedy, so the action is spelled out in it.
     let repo_name_banner = if let Some(note) = result["repo_name_unconfirmed"].as_object() {
         let suggested = note.get("suggested").and_then(|v| v.as_str()).unwrap_or("");
@@ -1512,47 +1467,13 @@ fn format_activate_project(result: &Value) -> String {
             .as_str()
             .map(|e| format!("⚠ REPO NAME UNREADABLE: {e}"))
     };
-    // Everything below the stale warning, in order: legacy index, then repo name.
     let banners = [legacy_banner.map(str::to_string), repo_name_banner]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>();
     let lower_banners = (!banners.is_empty()).then(|| banners.join("\n"));
 
-    if let Some(stale) = result["system_prompt_stale"].as_object() {
-        let stored_label = match stale.get("stored_version").and_then(|v| v.as_u64()) {
-            Some(v) => format!("v{v}"),
-            None => "none".to_string(),
-        };
-        let current = stale
-            .get("current_version")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0);
-        // `refresh_prompt=true`, not `action="refresh_prompt"`. The tool's schema
-        // declares `force` and `refresh_prompt` (a boolean) and no `action`
-        // parameter, so the old form left `refresh_prompt` absent — false — and
-        // fell through to the already-onboarded path, which then instructed the
-        // real form: a wrong first instruction that recovered on a second round
-        // trip and so never looked broken. The JSON field this banner duplicates
-        // was corrected on its own; this copy was missed, because the sweep had
-        // no way to enumerate the surfaces it had not changed.
-        //
-        // This is the surface that matters most on the path it appears: `workspace`
-        // is `OutputForm::Json`, so `format_compact` is reached only on buffered
-        // overflow — where `call_content` shows the caller this string AND NOTHING
-        // ELSE (`src/tools/format.rs`), leaving the correct `action` field unread
-        // in the buffer.
-        let mut out = format!(
-            "⚠ SYSTEM PROMPT STALE ({stored_label} → v{current}): run onboarding(refresh_prompt=true) now."
-        );
-        if let Some(b) = &lower_banners {
-            out.push('\n');
-            out.push_str(b);
-        }
-        out.push('\n');
-        out.push_str(&body);
-        out
-    } else if let Some(b) = lower_banners {
+    if let Some(b) = lower_banners {
         format!("{b}\n{body}")
     } else {
         body

@@ -1,128 +1,27 @@
 //! Onboarding tool — gathers project facts (languages, entry points, hardware,
-//! memory state) and produces a system prompt draft plus a subagent prompt
-//! for exploring the project.
+//! memory state), writes the safe config and the `.gitignore` lines, and returns the prompt
+//! the agent follows: two memories, the questions for the user, the commit line.
 
 use crate::hardware::{detect_hardware_context, model_options_for_hardware, ModelOption};
 use crate::librarian::identity::repo_name::{self, NameError, RepoName, REPO_FILE_REL};
 use crate::prompts::builders::{
-    build_buffered_onboarding_instructions, build_buffered_refresh_instructions, build_heading_map,
-    build_language_patterns_memory, build_per_project_prompt, build_prompt_refresh_subagent_prompt,
+    build_heading_map, build_language_patterns_memory, build_per_project_prompt,
     build_subagent_epilogue, build_subagent_preamble, build_synthesis_prompt,
     build_system_prompt_draft, build_workspace_instructions,
 };
 use serde_json::{json, Value};
 
 use super::core::types::ELICIT_DECLINED_MSG;
-use super::{parse_bool_param, Tool, ToolContext};
-
-/// Bump when the `onboarding_prompt` surface (in `src/prompts/source.md`) or
-/// `build_system_prompt_draft()` change in ways that affect the stored
-/// per-project system prompt.
-/// Do NOT bump for `server_instructions` surface changes — it is loaded fresh
-/// at every MCP session start and has no cached copy.
-/// See CLAUDE.md § "Onboarding Version" for the full decision table.
-// Bumped 2026-05-07 for the prompt refactor: new memory shape
-// (6 mandatory per project), Phase 6 CLAUDE.md flow, empty-stub convention.
-// Bumped 2026-05-07 (server-instructions consolidation): removed ## Language Navigation
-// from build_system_prompt_draft; language nav now injected dynamically via server_instructions.
-// Bumped 2026-05-08 (scope ladder): librarian-guide updated for new project/repo/umbrella/all ladder.
-// Bumped 2026-06-12 (system-prompt root-file fix): onboarding + synthesis now write
-// .codescout/system-prompt.md directly via create_file instead of memory(write,
-// topic="system-prompt"). The bump triggers regeneration so already-onboarded projects
-// write the root file the always-on injection actually reads. See
-// docs/issues/archive/2026-06-12-onboarding-writes-system-prompt-to-memory-not-root.md.
-// Bumped 2026-09-03 (tool-surface collapse): the onboarding slice's CLAUDE.md-memories
-// recipe called `edit_markdown`, folded into `edit_file` by Task 8, and Iron Law 5 named it
-// too. An already-onboarded project caches the rendered prompt, so without this bump those
-// projects keep handing agents a call naming a tool the server no longer registers.
-// (`server_instructions` changes alone would NOT warrant a bump — that surface is injected
-// fresh per session. See src/prompts/README.md.)
-// Bumped 2026-09-05 (call-form gate): the onboarding slice's artifact-tracking step read
-// `librarian_context(topic)` — a tool retired by the 2026-05-02 librarian-tools-collapse, so for
-// four months every onboarded project cached a prompt instructing its agents to invoke a name the
-// server does not register. It survived because `prompt_surfaces_reference_only_real_tools` needed
-// the closing backtick to follow the identifier immediately and so could not see a CALL; a
-// call-form pass now closes that. Same reasoning as the 2026-09-03 bump: already-onboarded
-// projects cache the rendered prompt, so the fix does not reach them without this.
-// docs/issues/2026-09-05-the-prompt-surface-gate-misses-a-backticked-tool-name-in-call-form.md
-// Bumped 2026-11-11 (index banner): Phase 1 of the onboarding slice told the agent to announce
-// "Semantic index is ready" whenever stored chunks exist. Stored chunks do not show that the
-// embedder can answer a query, so the slice now says "built" and names the `grep` fallback.
-// Already-onboarded projects cache the rendered prompt, so they need this bump to get it.
-// docs/issues/archive/2026-11-10-semantic-ready-banner-unreachable-embedder.md
-// Bumped 2026-11-19 (memory by intent): the memory tool's advertised actions are now read, list,
-// add, edit, now, close, drop, write, delete, reviewed. The stored system prompt (`builders.rs`)
-// and the onboarding slice taught `memory(action="recall")` and `remember`; they now teach
-// `read` with `query` and `add`. Already-onboarded projects cache the rendered prompt.
-// docs/superpowers/specs/2026-11-19-memory-intent-core-design.md
-// Bumped 2026-11-24 (stale onboarding text): two slice headings were fused onto the line before
-// them, so a heading read of Phase 3 failed; the dispatch checklist named headings that do not
-// exist; the stored prompt cited a retired Iron Law 4 and a `memory` call with no `action`.
-// Bumped 2026-12-01 (the prompt stated facts the code contradicts): the Phase 0 menu named an
-// option field that does not exist and called the first option the recommended one, the model
-// scope was wrong, the activation call ordered a `read_only` switch the tool ignores, and a
-// single project received the cross-project memory templates.
-// Bumped 2026-12-01 (the subagent cannot ask): no step of the single-project prompt waits for the
-// user; the embedding model, the semantic index, protected memories and the CLAUDE.md table are
-// defaults the subagent reports, and the main agent applies what the user accepts.
-pub(crate) const ONBOARDING_VERSION: u32 = 40;
-
-/// Returns true if the stored onboarding version is stale (needs refresh).
-/// `None` means pre-versioning project — always stale.
-/// Stored > compiled (downgrade) is treated as current to avoid churn.
-pub(crate) fn onboarding_version_stale(stored: Option<u32>) -> bool {
-    match stored {
-        None => true,
-        Some(v) => v < ONBOARDING_VERSION,
-    }
-}
-/// Hash `.codescout/system-prompt.md` — the artifact `onboarding_version` certifies.
-///
-/// An absent file hashes as empty content (see `hash_file_or_empty`), so a project
-/// whose prompt has not been written yet still yields a comparable baseline.
-pub(crate) fn hash_system_prompt(root: &std::path::Path) -> String {
-    crate::memory::hash::hash_file_or_empty(&root.join(".codescout").join("system-prompt.md"))
-}
-
-/// Returns true if the stored system prompt is behind the compiled templates.
-///
-/// A stale `onboarding_version` is necessary but **not sufficient**. Nothing in this
-/// process writes `.codescout/system-prompt.md`: every write is a subagent following
-/// the instructions this tool returns, and that step may never run. So the version
-/// alone can only ever record that a refresh was *requested*.
-///
-/// `certified` is the prompt's hash as recorded at request time. A current hash that
-/// differs from it is positive evidence the regeneration happened, and outranks the
-/// version — which is what lets the request-time record stay honest instead of
-/// certifying work in advance.
-///
-/// `certified == None` is **not** a difference. Without a recorded baseline there is
-/// no evidence in either direction, and reading absence as change would report a
-/// freshly cloned prompt as current: `project.toml` is gitignored while
-/// `system-prompt.md` is tracked, so `None` beside a present file is precisely the
-/// state a clone arrives in.
-pub(crate) fn system_prompt_stale(
-    stored_version: Option<u32>,
-    certified: Option<&str>,
-    current: &str,
-) -> bool {
-    if !onboarding_version_stale(stored_version) {
-        return false;
-    }
-    match certified {
-        Some(c) => c == current,
-        None => true,
-    }
-}
+use super::{Tool, ToolContext};
 
 /// Change keys in the `[project]` table of an existing `project.toml` and write nothing from the
 /// merged config.
 ///
-/// The two stamping writers used to load the MERGED config (global config under the project's
-/// file), set a field and serialise the whole struct back. That wrote every merged value into
-/// the project's file: a stricter global `[security]` was copied there as the project's own, and
-/// from then on shadowed any later change to the global config. This patches the project's RAW
-/// table instead, so a value the user did not write is not added.
+/// Loading the MERGED config (global config under the project's file), setting a field and
+/// serialising the whole struct back would write every merged value into the project's file: a
+/// stricter global `[security]` would be copied there as the project's own, and from then on
+/// shadow any later change to the global config. This patches the project's RAW table instead,
+/// so a value the user did not write is not added.
 ///
 /// **It does not preserve the file's formatting.** The file is parsed and re-serialised with the
 /// `toml` crate (not `toml_edit`, which is not a dependency): comments are dropped, tables are
@@ -185,86 +84,6 @@ fn patch_project_table(
     Ok(())
 }
 
-/// Record the prompt's current content as the baseline a requested refresh must
-/// supersede, **without** stamping the version.
-///
-/// The version deliberately stays put: it is the only signal that the prompt is
-/// behind, and the regeneration this call is about has not happened yet. Writing it
-/// here is the defect this replaced — following the instruction disarmed the detector
-/// before the repair ran, and the stamp landed in a gitignored file while the artifact
-/// it certified was tracked, so no reviewer and no `git status` could see the gap.
-async fn record_refresh_request(ctx: &ToolContext) -> anyhow::Result<()> {
-    let config_path = ctx
-        .agent
-        .with_project_at(ctx.workspace_override.as_deref(), |p| {
-            let config_path = p.root.join(".codescout").join("project.toml");
-            if config_path.exists() {
-                // Still loaded, so a file that does not load is refused here as before.
-                crate::config::project::ProjectConfig::load_or_default(&p.root)?;
-                let baseline = hash_system_prompt(&p.root);
-                patch_project_table(&config_path, |project| {
-                    project.insert("system_prompt_sha256".into(), toml::Value::String(baseline));
-                })?;
-            }
-            Ok(config_path)
-        })
-        .await?;
-    ctx.agent
-        .reload_config_if_project_toml_for(ctx.workspace_override.as_deref(), &config_path)
-        .await;
-    Ok(())
-}
-
-/// Stamp a **witnessed** regeneration: the version, plus the content that earned it.
-/// Returns true if a stamp was written.
-///
-/// This is what closes the witness, and omitting it would be a slower version of the
-/// original defect rather than a smaller one. A witnessed-but-unstamped regeneration
-/// reads correctly today and wrongly after the next `ONBOARDING_VERSION` bump: the old
-/// baseline still differs from the current file, so the witness would keep firing on
-/// evidence that predates the new templates. Re-recording `certified = current` is what
-/// makes the next bump's comparison start level.
-///
-/// Called from both readers — the tool's own re-entry and the activation response — so
-/// the stamp lands on whichever runs first rather than depending on a session calling
-/// `onboarding()` again.
-pub(crate) async fn stamp_witnessed_refresh(ctx: &ToolContext) -> anyhow::Result<bool> {
-    let (config_path, stamped) = ctx
-        .agent
-        .with_project_at(ctx.workspace_override.as_deref(), |p| {
-            let config_path = p.root.join(".codescout").join("project.toml");
-            if !config_path.exists() {
-                return Ok((config_path, false));
-            }
-            let config = crate::config::project::ProjectConfig::load_or_default(&p.root)?;
-            let current = hash_system_prompt(&p.root);
-            let stored = config.project.onboarding_version;
-            let witnessed = onboarding_version_stale(stored)
-                && !system_prompt_stale(
-                    stored,
-                    config.project.system_prompt_sha256.as_deref(),
-                    &current,
-                );
-            if witnessed {
-                patch_project_table(&config_path, |project| {
-                    project.insert(
-                        "onboarding_version".into(),
-                        toml::Value::Integer(i64::from(ONBOARDING_VERSION)),
-                    );
-                    project.insert("system_prompt_sha256".into(), toml::Value::String(current));
-                })?;
-            }
-            Ok((config_path, witnessed))
-        })
-        .await?;
-    if stamped {
-        ctx.agent
-            .reload_config_if_project_toml_for(ctx.workspace_override.as_deref(), &config_path)
-            .await;
-    }
-    Ok(stamped)
-}
-
 pub struct Onboarding;
 
 /// Context gathered from well-known project files during onboarding.
@@ -288,7 +107,7 @@ pub(crate) struct GatheredContext {
 /// File *contents* are intentionally not read here — inlining README/CLAUDE.md
 /// into the onboarding response causes "⚠ Large MCP response" warnings and
 /// duplicates CLAUDE.md that may already be in the agent's context. The agent
-/// reads these files via `read_file` during Phase 1 exploration.
+/// reads these files via `read_file`.
 ///
 /// `projects` is the already-discovered project list from the workspace, passed in
 /// to avoid a redundant `discover_projects` walk (the agent runs it at activation).
@@ -483,8 +302,8 @@ impl Tool for Onboarding {
         "onboarding"
     }
 
-    /// Additive: writes only codescout-owned generated files, never user source. A second
-    /// call sees `onboarding_version` stamped and does no further work.
+    /// Additive: writes only codescout-owned generated files and the `.gitignore` lines, never
+    /// user source. A second call sees the `onboarding` memory and does no further work.
     fn annotations(&self) -> Option<rmcp::model::ToolAnnotations> {
         crate::tools::annot::additive_closed()
     }
@@ -495,21 +314,13 @@ impl Tool for Onboarding {
 
     fn description(&self) -> &str {
         "Initial project discovery: languages, key files (README, build config, \
-         CLAUDE.md). Returns instructions for memories + system prompt draft, \
-         OR status if already onboarded. Requires active project."
+         CLAUDE.md). Returns the steps to follow, OR a one-line status if already \
+         onboarded. Requires active project."
     }
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "force": {
-                    "type": "boolean",
-                    "description": "Force full re-scan even if already onboarded (default: false)"
-                },
-                "refresh_prompt": {
-                    "type": "boolean",
-                    "description": "Regenerate system prompt from current templates without re-exploring (default: false)"
-                },
                 "repo_name": {
                     "type": "string",
                     "description": "Confirm the repo name (lowercase letters, digits, hyphens). Writes .codescout/repo.toml at the git root."
@@ -552,7 +363,7 @@ impl Tool for Onboarding {
                 .await?;
         }
 
-        let mut result = onboarding_branch(&input, ctx, root.clone()).await?;
+        let mut result = onboarding_branch(ctx, root.clone()).await?;
         result["repo_name"] = repo_name_block(ctx, &repo_root, existing, edge).await;
         Ok(result)
     }
@@ -581,8 +392,39 @@ impl Tool for Onboarding {
         let result: anyhow::Result<(Vec<rmcp::model::Content>, Value)> = async {
             let val = self.call(input, ctx).await?;
 
-            // If there's a subagent prompt, write it to a temp markdown file and return
-            // compact instructions with heading navigation.
+            // The facts the server settled and the line it did not run ride in every
+            // onboarding response, whichever prompt follows.
+            let carried = |response: &mut Value| {
+                for key in [
+                    "embedding_choice",
+                    "gitignore_commit",
+                    "gitignore_note",
+                    "repo_name",
+                ] {
+                    if !val[key].is_null() {
+                        response[key] = val[key].clone();
+                    }
+                }
+            };
+
+            // One project: the agent follows the prompt in the response itself.
+            if let Some(prompt) = val["agent_prompt"].as_str() {
+                let mut response = json!({
+                    "summary": format_onboarding(&val),
+                    "instructions": prompt,
+                });
+                carried(&mut response);
+                return Ok((
+                    vec![rmcp::model::Content::text(
+                        serde_json::to_string_pretty(&response)
+                            .unwrap_or_else(|_| prompt.to_string()),
+                    )],
+                    val,
+                ));
+            }
+
+            // A workspace: write the prompt to a temp markdown file and return compact
+            // instructions with heading navigation.
             if let Some(prompt) = val["subagent_prompt"].as_str() {
                 let compact = format_onboarding(&val);
 
@@ -599,17 +441,10 @@ impl Tool for Onboarding {
 
                 let subagent = ctx.client_can_spawn_subagents();
 
-                // Determine which instruction builder based on whether this is a
-                // version refresh (has stored_version) or full onboarding.
-                let instructions = if val.get("version_stale").is_some()
-                    || val.get("explicit_refresh").is_some()
-                {
-                    let stored = val["stored_version"].as_u64().map(|v| v as u32);
-                    let current = val["current_version"].as_u64().unwrap_or(0) as u32;
-                    build_buffered_refresh_instructions(rel_path, stored, current, subagent)
-                } else {
-                    build_buffered_onboarding_instructions(rel_path, subagent)
-                };
+                let instructions = format!(
+                    "read_file(\"{rel_path}\") returns its heading map; read the sections in \
+                     file order and follow them."
+                );
 
                 // For workspaces, also write per-project and synthesis prompt files.
                 let workspace_fields = if val["workspace_mode"].as_bool().unwrap_or(false) {
@@ -709,9 +544,7 @@ impl Tool for Onboarding {
                     })
                 };
 
-                if let Some(block) = val.get("repo_name") {
-                    response["repo_name"] = block.clone();
-                }
+                carried(&mut response);
 
                 return Ok((
                     vec![rmcp::model::Content::text(
@@ -776,44 +609,12 @@ impl Tool for Onboarding {
     }
 }
 
-/// The `force` / `refresh_prompt` / already-onboarded branches of `onboarding`.
-async fn onboarding_branch(
-    input: &Value,
-    ctx: &ToolContext,
-    root: std::path::PathBuf,
-) -> anyhow::Result<Value> {
-    let force = parse_bool_param(&input["force"]);
-    let refresh_prompt = parse_bool_param(&input["refresh_prompt"]);
-
-    if refresh_prompt && !force {
-        return handle_refresh_prompt(ctx).await;
+/// An onboarded project gets its one line; any other project is onboarded.
+async fn onboarding_branch(ctx: &ToolContext, root: std::path::PathBuf) -> anyhow::Result<Value> {
+    if let Some(response) = handle_already_onboarded(ctx).await? {
+        return Ok(response);
     }
-
-    if !force {
-        if let Some(response) = handle_already_onboarded(ctx).await? {
-            return Ok(response);
-        }
-    }
-
-    let mut result = perform_full_onboarding(root, ctx).await?;
-
-    // `force` legitimately subsumes `refresh_prompt`: full onboarding re-explores
-    // the project AND regenerates the system prompt (gated by
-    // `onboarding_prompts_write_system_prompt_to_root_not_memory`), so the
-    // combination does strictly more work rather than less. The defect was never
-    // the precedence — it was accepting a parameter, honouring a different one,
-    // and returning a well-formed payload that never mentioned the substitution.
-    if refresh_prompt {
-        result["refresh_prompt_subsumed"] = json!(true);
-        result["refresh_prompt_note"] = json!(
-            "refresh_prompt was subsumed by force. Full onboarding re-explores the \
-             project and regenerates the system prompt, a superset of what \
-             refresh_prompt does — so this response is the full-onboarding one. For \
-             the lightweight template-only rebuild, call \
-             onboarding(refresh_prompt=true) without force."
-        );
-    }
-    Ok(result)
+    perform_full_onboarding(root, ctx).await
 }
 
 /// How long `onboarding` waits for the user to name the repo before it returns the suggestion
@@ -1385,177 +1186,29 @@ fn set_repo_name(root: &std::path::Path, raw: &str, edge: &NameEdge) -> anyhow::
     }))
 }
 
-async fn handle_refresh_prompt(ctx: &ToolContext) -> anyhow::Result<Value> {
-    let status = ctx
-        .agent
-        .with_project_at(ctx.workspace_override.as_deref(), |p| {
-            let has_config = p.root.join(".codescout").join("project.toml").exists();
-            let memories = p.memory.list()?;
-            let has_onboarding_memory = memories.iter().any(|m| m == "onboarding");
-            Ok((has_config, has_onboarding_memory, memories))
-        })
-        .await?;
-    let (has_config, has_onboarding_memory, memories) = status;
-    if !has_config || !has_onboarding_memory {
-        return Err(super::RecoverableError::with_hint(
-            "refresh_prompt requires a fully onboarded project",
-            "Run onboarding() without any flags first to perform the initial onboarding.",
-        )
-        .into());
-    }
-
-    let (stored_version, config_languages) = ctx
-        .agent
-        .with_project_at(ctx.workspace_override.as_deref(), |p| {
-            Ok((
-                p.config.project.onboarding_version,
-                p.config.project.languages.clone(),
-            ))
-        })
-        .await?;
-
-    // Record the baseline the regeneration must supersede. The version is NOT
-    // stamped here: the work this call describes has not happened yet, and stamping
-    // it would consume the only signal that the prompt is behind.
-    record_refresh_request(ctx).await?;
-
-    let subagent_prompt = build_prompt_refresh_subagent_prompt(&memories);
-
-    Ok(json!({
-        "onboarded": true,
-        // Reports the stored version's own state, not the outcome of the
-        // regeneration this call merely requests.
-        "version_stale": onboarding_version_stale(stored_version),
-        "explicit_refresh": true,
-        "stored_version": stored_version,
-        "current_version": ONBOARDING_VERSION,
-        "languages": config_languages,
-        "config_created": false,
-        "subagent_prompt": subagent_prompt,
-    }))
-}
-
 /// Returns `Some(response)` if the project is already onboarded (caller should return it),
 /// or `None` if onboarding hasn't been done yet (caller should proceed with full scan).
+///
+/// The answer is one line with no topic lists: the map in the instructions says where to look.
 async fn handle_already_onboarded(ctx: &ToolContext) -> anyhow::Result<Option<Value>> {
-    let status = ctx
+    let (has_config, has_onboarding_memory) = ctx
         .agent
         .with_project_at(ctx.workspace_override.as_deref(), |p| {
             let has_config = p.root.join(".codescout").join("project.toml").exists();
-            let memories = p.memory.list()?;
-            let has_onboarding_memory = memories.iter().any(|m| m == "onboarding");
-            let private_memories = p.private_memory.list()?;
-            Ok((
-                has_config,
-                has_onboarding_memory,
-                memories,
-                private_memories,
-            ))
+            let has_onboarding_memory = p.memory.list()?.iter().any(|m| m == "onboarding");
+            Ok((has_config, has_onboarding_memory))
         })
         .await?;
-    let (has_config, has_onboarding_memory, memories, private_memories) = status;
     if !has_config || !has_onboarding_memory {
         return Ok(None);
     }
-
-    // --- Version check: refresh system prompt if stale ---
-    // The stored version records a *request*, not a completed regeneration — nothing
-    // in this process writes `.codescout/system-prompt.md`. So witness the artifact
-    // before trusting the version: a prompt whose content has moved since the request
-    // was recorded has demonstrably been regenerated, and what is owed is the stamp,
-    // not another refresh. Stamping first means the read below sees the settled value.
-    if let Err(e) = stamp_witnessed_refresh(ctx).await {
-        tracing::warn!("could not stamp a witnessed system-prompt refresh: {e}");
-    }
-
-    let (stored_version, config_languages) = ctx
-        .agent
-        .with_project_at(ctx.workspace_override.as_deref(), |p| {
-            Ok((
-                p.config.project.onboarding_version,
-                p.config.project.languages.clone(),
-            ))
-        })
-        .await?;
-
-    // Log downgrade (no action)
-    if let Some(v) = stored_version {
-        if v > ONBOARDING_VERSION {
-            tracing::warn!(
-                "stored onboarding version ({}) is newer than compiled ({}) — skipping refresh",
-                v,
-                ONBOARDING_VERSION
-            );
-        }
-    }
-
-    if onboarding_version_stale(stored_version) {
-        tracing::info!(
-            "onboarding version stale: stored={:?} current={}",
-            stored_version,
-            ONBOARDING_VERSION
-        );
-
-        // Record the baseline this refresh must supersede. The version is NOT
-        // stamped here — it is the only signal that the prompt is behind, and the
-        // regeneration is still owed by a subagent that may never run. It used to
-        // be stamped ("optimistic version write"), which suppressed the re-trigger
-        // this comment claimed to want and certified work that had not happened.
-        record_refresh_request(ctx).await?;
-
-        let subagent_prompt = build_prompt_refresh_subagent_prompt(&memories);
-
-        return Ok(Some(json!({
-            "onboarded": true,
-            "version_stale": true,
-            "stored_version": stored_version,
-            "current_version": ONBOARDING_VERSION,
-            "languages": config_languages,
-            "config_created": false,
-            "subagent_prompt": subagent_prompt,
-        })));
-    }
-
-    let per_project_memories = ctx.agent.workspace_project_memories().await;
-
-    let mut message = format!(
-        "Onboarding already performed. Available shared memories: {}. \
-         Use `memory(action=\"read\", topic=...)` to read relevant ones as needed for your current task. \
-         Do not read all memories at once — only read those relevant to what you're working on. \
-         Use `memory(action=\"read\", query=\"...\")` to search memories by meaning when the topic name isn't known. \
-         To rebuild this project's stored system prompt from the current templates (e.g. after prompt-source or memory edits), call `onboarding(refresh_prompt=true)`.",
-        memories.join(", ")
-    );
-    if !private_memories.is_empty() {
-        message.push_str(&format!(
-            " Private memories: {}. Read with `memory(action=\"read\", topic=..., private=true)`.",
-            private_memories.join(", ")
-        ));
-    }
-    if !per_project_memories.is_empty() {
-        message.push_str(" Per-project memories (use `project_id=\"<id>\"` parameter):");
-        for (id, topics) in &per_project_memories {
-            message.push_str(&format!(" {}: {};", id, topics.join(", ")));
-        }
-    }
-    let mut response = json!({
+    Ok(Some(json!({
         "onboarded": true,
         "has_config": true,
         "has_onboarding_memory": true,
-        "memories": memories,
-        "message": message,
-    });
-    if !private_memories.is_empty() {
-        response["private_memories"] = json!(private_memories);
-    }
-    if !per_project_memories.is_empty() {
-        let map: serde_json::Map<String, serde_json::Value> = per_project_memories
-            .into_iter()
-            .map(|(id, topics)| (id, json!(topics)))
-            .collect();
-        response["project_memories"] = serde_json::Value::Object(map);
-    }
-    Ok(Some(response))
+        "message": "Already onboarded. The `## Map` in your instructions says where to look; \
+                    `memory(action=\"list\")` lists the memories.",
+    })))
 }
 
 /// Walk the project tree and collect the set of detected languages.
@@ -1975,13 +1628,6 @@ async fn perform_full_onboarding(
                 encoding: "utf-8".into(),
                 system_prompt: None,
                 tool_timeout_secs: 60,
-                // Neither the version nor the baseline is stamped at creation: the
-                // prompt this config would certify has not been written yet. The tail
-                // of this function records the baseline once the file exists, which is
-                // what lets a fresh project's first re-entry witness the regeneration
-                // instead of finding itself already certified.
-                onboarding_version: None,
-                system_prompt_sha256: None,
                 repo_name_declined: false,
             },
             embeddings: recommended_embeddings,
@@ -2005,7 +1651,7 @@ async fn perform_full_onboarding(
         // someone else's, so this call did not create it and neither reloads nor reports it.
         let created = publish_if_absent(&config_path, &toml_str)?;
         if created {
-            // Reload in-memory config so the version is visible within this session
+            // Reload in-memory config so the new file is visible within this session
             ctx.agent
                 .reload_config_if_project_toml_for(ctx.workspace_override.as_deref(), &config_path)
                 .await;
@@ -2069,27 +1715,6 @@ async fn perform_full_onboarding(
         is_workspace,
     });
 
-    // Build the system prompt draft scaffold
-    let libraries: Vec<crate::library::registry::LibraryEntry> = ctx
-        .agent
-        .library_registry()
-        .await
-        .map(|r| r.all().to_vec())
-        .unwrap_or_default();
-    let mut system_prompt_draft = build_system_prompt_draft(
-        &lang_list,
-        &gathered.entry_points,
-        Some(&root),
-        Some(&gathered.projects),
-        &libraries,
-    );
-    crate::prompts::builders::append_preferences_section(
-        &ctx.agent,
-        ctx.workspace_override.as_deref(),
-        &mut system_prompt_draft,
-    )
-    .await;
-
     let discovered_projects: Vec<serde_json::Value> = gathered
         .projects
         .iter()
@@ -2113,9 +1738,29 @@ async fn perform_full_onboarding(
     let (workspace_mode, per_project_protected) =
         gather_per_project_protected(ctx, &root, &gathered).await;
 
-    // Build the subagent prompt by concatenating preamble + onboarding prompt +
-    // system prompt draft + gathered data + epilogue
-    let subagent_prompt = {
+    // One project: the agent that reads the response follows the prompt itself. A workspace:
+    // a subagent prompt (preamble + prompt + system prompt draft + gathered data + epilogue)
+    // that the workspace flow reads from a file.
+    let (agent_prompt, subagent_prompt) = if workspace_mode {
+        let libraries: Vec<crate::library::registry::LibraryEntry> = ctx
+            .agent
+            .library_registry()
+            .await
+            .map(|r| r.all().to_vec())
+            .unwrap_or_default();
+        let mut system_prompt_draft = build_system_prompt_draft(
+            &lang_list,
+            &gathered.entry_points,
+            Some(&root),
+            Some(&gathered.projects),
+            &libraries,
+        );
+        crate::prompts::builders::append_preferences_section(
+            &ctx.agent,
+            ctx.workspace_override.as_deref(),
+            &mut system_prompt_draft,
+        )
+        .await;
         let mut sp = build_subagent_preamble();
         sp.push_str(&prompt);
         if !system_prompt_draft.is_empty() {
@@ -2141,25 +1786,26 @@ async fn perform_full_onboarding(
                 serde_json::to_string_pretty(&protected_memories).unwrap_or_default()
             ));
         }
-        if workspace_mode {
-            if let Some(ref ppm) = per_project_protected {
-                if !ppm.is_null() {
-                    sp.push_str(&format!(
-                        "**Per-project protected memories:** {}\n\n",
-                        serde_json::to_string_pretty(ppm).unwrap_or_default()
-                    ));
-                }
+        if let Some(ref ppm) = per_project_protected {
+            if !ppm.is_null() {
+                sp.push_str(&format!(
+                    "**Per-project protected memories:** {}\n\n",
+                    serde_json::to_string_pretty(ppm).unwrap_or_default()
+                ));
             }
         }
         sp.push_str(&build_subagent_epilogue());
-        sp
+        (None, Some(sp))
+    } else {
+        let mut ap = prompt;
+        if !protected_memories.is_null() {
+            ap.push_str(&format!(
+                "\n\n**Protected memories:** {}\n",
+                serde_json::to_string_pretty(&protected_memories).unwrap_or_default()
+            ));
+        }
+        (Some(ap), None)
     };
-
-    // Record the baseline this onboarding's regeneration must supersede — the third
-    // site that used to stamp the version optimistically. Full onboarding returns a
-    // `subagent_prompt` too, so the prompt file is no more written by the time we
-    // reach here than on the lightweight refresh path.
-    record_refresh_request(ctx).await?;
 
     // What the server writes without asking: reported, never committed.
     let (gitignore_commit, gitignore_note) = match ensure_gitignore_lines(&root) {
@@ -2192,6 +1838,7 @@ async fn perform_full_onboarding(
         "index_status": index_status,
         "workspace_mode": workspace_mode,
         "projects": discovered_projects,
+        "agent_prompt": agent_prompt,
         "subagent_prompt": subagent_prompt,
     }))
 }
@@ -2223,14 +1870,7 @@ fn format_onboarding(result: &Value) -> String {
     } else {
         String::new()
     };
-    // Surfaced on the compact line, not only in the JSON: the substitution is only
-    // reported if it reaches the surface the caller actually reads.
-    let subsumed_note = if result["refresh_prompt_subsumed"].as_bool().unwrap_or(false) {
-        " · refresh_prompt subsumed by force (full onboarding regenerates the prompt too)"
-    } else {
-        ""
-    };
-    format!("[{langs}]{config_note}{workspace_note}{subsumed_note}")
+    format!("[{langs}]{config_note}{workspace_note}")
 }
 
 #[cfg(test)]
@@ -2517,7 +2157,7 @@ mod tests {
         let gitignore = std::fs::read(root.join(".gitignore")).unwrap();
         let config = std::fs::read(root.join(".codescout/project.toml")).unwrap();
 
-        let second = Onboarding.call(json!({"force": true}), &ctx).await.unwrap();
+        let second = Onboarding.call(json!({}), &ctx).await.unwrap();
         assert!(second["gitignore_commit"].is_null(), "{second}");
         assert!(second["gitignore_note"].is_null(), "{second}");
         assert_eq!(gitignore, std::fs::read(root.join(".gitignore")).unwrap());
@@ -2543,6 +2183,104 @@ mod tests {
         let note = out["gitignore_note"].as_str().expect("said");
         assert!(note.contains(".gitignore was not updated"), "{note}");
         assert!(out["gitignore_commit"].is_null());
+    }
+
+    /// An onboarded project gets one line. The topic lists are not repeated: the map in the
+    /// instructions names the memories that matter and `memory(action="list")` lists the rest.
+    #[tokio::test]
+    async fn already_onboarded_returns_one_line() {
+        let d = fresh_repo();
+        let root = d.path().canonicalize().unwrap();
+        let ctx = project_ctx(&root).await;
+        Onboarding.call(json!({}), &ctx).await.unwrap();
+        ctx.agent
+            .with_project(|p| {
+                p.memory.write("shared-topic-name", "x")?;
+                p.private_memory.write("private-topic-name", "y")
+            })
+            .await
+            .unwrap();
+
+        let out = Onboarding.call(json!({}), &ctx).await.unwrap();
+        assert_eq!(out["onboarded"], true, "{out}");
+        let message = out["message"].as_str().expect("a message");
+        assert_eq!(message.lines().count(), 1, "{message}");
+        for leaked in ["shared-topic-name", "private-topic-name", "onboarding"] {
+            assert!(
+                !message.contains(leaked),
+                "`{leaked}` is a topic name: {message}"
+            );
+        }
+        for list in ["memories", "private_memories", "project_memories"] {
+            assert!(out.get(list).is_none(), "`{list}` is a topic list: {out}");
+        }
+
+        // The wire text is that line, with no repo-name block to add when the name is set.
+        ctx.guide_hints_emitted
+            .lock()
+            .insert(crate::prompts::SESSION_OPENING_GUIDE.to_string());
+        let blocks = Onboarding.call_content(json!({}), &ctx).await.unwrap();
+        let text = blocks[0].as_text().map(|t| t.text.as_str()).unwrap_or("");
+        assert!(text.starts_with(message), "{text}");
+        assert!(!text.contains("shared-topic-name"), "{text}");
+    }
+
+    /// The tool takes a repo name and nothing else: a project is onboarded once, and no prompt is
+    /// generated that a refresh could rebuild.
+    #[test]
+    fn the_input_schema_has_neither_force_nor_refresh() {
+        let schema = Onboarding.input_schema();
+        let props = schema["properties"].as_object().expect("properties");
+        for gone in ["force", "refresh_prompt"] {
+            assert!(!props.contains_key(gone), "`{gone}` is still advertised");
+        }
+        assert!(props.contains_key("repo_name"));
+        assert_eq!(props.len(), 1, "{props:?}");
+        let description = Onboarding.description();
+        for gone in ["system prompt", "system-prompt", "draft"] {
+            assert!(!description.contains(gone), "`{gone}`: {description}");
+        }
+    }
+
+    /// The agent gets the prompt in the response itself (no file to open first), with the two
+    /// facts the server chose and the line it did not run.
+    #[tokio::test]
+    async fn the_single_project_response_carries_the_prompt_the_choice_and_the_commit_line() {
+        let d = fresh_repo();
+        let root = d.path().canonicalize().unwrap();
+        let ctx = project_ctx(&root).await;
+        ctx.guide_hints_emitted
+            .lock()
+            .insert(crate::prompts::SESSION_OPENING_GUIDE.to_string());
+        let blocks = Onboarding.call_content(json!({}), &ctx).await.unwrap();
+        assert_eq!(blocks.len(), 1, "{blocks:?}");
+        let text = blocks[0].as_text().map(|t| t.text.as_str()).unwrap_or("");
+        let parsed: Value = serde_json::from_str(text).expect("one JSON block");
+
+        let instructions = parsed["instructions"].as_str().expect("the prompt");
+        for topic in ["`development-commands`", "`gotchas`"] {
+            assert!(instructions.contains(topic), "{instructions}");
+        }
+        for gone in ["ubagent", "System Prompt Draft", "Return Contract"] {
+            assert!(!instructions.contains(gone), "`{gone}`: {instructions}");
+        }
+        assert!(
+            parsed["embedding_choice"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("Embedding model:")),
+            "{text}"
+        );
+        assert!(
+            parsed["gitignore_commit"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("git -C")),
+            "{text}"
+        );
+        assert!(parsed.get("prompt_path").is_none(), "{text}");
+        assert!(
+            !root.join(".codescout/tmp/onboarding-prompt.md").exists(),
+            "no prompt file is written"
+        );
     }
 
     #[test]
@@ -2573,30 +2311,6 @@ mod tests {
         let err = format!("{:#}", patch_project_table(&p, |_| {}).unwrap_err());
         assert!(err.contains("parsing"), "control: {err}");
         assert!(!err.contains("SECRETMARKER"), "{err}");
-    }
-
-    #[test]
-    fn onboarding_version_stale_returns_true_for_none() {
-        assert!(
-            onboarding_version_stale(None),
-            "None (pre-versioning) should be treated as stale"
-        );
-    }
-
-    #[test]
-    fn onboarding_version_stale_returns_true_for_older_version() {
-        assert!(
-            onboarding_version_stale(Some(ONBOARDING_VERSION - 1)),
-            "stored < current should be treated as stale"
-        );
-    }
-
-    #[test]
-    fn onboarding_version_stale_returns_false_for_downgrade() {
-        assert!(
-            !onboarding_version_stale(Some(ONBOARDING_VERSION + 1)),
-            "downgrade (stored > current) should not be treated as stale"
-        );
     }
 
     /// Review LOW-3. A protected topic that cannot be read (a link, a directory) used to
@@ -2632,93 +2346,6 @@ mod tests {
         assert!(!state.to_string().contains("SECRET-BYTES"));
         // A genuinely absent topic is still the create-fresh case.
         assert_eq!(state["absent"], json!({ "exists": false }));
-    }
-
-    #[test]
-    fn system_prompt_stale_is_true_while_the_prompt_has_not_moved_since_the_request() {
-        // Version behind, and the file is byte-identical to the baseline recorded
-        // when the refresh was requested: the work was asked for and has not
-        // happened. This is the state the old eager stamp reported as current.
-        assert!(
-            system_prompt_stale(Some(ONBOARDING_VERSION - 1), Some("abc"), "abc"),
-            "an unmoved prompt with a behind version is stale"
-        );
-    }
-
-    #[test]
-    fn system_prompt_stale_is_false_once_the_prompt_content_has_moved() {
-        // The only positive evidence available that a subagent did the work: nothing
-        // in-process writes the file, so its content changing is the whole signal.
-        assert!(
-            !system_prompt_stale(Some(ONBOARDING_VERSION - 1), Some("abc"), "def"),
-            "content moving since the recorded baseline witnesses the regeneration"
-        );
-    }
-
-    #[test]
-    fn system_prompt_stale_treats_an_absent_baseline_as_no_evidence_not_as_change() {
-        // A fresh clone arrives in exactly this state: `project.toml` is gitignored so
-        // nothing is stored, while `system-prompt.md` is tracked and present. Reading
-        // the missing baseline as a difference would report another machine's stale
-        // prompt as current — the original defect, reintroduced at clone time.
-        assert!(
-            system_prompt_stale(None, None, "def"),
-            "no stored version and no baseline is stale, not witnessed"
-        );
-        assert!(
-            system_prompt_stale(Some(ONBOARDING_VERSION - 1), None, "def"),
-            "a behind version with no baseline is stale, not witnessed"
-        );
-    }
-
-    #[test]
-    fn system_prompt_stale_is_false_when_the_version_is_current_whatever_the_hashes_say() {
-        // Once stamped, the version is authoritative. The witness exists only to
-        // rescue a version that is behind; it must never invalidate a current one, or
-        // an ordinary hand-edit to the prompt would read as a regression.
-        assert!(!system_prompt_stale(
-            Some(ONBOARDING_VERSION),
-            Some("abc"),
-            "abc"
-        ));
-        assert!(!system_prompt_stale(
-            Some(ONBOARDING_VERSION),
-            Some("abc"),
-            "def"
-        ));
-        assert!(
-            !system_prompt_stale(Some(ONBOARDING_VERSION + 1), None, "def"),
-            "a downgrade stays current, matching onboarding_version_stale"
-        );
-    }
-
-    #[test]
-    fn hash_system_prompt_treats_an_absent_prompt_as_empty_content() {
-        // Load-bearing: a fresh project records its baseline at the tail of full
-        // onboarding, BEFORE any subagent has written the prompt. If this errored or
-        // returned a distinct sentinel for absence, that project would have no
-        // comparable baseline and its first regeneration could never be witnessed.
-        let dir = tempfile::tempdir().unwrap();
-        let absent = hash_system_prompt(dir.path());
-
-        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
-        std::fs::write(dir.path().join(".codescout").join("system-prompt.md"), b"").unwrap();
-        assert_eq!(
-            absent,
-            hash_system_prompt(dir.path()),
-            "absent and empty must hash alike — the baseline has to exist before the file does"
-        );
-
-        std::fs::write(
-            dir.path().join(".codescout").join("system-prompt.md"),
-            b"# prompt",
-        )
-        .unwrap();
-        assert_ne!(
-            absent,
-            hash_system_prompt(dir.path()),
-            "writing content must move the hash, or no regeneration is ever witnessed"
-        );
     }
 
     // ---- repo name confirmation ----
@@ -2903,15 +2530,14 @@ mod tests {
         );
         assert!(!dir.path().join(REPO_FILE_REL).exists());
 
-        // A second call: the project has no `onboarding` memory and no stamped version, so it
-        // does not reach the plain already-onboarded text. It answers with the subagent-prompt
-        // JSON, and the wire text of that response carries the block.
+        // A second call: the project holds its `onboarding` memory, so it answers with the
+        // one-line status, and the wire text of that line carries the block.
         let blocks = Onboarding.call_content(json!({}), &ctx).await.unwrap();
         let text = blocks
             .iter()
             .filter_map(|c| c.as_text().map(|t| t.text.clone()))
             .collect::<String>();
-        assert!(text.contains("\"prompt_path\""), "{text}");
+        assert!(text.contains("Already onboarded."), "{text}");
         assert!(text.contains("\"suggested\""), "{text}");
 
         // With the file present, the block confirms the stored name and writes nothing.
@@ -3002,25 +2628,21 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "name = [not toml");
     }
 
-    /// The plain already-onboarded text: a project with a stamped current version and an
-    /// `onboarding` memory, so `handle_already_onboarded` answers with its `message`.
+    /// The plain already-onboarded text: a project with a config and an `onboarding` memory, so
+    /// `handle_already_onboarded` answers with its `message`.
     #[tokio::test]
     async fn the_already_onboarded_text_carries_the_repo_name_block() {
         let dir = tempfile::tempdir().unwrap();
         let cs = dir.path().join(".codescout");
         std::fs::create_dir_all(cs.join("memories")).unwrap();
-        std::fs::write(
-            cs.join("project.toml"),
-            format!("[project]\nname = \"t\"\nonboarding_version = {ONBOARDING_VERSION}\n"),
-        )
-        .unwrap();
+        std::fs::write(cs.join("project.toml"), "[project]\nname = \"t\"\n").unwrap();
         std::fs::write(cs.join("memories").join("onboarding.md"), "x").unwrap();
         std::fs::write(dir.path().join("main.rs"), "fn main() {}").unwrap();
         let ctx = ctx_over(dir.path()).await;
 
         let blocks = Onboarding.call_content(json!({}), &ctx).await.unwrap();
         let text = blocks[0].as_text().unwrap().text.clone();
-        assert!(text.contains("Onboarding already performed"), "{text}");
+        assert!(text.contains("Already onboarded."), "{text}");
         assert!(text.contains("\nrepo_name: {"), "{text}");
         assert!(text.contains("\"suggested\""), "{text}");
         assert!(!dir.path().join(REPO_FILE_REL).exists());
@@ -3997,104 +3619,8 @@ mod global_strictness_tests {
             },
         );
     }
-
-    #[test]
-    fn recording_a_refresh_request_does_not_freeze_the_global_values_into_project_toml() {
-        in_strict_global(
-            "recording_a_refresh_request_does_not_freeze_the_global_values_into_project_toml",
-            Some("[project]\nname = \"t\"\n"),
-            |root, ctx| {
-                Box::pin(async move {
-                    record_refresh_request(ctx).await.unwrap();
-                    assert!(
-                        file(root).contains(&hash_system_prompt(root)),
-                        "control: the baseline was recorded: {}",
-                        file(root)
-                    );
-                    assert_eq!(
-                        effective(root).await,
-                        ("disabled".to_string(), false),
-                        "file:\n{}",
-                        file(root)
-                    );
-                    // Measured: writing the MERGED config back copies the global values into
-                    // the project's file (it does not relax them at that moment), where they
-                    // then shadow any later change to the global config.
-                    assert!(
-                        !file(root).contains("[security]"),
-                        "the global values were frozen into project.toml:\n{}",
-                        file(root)
-                    );
-                })
-            },
-        );
-    }
-
-    #[test]
-    fn stamping_a_witnessed_refresh_does_not_freeze_the_global_values_into_project_toml() {
-        in_strict_global(
-            "stamping_a_witnessed_refresh_does_not_freeze_the_global_values_into_project_toml",
-            Some(
-                "[project]\nname = \"t\"\nonboarding_version = 1\nsystem_prompt_sha256 = \"abc\"\n",
-            ),
-            |root, ctx| {
-                Box::pin(async move {
-                    assert!(
-                        stamp_witnessed_refresh(ctx).await.unwrap(),
-                        "control: the stamp was written"
-                    );
-                    assert!(
-                        file(root).contains(&format!("onboarding_version = {ONBOARDING_VERSION}")),
-                        "control: the version was stamped:\n{}",
-                        file(root)
-                    );
-                    assert!(
-                        file(root).contains(&hash_system_prompt(root)),
-                        "control: the baseline was stamped:\n{}",
-                        file(root)
-                    );
-                    assert_eq!(
-                        effective(root).await,
-                        ("disabled".to_string(), false),
-                        "file:\n{}",
-                        file(root)
-                    );
-                    assert!(
-                        !file(root).contains("[security]"),
-                        "the global values were frozen into project.toml:\n{}",
-                        file(root)
-                    );
-                })
-            },
-        );
-    }
-
-    /// The control that keeps the fix honest: a project's OWN explicit `[security]` is the
-    /// user's, and a stamp must leave it exactly as written.
-    #[test]
-    fn a_stamp_keeps_the_projects_own_security_table_as_written() {
-        in_strict_global(
-            "a_stamp_keeps_the_projects_own_security_table_as_written",
-            Some("[project]\nname = \"t\"\n\n[security]\nshell_command_mode = \"warn\"\n"),
-            |root, ctx| {
-                Box::pin(async move {
-                    record_refresh_request(ctx).await.unwrap();
-                    let text = file(root);
-                    assert!(
-                        text.contains("shell_command_mode = \"warn\""),
-                        "the project's own key was lost: {text}"
-                    );
-                    assert!(
-                        !text.contains("indexing_enabled"),
-                        "a key the project never wrote was materialised: {text}"
-                    );
-                })
-            },
-        );
-    }
 }
-/// `patch_project_table` re-reads `project.toml` after the loader did, and `hash_system_prompt`
-/// reads `.codescout/system-prompt.md` with no loader before it: both paths are repository
+/// `patch_project_table` re-reads `project.toml` after the loader did: the path is repository
 /// content.
 /// docs/issues/2026-10-20-reads-of-repository-files-that-remain-unbounded-after-the-config-loader-fix.md
 #[cfg(all(test, unix))]
@@ -4193,38 +3719,6 @@ mod bounded_read_tests {
         assert!(msg.contains("byte limit"), "{msg}");
         assert!(!msg.contains("keep"), "no content in the error: {msg}");
         assert_eq!(std::fs::read(&p).unwrap(), before, "left unwritten");
-    }
-
-    /// A FIFO or a link to a device at `system-prompt.md` hashes as an absent prompt (empty
-    /// content), without a hang; a regular prompt hashes its bytes.
-    #[test]
-    fn hash_system_prompt_treats_a_special_file_as_absent_and_hashes_a_regular_one() {
-        let dir = tempfile::tempdir().unwrap();
-        let cs = dir.path().join(".codescout");
-        std::fs::create_dir_all(&cs).unwrap();
-        let absent = hash_system_prompt(dir.path());
-        let file = cs.join("system-prompt.md");
-
-        make_fifo(&file);
-        let root = dir.path().to_path_buf();
-        let got = within_deadline("hash_system_prompt on a FIFO", move || {
-            hash_system_prompt(&root)
-        });
-        assert_eq!(got, absent, "FIFO");
-
-        std::fs::remove_file(&file).unwrap();
-        std::os::unix::fs::symlink("/dev/null", &file).unwrap();
-        assert_eq!(hash_system_prompt(dir.path()), absent, "device link");
-
-        std::fs::remove_file(&file).unwrap();
-        std::fs::write(&file, "Always use pytest.\n").unwrap();
-        let regular = hash_system_prompt(dir.path());
-        assert_ne!(regular, absent);
-        assert_eq!(
-            regular,
-            crate::memory::hash::hash_file(&file).unwrap(),
-            "the same bytes hash the same through both"
-        );
     }
 }
 /// `patch_project_table` replaces `project.toml` atomically: a staging file in the same directory,
@@ -4699,8 +4193,8 @@ mod no_clobber_create_tests {
 
     /// The facts `write_new_utf8` adds to the observer's record for these creates do no harm: a
     /// create that wins reads `attempted`, `committed`; one that loses the race reads `attempted`,
-    /// `uncertain` (the file is theirs, the observer cannot call it ours); each is followed by the
-    /// `attempted`, `committed` of the baseline patch, and the call still ends `returned-success`.
+    /// `uncertain` (the file is theirs, the observer cannot call it ours), and the call still ends
+    /// `returned-success`.
     /// Measured against the real tool under the stock observer.
     #[cfg(target_os = "linux")]
     #[tokio::test]
@@ -4711,7 +4205,7 @@ mod no_clobber_create_tests {
         assert_eq!(
             project_toml_phases_and_outcome(&dir, &records),
             (
-                phases(&["attempted", "committed", "attempted", "committed"]),
+                phases(&["attempted", "committed"]),
                 "returned-success".to_string()
             )
         );
@@ -4720,7 +4214,7 @@ mod no_clobber_create_tests {
         assert_eq!(
             project_toml_phases_and_outcome(&dir, &records),
             (
-                phases(&["attempted", "uncertain", "attempted", "committed"]),
+                phases(&["attempted", "uncertain"]),
                 "returned-success".to_string()
             )
         );

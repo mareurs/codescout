@@ -7,17 +7,14 @@ use super::inner::classify_slow_command;
 use super::*;
 use crate::agent::Agent;
 use crate::prompts::builders::{
-    build_buffered_onboarding_instructions, build_buffered_refresh_instructions, build_heading_map,
-    build_language_patterns_memory, build_per_project_prompt, build_prompt_refresh_subagent_prompt,
+    build_heading_map, build_language_patterns_memory, build_per_project_prompt,
     build_subagent_epilogue, build_subagent_preamble, build_synthesis_prompt,
     build_system_prompt_draft, build_workspace_instructions, language_patterns,
 };
 #[cfg(unix)]
 use crate::tools::command_summary::BUFFER_QUERY_INLINE_CAP;
 use crate::tools::core::types::client_name_can_spawn_subagents;
-use crate::tools::onboarding::{
-    gather_project_context, onboarding_version_stale, Onboarding, ONBOARDING_VERSION,
-};
+use crate::tools::onboarding::{gather_project_context, Onboarding};
 #[test]
 fn system_prompt_draft_includes_per_project_memory_refs() {
     use std::path::PathBuf;
@@ -86,37 +83,6 @@ fn subagent_epilogue_contains_return_contract() {
 }
 
 #[test]
-fn version_needs_refresh_when_none() {
-    assert!(onboarding_version_stale(None));
-}
-
-#[test]
-fn version_needs_refresh_when_old() {
-    assert!(onboarding_version_stale(Some(0)));
-}
-
-#[test]
-fn version_current_when_equal() {
-    assert!(!onboarding_version_stale(Some(ONBOARDING_VERSION)));
-}
-
-#[test]
-fn version_current_when_newer_than_compiled() {
-    assert!(!onboarding_version_stale(Some(ONBOARDING_VERSION + 1)));
-}
-
-#[test]
-fn prompt_refresh_subagent_prompt_contains_memory_reads() {
-    let topics = vec!["architecture".to_string(), "conventions".to_string()];
-    let prompt = build_prompt_refresh_subagent_prompt(&topics);
-    assert!(prompt.contains("workspace(action=\"activate\""));
-    assert!(prompt.contains("architecture"));
-    assert!(prompt.contains("conventions"));
-    assert!(prompt.contains("system-prompt.md"));
-    assert!(prompt.contains("Do NOT re-explore"));
-}
-
-#[test]
 fn client_name_can_spawn_subagents_detects_claude_family_only() {
     assert!(client_name_can_spawn_subagents(Some("claude-code")));
     assert!(client_name_can_spawn_subagents(Some("Claude Code")));
@@ -136,79 +102,6 @@ fn build_heading_map_extracts_level2_headings() {
     assert!(sections[0].contains("lines)"));
     assert!(sections[1].starts_with("2. ## Phase 2: Write"));
     assert!(sections[2].starts_with("3. ## After"));
-}
-
-#[test]
-fn build_buffered_onboarding_instructions_claude() {
-    let instructions =
-        build_buffered_onboarding_instructions(".codescout/tmp/onboarding-prompt.md", true);
-    assert!(
-        instructions.contains(".codescout/tmp/onboarding-prompt.md"),
-        "must contain the prompt path"
-    );
-    assert!(
-        instructions.contains("subagent"),
-        "Claude instructions must mention subagent"
-    );
-    assert!(
-        instructions.contains("read_file"),
-        "must tell how to read via read_file (Task 7: read_markdown was folded into it)"
-    );
-    assert!(
-        !instructions.contains("heading=\""),
-        "must not script heading reads: the prompt's own heading map orders them"
-    );
-}
-
-#[test]
-fn build_buffered_onboarding_instructions_generic() {
-    let instructions =
-        build_buffered_onboarding_instructions(".codescout/tmp/onboarding-prompt.md", false);
-    assert!(
-        instructions.contains(".codescout/tmp/onboarding-prompt.md"),
-        "must contain the prompt path"
-    );
-    assert!(
-        !instructions.contains("subagent"),
-        "generic instructions must NOT mention subagent"
-    );
-    assert!(
-        instructions.contains("read_file"),
-        "must tell how to read via read_file (Task 7: read_markdown was folded into it)"
-    );
-    assert!(
-        !instructions.contains("heading=\""),
-        "must not script heading reads: the prompt's own heading map orders them"
-    );
-}
-
-#[test]
-fn build_buffered_refresh_instructions_claude() {
-    let instructions = build_buffered_refresh_instructions(
-        ".codescout/tmp/onboarding-prompt.md",
-        Some(1),
-        2,
-        true,
-    );
-    assert!(instructions.contains(".codescout/tmp/onboarding-prompt.md"));
-    assert!(instructions.contains("v1"));
-    assert!(instructions.contains("v2"));
-    assert!(instructions.contains("subagent"));
-    // Task 7: read_markdown was folded into read_file (heading-addressed by default).
-    assert!(!instructions.contains("read_markdown"));
-    assert!(instructions.contains("read_file"));
-}
-
-#[test]
-fn build_buffered_refresh_instructions_generic() {
-    let instructions =
-        build_buffered_refresh_instructions(".codescout/tmp/onboarding-prompt.md", None, 2, false);
-    assert!(instructions.contains(".codescout/tmp/onboarding-prompt.md"));
-    assert!(instructions.contains("pre-versioning"));
-    assert!(!instructions.contains("subagent"));
-    // Task 7: read_markdown was folded into read_file (heading-addressed by default).
-    assert!(!instructions.contains("read_markdown"));
-    assert!(instructions.contains("read_file"));
 }
 
 #[test]
@@ -517,76 +410,48 @@ async fn onboarding_returns_status_when_already_done() {
     // First call does full onboarding
     let result = Onboarding.call(json!({}), &ctx).await.unwrap();
     assert!(result.get("languages").is_some()); // full onboarding result
-                                                // …then the step it only instructs: a subagent writing the system prompt. The
-                                                // version stamp is witnessed against that file now, so a project with memories and
-                                                // no prompt correctly reports a refresh rather than "already onboarded".
-    simulate_subagent_prompt_write(dir.path());
 
-    // Second call (no force) returns status instead
+    // Second call returns status instead
     let result = Onboarding.call(json!({}), &ctx).await.unwrap();
     assert_eq!(result["onboarded"], true);
     assert_eq!(result["has_config"], true);
     assert_eq!(result["has_onboarding_memory"], true);
-
-    // Force re-scan
-    let result = Onboarding
-        .call(json!({ "force": true }), &ctx)
-        .await
-        .unwrap();
-    assert!(result.get("languages").is_some()); // full onboarding again
+    assert!(
+        result.get("languages").is_none(),
+        "no second scan: {result}"
+    );
 }
 #[tokio::test]
 async fn onboarding_returns_instruction_prompt() {
     let (_dir, ctx) = project_ctx().await;
     let result = Onboarding.call(json!({}), &ctx).await.unwrap();
-    let prompt = result["subagent_prompt"].as_str().unwrap();
-    assert!(prompt.contains("## Rules"));
-    assert!(prompt.contains("### project-scope: project-overview"));
+    let prompt = result["agent_prompt"].as_str().unwrap();
+    assert!(prompt.contains("## Memories"));
+    assert!(prompt.contains("`development-commands`"));
     assert!(prompt.contains("rust")); // detected language
 }
 
 #[tokio::test]
-async fn onboarding_returns_subagent_prompt_and_instructions() {
+async fn onboarding_returns_the_agent_prompt_for_one_project() {
     let (_dir, ctx) = project_ctx().await;
     let result = Onboarding.call(json!({}), &ctx).await.unwrap();
 
-    // New fields must exist
+    let prompt = result["agent_prompt"]
+        .as_str()
+        .expect("agent_prompt string");
     assert!(
-        result.get("subagent_prompt").is_some(),
-        "response must include subagent_prompt"
+        result["subagent_prompt"].is_null(),
+        "a single project has no subagent prompt"
     );
-    assert!(
-        result["subagent_prompt"].is_string(),
-        "subagent_prompt must be a string"
-    );
-    // Old fields must be gone
-    assert!(
-        result.get("instructions").is_none(),
-        "instructions field must be removed"
-    );
-    assert!(
-        result.get("system_prompt_draft").is_none(),
-        "system_prompt_draft must be removed"
-    );
-
-    // subagent_prompt must contain preamble, body, and epilogue
-    let prompt = result["subagent_prompt"].as_str().unwrap();
-    assert!(
-        prompt.contains("workspace(action=\"activate\""),
-        "subagent_prompt must contain preamble"
-    );
-    assert!(
-        prompt.contains("## Return Contract"),
-        "subagent_prompt must contain epilogue"
-    );
-    assert!(
-        prompt.contains("Explore the Code") || prompt.contains("Memories to Create"),
-        "subagent_prompt must contain onboarding prompt body"
-    );
-    assert!(
-        prompt.contains("## System Prompt Draft"),
-        "subagent_prompt must contain system prompt draft section"
-    );
+    assert!(prompt.contains("## Gathered Project Data"));
+    for gone in [
+        "workspace(action=\"activate\"",
+        "## Return Contract",
+        "## System Prompt Draft",
+    ] {
+        assert!(!prompt.contains(gone), "`{gone}` is in the prompt");
+    }
+    assert!(result.get("system_prompt_draft").is_none());
 
     // Lightweight metadata still present
     assert!(result.get("languages").is_some());
@@ -611,459 +476,23 @@ async fn onboarding_errors_without_project() {
 }
 
 #[tokio::test]
-async fn onboarding_status_includes_memories_and_message() {
-    let (dir, ctx) = project_ctx().await;
-
-    // Run onboarding first
-    Onboarding.call(json!({}), &ctx).await.unwrap();
-    // …then the step onboarding only *instructs*: a subagent writing the prompt.
-    // Without it the project has memories but no `.codescout/system-prompt.md`, and is
-    // legitimately not yet fully onboarded.
-    simulate_subagent_prompt_write(dir.path());
-
-    // Status call returns guidance message and memories
-    let result = Onboarding.call(json!({}), &ctx).await.unwrap();
-    let msg = result["message"].as_str().unwrap();
-    assert!(msg.contains("already performed"));
-    assert!(!result["memories"].as_array().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn onboarding_status_includes_private_memories_when_present() {
-    let (dir, ctx) = project_ctx().await;
-
-    // Run full onboarding first (creates config + onboarding memory)
-    Onboarding.call(json!({}), &ctx).await.unwrap();
-    // …plus the deferred subagent write, which the version stamp is witnessed against.
-    simulate_subagent_prompt_write(dir.path());
-
-    // Seed a private memory
-    ctx.agent
-        .with_project(|p| p.private_memory.write("my-prefs", "verbose"))
-        .await
-        .unwrap();
-
-    // Fast-path status call should include private memories
-    let result = Onboarding.call(json!({}), &ctx).await.unwrap();
-    assert!(result["onboarded"].as_bool().unwrap_or(false));
-    let private = result["private_memories"].as_array().unwrap();
-    assert!(private.iter().any(|v| v.as_str() == Some("my-prefs")));
-    assert!(result["message"].as_str().unwrap().contains("my-prefs"));
-}
-
-#[tokio::test]
-async fn onboarding_status_omits_private_memories_field_when_empty() {
-    let (dir, ctx) = project_ctx().await;
-
-    // Run full onboarding first (creates config + onboarding memory), no private memory
-    Onboarding.call(json!({}), &ctx).await.unwrap();
-    // …plus the deferred subagent write, which the version stamp is witnessed against.
-    simulate_subagent_prompt_write(dir.path());
-
-    // Fast-path status call should NOT include private_memories field
-    let result = Onboarding.call(json!({}), &ctx).await.unwrap();
-    assert!(result["onboarded"].as_bool().unwrap_or(false));
-    assert!(result["private_memories"].is_null());
-    assert!(!result["message"].as_str().unwrap().contains("private"));
-}
-
-#[tokio::test]
 async fn onboarding_call_content_delivers_message_when_already_done() {
-    let (dir, ctx) = project_ctx().await;
+    let (_dir, ctx) = project_ctx().await;
 
     // First call does full onboarding (creates config + writes memory)
     Onboarding.call(json!({}), &ctx).await.unwrap();
-    // …plus the deferred subagent write, which the version stamp is witnessed against.
-    simulate_subagent_prompt_write(dir.path());
 
-    // Second call (no force) — call_content must deliver the message, not "[?]"
+    // Second call: call_content must deliver the message, not "[?]"
     let content = onboarding_own_blocks(json!({}), &ctx).await.unwrap();
     assert_eq!(content.len(), 1);
     let text = content[0].as_text().map(|t| t.text.as_str()).unwrap_or("");
     assert!(
-        text.contains("already performed"),
+        text.contains("Already onboarded."),
         "expected already-onboarded message, got: {text:?}"
     );
     assert!(
-        text.contains("onboarding"),
-        "expected memory list in message, got: {text:?}"
-    );
-    assert!(
         !text.contains("[?]"),
         "call_content must not emit [?] placeholder, got: {text:?}"
-    );
-}
-
-#[tokio::test]
-async fn onboarding_call_content_writes_prompt_file() {
-    let (_dir, ctx) = project_ctx().await;
-    let content = onboarding_own_blocks(json!({ "force": true }), &ctx)
-        .await
-        .unwrap();
-
-    // Must return exactly 1 block
-    assert_eq!(
-        content.len(),
-        1,
-        "call_content must return 1 structured block, got {}",
-        content.len()
-    );
-
-    let text = content[0].as_text().map(|t| t.text.as_str()).unwrap_or("");
-    let parsed: serde_json::Value = serde_json::from_str(text).expect("block must be valid JSON");
-
-    // Must have prompt_path pointing at the markdown file
-    let prompt_path = parsed["prompt_path"].as_str().unwrap_or("");
-    assert!(
-        prompt_path.contains("onboarding-prompt.md"),
-        "response must contain prompt_path with onboarding-prompt.md, got: {}",
-        &text[..text.len().min(200)]
-    );
-
-    // Must contain read_file instructions (Task 7: read_markdown was folded into read_file).
-    let instructions = parsed["instructions"].as_str().unwrap_or("");
-    assert!(
-        instructions.contains("read_file"),
-        "response must contain read_file instructions"
-    );
-    assert!(
-        !instructions.contains("read_markdown"),
-        "response must NOT contain read_markdown instructions — that tool no longer exists"
-    );
-
-    // Must NOT contain output_id (@tool_ ref)
-    assert!(
-        parsed.get("output_id").is_none(),
-        "response must NOT have output_id"
-    );
-
-    // Must NOT contain raw prompt body content (heading names in sections[] are ok)
-    assert!(
-        !text.contains("REQUIRED_KEYS") && !text.contains("subagent_prompt"),
-        "response must NOT contain raw prompt body content (should be in file)"
-    );
-}
-
-#[tokio::test]
-async fn onboarding_call_content_writes_markdown_file() {
-    let (_dir, ctx) = project_ctx().await;
-    let content = onboarding_own_blocks(json!({ "force": true }), &ctx)
-        .await
-        .unwrap();
-
-    assert_eq!(content.len(), 1);
-    let text = content[0].as_text().map(|t| t.text.as_str()).unwrap_or("");
-    let parsed: serde_json::Value = serde_json::from_str(text).expect("must be JSON");
-
-    let prompt_path = parsed["prompt_path"]
-        .as_str()
-        .expect("must have prompt_path");
-    assert!(prompt_path.contains("onboarding-prompt.md"));
-    assert!(parsed.get("output_id").is_none(), "must NOT have output_id");
-
-    let root = ctx.agent.project_root().await.unwrap();
-    let full_path = root.join(prompt_path);
-    assert!(full_path.exists());
-
-    let sections = parsed["sections"].as_array().expect("must have sections");
-    assert!(!sections.is_empty());
-
-    // Task 7: read_markdown was folded into read_file (heading-addressed by default).
-    let instructions = parsed["instructions"].as_str().unwrap_or("");
-    assert!(instructions.contains("read_file"));
-}
-
-#[tokio::test]
-async fn onboarding_status_includes_per_project_memories_for_workspace() {
-    let dir = tempfile::TempDir::new().unwrap();
-    let root = dir.path();
-    setup_workspace_dirs(root);
-    let ctx = project_ctx_at(root).await;
-
-    // Full workspace onboarding — writes per-project onboarding memories
-    Onboarding.call(json!({}), &ctx).await.unwrap();
-    // …plus the deferred subagent write, which the version stamp is witnessed against.
-    simulate_subagent_prompt_write(root);
-
-    // Second call hits the already-onboarded fast path
-    let result = Onboarding.call(json!({}), &ctx).await.unwrap();
-
-    assert!(result["onboarded"].as_bool().unwrap_or(false));
-
-    // project_memories field is present and non-empty
-    let pm = &result["project_memories"];
-    assert!(
-        pm.is_object(),
-        "expected project_memories object, got: {pm}"
-    );
-    assert!(
-        !pm.as_object().unwrap().is_empty(),
-        "project_memories should be non-empty after workspace onboarding"
-    );
-
-    // Message mentions per-project memories and the project_id param hint
-    let msg = result["message"].as_str().unwrap();
-    assert!(
-        msg.contains("Per-project memories"),
-        "message should mention per-project memories"
-    );
-    assert!(
-        msg.contains("project_id="),
-        "message should include project_id scoping hint"
-    );
-}
-
-#[tokio::test]
-async fn onboarding_call_content_force_delivers_instructions() {
-    let (_dir, ctx) = project_ctx().await;
-
-    // force=true must always deliver the full instructions, never "[?]"
-    let content = onboarding_own_blocks(json!({ "force": true }), &ctx)
-        .await
-        .unwrap();
-    assert_eq!(
-        content.len(),
-        1,
-        "call_content must return 1 structured block, got {}",
-        content.len()
-    );
-
-    let text = content[0].as_text().map(|t| t.text.as_str()).unwrap_or("");
-    assert!(
-        !text.contains("[?]"),
-        "call_content must not emit [?] placeholder, got: {text:?}"
-    );
-
-    // Must be valid JSON with prompt_path and instructions
-    let parsed: serde_json::Value =
-        serde_json::from_str(text).expect("call_content block must be valid JSON");
-    assert!(
-        parsed["prompt_path"]
-            .as_str()
-            .is_some_and(|s| s.contains("onboarding-prompt.md")),
-        "must have prompt_path pointing to onboarding-prompt.md, got: {:?}",
-        parsed["prompt_path"]
-    );
-    let instructions = parsed["instructions"].as_str().unwrap_or("");
-    assert!(
-        instructions.contains("read_file") || instructions.contains("subagent"),
-        "instructions must guide the agent, got: {instructions:?}"
-    );
-    // Task 7: read_markdown was folded into read_file (heading-addressed by default).
-    assert!(
-        !instructions.contains("read_markdown"),
-        "instructions must NOT reference read_markdown — that tool no longer exists, got: {instructions:?}"
-    );
-}
-
-#[tokio::test]
-async fn onboarding_call_content_returns_two_blocks() {
-    // Test name kept for history; new contract is 1 structured JSON block.
-    let (_dir, ctx) = project_ctx().await;
-    let content = onboarding_own_blocks(json!({ "force": true }), &ctx)
-        .await
-        .unwrap();
-
-    // Must return exactly 1 content block (file path)
-    assert_eq!(
-        content.len(),
-        1,
-        "call_content must return 1 structured block, got {}",
-        content.len()
-    );
-
-    let text = content[0].as_text().map(|t| t.text.as_str()).unwrap_or("");
-    let parsed: serde_json::Value = serde_json::from_str(text).expect("block must be valid JSON");
-
-    // prompt_path must point to the markdown file
-    let prompt_path = parsed["prompt_path"].as_str().unwrap_or("");
-    assert!(
-        prompt_path.contains("onboarding-prompt.md"),
-        "prompt_path must contain onboarding-prompt.md, got: {prompt_path:?}"
-    );
-
-    // sections must be present and non-empty
-    let empty = vec![];
-    let sections = parsed["sections"].as_array().unwrap_or(&empty);
-    assert!(!sections.is_empty(), "sections must be non-empty");
-
-    // instructions must not contain raw subagent prompt body (long prose),
-    // but may reference heading names in the checklist.
-    let instructions = parsed["instructions"].as_str().unwrap_or("");
-    assert!(
-        !instructions.contains("NO MEMORIES WRITTEN WITHOUT COMPLETING"),
-        "instructions must NOT contain raw prompt body (should be in file)"
-    );
-
-    // instructions must reference read_file (Task 7: read_markdown was folded into it).
-    assert!(
-        instructions.contains("read_file"),
-        "instructions must reference read_file"
-    );
-}
-
-// ---- Task 5 tests: refresh_prompt parameter ----
-
-/// Helper: build a fully onboarded project context (config + onboarding memory written).
-/// `project_ctx()` creates an empty project — we need to run full onboarding first so
-/// the fast-path checks (has_config && has_onboarding_memory) pass.
-async fn onboarded_project_ctx() -> (tempfile::TempDir, ToolContext) {
-    let dir = tempdir().unwrap();
-    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
-    std::fs::write(dir.path().join("main.rs"), "fn main() {}").unwrap();
-    let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
-    let ctx = ToolContext {
-        agent,
-        lsp: lsp(),
-        output_buffer: std::sync::Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
-        progress: None,
-        peer: None,
-        section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
-            crate::tools::section_coverage::SectionCoverage::new(),
-        )),
-        guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
-        workspace_override: None,
-    };
-    // Run full onboarding to write config + onboarding memory
-    Onboarding.call(json!({}), &ctx).await.unwrap();
-    (dir, ctx)
-}
-
-#[tokio::test]
-async fn refresh_prompt_on_onboarded_project_returns_refresh_response() {
-    let (_dir, ctx) = onboarded_project_ctx().await;
-
-    // refresh_prompt=true must trigger the refresh path even when version is current
-    let result = Onboarding
-        .call(json!({ "refresh_prompt": true }), &ctx)
-        .await
-        .unwrap();
-
-    assert!(
-        result["onboarded"].as_bool().unwrap_or(false),
-        "onboarded must be true"
-    );
-    assert!(
-        result["explicit_refresh"].as_bool().unwrap_or(false),
-        "explicit_refresh flag must be set"
-    );
-    assert!(
-        result.get("subagent_prompt").is_some(),
-        "must include subagent_prompt"
-    );
-    assert!(
-        result["subagent_prompt"]
-            .as_str()
-            .unwrap()
-            .contains("workspace(action=\"activate\""),
-        "subagent_prompt must contain workspace activate"
-    );
-}
-
-#[tokio::test]
-async fn refresh_prompt_on_unonboarded_project_returns_error() {
-    // No config, no memories — project_ctx() gives us a bare project dir
-    let (_dir, ctx) = project_ctx().await;
-
-    let err = Onboarding
-        .call(json!({ "refresh_prompt": true }), &ctx)
-        .await
-        .unwrap_err();
-
-    let recoverable = err
-        .downcast::<crate::tools::RecoverableError>()
-        .expect("expected RecoverableError for refresh_prompt on unonboarded project");
-    assert!(
-        recoverable.message.contains("fully onboarded"),
-        "error message must mention fully onboarded, got: {:?}",
-        recoverable.message
-    );
-}
-
-#[tokio::test]
-async fn force_takes_priority_over_refresh_prompt() {
-    // force=true + refresh_prompt=true must do a full re-scan, not a lightweight refresh.
-    // project_ctx() is fine: force=true bypasses the onboarding check entirely.
-    let (_dir, ctx) = project_ctx().await;
-
-    let result = Onboarding
-        .call(json!({ "force": true, "refresh_prompt": true }), &ctx)
-        .await
-        .unwrap();
-
-    // Full onboarding result must NOT have explicit_refresh
-    assert!(
-        result.get("explicit_refresh").is_none(),
-        "explicit_refresh must not be set on force path"
-    );
-    // Full onboarding result has languages, subagent_prompt with "Explore the Code"
-    let prompt = result["subagent_prompt"].as_str().unwrap_or("");
-    assert!(
-        prompt.contains("Explore the Code") || prompt.contains("Memories to Create"),
-        "full onboarding subagent_prompt must contain onboarding body, got: {prompt:?}"
-    );
-}
-
-// ---- Task 6 test: call_content routing for version refresh ----
-
-#[tokio::test]
-async fn onboarding_call_content_returns_two_blocks_for_version_refresh() {
-    // Test name kept for history; new contract is 1 structured JSON block.
-    let (_dir, ctx) = onboarded_project_ctx().await;
-
-    // Manually write a stale (version=None) config to disk, then reload so the
-    // agent's in-memory config reflects the stale state.
-    let config_path = ctx
-        .agent
-        .with_project(|p| {
-            let config_path = p.root.join(".codescout").join("project.toml");
-            let mut config = crate::config::project::ProjectConfig::load_or_default(&p.root)?;
-            config.project.onboarding_version = None;
-            let toml_str = toml::to_string_pretty(&config)?;
-            std::fs::write(&config_path, &toml_str)?;
-            Ok(config_path)
-        })
-        .await
-        .unwrap();
-    ctx.agent.reload_config_if_project_toml(&config_path).await;
-
-    let content = onboarding_own_blocks(json!({}), &ctx).await.unwrap();
-
-    assert_eq!(
-        content.len(),
-        1,
-        "version refresh must return 1 structured block, got {}",
-        content.len()
-    );
-
-    let text = content[0].as_text().map(|t| t.text.as_str()).unwrap_or("");
-    let parsed: serde_json::Value = serde_json::from_str(text).expect("block must be valid JSON");
-
-    // Must have a prompt_path
-    assert!(
-        parsed["prompt_path"]
-            .as_str()
-            .is_some_and(|s| s.contains("onboarding-prompt.md")),
-        "must have prompt_path, got: {:?}",
-        parsed["prompt_path"]
-    );
-
-    // Must NOT have output_id
-    assert!(parsed.get("output_id").is_none(), "must NOT have output_id");
-
-    // instructions must contain version info
-    let instructions = parsed["instructions"].as_str().unwrap_or("");
-    assert!(
-        instructions.contains("v2")
-            || instructions.contains("outdated")
-            || instructions.contains("refresh"),
-        "instructions must contain version info, got: {instructions:?}"
-    );
-
-    // instructions must reference read_file (Task 7: read_markdown was folded into it).
-    assert!(
-        instructions.contains("read_file"),
-        "instructions must reference read_file, got: {instructions:?}"
     );
 }
 
@@ -1694,44 +1123,11 @@ async fn onboarding_returns_gathered_context_fields() {
         .unwrap()
         .iter()
         .any(|v| v == "tests"));
-    // Verify the subagent_prompt is present
-    assert!(result.get("subagent_prompt").is_some());
-    // Verify the subagent_prompt references key files (paths, not embedded content)
-    let prompt = result["subagent_prompt"].as_str().unwrap();
+    // Verify the agent_prompt is present
+    assert!(result.get("agent_prompt").is_some());
+    // Verify the agent_prompt references key files (paths, not embedded content)
+    let prompt = result["agent_prompt"].as_str().unwrap();
     assert!(prompt.contains("README.md"));
-}
-
-#[tokio::test]
-async fn onboarding_includes_system_prompt_draft_in_subagent_prompt() {
-    let dir = tempdir().unwrap();
-    std::fs::write(dir.path().join("README.md"), "# Test Project\nA test.").unwrap();
-    std::fs::write(dir.path().join("main.py"), "print('hello')").unwrap();
-    let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
-    let ctx = ToolContext {
-        agent,
-        lsp: lsp(),
-        output_buffer: std::sync::Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
-        progress: None,
-        peer: None,
-        section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
-            crate::tools::section_coverage::SectionCoverage::new(),
-        )),
-        guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
-        workspace_override: None,
-    };
-    let result = Onboarding.call(json!({}), &ctx).await.unwrap();
-
-    // system_prompt_draft should NOT be a top-level field
-    assert!(
-        result.get("system_prompt_draft").is_none(),
-        "system_prompt_draft must not be a top-level field"
-    );
-    // It should be embedded in subagent_prompt
-    let prompt = result["subagent_prompt"].as_str().unwrap();
-    assert!(
-        prompt.contains("## System Prompt Draft"),
-        "subagent_prompt should contain system prompt draft section"
-    );
 }
 
 #[tokio::test]
@@ -5099,14 +4495,6 @@ fn system_prompt_points_to_tool_guide_resource() {
         prompt.contains("doc://codescout-tool-guide"),
         "system prompt must point agents to the tool-guide resource"
     );
-    // Effect (not necessarily the original intent, which is unrecorded): this pins
-    // ONBOARDING_VERSION so a bump cannot be silent — it must be paired with an edit here.
-    // Bumping is required when the `onboarding_prompt` surface changes, because already-
-    // onboarded projects cache the rendered prompt; see src/prompts/README.md.
-    // Version 39: the Phase 0 menu names real option fields, the prompt no longer orders a
-    // read_only switch, and a single project gets only the templates it writes.
-    // Version 40: no step of the single-project prompt waits for the user.
-    assert_eq!(ONBOARDING_VERSION, 40);
 }
 
 #[test]
@@ -5164,10 +4552,7 @@ async fn onboarding_discovers_sub_projects() {
         workspace_override: None,
     };
 
-    let result = Onboarding
-        .call(serde_json::json!({"force": true}), &ctx)
-        .await
-        .unwrap();
+    let result = Onboarding.call(serde_json::json!({}), &ctx).await.unwrap();
 
     let projects = result
         .get("projects")
@@ -9152,31 +8537,6 @@ fn build_language_patterns_memory_returns_none_for_empty() {
 }
 
 #[tokio::test]
-async fn onboarding_includes_hardware_and_model_options() {
-    let (_dir, ctx) = project_ctx().await;
-    let result = Onboarding.call(json!({}), &ctx).await.unwrap();
-
-    // hardware and model_options are now inside subagent_prompt
-    let prompt = result["subagent_prompt"].as_str().unwrap();
-    assert!(
-        prompt.contains("**Hardware:**"),
-        "subagent_prompt must contain hardware data"
-    );
-    assert!(
-        prompt.contains("cpu_cores"),
-        "subagent_prompt must contain cpu_cores"
-    );
-    assert!(
-        prompt.contains("**Model options:**"),
-        "subagent_prompt must contain model options"
-    );
-    assert!(
-        prompt.contains("recommended"),
-        "subagent_prompt must contain recommended model info"
-    );
-}
-
-#[tokio::test]
 async fn onboarding_writes_recommended_model_to_config() {
     let (dir, ctx) = project_ctx().await;
     // Remove any pre-existing config so onboarding creates a fresh one
@@ -9185,14 +8545,6 @@ async fn onboarding_writes_recommended_model_to_config() {
     let result = Onboarding.call(json!({}), &ctx).await.unwrap();
 
     let toml = std::fs::read_to_string(dir.path().join(".codescout/project.toml")).unwrap();
-    // model_options are now inside subagent_prompt; verify the config was written
-    // with the recommended model by checking subagent_prompt contains the model
-    // and the config contains a model setting
-    let prompt = result["subagent_prompt"].as_str().unwrap();
-    assert!(
-        prompt.contains("**Model options:**"),
-        "subagent_prompt must contain model options"
-    );
     // A model is written only when a recommended option needs no url and no key, which takes a
     // local backend. Without one the built-in default stays and the response names the line.
     if cfg!(any(
@@ -9243,25 +8595,22 @@ async fn onboarding_includes_protected_memories_for_existing_topic() {
         .unwrap();
 
     // Force onboarding
-    let result = Onboarding
-        .call(json!({ "force": true }), &ctx)
-        .await
-        .unwrap();
+    let result = Onboarding.call(json!({}), &ctx).await.unwrap();
 
-    // protected_memories is no longer top-level — it's inside subagent_prompt
+    // protected_memories is no longer top-level — it's inside agent_prompt
     assert!(result.get("protected_memories").is_none());
-    let prompt = result["subagent_prompt"].as_str().unwrap();
+    let prompt = result["agent_prompt"].as_str().unwrap();
     assert!(
         prompt.contains("**Protected memories:**"),
-        "subagent_prompt must contain protected memories"
+        "agent_prompt must contain protected memories"
     );
     assert!(
         prompt.contains("gotchas"),
-        "subagent_prompt must mention gotchas topic"
+        "agent_prompt must mention gotchas topic"
     );
     assert!(
         prompt.contains("# Gotchas"),
-        "subagent_prompt must contain gotchas content"
+        "agent_prompt must contain gotchas content"
     );
 }
 
@@ -9277,13 +8626,10 @@ async fn onboarding_protected_memory_missing_topic() {
         )
         .unwrap();
 
-    let result = Onboarding
-        .call(json!({ "force": true }), &ctx)
-        .await
-        .unwrap();
+    let result = Onboarding.call(json!({}), &ctx).await.unwrap();
 
-    // protected_memories now inside subagent_prompt
-    let prompt = result["subagent_prompt"].as_str().unwrap();
+    // protected_memories now inside agent_prompt
+    let prompt = result["agent_prompt"].as_str().unwrap();
     assert!(prompt.contains("**Protected memories:**"));
     // The missing topic should show exists: false in the serialized JSON
     assert!(prompt.contains("\"exists\": false"));
@@ -9300,13 +8646,10 @@ async fn onboarding_excludes_programmatic_from_protected() {
         )
         .unwrap();
 
-    let result = Onboarding
-        .call(json!({ "force": true }), &ctx)
-        .await
-        .unwrap();
+    let result = Onboarding.call(json!({}), &ctx).await.unwrap();
 
-    // protected_memories now inside subagent_prompt as serialized JSON
-    let prompt = result["subagent_prompt"].as_str().unwrap();
+    // protected_memories now inside agent_prompt as serialized JSON
+    let prompt = result["agent_prompt"].as_str().unwrap();
     assert!(prompt.contains("**Protected memories:**"));
     // Programmatic topics excluded — should not appear as keys in the serialized JSON
     assert!(
@@ -9344,13 +8687,10 @@ async fn onboarding_protected_memory_untracked_no_anchors() {
         )
         .unwrap();
 
-    let result = Onboarding
-        .call(json!({ "force": true }), &ctx)
-        .await
-        .unwrap();
+    let result = Onboarding.call(json!({}), &ctx).await.unwrap();
 
-    // Staleness info is now serialized inside subagent_prompt
-    let prompt = result["subagent_prompt"].as_str().unwrap();
+    // Staleness info is now serialized inside agent_prompt
+    let prompt = result["agent_prompt"].as_str().unwrap();
     assert!(prompt.contains("\"untracked\": true"));
 }
 
@@ -9396,13 +8736,10 @@ async fn onboarding_protected_memory_stale_anchors() {
         )
         .unwrap();
 
-    let result = Onboarding
-        .call(json!({ "force": true }), &ctx)
-        .await
-        .unwrap();
+    let result = Onboarding.call(json!({}), &ctx).await.unwrap();
 
-    // Staleness info is now serialized inside subagent_prompt
-    let prompt = result["subagent_prompt"].as_str().unwrap();
+    // Staleness info is now serialized inside agent_prompt
+    let prompt = result["agent_prompt"].as_str().unwrap();
     assert!(prompt.contains("\"untracked\": false"));
     assert!(prompt.contains("\"status\": \"changed\""));
     assert!(prompt.contains("\"path\": \"main.rs\""));
@@ -9449,51 +8786,13 @@ async fn onboarding_protected_memory_fresh_anchors() {
         )
         .unwrap();
 
-    let result = Onboarding
-        .call(json!({ "force": true }), &ctx)
-        .await
-        .unwrap();
+    let result = Onboarding.call(json!({}), &ctx).await.unwrap();
 
-    // Staleness info is now serialized inside subagent_prompt
-    let prompt = result["subagent_prompt"].as_str().unwrap();
+    // Staleness info is now serialized inside agent_prompt
+    let prompt = result["agent_prompt"].as_str().unwrap();
     assert!(prompt.contains("\"untracked\": false"));
     // Fresh = no stale files, so stale_files should be empty array
     assert!(prompt.contains("\"stale_files\": []"));
-}
-
-#[tokio::test]
-async fn onboarding_force_with_protected_memory_full_flow() {
-    let (dir, ctx) = project_ctx().await;
-
-    // First onboarding — creates everything fresh
-    let _ = Onboarding.call(json!({}), &ctx).await.unwrap();
-
-    // Manually write a gotchas memory to simulate user curation
-    let memories_dir = dir.path().join(".codescout").join("memories");
-    std::fs::write(
-        memories_dir.join("gotchas.md"),
-        "# Gotchas\n\n- **Problem:** custom user gotcha\n  **Fix:** do the thing\n",
-    )
-    .unwrap();
-
-    // Force re-onboarding
-    let result = Onboarding
-        .call(json!({ "force": true }), &ctx)
-        .await
-        .unwrap();
-
-    // Should have standard fields plus subagent_prompt
-    assert!(result.get("languages").is_some());
-    assert!(result.get("subagent_prompt").is_some());
-    // Old fields removed
-    assert!(result.get("instructions").is_none());
-    assert!(result.get("protected_memories").is_none());
-
-    // Protected memories are now inside subagent_prompt
-    let prompt = result["subagent_prompt"].as_str().unwrap();
-    assert!(prompt.contains("custom user gotcha"));
-    // No anchor sidecar was created, so staleness should be untracked
-    assert!(prompt.contains("\"untracked\": true"));
 }
 
 #[tokio::test]
@@ -9525,10 +8824,7 @@ async fn onboarding_creates_workspace_toml_for_multi_project() {
         workspace_override: None,
     };
 
-    Onboarding
-        .call(serde_json::json!({"force": true}), &ctx)
-        .await
-        .unwrap();
+    Onboarding.call(serde_json::json!({}), &ctx).await.unwrap();
 
     let ws_path = crate::config::workspace::workspace_config_path(root);
     assert!(
@@ -9569,10 +8865,7 @@ async fn onboarding_skips_workspace_toml_for_single_project() {
         workspace_override: None,
     };
 
-    Onboarding
-        .call(serde_json::json!({"force": true}), &ctx)
-        .await
-        .unwrap();
+    Onboarding.call(serde_json::json!({}), &ctx).await.unwrap();
 
     let ws_path = crate::config::workspace::workspace_config_path(root);
     assert!(
@@ -9588,11 +8881,10 @@ async fn single_project_onboarding_unchanged() {
 
     // Single project: no workspace_mode field or it's false
     assert!(result.get("workspace_mode").is_none() || result["workspace_mode"] == false);
-    // subagent_prompt should contain the standard Phase 1/Phase 2, not workspace phases
-    let prompt = result["subagent_prompt"].as_str().unwrap_or("");
-    assert!(prompt.contains("Phase 2: Explore the Code"));
-    assert!(prompt.contains("Phase 3: Write the Memories"));
-    assert!(!prompt.contains("Workspace Survey"));
+    // agent_prompt holds the two-memory prompt, not workspace phases
+    let prompt = result["agent_prompt"].as_str().unwrap_or("");
+    assert!(prompt.contains("`development-commands`"));
+    assert!(prompt.contains("`gotchas`"));
     assert!(!prompt.contains("Workspace Survey"));
 }
 
@@ -9687,9 +8979,7 @@ async fn onboarding_call_content_workspace_writes_per_project_files() {
     setup_workspace_dirs(root);
 
     let ctx = project_ctx_at(root).await;
-    let content = onboarding_own_blocks(json!({ "force": true }), &ctx)
-        .await
-        .unwrap();
+    let content = onboarding_own_blocks(json!({}), &ctx).await.unwrap();
 
     assert_eq!(content.len(), 1);
     let text = content[0].as_text().map(|t| t.text.as_str()).unwrap_or("");
@@ -9832,10 +9122,10 @@ async fn workspace_onboarding_full_flow() {
     assert!(prompt.contains("web"));
     assert!(prompt.contains("memory(project_id="));
 
-    // call_content delivers 1 structured JSON block with prompt_path
-    let content = onboarding_own_blocks(json!({ "force": true }), &ctx)
-        .await
-        .unwrap();
+    // call_content delivers 1 structured JSON block with prompt_path. The project is onboarded
+    // by the call above, which left its marker; without the marker it is onboarded afresh.
+    std::fs::remove_file(root.join(".codescout/memories/onboarding.md")).unwrap();
+    let content = onboarding_own_blocks(json!({}), &ctx).await.unwrap();
     assert_eq!(
         content.len(),
         1,
@@ -10093,345 +9383,6 @@ fn parse_timeout_input_both_keys_secs_large() {
     assert!(hint.is_some());
 }
 
-#[tokio::test]
-async fn onboarding_triggers_refresh_when_version_stale() {
-    let dir = tempdir().unwrap();
-    let config_dir = dir.path().join(".codescout");
-    std::fs::create_dir_all(&config_dir).unwrap();
-    std::fs::write(dir.path().join("main.rs"), "fn main() {}").unwrap();
-
-    let config = crate::config::project::ProjectConfig {
-        project: crate::config::project::ProjectSection {
-            name: "test".into(),
-            languages: vec!["rust".into()],
-            encoding: "utf-8".into(),
-            system_prompt: None,
-            tool_timeout_secs: 60,
-            onboarding_version: None, // pre-versioning → stale
-            // No recorded baseline, which is NOT read as a witnessed regeneration:
-            // without one there is no evidence either way, so the version decides.
-            system_prompt_sha256: None,
-            repo_name_declined: false,
-        },
-        embeddings: Default::default(),
-        ignored_paths: Default::default(),
-        security: Default::default(),
-        memory: Default::default(),
-        libraries: Default::default(),
-        lsp: Default::default(),
-        librarian: Default::default(),
-    };
-    let toml_str = toml::to_string_pretty(&config).unwrap();
-    std::fs::write(config_dir.join("project.toml"), &toml_str).unwrap();
-
-    let mem_dir = config_dir.join("memories");
-    std::fs::create_dir_all(&mem_dir).unwrap();
-    std::fs::write(mem_dir.join("onboarding.md"), "Languages: rust").unwrap();
-
-    let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
-    let ctx = ToolContext {
-        agent,
-        lsp: lsp(),
-        output_buffer: std::sync::Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
-        progress: None,
-        peer: None,
-        section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
-            crate::tools::section_coverage::SectionCoverage::new(),
-        )),
-        guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
-        workspace_override: None,
-    };
-
-    let result = Onboarding.call(json!({}), &ctx).await.unwrap();
-
-    assert!(
-        result.get("subagent_prompt").is_some(),
-        "stale version must trigger refresh"
-    );
-    assert_eq!(result["version_stale"].as_bool(), Some(true));
-    let prompt = result["subagent_prompt"].as_str().unwrap();
-    assert!(
-        prompt.contains("Do NOT re-explore"),
-        "must be lightweight refresh"
-    );
-}
-/// Seed a fully-onboarded temp project. `version` and `baseline` seed the two fields
-/// the system-prompt witness reads; `prompt` seeds `.codescout/system-prompt.md`
-/// (`None` leaves it absent). Kept separate from `ctx_over` so a test can re-enter the
-/// same project without overwriting what the previous call recorded — the whole point
-/// of the witness is what survives between two calls.
-fn seed_onboarded_project(
-    dir: &std::path::Path,
-    version: Option<u32>,
-    baseline: Option<String>,
-    prompt: Option<&str>,
-) {
-    let config_dir = dir.join(".codescout");
-    std::fs::create_dir_all(&config_dir).unwrap();
-    std::fs::write(dir.join("main.rs"), "fn main() {}").unwrap();
-
-    let config = crate::config::project::ProjectConfig {
-        project: crate::config::project::ProjectSection {
-            name: "test".into(),
-            languages: vec!["rust".into()],
-            encoding: "utf-8".into(),
-            system_prompt: None,
-            tool_timeout_secs: 60,
-            onboarding_version: version,
-            system_prompt_sha256: baseline,
-            repo_name_declined: false,
-        },
-        embeddings: Default::default(),
-        ignored_paths: Default::default(),
-        security: Default::default(),
-        memory: Default::default(),
-        libraries: Default::default(),
-        lsp: Default::default(),
-        librarian: Default::default(),
-    };
-    std::fs::write(
-        config_dir.join("project.toml"),
-        toml::to_string_pretty(&config).unwrap(),
-    )
-    .unwrap();
-
-    if let Some(body) = prompt {
-        std::fs::write(config_dir.join("system-prompt.md"), body).unwrap();
-    }
-
-    let mem_dir = config_dir.join("memories");
-    std::fs::create_dir_all(&mem_dir).unwrap();
-    std::fs::write(mem_dir.join("onboarding.md"), "Languages: rust").unwrap();
-}
-
-async fn ctx_over(dir: &std::path::Path) -> ToolContext {
-    let agent = Agent::new(Some(dir.to_path_buf())).await.unwrap();
-    ToolContext {
-        agent,
-        lsp: lsp(),
-        output_buffer: std::sync::Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
-        progress: None,
-        peer: None,
-        section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
-            crate::tools::section_coverage::SectionCoverage::new(),
-        )),
-        guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
-        workspace_override: None,
-    }
-}
-
-/// Read the two witness fields back off disk, bypassing any in-memory config — the
-/// defect being guarded is what a *later session* finds on disk.
-fn stored_witness(dir: &std::path::Path) -> (Option<u32>, Option<String>) {
-    let config = crate::config::project::ProjectConfig::load_or_default(dir).unwrap();
-    (
-        config.project.onboarding_version,
-        config.project.system_prompt_sha256,
-    )
-}
-/// Simulate the one step `onboarding()` defers: a subagent writing the system prompt.
-///
-/// Every "the second call returns status" test needs this, and none of them used to.
-/// A fresh config was stamped as current at creation, so those tests reported a fully
-/// onboarded project while `.codescout/system-prompt.md` had never been written — the
-/// certification-without-the-artifact defect, sitting inside the fixtures that were
-/// supposed to describe a completed onboarding. The stamp is now witnessed against the
-/// file, so the fixture has to produce what the real flow produces.
-fn simulate_subagent_prompt_write(dir: &std::path::Path) {
-    let config_dir = dir.join(".codescout");
-    std::fs::create_dir_all(&config_dir).unwrap();
-    std::fs::write(
-        config_dir.join("system-prompt.md"),
-        "# Test project system prompt\n",
-    )
-    .unwrap();
-}
-
-#[tokio::test]
-async fn onboarding_refresh_prompt_records_a_baseline_without_stamping_the_version() {
-    // Site 1 of four: `handle_refresh_prompt`. Its response only *instructs* a
-    // subagent, so a version stamped here certifies work that has not happened.
-    let dir = tempdir().unwrap();
-    seed_onboarded_project(
-        dir.path(),
-        Some(ONBOARDING_VERSION - 1),
-        None,
-        Some("v-old prompt"),
-    );
-    let ctx = ctx_over(dir.path()).await;
-
-    let result = Onboarding
-        .call(json!({ "refresh_prompt": true }), &ctx)
-        .await
-        .unwrap();
-    assert!(
-        result.get("subagent_prompt").is_some(),
-        "the regeneration is deferred to a subagent, which is why the stamp cannot precede it"
-    );
-
-    let (version, baseline) = stored_witness(dir.path());
-    assert_eq!(
-        version,
-        Some(ONBOARDING_VERSION - 1),
-        "the version must NOT be stamped before the regeneration runs"
-    );
-    assert!(
-        baseline.is_some(),
-        "the baseline the regeneration must supersede has to be recorded, or the \
-         completion can never be witnessed"
-    );
-}
-
-#[tokio::test]
-async fn onboarding_stale_version_records_a_baseline_without_stamping_the_version() {
-    // Site 2 of four: `handle_already_onboarded`, reached by a bare call. Its write
-    // was commented "prevents re-trigger across sessions" — which is precisely the
-    // signal that had to survive.
-    let dir = tempdir().unwrap();
-    seed_onboarded_project(
-        dir.path(),
-        Some(ONBOARDING_VERSION - 1),
-        None,
-        Some("v-old prompt"),
-    );
-    let ctx = ctx_over(dir.path()).await;
-
-    let result = Onboarding.call(json!({}), &ctx).await.unwrap();
-    assert_eq!(result["version_stale"].as_bool(), Some(true));
-
-    let (version, baseline) = stored_witness(dir.path());
-    assert_eq!(
-        version,
-        Some(ONBOARDING_VERSION - 1),
-        "the version must NOT be stamped before the regeneration runs"
-    );
-    assert!(baseline.is_some(), "the baseline has to be recorded");
-}
-
-#[tokio::test]
-async fn onboarding_force_records_a_baseline_without_stamping_the_version() {
-    // Site 3 of four: `perform_full_onboarding`'s tail, whose own comment called the
-    // write "optimistic". Full onboarding also returns a `subagent_prompt`, so the
-    // prompt file is no more written on this path than on the lightweight one — the
-    // site a fix aimed only at "refresh" would have left writing the same falsehood.
-    let dir = tempdir().unwrap();
-    seed_onboarded_project(
-        dir.path(),
-        Some(ONBOARDING_VERSION - 1),
-        None,
-        Some("v-old prompt"),
-    );
-    let ctx = ctx_over(dir.path()).await;
-
-    let result = Onboarding
-        .call(json!({ "force": true }), &ctx)
-        .await
-        .unwrap();
-    assert!(
-        result.get("subagent_prompt").is_some(),
-        "full onboarding defers the prompt write too"
-    );
-
-    let (version, baseline) = stored_witness(dir.path());
-    assert_eq!(
-        version,
-        Some(ONBOARDING_VERSION - 1),
-        "force must not stamp the version before the regeneration runs either"
-    );
-    assert!(baseline.is_some(), "the baseline has to be recorded");
-}
-
-#[tokio::test]
-async fn onboarding_force_reports_that_it_subsumed_refresh_prompt() {
-    // The sibling defect: both flags accepted, `force` honoured, `refresh_prompt`
-    // silently dropped. `force` genuinely is a superset, so the fix is to say so
-    // rather than to refuse — and to say it on the compact line the caller reads,
-    // not only in a JSON field nothing renders.
-    let dir = tempdir().unwrap();
-    seed_onboarded_project(dir.path(), Some(ONBOARDING_VERSION), None, Some("prompt"));
-    let ctx = ctx_over(dir.path()).await;
-
-    let result = Onboarding
-        .call(json!({ "force": true, "refresh_prompt": true }), &ctx)
-        .await
-        .unwrap();
-    assert_eq!(
-        result["refresh_prompt_subsumed"].as_bool(),
-        Some(true),
-        "the substitution must be reported, not silent"
-    );
-    let compact = Onboarding.format_compact(&result).unwrap_or_default();
-    assert!(
-        compact.contains("refresh_prompt subsumed"),
-        "and must reach the compact surface, not only the JSON: got {compact:?}"
-    );
-
-    // Without the flag, no note — otherwise the field says nothing.
-    let plain = Onboarding
-        .call(json!({ "force": true }), &ctx)
-        .await
-        .unwrap();
-    assert!(
-        plain.get("refresh_prompt_subsumed").is_none(),
-        "a note that is always present distinguishes nothing"
-    );
-}
-
-#[tokio::test]
-async fn onboarding_stamps_the_version_once_the_prompt_content_has_moved() {
-    // The whole loop the fix exists for. A refresh is requested (baseline recorded,
-    // version untouched), a subagent then rewrites the prompt, and the next call
-    // witnesses the change and stamps. No production code path writes
-    // `.codescout/system-prompt.md`, so the content moving is the only evidence
-    // available that the deferred work ever happened.
-    let dir = tempdir().unwrap();
-    seed_onboarded_project(
-        dir.path(),
-        Some(ONBOARDING_VERSION - 1),
-        None,
-        Some("v-old prompt"),
-    );
-    let ctx = ctx_over(dir.path()).await;
-
-    Onboarding
-        .call(json!({ "refresh_prompt": true }), &ctx)
-        .await
-        .unwrap();
-    let (version_after_request, baseline) = stored_witness(dir.path());
-    assert_eq!(
-        version_after_request,
-        Some(ONBOARDING_VERSION - 1),
-        "still behind — nothing has regenerated yet"
-    );
-
-    // The subagent does its job.
-    std::fs::write(
-        dir.path().join(".codescout").join("system-prompt.md"),
-        "v-new prompt",
-    )
-    .unwrap();
-
-    // Re-enter over the same project, without reseeding what the first call recorded.
-    let ctx2 = ctx_over(dir.path()).await;
-    let result = Onboarding.call(json!({}), &ctx2).await.unwrap();
-    assert!(
-        result.get("subagent_prompt").is_none(),
-        "a witnessed regeneration must not ask for another one"
-    );
-
-    let (version, new_baseline) = stored_witness(dir.path());
-    assert_eq!(
-        version,
-        Some(ONBOARDING_VERSION),
-        "the witness must stamp the version it can now certify"
-    );
-    assert_ne!(
-        new_baseline, baseline,
-        "and re-record the content that earned it — leaving the old baseline would keep \
-         vouching for this regeneration after the next ONBOARDING_VERSION bump"
-    );
-}
-
 #[test]
 fn tee_path_is_safe_accepts_real_platform_temp_paths() {
     use super::inner::tee_path_is_safe;
@@ -10528,64 +9479,6 @@ async fn background_command_with_quotes_captures_output() {
         found,
         "background command output not captured within 15s \
              (read errors: {errors}); last stdout: {last_stdout:?}; last error: {last_err:?}"
-    );
-}
-
-#[tokio::test]
-async fn onboarding_fast_path_when_version_current() {
-    let dir = tempdir().unwrap();
-    let config_dir = dir.path().join(".codescout");
-    std::fs::create_dir_all(&config_dir).unwrap();
-    std::fs::write(dir.path().join("main.rs"), "fn main() {}").unwrap();
-
-    let config = crate::config::project::ProjectConfig {
-        project: crate::config::project::ProjectSection {
-            name: "test".into(),
-            languages: vec!["rust".into()],
-            encoding: "utf-8".into(),
-            system_prompt: None,
-            tool_timeout_secs: 60,
-            onboarding_version: Some(ONBOARDING_VERSION),
-            // A current version short-circuits the witness entirely, so the baseline
-            // is irrelevant here — `None` keeps that explicit rather than incidental.
-            system_prompt_sha256: None,
-            repo_name_declined: false,
-        },
-        embeddings: Default::default(),
-        ignored_paths: Default::default(),
-        security: Default::default(),
-        memory: Default::default(),
-        libraries: Default::default(),
-        lsp: Default::default(),
-        librarian: Default::default(),
-    };
-    let toml_str = toml::to_string_pretty(&config).unwrap();
-    std::fs::write(config_dir.join("project.toml"), &toml_str).unwrap();
-
-    let mem_dir = config_dir.join("memories");
-    std::fs::create_dir_all(&mem_dir).unwrap();
-    std::fs::write(mem_dir.join("onboarding.md"), "Languages: rust").unwrap();
-
-    let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
-    let ctx = ToolContext {
-        agent,
-        lsp: lsp(),
-        output_buffer: std::sync::Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
-        progress: None,
-        peer: None,
-        section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
-            crate::tools::section_coverage::SectionCoverage::new(),
-        )),
-        guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
-        workspace_override: None,
-    };
-
-    let result = Onboarding.call(json!({}), &ctx).await.unwrap();
-
-    assert_eq!(result["onboarded"].as_bool(), Some(true));
-    assert!(
-        result.get("subagent_prompt").is_none(),
-        "current version must not trigger refresh"
     );
 }
 

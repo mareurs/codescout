@@ -6581,6 +6581,64 @@ mod tests {
         }
     }
 
+    /// The prompt surfaces and `CLAUDE.md` name no parameter `onboarding` does not advertise, and
+    /// none of them names the version or the refresh the tool no longer has. Read the four
+    /// surfaces and `CLAUDE.md` as the agent does: the two `source.md` slices, the
+    /// `build_system_prompt_draft` output, `.codescout/system-prompt.md`, then `CLAUDE.md`.
+    #[tokio::test]
+    async fn the_prompt_surfaces_name_the_same_tools() {
+        let (_dir, server) = make_server().await;
+        let onboarding = server
+            .tools
+            .iter()
+            .find(|t| t.name() == "onboarding")
+            .expect("onboarding is registered");
+        let advertised: Vec<String> = onboarding.input_schema()["properties"]
+            .as_object()
+            .expect("properties")
+            .keys()
+            .cloned()
+            .collect();
+
+        let draft = crate::prompts::builders::build_system_prompt_draft(&[], &[], None, None, &[]);
+        let root = env!("CARGO_MANIFEST_DIR");
+        let read = |rel: &str| {
+            std::fs::read_to_string(format!("{root}/{rel}"))
+                .unwrap_or_else(|e| panic!("cannot read {rel}: {e}"))
+        };
+        let fourth = read(".codescout/system-prompt.md");
+        let claude_md = read("CLAUDE.md");
+        let surfaces: [(&str, &str); 5] = [
+            ("server_instructions", crate::prompts::SERVER_INSTRUCTIONS),
+            ("onboarding_prompt", crate::prompts::RAW_ONBOARDING_PROMPT),
+            ("build_system_prompt_draft", draft.as_str()),
+            (".codescout/system-prompt.md", fourth.as_str()),
+            ("CLAUDE.md", claude_md.as_str()),
+        ];
+
+        let call = regex::Regex::new(r"\bonboarding\(([^)]*)\)").unwrap();
+        let param = regex::Regex::new(r"([a-z_]+)\s*[=:]").unwrap();
+        let mut drift = Vec::<String>::new();
+        for (name, body) in surfaces {
+            for removed in ["refresh_prompt", "ONBOARDING_VERSION", "onboarding_version"] {
+                if body.contains(removed) {
+                    drift.push(format!("{name} names `{removed}`, which no longer exists"));
+                }
+            }
+            for c in call.captures_iter(body) {
+                for p in param.captures_iter(&c[1]) {
+                    if !advertised.iter().any(|a| a == &p[1]) {
+                        drift.push(format!(
+                            "{name}: `onboarding({})` names `{}`, which the tool does not advertise",
+                            &c[1], &p[1]
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(drift.is_empty(), "{}", drift.join("\n"));
+    }
+
     /// Guard against prompt-surface drift: every backticked snake_case identifier
     /// in `server_instructions.md`, `onboarding_prompt.md`, the generated
     /// `build_system_prompt_draft` output, and the committed
@@ -6629,17 +6687,13 @@ mod tests {
         // Grow this list as prompts evolve; the unused-entry tripwire below will
         // tell you when to shrink it. Keep entries sorted.
         let allowlist_entries: &[&str] = &[
-            "architecture",
-            "conventions",
+            // Fields of the `onboarding` response, named by the `onboarding_prompt` slice.
+            "embedding_choice",
             // The branch name, from the fourth surface's SHA-plus-patch-id rule.
             "experiments",
+            "gitignore_commit",
             "gotchas",
-            "model_options",
-            // A prompt SLICE, named by the fourth surface's own rule about which
-            // surfaces a tool rename touches. Not a tool and never will be.
-            "onboarding_prompt",
-            "protected_memories",
-            "untracked",
+            "repo_name",
         ];
         let allowlist: HashSet<&str> = allowlist_entries.iter().copied().collect();
         let mut allowlist_hits: HashMap<&str, usize> = allowlist_entries

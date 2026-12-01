@@ -29,7 +29,7 @@ src/
     run_command/     — shell execution
     file_summary/    — file overview / heading maps
     create_file.rs, read_file.rs, grep.rs, grep_hidden_note.rs, tree.rs, output.rs, output_buffer.rs,
-    guide.rs, guide_ledger.rs, library.rs, onboarding.rs (+ ONBOARDING_VERSION),
+    guide.rs, guide_ledger.rs, library.rs, onboarding.rs,
     probe.rs, peer.rs, rendezvous.rs, approve_write.rs, progress.rs,
     section_coverage.rs, command_summary.rs, edit_repair.rs, file_group.rs,
     format.rs, session_key.rs, guide_rearm.rs, hint_probe.rs, param_probe.rs,
@@ -154,12 +154,11 @@ form exactly is what trips it — writing it without the paren is the documented
 Four surfaces exist; three editable via `src/prompts/source.md` + `builders.rs`, and a fourth
 generated-and-committed file:
 - **`server_instructions`** slice — injected at every MCP session start; no cache, no version bump needed
-- **`onboarding_prompt`** slice — drives stored per-project system prompt; bump `ONBOARDING_VERSION` in `onboarding.rs` to refresh
-- **`build_system_prompt_draft()`** in `builders.rs` — generated per-project context; also version-gated
+- **`onboarding_prompt`** slice — returned by `onboarding` for one project: the agent writes two memories (`development-commands`, `gotchas`), asks the user, commits the `.gitignore` change; no version, no stored copy
+- **`build_system_prompt_draft()`** in `builders.rs` — draft of the workspace flow's system prompt
 - **`.codescout/system-prompt.md`** — tracked in git, generated once by `onboarding` (workspace
   flow: `src/prompts/workspace_onboarding_prompt.md`), injected into every codescout session in
-  this repo at project activation. Sweep it whenever the other three are swept;
-  `onboarding(refresh_prompt=true)` regenerates it.
+  this repo at project activation. Sweep it whenever the other three are swept.
 
 Tests `server::tests::prompt_surfaces_reference_only_real_tools`,
 `prompts::tests::claude_md_contains_no_deprecated_tool_names`, and
