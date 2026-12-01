@@ -198,6 +198,26 @@ pub fn is_dimension_error(e: &anyhow::Error) -> bool {
             || msg.contains("wrong"))
 }
 
+/// The mark of a store that could not reach its server: a store attaches it with
+/// `anyhow::Error::context` to the errors of an operation that failed for want of the server (a
+/// Qdrant that is down), keeping the error chain. A store that talks to no server never attaches
+/// it, so a local fault (a sidecar that is not a database, a refusal of the safety guard) is never
+/// taken for an unreachable backend.
+#[derive(Debug)]
+pub struct StoreUnreachable;
+
+impl std::fmt::Display for StoreUnreachable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the vector store's server cannot be reached")
+    }
+}
+
+/// Whether `e` carries the [`StoreUnreachable`] mark: `anyhow` finds a context type anywhere in
+/// the chain of contexts, however many contexts a caller adds above it.
+pub fn is_store_unreachable(e: &anyhow::Error) -> bool {
+    e.is::<StoreUnreachable>()
+}
+
 /// Makes the [`DerivedVectorStore`] of one checkout. Building the factory touches no file and no
 /// server; the store it makes touches them at its first operation.
 pub trait DerivedVectorsFactory: Send + Sync {
@@ -537,8 +557,8 @@ pub mod test_support {
             }
         }
 
-        /// A store whose every `knn` fails with `message`: a backend that connects lazily and is
-        /// down (the factory made the store, the first query fails).
+        /// A store whose every `knn` fails with `message`, marked [`StoreUnreachable`]: what a
+        /// Qdrant that is down does (the factory made the store, the first query fails).
         pub fn failing_knn(message: &'static str) -> Self {
             Self {
                 fail_on_knn: Some(message),
@@ -619,7 +639,7 @@ pub mod test_support {
             let mut s = self.state.lock();
             s.knn_ks.push(k);
             if let Some(message) = self.fail_on_knn {
-                anyhow::bail!("{message}");
+                return Err(anyhow::anyhow!("{message}").context(StoreUnreachable));
             }
             let mut hits: Vec<(String, f32)> = s
                 .vectors

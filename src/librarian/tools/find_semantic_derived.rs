@@ -28,7 +28,7 @@ use crate::librarian::derived::fanout::{checkout_name, failure_text, fanout_budg
 use crate::librarian::derived::query::{self, DocumentRow};
 use crate::librarian::derived::reader::Fresh;
 use crate::librarian::derived::vectors;
-use crate::librarian::derived_vectors::{is_dimension_error, DistanceMetric};
+use crate::librarian::derived_vectors::{is_dimension_error, is_store_unreachable, DistanceMetric};
 use crate::librarian::filter::{self, FilterNode};
 
 /// One page of a semantic `find` over the derived index, with what the KNN behind it did and how
@@ -120,10 +120,10 @@ pub(super) async fn semantic_page(
 
 /// The checkout's configured vector backend cannot be reached: its store could not be resolved or
 /// connected at [`DerivedVectorsFactory::for_checkout`] (a build without the server stack that
-/// selects Qdrant), or the store it made fails its query (a Qdrant that is down: its store connects
-/// lazily, so the failure comes at `knn`, and any `knn` error that is not a dimension error counts).
-/// A call that can answer without vectors degrades on this error; a semantic `find` refuses with
-/// the recoverable backend refusal.
+/// selects Qdrant), or the store it made marked a failed query `StoreUnreachable` (a Qdrant that
+/// is down: its store connects lazily, so the failure comes at `knn`). A fault of a local store (a
+/// sidecar that is not a database) is not this error. A call that can answer without vectors
+/// degrades on this error; a semantic `find` refuses with the recoverable backend refusal.
 ///
 /// [`DerivedVectorsFactory::for_checkout`]: crate::librarian::derived_vectors::DerivedVectorsFactory::for_checkout
 #[derive(Debug)]
@@ -157,7 +157,8 @@ pub(super) struct MemberCoverage {
 /// all concurrently against one deadline ([`fanout_budget`] of the project's tool timeout). A
 /// member that errs, a dimension refusal included, is named in [`FanoutNotes::failed`], and one not
 /// done at the deadline in [`FanoutNotes::pending`]; both are left out of the page and of the
-/// coverage. Only when every member errs does the call return the first member's error.
+/// coverage. Only when every member errs does the call return an error: the first member's whose
+/// cause is not an unreachable backend, else the first member's.
 ///
 /// The answering members' items merge by distance, ascending (ties: the member's name, then
 /// `rel_path`) when their stores report one metric. Stores of different metrics answer distances
@@ -219,6 +220,7 @@ pub(super) async fn semantic_page_scoped(
         members: members.checkouts.len(),
     };
     let mut first_error: Option<anyhow::Error> = None;
+    let mut first_unreachable: Option<anyhow::Error> = None;
     let mut answered: Vec<(String, DerivedSemanticPage)> = Vec::new();
     for (member, (own, outcome)) in members.checkouts.iter().zip(outcomes) {
         let name = checkout_name(&member.git_root);
@@ -228,7 +230,11 @@ pub(super) async fn semantic_page_scoped(
                 notes
                     .failed
                     .push((name, failure_text(&e, &member.git_root)));
-                first_error.get_or_insert(e);
+                if e.is::<VectorBackendUnavailable>() {
+                    first_unreachable.get_or_insert(e);
+                } else {
+                    first_error.get_or_insert(e);
+                }
             }
             Ok(Ok(mut page)) => {
                 for item in &mut page.items {
@@ -240,7 +246,7 @@ pub(super) async fn semantic_page_scoped(
         }
     }
     if answered.is_empty() && notes.failed.len() == members.checkouts.len() {
-        if let Some(e) = first_error {
+        if let Some(e) = first_error.or(first_unreachable) {
             return Err(e);
         }
     }
@@ -571,8 +577,10 @@ const SQLITE_VEC_DIM_MISMATCH: &str = "Dimension mismatch for query vector";
 
 /// `e`, a refusal of the store `store_id` to answer a query of another dimension than its vectors
 /// (the embedding model changed since the checkout was embedded), as a recoverable refusal that
-/// names the scope and the remedy, so it does not abort the caller's sibling calls. Any other
-/// error is the backend being unreachable at query time and becomes [`VectorBackendUnavailable`].
+/// names the scope and the remedy, so it does not abort the caller's sibling calls. An error the
+/// store marked `StoreUnreachable` (its server did not answer) becomes
+/// [`VectorBackendUnavailable`]; any other error passes unchanged, a local fault of a store
+/// included.
 ///
 /// The remedy differs by backend. sqlite-vec: a plain derived `reindex` probes the embedding
 /// dimension, forgets the checkout's markers and recreates the store at that dimension, whether or
@@ -610,10 +618,12 @@ fn dimension_refusal(e: anyhow::Error, scope: Scope, store_id: &str) -> anyhow::
                  chunk. Then retry."
             ),
         )
-    } else {
-        // Not a dimension error: the store was made (the Qdrant derived store connects lazily) and
-        // cannot answer, so the backend is unreachable.
+    } else if is_store_unreachable(&e) {
+        // The store marked the error: its server did not answer (the Qdrant derived store connects
+        // lazily, so a Qdrant that is down fails here and not at `for_checkout`).
         anyhow::Error::new(VectorBackendUnavailable { cause: text })
+    } else {
+        e
     }
 }
 
@@ -1250,13 +1260,44 @@ mod tests {
         );
     }
 
-    /// A store error that is not a dimension error is the backend being unreachable: it becomes
+    /// A sqlite-vec sidecar that is not a database is a local fault, not a backend that cannot be
+    /// reached: a semantic find answers that error as it is, not the backend refusal whose remedy
+    /// names the backend already in use.
+    // mutation: map every store error that is not a dimension error to the unreachable backend.
+    #[tokio::test]
+    async fn a_sidecar_that_is_not_a_database_is_its_own_error_and_not_the_backend_refusal() {
+        let a = md("plan", "active", "A", "");
+        let (_tmp, root) = opted_in(&[("docs/a.md", &a)]);
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        std::fs::write(
+            crate::librarian::derived::vectors::vectors_in(&root),
+            b"this is not a sqlite database, whatever else it may be, so it must be refused",
+        )
+        .unwrap();
+        let sqlite = Arc::new(crate::librarian::derived_vectors::SqliteVecDerivedStore::new(&root));
+        let ctx = derived_ctx_with(plain(&root), Some(sqlite));
+
+        let err = super::super::find::call(&ctx, json!({"semantic": "alpha", "scope": "project"}))
+            .await
+            .expect_err("the sidecar cannot be opened");
+
+        let text = format!("{err:#}");
+        assert!(text.contains("not a database"), "{text}");
+        assert!(
+            !text.contains("backend unavailable") && !text.contains("cannot be reached"),
+            "{text}"
+        );
+    }
+
+    /// A store error that is not a dimension error and not marked as an unreachable server passes
+    /// unchanged; one marked by the store (`StoreUnreachable`) becomes
     /// [`VectorBackendUnavailable`] with the error text as its cause, so a call that can answer
     /// without vectors degrades on it.
-    // mutation: pass a non-dimension error through unchanged; map every store error to the
-    // dimension refusal.
+    // mutation: pass a marked error through unchanged; map every store error to the unreachable
+    // backend; map every store error to the dimension refusal.
     #[test]
-    fn a_qdrant_dimension_refusal_names_the_collection_and_reindex() {
+    fn a_dimension_error_is_a_refusal_naming_the_collection_and_an_unreachable_store_is_marked() {
+        use crate::librarian::derived_vectors::StoreUnreachable;
         use crate::librarian::tools::LibrarianRecoverableError;
         let e =
             anyhow::anyhow!("search_points: Vector dimension error: expected dim: 768, got 384");
@@ -1271,19 +1312,31 @@ mod tests {
             "{hint}"
         );
         let other = super::dimension_refusal(
-            anyhow::anyhow!("connection refused"),
+            anyhow::anyhow!("the vectors sidecar is not a database"),
             super::Scope::Project,
             "s",
         );
+        assert_eq!(
+            format!("{other:#}"),
+            "the vectors sidecar is not a database"
+        );
         assert!(
-            other.downcast_ref::<LibrarianRecoverableError>().is_none(),
+            other
+                .downcast_ref::<super::VectorBackendUnavailable>()
+                .is_none()
+                && other.downcast_ref::<LibrarianRecoverableError>().is_none(),
             "{other:#}"
         );
-        let unavailable = other
+        let down = super::dimension_refusal(
+            anyhow::anyhow!("transport error").context(StoreUnreachable),
+            super::Scope::Project,
+            "s",
+        );
+        let unavailable = down
             .downcast_ref::<super::VectorBackendUnavailable>()
-            .unwrap_or_else(|| panic!("not the unreachable backend: {other:#}"));
+            .unwrap_or_else(|| panic!("not the unreachable backend: {down:#}"));
         assert!(
-            unavailable.cause.contains("connection refused"),
+            unavailable.cause.contains("transport error"),
             "{}",
             unavailable.cause
         );
@@ -1805,6 +1858,27 @@ mod tests {
         let text = format!("{err:#}");
         assert!(text.contains("alpha store down"), "{text}");
         assert!(!text.contains("beta store down"), "{text}");
+    }
+
+    /// With members that fail for different causes, the error of a member that is not merely
+    /// unreachable is the one returned, whatever the member order: the backend refusal would hide it.
+    // mutation: return the first member's error whatever its cause.
+    #[tokio::test]
+    async fn a_member_failing_for_its_own_cause_is_returned_before_an_unreachable_one() {
+        use crate::librarian::derived_vectors::test_support::InMemoryDerivedStore;
+        let (_tmp, roots) = umbrella(&["alpha", "beta"], 1);
+        let down: Arc<dyn DerivedVectorStore> =
+            Arc::new(InMemoryDerivedStore::failing_knn("server down"));
+        let broken: Arc<dyn DerivedVectorStore> = Double::failing("beta index broken");
+        let ctx = umbrella_ctx_over(&roots, Some(vec![down, broken]), None);
+
+        let err = super::super::find::call(&ctx, json!({"semantic": "alpha", "scope": "umbrella"}))
+            .await
+            .expect_err("every member failed");
+
+        let text = format!("{err:#}");
+        assert!(text.contains("beta index broken"), "{text}");
+        assert!(!text.contains("cannot be reached"), "{text}");
     }
 
     /// A context that does not meet the opt-in or has no derived vector store is refused: an

@@ -379,7 +379,8 @@ async fn a_vector_backend_that_fails_at_knn_leaves_the_topic_a_substring_over_th
             .build()
     };
 
-    let down = build("search_points: connection refused (os error 111)");
+    let down =
+        build("status: Unavailable, message: \"error trying to connect: tcp connect error\"");
     let beta = call(&down, json!({"topic": "Beta", "max_tokens": 5000}))
         .await
         .unwrap();
@@ -420,7 +421,9 @@ async fn an_umbrella_topic_with_every_vector_backend_unreachable_is_a_substring_
     let factories: [Arc<dyn crate::librarian::derived_vectors::DerivedVectorsFactory>; 2] = [
         Arc::new(UnreachableDerivedFactory),
         Arc::new(InMemoryDerivedFactory::new(Arc::new(
-            InMemoryDerivedStore::failing_knn("search_points: connection refused (os error 111)"),
+            InMemoryDerivedStore::failing_knn(
+                "status: Unavailable, message: \"error trying to connect: tcp connect error\"",
+            ),
         ))),
     ];
 
@@ -440,6 +443,40 @@ async fn an_umbrella_topic_with_every_vector_backend_unreachable_is_a_substring_
         assert!(text.contains("Umbrella Beta"), "{v}");
         assert!(!text.contains("Umbrella Alpha"), "{v}");
     }
+}
+
+/// A topic on a sqlite-vec checkout whose sidecar is not a database is a local fault: the call
+/// fails with that error, and never answers a substring as if the backend were merely unreachable.
+// mutation: map every store error that is not a dimension error to the unreachable backend.
+#[tokio::test]
+async fn a_sidecar_that_is_not_a_database_fails_the_topic_with_its_own_error() {
+    let doc = |t: &str| md("spec", "active", t, "");
+    let (_tmp, root) = opted_in(&[("docs/a.md", &doc("Alpha")), ("docs/b.md", &doc("Beta"))]);
+    std::fs::create_dir_all(root.join(".codescout")).unwrap();
+    std::fs::write(
+        crate::librarian::derived::vectors::vectors_in(&root),
+        b"this is not a sqlite database, whatever else it may be, so it must be refused",
+    )
+    .unwrap();
+    let sqlite: Arc<dyn DerivedVectorStore> =
+        Arc::new(crate::librarian::derived_vectors::SqliteVecDerivedStore::new(&root));
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_root(Root {
+            name: "r".into(),
+            path: root.clone(),
+        })
+        .with_current_project(Arc::new(plain(&root)))
+        .with_embedding(embedding())
+        .with_derived_vectors(Arc::new(
+            crate::librarian::derived_vectors::test_support::InMemoryDerivedFactory::new(sqlite),
+        ))
+        .build();
+
+    let err = call(&ctx, json!({"topic": "Beta", "max_tokens": 5000}))
+        .await
+        .expect_err("the sidecar cannot be opened");
+
+    assert!(format!("{err:#}").contains("not a database"), "{err:#}");
 }
 
 /// A checkout whose repository git cannot open (its config does not parse) refuses a topic with the

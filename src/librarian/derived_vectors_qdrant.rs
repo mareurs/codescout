@@ -12,7 +12,7 @@ use qdrant_client::qdrant::{
 use std::collections::HashMap;
 
 use super::derived_vectors::{
-    artifact_collection_name, DerivedVector, DerivedVectorStore, DistanceMetric,
+    artifact_collection_name, DerivedVector, DerivedVectorStore, DistanceMetric, StoreUnreachable,
 };
 use crate::retrieval::artifact::artifact_point_id;
 use crate::retrieval::qdrant::QdrantWrap;
@@ -151,14 +151,23 @@ impl DerivedVectorStore for QdrantDerivedStore {
         if k == 0 {
             return Ok(Vec::new());
         }
-        let qdrant = self.client().await?;
-        if !qdrant.collection_exists(&self.collection).await? {
+        // Every step talks to the server, which connects lazily (a Qdrant that is down passes
+        // `client()` and fails at the first call), so each failure carries the unreachable mark;
+        // a dimension error still reads as one through the chain.
+        let unreachable = |e: anyhow::Error| e.context(StoreUnreachable);
+        let qdrant = self.client().await.map_err(unreachable)?;
+        if !qdrant
+            .collection_exists(&self.collection)
+            .await
+            .map_err(unreachable)?
+        {
             return Ok(Vec::new());
         }
         // Cosine distance (`1 - similarity`), lower is closer; see `artifact_knn_scored`.
         qdrant
             .artifact_knn_scored(&self.collection, None, query.to_vec(), k)
             .await
+            .map_err(unreachable)
     }
     /// A scroll over the collection's `chunk_id` payloads, a page at a time; empty when the
     /// collection is absent.
@@ -325,6 +334,20 @@ mod tests {
         let store = QdrantDerivedStore::new("http://127.0.0.1:1", "pfx_", "/r");
         store.upsert(&[]).await.unwrap();
         store.remove(&[]).await.unwrap();
+    }
+
+    /// A Qdrant that is down (port 1 refuses) fails the query, and the error carries the mark that
+    /// tells a caller the server cannot be reached, with the cause still in the chain.
+    // mutation: return the query's error without the mark.
+    #[tokio::test]
+    async fn a_knn_against_a_server_that_is_down_is_marked_unreachable() {
+        let store = QdrantDerivedStore::new("http://127.0.0.1:1", "pfx_", "/r");
+        let e = store.knn(&[1.0, 0.0], 5).await.unwrap_err();
+        assert!(
+            crate::librarian::derived_vectors::is_store_unreachable(&e),
+            "{e:#}"
+        );
+        assert!(format!("{e:#}").len() > "the vector store's server cannot be reached".len());
     }
 
     /// Needs a running Qdrant: `cargo test --features server-stack -- --ignored qdrant_derived`.

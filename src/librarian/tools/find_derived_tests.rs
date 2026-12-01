@@ -2570,7 +2570,9 @@ async fn find_semantic_with_a_backend_that_fails_at_knn_is_the_recoverable_backe
     let ctx = embedder_with_factory(
         plain(&root),
         &root,
-        knn_failing_factory("search_points: connection refused (os error 111)"),
+        knn_failing_factory(
+            "status: Unavailable, message: \"error trying to connect: tcp connect error\"",
+        ),
     );
 
     for scope in ["project", "repo"] {
@@ -2583,7 +2585,7 @@ async fn find_semantic_with_a_backend_that_fails_at_knn_is_the_recoverable_backe
             "{scope}: {text}"
         );
         assert!(
-            text.contains("connection refused (os error 111)"),
+            text.contains("tcp connect error"),
             "{scope}: the cause is named: {text}"
         );
     }
@@ -2630,8 +2632,10 @@ async fn find_semantic_at_umbrella_scope_with_every_backend_unreachable_is_the_b
             Arc::new(crate::librarian::derived_vectors::test_support::UnreachableDerivedFactory),
         ),
         (
-            "search_points: connection refused (os error 111)",
-            knn_failing_factory("search_points: connection refused (os error 111)"),
+            "tcp connect error",
+            knn_failing_factory(
+                "status: Unavailable, message: \"error trying to connect: tcp connect error\"",
+            ),
         ),
     ];
 
