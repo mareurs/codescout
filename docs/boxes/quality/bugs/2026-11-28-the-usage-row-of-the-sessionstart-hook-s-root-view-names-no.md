@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: open
+status: landed
 title: the usage row of the SessionStart hook's root view names no caller, so root-first counts the hook
 anchors:
 - src/cli/boxes/mod.rs sha256:a28ef92cde63d2623e276a60e3d25237a03d1f56348e9a0d6b2e76cb72eb5fb8
@@ -9,8 +9,9 @@ created: 2026-11-28
 entry_kind: bug
 log:
 - '2026-11-28 open created codescout:857b5cfe-dcdd-4a68-aa56-4f9d376b2e2b'
+- '2026-12-01 open -> landed codescout:anonymous'
 severity: medium
-status_since: 2026-11-28
+status_since: 2026-12-01
 ---
 
 **Summary:** the `usage.db` row that the SessionStart hook of codescout-companion writes when it opens the root view is the same as the row of an agent that types `codescout box`. So every measure of "did agents open the root view first" counts the hook. `codescout box runtime/runtime measure` reports "root-first sessions", and the planned review of the runtime box (`2026-11-22-review-of-the-runtime-box-on-2026-12-22-worked-failed-or`) reads that number.
