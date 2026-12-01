@@ -61,9 +61,10 @@ fn subagent_preamble_contains_activate_project() {
         preamble.contains("workspace(action=\"activate\""),
         "preamble must instruct subagent to activate project"
     );
+    // `workspace(action="activate")` ignores `read_only`: every activation is read-write.
     assert!(
-        preamble.contains("read_only=false"),
-        "preamble must request write access"
+        !preamble.contains("read_only"),
+        "preamble must not order a read_only switch the tool ignores"
     );
 }
 

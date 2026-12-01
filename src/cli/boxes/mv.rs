@@ -58,6 +58,7 @@ const SKIP: [&str; 2] = [".codescout/audit/", "docs/research/data/"];
 const READ_FOR_MENTIONS: [&str; 8] = ["rs", "py", "toml", "json", "yml", "yaml", "sh", "txt"];
 
 /// The largest file read for a mention.
+// cap-class: NOT_A_CAP — bounds how many bytes of an INPUT file are read for a mention of the old place; a file over it is skipped, no result is shortened and nothing is presented as complete
 const MAX_READ: u64 = 2_000_000;
 
 /// How many files a dry run names before it counts the rest.
