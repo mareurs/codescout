@@ -2448,6 +2448,9 @@ mod tests {
         );
     }
 
+    /// Only the unit-level `Err` branch is tested for non-UTF-8 bytes: through the tool a non-UTF-8
+    /// `.gitignore` never reaches this step, because activation fails first
+    /// (`MemoryStore::open_private` -> `ensure_gitignored`).
     #[test]
     fn a_gitignore_that_cannot_be_updated_is_reported_not_skipped() {
         // Not UTF-8: reading fails.

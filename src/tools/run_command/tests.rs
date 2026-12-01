@@ -9193,10 +9193,27 @@ async fn onboarding_writes_recommended_model_to_config() {
         prompt.contains("**Model options:**"),
         "subagent_prompt must contain model options"
     );
-    assert!(
-        toml.contains("model = "),
-        "project.toml should contain a model setting\ntoml:\n{toml}"
-    );
+    // A model is written only when a recommended option needs no url and no key, which takes a
+    // local backend. Without one the built-in default stays and the response names the line.
+    if cfg!(any(
+        feature = "local-embed",
+        feature = "local-embed-dynamic"
+    )) {
+        assert!(
+            toml.contains("model = "),
+            "project.toml should contain a model setting\ntoml:\n{toml}"
+        );
+    } else {
+        assert!(
+            !toml.contains("model = "),
+            "no safe option: project.toml must not name a model\ntoml:\n{toml}"
+        );
+        let said = result["embedding_choice"].as_str().unwrap_or_default();
+        assert!(
+            said.contains("[embeddings]") && said.contains(".codescout/project.toml"),
+            "the response names the line to set: {said:?}"
+        );
+    }
     // Should NOT contain the old hardcoded default
     assert!(
         !toml.contains("mxbai-embed-large"),
