@@ -1,12 +1,8 @@
 //! A catalogued path that passes through a symbolic link to a DIRECTORY must not be written,
 //! moved, deleted or read as if it were inside the repository.
 //!
-//! `link_write_tests.rs` covers the LEAF link. These are the parent-directory forms. The indexer
-//! can mint such a row two ways, both of which a repository can ship: `force_include` walks a
-//! symlinked anchor directory (`WalkBuilder` follows a symlinked ROOT), and a directory swapped
-//! for a link after indexing keeps its rows because reclamation asks `Path::exists()`, which
-//! follows the link. Fixtures place rows by hand where the walk would not, and the two
-//! indexer-born forms get their own tests through the real `index_repo_sync`.
+//! `link_write_tests.rs` covers the LEAF link. These are the parent-directory forms. Fixtures
+//! place rows by hand, as a directory swapped for a link after indexing leaves them.
 //!
 //! The victim always lives in a SEPARATE `TempDir` bound to a local. Unix-only (links).
 #![cfg(unix)]
@@ -31,11 +27,6 @@ fn mk_ctx(root: &Path) -> ToolContext {
         .build()
 }
 
-fn md_rules() -> Vec<crate::librarian::classify::CompiledRule> {
-    crate::librarian::classify::load_rules("[[rule]]\nglob = \"**/*.md\"\nkind = \"doc\"\n")
-        .unwrap()
-}
-
 /// [`derived_repo_with_dir_link`]'s precursor shape, on an opted-in checkout, for the `doc(update)`, `doc(move)` and `doc(delete)` tests
 /// (E7c-1): the checkout's `link` is a symlink to a directory in a SEPARATE temp dir that holds
 /// `x.md`. Returns (outside, the checkout's temp dir, the checkout root, ctx).
@@ -51,8 +42,8 @@ fn derived_repo_with_dir_link(link: &str) -> (TempDir, TempDir, std::path::PathB
     (outside, tmp, root, ctx)
 }
 
-/// Catalog a row at `path` by hand and return its id (the shape a walk would not produce today,
-/// but which `force_include` or a swapped directory leaves behind).
+/// Catalog a row at `path` by hand and return its id (the shape a directory swapped for a link
+/// leaves behind).
 fn catalog_row(ctx: &ToolContext, path: &Path) -> String {
     let id = crate::librarian::ids::artifact_id_from_abs(path);
     artifact::upsert(
@@ -520,168 +511,11 @@ async fn doctor_export_does_not_create_sidecars_through_a_directory_link_out_of_
     );
 }
 
-// ---- the indexer's own rows ---------------------------------------------------------------
-
-fn index(ctx: &ToolContext, root: &Path) -> crate::librarian::indexer::IndexReport {
-    let ignore = globset::GlobSet::empty();
-    crate::librarian::indexer::index_repo_sync(
-        &ctx.catalog.lock(),
-        &md_rules(),
-        root,
-        &ignore,
-        false,
-        false,
-        false,
-    )
-    .unwrap()
-    .0
-}
-
-fn force_include(root: &Path, pattern: &str) {
-    std::fs::create_dir_all(root.join(".codescout")).unwrap();
-    std::fs::write(
-        root.join(".codescout/project.toml"),
-        format!("[ignored_paths]\nforce_include = [\"{pattern}\"]\n"),
-    )
-    .unwrap();
-}
-
-/// `force_include_candidates` walks `WalkBuilder::new(<anchor>)`, and the walker follows a
-/// symlinked ROOT, so `docs/trackers -> <outside>` plus `force_include = ["docs/trackers/**"]`
-/// catalogued the outside file as an in-repo artifact. A repository ships both halves.
-#[test]
-fn force_include_does_not_catalog_files_behind_a_symlinked_anchor_that_leaves_the_repo() {
-    let outside = tempfile::tempdir().unwrap();
-    std::fs::write(outside.path().join("t.md"), DOC).unwrap();
-    let root = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(root.path().join("docs")).unwrap();
-    std::os::unix::fs::symlink(outside.path(), root.path().join("docs/trackers")).unwrap();
-    force_include(root.path(), "docs/trackers/**");
-    let ctx = mk_ctx(root.path());
-    // Precondition: the file IS reachable through the link, so a zero is the indexer's doing.
-    assert!(root.path().join("docs/trackers/t.md").is_file());
-
-    let report = index(&ctx, root.path());
-
-    let id = crate::librarian::ids::artifact_id_from_abs(&root.path().join("docs/trackers/t.md"));
-    assert!(
-        artifact::get(&ctx.catalog.lock(), &id).unwrap().is_none(),
-        "a file outside the repository must not be catalogued as one inside it"
-    );
-    assert_eq!(report.added, 0);
-}
-
-/// The control: a symlinked tracker directory that resolves INSIDE the repo keeps working.
-#[test]
-fn force_include_still_catalogs_through_a_symlinked_anchor_that_stays_inside() {
-    let root = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(root.path().join("docs")).unwrap();
-    std::fs::create_dir_all(root.path().join("real")).unwrap();
-    std::fs::write(root.path().join("real/t.md"), DOC).unwrap();
-    std::os::unix::fs::symlink(root.path().join("real"), root.path().join("docs/trackers"))
-        .unwrap();
-    force_include(root.path(), "docs/trackers/**");
-    let ctx = mk_ctx(root.path());
-
-    index(&ctx, root.path());
-
-    let via_link =
-        crate::librarian::ids::artifact_id_from_abs(&root.path().join("docs/trackers/t.md"));
-    assert!(artifact::get(&ctx.catalog.lock(), &via_link)
-        .unwrap()
-        .is_some());
-}
-
-/// A directory swapped for a link AFTER indexing: the walk no longer reaches the row, and
-/// reclamation asked `Path::exists()`, which follows the link, so the stale row survived a
-/// reindex and `doc(update)` then wrote the outside file.
-#[test]
-fn a_row_whose_directory_became_a_link_out_of_the_repo_is_reclaimed_by_a_reindex() {
-    let outside = tempfile::tempdir().unwrap();
-    std::fs::write(outside.path().join("t.md"), DOC).unwrap();
-    let root = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(root.path().join("docs")).unwrap();
-    std::fs::write(root.path().join("docs/t.md"), DOC).unwrap();
-    let ctx = mk_ctx(root.path());
-    assert_eq!(
-        index(&ctx, root.path()).added,
-        1,
-        "precondition: the row exists"
-    );
-    std::fs::remove_dir_all(root.path().join("docs")).unwrap();
-    std::os::unix::fs::symlink(outside.path(), root.path().join("docs")).unwrap();
-    let id = crate::librarian::ids::artifact_id_from_abs(&root.path().join("docs/t.md"));
-
-    let report = index(&ctx, root.path());
-
-    assert!(
-        artifact::get(&ctx.catalog.lock(), &id).unwrap().is_none(),
-        "the stale row below the swapped directory must be reclaimed"
-    );
-    assert_eq!(report.removed, 1);
-}
-
-/// The control for the reclamation change: a row below a directory that is a link to a place
-/// INSIDE the repo is not reclaimed merely for being reached through a link.
-#[test]
-fn a_row_below_a_directory_link_that_stays_inside_is_not_reclaimed() {
-    let root = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(root.path().join("real")).unwrap();
-    std::fs::write(root.path().join("real/t.md"), DOC).unwrap();
-    std::os::unix::fs::symlink(root.path().join("real"), root.path().join("alias")).unwrap();
-    let ctx = mk_ctx(root.path());
-    let id = catalog_row(&ctx, &root.path().join("alias/t.md"));
-
-    index(&ctx, root.path());
-
-    assert!(artifact::get(&ctx.catalog.lock(), &id).unwrap().is_some());
-}
-
 // ======================= round 3: ONE root for "outside" =====================================
 //
-// Round 2 used three roots for the same question (the managed root, git root first, in move and
-// delete; the spelled git root at the write door; the walk root in reclamation) and they disagree
-// exactly where it matters: a monorepo project, a project reached through a link, a sibling
-// directory whose name differs only in case or in a LIKE wildcard.
-
-/// A monorepo: `mono/.git`, project `mono/pkg`, `pkg/docs -> ../shared/docs` (INSIDE the repo,
-/// OUTSIDE the project). The context is the production shape: `current_project` holds the git
-/// root and the project dir, so `managed_roots` lists the git root first.
-fn monorepo() -> (TempDir, ToolContext) {
-    use crate::librarian::current_project::CurrentProject;
-    let mono = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(mono.path().join(".git")).unwrap();
-    std::fs::create_dir_all(mono.path().join("pkg")).unwrap();
-    std::fs::create_dir_all(mono.path().join("shared/docs")).unwrap();
-    std::os::unix::fs::symlink("../shared/docs", mono.path().join("pkg/docs")).unwrap();
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_root(Root {
-            name: "r".into(),
-            path: mono.path().join("pkg"),
-        })
-        .with_current_project(std::sync::Arc::new(CurrentProject {
-            abs_path: mono.path().join("pkg"),
-            git_root: mono.path().to_path_buf(),
-            main_root: None,
-            umbrella: None,
-        }))
-        .build();
-    (mono, ctx)
-}
-
-/// The same disagreement through `force_include`: the walk skipped (and recorded for
-/// reclamation) a file whose path resolves outside the PROJECT but inside the repository.
-#[test]
-fn force_include_through_a_link_that_stays_inside_the_git_root_is_catalogued_from_a_subproject() {
-    let (mono, ctx) = monorepo();
-    std::fs::write(mono.path().join("shared/docs/x.md"), DOC).unwrap();
-    force_include(&mono.path().join("pkg"), "docs/**");
-
-    index(&ctx, &mono.path().join("pkg"));
-
-    let id = crate::librarian::ids::artifact_id_from_abs(&mono.path().join("pkg/docs/x.md"));
-    assert!(artifact::get(&ctx.catalog.lock(), &id).unwrap().is_some());
-}
+// The managed root (git root first, in move and delete) and the spelled git root at the write door
+// must agree on "outside" exactly where it matters: a monorepo project, a project reached through
+// a link.
 
 /// An augmentation row (a stand-in for "history that exists nowhere else").
 fn aug_row(id: &str) -> augmentation::AugmentationRow {
@@ -696,63 +530,6 @@ fn aug_row(id: &str) -> augmentation::AugmentationRow {
         history_cap: None,
         entry_collection: None,
     }
-}
-
-/// Reclamation selected candidates with `abs_path LIKE '<root>/%'`: no `ESCAPE`, so `_` matched any
-/// character, and SQLite's `LIKE` ignores ASCII case. Reindexing `b/my_app` therefore saw the rows of
-/// `b/myXapp` and `b/MY_APP` as ITS rows, and round 2's escape test then deleted them (with their
-/// augmentation) although the files were on disk.
-///
-/// The case-only sibling carries NO history on purpose: with history round 2's reclaim merely KEPT
-/// it, so a fixture where both siblings had an augmentation let the missing `starts_with` filter
-/// survive a mutation.
-#[test]
-fn a_reindex_never_reclaims_the_rows_of_a_sibling_whose_name_matches_a_like_pattern() {
-    let b = tempfile::tempdir().unwrap();
-    let ctx = mk_ctx(&b.path().join("my_app"));
-    for name in ["my_app", "myXapp", "MY_APP"] {
-        std::fs::create_dir_all(b.path().join(name).join("docs")).unwrap();
-        std::fs::write(b.path().join(name).join("docs/n.md"), DOC).unwrap();
-    }
-    let with_history = catalog_row(&ctx, &b.path().join("myXapp").join("docs/n.md"));
-    augmentation::upsert(&ctx.catalog.lock(), &aug_row(&with_history)).unwrap();
-    let plain = catalog_row(&ctx, &b.path().join("MY_APP").join("docs/n.md"));
-
-    let report = index(&ctx, &b.path().join("my_app"));
-
-    for id in [&with_history, &plain] {
-        assert!(
-            artifact::get(&ctx.catalog.lock(), id).unwrap().is_some(),
-            "a sibling's row must survive a reindex of another root"
-        );
-    }
-    assert!(augmentation::get(&ctx.catalog.lock(), &with_history)
-        .unwrap()
-        .is_some());
-    assert_eq!(report.removed, 0);
-    assert_eq!(report.reclaimed_escaping, 0);
-    assert!(report.escaping_kept_ids.is_empty());
-}
-
-/// A path containing `'` never matched: the prefix was doubled (`''`) for SQL text and then BOUND
-/// as a parameter, where the doubling is literal. Its rows could neither be reclaimed when the
-/// file vanished nor counted as vectorless.
-#[test]
-fn a_row_under_a_root_with_an_apostrophe_is_reclaimed_when_its_file_is_deleted() {
-    let b = tempfile::tempdir().unwrap();
-    let root = b.path().join("o'brien");
-    std::fs::create_dir_all(root.join("docs")).unwrap();
-    std::fs::write(root.join("docs/n.md"), DOC).unwrap();
-    let ctx = mk_ctx(&root);
-    assert_eq!(index(&ctx, &root).added, 1, "precondition: the row exists");
-    std::fs::remove_file(root.join("docs/n.md")).unwrap();
-
-    let report = index(&ctx, &root);
-
-    assert_eq!(
-        report.removed, 1,
-        "the row of a deleted file must be reclaimed"
-    );
 }
 
 /// …and `doc(move)` in that project completes: the destination and the source are judged by the
@@ -822,61 +599,6 @@ async fn doc_augment_refuses_before_the_upsert_when_the_artifact_lives_behind_a_
         std::fs::read_to_string(s.join("docs/aug/t.yaml")).unwrap(),
         "prompt: OLD\n"
     );
-}
-
-/// M2: rows a pre-round-2 `force_include` catalogued through an outward directory link are
-/// reclaimed on the first reindex after the upgrade, with augmentation params that exist nowhere
-/// else. A row carrying an augmentation or events is now KEPT and reported; one without is
-/// reclaimed and reported (`reclaimed_escaping`), so the deletion has a stated reason.
-#[test]
-fn reclaiming_an_escaping_row_is_reported_and_spares_one_that_carries_history() {
-    let outside = tempfile::tempdir().unwrap();
-    std::fs::write(outside.path().join("plain.md"), DOC).unwrap();
-    std::fs::write(outside.path().join("rich.md"), DOC).unwrap();
-    let root = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink(outside.path(), root.path().join("docs")).unwrap();
-    let ctx = mk_ctx(root.path());
-    let plain = catalog_row(&ctx, &root.path().join("docs/plain.md"));
-    let rich = catalog_row(&ctx, &root.path().join("docs/rich.md"));
-    augmentation::upsert(&ctx.catalog.lock(), &aug_row(&rich)).unwrap();
-
-    let report = index(&ctx, root.path());
-
-    assert!(artifact::get(&ctx.catalog.lock(), &plain)
-        .unwrap()
-        .is_none());
-    assert_eq!(report.reclaimed_escaping, 1);
-    assert_eq!(report.reclaimed_escaping_ids, vec![plain.clone()]);
-    assert!(
-        artifact::get(&ctx.catalog.lock(), &rich).unwrap().is_some(),
-        "history that exists nowhere else is not deleted for a policy reason"
-    );
-    assert!(augmentation::get(&ctx.catalog.lock(), &rich)
-        .unwrap()
-        .is_some());
-    assert_eq!(report.escaping_kept_ids, vec![rich]);
-}
-
-/// LOW 1: a LEAF link inside an outward `force_include` anchor was catalogued (the walk's escape
-/// test exempted symlinks), and the row was then stuck: `doc(delete)` is refused because the
-/// parent escapes. The test is on the PARENT now, for every kind of leaf.
-#[test]
-fn force_include_does_not_catalog_a_leaf_link_inside_an_anchor_that_leaves_the_repo() {
-    let outside = tempfile::tempdir().unwrap();
-    std::fs::write(outside.path().join("real.md"), DOC).unwrap();
-    std::os::unix::fs::symlink(outside.path().join("real.md"), outside.path().join("l.md"))
-        .unwrap();
-    let root = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(root.path().join("docs")).unwrap();
-    std::os::unix::fs::symlink(outside.path(), root.path().join("docs/trackers")).unwrap();
-    force_include(root.path(), "docs/trackers/**");
-    let ctx = mk_ctx(root.path());
-
-    let report = index(&ctx, root.path());
-
-    let id = crate::librarian::ids::artifact_id_from_abs(&root.path().join("docs/trackers/l.md"));
-    assert!(artifact::get(&ctx.catalog.lock(), &id).unwrap().is_none());
-    assert_eq!(report.added, 0);
 }
 
 /// LOW 5: the export's own containment call was load-bearing only where the write door has no
@@ -1112,63 +834,6 @@ fn cp(path: &Path) -> std::sync::Arc<crate::librarian::current_project::CurrentP
     })
 }
 
-/// P4: H1 re-derived with `%`, `_` and `'` in the walk root, plus case-only and wildcard siblings.
-#[test]
-fn a_walk_root_with_like_metacharacters_reclaims_its_own_rows_and_spares_siblings() {
-    let b = tempfile::tempdir().unwrap();
-    let root = b.path().join("x%_'y");
-    let siblings = ["xAB'y", "xA'y", "X%_'Y", "x%_'Y"];
-    std::fs::create_dir_all(root.join("docs")).unwrap();
-    std::fs::write(root.join("docs/n.md"), DOC).unwrap();
-    for s in siblings {
-        std::fs::create_dir_all(b.path().join(s).join("docs")).unwrap();
-        std::fs::write(b.path().join(s).join("docs/n.md"), DOC).unwrap();
-    }
-    let ctx = mk_ctx(&root);
-    let sib: Vec<String> = siblings
-        .iter()
-        .map(|s| catalog_row(&ctx, &b.path().join(s).join("docs/n.md")))
-        .collect();
-    assert_eq!(index(&ctx, &root).added, 1);
-    std::fs::remove_file(root.join("docs/n.md")).unwrap();
-
-    let report = index(&ctx, &root);
-
-    let survivors = sib
-        .iter()
-        .filter(|id| artifact::get(&ctx.catalog.lock(), id).unwrap().is_some())
-        .count();
-    assert_eq!(report.removed, 1);
-    assert_eq!(survivors, sib.len());
-}
-
-/// L-5: the vectorless count matched case-only siblings (ESCAPE was added, the filter was not).
-/// The walked root's row is queued, so it owns chunk rows; the sibling's row owns none and must not
-/// be counted as this root's hole.
-#[test]
-fn the_vectorless_count_ignores_a_case_only_sibling() {
-    let b = tempfile::tempdir().unwrap();
-    let ctx = mk_ctx(&b.path().join("my_app"));
-    for name in ["my_app", "MY_APP"] {
-        std::fs::create_dir_all(b.path().join(name).join("docs")).unwrap();
-        std::fs::write(b.path().join(name).join("docs/n.md"), DOC).unwrap();
-    }
-    catalog_row(&ctx, &b.path().join("MY_APP").join("docs/n.md"));
-
-    let (report, _) = crate::librarian::indexer::index_repo_sync(
-        &ctx.catalog.lock(),
-        &md_rules(),
-        &b.path().join("my_app"),
-        &globset::GlobSet::empty(),
-        true,
-        false,
-        false,
-    )
-    .unwrap();
-
-    assert_eq!(report.vectorless, Some(0), "{report:?}");
-}
-
 /// P6 / L-1: the armed roots OUTLIVED the call that armed them, so a catalog-level writer reached
 /// without arming inherited another call's roots instead of falling back to the spelled repository
 /// as the field's doc says.
@@ -1273,51 +938,6 @@ async fn doc_move_refuses_a_leaf_link_and_leaves_it_and_its_target() {
         "the refused move leaves the link"
     );
     assert!(!root.join("sub/moved.md").exists());
-}
-
-/// L-3 / M-F: a row below an escaping parent whose FILE is gone is an ordinary vanished row, not
-/// an escaping one: it is reclaimed and counted as `removed`, never as `reclaimed_escaping`.
-#[test]
-fn a_vanished_row_below_an_escaping_parent_is_reclaimed_as_an_ordinary_vanished_row() {
-    let outside = tempfile::tempdir().unwrap();
-    let root = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink(outside.path(), root.path().join("docs")).unwrap();
-    let ctx = mk_ctx(root.path());
-    let id = catalog_row(&ctx, &root.path().join("docs/gone.md"));
-
-    let report = index(&ctx, root.path());
-
-    assert!(artifact::get(&ctx.catalog.lock(), &id).unwrap().is_none());
-    assert_eq!(report.removed, 1);
-    assert_eq!(
-        report.reclaimed_escaping, 0,
-        "the file is gone: that is not a policy reclaim"
-    );
-}
-
-/// M-A: a row whose only history is EVENTS is kept as well.
-#[tokio::test]
-async fn an_escaping_row_whose_only_history_is_an_event_is_kept() {
-    let outside = tempfile::tempdir().unwrap();
-    std::fs::write(outside.path().join("e.md"), DOC).unwrap();
-    let root = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink(outside.path(), root.path().join("docs")).unwrap();
-    let ctx = mk_ctx(root.path());
-    let id = catalog_row(&ctx, &root.path().join("docs/e.md"));
-    // The event is a row a writer left; a writer of events needs an opted-in checkout.
-    crate::librarian::catalog::events::insert(
-        &ctx.catalog.lock(),
-        &crate::librarian::catalog::events::TestEventRowBuilder::new(&id, "note")
-            .with_payload(r#"{"text":"history"}"#)
-            .build(),
-    )
-    .unwrap();
-
-    let report = index(&ctx, root.path());
-
-    assert!(artifact::get(&ctx.catalog.lock(), &id).unwrap().is_some());
-    assert_eq!(report.escaping_kept_ids, vec![id]);
-    assert_eq!(report.reclaimed_escaping, 0);
 }
 
 /// L-6: a ledger whose declared sidecar leaves the repository is refused before anything is

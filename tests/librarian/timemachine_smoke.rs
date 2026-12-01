@@ -50,7 +50,6 @@ fn ctx_over(
         }),
         rules: Arc::new(vec![]),
         embedding: None,
-        artifact_store: None,
         derived_vectors: None,
         current_project,
         // The four fields below postdate this file's last compilation (2026-05-16).

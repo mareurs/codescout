@@ -114,7 +114,7 @@ use crate::librarian::tools::link_scan::extract::entry_sections;
 /// Reserving a frontmatter key (`log`, 2026-11-17) changes what an entry stores, so it needed a bump.
 pub const PARSER_VERSION: &str = "3";
 
-/// The chunk grain, fixed: 2048 characters (512 tokens), the old indexer's `CHUNK_CHARS`. It is
+/// The chunk grain, fixed: 2048 characters (512 tokens). It is
 /// not read from `.codescout/project.toml`, which is not committed.
 const CHUNK_CHARS: usize = 2048;
 
@@ -979,8 +979,7 @@ fn chunk_id(rel_path: &str, chunk_ix: usize, content_hash: &str) -> String {
 
 /// The metadata a document gets from its frontmatter and the matching rule.
 ///
-/// Copied from the old indexer (`indexer.rs`, the block after `frontmatter::parse`: search
-/// `"unknown"`, `"draft"`, `confidence`), with the same precedence:
+/// Precedence:
 ///
 /// - kind: frontmatter, else the first matching rule, else `unknown`;
 /// - status: frontmatter, else the rule's, else `unknown` when the kind is unknown and `draft`
@@ -991,13 +990,12 @@ fn chunk_id(rel_path: &str, chunk_ix: usize, content_hash: &str) -> String {
 /// - tags: the frontmatter's, then each tag of the rule not already there;
 /// - owners and topic: the frontmatter's.
 ///
-/// Two differences from the old indexer:
+/// Also:
 ///
 /// - owners and tags are sorted, so a stored row does not depend on the order an author happened
 ///   to write them in;
 /// - a file whose frontmatter fails to parse gets its title from the first H1 of its whole text
-///   (it is indexed with no frontmatter and its whole text as the body). The old indexer parsed
-///   an empty body for such a file, so its title was NULL.
+///   (it is indexed with no frontmatter and its whole text as the body).
 pub(crate) fn derive_metadata(
     rel_path: &str,
     fm: Option<&Frontmatter>,
@@ -2238,6 +2236,24 @@ mod tests {
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap()
+    }
+
+    /// A frontmatter `kind:` outranks the kind a rule gives the path, and says so in the
+    /// confidence: `docs/superpowers/specs/*.md` is `spec` by built-in rule, a file that says
+    /// `kind: plan` is a `plan`.
+    // mutation: take the rule's kind before the frontmatter's in `derive_metadata`.
+    #[test]
+    fn a_frontmatter_kind_beats_a_built_in_rule() {
+        let rules = default_rules().unwrap();
+        let rel = "docs/superpowers/specs/x.md";
+        // Anchor: without the frontmatter the built-in rule claims the path, so the assertion on
+        // the frontmatter's kind cannot pass for want of a rule.
+        let bare = derive_metadata(rel, None, "# X\n", &rules);
+        assert_eq!((bare.kind.as_str(), bare.confidence), ("spec", 0.5));
+        let text = "---\nkind: plan\n---\n# X\n\nbody\n";
+        let (fm, body) = crate::librarian::frontmatter::parse(text).unwrap();
+        let meta = derive_metadata(rel, fm.as_ref(), body, &rules);
+        assert_eq!((meta.kind.as_str(), meta.confidence), ("plan", 1.0));
     }
 
     #[test]

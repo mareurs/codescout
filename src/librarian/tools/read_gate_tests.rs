@@ -30,7 +30,6 @@ fn ctx_over(root: &std::path::Path) -> ToolContext {
         &super::find_derived::find_derived_tests::old_row(root, "docs/plan.md", OLD_ONLY),
     )
     .unwrap();
-    let store_catalog = Arc::new(parking_lot::Mutex::new(Catalog::open_in_memory().unwrap()));
     TestToolContextBuilder::new(cat)
         .with_root(Root {
             name: "r".into(),
@@ -41,9 +40,6 @@ fn ctx_over(root: &std::path::Path) -> ToolContext {
             crate::librarian::embedding::EmbeddingService::new(
                 crate::librarian::embedding::test_support::CountingEmbedder::new(768),
             ),
-        ))
-        .with_artifact_store(Arc::new(
-            crate::librarian::artifact_store::SqliteVecArtifactStore::new(store_catalog),
         ))
         .build()
 }

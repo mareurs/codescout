@@ -31,9 +31,8 @@ struct CacheSeam {
 /// each store write give one cache transaction per page or batch; this guard is the backstop for
 /// every other way out. A run that reaches its report has flushed after its last write, so the
 /// flush here finds nothing staged and does nothing, as long as one run at a time uses the cache.
-/// Today the derived reindex phase is the one production run that embeds through the cache (the
-/// backfill has test callers only), so the other user of a shared cache would be a concurrent
-/// reindex call.
+/// The derived reindex phase is the one production run that embeds through the cache, so the other
+/// user of a shared cache would be a concurrent reindex call.
 /// The flush outcome is not reported.
 ///
 /// The cache is one per process, so the guard also writes the rows another call staged and had
@@ -1181,13 +1180,13 @@ mod tests {
 
     /// No production code embeds a chunk around the vector cache. `embed_artifact` is the
     /// uncached embed; the one caller outside the seam is the shared dimension probe,
-    /// `EmbeddingService::probe_dimensions` (called by the backfill and by the reindex's
+    /// `EmbeddingService::probe_dimensions` (called by the reindex's
     /// dimension recovery), which is compatibility information and never a vector worth
     /// keeping. Every other site calls `embed_artifact_cached`.
     ///
     /// The bare calls are exactly the seam's two (the pass-through of a service without a cache,
-    /// and the miss path) and the one inside `probe_dimensions`, all three in `embedding.rs`. The cached calls are the reindex tool's
-    /// derived phase and the indexer's backfill, so a site
+    /// and the miss path) and the one inside `probe_dimensions`, all three in `embedding.rs`. The cached call is the reindex tool's
+    /// derived phase, so a site
     /// that loses its call cannot pass: the absence check on bare calls alone is monotone under removal.
     ///
     /// Named blind spots:
@@ -1259,15 +1258,12 @@ mod tests {
             "the one bare call besides the seam's two sits inside `probe_dimensions`"
         );
 
-        let want_cached: BTreeMap<String, usize> = [
-            ("src/librarian/indexer.rs".to_string(), 1),
-            ("src/librarian/tools/reindex_derived.rs".to_string(), 1),
-        ]
-        .into();
+        let want_cached: BTreeMap<String, usize> =
+            [("src/librarian/tools/reindex_derived.rs".to_string(), 1)].into();
         assert_eq!(
             cached, want_cached,
-            "the two embed sites that go through the vector cache: the derived reindex \
-             phase and the backfill. A site that loses its call embeds around the cache"
+            "the one embed site that goes through the vector cache: the derived reindex \
+             phase. A site that loses its call embeds around the cache"
         );
     }
 }

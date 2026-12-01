@@ -405,6 +405,24 @@ mod tests {
         assert_eq!(files[1].text, Ok("fine".to_string()));
     }
 
+    /// A directory a repository ships as a link is one tree entry of mode symlink, named without
+    /// `.md`: the scan lists nothing for it and nothing below it, so a document of another place
+    /// is never catalogued as one of this checkout.
+    #[test]
+    fn a_symlinked_directory_lists_nothing_below_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with(
+            dir.path(),
+            &[
+                ("docs/trackers", LINK, b"../outside"),
+                ("docs/a.md", FILE, b"a"),
+            ],
+        );
+        let files = scan(&repo, &KeySpace::empty());
+        let paths: Vec<&str> = files.iter().map(|f| f.rel_path.as_str()).collect();
+        assert_eq!(paths, ["docs/a.md"]);
+    }
+
     #[test]
     fn a_symlink_entry_is_skipped() {
         let dir = tempfile::tempdir().unwrap();
@@ -449,8 +467,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let repo = repo_with(dir.path(), &[("a.md", FILE, b"hello\n")]);
         let files = scan(&repo, &KeySpace::empty());
-        // `printf 'hello\n' | sha256sum`: 64 lower-case hex digits over the raw bytes, the form
-        // `indexer.rs` stores in `file_sha256`.
+        // `printf 'hello\n' | sha256sum`: 64 lower-case hex digits over the raw bytes.
         assert_eq!(
             files[0].sha256,
             "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03"

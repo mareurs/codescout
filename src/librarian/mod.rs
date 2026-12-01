@@ -20,7 +20,6 @@ pub mod util;
 
 pub mod augmentation_sidecar;
 
-pub mod artifact_store;
 pub mod derived;
 pub mod derived_vectors;
 #[cfg(feature = "server-stack")]
@@ -33,7 +32,6 @@ pub(crate) mod entry_alloc;
 pub mod entry_token;
 pub mod freshness;
 pub mod identity;
-pub mod indexer;
 pub mod lifecycle;
 pub mod preview;
 pub(crate) mod read_door;
@@ -489,84 +487,13 @@ pub async fn build_tool_context_with(
 
     let catalog = std::sync::Arc::new(parking_lot::Mutex::new(catalog));
 
-    // Artifact vector backend: Qdrant (default) or the sqlite-vec escape hatch.
-    // Resolved per the layered config; Qdrant unreachable → degrade to None
-    // (artifact semantic search unavailable) rather than crash the librarian.
-    let project_path = current_project
-        .as_deref()
-        .map(|cp| cp.abs_path.to_string_lossy().into_owned());
-    let artifact_store: Option<std::sync::Arc<dyn artifact_store::ArtifactVectorStore>> =
-        match derived_vectors::ArtifactBackend::resolve(project_path.as_deref()) {
-            derived_vectors::ArtifactBackend::SqliteVec => Some(std::sync::Arc::new(
-                artifact_store::SqliteVecArtifactStore::new(std::sync::Arc::clone(&catalog)),
-            )),
-            #[cfg(feature = "server-stack")]
-            derived_vectors::ArtifactBackend::Qdrant => {
-                let connected = async {
-                    let config = crate::retrieval::config::RetrievalConfig::from_env()?;
-                    let qdrant =
-                        crate::retrieval::qdrant::QdrantWrap::connect(&config.qdrant_url).await?;
-                    // ONE COLLECTION PER PROJECT, `artifact_chunks_<base>_<hash>`.
-                    // The old shared `artifacts` collection is ARTIFACT-grain
-                    // and this reader is chunk-grain, so none of its points
-                    // resolve here; it is superseded rather than migrated.
-                    // Per-project rather than one collection scoped by a
-                    // `project_id` payload, because that scoping was already
-                    // broken: the id was derived by looking a path up in the
-                    // deprecated `[[roots]]` registry, which misses under the
-                    // `[[project]]` model, so 4395 of 5388 live points carried
-                    // an EMPTY project_id.
-                    //
-                    // The store is NOT given the active project. It was, as the
-                    // fallback for that empty id — and the fallback then filed
-                    // every non-active reindex target's vectors under the active
-                    // project while reporting success. Both callers now derive the
-                    // id from the project they are actually indexing or reading,
-                    // and an empty one is refused at `collection_for`.
-                    // docs/issues/2026-09-03-per-project-vector-collections-follow-the-server-cwd-not-the-workspace-param.md
-                    //
-                    // Cross-project scopes fan out; see QdrantArtifactStore::knn.
-                    anyhow::Ok((
-                        qdrant,
-                        config.collection(derived_vectors::ARTIFACT_COLLECTION_PREFIX),
-                    ))
-                }
-                .await;
-                match connected {
-                    Ok((qdrant, prefix)) => Some(std::sync::Arc::new(
-                        artifact_store::QdrantArtifactStore::new(qdrant, prefix),
-                    )),
-                    Err(err) => {
-                        tracing::warn!(
-                            "artifact vector backend (qdrant) unavailable: {err:#}; artifact \
-                             semantic search disabled. Set `[librarian] vector_backend = \
-                             \"sqlite-vec\"` (or CODESCOUT_ARTIFACT_BACKEND=sqlite-vec) for the \
-                             offline backend."
-                        );
-                        None
-                    }
-                }
-            }
-            #[cfg(not(feature = "server-stack"))]
-            derived_vectors::ArtifactBackend::Qdrant => {
-                tracing::warn!(
-                    "artifact vector backend is `qdrant` but this build lacks the `server-stack` \
-                     feature; artifact semantic search disabled. Use `[librarian] vector_backend \
-                     = \"sqlite-vec\"` (or CODESCOUT_ARTIFACT_BACKEND=sqlite-vec)."
-                );
-                None
-            }
-        };
-
     Ok(tools::ToolContext {
         catalog,
         workspace: ws_arc,
         rules: std::sync::Arc::new(rules),
         embedding,
-        artifact_store,
         // Always `Some`. Nothing is opened or connected here: each checkout's backend is
-        // resolved, and its store reached, at `for_checkout`; a failed old-store connect does
-        // not reach it.
+        // resolved, and its store reached, at `for_checkout`.
         derived_vectors: Some(
             std::sync::Arc::new(derived_vectors::ProductionDerivedVectors)
                 as std::sync::Arc<dyn derived_vectors::DerivedVectorsFactory>,

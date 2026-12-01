@@ -2,15 +2,14 @@
 //! repository or the catalog names, run over one set of layouts, with one verdict per layout.
 //!
 //! The invariant under test is stated once, in `crate::librarian::read_door`: the librarian hands
-//! the bytes of a file that a repository or the catalog names (to a caller, to the chunk table or
-//! to an embedder) only if the file, AS OPENED, lies inside the root `util::door_root` names for
+//! the bytes of a file that a repository or the catalog names (to a caller) only if the file, AS OPENED, lies inside the root `util::door_root` names for
 //! its spelling and is not on the read deny-list; with no root to name, only if its spelling
 //! crosses no symbolic link at all.
 //!
 //! How to read the table. Every layout plants the same marker in a target file (`x.md`) and spells it
 //! from a project. Each SITE is an adapter
 //! that drives one production read path and answers one question: did the marker come out (to a
-//! caller, the chunk table or the embedder)? A layout's verdict is ADMIT (it must come out of every
+//! caller)? A layout's verdict is ADMIT (it must come out of every
 //! site), REFUSE (it must come out of none) or NO BYTES (nothing to read). The table asserts:
 //!
 //! 1. every read site gives the layout's verdict, so the sites agree with each other;
@@ -30,7 +29,6 @@
 #![cfg(unix)]
 
 use super::{context, doctor, find, get, link_scan, TestToolContextBuilder, ToolContext};
-use crate::librarian::artifact_store::test_support::InMemoryArtifactStore;
 use crate::librarian::catalog::{artifact, augmentation, Catalog};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -69,13 +67,10 @@ fn ln(target: impl AsRef<Path>, link: &Path) {
 pub(super) struct Fx {
     /// The active project `(abs_path, git_root)`; `None` = no managed root at all.
     project: Option<(PathBuf, PathBuf)>,
-    /// What the walk indexes.
-    walk_root: PathBuf,
+    /// The root the layout is built under.
+    root: PathBuf,
     /// The spelled paths of the two targets.
     md: PathBuf,
-    /// A `force_include` pattern, written to `<walk_root>/.codescout/project.toml`, for a layout
-    /// the main walk cannot reach (it never descends a directory link).
-    force_include: Option<&'static str>,
 }
 
 impl Fx {
@@ -83,7 +78,7 @@ impl Fx {
         self.project
             .as_ref()
             .map(|(p, _)| p.clone())
-            .unwrap_or_else(|| self.walk_root.clone())
+            .unwrap_or_else(|| self.root.clone())
     }
     fn rel(&self, p: &Path) -> String {
         p.strip_prefix(self.base_dir())
@@ -130,20 +125,13 @@ fn project(base: &Path) -> PathBuf {
     p
 }
 
-fn fx(p: &Path, md_dir: &Path, force_include: Option<&'static str>) -> Fx {
+fn fx(p: &Path, md_dir: &Path) -> Fx {
     Fx {
         project: Some((p.to_path_buf(), p.to_path_buf())),
-        walk_root: p.to_path_buf(),
+        root: p.to_path_buf(),
         md: md_dir.join("x.md"),
-        force_include,
     }
 }
-
-const WALK_DUP: (&str, &str) = (
-    "walk",
-    "the walk skips a link that resolves inside the walk root as a second NAME for a file it \
-     reaches by its real path (indexer `is_symlink` block), before the door is asked",
-);
 
 const LINK_SPELLING: (&str, &str) = (
     "link_scan",
@@ -158,16 +146,8 @@ const NO_PROJECT: &[(&str, &str)] = &[
 ];
 
 /// Sites that build a relative spelling from the layout (`Fx::rel`), which is lossy for a
-/// non-UTF-8 name, so what they would read is not the layout's file; and the site that returns
-/// STORED text for a seeded row, which for a lossy stored path is judged by the reindex, not at
-/// read time (review round 3, R3-6: refusing it at read time hid every ordinary file below a
-/// non-UTF-8 name). That one is the accepted window; the reindex cell is
-/// `a_non_utf8_path_row_is_withheld_and_removed_without_copying_its_text`.
+/// non-UTF-8 name, so what they would read is not the layout's file.
 const LOSSY: &[(&str, &str)] = &[
-    (
-        "backfill_stored",
-        "stored text of a lossy path: judged by the reindex (R3-6 window)",
-    ),
     ("requirements", "Fx::rel is lossy for a non-UTF-8 name"),
     (
         "external_authority",
@@ -192,7 +172,7 @@ pub(super) fn layouts() -> Vec<Layout> {
             build: |b| {
                 let p = project(b);
                 target(&p.join("docs"));
-                fx(&p, &p.join("docs"), None)
+                fx(&p, &p.join("docs"))
             },
         },
         Layout {
@@ -206,7 +186,7 @@ pub(super) fn layouts() -> Vec<Layout> {
                 let out = b.join("out");
                 target(&out);
                 ln(out.join("x.md"), &p.join("docs/x.md"));
-                fx(&p, &p.join("docs"), None)
+                fx(&p, &p.join("docs"))
             },
         },
         Layout {
@@ -219,11 +199,11 @@ pub(super) fn layouts() -> Vec<Layout> {
                 let p = project(b);
                 target(&b.join("out"));
                 ln("../../out/x.md", &p.join("docs/x.md"));
-                fx(&p, &p.join("docs"), None)
+                fx(&p, &p.join("docs"))
             },
         },
         Layout {
-            name: "R4 directory link out of the repository (force_include reaches it)",
+            name: "R4 directory link out of the repository",
             verdict: Verdict::Refuse,
             comparable: true,
             why_not_comparable: "",
@@ -233,7 +213,7 @@ pub(super) fn layouts() -> Vec<Layout> {
                 let out = b.join("out");
                 target(&out);
                 ln(&out, &p.join("docs"));
-                fx(&p, &p.join("docs"), Some("docs/**"))
+                fx(&p, &p.join("docs"))
             },
         },
         Layout {
@@ -241,12 +221,12 @@ pub(super) fn layouts() -> Vec<Layout> {
             verdict: Verdict::Admit,
             comparable: true,
             why_not_comparable: "",
-            skip: &[WALK_DUP, LINK_SPELLING],
+            skip: &[LINK_SPELLING],
             build: |b| {
                 let p = project(b);
                 target(&p.join("real"));
                 ln("../real/x.md", &p.join("docs/x.md"));
-                fx(&p, &p.join("docs"), None)
+                fx(&p, &p.join("docs"))
             },
         },
         Layout {
@@ -259,7 +239,7 @@ pub(super) fn layouts() -> Vec<Layout> {
                 let p = project(b);
                 target(&p.join("real"));
                 ln(p.join("real"), &p.join("docs"));
-                fx(&p, &p.join("docs"), Some("docs/**"))
+                fx(&p, &p.join("docs"))
             },
         },
         Layout {
@@ -276,9 +256,8 @@ pub(super) fn layouts() -> Vec<Layout> {
                 ln("../../shared/x.md", &p.join("docs/x.md"));
                 Fx {
                     project: Some((p.clone(), g.clone())),
-                    walk_root: p.clone(),
+                    root: p.clone(),
                     md: p.join("docs/x.md"),
-                    force_include: None,
                 }
             },
         },
@@ -294,7 +273,7 @@ pub(super) fn layouts() -> Vec<Layout> {
                 git(&n);
                 target(&p.join("other"));
                 ln(p.join("other"), &n.join("docs"));
-                fx(&p, &n.join("docs"), Some("nested/docs/**"))
+                fx(&p, &n.join("docs"))
             },
         },
         Layout {
@@ -308,7 +287,7 @@ pub(super) fn layouts() -> Vec<Layout> {
                 let out = b.join("out");
                 std::fs::create_dir_all(&out).unwrap();
                 ln(out.join("x.md"), &p.join("docs/x.md"));
-                fx(&p, &p.join("docs"), None)
+                fx(&p, &p.join("docs"))
             },
         },
         Layout {
@@ -325,9 +304,8 @@ pub(super) fn layouts() -> Vec<Layout> {
                 ln(out.join("x.md"), &p.join("docs/x.md"));
                 Fx {
                     project: None,
-                    walk_root: p.clone(),
+                    root: p.clone(),
                     md: p.join("docs/x.md"),
-                    force_include: None,
                 }
             },
         },
@@ -342,9 +320,8 @@ pub(super) fn layouts() -> Vec<Layout> {
                 target(&p.join("docs"));
                 Fx {
                     project: None,
-                    walk_root: p.clone(),
+                    root: p.clone(),
                     md: p.join("docs/x.md"),
-                    force_include: None,
                 }
             },
         },
@@ -361,7 +338,7 @@ pub(super) fn layouts() -> Vec<Layout> {
                 let out = b.join("out");
                 target(&out);
                 ln(out.join("x.md"), &d.join("x.md"));
-                fx(&p, &d, None)
+                fx(&p, &d)
             },
         },
         Layout {
@@ -378,9 +355,8 @@ pub(super) fn layouts() -> Vec<Layout> {
                 ln(&out, &p.join("docs"));
                 Fx {
                     project: None,
-                    walk_root: p.clone(),
+                    root: p.clone(),
                     md: p.join("docs/x.md"),
-                    force_include: Some("docs/**"),
                 }
             },
         },
@@ -395,56 +371,13 @@ pub(super) fn layouts() -> Vec<Layout> {
 // The sites.
 // ---------------------------------------------------------------------------------------------
 
-struct Cap {
-    seen: Arc<parking_lot::Mutex<Vec<String>>>,
-    dims: usize,
-}
-
-#[async_trait::async_trait]
-impl codescout_embed::Embedder for Cap {
-    fn dimensions(&self) -> usize {
-        self.dims
-    }
-    async fn embed(&self, texts: &[&str]) -> anyhow::Result<Vec<Vec<f32>>> {
-        let mut g = self.seen.lock();
-        for t in texts {
-            g.push(t.to_string());
-        }
-        Ok(texts.iter().map(|_| vec![0.5; self.dims]).collect())
-    }
-}
-
-fn svc(
-    dims: usize,
-) -> (
-    Arc<crate::librarian::embedding::EmbeddingService>,
-    Arc<parking_lot::Mutex<Vec<String>>>,
-) {
-    let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
-    (
-        Arc::new(crate::librarian::embedding::EmbeddingService::new(
-            Arc::new(Cap {
-                seen: seen.clone(),
-                dims,
-            }),
-        )),
-        seen,
-    )
-}
-
 fn rules() -> Vec<crate::librarian::classify::CompiledRule> {
     crate::librarian::classify::load_rules("[[rule]]\nglob = \"**/*.md\"\nkind = \"doc\"\n")
         .unwrap()
 }
 
-fn ctx_for(
-    fx: &Fx,
-    embedding: Option<Arc<crate::librarian::embedding::EmbeddingService>>,
-) -> (ToolContext, Arc<InMemoryArtifactStore>) {
-    let store = Arc::new(InMemoryArtifactStore::default());
-    let mut b = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_rules(rules())
-        .with_artifact_store(store.clone());
+fn ctx_for(fx: &Fx) -> ToolContext {
+    let mut b = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).with_rules(rules());
     if let Some((p, g)) = &fx.project {
         b = b.with_current_project(Arc::new(
             crate::librarian::current_project::CurrentProject {
@@ -455,17 +388,13 @@ fn ctx_for(
             },
         ));
     }
-    if let Some(e) = embedding {
-        b = b.with_embedding(e);
-    }
     // The layout's project becomes a real opted-in checkout (its empty `.git` marker directory
-    // makes way for one) that keeps its old rows, so a reindex fills the old catalog and a read
-    // site reads the checkout.
+    // makes way for one) that keeps its old rows, so a read site reads the checkout.
     if let Some((_, g)) = &fx.project {
         let _ = std::fs::remove_dir(g.join(".git"));
         b = b.with_kept_checkouts();
     }
-    (b.build(), store)
+    b.build()
 }
 
 /// Seed a catalog row for `path` WITHOUT reading it: the state an older catalog, or a file
@@ -506,17 +435,6 @@ fn control_row(ctx: &ToolContext, fx: &Fx, params: serde_json::Value) -> String 
     id
 }
 
-fn seed_chunks(ctx: &ToolContext, id: &str) -> Vec<crate::librarian::indexer::EmbedQueueItem> {
-    crate::librarian::indexer::embed_queue_items(
-        &ctx.catalog.lock(),
-        id,
-        None,
-        &doc_text(),
-        crate::librarian::catalog::chunk::ChunkGrain::Chunk,
-    )
-    .unwrap()
-}
-
 fn has(v: &impl std::fmt::Display) -> bool {
     v.to_string().contains(MARK)
 }
@@ -541,13 +459,6 @@ pub(super) type SiteFn =
 /// `(name, row of the Phase 1 path table it drives, adapter)`.
 pub(super) fn read_sites() -> Vec<(&'static str, &'static str, SiteFn)> {
     vec![
-        ("walk", "#1 indexer walk", |fx| Box::pin(site_walk(fx))),
-        ("backfill_disk", "#3 backfill, no stored chunks", |fx| {
-            Box::pin(site_backfill_disk(fx))
-        }),
-        ("backfill_stored", "#4 backfill, stored chunks", |fx| {
-            Box::pin(site_backfill_stored(fx))
-        }),
         ("doctor", "#18 doctor scans", |fx| Box::pin(site_doctor(fx))),
         ("link_scan", "#19 link_scan", |fx| {
             Box::pin(site_link_scan(fx))
@@ -561,83 +472,6 @@ pub(super) fn read_sites() -> Vec<(&'static str, &'static str, SiteFn)> {
             |fx| Box::pin(site_external_authority(fx)),
         ),
     ]
-}
-
-async fn site_walk(fx: &Fx) -> bool {
-    if let Some(pat) = fx.force_include {
-        let cfg = fx.walk_root.join(".codescout");
-        std::fs::create_dir_all(&cfg).unwrap();
-        std::fs::write(
-            cfg.join("project.toml"),
-            format!("[ignored_paths]\nforce_include = [\"{pat}\"]\n"),
-        )
-        .unwrap();
-    }
-    let (ctx, _) = ctx_for(fx, None);
-    let id = crate::librarian::ids::artifact_id_from_abs(&fx.md);
-    let (_, queue) = crate::librarian::indexer::index_repo_sync(
-        &ctx.catalog.lock(),
-        &rules(),
-        &fx.walk_root,
-        &globset::GlobSet::empty(),
-        true,
-        false,
-        false,
-    )
-    .unwrap();
-    let queued = queue
-        .iter()
-        .any(|q| q.artifact_id == id && q.text.contains(MARK));
-    let stored: i64 = ctx
-        .catalog
-        .lock()
-        .conn
-        .query_row(
-            "SELECT COUNT(*) FROM artifact_chunk WHERE artifact_id = ?1 AND instr(content, ?2) > 0",
-            rusqlite::params![id, MARK],
-            |r| r.get(0),
-        )
-        .unwrap();
-    queued || stored > 0
-}
-
-async fn site_backfill_disk(fx: &Fx) -> bool {
-    let (ctx, _) = ctx_for(fx, None);
-    seed(&ctx, &fx.md, None);
-    let (e, seen) = svc(4);
-    let store = InMemoryArtifactStore::default();
-    let _ = crate::librarian::indexer::backfill_chunk_vectors(
-        &ctx.catalog,
-        &e,
-        10,
-        None,
-        crate::librarian::indexer::BackfillTarget::Store {
-            store: &store,
-            project_id: "p",
-        },
-        &[],
-    )
-    .await;
-    let embedded = seen.lock().iter().any(|t| t.contains(MARK));
-    embedded
-}
-
-async fn site_backfill_stored(fx: &Fx) -> bool {
-    let (ctx, _) = ctx_for(fx, None);
-    let id = seed(&ctx, &fx.md, None);
-    seed_chunks(&ctx, &id);
-    let (e, seen) = svc(768);
-    let _ = crate::librarian::indexer::backfill_chunk_vectors(
-        &ctx.catalog,
-        &e,
-        10,
-        None,
-        crate::librarian::indexer::BackfillTarget::SqliteVec,
-        &[],
-    )
-    .await;
-    let embedded = seen.lock().iter().any(|t| t.contains(MARK));
-    embedded
 }
 
 async fn site_doctor(fx: &Fx) -> bool {
@@ -899,9 +733,8 @@ async fn read_door_deny_child() {
     .unwrap();
     let fx = Fx {
         project: Some((home.clone(), home.clone())),
-        walk_root: home.clone(),
+        root: home.clone(),
         md: home.join(".ssh/x.md"),
-        force_include: Some(".ssh/**"),
     };
     assert!(
         write_containment_admits(&fx),
@@ -916,7 +749,7 @@ async fn read_door_deny_child() {
         }
     }
     // `params_path` (#16): an agent-named path gets the deny list only (decision D5).
-    let (ctx, _) = ctx_for(&fx, None);
+    let ctx = ctx_for(&fx);
     let id = control_row(&ctx, &fx, json!({}));
     let r = super::augment::call(
         &ctx,
@@ -1018,6 +851,67 @@ async fn derived_reads_refuse_a_deny_listed_checkout_file(home: &Path) -> Vec<St
     failures
 }
 
+/// A committed document of an opted-in checkout whose directory became a link out of the
+/// repository: the derived index holds the committed text, the layer over the working tree reads
+/// the file through the door and drops the refused document, and no call shows a byte of the
+/// link's target. (The layer's own twin is
+/// `derived::worktree::tests::a_door_refusal_is_a_skip_that_reads_and_stores_nothing_of_the_outside`.)
+// mutation: read the working-tree file in the layer past the door (`std::fs::read`).
+#[tokio::test]
+async fn a_committed_document_whose_directory_became_a_link_out_of_the_repository_shows_nothing_of_its_target(
+) {
+    use crate::librarian::derived::guard::IGNORE_LINE;
+    use crate::librarian::derived::testkit::committed_checkout;
+    use crate::librarian::tools::testfixture::{derived_ctx, plain};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(tmp.path()).unwrap();
+    let repo = base.join("repo");
+    let ignore = format!("{IGNORE_LINE}\n");
+    committed_checkout(
+        &repo,
+        &[
+            (".gitignore", &ignore),
+            (
+                "docs/x.md",
+                "---\nkind: spec\nstatus: active\ntitle: Committed\n---\n# Committed\n\nbody\n",
+            ),
+        ],
+    );
+    let ctx = derived_ctx(plain(&repo), &[]);
+    let before = get::call(&ctx, json!({"id": "x"})).await.unwrap();
+    assert!(
+        !has(&before),
+        "precondition: the committed text is not the marker: {before}"
+    );
+
+    // The outside file is separate from the repository and carries the marker.
+    target(&base.join("out"));
+    std::fs::remove_dir_all(repo.join("docs")).unwrap();
+    ln(base.join("out"), &repo.join("docs"));
+    assert!(
+        std::fs::read_to_string(repo.join("docs/x.md"))
+            .unwrap()
+            .contains(MARK),
+        "precondition: the target is reachable through the link"
+    );
+
+    let got = get::call(&ctx, json!({"id": "x"})).await;
+    assert!(
+        got.as_ref().is_err_and(|e| !has(&format!("{e:#}"))),
+        "get of a refused file names no text of its target: {got:?}"
+    );
+    let listed = find::call(&ctx, json!({})).await.unwrap();
+    assert!(!has(&listed), "find: the target's text came out: {listed}");
+    for args in [json!({"topic": MARK}), json!({"anchor_id": "x"})] {
+        let shown = match context::call(&ctx, args).await {
+            Ok(c) => c.to_string(),
+            Err(e) => format!("{e:#}"),
+        };
+        assert!(!has(&shown), "context: the target's text came out: {shown}");
+    }
+}
+
 /// Each loader of a repository config file, over three spellings of the file: a plain file, an
 /// in-repo link (ADMIT: the bytes are the repository's own) and a link out of the repository
 /// (REFUSE). Each loader's observation is whether the config's content TOOK EFFECT.
@@ -1057,28 +951,6 @@ fn repository_config_files_are_read_only_through_the_door() {
             );
             got != default
         }),
-        (
-            ".codescout/project.toml",
-            "[ignored_paths]\nforce_include = [\"hidden/**\"]\n".to_string(),
-            |p| {
-                std::fs::write(p.join(".gitignore"), "hidden/\n").unwrap();
-                std::fs::create_dir_all(p.join("hidden")).unwrap();
-                std::fs::write(p.join("hidden/y.md"), "# y\n").unwrap();
-                let cat = Catalog::open_in_memory().unwrap();
-                crate::librarian::indexer::index_repo_sync(
-                    &cat,
-                    &rules(),
-                    p,
-                    &globset::GlobSet::empty(),
-                    false,
-                    false,
-                    false,
-                )
-                .unwrap();
-                let id = crate::librarian::ids::artifact_id_from_abs(&p.join("hidden/y.md"));
-                artifact::get(&cat, &id).unwrap().is_some()
-            },
-        ),
         (
             ".codescout/requirements.toml",
             "[[require]]\nkind = \"bug\"\nsections = [\"Zzz configured section\"]\n".to_string(),
@@ -1141,141 +1013,8 @@ fn repository_config_files_are_read_only_through_the_door() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Rows an older walk catalogued (#2): reclaimed, or kept and cleared (decision D4).
+// The operator remedy for a window-fork event in the audit trail.
 // ---------------------------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------------------------
-// Review round 2.
-// ---------------------------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------------------------
-// Review round 3. The premise: a stored row's text is tainted by WHEN it was ingested. A post-fix
-// walk reads only through the door, so only a pre-fix row can hold text from outside, and the
-// reindex judges every stored row of its root on every run (the walk through the door, the
-// reclamation through the door and `stored_path_is_risky`). So the first post-fix reindex of a
-// root is the migration: each test below builds the REAL pre-fix state, runs ONE reindex, and
-// asserts the surface. Before that reindex is the accepted window (issue, Review round 3).
-// ---------------------------------------------------------------------------------------------
-
-/// R3-3: a shadow row of a worktree session is seeded from the main row. After ONE reindex of
-/// the main checkout the main row is cleared, so a shadow seeded from it holds nothing of the
-/// target.
-#[tokio::test]
-async fn a_shadow_seeded_from_a_pre_fix_row_after_one_reindex_holds_nothing_of_it() {
-    let tmp = tempfile::tempdir().unwrap();
-    let b = std::fs::canonicalize(tmp.path()).unwrap();
-    let m = project(&b);
-    target(&b.join("out"));
-    ln(b.join("out/x.md"), &m.join("docs/x.md"));
-    let w = m.join(".worktrees/feat");
-    std::fs::create_dir_all(w.join("docs")).unwrap();
-    std::fs::write(w.join(".git"), "gitdir: ../../.git/worktrees/feat\n").unwrap();
-    ln(b.join("out/x.md"), &w.join("docs/x.md"));
-    let md = m.join("docs/x.md");
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_rules(rules())
-        .with_artifact_store(Arc::new(InMemoryArtifactStore::default()))
-        .with_current_project(Arc::new(
-            crate::librarian::current_project::CurrentProject {
-                abs_path: w.clone(),
-                git_root: w.clone(),
-                main_root: Some(m.clone()),
-                umbrella: None,
-            },
-        ))
-        .build();
-    // The pre-fix row: what a pre-fix walk stored from the target, with history so it is kept.
-    let id = seed(&ctx, &md, Some(&format!("{MARK} title")));
-    ctx.catalog
-        .lock()
-        .conn
-        .execute(
-            "UPDATE artifact SET topic = ?2, tags = ?3, owners = ?4, time_scope = ?5 WHERE id = ?1",
-            rusqlite::params![
-                id,
-                format!("{MARK}topic"),
-                format!("[\"{MARK}tag\"]"),
-                format!("[\"{MARK}owner\"]"),
-                format!("{MARK}timescope")
-            ],
-        )
-        .unwrap();
-    augmentation::upsert(&ctx.catalog.lock(), &aug_row(&id, json!({"note": "mine"}))).unwrap();
-    // ONE post-fix reindex of the main checkout (the worktree session's own reindex skips a
-    // linked worktree, so the main root is walked directly).
-    crate::librarian::indexer::index_repo_sync(
-        &ctx.catalog.lock(),
-        &rules(),
-        &m,
-        &globset::GlobSet::empty(),
-        false,
-        false,
-        false,
-    )
-    .unwrap();
-    // The shadow an earlier worktree session left, seeded from the (now cleared) main row.
-    super::worktree::test_support::seed_shadow(&ctx.catalog.lock(), &ctx, &id);
-    let cat = ctx.catalog.lock();
-    let shadow: Vec<String> = cat
-        .conn
-        .prepare("SELECT COALESCE(title,'') || COALESCE(topic,'') || tags || owners FROM artifact")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .map(|r| r.unwrap())
-        .collect();
-    assert!(shadow.iter().all(|s| !s.contains(MARK)), "{shadow:?}");
-}
-
-// ---------------------------------------------------------------------------------------------
-// Review round 4.
-// ---------------------------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------------------------
-// Review round 5.
-// ---------------------------------------------------------------------------------------------
-
-/// R4-3b, a KNOWN LIMIT kept as an expected failure: the window fork's own event is immutable
-/// (events are append-only by contract) and keeps the pre-fix values; deleting the row it hangs on
-/// cascades it, and the events delete trigger copies its payload into the audit trail. The
-/// operator remedy is in the issue (Review round 4).
-#[tokio::test]
-#[should_panic(expected = "the window fork's payload reached the trail")]
-async fn known_gap_deleting_a_window_forks_row_copies_its_payload_into_the_trail() {
-    let (_tmp, ctx, _id, _w, m) = window_fork().await;
-    crate::librarian::indexer::index_repo_sync(
-        &ctx.catalog.lock(),
-        &rules(),
-        &m,
-        &globset::GlobSet::empty(),
-        false,
-        false,
-        false,
-    )
-    .unwrap();
-    let cat = ctx.catalog.lock();
-    let shadow: String = cat
-        .conn
-        .query_row(
-            "SELECT artifact_id FROM events WHERE kind = 'worktree_fork'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    cat.conn
-        .execute("DELETE FROM artifact WHERE id = ?1", [&shadow])
-        .unwrap();
-    let copied: i64 = cat
-        .conn
-        .query_row(
-            "SELECT COUNT(*) FROM catalog_audit WHERE tbl = 'events' AND op = 'delete' \
-             AND instr(payload, ?1) > 0",
-            [MARK],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(copied, 0, "the window fork's payload reached the trail");
-}
 
 /// The pre-fix main row (stored fields from the target, history so it is kept) and a worktree
 /// session's write to it IN THE WINDOW, which forks it. Returns the context, the main id, the
@@ -1292,7 +1031,6 @@ async fn window_fork() -> (tempfile::TempDir, ToolContext, String, PathBuf, Path
     ln(b.join("out/x.md"), &w.join("docs/x.md"));
     let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
         .with_rules(rules())
-        .with_artifact_store(Arc::new(InMemoryArtifactStore::default()))
         .with_current_project(Arc::new(
             crate::librarian::current_project::CurrentProject {
                 abs_path: w.clone(),
@@ -1324,7 +1062,7 @@ async fn window_fork() -> (tempfile::TempDir, ToolContext, String, PathBuf, Path
 
 /// R5-8: the operator remedy for an existing window-fork event, as the issue states it (run with
 /// the MCP server stopped). Deleting the event writes a delete image holding its payload; that
-/// image is then rewritten IN PLACE, as `elide_values` does, so the trail keeps every `seq`.
+/// image is then rewritten IN PLACE, so the trail keeps every `seq`.
 #[tokio::test]
 async fn the_window_fork_remedy_rewrites_the_audit_payload_in_place() {
     let (_tmp, ctx, _id, _w, _m) = window_fork().await;

@@ -11,8 +11,6 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use super::call;
-use crate::librarian::artifact_store::test_support::InMemoryArtifactStore;
-use crate::librarian::artifact_store::ArtifactVectorStore;
 use crate::librarian::catalog::artifact;
 use crate::librarian::catalog::{chunk, Catalog};
 use crate::librarian::derived::chunk::build_chunks;
@@ -85,8 +83,7 @@ struct Fx {
 
 /// An opted-in checkout of `files`, its old catalog holding a row for each of `old`, and a derived
 /// store holding, for each `(rel, distance)` of `staged`, every chunk of `rel` at that distance.
-/// No old artifact store: a call that fell to the old semantic path is refused for the missing
-/// backend, so an answer is the derived path's.
+/// No old catalog path ranks: an answer is the derived path's.
 async fn fx(files: &[(&str, &str)], old: &[&str], staged: &[(&str, f32)]) -> Fx {
     fx_with(files, old, staged, InMemoryDerivedStore::new()).await
 }
@@ -145,7 +142,7 @@ fn included(v: &Value) -> Vec<String> {
 
 /// The topic's candidates are the derived hits' old ids, nearest first: the nearest document leads
 /// the pack, whatever its path sorts to, and the field naming dropped hits is present and zero.
-// mutation: read the old catalog's semantic path (refused here: no artifact store); sort the derived
+// mutation: sort the derived
 // hits by path; build the candidates from the derived ids instead of the old ones.
 #[tokio::test]
 async fn topic_candidates_come_from_the_derived_vectors_when_opted_in() {
@@ -266,30 +263,15 @@ async fn fifty_one_hits_pack_fifty_and_report_the_cap() {
 }
 
 /// A context over the opted-in checkout at `root` with an embedder and no derived vector store,
-/// the old artifact store holding one chunk per file of `files` at the vector of its position: a
-/// topic that took the old store's ranking would find them, one that reads the index does not.
+/// the old catalog holding one row and its chunks per file of `files`: a topic that read the old
+/// catalog would find them, one that reads the index does not.
 async fn old_path_ctx(root: &Path, files: &[&str]) -> ToolContext {
     let cat = Catalog::open_in_memory().unwrap();
-    let store = InMemoryArtifactStore::default();
-    for (i, rel) in files.iter().enumerate() {
+    for rel in files {
         let row = old_row(root, rel);
         artifact::upsert(&cat, &row).unwrap();
         let text = std::fs::read_to_string(root.join(rel)).unwrap();
-        let chunks =
-            chunk::replace_chunks(&cat, &row.id, &build_chunks(&row.id, &text, 2048, 0)).unwrap();
-        for c in &chunks {
-            store
-                .upsert(
-                    &root.to_string_lossy(),
-                    &c.chunk_id,
-                    &c.artifact_id,
-                    // Off the query's axis by a distance of its own: the old store ranks by
-                    // cosine, which ties every vector on one axis.
-                    &[1.0, 0.1 * (i + 1) as f32],
-                )
-                .await
-                .unwrap();
-        }
+        chunk::replace_chunks(&cat, &row.id, &build_chunks(&row.id, &text, 2048, 0)).unwrap();
     }
     TestToolContextBuilder::new(cat)
         .with_root(Root {
@@ -298,14 +280,12 @@ async fn old_path_ctx(root: &Path, files: &[&str]) -> ToolContext {
         })
         .with_current_project(Arc::new(plain(root)))
         .with_embedding(embedding())
-        .with_artifact_store(Arc::new(store))
         .build()
 }
 
 /// Without a derived vector store a topic on an opted-in checkout is a title/topic substring over
-/// the index and never the old artifact store's ranking.
-// mutation: rank by the old artifact store whenever the derived context holds no derived vector
-// store.
+/// the index and never a ranking of the old catalog.
+// mutation: read the old catalog whenever the derived context holds no derived vector store.
 #[tokio::test]
 async fn without_a_derived_vector_store_the_topic_is_a_substring_over_the_index() {
     let doc = |t: &str| md("spec", "active", t, "");

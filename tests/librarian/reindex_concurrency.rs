@@ -196,7 +196,6 @@ async fn assert_reindex_concurrency(set_to: Option<usize>, expected_peak: usize)
         }),
         rules: Arc::new(vec![]),
         embedding: Some(Arc::new(service)),
-        artifact_store: None,
         derived_vectors: Some(Arc::new(OneStore(store.clone()))),
         current_project: Some(Arc::new(CurrentProject {
             abs_path: root.clone(),

@@ -102,7 +102,6 @@ pub fn checkout_ctx(root: PathBuf, name: &str) -> ToolContext {
         tool_timeout_secs: codescout::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
         write_lock_timeout_secs: codescout::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
         embedding: None,
-        artifact_store: None,
         derived_vectors: None,
         current_project: Some(Arc::new(CurrentProject {
             abs_path: root.clone(),

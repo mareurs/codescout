@@ -193,9 +193,7 @@ impl ReadDoor {
     ///
     /// A stored path that is the lossy (U+FFFD) record of a name that is not valid UTF-8 is judged
     /// like any missing path, not refused: refusing it hid every ordinary file below a non-UTF-8
-    /// name (review round 3, R3-6). Its text is judged where it was ingested: the walk read the
-    /// real name through this door, and a pre-fix row is judged by the reindex's removal predicate
-    /// ([`Self::stored_path_is_risky`]).
+    /// name.
     pub(crate) fn refusal(&self, path: &Path) -> Option<anyhow::Error> {
         let real = match std::fs::canonicalize(path) {
             Ok(r) => r,
@@ -214,39 +212,6 @@ impl ReadDoor {
             }
         };
         self.judge(path, &real).err()
-    }
-
-    /// May a STORED row at `path` hold text from outside its repository? The reindex asks this of
-    /// every row it removes or keeps, and elides the audit values of a risky one (the invariant in
-    /// `indexer::index_repo_sync`). True when any of these holds:
-    ///
-    /// * the door refuses the path now ([`Self::refusal`]);
-    /// * a component of the path below its door root is a symbolic link that DANGLES, the leaf or
-    ///   any parent directory: where it pointed when the row was read cannot be judged (review
-    ///   round 3, R3-1: a pre-fix row below a directory link whose target was removed);
-    /// * the path is the lossy (U+FFFD) record of a name that is not valid UTF-8 and names nothing
-    ///   (round 2, R2-2): the file it was read from cannot be found to be judged.
-    ///
-    /// Not risky: a path that crosses only links that resolve inside the root and off the
-    /// deny-list. Such a link is a second name for a repository file (round 3, R3-7).
-    pub(crate) fn stored_path_is_risky(&self, path: &Path) -> bool {
-        if self.refusal(path).is_some() {
-            return true;
-        }
-        let names_nothing = std::fs::symlink_metadata(path).is_err();
-        if names_nothing && path.to_string_lossy().contains('\u{FFFD}') {
-            return true;
-        }
-        let root = crate::librarian::util::door_root(&self.roots, path);
-        path.ancestors()
-            .take_while(|a| match &root {
-                Some(r) => a.starts_with(r) && a != r,
-                None => a.parent().is_some(),
-            })
-            .any(|a| {
-                std::fs::symlink_metadata(a).is_ok_and(|m| m.file_type().is_symlink())
-                    && std::fs::canonicalize(a).is_err()
-            })
     }
 
     /// The judgement, on the path the OS resolved (`real`), against the root the SPELLING names.
@@ -322,8 +287,8 @@ pub(crate) const ROW_FIELDS_FROM_FILE: &[&str] = &[
     "time_scope",
 ];
 
-/// Does `row` still hold values a walk took from its file? `false` for a row the indexer cleared
-/// (`kind`/`status` `unknown`, everything else empty), which then has nothing to leak.
+/// Does `row` still hold values taken from its file? `false` for a cleared row (`kind`/`status`
+/// `unknown`, everything else empty), which then has nothing to leak.
 pub(crate) fn holds_file_values(row: &crate::librarian::preview::row::ArtifactRow) -> bool {
     row.title.is_some()
         || !row.owners.is_empty()
@@ -357,12 +322,6 @@ pub(crate) fn withhold_row_fields(obj: &mut serde_json::Value, why: &anyhow::Err
     obj["withheld"] = serde_json::json!(format!("{why:#}"));
 }
 
-/// The door for a catalog-level reader, which takes no `ToolContext`: the managed roots armed on
-/// the catalog (`Catalog::write_roots`, which only a test arms), or none, in which case each path
-/// is judged against the repository it spells.
-pub(crate) fn for_catalog(cat: &crate::librarian::catalog::Catalog) -> ReadDoor {
-    ReadDoor::new(cat.write_roots())
-}
 /// The door for a reader that holds only a PROJECT root (a project config file, a policy file):
 /// the active-project part of `tools::managed_roots`, the project's git root first and then the
 /// project itself, so a file such a reader names is judged as every other site would judge it.
@@ -530,9 +489,8 @@ pub(crate) fn same_file(_opened: &std::fs::Metadata, _real: &Path) -> anyhow::Re
     Ok(())
 }
 
-/// Is `row` exactly what `indexer::clear_kept_row` leaves: no file values, no content hash, no
-/// mtime? A walk always records a hash and an mtime for a file it read, so an indexed row is never
-/// mistaken for a cleared one.
+/// Is `row` exactly a cleared row: no file values, no content hash, no mtime? A row of a file that
+/// was read always has a hash and an mtime, so it is never mistaken for a cleared one.
 #[cfg(test)]
 pub(crate) fn cleared_by_the_read_door(row: &crate::librarian::preview::row::ArtifactRow) -> bool {
     !holds_file_values(row) && row.file_sha256.is_empty() && row.file_mtime == 0
@@ -1686,7 +1644,7 @@ fn after() -> &'static str { std::fs::File::open(q); "" }
     }
 
     /// Each field a walk takes from the file is, alone, enough for a row to "hold file values"; a
-    /// row the indexer cleared (`kind`/`status` `unknown`, everything else empty) holds none.
+    /// cleared row (`kind`/`status` `unknown`, everything else empty) holds none.
     #[test]
     fn any_one_file_field_is_enough_to_hold_file_values() {
         use crate::librarian::preview::row::ArtifactRow;
@@ -1753,59 +1711,22 @@ fn after() -> &'static str { std::fs::File::open(q); "" }
         assert!(!super::cleared_by_the_read_door(&titled));
     }
 
-    /// Review rounds 2 and 3 (R2-2, R3-6): a stored path holding U+FFFD that names no file is the
-    /// lossy record of a non-UTF-8 name. The door does not refuse it at read time (that hid every
-    /// ordinary file below such a name), but the reindex's removal predicate calls it risky. A real
-    /// file whose name holds U+FFFD is judged as any other, and a plain missing path is neither.
+    /// A stored path holding U+FFFD that names no file is the lossy record of a non-UTF-8 name.
+    /// The door does not refuse it at read time (that hid every ordinary file below such a name).
+    /// A real file whose name holds U+FFFD is judged as any other, and a plain missing path is
+    /// not refused either.
     #[cfg(unix)]
     #[test]
-    fn a_lossy_stored_path_is_risky_but_not_refused() {
+    fn a_lossy_stored_path_is_not_refused() {
         let t = tempfile::tempdir().unwrap();
         let root = canon(t.path()).join("repo");
         std::fs::create_dir_all(root.join(".git")).unwrap();
         let door = ReadDoor::new(vec![root.clone()]);
-        let lossy = root.join("d\u{FFFD}/x.md");
-        assert!(door.refusal(&lossy).is_none());
-        assert!(door.stored_path_is_risky(&lossy));
+        assert!(door.refusal(&root.join("d\u{FFFD}/x.md")).is_none());
         std::fs::create_dir_all(root.join("e\u{FFFD}")).unwrap();
         std::fs::write(root.join("e\u{FFFD}/x.md"), "ok").unwrap();
         assert!(door.refusal(&root.join("e\u{FFFD}/x.md")).is_none());
-        assert!(!door.stored_path_is_risky(&root.join("e\u{FFFD}/x.md")));
         assert!(door.refusal(&root.join("never-existed.md")).is_none());
-        assert!(!door.stored_path_is_risky(&root.join("never-existed.md")));
-    }
-
-    /// Review round 3, R3-1 and R3-7: a link at ANY component below the root makes a stored path
-    /// risky when it dangles (leaf or parent directory) or resolves out; one that resolves inside the
-    /// root does not.
-    #[cfg(unix)]
-    #[test]
-    fn a_stored_path_is_risky_below_a_dangling_or_outward_link_at_any_component() {
-        let t = tempfile::tempdir().unwrap();
-        let base = canon(t.path());
-        let root = base.join("repo");
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        std::fs::create_dir_all(root.join("real")).unwrap();
-        std::fs::write(root.join("real/x.md"), "ok").unwrap();
-        std::fs::create_dir_all(base.join("out")).unwrap();
-        let door = ReadDoor::new(vec![root.clone()]);
-        // A parent directory link that dangles: the leaf below it names nothing.
-        std::os::unix::fs::symlink(base.join("gone-dir"), root.join("dangling-dir")).unwrap();
-        assert!(door.refusal(&root.join("dangling-dir/x.md")).is_none());
-        assert!(door.stored_path_is_risky(&root.join("dangling-dir/x.md")));
-        // A leaf link that dangles, inside the root.
-        std::os::unix::fs::symlink(root.join("nowhere.md"), root.join("dangling.md")).unwrap();
-        assert!(door.stored_path_is_risky(&root.join("dangling.md")));
-        // A parent link out of the root, leaf missing.
-        std::os::unix::fs::symlink(base.join("out"), root.join("out-dir")).unwrap();
-        assert!(door.stored_path_is_risky(&root.join("out-dir/x.md")));
-        // Links that resolve inside the root, leaf and parent: a second name, not a risk.
-        std::os::unix::fs::symlink(root.join("real"), root.join("alias-dir")).unwrap();
-        std::os::unix::fs::symlink(root.join("real/x.md"), root.join("alias.md")).unwrap();
-        assert!(!door.stored_path_is_risky(&root.join("alias-dir/x.md")));
-        assert!(!door.stored_path_is_risky(&root.join("alias.md")));
-        // A plain vanished path is an ordinary vanished row.
-        assert!(!door.stored_path_is_risky(&root.join("real/gone.md")));
     }
 }
 

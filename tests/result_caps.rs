@@ -119,7 +119,7 @@
 //! - a tracked `src/**.rs` unreadable → same phantom-path mutation → same
 //!   message, at this test's own loop.
 //! - a pinned `.next().await` drain reported → put ONE space before `.await` on
-//!   `src/librarian/indexer.rs:918` → `src/librarian/indexer.rs:918 is a
+//!   `src/librarian/tools/reindex_derived.rs:392` → `src/librarian/tools/reindex_derived.rs:392 is a
 //!   `.next().await` stream drain, not a cap …`. `cargo fmt` normalises that
 //!   space away (verified on that line), so no formatted tree can hold it; the
 //!   fixture twin is
@@ -1009,7 +1009,7 @@ fn truncation_sites_ignores_stream_next_which_is_iteration_not_capping() {
     assert!(
         truncation_sites(src, "src/x.rs").is_empty(),
         "`stream.next().await` drains an async stream — it caps nothing. \
-         src/librarian/indexer.rs:918,1051 are exactly this and must stay \
+         src/librarian/tools/reindex_derived.rs:392 is exactly this and must stay \
          silent, or the gate cries wolf where the real member (a bare \
          `.next()` on a chunk iterator) was one line away"
     );
@@ -1090,7 +1090,7 @@ fn truncation_sites_reports_a_next_await_written_with_a_space_before_await_known
     // 2026-09-03 (see this file's header): the `.next().await` exclusion is a
     // byte-substring test, so ONE space between the call and the `.await`
     // defeats it and the drain is reported as a cap. Writing that space onto
-    // `src/librarian/indexer.rs:918` is exactly what drove
+    // `src/librarian/tools/reindex_derived.rs:392` is exactly what drove
     // `truncation_sites_reach_the_real_corpus`'s drain assertion red.
     //
     // Not a live defect: `cargo fmt` — the FIRST gate command — rewrites
@@ -1442,18 +1442,14 @@ fn truncation_sites_reach_the_real_corpus() {
         all_sites.extend(truncation_sites(&src, &file));
     }
 
-    // `.next().await` on a stream is iteration, not capping — these two
-    // real drain sites must never be reported.
-    for (file, line) in [
-        ("src/librarian/indexer.rs", 918usize),
-        ("src/librarian/indexer.rs", 1051usize),
-    ] {
-        assert!(
-            !all_sites.iter().any(|s| s.file == file && s.line == line),
-            "{file}:{line} is a `.next().await` stream drain, not a cap — \
-             truncation_sites must not report it"
-        );
-    }
+    // `.next().await` on a stream is iteration, not capping — this
+    // real drain site must never be reported.
+    let (file, line) = ("src/librarian/tools/reindex_derived.rs", 392usize);
+    assert!(
+        !all_sites.iter().any(|s| s.file == file && s.line == line),
+        "{file}:{line} is a `.next().await` stream drain, not a cap — \
+         truncation_sites must not report it"
+    );
 
     // A real, unambiguous `.truncate(` cap site must be found by exact
     // file:line — proof this instrument reaches production code, not only

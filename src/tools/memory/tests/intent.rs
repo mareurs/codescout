@@ -863,7 +863,6 @@ mod with_a_doc_tool {
     use super::*;
 
     use crate::librarian::adapter::adapters_for;
-    use crate::librarian::artifact_store::test_support::InMemoryArtifactStore;
     use crate::librarian::catalog::Catalog;
     use crate::librarian::derived_vectors::test_support::{
         InMemoryDerivedFactory, InMemoryDerivedStore,
@@ -1557,8 +1556,7 @@ mod with_a_doc_tool {
                 name: "r".into(),
                 path: wt.to_path_buf(),
             })
-            .with_embedding(Arc::new(EmbeddingService::new(Arc::new(UnitEmbedder))))
-            .with_artifact_store(Arc::new(InMemoryArtifactStore::default()));
+            .with_embedding(Arc::new(EmbeddingService::new(Arc::new(UnitEmbedder))));
         let doc = adapters_for(Arc::new(builder.build()))
             .into_iter()
             .find(|t| t.name() == "doc")

@@ -28,8 +28,8 @@ const PROGRESS_SCOPE: &str = "derived";
 
 /// What the derived phase did. Serialised as the `reindex` output field `derived_embed`.
 ///
-/// `chunks` counts the chunks with text to embed (a blank chunk is skipped, as the old embed
-/// queue skips it); each of them is `embedded`, `from_cache`, `up_to_date`, or named in `errors`.
+/// `chunks` counts the chunks with text to embed (a blank chunk is skipped); each of them is
+/// `embedded`, `from_cache`, `up_to_date`, or named in `errors`.
 /// `embedded` counts the vectors the embedder made and `from_cache` those the vector cache
 /// supplied, both once they landed in the store. `removed` counts the vectors of chunks that are
 /// gone, dropped from the store. `cache` is named only when the vector cache could not be opened
@@ -111,7 +111,7 @@ fn embed_items(
         }
         let by_token = match door.text(&root.join(&chunk.rel_path)) {
             Ok(text) => {
-                // Over the body, as the old embed queue builds it: the frontmatter holds no entry.
+                // Over the body: the frontmatter holds no entry.
                 let body = crate::librarian::frontmatter::parse(&text)
                     .map(|(_, body)| body)
                     .unwrap_or(text.as_str());
@@ -782,6 +782,36 @@ mod tests {
             "a mid-entry chunk embeds with its entry's title: {:?}",
             fx.emb.seen()
         );
+    }
+
+    /// A blank chunk (the empty section before a body's first heading) is never an embed input,
+    /// and the chunks after it still land: the embedder bails a whole batch on one empty input.
+    // mutation: stop skipping the blank chunk in `embed_items`.
+    #[tokio::test]
+    async fn a_blank_chunk_is_never_sent_to_the_embedder_and_the_rest_still_land() {
+        let fx = fx();
+        let d = fx.derived(project_args()).await;
+        let fresh = crate::librarian::derived::reader::open_fresh(&fx.root).unwrap();
+        let contents: Vec<String> = fresh
+            .conn
+            .prepare("SELECT content FROM chunk")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let blank = contents.iter().filter(|c| c.trim().is_empty()).count();
+        assert!(
+            blank >= 1,
+            "the fixture must hold a blank chunk, or this test proves nothing: {contents:?}"
+        );
+        assert!(
+            fx.emb.seen().iter().all(|t| !t.trim().is_empty()),
+            "a blank text reached the embedder: {:?}",
+            fx.emb.seen()
+        );
+        assert_eq!(n(&d, "embedded"), contents.len() - blank, "{d}");
+        assert_eq!(fx.stored(), fx.live());
     }
 
     #[tokio::test]
@@ -2030,5 +2060,62 @@ mod tests {
         assert!(store.recreated().is_empty(), "{d}");
         assert!(errors(&d).is_empty(), "{d}");
         assert_eq!(n(&d, "embedded"), n(&d, "chunks"), "{d}");
+    }
+
+    /// The probe vector is compatibility information: the cache holds the chunks and not the probe.
+    // mutation: make `probe_dimensions` embed through `embed_artifact_cached`.
+    #[tokio::test]
+    async fn the_dimension_probe_is_not_cached() {
+        let store = Arc::new(InMemoryDerivedStore::new().with_dimension(4));
+        let emb = CountingEmbedder::learning(8);
+        let ledger = ledger(2);
+        let (_tmp, root) = opted_in(&[("docs/notes.md", NOTES), ("docs/ledger.md", &ledger)]);
+        let cache = Arc::new(VectorCache::in_memory());
+        let ctx = ctx_for(
+            plain(&root),
+            service(&emb, &cache, "test-model"),
+            Some(store),
+            Catalog::open_in_memory().unwrap(),
+        );
+        let v = super::super::reindex::call(&ctx, project_args())
+            .await
+            .unwrap();
+        let d = &v["derived_embed"];
+        let probes = emb
+            .seen()
+            .iter()
+            .filter(|t| t.contains("derived dimension probe"))
+            .count();
+        assert_eq!(probes, 1, "the run probed once: {:?}", emb.seen());
+        assert_eq!(cache.len(), n(d, "chunks"), "{d}");
+    }
+
+    /// A directory that became a link out of the repository gives the embedder none of the outside
+    /// files' text: the working-tree layer reads through the door and drops the refused documents,
+    /// so the phase has no chunk of them to embed, and the entry titles `embed_items` reads from
+    /// the working tree are asked of the same door.
+    // mutation: read the working-tree files in the layer (`derived::worktree::read_present`) with
+    // `std::fs::read` instead of through the door.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_embedder_is_given_no_text_of_a_file_outside_the_repository() {
+        const OUTSIDE: &str = "OUTSIDE-TITLE-7d1";
+        let fx = fx();
+        // The outside copy of the ledger names its long entry `OUTSIDE`: a read of it past the
+        // door would put that title on the continuation chunk's embed text.
+        let outside = fx.root.parent().unwrap().join("outside-docs");
+        std::fs::create_dir_all(&outside).unwrap();
+        let ledger = ledger(2).replace("the long entry", OUTSIDE);
+        std::fs::write(outside.join("ledger.md"), ledger).unwrap();
+        std::fs::remove_dir_all(fx.root.join("docs")).unwrap();
+        std::os::unix::fs::symlink(&outside, fx.root.join("docs")).unwrap();
+
+        let d = fx.derived(project_args()).await;
+        assert_eq!(n(&d, "chunks"), 0, "{d}");
+        assert!(
+            fx.emb.seen().iter().all(|t| !t.contains(OUTSIDE)),
+            "text of the outside file reached the embedder: {:?}",
+            fx.emb.seen()
+        );
     }
 }

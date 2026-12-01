@@ -154,7 +154,7 @@ const MOVED: &[(&str, &str)] = &[
     ("fn rekey_ledger_text", "src/librarian/text/rekey.rs"),
     ("fn rekey_sidecar", "src/librarian/text/rekey.rs"),
     // `chunk.rs`: the pure chunk builder. The database half (`replace_chunks`, `chunks_for`) and
-    // `ChunkGrain` (read by the indexer, no moved item takes it) stay.
+    // `ChunkGrain` (no moved item takes it) stay.
     ("struct ChunkRow", "src/librarian/derived/chunk.rs"),
     ("fn build_chunks", "src/librarian/derived/chunk.rs"),
     ("fn build_single_chunk", "src/librarian/derived/chunk.rs"),
@@ -246,9 +246,7 @@ fn moved_items_are_defined_outside_the_catalog_directory() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// The vector backend selector is `derived_vectors.rs`'s: the artifact store, which E8 deletes
-/// with the catalog, defines none of it. A definition line for one of these items in
-/// `artifact_store.rs` would bring the dependency back.
+/// The vector backend selector is defined once, in `derived_vectors.rs`.
 #[test]
 fn the_vector_backend_selector_is_defined_in_derived_vectors() {
     const SELECTOR: &[&str] = &[
@@ -261,8 +259,6 @@ fn the_vector_backend_selector_is_defined_in_derived_vectors() {
     let root = repo_root();
     let home = std::fs::read_to_string(root.join("src/librarian/derived_vectors.rs"))
         .expect("derived_vectors.rs reads");
-    let store = std::fs::read_to_string(root.join("src/librarian/artifact_store.rs"))
-        .expect("artifact_store.rs reads");
 
     let mut failures = Vec::new();
     for kind_and_name in SELECTOR {
@@ -273,11 +269,40 @@ fn the_vector_backend_selector_is_defined_in_derived_vectors() {
                 "`{kind_and_name}`: src/librarian/derived_vectors.rs holds {in_home} definition lines, expected 1"
             ));
         }
-        let in_store = pattern.find_iter(&store).count();
-        if in_store != 0 {
-            failures.push(format!(
-                "`{kind_and_name}`: src/librarian/artifact_store.rs holds {in_store} definition lines, expected 0"
-            ));
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The old write side is gone: `indexer.rs` (the walk) and `artifact_store.rs` (the vector store
+/// of the old catalog) do not exist, and no file under `src/librarian/` names the store trait
+/// `ArtifactVectorStore`. A file or a name that comes back would bring the old write path back.
+#[test]
+fn the_old_write_side_files_are_gone() {
+    let root = repo_root();
+    let librarian = root.join("src/librarian");
+    let mut failures = Vec::new();
+    for gone in ["indexer.rs", "artifact_store.rs"] {
+        if librarian.join(gone).exists() {
+            failures.push(format!("src/librarian/{gone} exists; it is deleted"));
+        }
+    }
+
+    let mut files = Vec::new();
+    rust_files_below(&librarian, &mut files);
+    assert!(
+        !files.is_empty(),
+        "no `.rs` file found under src/librarian/: the guard would pass for nothing"
+    );
+    for file in &files {
+        let text = std::fs::read_to_string(file).expect("a librarian file reads");
+        for (number, line) in text.lines().enumerate() {
+            if line.contains("ArtifactVectorStore") {
+                failures.push(format!(
+                    "{}:{}: names `ArtifactVectorStore`",
+                    file.strip_prefix(&root).unwrap_or(file).display(),
+                    number + 1
+                ));
+            }
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
