@@ -67,28 +67,28 @@ These gates are non-negotiable. There are no exceptions.
 ## Phase 0: Embedding Model Selection
 
 The `onboarding` tool has already written a recommended model to `.codescout/project.toml`
-based on your system hardware. This model is used by **memory storage / recall only** —
-code search uses the retrieval stack, configured through environment variables
-(`CODESCOUT_VECTOR_BACKEND`, `CODESCOUT_EMBEDDER_URL`). If `search_by_description` already
-works, you can skip Phase 0/1 unless they want semantic memories.
+based on your system hardware. Memory recall and code search both read this model. The
+environment variables `CODESCOUT_EMBEDDING_MODEL` and `CODESCOUT_EMBEDDING_URL` override
+it. If `search_by_description` already works, you can skip Phase 0/1 unless they want
+semantic memories.
 
 Use the `model_options` array from the Gathered Project Data below to build the menu.
 Use the `hardware` field for the one-line system summary.
 
 Present this to the user:
 
-> **Choose an embedding model for semantic memories.**
+> **Choose an embedding model.**
 >
 > Based on your system ({hardware.cpu_cores} CPU cores
 > {if hardware.gpu: ", {hardware.gpu.name}"}
 > {if hardware.ollama_available: ", Ollama running" else: ", no Ollama detected"}):
 >
 > {for i, opt in model_options:}
-> {i+1}. {if opt.recommended: "★ "}`{opt.id}` — {opt.dims}d, {opt.context_tokens}-token context
+> {i+1}. {if opt.recommended: "★ "}`{opt.label}` — {opt.dims}d, {opt.context_tokens}-token context
 >    {opt.reason}{if opt.recommended: " ← **Recommended**"}{if not opt.available: " *(not currently available)*"}
 > {end}
 >
-> Press Enter to accept [1], or type a number to choose a different option.
+> Press Enter to accept the ★ option, or type a number to choose a different one.
 >
 > **Tip:** For multi-project workspaces, running a dedicated embedding server is
 > recommended over the bundled model. Set `url` in `.codescout/project.toml` to
@@ -96,11 +96,11 @@ Present this to the user:
 
 Wait for the user's response, then:
 
-- **User presses Enter or types 1:** The config is already correct — proceed to Phase 1.
-- **User types 2, 3, etc.:** Call `edit_file` on `.codescout/project.toml`.
-  Change the `model` line to the selected option's ID. If the option is `url`,
-  ask the user for their server URL and add both `model` and `url` fields.
-  Confirm the edit, then proceed to Phase 1.
+- **User presses Enter or types the ★ number:** The config is already correct — proceed to Phase 1.
+- **User types another number:** Call `edit_file` on `.codescout/project.toml`.
+  Write the option's target into `[embeddings]`: a model target sets `model`;
+  a server target sets `url` and `model`. If its `url` is null, ask the user for
+  their server URL. Confirm the edit, then proceed to Phase 1.
 - **User types a custom model string:** Use that string directly in the `edit_file` call.
   If it looks like a URL, suggest adding it as `url` instead.
 

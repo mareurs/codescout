@@ -489,7 +489,7 @@ pub(crate) fn build_subagent_preamble() -> String {
     s.push_str("You are an onboarding subagent for codescout. ");
     s.push_str("Your job is to thoroughly explore this codebase and write project memories ");
     s.push_str("that will be used by every future session.\n\n");
-    s.push_str("FIRST ACTION: Call workspace(action=\"activate\", path=\".\", read_only=false) to initialize the ");
+    s.push_str("FIRST ACTION: Call workspace(action=\"activate\", path=\".\") to initialize the ");
     s.push_str("project context. All subsequent tool calls depend on this.\n\n");
     s.push_str("Then follow the exploration and memory-writing instructions below exactly.\n\n");
     s.push_str("---\n\n");
@@ -637,7 +637,7 @@ pub(crate) fn build_prompt_refresh_subagent_prompt(memory_topics: &[String]) -> 
 System prompt refresh — the stored onboarding version is behind the current codescout version.
 
 Steps:
-1. workspace(action=\"activate\", path=\".\", read_only=false) — enable writes
+1. workspace(action=\"activate\", path=\".\") — initialize the project context
 2. Read each project memory that contributes to the system prompt:
 {memory_reads}
 3. Read the current system-prompt.md (if it exists) for Entry Points structure only — do NOT copy tool navigation examples from it, as those may be stale

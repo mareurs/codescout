@@ -884,14 +884,39 @@ pub(crate) const RAW_ONBOARDING_PROMPT: &str =
 const RAW_WORKSPACE_ONBOARDING_PROMPT: &str = include_str!("workspace_onboarding_prompt.md");
 const MEMORY_TEMPLATES: &str = include_str!("memory-templates.md");
 
-/// Load a prompt with `{{include: memory-templates.md}}` markers substituted.
+/// The heading that starts the workspace-scope part of `memory-templates.md`.
+const WORKSPACE_SCOPE_HEADING: &str = "## Workspace-Scope Memories";
+
+/// The one workspace-scope template a single project uses: the system prompt.
+const SYSTEM_PROMPT_TEMPLATE_HEADING: &str = "### workspace-scope: system-prompt";
+
+/// The templates a single-project onboarding writes: the project-scope ones, and the
+/// system-prompt template (a single project is its own workspace for that file). The other
+/// workspace-scope templates describe cross-project memories that a single project never writes.
+fn single_project_templates() -> String {
+    let (project_part, workspace_part) = MEMORY_TEMPLATES
+        .split_once(WORKSPACE_SCOPE_HEADING)
+        .expect("memory-templates.md has a workspace-scope part");
+    let system_prompt = workspace_part
+        .find(SYSTEM_PROMPT_TEMPLATE_HEADING)
+        .map(|at| &workspace_part[at..])
+        .expect("memory-templates.md has the workspace-scope system-prompt template");
+    format!("{project_part}{system_prompt}")
+}
+
+/// Load a prompt with `{{include: memory-templates.md}}` markers substituted. The
+/// single-project prompt gets the templates a single project writes (`single_project_templates`);
+/// the workspace prompt gets all of them.
 pub fn load_prompt(name: &str) -> String {
-    let raw = match name {
-        "onboarding_prompt.md" => RAW_ONBOARDING_PROMPT,
-        "workspace_onboarding_prompt.md" => RAW_WORKSPACE_ONBOARDING_PROMPT,
+    match name {
+        "onboarding_prompt.md" => {
+            RAW_ONBOARDING_PROMPT.replace(INCLUDE_MARKER, &single_project_templates())
+        }
+        "workspace_onboarding_prompt.md" => {
+            RAW_WORKSPACE_ONBOARDING_PROMPT.replace(INCLUDE_MARKER, MEMORY_TEMPLATES)
+        }
         other => panic!("unknown prompt: {other}"),
-    };
-    raw.replace(INCLUDE_MARKER, MEMORY_TEMPLATES)
+    }
 }
 
 /// Context for building the onboarding prompt.
@@ -1202,6 +1227,97 @@ mod tests {
             !workspace.contains("{{include: memory-templates.md}}"),
             "include marker should be substituted in workspace prompt"
         );
+    }
+
+    #[test]
+    fn single_project_prompt_carries_only_the_templates_a_single_project_writes() {
+        let single = load_prompt("onboarding_prompt.md");
+        let workspace = load_prompt("workspace_onboarding_prompt.md");
+        for kept in [
+            "### project-scope: gotchas",
+            "### workspace-scope: system-prompt",
+        ] {
+            assert!(single.contains(kept), "single-project prompt lost {kept}");
+        }
+        for cut in [
+            "## Workspace-Scope Memories",
+            "### workspace-scope: architecture",
+            "### workspace-scope: gotchas",
+        ] {
+            assert!(
+                !single.contains(cut),
+                "single-project prompt must not carry the workspace-only template {cut}"
+            );
+            assert!(
+                workspace.contains(cut),
+                "the workspace prompt must still carry {cut}"
+            );
+        }
+    }
+
+    /// The Phase 0 menu names fields of each model option. A field the options JSON does not
+    /// have makes the agent print an empty or invented value, and no other test reads those names.
+    #[test]
+    fn phase_0_menu_names_only_fields_a_model_option_has() {
+        let option = crate::hardware::ModelOption {
+            target: crate::hardware::OptionTarget::Model {
+                model: "local:x".into(),
+            },
+            label: "x".into(),
+            dims: 1,
+            context_tokens: 1,
+            reason: "r".into(),
+            available: true,
+            recommended: true,
+        };
+        let json = serde_json::to_value(&option).unwrap();
+        let prompt = load_prompt("onboarding_prompt.md");
+        let phase_0 = prompt
+            .split("## Phase 0: Embedding Model Selection")
+            .nth(1)
+            .and_then(|rest| rest.split("## Phase 1").next())
+            .expect("the prompt has a Phase 0 section");
+        let mut named = Vec::new();
+        for part in phase_0.split("opt.").skip(1) {
+            let field: String = part
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            named.push(field);
+        }
+        assert!(
+            named.len() >= 4,
+            "the menu should name the option fields; found {named:?}"
+        );
+        for field in &named {
+            assert!(
+                json.get(field).is_some(),
+                "Phase 0 names `opt.{field}`, which a ModelOption does not serialize: {json}"
+            );
+        }
+    }
+
+    /// `workspace(action="activate")` ignores `read_only`: every activation is read-write. A prompt
+    /// that orders it tells the subagent a switch exists.
+    #[test]
+    fn no_onboarding_prompt_orders_a_read_only_switch_on_activate() {
+        for (name, text) in [
+            ("single-project prompt", load_prompt("onboarding_prompt.md")),
+            (
+                "workspace prompt",
+                load_prompt("workspace_onboarding_prompt.md"),
+            ),
+            ("subagent preamble", builders::build_subagent_preamble()),
+            (
+                "refresh prompt",
+                builders::build_prompt_refresh_subagent_prompt(&[]),
+            ),
+        ] {
+            assert!(
+                !text.contains("read_only=false"),
+                "the {name} orders read_only=false on activate, which the tool ignores"
+            );
+        }
     }
 
     #[test]

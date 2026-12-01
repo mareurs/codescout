@@ -5102,8 +5102,9 @@ fn system_prompt_points_to_tool_guide_resource() {
     // ONBOARDING_VERSION so a bump cannot be silent — it must be paired with an edit here.
     // Bumping is required when the `onboarding_prompt` surface changes, because already-
     // onboarded projects cache the rendered prompt; see src/prompts/README.md.
-    // Version 38 advertises search_by_description and its document-inclusive default.
-    assert_eq!(ONBOARDING_VERSION, 38);
+    // Version 39: the Phase 0 menu names real option fields, the prompt no longer orders a
+    // read_only switch, and a single project gets only the templates it writes.
+    assert_eq!(ONBOARDING_VERSION, 39);
 }
 
 #[test]

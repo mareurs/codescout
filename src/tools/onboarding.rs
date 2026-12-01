@@ -49,7 +49,7 @@ use super::{parse_bool_param, Tool, ToolContext};
 // "Semantic index is ready" whenever stored chunks exist. Stored chunks do not show that the
 // embedder can answer a query, so the slice now says "built" and names the `grep` fallback.
 // Already-onboarded projects cache the rendered prompt, so they need this bump to get it.
-// docs/issues/2026-11-10-semantic-ready-banner-unreachable-embedder.md
+// docs/issues/archive/2026-11-10-semantic-ready-banner-unreachable-embedder.md
 // Bumped 2026-11-19 (memory by intent): the memory tool's advertised actions are now read, list,
 // add, edit, now, close, drop, write, delete, reviewed. The stored system prompt (`builders.rs`)
 // and the onboarding slice taught `memory(action="recall")` and `remember`; they now teach
@@ -58,7 +58,11 @@ use super::{parse_bool_param, Tool, ToolContext};
 // Bumped 2026-11-24 (stale onboarding text): two slice headings were fused onto the line before
 // them, so a heading read of Phase 3 failed; the dispatch checklist named headings that do not
 // exist; the stored prompt cited a retired Iron Law 4 and a `memory` call with no `action`.
-pub(crate) const ONBOARDING_VERSION: u32 = 38;
+// Bumped 2026-12-01 (the prompt stated facts the code contradicts): the Phase 0 menu named an
+// option field that does not exist and called the first option the recommended one, the model
+// scope was wrong, the activation call ordered a `read_only` switch the tool ignores, and a
+// single project received the cross-project memory templates.
+pub(crate) const ONBOARDING_VERSION: u32 = 39;
 
 /// Returns true if the stored onboarding version is stale (needs refresh).
 /// `None` means pre-versioning project — always stale.
@@ -161,7 +165,7 @@ fn patch_project_table(
     // resolved: a regular path keeps the spelling the caller gave, so the guard and the errors see
     // it unchanged and no `canonicalize` runs where it can fail (some Windows volumes). The read
     // above already succeeded, so the path exists. A link swapped in after this line is outside
-    // what this closes (docs/issues/2026-11-14-onboarding-rewrites-project-toml-with-a-truncating-fs-write-so-a-failed-write-empties-it.md).
+    // what this closes (docs/issues/archive/2026-11-14-onboarding-rewrites-project-toml-with-a-truncating-fs-write-so-a-failed-write-empties-it.md).
     let target = if std::fs::symlink_metadata(config_path)?
         .file_type()
         .is_symlink()
@@ -2325,7 +2329,7 @@ mod tests {
     }
     /// With no project to look at, the probe did not look at any index: its answer is "unknown",
     /// which `ready: false` alone cannot say. The envelope carries `unchecked` with the reason.
-    /// BUG docs/issues/2026-11-11-onboarding-probe-failure-is-reported-as-index-not-built.md
+    /// BUG docs/issues/archive/2026-11-11-onboarding-probe-failure-is-reported-as-index-not-built.md
     #[tokio::test]
     async fn a_probe_with_no_project_says_it_did_not_check_the_index() {
         let agent = crate::agent::Agent::new(None).await.unwrap();
@@ -3784,7 +3788,7 @@ mod bounded_read_tests {
 }
 /// `patch_project_table` replaces `project.toml` atomically: a staging file in the same directory,
 /// then a rename. A write that fails leaves the old bytes and no staging file, where the old
-/// in-place `std::fs::write` truncated first (docs/issues/2026-11-14-onboarding-rewrites-project-toml-with-a-truncating-fs-write-so-a-failed-write-empties-it.md).
+/// in-place `std::fs::write` truncated first (docs/issues/archive/2026-11-14-onboarding-rewrites-project-toml-with-a-truncating-fs-write-so-a-failed-write-empties-it.md).
 #[cfg(all(test, unix))]
 mod atomic_patch_tests {
     use super::*;
