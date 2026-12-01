@@ -14,7 +14,7 @@ anchors:
 
 **Summary:** The onboarding and refresh prompts state things the code contradicts, so the subagent follows false instructions.
 
-**Symptom (HEAD f52d89b11, all verified by reading, and the first three by a live run):**
+**Symptom (HEAD f52d89b11, verified by reading; the menu fields, the option order and the 136 lines also by a live run):**
 - Phase 0 says the embedding model "is used by memory storage / recall only" and code search is configured through environment variables. `merge_embed_config` (`src/retrieval/config.rs:692`) reads `[embeddings].model` for code search too.
 - The Phase 0 menu prints `{opt.id}`. The options JSON has `target` and `label`, and no `id`.
 - Phase 0 says "Press Enter to accept [1]" as the recommended option. In a remote-only build option 1 is not the recommended one (see [[2026-12-01-onboarding-writes-a-hosted-embedding-model-nobody-chose]]).
