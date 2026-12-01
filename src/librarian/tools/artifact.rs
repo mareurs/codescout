@@ -1572,7 +1572,7 @@ pub(crate) mod tests {
     /// recipe while carrying a generated one's authority. On 2026-09-14 one session read it,
     /// believed that rule, and propagated `both-or-neither` into four prescriptive surfaces
     /// across two repos in an afternoon — including the failure text of the guard added that
-    /// same day to stop recipe drift (`context-injection-session-log:F-10`).
+    /// same day to stop recipe drift (`knowledge-context-injection-session-log:F-10`).
     ///
     /// **Ceiling, stated because the assertion looks stronger than it is.** This is a
     /// presence check, monotone under widening: it cannot tell you the description is

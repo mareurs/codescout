@@ -62,7 +62,7 @@ mod tests {
     /// The ledger is prose and `PROFILE_DIRS` is code, so adding a profile touched one
     /// and not the other: `dd4737085` added `.claude-stef` to `PROFILE_DIRS` while
     /// OP-4 kept telling every routed config write to update "all three profiles",
-    /// i.e. to skip the fourth (`context-injection-session-log:F-19`). This pins the
+    /// i.e. to skip the fourth (`knowledge-context-injection-session-log:F-19`). This pins the
     /// two lists together in both directions.
     #[test]
     fn op_4_names_exactly_the_profiles_compile_writes_to() {

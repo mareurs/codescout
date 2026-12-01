@@ -208,7 +208,7 @@ pub struct CodeScoutServer {
     /// delivered-set, and a parent's later call asserts nothing, so nothing keys
     /// back. The parent is then served from the subagent's ledger and suppressed
     /// on every topic the subagent consumed — starvation, the unsafe direction.
-    /// Measured before it could ship, at `context-injection-session-log:F-3`.
+    /// Measured before it could ship, at `knowledge-context-injection-session-log:F-3`.
     ///
     /// **Unbounded by construction, and that is the lesser evil.** One entry per
     /// principal for the life of the process; a long session spawning many
@@ -1627,7 +1627,7 @@ impl CodeScoutServer {
     /// `emitted`, the parent is then served from its child's ledger and
     /// suppressed on every topic that child consumed. That is starvation, the
     /// unsafe direction, and it is the original subagent defect in mirror image.
-    /// Caught before it could ship, at `context-injection-session-log:F-3`.
+    /// Caught before it could ship, at `knowledge-context-injection-session-log:F-3`.
     ///
     /// **`rendezvous_fallback` must outrank `base_ledger_key`, not merely
     /// exist alongside it.** `base_ledger_key` is a construction-time
@@ -15013,7 +15013,7 @@ mod guide_hint_tests {
     /// A parent's call after a subagent's restores the PARENT's own ledger,
     /// rather than leaving it served from its child's.
     ///
-    /// This is `context-injection-session-log:F-3`, and it is the reason the
+    /// This is `knowledge-context-injection-session-log:F-3`, and it is the reason the
     /// parked-ledger map exists at all. Adopting a principal without it fixes the
     /// subagent and moves the starvation to the parent: `rekey` clears `emitted`,
     /// a parent's call asserts nothing, so nothing keys back and the parent is

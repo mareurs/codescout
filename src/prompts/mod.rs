@@ -3250,13 +3250,13 @@ mod tests {
     /// correct. Nothing here reaches `index_after_line`'s two silent failure modes — a
     /// non-unique anchor writes the row into the wrong table, a non-existent one writes
     /// nothing and allocates no id — which live in prose
-    /// (`context-injection-session-log:F-9`).
+    /// (`knowledge-context-injection-session-log:F-9`).
     ///
     /// **The needles are plain phrases; the retired protocol is not**, carrying `**` emphasis
     /// and a line wrap mid-phrase. Hence the normalization below: without it the absence half
     /// misses the stale rows, and `mutation-probe.sh` (revert the template to the two-call
     /// form) leaves the test green. A phrase-shaped needle over prose is a line-oriented
-    /// instrument aimed at something that is not lines (`context-injection-session-log:F-8`).
+    /// instrument aimed at something that is not lines (`knowledge-context-injection-session-log:F-8`).
     #[test]
     fn prescriptive_recipes_teach_append_entrys_one_call_form() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -3264,7 +3264,7 @@ mod tests {
         // Matched against a lowercased copy, so these are lowercase.
         const RETIRED_PROTOCOL: &[&str] = &["add the index row after", "then add the index"];
         // `snapshot_anchor` is required because `append_entry.rs`'s `(Some(row), None)` arm
-        // defers to the artifact's own declared anchor (`context-injection-session-log:F-10`).
+        // defers to the artifact's own declared anchor (`knowledge-context-injection-session-log:F-10`).
         // A recipe naming only the per-call anchor tells a reader the parameter is unusable
         // alone, which is false and is the more ergonomic route — a declared anchor lands
         // every row at the block's tail with nobody choosing an anchor per call.

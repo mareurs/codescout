@@ -190,7 +190,7 @@ pub fn tool_use_id_from_meta(
 /// tightens its schema later should not turn the companion into a breaking
 /// change. Stated at its real strength, because the overstated version is what
 /// made a cross-repo deploy-order hazard look larger than it is
-/// (`context-injection-session-log:F-4`, F-5).
+/// (`knowledge-context-injection-session-log:F-4`, F-5).
 pub const PRINCIPAL_ARG_KEY: &str = "dev.codescout.mcp/agentId";
 
 /// Take the principal token a companion hook stamped onto this call's arguments,
@@ -200,7 +200,7 @@ pub const PRINCIPAL_ARG_KEY: &str = "dev.codescout.mcp/agentId";
 /// from the `session_id` and `agent_id` that its own `PreToolUse` payload
 /// carries, because the two together are what identifies a principal and either
 /// alone does not. `agent_id` alone conflates two sessions' parents — both
-/// present as "no agent id" — measured at `context-injection-session-log:W-2`.
+/// present as "no agent id" — measured at `knowledge-context-injection-session-log:W-2`.
 /// The server does not re-derive the composition: its own ledger key comes from
 /// a three-rank chain ([`resolve`]), not from one env var, so composing here
 /// would risk a key that disagrees with the one the ledger was built with.

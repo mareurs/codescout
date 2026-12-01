@@ -1486,7 +1486,7 @@ mod taxonomy_recipes {
                  test reads the working tree: attribute it with bundled/file-provenance.py and ask \
                  them; do not declare it for them. If its owner is no longer live \
                  (scripts/peer-sessions.sh lists who is), declaring it is safe — a declaration adds no \
-                 definers (context-injection-session-log:F-1) — or ask the operator; never add it to \
+                 definers (knowledge-context-injection-session-log:F-1) — or ask the operator; never add it to \
                  TEMPLATE_EXEMPT.",
                     r.at(),
                     p = r.id_prefix
