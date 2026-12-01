@@ -1,6 +1,6 @@
 # Onboarding as a generated map: design
 
-**Status:** draft, awaiting the operator's approval. No code exists.
+**Status:** implemented on branch `feat/onboarding-generated-map` (not merged). The project row is not wired; see "The map".
 
 ## Intent
 
@@ -60,22 +60,27 @@ After onboarding, an agent knows how to use the boxes, knows where to find infor
 
 ## The map
 
-One Markdown block, under 500 characters, at most 8 rows, one line each:
+As built (`src/map/mod.rs`, `render`): a header line `Project map (read before searching):`, then at most 8 rows of `- label: place`, at most 500 characters (fixed `MAP_BUDGET`, kept for parity with `scripts/evals/onboarding-map-find-test/make_map.py`):
 
 ```
-## Map
-- Build, test, run: memory `development-commands`
-- Traps before an edit: memory `gotchas`
-- What is broken: `codescout box bugs find "<words>"`
-- What was decided and why: `codescout box knowledge/adr`
-- Anything else to record: `codescout box add`
+Project map (read before searching):
+- commands: memory development-commands
+- traps: memory gotchas
+- architecture: memory architecture
+- 3 more topics: memory(action="list")
+- bugs: codescout box quality/bugs
+- decisions: codescout box knowledge/adr
+- 2 more collections: codescout box
+- anything else to record: codescout box add
 ```
 
-- **Memory rows.** A fixed list of topics, in this order, when the topic exists: `development-commands`, `gotchas`, `architecture`, `conventions`, `domain-glossary`, `project-overview`. Other topics are one row: `N more topics: memory(action="list")`.
-- **Box rows.** One row for each question, not for each collection: `issues` is "what is broken", `adr` is "what was decided and why", `constitution` is "the rules a hook enforces", `runtime` is "what is open". When several collections carry one template (eight ledgers here are `issues`), the row names the collection called `bugs` for `issues` and `adr` for `adr`, or the first by address, and the rest are one row: `N more collections: codescout box`. A collection with no template and every stream is in that row too. (My call.)
-- **Project row.** Entry points and the build command, from the project files.
-- **Last row, always:** `codescout box add`.
-- When the rows do not fit, the order above decides what stays, and the last line says how many rows are left out and that `codescout box` shows them.
+- **Memory rows.** At most 3 rows by name, the first existing topics of this fixed list: `development-commands` (label `commands`), `gotchas` (`traps`), `architecture`, `conventions`, `domain-glossary` (`glossary`), `project-overview` (`overview`). Every other topic folds into one `N more topics: memory(action="list")` row. Topics are the top-level `*.md` stems of `.codescout/memories/`.
+- **Box rows.** `bugs` (a collection with template `issues` or key `bugs`/`issues`), `decisions` (template `adr` or key `adr`), `frictions` (key `frictions`); the collection called as the label first, else the first by address; no duplicate address. The rest are one `N more collections: codescout box` row. Collections come from `collection_addresses` and `parse_schema`; no entry is read, and ended collections are dropped.
+- **Project row (`entry points: ...`).** Rendered when `MapSources.entry_points` is set. It is not wired: `gather` always passes `None`, so no map shows it. It stays open because the project files give `cargo test` where the real build command is `./scripts/gate.sh` (see "Open questions"); the horizon entry "Wire the map's project row or drop it from the design" holds the decision.
+- **Last row, always:** `anything else to record: codescout box add`.
+- **When the rows do not fit** (more than 8, or over 500 characters), they drop in this order: the project row, then box rows from the end, then memory rows from the end. The header and the last row stay, and `N more collections` stays accurate.
+- **Root.** `gather` reads the root it is given, so a linked worktree reads its own checked-out boxes and memories, not the main checkout's.
+- **Channel.** The map is the `Map` segment, persistent and above the user's prompt. A map over the remaining channel budget overflows whole to the response block, as `UserAuthored` does; measured, a map there was followed in 0 of 6 runs. A 500-character map overflows in a linked worktree with long paths (ceiling about 439 characters); the horizon entry "The map's render takes the channel's remaining budget" holds the follow-up.
 
 ## Calls made by the author
 
@@ -99,7 +104,7 @@ Both decisions are made (operator, 2026-12-01, "as you recommend").
 1. `src/map/mod.rs`: `MapSources` (memory lines, box rows, entry points, build command) and a pure `render(&MapSources, budget) -> String`. No trait. The test is on strings.
 2. `src/map/gather.rs`: reads memories, box readmes and project files. It reads no box entry. The memory half and the box half are separate functions, so each can be replaced.
 3. `ProjectStatus` gets the map. Its segment ranks above or below the user's prompt (open question 1), and it is rendered to a byte budget that is computed after the prompt. The `TRIGGER` comment in `build_project_status_segments` (a second droppable segment makes `MAX_NAMED_DROPS` live) applies.
-4. `onboarding`, server part: write the config as in "Calls made by the author"; add the derived-index line and the lock lines to `.gitignore` and return the commit line (open question 2). Use `make_box` in `skeleton.rs`, which the first bare `codescout box` already runs, for the root ledger and the index. It reports each in one line.
+4. `onboarding`, server part: write the config as in "Calls made by the author"; add the derived-index line and the lock lines to `.gitignore` and return the commit line (open question 2). Onboarding does not make the root ledger: the first bare `codescout box` after the `.gitignore` line is committed makes it (`make_box` in `skeleton.rs`).
 5. `onboarding`, agent part: write `development-commands` and `gotchas`, each with a first prose line that says what the topic answers. No subagent, no system prompt draft, no CLAUDE.md step. A `system-prompt.md` holds only rules of the user.
 6. `handle_already_onboarded`: one line, with no topic lists.
 7. The old single-project slice is removed, with the memory templates that only it used. `ONBOARDING_VERSION` and its refresh machinery go (see "Calls made by the author").
