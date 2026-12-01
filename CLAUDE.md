@@ -60,7 +60,7 @@ Conventions and architecture → memories `conventions` and `architecture`. Befo
 
 ## Prompt Surface Consistency
 
-The prompt surfaces (the `src/prompts/` ones and `.codescout/system-prompt.md`), when to bump `ONBOARDING_VERSION`, the slice cap and the style guide → [`src/prompts/README.md`](src/prompts/README.md). Agent-facing prompt text states the current situation only, with no history ("was removed", "formerly"); history belongs in bugs, memories and trackers.
+The prompt surfaces (the `src/prompts/` ones and `.codescout/system-prompt.md`), when to bump `ONBOARDING_VERSION`, the slice cap and the style guide → [`src/prompts/README.md`](src/prompts/README.md). Agent-facing prompt text states the current situation only, with no history ("was removed", "formerly"); history belongs in bugs, memories and trackers. A fix, feature or behaviour change updates every text an agent reads to learn the behaviour in the same change: CLI help cards (`box help`, `box help <verb>`), MCP tool descriptions and schemas, `get_guide` topics, skill and template text, onboarding and system-prompt text, error and hint messages. Verify by running the built binary's help and comparing it with the new behaviour, not by reading the diff; a change that works but is not in the help is not shipped.
 
 ## Companion Plugin: codescout-companion
 

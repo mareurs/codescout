@@ -50,8 +50,8 @@ pub const CORE: &[CoreVerb] = &[
     },
     CoreVerb {
         name: "edit",
-        usage: "codescout box <key> edit <entry> [--old T --new T] [--status S] [--text FIELD SOURCE] [--attach F]... [--hidden] [JSON]",
-        summary: "replace the one occurrence of old with new in the entry (none, or two or more, refuse and say how many); or, with the JSON {\"title\": …, \"fields\": {…}}, set the title, the declared fields (a field set to null is deleted; revisit_by can be moved, not deleted) and a status that is not terminal ({\"status\": …} or --status S; a terminal one is `close`); the readme decides what is accepted; a body change and a frontmatter change are two calls; a refusal writes nothing; the entry keeps its file name; --text sources are raw text, not JSON; --attach F (repeats) copies a file into files/<entry-key>/ of the box, and with --hidden into .hidden/<entry-key>/, never committed (not in a linked worktree); --attach alone changes no entry file; the answer names each file `committed` or `hidden`; commits nothing and prints the git commit line to run, naming the committed files; --status S into a status the readme's `files:` contract covers refuses while a required file is missing (it names each), so file the entry outside the contract, then `edit --status S --attach ...`",
+        usage: "codescout box <key> edit <entry> [--old T --new T] [--tag T] [--untag T] [--status S] [--text FIELD SOURCE] [--attach F]... [--hidden] [JSON]",
+        summary: "replace the one occurrence of old with new in the entry (none, or two or more, refuse and say how many); or, with the JSON {\"title\": …, \"fields\": {…}}, set the title, the declared fields (a field set to null is deleted; revisit_by can be moved, not deleted) and a status that is not terminal ({\"status\": …} or --status S; a terminal one is `close`); the readme decides what is accepted; a body change and a frontmatter change are two calls; --tag T adds a tag and --untag T removes one (both repeat), alone or with the JSON, in one update, never with --old/--new; a refusal writes nothing; the entry keeps its file name; --text sources are raw text, not JSON; --attach F (repeats) copies a file into files/<entry-key>/ of the box, and with --hidden into .hidden/<entry-key>/, never committed (not in a linked worktree); --attach alone changes no entry file; the answer names each file `committed` or `hidden`; commits nothing and prints the git commit line to run, naming the committed files; --status S into a status the readme's `files:` contract covers refuses while a required file is missing (it names each), so file the entry outside the contract, then `edit --status S --attach ...`",
     },
     CoreVerb {
         name: "end",
@@ -60,8 +60,8 @@ pub const CORE: &[CoreVerb] = &[
     },
     CoreVerb {
         name: "find",
-        usage: "codescout box <key> find <text> [--all] [--tag T], or codescout box <key> find --meaning \"<query>\" [--limit N]",
-        summary: "entries whose title or body holds the text; --tag T searches only the entries that carry the tag T; --meaning ranks the entries by meaning through the semantic index (closed ones included, archived ones not) and refuses (nothing was searched) when no index answers",
+        usage: "codescout box <key> find [<text>] [--all] [--tag T] [--kind K] [--status S], or codescout box <key> find --meaning \"<query>\" [--limit N]",
+        summary: "entries whose title or body holds the text (no text: every entry that matches the filters); --tag T searches only the entries that carry the tag T; --kind K (a comma list or a repeated flag, case ignored) and --status S filter too, and with --kind each line names the kind; with no box key it searches every live box; --meaning ranks the entries by meaning through the semantic index (closed ones included, archived ones not) and refuses (nothing was searched) when no index answers",
     },
     CoreVerb {
         name: "help",
@@ -70,8 +70,8 @@ pub const CORE: &[CoreVerb] = &[
     },
     CoreVerb {
         name: "list",
-        usage: "codescout box <key> list [--status S] [--all] [--tag T]",
-        summary: "live entries: key, status, title; on a box that declares `rank`, `sink` or `hints` the rows carry rank values and ` — hint`; `rank` and `sink` order them (`rank` lists enum, number or date fields and created, status_since, revisit_by, closed; ascending is oldest, smallest or an enum's declared order, and a `-` prefix reverses it; a missing value sorts last); --tag T keeps the entries that carry the tag T in their frontmatter `tags`; `box add` JSON, a box's own verb or `codescout doc update` sets tags",
+        usage: "codescout box <key> list [--status S] [--all] [--tag T] [--kind K]",
+        summary: "live entries: key, status, title; on a box that declares `rank`, `sink` or `hints` the rows carry rank values and ` — hint`; `rank` and `sink` order them (`rank` lists enum, number or date fields and created, status_since, revisit_by, closed; ascending is oldest, smallest or an enum's declared order, and a `-` prefix reverses it; a missing value sorts last); --tag T keeps the entries that carry the tag T in their frontmatter `tags`; --kind K keeps the entries of that kind (a comma list or a repeated flag, case ignored); `list` with a filter and no box key reads every live box, as `find` does; `box add` JSON, a box's own verb or `codescout doc update` sets tags",
     },
     CoreVerb {
         name: "now",
@@ -81,7 +81,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "promote",
         usage: "codescout box <key> promote <entry> (--to <box>/<collection> | --to-file <path>) [--kind K] [--title T] [--text body -]",
-        summary: "file the entry in another collection through that collection's add (the kind, title and body of the entry unless given; --to takes an address, or a collection's bare name when one box holds it), or name a file that exists, then move the entry to its terminal status promoted with a **Promoted to:** line (the new entry ends with **Promoted from:**); a source filed today gives the new entry its own key, so pass --title then; the readme of the box must declare promoted: terminal; the files of the entry (files/<key>/, .hidden/<key>/) move to the new entry, each keeping its state, and the links of its body follow (--to-file leaves them); a target kind with a files: contract must hold its files at the add, and its hidden.sha256 is written from that contract; commits nothing and prints the one git commit line for both files and the committed files",
+        summary: "file the entry in another collection through that collection's add (the kind, title and body of the entry unless given; --to takes an address, or a collection's bare name when one box holds it), or name a file that exists, then move the entry to its terminal status promoted (the new entry keeps the tags of the source) with a **Promoted to:** line (the new entry ends with **Promoted from:**); a source filed today gives the new entry its own key, so pass --title then; the readme of the box must declare promoted: terminal; the files of the entry (files/<key>/, .hidden/<key>/) move to the new entry, each keeping its state, and the links of its body follow (--to-file leaves them); a target kind with a files: contract must hold its files at the add, and its hidden.sha256 is written from that contract; commits nothing and prints the one git commit line for both files and the committed files",
     },
     CoreVerb {
         name: "reaffirm",
@@ -143,17 +143,17 @@ pub const CARD: &str = concat!(
     "  list          live entries [--status S] [--all]\n",
     "  show <entry>  status, Now [--full]\n",
     "  find <text>   title/body [--all|--meaning Q]\n",
-    "  add           file an entry [--title T] [--kind K] [--attach F]\n",
+    "  add           file an entry [--title T] [--kind K]\n",
     "  now <entry>   replace its Now [--text body -]\n",
-    "  edit <entry>  old->new or title/fields/status [--old T --new T]\n",
+    "  edit <entry>  old->new, title, fields, status, tags\n",
     "  close <entry> <status>  to a terminal status [--text reason -]\n",
     "  promote <entry>  to another collection [--to BOX/COLL|--to-file F]\n",
     "  end           end a finished stream\n",
     "  check         its findings\n",
-    "  help [verb]   this card or a verb\n",
+    "  help [verb]   card or verb\n",
     "  decisions timeline supersede reaffirm (codescout box help <verb>)\n",
     "<entry>: key or fragment of key/title.\n",
-    "Tags: `list`/`find` take `--tag T`; using one creates it.\n",
+    "Tags: --tag T --kind K on list/find (no key: all boxes); edit --tag/--untag T; promote keeps tags.\n",
     "Input: JSON (arg, @file, stdin); --text FIELD SOURCE (raw, -=stdin), --encoded (program JSON).\n",
     "now, edit, close, promote, end print the git line, commit nothing. A linked worktree writes its own files.\n",
     "Exit 2: refused, nothing written (NOT DONE/NOT SHOWN). Exit 1: failed after writing. --json: one object.\n",
@@ -443,7 +443,7 @@ mod tests {
     #[test]
     fn the_card_advertises_entry_tags_without_naming_a_box() {
         assert!(
-            CARD.contains("Tags: `list`/`find` take `--tag T`; using one creates it."),
+            CARD.contains("Tags: --tag T --kind K on list/find"),
             "{CARD}"
         );
         assert!(!CARD.contains("frictions"), "{CARD}");
@@ -484,7 +484,10 @@ mod tests {
             "{}",
             edit.summary
         );
-        assert!(CARD.contains("old->new or title/fields/status"), "{CARD}");
+        assert!(
+            CARD.contains("old->new, title, fields, status, tags"),
+            "{CARD}"
+        );
     }
 
     #[test]

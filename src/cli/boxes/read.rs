@@ -3710,7 +3710,7 @@ mod tests {
             assert_eq!(out.code, 2, "{rest:?}: {out:?}");
             assert!(out.stdout.starts_with("NOT DONE — "), "{rest:?}: {out:?}");
             assert!(
-                out.stdout.contains("codescout box <key> find <text>"),
+                out.stdout.contains("codescout box <key> find [<text>]"),
                 "{rest:?}: {out:?}"
             );
         }
