@@ -35,6 +35,7 @@ const DEBOUNCE_DEFAULT: Duration = Duration::from_secs(5);
 
 /// How many times the task waits for a busy slot (a build already running here, or another
 /// process holding the index lock) before it stops. The next write starts it again.
+// cap-class: NOT_A_CAP — a retry ceiling: when it is reached the task ends and the files stay dirty, and no caller receives a cut result
 const MAX_BUSY_RETRIES: u32 = 12;
 
 /// Resolved configuration: one `from_env`, and tests build the struct literally.
