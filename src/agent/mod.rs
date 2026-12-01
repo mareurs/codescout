@@ -5,7 +5,9 @@ pub(crate) mod build_check;
 mod declared_member_tests;
 #[cfg(test)]
 mod existing_root_tests;
+mod project_sync;
 mod write_guard;
+pub(crate) use project_sync::{BeginRefusal, ProjectSyncJob};
 #[allow(unused_imports)]
 pub(crate) use write_guard::{
     acquire as acquire_write_guard, acquire_checkout_lock, holder_record_path,
