@@ -4,7 +4,7 @@
 
 **Goal:** Codescout renders a project map at activation and carries it in the persistent part of the server instructions; onboarding shrinks to what cannot be computed.
 
-**Architecture:** A pure `render(&MapSources, budget)` in a new `src/map/` module turns memories, box collections and project files into at most 8 rows and 500 characters. `ProjectStatus` carries the text, and `build_project_status_segments` emits it as a persistent segment that ranks above the user's prompt. The `onboarding` tool keeps a server part (safe config, `.gitignore` lines, root ledger) and an agent part that writes two memories.
+**Architecture:** A pure `render(&MapSources, budget)` in a new `src/map/` module turns memories, box collections and project files into at most 8 rows and 500 characters. `ProjectStatus` carries the text, and `build_project_status_segments` emits it as a persistent segment that ranks above the user's prompt. The `onboarding` tool keeps a server part (safe config, `.gitignore` lines) and an agent part that writes two memories.
 
 **Tech Stack:** Rust, `cargo nextest`, `tempfile` for filesystem tests.
 
@@ -28,8 +28,8 @@
 - A repository with **hundreds of collections**: the "N more collections" row holds and the text stays under 500 characters.
 - A **user prompt of 5,800 bytes**: the map stays in the persistent channel; the prompt overflows. A prompt that fits keeps both.
 - A **memory topic named like a template row** or with non-ASCII characters: the row is not broken.
-- **Re-running onboarding** on an onboarded project writes nothing twice (config, `.gitignore`, ledger).
-- A **linked worktree**: the map reads the main checkout's boxes, as `codescout box` does.
+- **Re-running onboarding** on an onboarded project writes nothing twice (config, `.gitignore`).
+- A **linked worktree**: `gather` reads the root it is given, so the map shows the worktree's own checked-out boxes and memories (not the main checkout's).
 
 ---
 
@@ -92,13 +92,13 @@
 - Test: `src/tools/onboarding.rs` tests
 
 **Interfaces:**
-- Produces: `fn safe_embed_choice(options: &[ModelOption]) -> Option<ModelOption>` (the recommended option, only when it needs no URL and no key); `fn ensure_gitignore_lines(root: &Path) -> Option<String>` (returns the commit line when it changed the file); `fn ensure_root_ledger(root: &Path) -> Result<()>`.
+- Produces: `fn safe_embed_choice(options: &[ModelOption]) -> Option<ModelOption>` (the recommended option, only when it needs no URL and no key); `fn ensure_gitignore_lines(root: &Path) -> Option<String>` (returns the commit line when it changed the file, and does not commit). There is no `ensure_root_ledger`: the first bare `codescout box` after the `.gitignore` line is committed makes the ledger.
 
 - [ ] **Step 1: Scout:** read `perform_full_onboarding` and `src/hardware.rs` `model_options_for_hardware`; confirm which `ModelOption` fields say "needs a URL or key".
 - [ ] **Step 2: Write failing tests**: `a_hosted_option_is_never_chosen`, `the_recommended_local_option_is_chosen`, `no_safe_option_leaves_the_default_and_says_which_line_to_change`, `gitignore_lines_are_added_once`, `onboarding_twice_changes_nothing_the_second_time`, `the_first_box_write_after_onboarding_is_not_refused` (in a fresh repository).
 - [ ] **Step 3: Implement** the three functions. Config writes use the existing writer; the response reports the model choice and the commit line in one sentence each.
 - [ ] **Step 4: Run** `scripts/with-slot.sh cargo test -p codescout tools::onboarding` and confirm PASS.
-- [ ] **Step 5: Commit** `feat(onboarding): write a safe config, the gitignore lines and the root ledger`.
+- [ ] **Step 5: Commit** `feat(onboarding): write a safe config, and the gitignore lines`.
 
 ### Task 5: Onboarding, agent part, and the removal
 
@@ -128,3 +128,20 @@
 - [ ] **Step 3: Update** the design status, the conventions document and the `onboarding` memory; record the unread signal (write-box choice) as an entry in the frictions or horizon box with a pointer to the pre-registration.
 - [ ] **Step 4: Commit** `docs(onboarding): close the generated-map design`.
 - [ ] **Step 5: Report** to the operator what usage.db shows after a week: whether new sessions open the boxes and memories named in the map.
+
+## Execution notes
+
+Controller rulings made during execution (the code is the authority where it differs from the task text above):
+
+- R1: the render format follows `scripts/evals/onboarding-map-find-test/make_map.py`.
+- R2: `StatusPriority::Map` overflows to the response block like `UserAuthored`.
+- R3: memory rows are capped at 3; the rest fold into one `N more topics` row.
+- R4: the project row drops before the box rows.
+- R5: memory topics are the top-level `*.md` stems of `.codescout/memories/` only.
+- R6: boxes come from `collection_addresses` + `parse_schema`; no entry is read; ended collections are dropped.
+- R7: `gather` reads the root it is given, so a linked worktree reads its own boxes.
+- R8: `render` keeps the fixed 500-character budget, for parity with `make_map.py`.
+- R9: the map's memory rows come from the merged `memories` list of `Agent::project_status`.
+- R10: the ledger step is removed from onboarding (it deadlocked on the write lock, mutated the process environment, and a later onboarding never made it); the first bare `codescout box` makes it.
+- R11: the derived line is `guard::IGNORE_LINE`, written exactly; an option with a url is never chosen.
+- R12: the workspace onboarding prompt is untouched; the bug it carries (it names the removed `force` parameter) is filed in the bugs box.
