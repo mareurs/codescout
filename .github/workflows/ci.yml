@@ -195,7 +195,7 @@ jobs:
   # WHY IT IS WIRED AT ALL. `scripts/rb.sh` guards a defect whose entire signature is that
   # every available signal reports success — `cargo rb` exits 0, the binary's mtime moves,
   # the symlink resolves, `--version` is unchanged by the merge so it discriminates
-  # nothing (embedder-stack-ops-session-log:F-6). A guard for that class is worth exactly
+  # nothing (knowledge-embedder-stack-ops-session-log:F-6). A guard for that class is worth exactly
   # what its discriminating power is worth, and an assertion nothing runs is decoration
   # however carefully written — CLAUDE.md § Testing Discipline, *loudness is a property of
   # a PATH*. The suite's own controls are the load-bearing half: mutating the guard to
