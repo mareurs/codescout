@@ -5,6 +5,8 @@
 //! ("The map"): one row per question, at most [`MAP_MAX_ROWS`] rows, at most [`MAP_BUDGET`]
 //! characters. `scripts/evals/onboarding-map-find-test/make_map.py` is the reference rendering.
 
+pub mod gather;
+
 /// Maximum length of the rendered text, in characters.
 pub const MAP_BUDGET: usize = 500;
 /// Maximum number of rows (the header line is not a row).

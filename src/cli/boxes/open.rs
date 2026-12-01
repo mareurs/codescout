@@ -594,11 +594,11 @@ fn memory_topics(root: &Path) -> usize {
 }
 
 /// One collection of the root listing.
-struct CollectionLine {
+pub(crate) struct CollectionLine {
     /// The shortest target that names it: its bare name, or its address when another box holds a
     /// collection of that name.
-    key: String,
-    address: Address,
+    pub(crate) key: String,
+    pub(crate) address: Address,
     lifecycle: &'static str,
     /// The count of hot entries; `None` when the collection has no hot view (ended) or could not
     /// be loaded.
@@ -619,6 +619,8 @@ struct CollectionLine {
     ended: Option<NaiveDate>,
     /// The title of its readme; empty when it could not be loaded.
     title: String,
+    /// The `template:` its readme names; `None` when it names none or could not be loaded.
+    pub(crate) template: Option<String>,
 }
 
 /// `1 file`, `2 files`.
@@ -628,7 +630,7 @@ fn count_files(n: usize) -> String {
 
 /// Every live collection, by address, each under the shortest target that names it. A folder with
 /// no readme is no collection, and an ended collection is no longer listed.
-fn collections(root: &Path, today: NaiveDate) -> Vec<CollectionLine> {
+pub(crate) fn collections(root: &Path, today: NaiveDate) -> Vec<CollectionLine> {
     collection_lines(root, collection_targets(root), today)
         .into_iter()
         .filter(|c| c.ended.is_none())
@@ -691,6 +693,7 @@ fn collection_line(
             dir: Some(loaded.dir.clone()),
             ended: loaded.schema().ended,
             title: loaded.schema().title.clone(),
+            template: loaded.schema().template_name.clone(),
             key,
             address,
             problem: None,
@@ -706,6 +709,7 @@ fn collection_line(
             dir: Some(address.dir()),
             ended: None,
             title: String::new(),
+            template: None,
             problem: Some(hot_view::one_line(&anyhow!(e))),
             key,
             address,
