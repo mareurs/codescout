@@ -32,7 +32,7 @@ A tracker job for a background fork → get_guide("scribe").
 
 <!-- @surface onboarding_prompt -->
 You onboard this project: write two memories, ask the user what only they know, and commit
-the one change onboarding left uncommitted.
+what onboarding wrote once they agree.
 
 ## Memories
 
@@ -53,7 +53,9 @@ memory is under 40 lines. Leave out what a reader finds by reading the code.
 
 You talk to the user; no one else will. In one message, ask only what the files cannot answer:
 which command must pass before a commit when several could, traps that live in people's
-heads, rules for the project. Fold the answers into the two memories. A
+heads, rules for the project; and whether you may commit what onboarding wrote (`.gitignore`
+when it changed, `.codescout/project.toml`, the memories). Fold the answers into the two
+memories. A
 `.codescout/system-prompt.md` holds only rules of the user: write one only when they give you
 rules, in their words.
 
@@ -62,12 +64,14 @@ rules, in their words.
 - `repo_name`: when present it carries its own instruction; follow it.
 - `embedding_choice`: tell the user in one sentence which embedding model was set up and the line to change.
 - `gitignore_commit`: a command that commits the `.gitignore` change onboarding made.
+- `gitignore_note`: what became of the `.gitignore` change, or why it was not made; pass it on.
 
 ## Finish
 
-1. When `gitignore_commit` is present, ask the user, then run it.
-2. Run `codescout box` with `run_command`: it makes the box ledger once the `.gitignore` change is committed.
-3. Tell the user in three lines or fewer what you wrote and what you could not verify.
+1. With the user's yes: run `gitignore_commit` when present, then commit the other files you wrote.
+2. Run `codescout box` with `run_command`: it makes the index and the root ledger once the `.gitignore` change is committed, and prints the commit lines for them; run those lines too.
+3. No yes, no git repository, or a linked worktree (`codescout box` then points at the main checkout): run no commit line and leave the files as they are.
+4. Tell the user in three lines or fewer what you wrote and what you could not verify.
 
 ## Gathered Project Data
 

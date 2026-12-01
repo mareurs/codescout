@@ -6692,6 +6692,7 @@ mod tests {
             // The branch name, from the fourth surface's SHA-plus-patch-id rule.
             "experiments",
             "gitignore_commit",
+            "gitignore_note",
             "gotchas",
             "repo_name",
         ];
