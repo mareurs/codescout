@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: 'Onboarding writes a hosted embedding model nobody chose: first() instead of recommended, so a remote-only build gets openai:text-embedding-3-small'
 anchors:
 - src/hardware.rs sha256:1ca23f3df868458d78db8061a17512f2ce0476db068a6d926cfe2906f14bd008
 - src/tools/onboarding.rs sha256:eaeaafa856f222071b7d76fb05fea76a3edd4549c5c705b399503ea3065aa72d
+closed: 2026-12-01
 created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 open created codescout:648b7f33-a105-4903-aafc-63966f8241ed'
 - '2026-12-01 open -> landed codescout:anonymous'
+- '2026-12-01 landed -> fixed codescout:anonymous'
 severity: high
 status_since: 2026-12-01
 ---
@@ -43,3 +45,7 @@ The prompt of the same call lists that option with `"available": false, "recomme
 
 - **SHA:** `55191f0f68435edf6f8064eaac5caf73cd6a1008` (`experiments`)
 - **patch-id:** `864c1586ea5bb40f6445e9f1ad38fc976357962d`
+
+## Closed
+
+Reproduced end to end on a remote-only build (default features, no local-embed), empty HOME: onboarding wrote model = "nomic-embed-text" with no url. With OPENAI_API_KEY set and an empty environment, codescout index refused: could not build the nomic-embed-text embedder, remedy: set [embeddings].url. No request left the machine. Fix 55191f0f6. Not part of this bug: the onboarding prompt may still present the external server without asking for its url.
