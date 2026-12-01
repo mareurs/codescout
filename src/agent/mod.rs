@@ -2251,7 +2251,7 @@ impl Agent {
 
         // Phase 2: blocking filesystem reads off the executor
         let probe_root = project_root.clone();
-        let (memories, system_prompt, worktree) = tokio::task::spawn_blocking(move || {
+        let (memories, system_prompt, worktree, map) = tokio::task::spawn_blocking(move || {
             let mut memories = memory_store.list().unwrap_or_default();
             if let Some(alt) = alt_memories_dir {
                 // `from_dir_readonly`, not `from_dir`: this is a status read and
@@ -2266,7 +2266,8 @@ impl Agent {
             }
             let system_prompt = read_system_prompt_file(&prompt_file, default_prompt);
             let worktree = crate::prompts::detect_worktree_info(&project_root);
-            (memories, system_prompt, worktree)
+            let map = crate::map::render(&crate::map::gather::gather(&project_root));
+            (memories, system_prompt, worktree, map)
         })
         .await
         .ok()?;
@@ -2287,6 +2288,7 @@ impl Agent {
             languages,
             memories,
             has_index,
+            map: Some(map),
             system_prompt,
             workspace,
             worktree,
@@ -4736,6 +4738,32 @@ mod tests {
             status.system_prompt.as_deref(),
             Some("Always use pytest.\n")
         );
+    }
+
+    #[tokio::test]
+    async fn project_status_carries_the_map() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_dir = dir.path().join(".codescout");
+        std::fs::create_dir_all(config_dir.join("memories")).unwrap();
+        std::fs::write(
+            config_dir.join("project.toml"),
+            "[project]\nname = \"test\"\n",
+        )
+        .unwrap();
+        std::fs::write(config_dir.join("memories").join("gotchas.md"), "x\n").unwrap();
+
+        let agent = Agent::new(None).await.unwrap();
+        agent
+            .activate(dir.path().to_path_buf(), None)
+            .await
+            .unwrap();
+        let status = agent.project_status().await.unwrap();
+        let map = status.map.expect("an active project has a map");
+        assert!(
+            map.starts_with("Project map (read before searching):"),
+            "{map}"
+        );
+        assert!(map.contains("traps: memory gotchas"), "{map}");
     }
 
     #[tokio::test]

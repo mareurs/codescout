@@ -7262,6 +7262,7 @@ mod tests {
             languages: vec!["rust".into()],
             memories: vec![],
             has_index: false,
+            map: None,
             system_prompt: None,
             workspace: Some(vec![
                 crate::prompts::WorkspaceProjectSummary {

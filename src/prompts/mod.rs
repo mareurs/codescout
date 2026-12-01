@@ -66,6 +66,9 @@ enum StatusPriority {
     Substitutable,
     /// The user wrote it and nothing else surfaces it to the agent.
     UserAuthored,
+    /// The generated project map. Dropped after the user's prompt and before any `Anchor`; when
+    /// it does not fit the persistent channel it overflows to the response block.
+    Map,
     /// Never dropped. Losing the worktree banner sends commits to the wrong branch;
     /// losing the header or the active-project line leaves everything else unattributed.
     Anchor,
@@ -207,12 +210,22 @@ fn build_project_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
     // channels, read when the topic is live — not pushed at every session that happens to
     // contain one file of that language.
 
-    // TRIGGER for `prompts.trim_note_names` (`src/tools/core/cap_probe.rs`): this is the
-    // ONLY droppable persistent segment — every other one is `Anchor` or `Substitutable`,
-    // and `fit_dynamic_block` draws `trim_note`'s labels from neither. So `labels.len()`
-    // is at most 1, `MAX_NAMED_DROPS` (3) can never bind, and the `+2 more` branch
-    // is unreachable from `build_server_instructions`. ADDING A SECOND DROPPABLE
-    // PERSISTENT SEGMENT HERE MAKES THAT CAP LIVE, and makes the probe row citable via
+    // The map sits above the user's prompt: it drops after the prompt (`StatusPriority::Map` is
+    // declared later) and, like the prompt, overflows to the response block when it does not fit.
+    if let Some(map) = &status.map {
+        segs.push(StatusSegment {
+            text: format!("\n\n{map}\n"),
+            label: "map",
+            priority: StatusPriority::Map,
+        });
+    }
+
+    // TRIGGER for `prompts.trim_note_names` (`src/tools/core/cap_probe.rs`): there are two
+    // droppable persistent segments, `Map` and `UserAuthored` (every other one is `Anchor` or
+    // `Substitutable`, and `fit_dynamic_block` draws `trim_note`'s labels from neither). So
+    // `labels.len()` is at most 2, and `MAX_NAMED_DROPS` (3) still cannot bind: the `+N more`
+    // branch stays unreachable from `build_server_instructions`. A THIRD DROPPABLE PERSISTENT
+    // SEGMENT HERE MAKES THAT CAP LIVE, and makes the probe row citable via
     // `the_trim_note_caps_the_names_it_lists`. That row is Deferred on reachability, not
     // on missing evidence — the test already exists.
     if let Some(prompt) = &status.system_prompt {
@@ -405,7 +418,7 @@ fn fit_dynamic_block(static_part: &str, segments: &[StatusSegment]) -> String {
 }
 
 /// The persistent segments that did not fit the instructions channel and so ride the response
-/// channel instead. Only `UserAuthored` can be here: `Anchor` is never dropped and `Substitutable`
+/// channel instead. Only `Map` and `UserAuthored` can be here: `Anchor` is never dropped and `Substitutable`
 /// is not persistent. Without this overflow, the user's own project text, when longer than the
 /// dynamic budget, would be named in the trim note and never arrive.
 fn overflowed_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
@@ -866,6 +879,8 @@ pub struct ProjectStatus {
     pub memories: Vec<String>,
     pub has_index: bool,
     pub system_prompt: Option<String>,
+    /// The project map (`crate::map::render`), a persistent status segment.
+    pub map: Option<String>,
     /// Other projects in the workspace, if this is a multi-project repo.
     /// None for single-project activations; Some([]) is never emitted.
     pub workspace: Option<Vec<WorkspaceProjectSummary>>,
@@ -1051,6 +1066,7 @@ mod tests {
             languages: vec!["rust".into(), "python".into()],
             memories: vec!["architecture".into(), "conventions".into()],
             has_index: true,
+            map: None,
             system_prompt: None,
             workspace: None,
             worktree: None,
@@ -1101,6 +1117,7 @@ mod tests {
             languages: vec!["rust".into()],
             memories: vec![],
             has_index: true,
+            map: None,
             system_prompt: None,
             workspace: None,
             worktree: None,
@@ -1131,6 +1148,7 @@ mod tests {
             languages: vec![],
             memories: vec![],
             has_index: false,
+            map: None,
             system_prompt: None,
             workspace: None,
             worktree: None,
@@ -1161,6 +1179,7 @@ mod tests {
             languages: vec!["rust".into()],
             memories: vec!["architecture".into()],
             has_index: true,
+            map: None,
             system_prompt: Some("Always run the integration suite.".into()),
             workspace: None,
             worktree: Some(WorktreeInfo {
@@ -1388,6 +1407,7 @@ mod tests {
             languages: vec![],
             memories: vec![],
             has_index: false,
+            map: None,
             system_prompt: Some("Always use pytest.".into()),
             workspace: None,
             worktree: None,
@@ -1423,6 +1443,7 @@ mod tests {
                 "project-overview".into(),
             ],
             has_index: false,
+            map: None,
             system_prompt: Some("Always run the integration suite before pushing.".into()),
             workspace: None,
             worktree: None,
@@ -1463,6 +1484,7 @@ mod tests {
             languages: vec!["rust".into(), "python".into(), "typescript".into()],
             memories: vec!["architecture".into(), "conventions".into()],
             has_index: true,
+            map: None,
             system_prompt: Some("Always run the integration suite before pushing. ".repeat(20)),
             workspace: None,
             worktree: Some(WorktreeInfo {
@@ -1506,6 +1528,7 @@ mod tests {
             languages: vec!["rust".into()],
             memories: vec![],
             has_index: true,
+            map: None,
             system_prompt: Some(prompt.clone()),
             workspace: None,
             worktree: None,
@@ -1535,6 +1558,138 @@ mod tests {
             "and exactly once, not twice: {block}"
         );
         assert!(block.contains("## Custom Instructions"), "{block}");
+    }
+
+    /// A small map in the shape `crate::map::render` returns, for the channel tests.
+    const SMALL_MAP: &str = "Project map (read before searching):\n- commands: memory development-commands\n- anything else to record: codescout box add";
+
+    fn status_with_map(map: Option<&str>, prompt: Option<String>) -> ProjectStatus {
+        ProjectStatus {
+            name: "my-project".into(),
+            path: "/tmp/my-project".into(),
+            languages: vec!["rust".into()],
+            memories: vec![],
+            has_index: true,
+            map: map.map(str::to_string),
+            system_prompt: prompt,
+            workspace: None,
+            worktree: None,
+        }
+    }
+
+    /// The map is persistent: `persistent_status_segments` keeps it, it sits before the user's
+    /// prompt, and it is dropped after the prompt is (declared after `UserAuthored`).
+    #[test]
+    fn the_map_is_in_the_persistent_segments() {
+        let status = status_with_map(Some(SMALL_MAP), Some("Use pytest.".into()));
+        let segments = persistent_status_segments(&status);
+        let labels: Vec<&str> = segments.iter().map(|s| s.label).collect();
+        let map_at = labels
+            .iter()
+            .position(|l| *l == "map")
+            .expect("a map segment");
+        let prompt_at = labels
+            .iter()
+            .position(|l| *l == "custom instructions")
+            .expect("a prompt segment");
+        assert!(
+            map_at < prompt_at,
+            "the map precedes the prompt: {labels:?}"
+        );
+        assert_eq!(segments[map_at].priority, StatusPriority::Map);
+        assert_eq!(segments[map_at].text, format!("\n\n{SMALL_MAP}\n"));
+        assert!(StatusPriority::UserAuthored < StatusPriority::Map);
+        assert!(StatusPriority::Map < StatusPriority::Anchor);
+
+        let none = status_with_map(None, None);
+        assert!(
+            !persistent_status_segments(&none)
+                .iter()
+                .any(|s| s.label == "map"),
+            "no map, no segment"
+        );
+    }
+
+    /// A prompt of 5800 bytes cannot fit the 2048-character channel. It is dropped, the map
+    /// is not, and the prompt arrives whole in the response block.
+    #[test]
+    fn a_5800_byte_prompt_overflows_and_the_map_stays() {
+        let prompt = "Always run the integration suite before pushing.\n".repeat(119);
+        assert!(prompt.len() >= 5800, "{}", prompt.len());
+        let status = status_with_map(Some(SMALL_MAP), Some(prompt.clone()));
+
+        let rendered = build_server_instructions(Some(&status));
+        assert!(rendered.contains(SMALL_MAP), "the map stays: {rendered}");
+        assert!(
+            rendered.contains("status trimmed: custom instructions"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("Always run the integration suite"));
+
+        let block = build_status_response_block(&status, &[]).expect("a response block");
+        assert!(
+            block.contains(prompt.trim_end()),
+            "the prompt arrives whole"
+        );
+        assert!(
+            !block.contains("Project map"),
+            "the map is not repeated in the response channel: {block}"
+        );
+    }
+
+    #[test]
+    fn a_prompt_that_fits_keeps_both() {
+        let status = status_with_map(Some(SMALL_MAP), Some("Use pytest.".into()));
+        let rendered = build_server_instructions(Some(&status));
+        assert!(rendered.contains(SMALL_MAP), "{rendered}");
+        assert!(rendered.contains("Use pytest."), "{rendered}");
+        assert!(!rendered.contains("status trimmed"), "{rendered}");
+        let block = build_status_response_block(&status, &[]).expect("memories list");
+        assert!(!block.contains("Project map"), "{block}");
+        assert!(!block.contains("Use pytest."), "{block}");
+    }
+
+    /// A map that does not fit the persistent channel overflows to the response block, like a
+    /// prompt does: named in the trim note, carried whole, once.
+    #[test]
+    fn a_map_that_does_not_fit_overflows_to_the_response_block() {
+        let big_map = format!(
+            "Project map (read before searching):\n{}",
+            "- a row that is long enough to overflow the dynamic budget\n".repeat(60)
+        );
+        let status = status_with_map(Some(&big_map), None);
+
+        let rendered = build_server_instructions(Some(&status));
+        assert!(
+            rendered.contains("status trimmed: map"),
+            "the trim note names the map: {rendered}"
+        );
+        assert!(!rendered.contains("Project map"), "{rendered}");
+
+        let block = build_status_response_block(&status, &[]).expect("a response block");
+        assert!(block.contains(big_map.trim_end()), "whole: {block}");
+        assert_eq!(block.matches("Project map").count(), 1, "once: {block}");
+    }
+
+    /// With a real map and a prompt that has to go, the hard channel guarantee holds.
+    #[test]
+    fn the_whole_instructions_text_stays_under_2048_characters_with_a_map() {
+        for prompt in [
+            None,
+            Some("Use pytest.".to_string()),
+            Some("Always run the integration suite before pushing.\n".repeat(119)),
+        ] {
+            for map in [SMALL_MAP.to_string(), "- a map row of text\n".repeat(200)] {
+                let status = status_with_map(Some(&map), prompt.clone());
+                let rendered = build_server_instructions(Some(&status));
+                assert!(
+                    rendered.chars().count()
+                        <= CLIENT_INSTRUCTIONS_CHAR_LIMIT - CHANNEL_SAFETY_MARGIN,
+                    "{} chars",
+                    rendered.chars().count()
+                );
+            }
+        }
     }
 
     /// U-58: with `doc` out of the MCP list, a refusal that says `doc(action="get", …)` names a tool the
@@ -1587,6 +1742,7 @@ mod tests {
             languages: vec!["rust".into(), "kotlin".into()],
             memories: (0..30).map(|i| format!("memory-topic-{i}")).collect(),
             has_index: true,
+            map: None,
             // The only droppable segment left in the persistent channel, sized to force it.
             system_prompt: Some("Always run the integration suite before pushing. ".repeat(20)),
             workspace: None,
@@ -1680,6 +1836,7 @@ mod tests {
             languages: vec![],
             memories: vec![],
             has_index: false,
+            map: None,
             system_prompt: None,
             workspace: None,
             worktree: None,
@@ -1696,6 +1853,7 @@ mod tests {
             languages: vec!["kotlin".into()],
             memories: vec![],
             has_index: false,
+            map: None,
             system_prompt: None,
             workspace: Some(vec![
                 WorkspaceProjectSummary {
@@ -1750,6 +1908,7 @@ mod tests {
             languages: vec!["rust".into()],
             memories: vec![],
             has_index: false,
+            map: None,
             system_prompt: None,
             workspace: None,
             worktree: None,
@@ -1897,6 +2056,7 @@ mod tests {
             languages: vec!["kotlin".into(), "java".into()],
             memories: vec![],
             has_index: false,
+            map: None,
             system_prompt: None,
             workspace: None,
             worktree: None,
@@ -1941,6 +2101,7 @@ mod tests {
             languages: vec!["kotlin".into()],
             memories: vec![],
             has_index: false,
+            map: None,
             system_prompt: None,
             workspace: None,
             worktree: Some(WorktreeInfo {
@@ -1967,6 +2128,7 @@ mod tests {
             languages: vec![],
             memories: vec![],
             has_index: false,
+            map: None,
             system_prompt: None,
             workspace: None,
             worktree: Some(WorktreeInfo {
@@ -2688,6 +2850,7 @@ mod tests {
             ],
             memories: vec![],
             has_index: false,
+            map: None,
             system_prompt: None,
             workspace: None,
             worktree: None,
@@ -4067,6 +4230,7 @@ mod redesign_invariants {
                 .map(|i| format!("memory-topic-number-{i}"))
                 .collect(),
             has_index: true,
+            map: None,
             system_prompt: Some("A long custom instruction block. ".repeat(20)),
             workspace: None,
             worktree: None,
@@ -4109,6 +4273,7 @@ mod redesign_invariants {
             languages: vec!["rust".into()],
             memories: vec!["architecture".into(), "conventions".into()],
             has_index: true,
+            map: None,
             system_prompt: None,
             workspace: None,
             worktree: None,
@@ -4143,6 +4308,7 @@ mod redesign_invariants {
                 "research/b".into(),
             ],
             has_index: true,
+            map: None,
             system_prompt: Some("# Rules\n\n- be brief".repeat(200)),
             workspace: None,
             worktree: None,
@@ -4180,6 +4346,7 @@ mod redesign_invariants {
             languages: vec!["rust".into(), "markdown".into()],
             memories: (0..18).map(|i| format!("memory-topic-{i}")).collect(),
             has_index: true,
+            map: None,
             system_prompt: None,
             workspace: None,
             worktree: None,
