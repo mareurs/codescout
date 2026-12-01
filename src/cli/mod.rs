@@ -215,4 +215,54 @@ mod tests {
             "the CLI keeps the default tool timeout"
         );
     }
+
+    /// A Qdrant backend that cannot connect leaves the old `artifact_store` unset, and the derived
+    /// vectors stay wired: each checkout's backend is resolved at `for_checkout`, not here. The
+    /// `server-stack` build takes the same line when the connect fails; this lean-lane test, where
+    /// the `Qdrant` arm always yields `None`, is the proof of it.
+    #[cfg(not(feature = "server-stack"))]
+    #[tokio::test]
+    async fn a_qdrant_backend_that_cannot_connect_leaves_the_derived_vectors_wired() {
+        use crate::librarian::derived::guard::IGNORE_LINE;
+        use crate::librarian::derived::testkit::committed_checkout;
+        use crate::librarian::derived_vectors::ArtifactBackend;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        let root = base.join("checkout");
+        let ignore = format!("{IGNORE_LINE}\n");
+        committed_checkout(&root, &[(".gitignore", &ignore), ("docs/a.md", "# A\n")]);
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        std::fs::write(
+            root.join(".codescout/project.toml"),
+            "[librarian]\nvector_backend = \"qdrant\"\n",
+        )
+        .unwrap();
+        let workspace = base.join("workspace.toml");
+        std::fs::write(&workspace, "").unwrap();
+        let env = crate::librarian::LibrarianEnv {
+            workspace: Some(workspace),
+            db: Some(base.join("catalog.db")),
+            cwd: Some(root.clone()),
+            ..Default::default()
+        };
+
+        let ctx =
+            crate::librarian::build_tool_context_with(crate::lsp::LspManager::new_arc(), &env)
+                .await
+                .unwrap();
+        assert_eq!(
+            ArtifactBackend::resolve_with(None, Some(root.to_str().unwrap())),
+            ArtifactBackend::Qdrant,
+            "precondition: the project file selects the Qdrant backend"
+        );
+        assert!(
+            ctx.artifact_store.is_none(),
+            "precondition: the old store did not connect"
+        );
+        assert!(
+            ctx.derived_vectors.is_some(),
+            "the derived vectors are wired whether or not the old store connected"
+        );
+    }
 }
