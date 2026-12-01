@@ -1283,6 +1283,7 @@ fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
 const CALLER_ENV: &str = "CODESCOUT_CALLER";
 
 /// The longest caller name a row keeps.
+// cap-class: NOT_A_CAP — bounds the length of a name read from the environment; a longer name means no caller, and no result is shortened
 const CALLER_MAX: usize = 64;
 
 /// `raw` as a caller name: trimmed, at most [`CALLER_MAX`] characters, made of letters, digits and
