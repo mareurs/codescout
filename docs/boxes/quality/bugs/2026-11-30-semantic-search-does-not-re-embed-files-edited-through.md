@@ -17,7 +17,7 @@ log:
 related: []
 severity: medium
 status_since: 2026-12-01
-unverified: 'CLEARED 2026-12-01 for the sqlite-vec backend, n=1 per arm: a worktree binary (f3f1c66d9, debug build, default features) ran as an MCP stdio server on a 2-file project in /dev/shm with the local embedder at 127.0.0.1:48081. After index(action=build), edit_file changed a marker in src/alpha.rs and search_by_description showed the new text after 7.0 s; the server log shows "sync task succeeded added=1 deleted=1". With CODESCOUT_NO_AUTO_REINDEX=1 the new text did not show within 40 s. Not run: the Qdrant hybrid stack (server-stack feature), the reranker, a linked worktree, a large project.'
+unverified: 'CLEARED 2026-12-01 on two backends, n=1 per arm. (1) sqlite-vec: a worktree debug build (f3f1c66d9, default features) on a 2-file project in /dev/shm: after index(action=build) and an edit_file, search_by_description showed the new text after 7.0 s; with CODESCOUT_NO_AUTO_REINDEX=1 it did not within 40 s. (2) Qdrant with sparse on (server log: backend="qdrant" sparse="on"): the release binary 8acc01aff, same project shape, local embedder at 127.0.0.1:48081: 6.2 s with the feature, never within 40 s with CODESCOUT_NO_AUTO_REINDEX=1. Not run: the reranker (not read from the log), a linked worktree (see bug auto-reindex-no-test-runs-sync-once), a large project.'
 ---
 
 **What happens:** After an agent edits a file with `edit_file`, `edit_code` or `create_file`, the next `semantic_search` queries the index as it was last built. It returns the old text of that file. The write tools still add the file to `dirty_files` (`Agent/mark_file_dirty_for`), but no production code reads that set for search.
@@ -34,7 +34,7 @@ unverified: 'CLEARED 2026-12-01 for the sqlite-vec backend, n=1 per arm: a workt
 
 **Landed (2026-12-01, on `experiments` at `33137b080`):** the open question is answered with the first option, moved from search time to write time. `mark_file_dirty_for` starts one timer task per project root; after 5 s without a write the task runs the project sync (`src/agent/auto_reindex.rs`). `semantic_search` stays a pure read. Three commits matter for the cause: `ef779af37` (the sync cleared the whole dirty set, so a write that landed mid-run was dropped), `d48bb712c` (the trigger), `6def54e5f` (the manual page). Switch off: `CODESCOUT_NO_AUTO_REINDEX`. It never builds a first index.
 
-**Resume:** the integration gate passed (14,677 and 14,777 tests, 0 failed) and the branch is merged. Left: the same live run on the Qdrant stack (`cargo rb` build) and in a linked worktree; then `codescout box bugs close <entry> fixed`.
+**Resume:** the integration gate passed (14,677 and 14,777 tests, 0 failed) and the branch is merged. The Qdrant stack was run live on 2026-12-01 (6.2 s with the feature, never without it; see `unverified`). Left: a linked worktree, tracked by the bug `auto-reindex: no test runs sync_once`; then `codescout box bugs close <entry> fixed`.
 
 ## Fix provenance
 
