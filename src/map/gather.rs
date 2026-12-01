@@ -43,13 +43,19 @@ fn memory_topics(root: &Path) -> Vec<String> {
     topics
 }
 
+/// The most bytes of a collection readme `gather` reads; a larger one is read as one that does not parse.
+// cap-class: NOT_A_CAP — bounds how many bytes of an INPUT file are read; a file over it is treated as unreadable, no result is shortened and nothing is presented as complete
+const MAX_README_BYTES: u64 = 64 * 1024;
+
 /// The readme frontmatter of the collection folder `dir`; `None` when it has none or cannot be read.
+/// A readme that is a link (its target can be any file, an endless one included) is skipped, and
+/// the read is bounded by [`MAX_README_BYTES`].
 fn readme_frontmatter(dir: &Path) -> Option<frontmatter::Frontmatter> {
     let name = std::fs::read_dir(dir).ok()?.flatten().find_map(|e| {
         let n = e.file_name().into_string().ok()?;
-        (is_folder_index(&n) && e.file_type().is_ok_and(|t| !t.is_dir())).then_some(n)
+        (is_folder_index(&n) && e.file_type().is_ok_and(|t| t.is_file())).then_some(n)
     })?;
-    let text = std::fs::read_to_string(dir.join(name)).ok()?;
+    let text = crate::util::fs::read_regular_text(&dir.join(name), MAX_README_BYTES).ok()?;
     frontmatter::parse(&text).ok()?.0
 }
 
@@ -168,6 +174,31 @@ mod tests {
             &readme(""),
         );
         assert!(gather(d.path()).root_ledger);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_readme_linked_to_an_endless_file_is_skipped_and_the_collection_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("docs/boxes/work/odd");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", dir.join("readme.md")).unwrap();
+        let started = std::time::Instant::now();
+        let s = gather(d.path());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert_eq!(addresses(&s), vec!["work/odd"]);
+        assert_eq!(s.boxes[0].template, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_readme_over_the_bound_is_treated_as_one_that_does_not_parse() {
+        let d = tempfile::tempdir().unwrap();
+        let text = format!("{}{}", readme("template: issues\n"), "x".repeat(70 * 1024));
+        write(d.path(), "docs/boxes/work/big/readme.md", &text);
+        let s = gather(d.path());
+        assert_eq!(addresses(&s), vec!["work/big"]);
+        assert_eq!(s.boxes[0].template, None);
     }
 
     #[test]
