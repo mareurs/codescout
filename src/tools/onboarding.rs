@@ -1533,52 +1533,40 @@ fn embeddings_choice(
 
 /// The lines a repository needs in its root `.gitignore` before the box machinery writes: the
 /// derived index (a checkout opts in to it by committing this line) and the two write locks with
-/// their holder records.
-const GITIGNORE_LINES: [&str; 5] = [
-    crate::librarian::derived::guard::IGNORE_LINE,
-    "/.codescout/write.lock",
-    "/.codescout/write.lock.holder",
-    "/.codescout/checkout.lock",
-    "/.codescout/checkout.lock.holder",
-];
+/// their holder records, rooted.
+fn gitignore_lines() -> Vec<String> {
+    std::iter::once(crate::librarian::derived::guard::IGNORE_LINE.to_string())
+        .chain(crate::memory::LOCK_IGNORES.iter().map(|l| format!("/{l}")))
+        .collect()
+}
 
-/// Add the lines of [`GITIGNORE_LINES`] the root `.gitignore` lacks, once. The derived-index line
-/// must match exactly (that is what the opt-in reads at `HEAD`); a lock line also counts as present
-/// in its unrooted spelling. Returns the commit line when the file changed and `Ok(None)` when
-/// nothing was missing; `Err` says why the file could not be read or written. Never commits.
+/// Add the lines of [`gitignore_lines`] the root `.gitignore` lacks, once, through the guarded
+/// writer the activation uses (it never follows a link at the file and writes atomically). The
+/// derived-index line must match exactly (that is what the opt-in reads at `HEAD`); a lock line also
+/// counts as present in its unrooted spelling. Returns the commit line when the file changed and
+/// `Ok(None)` when nothing was missing; `Err` says why the file could not be updated. Never commits.
 fn ensure_gitignore_lines(root: &std::path::Path) -> Result<Option<String>, String> {
-    let path = root.join(".gitignore");
-    let existing = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(format!("cannot read it: {e}")),
+    use crate::memory::RootGitignore;
+    let lines = gitignore_lines();
+    let wanted: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let present = |l: &str, want: &str| {
+        let l = l.trim_end();
+        l == want
+            || (want != crate::librarian::derived::guard::IGNORE_LINE
+                && Some(l) == want.strip_prefix('/'))
     };
-    let present = |want: &str| {
-        existing.lines().map(str::trim_end).any(|l| {
-            l == want
-                || (want != crate::librarian::derived::guard::IGNORE_LINE
-                    && Some(l) == want.strip_prefix('/'))
-        })
-    };
-    let missing: Vec<&str> = GITIGNORE_LINES
-        .iter()
-        .copied()
-        .filter(|l| !present(l))
-        .collect();
-    if missing.is_empty() {
-        return Ok(None);
-    }
-    let mut text = existing;
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push('\n');
-    }
-    text.push_str("# codescout: the derived index and the write locks are local files\n");
-    for line in missing {
-        text.push_str(line);
-        text.push('\n');
-    }
-    if let Err(e) = std::fs::write(&path, text) {
-        return Err(format!("cannot write it: {e}"));
+    match crate::memory::append_to_root_gitignore(
+        root,
+        &wanted,
+        Some("# codescout: the derived index and the write locks are local files"),
+        present,
+    ) {
+        Ok(RootGitignore::Unchanged) => return Ok(None),
+        Ok(RootGitignore::Written) => {}
+        Ok(RootGitignore::NotRegular) => {
+            return Err("it is a link or not a regular file, so it was left as it is".to_string())
+        }
+        Err(e) => return Err(format!("cannot update it: {e}")),
     }
     let root = crate::util::text::shell_quote(&root.to_string_lossy())
         .unwrap_or_else(|| format!("'{}'", root.to_string_lossy().replace('\'', r"'\''")));
@@ -2100,10 +2088,27 @@ mod tests {
             "the file is left as it was"
         );
 
-        // A directory: reading fails.
+        // A directory: refused, not read.
         let e = fresh_repo();
         std::fs::create_dir(e.path().join(".gitignore")).unwrap();
         assert!(ensure_gitignore_lines(e.path()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_gitignore_is_refused_and_its_target_untouched() {
+        let d = fresh_repo();
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("secret");
+        std::fs::write(&target, "do not touch\n").unwrap();
+        std::os::unix::fs::symlink(&target, d.path().join(".gitignore")).unwrap();
+        let why = ensure_gitignore_lines(d.path()).unwrap_err();
+        assert!(why.contains("link"), "{why}");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "do not touch\n");
+        assert!(std::fs::symlink_metadata(d.path().join(".gitignore"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
     }
 
     #[test]
@@ -2139,7 +2144,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn onboarding_twice_changes_nothing_the_second_time() {
+    async fn a_second_onboarding_call_answers_already_onboarded_and_changes_no_bytes() {
         let d = fresh_repo();
         let root = d.path().canonicalize().unwrap();
         let ctx = project_ctx(&root).await;
@@ -2163,19 +2168,24 @@ mod tests {
         );
     }
 
+    /// The write is atomic (a temporary file beside `.gitignore`, then a rename), so a root folder
+    /// that cannot take a new file is what makes it fail.
+    #[cfg(unix)]
     #[tokio::test]
-    async fn a_gitignore_that_cannot_be_read_is_named_in_the_response() {
+    async fn a_gitignore_that_cannot_be_written_is_named_in_the_response() {
+        use std::os::unix::fs::PermissionsExt;
+        // SAFETY: geteuid has no preconditions and cannot fail. A folder mode does not stop root.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
         let d = fresh_repo();
         let root = d.path().canonicalize().unwrap();
-        // Readable, but not writable.
         std::fs::write(root.join(".gitignore"), "/target\n").unwrap();
-        let mut perms = std::fs::metadata(root.join(".gitignore"))
-            .unwrap()
-            .permissions();
-        perms.set_readonly(true);
-        std::fs::set_permissions(root.join(".gitignore"), perms).unwrap();
         let ctx = project_ctx(&root).await;
-        let out = Onboarding.call(json!({}), &ctx).await.unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let out = Onboarding.call(json!({}), &ctx).await;
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let out = out.unwrap();
         let note = out["gitignore_note"].as_str().expect("said");
         assert!(note.contains(".gitignore was not updated"), "{note}");
         assert!(out["gitignore_commit"].is_null());

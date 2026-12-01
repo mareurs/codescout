@@ -59,11 +59,72 @@ const IGNORED_AT_ACTIVATION: [&str; 8] = [
     ".codescout/usage.db",
     ".codescout/usage.db-wal",
     ".codescout/usage.db-shm",
+    LOCK_IGNORES[0],
+    LOCK_IGNORES[1],
+    LOCK_IGNORES[2],
+    LOCK_IGNORES[3],
+];
+
+/// The write lock and the checkout lock, each with its holder record: the files every
+/// repository ignores before the box machinery writes. One list for activation and onboarding.
+pub(crate) const LOCK_IGNORES: [&str; 4] = [
     ".codescout/write.lock",
     ".codescout/write.lock.holder",
     ".codescout/checkout.lock",
     ".codescout/checkout.lock.holder",
 ];
+
+/// What [`append_to_root_gitignore`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RootGitignore {
+    /// The root `.gitignore` is a link, a directory or another non-regular file: not read, not written.
+    NotRegular,
+    /// Every entry was present already.
+    Unchanged,
+    /// The missing entries were appended, in one atomic write.
+    Written,
+}
+
+/// Append the `entries` the root `.gitignore` lacks, in ONE atomic write, after `comment` when
+/// given. An entry is present when `present(line, entry)` holds for some line. The file is read
+/// and replaced only when it is absent or a regular file: a link at it (a hostile clone can ship
+/// `.gitignore -> ~/.ssh/id_rsa`) is never followed.
+pub(crate) fn append_to_root_gitignore(
+    project_root: &Path,
+    entries: &[&str],
+    comment: Option<&str>,
+    present: impl Fn(&str, &str) -> bool,
+) -> Result<RootGitignore> {
+    let path = project_root.join(".gitignore");
+    let existing = match std::fs::symlink_metadata(&path) {
+        Ok(m) if m.file_type().is_file() => std::fs::read_to_string(&path)?,
+        Ok(_) => return Ok(RootGitignore::NotRegular),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.into()),
+    };
+    let missing: Vec<&str> = entries
+        .iter()
+        .copied()
+        .filter(|entry| !existing.lines().any(|l| present(l, entry)))
+        .collect();
+    if missing.is_empty() {
+        return Ok(RootGitignore::Unchanged);
+    }
+    let mut content = existing;
+    if !content.is_empty() && !content.ends_with('\n') {
+        content.push('\n');
+    }
+    if let Some(comment) = comment {
+        content.push_str(comment);
+        content.push('\n');
+    }
+    for entry in missing {
+        content.push_str(entry);
+        content.push('\n');
+    }
+    crate::util::fs::atomic_write(&path, &content)?;
+    Ok(RootGitignore::Written)
+}
 
 /// Per-project memory store.
 #[derive(Debug, Clone)]
@@ -147,39 +208,16 @@ impl MemoryStore {
     /// warning is logged, and the store is NOT known to be ignored.
     fn ensure_gitignored(project_root: &Path, entries: &[&str]) -> Result<()> {
         let gitignore_path = project_root.join(".gitignore");
-        let existing = match std::fs::symlink_metadata(&gitignore_path) {
-            Ok(m) if m.file_type().is_file() => std::fs::read_to_string(&gitignore_path)?,
-            Ok(_) => {
-                for entry in entries {
-                    Self::ignore_from_inside(project_root, entry, &gitignore_path)?;
-                }
-                return Ok(());
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(e) => return Err(e.into()),
+        let same_line = |l: &str, entry: &str| {
+            l.trim().trim_start_matches('/') == entry.trim_start_matches('/')
         };
-        let missing: Vec<&str> = entries
-            .iter()
-            .copied()
-            .filter(|entry| {
-                let wanted = entry.trim_start_matches('/');
-                !existing
-                    .lines()
-                    .any(|l| l.trim().trim_start_matches('/') == wanted)
-            })
-            .collect();
-        if missing.is_empty() {
-            return Ok(());
+        if append_to_root_gitignore(project_root, entries, None, same_line)?
+            == RootGitignore::NotRegular
+        {
+            for entry in entries {
+                Self::ignore_from_inside(project_root, entry, &gitignore_path)?;
+            }
         }
-        let mut content = existing;
-        if !content.is_empty() && !content.ends_with('\n') {
-            content.push('\n');
-        }
-        for entry in missing {
-            content.push_str(entry);
-            content.push('\n');
-        }
-        crate::util::fs::atomic_write(&gitignore_path, &content)?;
         Ok(())
     }
 
