@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: open
+status: landed
 title: box check is silent about entries that cite evidence outside the repository, and most of that evidence is already gone
 anchors:
 - src/cli/boxes/check.rs sha256:2008f1070ae64fa16fc2c9ccc7822bc8382d9caabea4cb11835fb1dc165ada3a
@@ -8,8 +8,9 @@ created: 2026-11-28
 entry_kind: bug
 log:
 - '2026-11-28 open created codescout:857b5cfe-dcdd-4a68-aa56-4f9d376b2e2b'
+- '2026-12-01 open -> landed codescout:anonymous'
 severity: medium
-status_since: 2026-11-28
+status_since: 2026-12-01
 ---
 
 **Summary:** box entries cite evidence by a path outside the repository (a session scratchpad, `/tmp`, `~/.cache`), and most of those files are already gone. `codescout box check` reports none of it, so a reader learns that the evidence is lost only when they try to open it.
