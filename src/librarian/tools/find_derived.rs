@@ -9,7 +9,7 @@
 //! checkouts of scope `umbrella` (which `all` aliases) the same way, merged into one order, under
 //! the fan-out deadline (E4b2-R10). A `semantic` call at `project` or `repo` reads the checkout's
 //! vector store beside this index ([`super::find_semantic_derived`], E5a-R6), filtered by the same
-//! [`match_checkout`]. Of the old catalog `find` still reads the `augmented` id list (E4a-R8), the
+//! [`match_checkout`]. Of the old catalog `find` still reads the `augmented` id list (E4a-R8) and the
 //! entry collection of an augmented row. An umbrella with a
 //! member that has not opted in answers from the other members and names it
 //! (`mark_skipped_members`). The page's ids are the old ids (E4a-R8), so those facts are read by

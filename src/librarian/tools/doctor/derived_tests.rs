@@ -840,7 +840,7 @@ fn rooted(text: &str, root: &std::path::Path) -> String {
 }
 
 /// The checks that read the old catalog on every path (E4d-R9: rows, augmentation and
-/// schema), and the three that read no catalog.
+/// schema), and the ones that read no catalog.
 const CATALOG_AND_NO_CATALOG_CHECKS: [&str; 18] = [
     "abs_path_must_be_absolute",
     "backslash_in_abs_path",

@@ -2940,7 +2940,7 @@ async fn librarian_guard_fires_on_the_markdown_grammar_write_route() {
 
     let cases: Vec<(&str, serde_json::Value, &str, &str, bool)> = vec![
         // A stamped `id:` alone is not a refusal reason, for any access: the guard keeps a
-        // declared `entry_prefix` only (the catalog write-through keeps the row in step).
+        // declared `entry_prefix` only.
         (
             "frontmatter",
             frontmatter_edit.clone(),

@@ -1299,7 +1299,7 @@ mod augment_derived_tests;
 #[cfg(test)]
 mod create_derived_tests;
 
-/// `reindex` and the row-upkeep rule: a checkout whose rows are not kept skips the old phase.
+/// `reindex` writes no old-catalog row of an artifact, whether or not the checkout once kept its rows.
 #[cfg(test)]
 mod reindex_upkeep_tests;
 

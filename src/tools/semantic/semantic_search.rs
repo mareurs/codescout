@@ -1491,9 +1491,9 @@ pub(crate) fn relative_path_between(
 /// when the last sync was clean.
 ///
 /// `index(action="status")` has surfaced `last_sync_skipped` since
-/// `docs/issues/archive/2026-08-26-index-status-claims-complete-without-checking-coverage.md`,
-/// `semantic_search` — the tool that actually CONSUMES this index
-/// — surfaced neither, so the one health signal that existed sat where nobody
+/// `docs/issues/archive/2026-08-26-index-status-claims-complete-without-checking-coverage.md`.
+/// `semantic_search`, the tool that actually CONSUMES this index, did not surface it, so the
+/// one health signal that existed sat where nobody
 /// reads it: a caller learned their index was incomplete only if they thought to
 /// run a status command, which is exactly what you do not think to do when the
 /// search returned plausible-looking results.

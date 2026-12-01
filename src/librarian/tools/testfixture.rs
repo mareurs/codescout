@@ -315,6 +315,9 @@ pub(crate) fn rows_kept_umbrella(
 /// `rules` (the indexer's formula), source `repo`, the file's hash and mtime, and a minted slug.
 /// No chunks, as the walk made none with no embedder. A row already at the path keeps its
 /// `created_at` and is refreshed. Returns the number of rows that were new.
+///
+/// A seed, not a replica of the walk: the owners and tags are sorted, no `force_include` glob is
+/// read, a symlink is not skipped, and nothing is reclaimed or marked `missing_since`.
 pub(crate) fn seed_indexed_rows(
     cat: &crate::librarian::catalog::Catalog,
     rules: &[crate::librarian::classify::CompiledRule],

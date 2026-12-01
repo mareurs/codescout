@@ -908,7 +908,7 @@ fn elided_rows_summary(result: &Value) -> Option<String> {
 /// its catalog checks and lists the derived checks here; buffered away, the envelope reads like
 /// a complete report, and "not_run says so" is the whole of R14's mitigation.
 ///
-/// Silent on an absent or empty list (the old path, and a derived run where every check ran).
+/// Silent on an absent or empty list (every check ran).
 /// One line: each distinct check, then each distinct `scope: reason` once, so a report that lists
 /// several checks for one checkout, or one check for several, stays short.
 fn not_run_summary(result: &Value) -> Option<String> {
@@ -941,8 +941,8 @@ fn not_run_summary(result: &Value) -> Option<String> {
 
 /// The member checkouts a `doctor` report did not serve from their derived index
 /// (`summary.served`, E4d-R16): each by name and source (`not_opted_in`, `pending`, `failed`), so
-/// a buffered report still says which counts lack it. Silent when `served` is absent (the old
-/// path) or every member was served from its index.
+/// a buffered report still says which counts lack it. Silent when `served` is absent or every
+/// member was served from its index.
 fn served_summary(result: &Value) -> Option<String> {
     let entries = result.get("summary")?.get("served")?.as_array()?;
     let source = |e: &Value| {
@@ -2342,7 +2342,7 @@ mod tests {
 
     /// E4d-R14 in the buffered envelope (Task 3a review m4): a doctor report that lists checks in
     /// `summary.not_run` says so in the compact view, each check named and the checkout's reason
-    /// given once; an empty list (every derived check ran) and an absent one (the old path) add
+    /// given once; an empty list (every check ran) and an absent one add
     /// nothing.
     // mutation: drop the `not_run_summary` line from `librarian_compact_summary`; list only the
     // first check.
@@ -2394,7 +2394,7 @@ mod tests {
     /// E4d-R16 in the buffered envelope: a doctor report that did not serve a member checkout
     /// from its index (not opted in, pending or failed) names each such member and its source, and
     /// counts the members served from their index; a report whose every member was served from
-    /// its index, and the old path (no `served`), add nothing. A check two members did not run is
+    /// its index, and an absent `served`, add nothing. A check two members did not run is
     /// named once in the `NOT RUN` line.
     // mutation: drop the `served_summary` line; list the members served from their index too;
     // repeat a check once per member in `NOT RUN`.

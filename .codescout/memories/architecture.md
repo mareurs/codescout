@@ -67,7 +67,7 @@ separate modules declared in `src/lib.rs` (`src/usage/` is the MCP-call-only usa
                        doctor/ (scope.rs)
                        (also present, not previously listed: audit_log.rs, librarian.rs, status.rs)
     augmentation_sidecar.rs, classify.rs, filter.rs, freshness.rs, frontmatter.rs,
-    ids.rs, indexer.rs, statements.rs, workspace.rs, preview/, prompts/,
+    ids.rs, statements.rs, workspace.rs, preview/, prompts/,
     adapter.rs (`adapters_for` wraps the tools as the registered `doc` and `librarian`),
     advertised.rs (which `doc` actions `tools/list` shows; the rest stay callable by name),
     read_door.rs (the read door: judges every file the librarian reads against the deny-list

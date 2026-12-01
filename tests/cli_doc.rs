@@ -732,8 +732,8 @@ fn create_note(tmp: &TempDir, work: &std::path::Path, rel_path: &str) -> serde_j
     )
 }
 
-/// A note at `rel_path` in a project that has not opted in, with the old-catalog row the old
-/// indexer made for it (a `doc create` needs an opted-in checkout, E7c-1, and makes no row there):
+/// A note at `rel_path` in a project that has not opted in, with its old-catalog row seeded
+/// (a `doc create` needs an opted-in checkout, E7c-1, and makes no row there):
 /// the tests of the old catalog's key door run over such a project. Returns `{"id": <hex id>}`.
 fn seeded_note(tmp: &TempDir, work: &std::path::Path, rel_path: &str) -> serde_json::Value {
     let full = work.join(rel_path);
@@ -744,7 +744,7 @@ fn seeded_note(tmp: &TempDir, work: &std::path::Path, rel_path: &str) -> serde_j
     )
     .unwrap();
     let cat = codescout::librarian::catalog::Catalog::open(&tmp.path().join("cat.db")).unwrap();
-    // The row the old indexer made for this file with no rules: the frontmatter's kind, title and
+    // The row seeded for this file, as built with no rules: the frontmatter's kind, title and
     // status, no owners, tags, topic or time scope, source `repo`, confidence 1.0 (a stated
     // kind), the file's hash and mtime, a minted slug.
     let bytes = std::fs::read(&full).unwrap();
@@ -1710,7 +1710,8 @@ fn cli_first_read_of_an_opted_in_repository_builds_the_index_and_logs_only_the_r
 /// question, and that is also exit 0: the control asserts neither word, so a pass is the audit's.
 /// `tests/pre-commit-dead-artifact-ids.sh` drives the hook's filter and wording through a stub.
 ///
-/// The row comes from the old indexer, into the test's own catalog file (`seeded_note`): a solo
+/// The row is seeded into the test's own catalog file for `docs/evt.md` only, not for
+/// `docs/plan.md` (`seeded_note`): a solo
 /// opted-in checkout keeps no old-catalog rows, so a `create` there makes none (E6b Task 12); the
 /// stopped twin is
 /// `the_dead_id_hook_cannot_call_an_id_dead_over_a_stopped_checkouts_empty_catalog`.

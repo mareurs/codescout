@@ -727,8 +727,8 @@ fn backup_db(db_path: &Path) -> Result<()> {
 /// proceed on a backup that cannot restore.
 ///
 /// **It lives in `catalog` rather than beside either caller, and that placement is
-/// half the fix.** The two backup sites — `backup_db` above and
-/// `indexer::rebuild_artifact_vec_v2_at_dim` — shipped the *same* `fs::copy` defect
+/// half the fix.** The two backup sites — `backup_db` above and the vector-table rebuild of the
+/// old indexer (since deleted) — shipped the *same* `fs::copy` defect
 /// and were repaired separately, because a mutation killed at one says nothing
 /// about the other (CLAUDE.md § *Testing Discipline*: mutate once per guarded
 /// SITE). One implementation is what stops a third site being written against the

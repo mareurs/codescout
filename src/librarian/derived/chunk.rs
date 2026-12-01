@@ -340,7 +340,7 @@ mod tests {
     fn a_line_offset_shifts_every_range_and_moves_no_entry_token() {
         // Guards the ARITHMETIC site. The threading site — whether production
         // ever passes a non-zero offset — is guarded separately in
-        // indexer.rs's `a_stored_chunks_range_points_at_that_text_in_the_file`;
+        // build.rs's `entries_are_the_headings_that_define_tokens`;
         // one kill here says nothing about the other, per the once-per-site law.
         let body = "# Log\n\npre\n\n## W-2 — second\n\nbeta\n";
         let at_zero = build_chunks("a", body, 2048, 0);
@@ -442,7 +442,7 @@ mod tests {
         // Absence assertions, so the sibling call is what makes them mean
         // anything: the claim is that the two grains AGREE on empty, and a
         // build_single_chunk that returned a row for "" would break the
-        // `items.is_empty()` contract indexer.rs's empty-body test relies on.
+        // `items.is_empty()` contract the embed drain relies on.
         assert!(build_single_chunk("a", "", 0).is_empty());
         assert!(
             build_chunks("a", "", 2048, 0).is_empty(),

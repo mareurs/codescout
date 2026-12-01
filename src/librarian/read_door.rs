@@ -301,7 +301,8 @@ pub(crate) fn holds_file_values(row: &crate::librarian::preview::row::ArtifactRo
 
 /// Would a listing leak `row`'s stored fields? `Some(refusal)` when the door refuses its file AND
 /// it still holds file values: such a row is dropped from listings (`doc(find)`, `gather`'s
-/// artifacts, `workspace_state_at`) until the next reindex clears or reclaims it.
+/// artifacts, `workspace_state_at`) for as long as it holds those values; no reindex rewrites an
+/// old-catalog row.
 pub(crate) fn listing_refusal(
     door: &ReadDoor,
     row: &crate::librarian::preview::row::ArtifactRow,

@@ -1,11 +1,11 @@
 //! The on-disk form of an augmentation's **shape**.
 //!
 //! Augmentation was the one artifact state with no on-disk form: bodies, frontmatter and
-//! catalog rows all rebuild from disk on `reindex`, but `prompt`, `params_schema`,
+//! catalog rows all rebuild from disk, but `prompt`, `params_schema`,
 //! `entry_collection`, `append_mode` and `history_cap` lived only in
 //! `catalog.db` — machine-local and gitignored. So they did not travel, and the absence was
-//! silent in every direction: `reindex` preserves augmentation keyed by id rather than
-//! regenerating it, so it reported healthy and repaired nothing.
+//! silent in every direction: no `reindex` restores an augmentation, so a loss was repaired by
+//! nothing and reported by nothing else.
 //!
 //! This module is the half that travels. `params` deliberately does NOT: it is live state
 //! that churns, and committing it would recreate the params-vs-body drift class BL-29 /

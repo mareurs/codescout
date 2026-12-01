@@ -206,15 +206,11 @@ pub struct EmbeddingsSection {
 #[serde(from = "IgnoredPathsRaw", into = "IgnoredPathsRaw")]
 pub struct IgnoredPathsSection {
     pub patterns: Vec<String>,
-    /// Glob patterns that the librarian walker visits even when
-    /// `.gitignore`/`.git/info/exclude`/a global excludesfile would otherwise
-    /// skip them — e.g. a directory tracked only on a local/private branch
-    /// and deliberately excluded from whatever branch the repo publishes.
-    /// Read directly from `.codescout/project.toml` by
-    /// `crate::librarian::indexer::read_force_include`, not threaded through
-    /// this struct at runtime (librarian's `ToolContext` doesn't carry the
-    /// main server's parsed config) — this field exists for schema
-    /// documentation/validation, not as the live read path.
+    /// Parsed and kept, and read by nothing: no walk consults it any more. The
+    /// derived index lists the repository through git (tracked and untracked
+    /// files, `.gitignore` honoured), so a glob here changes no result. The
+    /// field stays so an existing `project.toml` that sets it still loads and
+    /// writes back unchanged.
     pub force_include: Vec<String>,
     /// True when `patterns` was present in the merged TOML this was loaded from. Not a
     /// config key; see the type's doc for why the write-back needs it.

@@ -8,7 +8,7 @@
 //! the only production impl is [`QdrantWrap`]; the trait introduces no behavior
 //! change — it just routes the existing calls through an interface.
 //!
-//! Mirrors the librarian's `ArtifactVectorStore` and memory's
+//! Mirrors the librarian's `DerivedVectorStore` and memory's
 //! `SemanticMemoryStore`: a small, store-agnostic surface with no Qdrant types in
 //! the signatures (the `payload_to_map` conversion is pushed into the Qdrant impl).
 

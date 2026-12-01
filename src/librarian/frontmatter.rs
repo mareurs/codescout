@@ -615,7 +615,7 @@ mod tests {
     ///
     /// The catalog does not read `docs/issues/*.md` with the line grammar of
     /// `tests/issue_frontmatter.rs`: it reads them with [`parse`], which deserialises the block
-    /// into the typed [`Frontmatter`], and the indexer (`src/librarian/indexer.rs`) takes
+    /// into the typed [`Frontmatter`], and the derived index's builder takes
     /// `parse(..).unwrap_or((None, ""))`, so a block this rejects makes the file INVISIBLE to
     /// `doc(find)`. The line grammar is a dependency-free subset check for the lean lane and
     /// accepts shapes this refuses (see

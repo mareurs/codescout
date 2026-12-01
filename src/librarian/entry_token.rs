@@ -125,7 +125,7 @@ fn heading_defines_entry_parts(line: &str) -> Option<(usize, String, String)> {
 /// Each entry token in `source` mapped to its heading's TITLE text.
 ///
 /// Keyed by token rather than by line ON PURPOSE. The caller
-/// (`crate::librarian::indexer::embed_queue_items`) holds chunks whose
+/// (`crate::librarian::tools::reindex_derived`) holds chunks whose
 /// `start_line` is FILE-relative while this map is built over the BODY, and
 /// reconciling those two frames is exactly the arithmetic that is currently
 /// wrong for 378 of 3,729 chunks

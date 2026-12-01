@@ -2092,8 +2092,8 @@ mod tests {
 
     /// A directory that became a link out of the repository gives the embedder none of the outside
     /// files' text: the working-tree layer reads through the door and drops the refused documents,
-    /// so the phase has no chunk of them to embed, and the entry titles `embed_items` reads from
-    /// the working tree are asked of the same door.
+    /// so the phase has no chunk of them to embed (0 chunks). `embed_items` reads no file itself;
+    /// that the door is the layer's only reader is pinned by the source guard in `read_door.rs`.
     // mutation: read the working-tree files in the layer (`derived::worktree::read_present`) with
     // `std::fs::read` instead of through the door.
     #[cfg(unix)]

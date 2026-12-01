@@ -26,7 +26,7 @@ use crate::librarian::workspace::{Root, Umbrella};
 
 const ALPHA: &str = "docs/alpha.md";
 const ALPHA_TEXT: &str = "---\nkind: spec\ntitle: Alpha\nstatus: draft\n---\n\n# Alpha\n\nalpha\n";
-/// A file written after the commit: the old indexer would have rowed it.
+/// A file written after the commit: `reindex` makes no row for it.
 const NEW: &str = "docs/new.md";
 const NEW_TEXT: &str = "---\nkind: spec\ntitle: New\nstatus: draft\n---\n\n# New\n\nnew text\n";
 
@@ -76,7 +76,7 @@ fn session(project: CurrentProject, umbrellas: Vec<Umbrella>) -> ToolContext {
 
 /// An opted-in checkout holding `ALPHA` (committed) and `NEW` (on disk), a session in it with
 /// no embedder and an empty old catalog. With `kept` the checkout sits in an umbrella whose other
-/// member has no git repository (`rows_kept_umbrella`), the shape whose rows the old phase kept.
+/// member has no git repository (`rows_kept_umbrella`), the shape that once kept old-catalog rows.
 fn bare(kept: bool) -> (tempfile::TempDir, PathBuf, ToolContext) {
     let (tmp, root) = opted_in(&[(ALPHA, ALPHA_TEXT)]);
     std::fs::write(root.join(NEW), NEW_TEXT).unwrap();
@@ -98,7 +98,7 @@ fn bare(kept: bool) -> (tempfile::TempDir, PathBuf, ToolContext) {
 
 /// A reindex of an opted-in checkout with no embedder backfills the commits, runs no derived
 /// phase and writes no `artifact` row, whether or not the checkout keeps old-catalog rows.
-// mutation: run the old indexer for a checkout that keeps its rows.
+// mutation: make `reindex` write an `artifact` row for a checkout that keeps its rows.
 #[tokio::test]
 async fn a_reindex_with_no_embedder_backfills_commits_and_writes_no_row() {
     for kept in [true, false] {

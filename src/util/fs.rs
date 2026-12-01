@@ -398,7 +398,7 @@ fn create_staging_file(
 /// `<name>.tmp` from before this change is never touched either (a fixed name is no longer
 /// used, so it is neither reused nor removed). `.tmp` is not in this repository's `.gitignore`,
 /// so a leftover shows in `git status`; it is not embedded (`retrieval/sync.rs`) and not
-/// catalogued (`librarian/indexer.rs` takes `.md` only). A reaper is possible and not built.
+/// catalogued (the derived index lists `.md` only). A reaper is possible and not built.
 ///
 /// Preserves the target file's Unix permissions (e.g. exec bit) across the
 /// rename. Without this, editing a `*.sh` script would silently strip +x

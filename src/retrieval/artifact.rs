@@ -13,8 +13,8 @@
 //! is the authoritative scope backstop, so an unfiltered or foreign candidate
 //! id is simply dropped, never mis-returned. The vectors are produced by the
 //! librarian's own `EmbeddingService`; this module only stores them. Mirrors
-//! [`crate::retrieval::memory`]; the sqlite-vec backend (the daemon-free escape
-//! hatch) lives in `crate::librarian::artifact_store`.
+//! [`crate::retrieval::memory`]. The daemon-free backend is the sqlite sidecar of
+//! `crate::librarian::derived_vectors`.
 
 use anyhow::{Context, Result};
 use qdrant_client::qdrant::{
@@ -350,13 +350,13 @@ impl QdrantWrap {
             .into_iter()
             .filter_map(|pt| {
                 let distance = 1.0 - pt.score;
-                // Read the CHUNK id: it is the vector's identity and what
-                // `semantic_find` resolves through `artifact_chunk`. Reading
+                // Read the CHUNK id: it is the vector's identity and what the
+                // derived search resolves through its chunk table. Reading
                 // `artifact_id` here — which this did until 2026-09-03 — returns
                 // a key the caller cannot resolve, and the caller's response to
                 // an unresolvable id is to skip it, so the whole page silently
                 // shrinks. A point written before that date has no `chunk_id`
-                // key and is dropped here; `SemanticPage::unresolved` is where
+                // key and is dropped here; `DerivedSemanticPage::unresolved` is where
                 // the caller-side equivalent is now counted.
                 pt.payload
                     .get("chunk_id")

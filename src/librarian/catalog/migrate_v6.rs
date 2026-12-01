@@ -442,8 +442,8 @@ mod tests {
     ///
     /// This is site 2 of the bug
     /// `docs/issues/archive/2026-09-15-a-wal-catalog-backup-by-fs-copy-omits-everything-since-the-last-checkpoint.md`.
-    /// Site 1 (`indexer::rebuild_artifact_vec_v2_at_dim`) copies while holding its OWN
-    /// WAL-active connection and so is guaranteed to miss its own commits; this site
+    /// Site 1 (the vector-table rebuild of the old indexer, since deleted) copied while holding its OWN
+    /// WAL-active connection and so was guaranteed to miss its own commits; this site
     /// runs *before* `open_with_workspace` opens one, so what it can miss is ANOTHER
     /// process's uncheckpointed WAL. That is the smaller window, not the absent one —
     /// this catalog is shared by every codescout process on the machine, and the
@@ -473,10 +473,10 @@ mod tests {
         // converting a rollback-journal database to WAL starts it with an EMPTY `-wal`
         // — there is nothing for a checkpoint to flush. It is kept as a guarantee that
         // the row below is the only thing in the WAL, not as a condition of the test.
-        // The sibling fixture in `indexer.rs` reaches the same inertness by the OPPOSITE
+        // The sibling fixture of the old indexer (since deleted) reached the same inertness by the OPPOSITE
         // route, since `Catalog::open` sets WAL before anything is written, so every row
-        // it commits is already in the sidecar. Neither fixture's checkpoint creates the
-        // condition: here the WAL never starts, there it never stops. Measured by
+        // it committed was already in the sidecar. Neither fixture's checkpoint creates the
+        // condition: here the WAL never starts, there it never stopped. Measured by
         // f5f48b42-6d84-482e-84a4-8eaebb0ce60f (four runs with a control, `266e6136`)
         // after an earlier draft of THIS comment asserted a mechanism that holds in
         // neither — worse than crediting an inert line, because it hands the next reader

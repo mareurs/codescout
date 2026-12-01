@@ -8,6 +8,11 @@ use crate::librarian::derived::chunk::ChunkRow;
 
 /// Which grain artifact vectors are written at, decided per project.
 ///
+/// **Nothing reads this setting now.** The derived index embeds one vector per chunk
+/// whatever `[librarian] chunk_grain` says, and [`ChunkGrain::resolve`] has no
+/// production caller; the key stays parsed so an existing `project.toml` still loads.
+/// The rest of this doc records the measurement that chose the default.
+///
 /// **On by default; opt OUT with `[librarian] chunk_grain = false`.** The default
 /// was `Artifact` for one day (2026-09-03, `4f172f70`) on the theory that chunk
 /// grain was a 20× cost for better ranking and therefore the project's call.
@@ -48,8 +53,8 @@ pub enum ChunkGrain {
     /// that default is written down: every fallback below says
     /// `ChunkGrain::default()` rather than naming a variant, because when this
     /// default was flipped on 2026-09-04 the literal fallbacks in
-    /// `chunk_grain_for_file` were missed and the flip silently did not reach the
-    /// backfill. One `#[default]` marker cannot be half-changed.
+    /// `chunk_grain_for_file` were missed and the flip silently did not reach one of
+    /// the writers. One `#[default]` marker cannot be half-changed.
     #[default]
     Chunk,
     /// One vector per artifact — [`build_single_chunk`](crate::librarian::derived::chunk::build_single_chunk). Degraded; see the type
@@ -63,16 +68,14 @@ impl ChunkGrain {
     /// defaulting to [`ChunkGrain::Chunk`].
     ///
     /// **Only a literal `false` opts out.** Absent file / unparseable TOML /
-    /// missing key / wrong type all resolve to the default, like
-    /// [`crate::librarian::indexer`]'s `read_force_include`: a config typo must
-    /// not fail a reindex. Since the default flipped, that silence now fails
+    /// missing key / wrong type all resolve to the default: a config typo must
+    /// not fail a write. Since the default flipped, that silence now fails
     /// SAFE — a mistyped opt-out costs embedding time and leaves search working,
     /// where under the old default it cost a third of the corpus its vectors.
     ///
     /// Mirrors `ArtifactBackend::resolve`'s raw-TOML-read pattern — librarian's
-    /// `ToolContext` does not carry the main server's parsed config (see
-    /// `ProjectConfig`'s `force_include` note), so the file is read fresh rather
-    /// than threaded through.
+    /// `ToolContext` does not carry the main server's parsed config, so the file
+    /// is read fresh rather than threaded through.
     ///
     /// **The setting does not travel**, because `.codescout/project.toml` is
     /// gitignored — as is already true of `[librarian] vector_backend` beside it.
@@ -152,41 +155,21 @@ impl ChunkGrain {
 /// # The reuse key is incomplete — a documented limitation, not an oversight
 ///
 /// `content_hash` covers ONE of the three inputs the embedded text is built from.
-/// `embed_queue_items` embeds `{entry_token} — {entry_title}\n\n{content}` for any
+/// `embed_text::compose` builds `{entry_token} — {entry_title}\n\n{content}` for any
 /// chunk that does not open with its own heading, so renaming an entry's heading
 /// changes the embedded text of every mid-entry chunk of that entry while leaving
 /// every `content_hash` — and therefore every reuse decision here — identical.
 ///
-/// That is harmless TODAY because of a property of the CALLER, never of this key:
-/// `embed_queue_items` rebuilds its title table from the CURRENT body on every
-/// call and returns an item for EVERY stored chunk. `index_repo_sync` embeds every
-/// item it is handed, and gates per ARTIFACT on the file's `sha256`, which any
-/// rename changes. So a reused row from this writer is overwritten with
-/// freshly-titled text whatever this key matched on.
+/// A caller must not rely on a reused row's vector being current: the embedder's
+/// input is rebuilt from the CURRENT body and every stored chunk's title context,
+/// and a drain that skipped chunks already holding a vector would leave mid-entry
+/// chunks embedded under a title no longer anywhere in the corpus, findable by a
+/// query for the old name and not by one for the new.
 ///
-/// **So do not filter that queue against chunks that already hold a vector.** It
-/// is the obvious cost optimisation, and it is precisely the change that would
-/// turn this incompleteness into a live retrieval defect: mid-entry chunks left
-/// embedded under a title no longer anywhere in the corpus, findable by a query
-/// for the old name and not by one for the new. Verified by reproduction rather
-/// than by construction on 2026-09-07 —
-/// `indexer.rs`'s `a_reused_chunk_embeds_with_the_current_entry_title_not_the_stored_one`
-/// is the guard, and it asserts the reuse actually happened so it cannot pass by
-/// the row being rebuilt instead.
-///
-/// The one safe form of that filter keys on [`embed_input_hash`](crate::librarian::derived::chunk::embed_input_hash), the hash of the
-/// composed text the embedder actually receives, stored per chunk as
-/// `embedded_input_hash` and set only after the vector landed. `embed_queue_items`
-/// marks an item `up_to_date` when the stored value equals the current one, and only the
-/// MCP reindex drain honours that. `reembed=true` ignores it.
-///
-/// Backfill does filter, against `artifact_vec_v2`, and is safe for reasons of its
-/// own. It calls `embed_queue_items` only for an artifact with no stored chunks, so
-/// this writer reuses no row there and the filter drops nothing. Its repair arm
-/// filters a queue rebuilt from persisted rows and their stored title context, not
-/// this writer's queue. There a row whose vector was embedded under an older title
-/// keeps that vector; only an embed of every chunk (a content change, or
-/// `reembed=true`) replaces it.
+/// The one safe filter keys on [`embed_input_hash`](crate::librarian::derived::chunk::embed_input_hash), the hash of the
+/// composed text the embedder actually receives, kept as a marker set only after the
+/// vector landed. The reindex drain (`reindex_derived.rs`) skips a chunk whose marker
+/// holds the current hash; `reembed=true` ignores it.
 ///
 /// # Positions are re-synced separately from the vector
 ///
@@ -229,8 +212,8 @@ impl ChunkGrain {
 /// would destroy the very vectors the whole exercise exists to preserve.
 ///
 /// Not wrapped in a transaction HERE: a composite caller owns that, so it can span more than
-/// this one call. `embed_queue_items` (the production caller that chunks and re-embeds)
-/// wraps it in a SAVEPOINT through `in_one_commit`, because bare each statement below is its
+/// this one call. A caller that chunks and re-embeds wraps it in a SAVEPOINT through
+/// `in_one_commit`, because bare each statement below is its
 /// own fsynced commit: 4,691 ms against 12 ms for 400 chunks, measured 2026-10-30. Two facts
 /// the next caller needs: `Connection::transaction()` requires `&mut
 /// Connection` and is unreachable through `&Catalog`, so the options are

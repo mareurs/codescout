@@ -5592,11 +5592,11 @@ pub(crate) use crate::librarian::augmentation_sidecar::{parse_declaration, Decla
 /// and this catalog holds no augmentation row for the artifact.
 ///
 /// **Augmentation is the one artifact state with no on-disk form.** Rows, frontmatter and
-/// body all rebuild from disk on `reindex`; `prompt`, `params`, `params_schema`
+/// body all rebuild from disk; `prompt`, `params`, `params_schema`
 /// and `entry_collection` live only in the catalog, which is
-/// machine-local and git-ignored. So the absence is invisible by construction: `reindex`
-/// preserves augmentation keyed by id rather than regenerating it, and therefore reports
-/// healthy after a loss and repairs nothing; `doc(get)` returns `augmentation: null`
+/// machine-local and git-ignored. So the absence is invisible by construction: no `reindex`
+/// attaches or restores the row, so a loss is repaired by nothing and reported by nothing
+/// else; `doc(get)` returns `augmentation: null`
 /// without comment; and the documented `append_entry` / `update_entry` / `entry_filter`
 /// calls fail only at use, one caller at a time.
 ///
@@ -5683,8 +5683,8 @@ fn scan_augmentation_declared_but_absent(
         }
 
         // A declared sidecar that EXISTS on disk is a different finding from one that does
-        // not: the first is one command from repaired, the second needs a machine that
-        // still holds the row. Reporting both under one detail would hide that.
+        // not: the first is read by writes and `get` from the committed file, the second needs
+        // a machine that still holds the row. Reporting both under one detail would hide that.
         //
         // A third state: the declared path is REFUSED (it leaves the repository, lexically or
         // through a link). `reindex` refuses it too, so "Run reindex" would be wrong advice, and
@@ -7005,8 +7005,8 @@ fn scan_open_bug_cited_from_source(
 /// (which closed two) — with gaps of 3 days, 4 days and *same day*.
 /// `non_terminal_status_with_fix_anchor` reported none of them, correctly. What every one of
 /// them DID have was a doc comment in the fixing commit citing the bug file by path:
-/// `artifact_store.rs:132`, `retrieval/artifact.rs:99`, `catalog/find.rs:306`,
-/// `catalog/chunk.rs:60`, `entry_token.rs:132`.
+/// `retrieval/artifact.rs:99`, `catalog/find.rs:306`, `catalog/chunk.rs:60`,
+/// `entry_token.rs:132` and a file since deleted.
 ///
 /// **Two false-positive classes it is built against**, both observed live the same day and
 /// both raised by the session that wrote two of the four fixes:
@@ -9278,7 +9278,7 @@ mod tests {
         );
     }
 
-    /// A declared sidecar that EXISTS is one command from repaired; one that does not is a
+    /// A declared sidecar that EXISTS is read by writes and `get`; one that does not is a
     /// different problem needing a different machine. The check must not collapse them into
     /// one detail, because the remedy is the discriminator and a reader acts on the remedy.
     ///

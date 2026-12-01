@@ -4,12 +4,12 @@
 
 ```
 src/
-  lib.rs              — entry: build_tool_context(), import_codescout(), reindex_cli()
+  lib.rs              — entry: build_tool_context(), import_codescout()
   server.rs           — LibrarianServer (rmcp ServerHandler); tool dispatch via map_tool_result()
   workspace.rs        — WorkspaceConfig (roots, ignore globs, rules, umbrellas); load/compile
   current_project.rs  — CurrentProject (root, subdir, path, umbrella); resolve() from cwd
   classify.rs         — Rule/CompiledRule/Classification; first-match-wins glob classifier
-  indexer.rs          — index_repo_sync() + index_repo(); walk→classify→upsert→embed pipeline
+  derived/            — the derived index: documents, entries and chunks built from the committed files and the working tree (`derived/build.rs`)
   embedding.rs        — EmbeddingService wrapping codescout_embed::Embedder
   frontmatter.rs      — YAML frontmatter parser (serde_yml); returns (Option<Frontmatter>, body)
   filter.rs           — FilterNode (And/Or/Not/Leaf) + LeafOp; compiles to SqlFragment
@@ -68,13 +68,12 @@ src/
 
 1. `build_tool_context()` loads workspace config + layered classifier rules
    (project-local → workspace → built-in defaults)
-2. `index_repo_sync()` walks `.md` files under a root (optionally narrowed to a
-   subdir), computes SHA-256, parses frontmatter, classifies via first-match glob,
-   compares to existing row — skips if content + meta unchanged
-3. Changed/new rows upserted to `artifact`; deleted files removed; embed queue
-   populated (content changes only, not re-classification)
-4. `index_repo()` async wrapper drains embed queue concurrently
-   (`EMBED_CONCURRENCY=4`) via `codescout_embed`, writes chunk vectors to `artifact_vec_v2`
+2. `derived/build.rs` builds the derived index of a checkout from its git commit and working
+   tree: it lists the `.md` files, computes SHA-256, parses frontmatter and classifies via
+   first-match glob. No `artifact` row is written.
+3. `reindex` (`tools/reindex_derived.rs`) embeds the chunks of that index whose marker does not
+   hold the current input hash, concurrently (`EMBED_CONCURRENCY=4`) via `codescout_embed`, and
+   writes the vectors to the derived vector store
 
 ## Data Flow: Query (artifact_find)
 
@@ -99,7 +98,7 @@ src/
 
 ## Good semantic_search Queries
 
-- `semantic_search("artifact upsert freshness indexer pipeline", project="librarian-mcp")`
+- `semantic_search("derived index chunk embed marker", project="librarian-mcp")`
 - `semantic_search("timemachine event log replay state commit", project="librarian-mcp")`
 - `semantic_search("filter AST SQL compilation injection safe", project="librarian-mcp")`
 - `semantic_search("scope workspace project umbrella cwd resolution", project="librarian-mcp")`

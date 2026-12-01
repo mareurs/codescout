@@ -45,13 +45,13 @@ pub(crate) struct OldRowFacts {
     pub abs_path: PathBuf,
     /// The file's path below its git root.
     pub rel_path: String,
-    /// `derive_metadata` of the file's text under `ctx.rules`: the indexer's formula.
+    /// `derive_metadata` of the file's text under `ctx.rules`: the old indexer's formula.
     pub meta: DocMetadata,
     pub sha256: String,
     /// The file's modification time, or the time of the read when the file system gives none.
     pub mtime_ms: i64,
     /// The `source` column of a row this inserts: `"generated"` for `create`, `"repo"` (the
-    /// indexer's) for every other caller.
+    /// old indexer's) for every other caller.
     pub source: &'static str,
 }
 
@@ -94,7 +94,7 @@ impl OldRowFacts {
     }
 
     /// The row [`ensure_old_row`] inserts for these facts: the id `artifact_id_from_abs` of the
-    /// session's path, the indexer's columns, created and updated now.
+    /// session's path, the old indexer's columns, created and updated now.
     pub(crate) fn new_row(&self) -> ArtifactRow {
         let now = chrono::Utc::now().timestamp_millis();
         ArtifactRow {
@@ -341,7 +341,7 @@ mod tests {
         assert_eq!(count, 1, "no row was inserted");
     }
 
-    /// A file with no frontmatter gets what the indexer derives: the first heading titles it, and
+    /// A file with no frontmatter gets what the old indexer derived: the first heading titles it, and
     /// with no kind and no rule its status is `unknown` and it has no owners and no tags.
     #[test]
     fn a_file_without_frontmatter_gets_the_derived_metadata() {

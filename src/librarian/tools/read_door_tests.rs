@@ -2,15 +2,15 @@
 //! repository or the catalog names, run over one set of layouts, with one verdict per layout.
 //!
 //! The invariant under test is stated once, in `crate::librarian::read_door`: the librarian hands
-//! the bytes of a file that a repository or the catalog names (to a caller) only if the file, AS OPENED, lies inside the root `util::door_root` names for
-//! its spelling and is not on the read deny-list; with no root to name, only if its spelling
-//! crosses no symbolic link at all.
+//! the bytes of a file that a repository or the catalog names (to a caller) only if the file, AS
+//! OPENED, lies inside the root `util::door_root` names for its spelling and is not on the read
+//! deny-list; with no root to name, only if its spelling crosses no symbolic link at all.
 //!
-//! How to read the table. Every layout plants the same marker in a target file (`x.md`) and spells it
-//! from a project. Each SITE is an adapter
-//! that drives one production read path and answers one question: did the marker come out (to a
-//! caller)? A layout's verdict is ADMIT (it must come out of every
-//! site), REFUSE (it must come out of none) or NO BYTES (nothing to read). The table asserts:
+//! How to read the table. Every layout plants the same marker in a target file (`x.md`) and spells
+//! it from a project. Each SITE is an adapter that drives one production read path and answers one
+//! question: did the marker come out (to a caller)? A layout's verdict is ADMIT (it must come out
+//! of every site), REFUSE (it must come out of none) or NO BYTES (nothing to read). The table
+//! asserts:
 //!
 //! 1. every read site gives the layout's verdict, so the sites agree with each other;
 //! 2. the verdict agrees with the WRITE door's containment answer for the same spelling

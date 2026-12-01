@@ -191,8 +191,8 @@ struct KeyRewrite {
 /// citation of exactly the old key changes, a label stays, and a code span is no citation. A citation
 /// qualified with a repository name is not touched.
 ///
-/// Each rewritten file's catalog row keeps its old `file_sha256` until the next reindex, which
-/// re-upserts a row whose hash differs (`doctor` reports `row_behind_file` meanwhile).
+/// Each rewritten file's old-catalog row, where one exists, keeps its old `file_sha256`: no
+/// reindex rewrites it (`doctor` reports `row_behind_file` for it).
 fn rewrite_key_citations(
     roots: &[std::path::PathBuf],
     root: &std::path::Path,

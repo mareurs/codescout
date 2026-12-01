@@ -205,7 +205,7 @@ even without `local-embed`, the binary always speaks HTTP to the stack via
 | `local-embed` | In-process CPU embeddings via fastembed-rs + ONNX Runtime | **Opt-in — not in the default features.** Air-gapped machines, or any host with no embedding endpoint. **Requires building from source** and skips the network rerank/sparse pipeline. Without it, a project with no `[embeddings].url` cannot use the built-in default model |
 | `http` (default) | HTTP/SSE MCP transport (vs stdio-only) | Always — used by `codescout dashboard` and remote MCP clients |
 
-The librarian (the doc/spec/plan indexer, `src/librarian/`) is not a feature: it is compiled into every build. It is runtime-enabled by default; opt out via `LIBRARIAN_ENABLED=0`.
+The librarian (the doc/spec/plan tooling, `src/librarian/`) is not a feature: it is compiled into every build. It is runtime-enabled by default; opt out via `LIBRARIAN_ENABLED=0`.
 
 > **Want free, local embeddings without running docker?** Two options:
 >

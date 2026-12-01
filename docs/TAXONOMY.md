@@ -88,7 +88,7 @@ the count next to the command that produces it.)*
 > `grep -lE '^entry_prefix: \["F", "W"\]'` → 3; re-derived 2026-09-14). That is a real, unresolved
 > contradiction between this document and the corpus — not a typo here. Decide it
 > deliberately before adding more. **Corrected 2026-11-04 (`context-injection-session-log:F-1`,
-> re-checked against `DefinitionIndex::build` in `src/librarian/tools/link_scan/resolve.rs`):**
+> re-checked against the link scan's definition index, code that has since been deleted):**
 > this line used to say declaring F/W "makes them dangling-checked but gives one token many
 > definers; leaving them undeclared keeps ambiguity". Neither half is the real tradeoff.
 > Declaring adds **no** definers — `active_definers` is filled only from `## F-N — <title>`

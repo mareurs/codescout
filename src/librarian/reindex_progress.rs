@@ -7,9 +7,9 @@
 //!
 //! | proxy | why it is flat |
 //! |---|---|
-//! | vector-store point count | `upsert` is idempotent on `chunk_id` (`artifact_store.rs:137`) — it overwrites in place |
+//! | vector-store point count | `upsert` is idempotent on `chunk_id`: it overwrites in place |
 //! | `artifact_chunk` row count | no new rows for unchanged content |
-//! | `artifact.embedded_sha256` | stamped only **after** the loop (`tools/reindex.rs`) |
+//! | `artifact.embedded_sha256` | not written by the reindex drain (`tools/reindex_derived.rs`) at all |
 //! | `catalog.db` mtime | same reason |
 //! | codescout's own CPU | the compute is in the embedder process; this one is IO-bound on HTTP |
 //!
@@ -80,8 +80,7 @@ pub struct ReindexProgress {
     /// Items **processed**, not items embedded. A run failing every embed is
     /// still making progress through the queue, and a counter that stalled on
     /// failure would report a working-but-erroring run as wedged — the exact
-    /// confusion this exists to remove. Mirrors the same decision at the
-    /// `ctx.progress` call site in `tools/reindex.rs`.
+    /// confusion this exists to remove. `tools/reindex_derived.rs` counts the same way.
     pub done: u32,
     pub total: u32,
     /// Absolute root being reindexed, so an observer sharing the catalog can
