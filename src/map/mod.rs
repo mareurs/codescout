@@ -37,7 +37,9 @@ const MEMORY_ROWS: [(&str, &str); 6] = [
 /// One box collection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoxRow {
-    /// Full address, for example `quality/bugs`.
+    /// Full address, for example `quality/bugs`. `render` prints it verbatim inside a row and
+    /// relies on `gather` having validated it: it comes from `collection_addresses`, whose
+    /// segments are `[a-z0-9]+(-[a-z0-9]+)*`, so it holds no whitespace and no backtick.
     pub address: String,
     /// The last path part, for example `bugs`.
     pub key: String,
@@ -138,6 +140,12 @@ pub fn render(src: &MapSources) -> String {
             }
         }
     }
+    debug_assert!(
+        src.boxes
+            .iter()
+            .all(|b| !b.address.contains(|c: char| c.is_whitespace() || c == '`')),
+        "a box address holds whitespace or a backtick"
+    );
     let total = src.boxes.len();
     let mut project = src
         .entry_points
@@ -168,9 +176,12 @@ pub fn render(src: &MapSources) -> String {
         if rows.len() <= MAP_MAX_ROWS && text.chars().count() <= MAP_BUDGET {
             return text;
         }
-        if project.take().is_some() || picked.pop().is_some() || memory.pop().is_some() {
+        if project.take().is_some() || picked.pop().is_some() {
             continue;
         }
+        // Unreachable at these bounds (see above): a memory row is never dropped, since one
+        // dropped without a count would hide a topic. Header and last row only is the safe answer.
+        debug_assert!(false, "memory rows alone exceed the map bounds: {text}");
         return assemble(&[last_row.to_string()]);
     }
 }
@@ -509,6 +520,16 @@ mod tests {
         assert!(named < 3, "{text}");
         assert!(text.contains("more collections"), "{text}");
         assert_eq!(more_count(&text, "collections"), 4 - named, "{text}");
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "whitespace or a backtick")]
+    fn an_address_that_gather_would_not_give_is_caught_in_debug() {
+        render(&MapSources {
+            boxes: vec![b("a/b c", None)],
+            ..ledger()
+        });
     }
 
     /// Pins the claim in `render`'s doc comment. It does not fail on a render that drops
