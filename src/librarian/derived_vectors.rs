@@ -507,6 +507,8 @@ pub mod test_support {
     pub struct InMemoryDerivedStore {
         state: parking_lot::Mutex<State>,
         fail_on_upsert: Option<usize>,
+        /// The message every `knn` call fails with.
+        fail_on_knn: Option<&'static str>,
         max_k: usize,
     }
 
@@ -515,6 +517,7 @@ pub mod test_support {
             Self {
                 state: parking_lot::Mutex::new(State::default()),
                 fail_on_upsert: None,
+                fail_on_knn: None,
                 max_k: usize::MAX,
             }
         }
@@ -530,6 +533,15 @@ pub mod test_support {
         pub fn failing_on_upsert(n: usize) -> Self {
             Self {
                 fail_on_upsert: Some(n),
+                ..Self::default()
+            }
+        }
+
+        /// A store whose every `knn` fails with `message`: a backend that connects lazily and is
+        /// down (the factory made the store, the first query fails).
+        pub fn failing_knn(message: &'static str) -> Self {
+            Self {
+                fail_on_knn: Some(message),
                 ..Self::default()
             }
         }
@@ -606,6 +618,9 @@ pub mod test_support {
         async fn knn(&self, query: &[f32], k: usize) -> anyhow::Result<Vec<(String, f32)>> {
             let mut s = self.state.lock();
             s.knn_ks.push(k);
+            if let Some(message) = self.fail_on_knn {
+                anyhow::bail!("{message}");
+            }
             let mut hits: Vec<(String, f32)> = s
                 .vectors
                 .iter()

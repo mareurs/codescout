@@ -275,6 +275,31 @@ fn member_project(ctx: &ToolContext, member: &Member) -> CurrentProject {
     }
 }
 
+/// The title/topic substring of `topic` over the members' indexes, at most 50 items, and whether
+/// that cap was hit.
+async fn substring_topic(
+    ctx: &ToolContext,
+    members: &Members,
+    topic: &str,
+    include_archived: bool,
+) -> Result<(
+    Vec<crate::librarian::tools::find::PageItem>,
+    bool,
+    FanoutNotes,
+)> {
+    let (page, notes) = derived_page_scoped(
+        ctx,
+        members,
+        Some(&topic_filter(topic, include_archived)),
+        ArchivedCount::NotHidden,
+        51,
+        0,
+    )
+    .await?;
+    let capped = page.items.len() > 50;
+    Ok((page.items.into_iter().take(50).collect(), capped, notes))
+}
+
 /// [`discover`] over the members: the candidates, each with the index of the member (of
 /// `members.checkouts`) that holds it, in the order of the merged page, ranked by that order; whether
 /// discovery hit its cap; and what the fan-out left out.
@@ -305,22 +330,20 @@ async fn discover_members(
             let archived = (!a.include_archived).then(hidden_clause);
             if let (Some(svc), Some(_)) = (&ctx.embedding, &ctx.derived_vectors) {
                 let vec = svc.embedder.embed_query(topic).await?;
-                let (page, notes, _) =
-                    semantic_page_scoped(ctx, members, &vec, archived.as_ref(), 1, 51, 0).await?;
-                let capped = page.items.len() > 50 || page.candidates_capped;
-                (page.items.into_iter().take(50).collect(), capped, notes)
+                match semantic_page_scoped(ctx, members, &vec, archived.as_ref(), 1, 51, 0).await {
+                    Ok((page, notes, _)) => {
+                        let capped = page.items.len() > 50 || page.candidates_capped;
+                        (page.items.into_iter().take(50).collect(), capped, notes)
+                    }
+                    // Every member's vector backend cannot be reached: the members answer as
+                    // ones with no vectors, the title/topic substring below.
+                    Err(e) if e.is::<VectorBackendUnavailable>() => {
+                        substring_topic(ctx, members, topic, a.include_archived).await?
+                    }
+                    Err(e) => return Err(e),
+                }
             } else {
-                let (page, notes) = derived_page_scoped(
-                    ctx,
-                    members,
-                    Some(&topic_filter(topic, a.include_archived)),
-                    ArchivedCount::NotHidden,
-                    51,
-                    0,
-                )
-                .await?;
-                let capped = page.items.len() > 50;
-                (page.items.into_iter().take(50).collect(), capped, notes)
+                substring_topic(ctx, members, topic, a.include_archived).await?
             }
         }
     };

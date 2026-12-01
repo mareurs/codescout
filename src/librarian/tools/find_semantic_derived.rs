@@ -120,8 +120,10 @@ pub(super) async fn semantic_page(
 
 /// The checkout's configured vector backend cannot be reached: its store could not be resolved or
 /// connected at [`DerivedVectorsFactory::for_checkout`] (a build without the server stack that
-/// selects Qdrant, a Qdrant that is down). A call that can answer without vectors degrades on this
-/// error; a semantic `find` refuses with the recoverable backend refusal.
+/// selects Qdrant), or the store it made fails its query (a Qdrant that is down: its store connects
+/// lazily, so the failure comes at `knn`, and any `knn` error that is not a dimension error counts).
+/// A call that can answer without vectors degrades on this error; a semantic `find` refuses with
+/// the recoverable backend refusal.
 ///
 /// [`DerivedVectorsFactory::for_checkout`]: crate::librarian::derived_vectors::DerivedVectorsFactory::for_checkout
 #[derive(Debug)]
@@ -570,7 +572,7 @@ const SQLITE_VEC_DIM_MISMATCH: &str = "Dimension mismatch for query vector";
 /// `e`, a refusal of the store `store_id` to answer a query of another dimension than its vectors
 /// (the embedding model changed since the checkout was embedded), as a recoverable refusal that
 /// names the scope and the remedy, so it does not abort the caller's sibling calls. Any other
-/// error passes unchanged.
+/// error is the backend being unreachable at query time and becomes [`VectorBackendUnavailable`].
 ///
 /// The remedy differs by backend. sqlite-vec: a plain derived `reindex` probes the embedding
 /// dimension, forgets the checkout's markers and recreates the store at that dimension, whether or
@@ -609,7 +611,9 @@ fn dimension_refusal(e: anyhow::Error, scope: Scope, store_id: &str) -> anyhow::
             ),
         )
     } else {
-        e
+        // Not a dimension error: the store was made (the Qdrant derived store connects lazily) and
+        // cannot answer, so the backend is unreachable.
+        anyhow::Error::new(VectorBackendUnavailable { cause: text })
     }
 }
 
@@ -1246,10 +1250,11 @@ mod tests {
         );
     }
 
-    /// The Qdrant arm of the dimension refusal, classified from Qdrant's wording (producing it needs a
-    /// live server, so the text is the one `semantic_search`'s classifier test pins); an unrelated store
-    /// error passes through unchanged.
-    // mutation: drop the Qdrant arm; map every store error to the dimension refusal.
+    /// A store error that is not a dimension error is the backend being unreachable: it becomes
+    /// [`VectorBackendUnavailable`] with the error text as its cause, so a call that can answer
+    /// without vectors degrades on it.
+    // mutation: pass a non-dimension error through unchanged; map every store error to the
+    // dimension refusal.
     #[test]
     fn a_qdrant_dimension_refusal_names_the_collection_and_reindex() {
         use crate::librarian::tools::LibrarianRecoverableError;
@@ -1273,6 +1278,14 @@ mod tests {
         assert!(
             other.downcast_ref::<LibrarianRecoverableError>().is_none(),
             "{other:#}"
+        );
+        let unavailable = other
+            .downcast_ref::<super::VectorBackendUnavailable>()
+            .unwrap_or_else(|| panic!("not the unreachable backend: {other:#}"));
+        assert!(
+            unavailable.cause.contains("connection refused"),
+            "{}",
+            unavailable.cause
         );
     }
 

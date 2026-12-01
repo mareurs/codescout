@@ -2528,6 +2528,135 @@ async fn find_semantic_with_an_unreachable_backend_is_the_recoverable_backend_re
     }
 }
 
+/// A context for `project` with an embedder and `factory` as its derived vector backend.
+fn embedder_with_factory(
+    project: CurrentProject,
+    root: &Path,
+    factory: Arc<dyn crate::librarian::derived_vectors::DerivedVectorsFactory>,
+) -> ToolContext {
+    let embedder = crate::librarian::embedding::test_support::CountingEmbedder::new(768);
+    TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_root(Root {
+            name: "r".into(),
+            path: root.to_path_buf(),
+        })
+        .with_current_project(Arc::new(project))
+        .with_embedding(Arc::new(
+            crate::librarian::embedding::EmbeddingService::new(embedder),
+        ))
+        .with_derived_vectors(factory)
+        .build()
+}
+
+/// The factory of a store that connects (the Qdrant derived store connects lazily) and whose every
+/// query then fails with `message`.
+fn knn_failing_factory(
+    message: &'static str,
+) -> Arc<dyn crate::librarian::derived_vectors::DerivedVectorsFactory> {
+    use crate::librarian::derived_vectors::test_support::{
+        InMemoryDerivedFactory, InMemoryDerivedStore,
+    };
+    Arc::new(InMemoryDerivedFactory::new(Arc::new(
+        InMemoryDerivedStore::failing_knn(message),
+    )))
+}
+
+/// A semantic `find` whose store is made but fails its query (a Qdrant that is down fails at
+/// `knn`, not at `for_checkout`) is the same recoverable backend refusal, with the cause appended.
+// mutation: pass a non-dimension `knn` error through `dimension_refusal` unchanged.
+#[tokio::test]
+async fn find_semantic_with_a_backend_that_fails_at_knn_is_the_recoverable_backend_refusal() {
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
+    let ctx = embedder_with_factory(
+        plain(&root),
+        &root,
+        knn_failing_factory("search_points: connection refused (os error 111)"),
+    );
+
+    for scope in ["project", "repo"] {
+        let e = find(&ctx, json!({"semantic": "plan", "scope": scope}))
+            .await
+            .unwrap_err();
+        let text = librarian_refusal(&e);
+        assert!(
+            text.starts_with("artifact semantic search backend unavailable"),
+            "{scope}: {text}"
+        );
+        assert!(
+            text.contains("connection refused (os error 111)"),
+            "{scope}: the cause is named: {text}"
+        );
+    }
+}
+
+/// A `knn` that refuses for the vector size is still the dimension refusal that names `reindex`,
+/// and not the backend refusal: the remedy differs.
+// mutation: map every `knn` error to the backend refusal, dimension errors included.
+#[tokio::test]
+async fn find_semantic_with_a_dimension_error_at_knn_still_names_reindex() {
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
+    let ctx = embedder_with_factory(
+        plain(&root),
+        &root,
+        knn_failing_factory("search_points: Vector dimension error: expected dim: 768, got 384"),
+    );
+
+    let e = find(&ctx, json!({"semantic": "plan"})).await.unwrap_err();
+
+    let text = librarian_refusal(&e);
+    assert!(text.contains("reindex"), "{text}");
+    assert!(
+        !text.starts_with("artifact semantic search backend unavailable"),
+        "{text}"
+    );
+}
+
+/// At scope `umbrella` and `all`, with every member's backend unreachable (a `for_checkout` that
+/// fails, or a store that fails its query), a semantic `find` is the recoverable backend refusal
+/// and not the first member's raw error.
+// mutation: return the first member's error unmapped from `find`'s umbrella arm.
+#[tokio::test]
+async fn find_semantic_at_umbrella_scope_with_every_backend_unreachable_is_the_backend_refusal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(&base, "alpha", "alpha", &[("docs/a.md", PLAN)]);
+    let beta = member(&base, "beta", "beta", &[("docs/b.md", PLAN)]);
+    let factories: [(
+        &str,
+        Arc<dyn crate::librarian::derived_vectors::DerivedVectorsFactory>,
+    ); 2] = [
+        (
+            "the vector backend refused the connection",
+            Arc::new(crate::librarian::derived_vectors::test_support::UnreachableDerivedFactory),
+        ),
+        (
+            "search_points: connection refused (os error 111)",
+            knn_failing_factory("search_points: connection refused (os error 111)"),
+        ),
+    ];
+
+    for (cause, factory) in factories {
+        let mut ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[]);
+        ctx.embedding = Some(Arc::new(
+            crate::librarian::embedding::EmbeddingService::new(
+                crate::librarian::embedding::test_support::CountingEmbedder::new(768),
+            ),
+        ));
+        ctx.derived_vectors = Some(factory);
+        for scope in ["umbrella", "all"] {
+            let e = find(&ctx, json!({"semantic": "plan", "scope": scope}))
+                .await
+                .unwrap_err();
+            let text = librarian_refusal(&e);
+            assert!(
+                text.starts_with("artifact semantic search backend unavailable"),
+                "{scope}: {text}"
+            );
+            assert!(text.contains(cause), "{scope}: the cause is named: {text}");
+        }
+    }
+}
+
 /// A semantic `find` with no embedder is a recoverable refusal naming the retry without `semantic`.
 // mutation: drop the embedder check (the call reaches the store check).
 #[tokio::test]

@@ -354,6 +354,94 @@ async fn an_unreachable_vector_backend_leaves_the_topic_a_substring_over_the_ind
     assert!(included(&none).is_empty(), "{none}");
 }
 
+/// A topic on an opted-in checkout whose store is made but fails its query (a Qdrant that is down
+/// fails at `knn`, not at `for_checkout`) falls to the title/topic substring over the index, and a
+/// store that refuses for the vector size still fails the call.
+// mutation: pass a non-dimension `knn` error through `dimension_refusal` unchanged.
+#[tokio::test]
+async fn a_vector_backend_that_fails_at_knn_leaves_the_topic_a_substring_over_the_index() {
+    use crate::librarian::derived_vectors::test_support::{
+        InMemoryDerivedFactory, InMemoryDerivedStore,
+    };
+    let doc = |t: &str| md("spec", "active", t, "");
+    let (_tmp, root) = opted_in(&[("docs/a.md", &doc("Alpha")), ("docs/b.md", &doc("Beta"))]);
+    let build = |message: &'static str| {
+        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_root(Root {
+                name: "r".into(),
+                path: root.clone(),
+            })
+            .with_current_project(Arc::new(plain(&root)))
+            .with_embedding(embedding())
+            .with_derived_vectors(Arc::new(InMemoryDerivedFactory::new(Arc::new(
+                InMemoryDerivedStore::failing_knn(message),
+            ))))
+            .build()
+    };
+
+    let down = build("search_points: connection refused (os error 111)");
+    let beta = call(&down, json!({"topic": "Beta", "max_tokens": 5000}))
+        .await
+        .unwrap();
+    assert_eq!(included(&beta), [id_at(&root, "docs/b.md")], "{beta}");
+
+    let wrong_size = build("search_points: Vector dimension error: expected dim: 768, got 384");
+    let e = call(&wrong_size, json!({"topic": "Beta", "max_tokens": 5000}))
+        .await
+        .unwrap_err();
+    assert!(format!("{e:#}").contains("reindex"), "{e:#}");
+}
+
+/// At scope `umbrella`, with every member's backend unreachable (a `for_checkout` that fails, or a
+/// store that fails its query), a topic falls to the title/topic substring over the members'
+/// indexes, as the single-checkout arm does.
+// mutation: return the first member's error from `discover_members` instead of taking the
+// substring branch.
+#[tokio::test]
+async fn an_umbrella_topic_with_every_vector_backend_unreachable_is_a_substring_over_the_members() {
+    use crate::librarian::derived_vectors::test_support::{
+        InMemoryDerivedFactory, InMemoryDerivedStore, UnreachableDerivedFactory,
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let doc = |t: &str| md("spec", "active", t, "");
+    let alpha = member(
+        &base,
+        "alpha",
+        "alpha",
+        &[("docs/a.md", &doc("Umbrella Alpha"))],
+    );
+    let beta = member(
+        &base,
+        "beta",
+        "beta",
+        &[("docs/b.md", &doc("Umbrella Beta"))],
+    );
+    let factories: [Arc<dyn crate::librarian::derived_vectors::DerivedVectorsFactory>; 2] = [
+        Arc::new(UnreachableDerivedFactory),
+        Arc::new(InMemoryDerivedFactory::new(Arc::new(
+            InMemoryDerivedStore::failing_knn("search_points: connection refused (os error 111)"),
+        ))),
+    ];
+
+    for factory in factories {
+        let mut ctx = members_only_ctx(in_umbrella(&alpha), &[&alpha, &beta]);
+        ctx.embedding = Some(embedding());
+        ctx.derived_vectors = Some(factory);
+
+        let v = call(
+            &ctx,
+            json!({"scope": "umbrella", "topic": "Beta", "max_tokens": 5000}),
+        )
+        .await
+        .unwrap();
+
+        let text = markdown_of(&v);
+        assert!(text.contains("Umbrella Beta"), "{v}");
+        assert!(!text.contains("Umbrella Alpha"), "{v}");
+    }
+}
+
 /// A checkout whose repository git cannot open (its config does not parse) refuses a topic with the
 /// refusal of `derived_checkout` itself, which names no path and not the line to commit, though the
 /// context has a derived store: the opt-in cannot be read, so the call is neither derived nor

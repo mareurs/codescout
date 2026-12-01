@@ -664,7 +664,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 limit,
                 offset,
             )
-            .await?;
+            .await
+            .map_err(unreachable_backend_as_refusal)?;
             fanout_notes = Some(notes);
             member_coverage = coverage;
             Some(page)
