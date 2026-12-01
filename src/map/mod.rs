@@ -93,12 +93,11 @@ fn assemble(rows: &[String]) -> String {
 
 /// Render the map. At most [`MEMORY_CAP`] memory rows show (the first existing topics of the
 /// fixed list); every other topic folds into one `N more topics` row. When the rows exceed
-/// the budget they drop in this order: the project row (whole, never truncated), box rows
-/// from the end, memory rows from the end. The header and the last row never drop, and
-/// `N more collections` stays accurate.
+/// the budget they drop in this order: the project row (whole, never truncated), then box rows
+/// from the end. The header and the last row never drop.
 ///
 /// A dropped box row is counted in `N more collections`. The project row is the one row dropped
-/// without a count: it is optional and no caller supplies it today. A memory row never drops at
+/// without a count: it is optional and no caller supplies it today. A named memory row never drops at
 /// these bounds: with every box row and the project row gone, the three named rows, `N more
 /// topics`, `N more collections` and the last row are six rows and well under the budget (pinned
 /// by `memory_rows_fit_when_every_other_row_has_dropped`).
@@ -210,12 +209,17 @@ mod tests {
         names.iter().map(|s| s.to_string()).collect()
     }
 
-    // Goldens: the output of `scripts/evals/onboarding-map-find-test/make_map.py` on the same
-    // tree, built here as plain data. Regenerate a golden by building the tree on disk
-    // (`.codescout/memories/<topic>.md`, `docs/boxes/<box>/<coll>/readme.md`, a folder
-    // without one is no collection, holding `template: <t>` when the box has a template) and running the command above it.
+    // Goldens: the output of `scripts/evals/onboarding-map-find-test/make_map.py` on the tree
+    // a test describes, byte for byte, with `MapSources` as the same tree in plain data. To
+    // build a tree: `touch <tree>/.codescout/memories/<topic>.md` for each memory topic, and
+    // for each collection write `<tree>/docs/boxes/<box>/<coll>/readme.md` as `---`, an optional
+    // `template: <t>` line, `---` (a folder without a readme is no collection). The root ledger
+    // is the collection `runtime/runtime`: a tree that holds it is a `root_ledger: true` tree,
+    // and `MapSources.boxes` then lists `b("runtime/runtime", None)` too.
 
-    // This repository's shape: the 6 fixed topics and 22 others, 3 named boxes, 37 others.
+    // This repository's shape, with the root ledger. Tree a: the 6 fixed topics and 22 others
+    // (`o0`..`o21`); collections `knowledge/adr` (`template: adr`), `misc/c0`..`misc/c36`,
+    // `quality/bugs`, `quality/frictions`, `runtime/runtime`.
     // python3 scripts/evals/onboarding-map-find-test/make_map.py <tree a>
     #[test]
     fn matches_make_map_py_on_this_repository_shape() {
@@ -232,6 +236,7 @@ mod tests {
         boxes.extend((0..37).map(|i| b(&format!("misc/c{i}"), None)));
         boxes.push(b("quality/bugs", None));
         boxes.push(b("quality/frictions", None));
+        boxes.push(b("runtime/runtime", None));
         let src = MapSources {
             memories,
             boxes,
@@ -245,20 +250,27 @@ mod tests {
 - 25 more topics: memory(action=\"list\")\n\
 - bugs: codescout box quality/bugs\n\
 - decisions: codescout box knowledge/adr\n\
-- 38 more collections: codescout box\n\
+- 39 more collections: codescout box\n\
 - anything else to record: codescout box add";
         assert_eq!(render(&src), golden);
     }
 
-    // python3 scripts/evals/onboarding-map-find-test/make_map.py <empty tree b>
+    // A tree with the root ledger and nothing else. Tree b: the one collection `runtime/runtime`.
+    // python3 scripts/evals/onboarding-map-find-test/make_map.py <tree b>
     #[test]
-    fn matches_make_map_py_on_an_empty_tree() {
+    fn matches_make_map_py_on_a_tree_with_only_the_root_ledger() {
+        let src = MapSources {
+            boxes: vec![b("runtime/runtime", None)],
+            ..ledger()
+        };
         let golden = "Project map (read before searching):\n\
+- 1 more collections: codescout box\n\
 - anything else to record: codescout box add";
-        assert_eq!(render(&ledger()), golden);
+        assert_eq!(render(&src), golden);
     }
 
-    // python3 scripts/evals/onboarding-map-find-test/make_map.py <tree d: docs/boxes/quality/bugs/readme.md, no runtime/runtime>
+    // A tree with no ledger. Tree d: the one collection `quality/bugs`.
+    // python3 scripts/evals/onboarding-map-find-test/make_map.py <tree d>
     #[test]
     fn the_last_row_names_the_call_that_makes_the_ledger_when_there_is_none() {
         let src = MapSources {
@@ -269,21 +281,24 @@ mod tests {
 - bugs: codescout box quality/bugs\n\
 - boxes: run codescout box; it says how to make the root ledger";
         assert_eq!(render(&src), golden);
+        // Tree e: an empty directory. python3 scripts/evals/onboarding-map-find-test/make_map.py <tree e>
         assert_eq!(
             render(&MapSources::default()),
             "Project map (read before searching):\n- boxes: run codescout box; it says how to make the root ledger"
         );
     }
 
-    // python3 scripts/evals/onboarding-map-find-test/make_map.py <empty tree b> "src/main.rs
-    //   cargo build"
+    // Tree b (only the root ledger) and a two-line entry-points text:
+    // python3 scripts/evals/onboarding-map-find-test/make_map.py <tree b> "$(printf 'src/main.rs\n  cargo build')"
     #[test]
     fn matches_make_map_py_on_a_short_entry_points_text() {
         let src = MapSources {
+            boxes: vec![b("runtime/runtime", None)],
             entry_points: Some("src/main.rs\n  cargo build".to_string()),
             ..ledger()
         };
         let golden = "Project map (read before searching):\n\
+- 1 more collections: codescout box\n\
 - entry points: src/main.rs cargo build\n\
 - anything else to record: codescout box add";
         assert_eq!(render(&src), golden);
@@ -291,6 +306,8 @@ mod tests {
 
     // A 360-character entry-points text does not fit beside the rows: the project row drops
     // whole and every other row stays.
+    // Tree c: topics `gotchas`, `development-commands`; collections `knowledge/adr`,
+    // `quality/bugs` (`template: issues`), `quality/frictions`, `runtime/runtime`.
     // python3 scripts/evals/onboarding-map-find-test/make_map.py <tree c> "$(printf 'src/main.rs; cargo build --release; %.0s' 1 2 3 4 5 6 7 8 9 10)"
     #[test]
     fn matches_make_map_py_on_a_long_entry_points_text() {
@@ -300,6 +317,7 @@ mod tests {
                 b("knowledge/adr", None),
                 b("quality/bugs", Some("issues")),
                 b("quality/frictions", None),
+                b("runtime/runtime", None),
             ],
             entry_points: Some("src/main.rs; cargo build --release; ".repeat(10)),
             root_ledger: true,
@@ -310,6 +328,7 @@ mod tests {
 - bugs: codescout box quality/bugs\n\
 - decisions: codescout box knowledge/adr\n\
 - frictions: codescout box quality/frictions\n\
+- 1 more collections: codescout box\n\
 - anything else to record: codescout box add";
         assert_eq!(render(&src), golden);
     }

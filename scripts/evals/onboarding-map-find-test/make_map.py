@@ -106,9 +106,12 @@ def render(root, entry_points=None):
             project = None
         elif picked:
             picked.pop()
-        elif memory:
-            memory.pop()
         else:
+            # Unreachable at these bounds: with every box row and the project row gone, the three
+            # named memory rows, `N more topics`, `N more collections` and the last row are six
+            # rows and well under the budget. A memory row is never dropped, since one dropped
+            # without a count would hide a topic. Header and last row only is the safe answer.
+            assert False, f"memory rows alone exceed the map bounds: {text}"
             return assemble([last_row])
 
 
