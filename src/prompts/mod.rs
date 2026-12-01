@@ -900,34 +900,11 @@ pub(crate) const RAW_ONBOARDING_PROMPT: &str =
 const RAW_WORKSPACE_ONBOARDING_PROMPT: &str = include_str!("workspace_onboarding_prompt.md");
 const MEMORY_TEMPLATES: &str = include_str!("memory-templates.md");
 
-/// The heading that starts the workspace-scope part of `memory-templates.md`.
-const WORKSPACE_SCOPE_HEADING: &str = "## Workspace-Scope Memories";
-
-/// The one workspace-scope template a single project uses: the system prompt.
-const SYSTEM_PROMPT_TEMPLATE_HEADING: &str = "### workspace-scope: system-prompt";
-
-/// The templates a single-project onboarding writes: the project-scope ones, and the
-/// system-prompt template (a single project is its own workspace for that file). The other
-/// workspace-scope templates describe cross-project memories that a single project never writes.
-fn single_project_templates() -> String {
-    let (project_part, workspace_part) = MEMORY_TEMPLATES
-        .split_once(WORKSPACE_SCOPE_HEADING)
-        .expect("memory-templates.md has a workspace-scope part");
-    let system_prompt = workspace_part
-        .find(SYSTEM_PROMPT_TEMPLATE_HEADING)
-        .map(|at| &workspace_part[at..])
-        .expect("memory-templates.md has the workspace-scope system-prompt template");
-    format!("{project_part}{system_prompt}")
-}
-
-/// Load a prompt with `{{include: memory-templates.md}}` markers substituted. The
-/// single-project prompt gets the templates a single project writes (`single_project_templates`);
-/// the workspace prompt gets all of them.
+/// Load a prompt. The workspace prompt has its `{{include: memory-templates.md}}` marker
+/// substituted; the single-project prompt writes two memories and carries no templates.
 pub fn load_prompt(name: &str) -> String {
     match name {
-        "onboarding_prompt.md" => {
-            RAW_ONBOARDING_PROMPT.replace(INCLUDE_MARKER, &single_project_templates())
-        }
+        "onboarding_prompt.md" => RAW_ONBOARDING_PROMPT.replace(INCLUDE_MARKER, ""),
         "workspace_onboarding_prompt.md" => {
             RAW_WORKSPACE_ONBOARDING_PROMPT.replace(INCLUDE_MARKER, MEMORY_TEMPLATES)
         }
@@ -1248,64 +1225,66 @@ mod tests {
         );
     }
 
+    /// The single-project prompt writes two memories and carries no template text; the
+    /// workspace prompt carries every template.
     #[test]
-    fn single_project_prompt_carries_only_the_templates_a_single_project_writes() {
+    fn only_the_workspace_prompt_carries_memory_templates() {
         let single = load_prompt("onboarding_prompt.md");
         let workspace = load_prompt("workspace_onboarding_prompt.md");
-        for kept in [
+        for template in [
             "### project-scope: gotchas",
             "### workspace-scope: system-prompt",
-        ] {
-            assert!(single.contains(kept), "single-project prompt lost {kept}");
-        }
-        for cut in [
             "## Workspace-Scope Memories",
             "### workspace-scope: architecture",
             "### workspace-scope: gotchas",
         ] {
             assert!(
-                !single.contains(cut),
-                "single-project prompt must not carry the workspace-only template {cut}"
+                !single.contains(template),
+                "the single-project prompt must not carry the template {template}"
             );
             assert!(
-                workspace.contains(cut),
-                "the workspace prompt must still carry {cut}"
+                workspace.contains(template),
+                "the workspace prompt must still carry {template}"
             );
         }
     }
 
-    /// The single-project prompt runs in a subagent that cannot ask the user: no step may wait
-    /// for an answer, and each gate names the default the subagent takes.
+    /// A model menu names fields of each model option. A field the options JSON does not
+    /// have makes the agent print an empty or invented value. Applies to every prompt that
+    /// prints a menu (`opt.<field>`); a prompt without one passes.
     #[test]
-    fn the_single_project_prompt_never_waits_for_the_user() {
-        let prompt = load_prompt("onboarding_prompt.md");
-        for waits in [
-            "Wait for the user",
-            "Wait for user",
-            "Present this to the user",
-            "Announce to the user",
-            "Confirm with the user",
-            "Apply? [y/N]",
-            "Ask the user",
-            "ask the user **once**",
-            "ask the user for",
-        ] {
-            assert!(
-                !prompt.contains(waits),
-                "the subagent cannot ask the user, but the prompt says `{waits}`"
-            );
+    fn a_model_menu_names_only_fields_a_model_option_has() {
+        let option = crate::hardware::ModelOption {
+            target: crate::hardware::OptionTarget::Model {
+                model: "local:x".into(),
+            },
+            label: "x".into(),
+            dims: 1,
+            context_tokens: 1,
+            reason: "r".into(),
+            available: true,
+            recommended: true,
+        };
+        let json = serde_json::to_value(&option).unwrap();
+        for name in ["onboarding_prompt.md", "workspace_onboarding_prompt.md"] {
+            let prompt = load_prompt(name);
+            for part in prompt.split("opt.").skip(1) {
+                let field: String = part
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .collect();
+                assert!(
+                    json.get(&field).is_some(),
+                    "{name} names `opt.{field}`, which a ModelOption does not serialize: {json}"
+                );
+            }
         }
-        for default in [
-            "Keep it: do not edit `project.toml`",
-            "do not build it",
-            "Do not write the topic",
-            "Do not edit `CLAUDE.md`",
-        ] {
-            assert!(
-                prompt.contains(default),
-                "the default is missing: {default}"
-            );
-        }
+    }
+
+    /// A workspace subagent runs without a user to answer. Its preamble says so, so a choice the
+    /// per-project prompt offers is taken as a default and reported.
+    #[test]
+    fn the_subagent_preamble_says_it_cannot_ask_the_user() {
         let preamble = builders::build_subagent_preamble();
         assert!(preamble.contains("cannot ask the user"), "{preamble}");
     }
@@ -1321,10 +1300,6 @@ mod tests {
                 load_prompt("workspace_onboarding_prompt.md"),
             ),
             ("subagent preamble", builders::build_subagent_preamble()),
-            (
-                "refresh prompt",
-                builders::build_prompt_refresh_subagent_prompt(&[]),
-            ),
         ] {
             assert!(
                 !text.contains("read_only=false"),
