@@ -10,7 +10,7 @@ You just activated a project. Load what it already knows before you explore or e
   `codescout box find "<words>"` before you file, and do not file a known item again.
   A rediscovery is marked KNOWN and cites the entry key.
 - Long task: use `run_in_background=true`, end your turn, and the companion hook wakes you.
-  Do not poll. Subagents get no wake.
+  Do not poll. To wait N minutes, start `sleep <N*60>` that way. Subagents get no wake.
 
 ## Verify at the bytes — ALWAYS VERIFY
 

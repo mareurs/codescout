@@ -545,6 +545,13 @@ pub const SECTION_WAIVERS: &[(&str, &str, &str)] = &[
     ),
     (
         "progressive-disclosure",
+        "Background jobs: wake at a time or on a condition",
+        "Pull-only by design: the start response's own `hint` carries the recipe (`sleep` for a \
+         time, `timeout` with `until` for a condition) and the bootstrap names `sleep`. The \
+         section holds the reason and the exit codes. `get_guide` returns it on request.",
+    ),
+    (
+        "progressive-disclosure",
         "Background jobs: when no wake arrives, and waiting on another process",
         "Reference detail. The start hint names the completion record, the server-ended wake \
          identifies the expired handle and provides the job PID when known, and the wait-loop \
@@ -2273,6 +2280,9 @@ mod tests {
         let body = crate::prompts::topic_body("progressive-disclosure").expect("guide body");
         for needle in [
             "## Background jobs",
+            "wake at a time or on a condition",
+            "sleep 300",
+            "exited 124",
             "@bg_N",
             "`record`",
             "wakes the idle session",

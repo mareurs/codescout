@@ -235,7 +235,10 @@ async fn spawn_background_command(
          turn: a wake message arrives when the job ends. If the job runs past 30 minutes, a \
          \"still running\" wake ends that watcher: then run one run_command that names {} \
          (for example tail -1), or no end wake arrives. Without a wake, use your harness's \
-         timer if available and read the job with run_command(\"tail -50 {}\") for its state.",
+         timer if available and read the job with run_command(\"tail -50 {}\") for its state. \
+         To be woken at a time or on a condition, start `sleep 300` or `timeout 600 sh -c 'until \
+         <test>; do sleep 5; done'` the same way (exit 124 means the time ran out); do not loop \
+         inside a script.",
         ref_id, ref_id
     );
     let mut response = serde_json::json!({ "output_id": ref_id });

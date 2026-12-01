@@ -126,6 +126,18 @@ status calls.
    that is `tail`'s `0`, even when cargo failed, so start the job without the pipe and search its
    buffer with `grep`.
 
+## Background jobs: wake at a time or on a condition
+
+A wake needs a job, so a wait is a job. Do not wait in a loop inside a script: the loop holds the
+turn until its own deadline, and an exit test that never matches costs that whole deadline
+(measured: 180 s lost to one status string that the test did not match). End the turn instead.
+
+- **At a time:** `run_command("sleep 300", run_in_background=true)`. The wake arrives after 5
+  minutes. Use `sleep 600` for 10. Re-arm it if you still need to wait.
+- **On a condition:** `run_command("timeout 600 sh -c 'until <test>; do sleep 5; done'",
+  run_in_background=true)`. `exited 0` means the test passed. `exited 124` means 600 s ran out.
+  Run the test once by hand first, on real output, so it can match.
+
 ## Background jobs: when no wake arrives, and waiting on another process
 
 **No wake arrives** when the plugin or its hook is absent, when another harness runs the session,
