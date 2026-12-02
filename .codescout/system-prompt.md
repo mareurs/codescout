@@ -1,6 +1,6 @@
 # codescout — rules of this repository
 
-- `doc` and `librarian` are not in `tools/list` in this project (`[librarian] doc_over_mcp = false`). Every `doc(action=...)` or `librarian(action=...)` in a guide or memory is the same JSON through the shell: `codescout call doc '<json>'` or `codescout call librarian '<json>'` (inline JSON or `@file`; a markdown body goes raw after it with `--text body - <<'EOF'` … `EOF`, a quoted heredoc). `codescout call doc help [<action>]` lists the actions or one action's fields. The get, find, create and update actions also have a short form: `codescout doc get <id> --heading "## A"`. Change the advertised action set in `advertised.rs`, not in the callable schema
+- Change the set of `doc` actions that `tools/list` advertises in `advertised.rs`, not in the callable schema
 - For three or more dependent `doc` calls or to filter rows, run a script with `codescout py - <<'EOF' … EOF` and import `doc` with `from codescout import doc`. Use `codescout py --help` for setup. In Python, use the built-in help on `doc` to list methods.
 - Bugs filed before 2026-11-22 are files in `docs/issues/`: `codescout call doc '{"action":"find","kind":"bug","filter":{"status":{"in":["open","taken","investigating","zombie"]}}}'` lists them and does not list the box
 - When a codescout tool, verb or hook costs you calls, file it with `codescout box frictions note --title "..." --tool <name>`: it attaches the failed calls of your session. `codescout box frictions recent` lists them first.

@@ -7310,6 +7310,7 @@ mod tests {
         // a single-project status renders no table and would make this surface silently
         // empty rather than merely unchecked.
         let status = crate::prompts::ProjectStatus {
+            doc_over_mcp: true,
             name: "codescout".into(),
             path: "/tmp/codescout".into(),
             languages: vec!["rust".into()],
@@ -12588,6 +12589,20 @@ mod tests {
             "[project]\nname = \"t\"\n\n[librarian]\ndoc_over_mcp = false\n",
         ))
         .await;
+        // The first response of a session carries the status block, and in this project that
+        // block holds the door rule (`DOOR_RULE`). Spend it, so the call below shows the
+        // refusal alone.
+        let first = server
+            .call_tool_by_name(
+                "read_file",
+                serde_json::json!({"path": "does-not-exist.md"}),
+            )
+            .await
+            .expect("dispatch ok");
+        assert!(
+            all_result_text(&first).contains(crate::prompts::DOOR_RULE),
+            "the first response of a doc_over_mcp = false session carries the door rule"
+        );
         let r = server
             .call_tool_by_name(
                 "read_file",

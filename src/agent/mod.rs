@@ -2216,6 +2216,7 @@ impl Agent {
             alt_memories_dir,
             prompt_file,
             default_prompt,
+            doc_over_mcp,
         ) = {
             let inner = self.inner.read().await;
             let project = inner.active_project()?;
@@ -2255,6 +2256,7 @@ impl Agent {
                 alt_memories_dir,
                 prompt_file,
                 project.config.project.system_prompt.clone(),
+                project.config.librarian.doc_over_mcp,
             ))
         }?; // lock dropped here
 
@@ -2308,6 +2310,7 @@ impl Agent {
             system_prompt,
             workspace,
             worktree,
+            doc_over_mcp,
         })
     }
 
