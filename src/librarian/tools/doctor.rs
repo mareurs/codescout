@@ -5885,8 +5885,10 @@ fn scan_sidecar_shape_drift(
                         )
                     } else {
                         format!(
-                        "`{rel}` is declared and present but does not parse: {e:#}. Nothing else \
-                             reports this — no reindex reads it, so a \
+                        "`{rel}` is declared and present but does not parse: {e:#}. On a checkout \
+                             that has opted in, the derived reindex records it as \
+                             `sidecar_invalid` and serves the document without augmentation; \
+                             elsewhere nothing reads it, so a \
                              corrupt committed shape stays unread until the machine holding the row \
                              loses it, which is the one moment it is needed. Repair the YAML by hand, \
                              or delete it and re-run librarian(action=\"doctor\", \
@@ -19428,7 +19430,7 @@ root = "work/elsewhere/ghost"
         );
     }
 
-    /// Reported separately because NOTHING else can see it: no reindex reads a committed sidecar, so a corrupt committed shape sits unread until the machine holding
+    /// Reported separately because a checkout that has not opted in never reads a committed sidecar: a corrupt committed shape sits unread until the machine holding
     /// the row loses it — the one moment it is needed. R-133: an alarm on a path nobody walks.
     #[test]
     fn a_corrupt_sidecar_is_reported_rather_than_read_as_agreement() {
