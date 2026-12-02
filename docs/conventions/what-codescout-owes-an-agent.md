@@ -1,6 +1,6 @@
 # What codescout owes an agent
 
-**Status:** proposed 2026-12-01, not yet ruled by the operator.
+**Status:** ruled by the operator, 2026-12-02.
 
 The IRON LAW in `CLAUDE.md` says how to design a surface. These rules say what the surface must achieve, in this order: quality of the result, then audit, then context. A rule that only repeats the IRON LAW or an ADR is a pointer here.
 
@@ -30,8 +30,6 @@ Figures marked *usage* come from `.codescout/usage.db` of this checkout, `client
 
 **Fixed cost is measured at the first turn.** The first turn held 7.4k tokens bare, 31k with codescout and 43k with the full setup, and every later turn reads it again (memory `research/setup-ab-audit-cs-usage-20261109`). A change to a resident surface states its bytes before and after.
 
-**Cut the call that returns the most bytes first.** *Usage:* `read_file` returned 150 MB of the 335 MB of the ten largest tools. Rust sources were 67 MB of it, in 17,049 calls, although the first Iron Law sends them to `symbols`.
-
 **A refusal does the job or hands over the exact next call.** Do not rank guards by how often they fire: the Iron Law guards fire most and recover best (memory `infra/friction-measurement`).
 
 ## Onboarding
@@ -41,10 +39,6 @@ Figures marked *usage* come from `.codescout/usage.db` of this checkout, `client
 **The agent that talks to the user asks the questions, once; a subagent never waits for an answer.**
 
 **A memory holds what the code and the docs do not say.** `language-patterns` holds general advice for each language, which a current model knows. *Usage*, actors with at least 20 calls: 42 of 107 main sessions (39%) and 14 of 182 subagents (8%) read a memory; 3 of the 107 read `architecture`. An earlier window gave 63.8% and 8.9% ([[2026-11-23-baseline-memories-are-read-by-name-at-session-start-and]]). The topics read most hold the state of a work stream. Nobody measured whether a read changed a result.
-
-**The answer to "is this project onboarded" is one line.**
-
-**The map comes from the repository, not from a file onboarding wrote.** The server renders a map of memory topics and box collections into the persistent instructions; onboarding writes only `development-commands` and `gotchas`, with a config that never names a hosted, keyed or url option. Its value is not shown: in two pilots a fresh agent without it found 8 of 9 facts (`docs/evals/2026-12-01-onboarding-map-find-test-preregistration.md`). The workspace onboarding prompt still names the `force` parameter, which no tool has ([[2026-12-01-the-workspace-onboarding-prompt-names-the-removed-force]]).
 
 ## Generated text
 
