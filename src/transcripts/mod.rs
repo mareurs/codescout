@@ -5,6 +5,11 @@ pub mod layout;
 pub mod search;
 pub mod sync;
 
+/// The harness whose sessions are extracted; the first path segment of every segment file.
+pub const HARNESS: &str = "claude-code";
+/// The retrieval project id of the transcripts directory.
+pub const PROJECT_ID: &str = "transcripts";
+
 /// Who typed a turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Speaker {

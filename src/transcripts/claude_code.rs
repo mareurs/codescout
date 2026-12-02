@@ -88,9 +88,20 @@ pub fn parse_record(line: &str) -> Option<Turn> {
         return None;
     }
     let field = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    // Shape guard: the header written from these must round-trip through `parse_header`.
+    let uuid = field("uuid");
+    let timestamp = field("timestamp");
+    let hex = |c: char| matches!(c, '0'..='9' | 'a'..='f');
+    if uuid.chars().count() < 8
+        || !uuid.chars().take(8).all(hex)
+        || !uuid.chars().all(|c| hex(c) || c == '-')
+        || timestamp.chars().count() < 19
+    {
+        return None;
+    }
     Some(Turn {
-        uuid: field("uuid"),
-        timestamp: field("timestamp"),
+        uuid,
+        timestamp,
         speaker,
         cwd: field("cwd"),
         git_branch: field("gitBranch"),
@@ -195,6 +206,22 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn a_record_with_an_empty_or_short_uuid_or_timestamp_is_dropped() {
+        let rec = |uuid: &str, ts: &str| {
+            format!(
+                r#"{{"type":"assistant","uuid":"{uuid}","timestamp":"{ts}","message":{{"content":"a long enough typed answer here"}}}}"#
+            )
+        };
+        let good_ts = "2026-12-01T21:03:48.268Z";
+        assert!(parse_record(&rec("0123abcd-4567", good_ts)).is_some());
+        assert!(parse_record(&rec("", good_ts)).is_none());
+        assert!(parse_record(&rec("0123abc", good_ts)).is_none());
+        assert!(parse_record(&rec("0123ABCD-4567", good_ts)).is_none());
+        assert!(parse_record(&rec("0123abcd", "")).is_none());
+        assert!(parse_record(&rec("0123abcd", "2026-12-01T21:03")).is_none());
+    }
+
+    #[test]
     fn is_noise_project_matches_tmp_and_cache_names_only() {
         for n in [
             "-tmp-claude-1000-x",
@@ -236,7 +263,7 @@ mod tests {
     }
 
     fn rec(kind: &str, content: serde_json::Value) -> String {
-        json!({"type": kind, "uuid": "u1", "timestamp": "2026-12-01T10:00:00.000Z",
+        json!({"type": kind, "uuid": "0a1b2c3d-1111", "timestamp": "2026-12-01T10:00:00.000Z",
                "cwd": "/w", "gitBranch": "main", "isSidechain": false,
                "message": {"content": content}})
         .to_string()
@@ -246,7 +273,7 @@ mod tests {
     fn a_typed_user_string_becomes_an_operator_turn() {
         let t = parse_record(&rec("user", json!("please fix the failing build now"))).unwrap();
         assert_eq!(t.speaker, Speaker::Operator);
-        assert_eq!(t.uuid, "u1");
+        assert_eq!(t.uuid, "0a1b2c3d-1111");
         assert_eq!(t.timestamp, "2026-12-01T10:00:00.000Z");
         assert_eq!(t.cwd, "/w");
         assert_eq!(t.git_branch, "main");

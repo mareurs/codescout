@@ -2,7 +2,9 @@
 
 use super::claude_code::{discover, parse_record, SourceFile, SourceFilter};
 use super::layout::{meta_path, render_turn, segment_path, SessionMeta, TURNS_PER_SEGMENT};
+use super::HARNESS;
 use anyhow::Context;
+use fs4::fs_std::FileExt;
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -243,7 +245,7 @@ pub fn sync_source(
         changed = true;
     }
     if changed {
-        meta.harness = "claude-code".into();
+        meta.harness = HARNESS.into();
         meta.profile = src.profile.clone();
         meta.project = src.project.clone();
         meta.session_id = src.session_id.clone();
@@ -288,12 +290,37 @@ fn collect_sidecars(dir: &Path, seen: &mut HashSet<String>) {
     }
 }
 
+/// Hold `<out>/.meta/sync.lock` exclusively without waiting; released when the file drops.
+fn lock_sync(out: &Path) -> anyhow::Result<std::fs::File> {
+    let dir = out.join(".meta");
+    create_dirs(&dir).with_context(|| format!("create {}", dir.display()))?;
+    let path = dir.join("sync.lock");
+    let f = open_append(&path).with_context(|| format!("open {}", path.display()))?;
+    // A concurrent fork in a multi-threaded process (a test run) can hold a copy of the
+    // descriptor for a few milliseconds, so contention is retried briefly; a running sync
+    // outlasts this and is refused.
+    let started = std::time::Instant::now();
+    loop {
+        match f.try_lock_exclusive() {
+            Ok(()) => return Ok(f),
+            Err(e) if e.raw_os_error() == fs4::lock_contended_error().raw_os_error() => {
+                if started.elapsed() >= std::time::Duration::from_millis(250) {
+                    anyhow::bail!("another sync is running (lock: {})", path.display());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(e) => return Err(e).with_context(|| format!("lock {}", path.display())),
+        }
+    }
+}
+
 /// Sync every session found under the given `.../projects` roots.
 pub fn sync_all(
     out: &Path,
     roots: &[PathBuf],
     filter: &SourceFilter,
 ) -> anyhow::Result<SyncReport> {
+    let _lock = lock_sync(out)?;
     let mut seen = HashSet::new();
     collect_sidecars(&out.join(".meta"), &mut seen);
     let mut total = SyncReport::default();
@@ -743,6 +770,38 @@ mod tests {
             .join("claude-code/.claude/-tmp-claude-1000-x")
             .is_dir());
         assert!(!e.seg("s1", 1).exists());
+    }
+
+    #[test]
+    fn a_second_sync_while_the_first_holds_the_lock_is_refused() {
+        let e = env();
+        std::fs::write(e.src("s1"), lines(0..2)).unwrap();
+        let held = lock_sync(&e.out).unwrap();
+        let err = sync_all(
+            &e.out,
+            std::slice::from_ref(&e.root),
+            &SourceFilter::default(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert_eq!(
+            err,
+            format!(
+                "another sync is running (lock: {})",
+                e.out.join(".meta").join("sync.lock").display()
+            )
+        );
+        assert!(!e.seg("s1", 1).exists());
+        drop(held);
+        assert_eq!(e.sync().turns_written, 2);
+    }
+
+    #[test]
+    fn the_lock_is_released_after_a_sync() {
+        let e = env();
+        std::fs::write(e.src("s1"), lines(0..2)).unwrap();
+        assert_eq!(e.sync().turns_written, 2);
+        assert_eq!(e.sync().turns_written, 0);
     }
 
     #[test]

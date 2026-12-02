@@ -1,12 +1,12 @@
 //! Search over indexed transcripts, with metadata in every hit.
 
 use super::layout::{header_above, meta_path, Header, SessionMeta};
-use super::Speaker;
+use super::{Speaker, HARNESS, PROJECT_ID};
 use crate::retrieval::client::RetrievalClient;
 use crate::retrieval::search::{Hit, SearchOpts};
 use anyhow::Context;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 /// Candidates fetched per wanted hit, because filters run after the query.
@@ -78,7 +78,7 @@ pub fn path_matches(profile: &str, project: &str, session_id: &str, a: &SearchAr
             .is_none_or(|s| session_id.starts_with(s))
 }
 
-/// Speaker and inclusive time bounds.
+/// Speaker and inclusive time bounds (bounds as `parse_time_bound` returns them).
 pub fn keep(h: &Header, a: &SearchArgs) -> bool {
     if a.speaker.is_some_and(|s| s != h.speaker) {
         return false;
@@ -97,6 +97,43 @@ pub fn keep(h: &Header, a: &SearchArgs) -> bool {
     true
 }
 
+/// A `--since`/`--until` value as an ISO prefix: `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM` or
+/// `YYYY-MM-DDTHH:MM:SS`, a space allowed for `T`, a trailing `Z` allowed. All times are UTC.
+pub fn parse_time_bound(s: &str) -> Result<String, String> {
+    let bad = || {
+        format!(
+            "invalid time `{s}`: use YYYY-MM-DD, YYYY-MM-DDTHH:MM or YYYY-MM-DDTHH:MM:SS (a space may replace T, a trailing Z is allowed); all times are UTC"
+        )
+    };
+    let t = s.trim();
+    let t = t.strip_suffix('Z').unwrap_or(t);
+    let mut b = t.as_bytes().to_vec();
+    if b.len() > 10 && b[10] == b' ' {
+        b[10] = b'T';
+    }
+    if !matches!(b.len(), 10 | 16 | 19) {
+        return Err(bad());
+    }
+    let shape_ok = b.iter().enumerate().all(|(i, c)| match i {
+        4 | 7 => *c == b'-',
+        10 => *c == b'T',
+        13 | 16 => *c == b':',
+        _ => c.is_ascii_digit(),
+    });
+    if !shape_ok {
+        return Err(bad());
+    }
+    let num = |from: usize| -> u32 { (b[from] - b'0') as u32 * 10 + (b[from + 1] - b'0') as u32 };
+    let in_range = (1..=12).contains(&num(5))
+        && (1..=31).contains(&num(8))
+        && (b.len() < 16 || (num(11) < 24 && num(14) < 60))
+        && (b.len() < 19 || num(17) < 60);
+    if !in_range {
+        return Err(bad());
+    }
+    String::from_utf8(b).map_err(|_| bad())
+}
+
 /// `ts` truncated to `n` bytes (timestamps are ASCII); whole when `n` is longer.
 fn cut(ts: &str, n: usize) -> &str {
     if n >= ts.len() {
@@ -110,7 +147,7 @@ fn cut(ts: &str, n: usize) -> &str {
 fn parse_path(file: &str) -> Option<(&str, &str, &str)> {
     let mut it = file.split('/');
     let (h, profile, project, name) = (it.next()?, it.next()?, it.next()?, it.next()?);
-    if h != "claude-code" || it.next().is_some() {
+    if h != HARNESS || it.next().is_some() {
         return None;
     }
     let stem = name.strip_suffix(".md")?;
@@ -126,8 +163,9 @@ fn parse_path(file: &str) -> Option<(&str, &str, &str)> {
     Some((profile, project, session))
 }
 
-/// Join a hit with its header and sidecar. Pure.
+/// Join a hit with its header and sidecar. `file` is made absolute under `out`.
 pub fn assemble_hit(
+    out: &Path,
     file_text: &str,
     meta: &SessionMeta,
     hit: &Hit,
@@ -135,15 +173,15 @@ pub fn assemble_hit(
     let (profile, project, session) = parse_path(&hit.file_path)?;
     let header = header_above(file_text, hit.start_line.max(1) as usize)?;
     let th = TranscriptHit {
-        harness: "claude-code".to_string(),
+        harness: HARNESS.to_string(),
         profile: profile.to_string(),
         project: project.to_string(),
         session_id: session.to_string(),
         uuid8: header.uuid8.clone(),
-        timestamp: header.timestamp.clone(),
+        timestamp: format!("{}Z", header.timestamp),
         speaker: header.speaker.as_str().to_string(),
         cwd: meta.cwd.clone(),
-        file: hit.file_path.clone(),
+        file: out.join(&hit.file_path).display().to_string(),
         start_line: hit.start_line,
         end_line: hit.end_line,
         excerpt: hit.content.chars().take(EXCERPT_CHARS).collect(),
@@ -164,6 +202,8 @@ pub struct SearchOutcome {
     pub more_unseen: bool,
     pub unreadable_files: usize,
     pub bad_sidecars: usize,
+    /// Distinct profiles among the candidates, sorted.
+    pub profiles_seen: Vec<String>,
 }
 
 impl SearchOutcome {
@@ -173,7 +213,7 @@ impl SearchOutcome {
             return None;
         }
         let mut s = format!(
-            "{} of {} hits; examined {} candidates under claude-code",
+            "{} of {} hits in the nearest {} chunks",
             self.hits.len(),
             a.limit,
             self.candidates
@@ -202,6 +242,20 @@ impl SearchOutcome {
             s.push_str(&format!(" ({})", set.join(", ")));
         }
         if has_filters(a) {
+            if let Some(p) = &a.profile {
+                if self.candidates > 0 && !self.profiles_seen.iter().any(|s| s == p) {
+                    let seen: Vec<&str> = self
+                        .profiles_seen
+                        .iter()
+                        .take(5)
+                        .map(String::as_str)
+                        .collect();
+                    s.push_str(&format!(
+                        "; no candidate is in profile `{p}`: --profile is the exact config directory name such as `.claude-albert`; profiles among the candidates: {}",
+                        seen.join(", ")
+                    ));
+                }
+            }
             if self.candidates >= pool_size(a) && self.hits.len() < a.limit {
                 s.push_str(&format!(
                     "; only the nearest {} chunks were examined and the filters apply to those: add words that name the topic",
@@ -232,18 +286,24 @@ pub async fn search(out: &Path, a: &SearchArgs) -> anyhow::Result<SearchOutcome>
     opts.overfetch = opts.limit; // the store fetches `overfetch` rows; `new` would double it past the ceiling
     opts.rerank = false;
     let page = client
-        .search_code("transcripts", &a.query, opts)
+        .search_code(PROJECT_ID, &a.query, opts)
         .await
         .with_context(|| format!("searching the transcripts index of {}", out.display()))?;
+    Ok(examine(out, a, &page.hits, page.more_unseen))
+}
 
+/// Turn the nearest chunks into hits: the path filter runs first, files are read only for the
+/// survivors, then the header filters apply.
+fn examine(out: &Path, a: &SearchArgs, hits: &[Hit], more_unseen: bool) -> SearchOutcome {
     let mut texts: HashMap<String, Option<String>> = HashMap::new();
     let mut metas: HashMap<(String, String, String), SessionMeta> = HashMap::new();
+    let mut profiles: BTreeSet<String> = BTreeSet::new();
     let mut o = SearchOutcome {
-        candidates: page.hits.len(),
-        more_unseen: page.more_unseen,
+        candidates: hits.len(),
+        more_unseen,
         ..Default::default()
     };
-    for hit in &page.hits {
+    for hit in hits {
         if o.hits.len() >= a.limit {
             break;
         }
@@ -251,6 +311,11 @@ pub async fn search(out: &Path, a: &SearchArgs) -> anyhow::Result<SearchOutcome>
             o.filtered_out += 1;
             continue;
         };
+        profiles.insert(profile.to_string());
+        if !path_matches(profile, project, session, a) {
+            o.filtered_out += 1;
+            continue;
+        }
         let text = texts.entry(hit.file_path.clone()).or_insert_with(|| {
             let t = std::fs::read_to_string(out.join(&hit.file_path)).ok();
             if t.is_none() {
@@ -277,17 +342,13 @@ pub async fn search(out: &Path, a: &SearchArgs) -> anyhow::Result<SearchOutcome>
                     }),
                 }
             });
-        match assemble_hit(text, meta, hit) {
-            Some((header, th))
-                if path_matches(&th.profile, &th.project, &th.session_id, a)
-                    && keep(&header, a) =>
-            {
-                o.hits.push(th)
-            }
+        match assemble_hit(out, text, meta, hit) {
+            Some((header, th)) if keep(&header, a) => o.hits.push(th),
             _ => o.filtered_out += 1,
         }
     }
-    Ok(o)
+    o.profiles_seen = profiles.into_iter().collect();
+    o
 }
 
 #[cfg(test)]
@@ -469,10 +530,11 @@ mod tests {
         )));
         let deep = text.lines().count() as i64 - 5;
         let h = hit("claude-code/main/proj/sess.0001.md", deep, deep + 3);
-        let (header, th) = assemble_hit(&text, &SessionMeta::default(), &h).unwrap();
+        let (header, th) =
+            assemble_hit(Path::new("/o"), &text, &SessionMeta::default(), &h).unwrap();
         assert_eq!(header.speaker, Speaker::Agent);
         assert_eq!(th.uuid8, "feedbeef");
-        assert_eq!(th.timestamp, "2026-12-01T10:05:00");
+        assert_eq!(th.timestamp, "2026-12-01T10:05:00Z");
         assert_eq!(th.speaker, "agent");
     }
 
@@ -490,7 +552,7 @@ mod tests {
         };
         let mut h = hit("claude-code/main/-home-m-proj/sess.id.0003.md", 3, 5);
         h.content = "x".repeat(900);
-        let (_, th) = assemble_hit(&text, &meta, &h).unwrap();
+        let (_, th) = assemble_hit(Path::new("/o"), &text, &meta, &h).unwrap();
         assert_eq!(
             th,
             TranscriptHit {
@@ -499,18 +561,96 @@ mod tests {
                 project: "-home-m-proj".into(),
                 session_id: "sess.id".into(),
                 uuid8: "0123abcd".into(),
-                timestamp: "2026-12-01T10:00:00".into(),
+                timestamp: "2026-12-01T10:00:00Z".into(),
                 speaker: "operator".into(),
                 cwd: "/home/m/proj".into(),
-                file: "claude-code/main/-home-m-proj/sess.id.0003.md".into(),
+                file: "/o/claude-code/main/-home-m-proj/sess.id.0003.md".into(),
                 start_line: 3,
                 end_line: 5,
                 excerpt: "x".repeat(800),
                 score: 0.5,
             }
         );
-        let (_, th) = assemble_hit(&text, &SessionMeta::default(), &h).unwrap();
+        let (_, th) = assemble_hit(Path::new("/o"), &text, &SessionMeta::default(), &h).unwrap();
         assert_eq!(th.cwd, "");
+    }
+
+    #[test]
+    fn parse_time_bound_accepts_the_documented_forms() {
+        for (i, o) in [
+            ("2026-12-01", "2026-12-01"),
+            ("2026-12-01T10:00", "2026-12-01T10:00"),
+            ("2026-12-01T10:00:05", "2026-12-01T10:00:05"),
+            ("2026-12-01 10:00", "2026-12-01T10:00"),
+            ("2026-12-01 10:00:05", "2026-12-01T10:00:05"),
+            ("2026-12-01Z", "2026-12-01"),
+            ("2026-12-01T10:00Z", "2026-12-01T10:00"),
+            ("2026-12-01T10:00:05Z", "2026-12-01T10:00:05"),
+            ("2026-12-01 10:00Z", "2026-12-01T10:00"),
+            ("2026-12-01 10:00:05Z", "2026-12-01T10:00:05"),
+        ] {
+            assert_eq!(parse_time_bound(i).as_deref(), Ok(o), "{i}");
+        }
+    }
+
+    #[test]
+    fn parse_time_bound_refuses_natural_language_and_offsets() {
+        for i in [
+            "yesterday",
+            "2026-12-01T10:00:00+02:00",
+            "2026-12-01 10",
+            "2026-12",
+            "",
+            "2026-13-01",
+            "2026-12-01T25:00",
+            "2026-12-01  10:00",
+        ] {
+            let e = parse_time_bound(i).unwrap_err();
+            assert!(e.contains("YYYY-MM-DD") && e.contains("UTC"), "{i}: {e}");
+        }
+    }
+
+    #[test]
+    fn a_space_separated_bound_filters_like_the_t_form() {
+        let mut a = args();
+        a.since = Some(parse_time_bound("2026-12-01 10:00").unwrap());
+        assert!(keep(&hdr("2026-12-01T10:30:00", Speaker::Agent), &a));
+        assert!(!keep(&hdr("2026-12-01T09:59:00", Speaker::Agent), &a));
+    }
+
+    #[test]
+    fn a_path_filtered_candidate_is_never_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut a = args();
+        a.profile = Some(".claude-albert".into());
+        let hits = [hit("claude-code/.claude/proj/gone.0001.md", 1, 2)];
+        let o = examine(tmp.path(), &a, &hits, false);
+        assert_eq!((o.unreadable_files, o.filtered_out), (0, 1));
+        assert_eq!(o.profiles_seen, vec![".claude".to_string()]);
+        // the same file passing the path filter is read, and counts when unreadable
+        a.profile = None;
+        let o = examine(tmp.path(), &a, &hits, false);
+        assert_eq!((o.unreadable_files, o.filtered_out), (1, 1));
+    }
+
+    #[test]
+    fn a_profile_matching_no_candidate_names_the_profiles_that_appeared() {
+        let mut a = args();
+        a.profile = Some("claude-albert".into());
+        let mut o = outcome(0);
+        o.profiles_seen = ["z", "a", "b", "c", "d", "e"].map(String::from).to_vec();
+        let n = o.note(&a).unwrap();
+        assert!(
+            n.contains("no candidate is in profile `claude-albert`"),
+            "{n}"
+        );
+        assert!(
+            n.contains("exact config directory name such as `.claude-albert`"),
+            "{n}"
+        );
+        assert!(n.contains("z, a, b, c, d") && !n.contains(", e"), "{n}");
+        o.profiles_seen = vec!["claude-albert".into()];
+        assert!(!o.note(&a).unwrap().contains("no candidate"));
     }
 
     fn outcome(n_hits: usize) -> SearchOutcome {
@@ -554,9 +694,9 @@ mod tests {
         o.filtered_out = 48;
         let n = o.note(&a).unwrap();
         assert!(n.contains("2 of 5 hits"), "{n}");
-        assert!(n.contains("under claude-code"), "{n}");
+        assert!(n.contains("in the nearest 50 chunks"), "{n}");
         assert!(n.contains("profile=main"), "{n}");
-        assert!(n.contains("50 candidates"), "{n}");
+        assert!(n.contains("50 chunks"), "{n}");
         assert!(n.contains("48 removed by filters"), "{n}");
         assert!(n.contains("speaker=operator"), "{n}");
         assert!(n.contains("since=2026-12-01"), "{n}");
@@ -577,7 +717,7 @@ mod tests {
         o.bad_sidecars = 1;
         let n = o.note(&a).unwrap();
         assert!(n.contains("1 malformed sidecars"), "{n}");
-        assert!(n.contains("claude-code"), "{n}");
+        assert!(n.contains("3 of 3 hits"), "{n}");
     }
 
     #[test]
@@ -588,7 +728,7 @@ mod tests {
         o.more_unseen = true;
         let n = o.note(&a).unwrap();
         assert!(n.contains("raise --limit"), "{n}");
-        assert!(n.contains("50 candidates"), "{n}");
+        assert!(n.contains("50 chunks"), "{n}");
     }
 
     #[test]
@@ -601,7 +741,7 @@ mod tests {
         ));
         let mut h = hit("claude-code/main/proj/s.0001.md", 3, 4);
         h.content = "ăș".repeat(600);
-        let (_, th) = assemble_hit(&text, &SessionMeta::default(), &h).unwrap();
+        let (_, th) = assemble_hit(Path::new("/o"), &text, &SessionMeta::default(), &h).unwrap();
         assert_eq!(th.excerpt.chars().count(), 800);
         assert_eq!(th.excerpt.len(), 1600);
         assert!(th.excerpt.starts_with("ăș") && th.excerpt.ends_with('ș'));
@@ -624,10 +764,14 @@ mod tests {
             "codex/main/proj/sess.0001.md",
             "claude-code/main/proj/x/sess.0001.md",
         ] {
-            assert!(assemble_hit(&text, &m, &hit(p, 1, 2)).is_none(), "{p}");
+            assert!(
+                assemble_hit(Path::new("/o"), &text, &m, &hit(p, 1, 2)).is_none(),
+                "{p}"
+            );
         }
         // a valid path but no header above the line
         assert!(assemble_hit(
+            Path::new("/o"),
             "no header",
             &m,
             &hit("claude-code/main/proj/s.0001.md", 1, 1)

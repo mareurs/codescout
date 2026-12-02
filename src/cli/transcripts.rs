@@ -1,14 +1,17 @@
 //! `codescout transcripts sync|search`: extract, index and search the typed text of past sessions.
 
 use crate::transcripts::claude_code::SourceFilter;
-use crate::transcripts::search::{search, SearchArgs};
+use crate::transcripts::search::{parse_time_bound, search, SearchArgs};
 use crate::transcripts::sync::sync_all;
-use crate::transcripts::Speaker;
+use crate::transcripts::{Speaker, PROJECT_ID};
 use anyhow::Context;
 use clap::Subcommand;
 use std::path::{Path, PathBuf};
 
-const PROJECT_TOML: &str = "[project]\nname = \"transcripts\"\nlanguages = [\"markdown\"]\n\n[embeddings]\nmodel = \"CodeRankEmbed\"\n\n[ignored_paths]\npatterns = [\".meta/**\"]\n";
+/// The text of the transcripts directory's `.codescout/project.toml`.
+fn project_toml() -> String {
+    format!("[project]\nname = \"{PROJECT_ID}\"\nlanguages = [\"markdown\"]\n\n[embeddings]\nmodel = \"CodeRankEmbed\"\n\n[ignored_paths]\npatterns = [\".meta/**\"]\n")
+}
 
 #[derive(Debug, Subcommand)]
 pub enum Verb {
@@ -30,7 +33,8 @@ pub enum Verb {
         #[arg(long)]
         all: bool,
     },
-    /// Search the indexed text by meaning (prints one JSON object with `hits`).
+    /// Search the indexed text by meaning (prints one JSON object with `hits`; each hit's `file` is
+    /// an absolute path and its lines are 1-based).
     Search {
         /// What to look for, in plain words.
         query: String,
@@ -46,10 +50,10 @@ pub enum Verb {
         /// Who typed it: `operator` or `agent`.
         #[arg(long)]
         speaker: Option<String>,
-        /// ISO date or time; inclusive of the whole period given.
+        /// ISO date or time in UTC, inclusive of the whole period given.
         #[arg(long)]
         since: Option<String>,
-        /// ISO date or time; inclusive of the whole period given.
+        /// ISO date or time in UTC, inclusive of the whole period given.
         #[arg(long)]
         until: Option<String>,
         /// Most hits to return.
@@ -128,8 +132,18 @@ pub fn ensure_project(out: &Path) -> anyhow::Result<()> {
     let dir = out.join(".codescout");
     std::fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
     let file = dir.join("project.toml");
-    if !file.exists() {
-        std::fs::write(&file, PROJECT_TOML).with_context(|| format!("write {}", file.display()))?;
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&file)
+    {
+        Ok(mut f) => {
+            use std::io::Write;
+            f.write_all(project_toml().as_bytes())
+                .with_context(|| format!("write {}", file.display()))?;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e).with_context(|| format!("create {}", file.display())),
     }
     Ok(())
 }
@@ -220,6 +234,16 @@ pub async fn run(verb: Verb) -> anyhow::Result<()> {
                     format!("unknown speaker `{s}`: use `operator` or `agent`")
                 })?),
             };
+            let since = since
+                .as_deref()
+                .map(parse_time_bound)
+                .transpose()
+                .map_err(anyhow::Error::msg)?;
+            let until = until
+                .as_deref()
+                .map(parse_time_bound)
+                .transpose()
+                .map_err(anyhow::Error::msg)?;
             let out = output_dir()?;
             if !out.join(".codescout").join("project.toml").is_file() {
                 print_json(&serde_json::json!({
@@ -328,6 +352,17 @@ mod tests {
                 Some(vec![PathBuf::from("/a"), PathBuf::from("/b")])
             );
         }
+    }
+
+    #[test]
+    fn ensure_project_is_idempotent_under_create_new() {
+        let tmp = tempfile::tempdir().unwrap();
+        ensure_project(tmp.path()).unwrap();
+        let f = tmp.path().join(".codescout").join("project.toml");
+        let first = std::fs::read_to_string(&f).unwrap();
+        assert!(first.starts_with("[project]\nname = \"transcripts\"\n"));
+        ensure_project(tmp.path()).unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), first);
     }
 
     #[test]
