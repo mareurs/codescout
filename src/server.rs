@@ -167,6 +167,25 @@ impl ServerEnv {
 /// A shared handle to one principal's guide ledger. See `CodeScoutServer::live_ledger`.
 type LedgerHandle = Arc<parking_lot::Mutex<crate::tools::guide_ledger::GuideLedger>>;
 
+/// What [`CodeScoutServer::call_agent`] read off one request.
+struct CallAgent {
+    /// The stamped or recorded principal.
+    principal: Option<String>,
+    /// See `session_key::current_agent_caller`.
+    agent: Option<crate::tools::session_key::Caller>,
+    /// The root this caller's unpinned call resolves to.
+    root: Option<std::path::PathBuf>,
+}
+
+/// The client that initialized this connection.
+fn client_identity(peer: Option<&Peer<RoleServer>>) -> Option<crate::tools::ClientIdentity> {
+    peer.and_then(|p| p.peer_info())
+        .map(|info| crate::tools::ClientIdentity {
+            name: info.client_info.name.clone(),
+            version: Some(info.client_info.version.clone()).filter(|v| !v.is_empty()),
+        })
+}
+
 #[derive(Clone)]
 pub struct CodeScoutServer {
     agent: Agent,
@@ -1753,26 +1772,45 @@ impl CodeScoutServer {
         peer: Option<Peer<RoleServer>>,
         cancel_token: tokio_util::sync::CancellationToken,
     ) -> std::result::Result<CallToolResult, McpError> {
-        #[cfg(target_os = "linux")]
         let mut req = req;
         let name = req.name.clone();
+        // Taken before the principal stamp is removed, so it covers what the client sent.
+        #[cfg(target_os = "linux")]
+        let fingerprint = {
+            // Move the map out and back to fingerprint it without cloning file bodies.
+            let had_arguments = req.arguments.is_some();
+            let arguments = Value::Object(req.arguments.take().unwrap_or_default());
+            let fingerprint = crate::observations::contract::fingerprint(&arguments);
+            if let Value::Object(map) = arguments {
+                req.arguments = had_arguments.then_some(map);
+            }
+            fingerprint
+        };
+        // Once, here, for both the observation and dispatch: a call record is consumed
+        // on read, and the two must agree on the root.
+        let who = self.call_agent(&mut req, peer.as_ref()).await;
         #[cfg(target_os = "linux")]
         let observation = {
-            let client = peer.as_ref().and_then(|p| p.peer_info()).map(|info| {
-                crate::tools::ClientIdentity {
-                    name: info.client_info.name.clone(),
-                    version: Some(info.client_info.version.clone()).filter(|v| !v.is_empty()),
-                }
-            });
-            // Inspect a workspace pin without activating or creating a project.
-            let pinned = req
-                .arguments
-                .as_ref()
+            let client = client_identity(peer.as_ref());
+            // The explicit pin, else the caller's own root, which stands in for one.
+            // Inspected without activating or creating a project.
+            let arguments = req.arguments.as_ref();
+            let pin = arguments
                 .and_then(|m| m.get("workspace"))
-                .and_then(Value::as_str)
-                .map(std::path::PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .and_then(|p| crate::observations::store::checkout(&p).ok());
+                .filter(|v| !v.is_null() && v.as_str().is_none_or(|s| !s.trim().is_empty()));
+            let is_activate = name == "workspace"
+                && arguments
+                    .and_then(|m| m.get("action"))
+                    .and_then(Value::as_str)
+                    == Some("activate");
+            let named = match pin {
+                Some(pin) => pin
+                    .as_str()
+                    .map(std::path::PathBuf::from)
+                    .filter(|p| p.is_absolute()),
+                None => who.root.clone().filter(|_| !is_activate),
+            };
+            let pinned = named.and_then(|p| crate::observations::store::checkout(&p).ok());
             let root = if pinned.is_some() {
                 pinned
             } else {
@@ -1788,18 +1826,11 @@ impl CodeScoutServer {
                 self.observation_sequence
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             );
-            // Move the map out and back to fingerprint it without cloning file bodies.
-            let had_arguments = req.arguments.is_some();
-            let arguments = Value::Object(req.arguments.take().unwrap_or_default());
-            let fingerprint = crate::observations::contract::fingerprint(&arguments);
-            if let Value::Object(map) = arguments {
-                req.arguments = had_arguments.then_some(map);
-            }
             (context, invocation, fingerprint)
         };
         let dispatch = async {
             match self
-                .dispatch_tool_call(req, progress, peer, cancel_token)
+                .dispatch_tool_call(req, who, progress, peer, cancel_token)
                 .await
             {
                 Exit::Recorded(result) => Ok(result),
@@ -1823,6 +1854,80 @@ impl CodeScoutServer {
         #[cfg(not(target_os = "linux"))]
         {
             dispatch.await
+        }
+    }
+
+    /// Who is making this call, and the root it was given. Removes the principal stamp
+    /// from the arguments and consumes the call record, so it runs once per call.
+    async fn call_agent(
+        &self,
+        req: &mut CallToolRequestParams,
+        peer: Option<&Peer<RoleServer>>,
+    ) -> CallAgent {
+        let meta = req.meta.as_ref().map(|m| &m.0);
+        // Take the companion's principal stamp BEFORE anything else reads the arguments.
+        // This is the one site every call passes through, so stripping here keeps
+        // an internal routing key out of every tool's input without any tool
+        // needing to know it exists. NOT an outage guard: measured 2026-09-14, an
+        // unknown top-level key is silently IGNORED at the live tool surface. The
+        // reason is hygiene, and `session_key::PRINCIPAL_ARG_KEY` carries the
+        // measurement that corrected the stronger claim this comment used to make.
+        // Where the companion cannot rewrite arguments (Claude Code in auto mode) it
+        // records the principal under the call's tool-use id instead.
+        let stamp = req.arguments.take().and_then(|arguments| {
+            let mut arguments = Value::Object(arguments);
+            let stamp = crate::tools::session_key::principal_from_arguments(&mut arguments);
+            if let Value::Object(map) = arguments {
+                req.arguments = Some(map);
+            }
+            stamp
+        });
+        let principal = stamp.or_else(|| {
+            crate::tools::session_key::tool_use_id_from_meta(meta)
+                .and_then(|id| self.agent_records.take_call(&id))
+        });
+
+        // Codex runs a server per subagent, so its calls name no agent here.
+        let native = crate::tools::invocation_context::NativeInvocation::from_meta(
+            meta,
+            client_identity(peer).as_ref(),
+        );
+        let agent = if matches!(
+            native,
+            crate::tools::invocation_context::NativeInvocation::Codex { .. }
+        ) {
+            None
+        } else {
+            // A principal wins; else the OpenCode session, which is a subagent when a
+            // link names its parent.
+            match &principal {
+                Some(principal) => Some(crate::tools::session_key::Caller {
+                    key: principal.clone(),
+                    // `<session_id>/<agent_id>`: only a subagent's holds the second part.
+                    is_subagent: principal.contains('/'),
+                }),
+                None => {
+                    crate::tools::session_key::opencode_session_from_meta(meta).map(|session| {
+                        crate::tools::session_key::Caller {
+                            is_subagent: self.agent_records.parent_of(&session).is_some(),
+                            key: session,
+                        }
+                    })
+                }
+            }
+        };
+        let root = match &agent {
+            Some(agent) => {
+                self.agent
+                    .inherited_principal_root(&agent.key, |key| self.agent_records.parent_of(key))
+                    .await
+            }
+            None => None,
+        };
+        CallAgent {
+            principal,
+            agent,
+            root,
         }
     }
 
@@ -1877,6 +1982,7 @@ impl CodeScoutServer {
     async fn dispatch_tool_call(
         &self,
         req: CallToolRequestParams,
+        who: CallAgent,
         progress: Option<Arc<progress::ProgressReporter>>,
         peer: Option<Peer<RoleServer>>,
         cancel_token: tokio_util::sync::CancellationToken,
@@ -1903,26 +2009,14 @@ impl CodeScoutServer {
         // conversation key, for the same reason: `req.arguments` moves next.
         let asserted_tool_use_id =
             crate::tools::session_key::tool_use_id_from_meta(req.meta.as_ref().map(|m| &m.0));
-        let opencode_session =
-            crate::tools::session_key::opencode_session_from_meta(req.meta.as_ref().map(|m| &m.0));
 
         let mut input: Value = Self::parse_input(req.arguments);
 
-        // Take the companion's principal stamp BEFORE anything else reads `input`.
-        // This is the one site every call passes through, so stripping here keeps
-        // an internal routing key out of every tool's input without any tool
-        // needing to know it exists. NOT an outage guard: measured 2026-09-14, an
-        // unknown top-level key is silently IGNORED at the live tool surface. The
-        // reason is hygiene, and `session_key::PRINCIPAL_ARG_KEY` carries the
-        // measurement that corrected the stronger claim this comment used to make.
-        // Where the companion cannot rewrite arguments (Claude Code in auto mode) it
-        // records the principal under the call's tool-use id instead.
-        let asserted_principal = crate::tools::session_key::principal_from_arguments(&mut input)
-            .or_else(|| {
-                asserted_tool_use_id
-                    .as_deref()
-                    .and_then(|id| self.agent_records.take_call(id))
-            });
+        let CallAgent {
+            principal: asserted_principal,
+            agent: agent_caller,
+            root: caller_root,
+        } = who;
 
         // The `agent_id` half, taken BEFORE `asserted_principal` is moved into the
         // ledger adoption below. The companion composes the stamp as
@@ -1940,33 +2034,13 @@ impl CodeScoutServer {
             .and_then(|p| p.split_once('/'))
             .map(|(_, agent)| agent.to_string());
 
-        // The agent behind this call, for its own project root below and for the tools
-        // (`session_key::current_agent_caller`). A principal wins; else the OpenCode
-        // session, which is a subagent when a link names its parent.
-        let agent_caller = match &asserted_principal {
-            Some(principal) => Some(crate::tools::session_key::Caller {
-                key: principal.clone(),
-                is_subagent: asserted_agent.is_some(),
-            }),
-            None => opencode_session.map(|session| crate::tools::session_key::Caller {
-                is_subagent: self.agent_records.parent_of(&session).is_some(),
-                key: session,
-            }),
-        };
-
         // The native Codex root the request itself carries, parsed once for the recorder (here
         // and in `refuse_pin`) and for the task-local scope below. It is per-call, unlike the
         // rendezvous slot: several Codex servers share one ppid, so a slot can name ANOTHER
         // thread's session, and the commit guard reads `usage.db.cc_session_id` as the writer of
         // a path (ce484db75532c7f0). Read from `peer` before `build_context`
         // takes it, mirroring `ToolContext::client_identity`.
-        let client =
-            peer.as_ref()
-                .and_then(|p| p.peer_info())
-                .map(|info| crate::tools::ClientIdentity {
-                    name: info.client_info.name.clone(),
-                    version: Some(info.client_info.version.clone()).filter(|v| !v.is_empty()),
-                });
+        let client = client_identity(peer.as_ref());
         let native = crate::tools::invocation_context::NativeInvocation::from_meta(
             req.meta.as_ref().map(|m| &m.0),
             client.as_ref(),
@@ -2071,13 +2145,8 @@ impl CodeScoutServer {
             && input.get("action").and_then(Value::as_str) == Some("activate");
         let mut from_caller_root = false;
         if workspace_override.is_none() && !is_activate {
-            if let Some(caller) = &agent_caller {
-                workspace_override = self
-                    .agent
-                    .inherited_principal_root(&caller.key, |key| self.agent_records.parent_of(key))
-                    .await;
-                from_caller_root = workspace_override.is_some();
-            }
+            workspace_override = caller_root;
+            from_caller_root = workspace_override.is_some();
         }
         if let Some(root) = workspace_override.as_deref() {
             // A resident entry outlives its directory, and `ensure_resident` says

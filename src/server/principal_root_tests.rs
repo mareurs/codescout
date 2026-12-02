@@ -257,8 +257,8 @@ async fn a_relative_write_lands_under_the_callers_root() {
 
 /// Records what `current_agent_caller` answers inside a dispatched call.
 #[derive(Default)]
-struct CallerProbe {
-    seen: std::sync::Mutex<Vec<Option<crate::tools::session_key::Caller>>>,
+pub(crate) struct CallerProbe {
+    pub(crate) seen: std::sync::Mutex<Vec<Option<crate::tools::session_key::Caller>>>,
 }
 
 #[async_trait::async_trait]
@@ -320,5 +320,52 @@ async fn a_tool_call_can_ask_who_its_agent_caller_is() {
             caller("ses_parent", false),
             None,
         ]
+    );
+}
+
+/// A rooted caller's observations all go to its root's store, as a pinned call's do.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_rooted_call_is_observed_in_its_root_alone() {
+    use crate::observations::store::{enable, read_store, Limits};
+    let (dir, _other, server, root) = rooted_server().await;
+    for checkout in [dir.path(), root.as_path()] {
+        git2::Repository::init(checkout).unwrap();
+        enable(checkout).unwrap();
+    }
+    server.agent.set_principal_root(AGENT_A, root.clone()).await;
+    let calls = dir.path().join("state").join("agent_calls");
+    std::fs::create_dir_all(&calls).unwrap();
+    std::fs::write(calls.join("toolu_observed"), AGENT_A).unwrap();
+
+    let text = call_as(
+        &server,
+        "read_file",
+        serde_json::json!({"path": "marker.txt"}),
+        serde_json::json!({"claudecode/toolUseId": "toolu_observed"}),
+    )
+    .await;
+    assert!(text.contains("root-marker"), "{text}");
+
+    let rooted = read_store(&root, Limits::default()).records;
+    let events: Vec<_> = rooted.iter().map(|r| r.event.as_str()).collect();
+    // Between them, one `dispatch-observed` per dispatch and per write under the root.
+    assert_eq!(events.first(), Some(&"request-observed"), "{events:?}");
+    assert_eq!(events.last(), Some(&"result-observed"), "{events:?}");
+    assert!(events.contains(&"dispatch-observed"), "{events:?}");
+    assert!(
+        rooted
+            .iter()
+            .all(|r| !r.diagnostics.iter().any(|d| d == "checkout-mismatch")),
+        "{rooted:?}"
+    );
+    assert!(read_store(dir.path(), Limits::default()).records.is_empty());
+
+    // A caller with no root is observed where it always was.
+    read_marker(&server, None).await;
+    assert!(!read_store(dir.path(), Limits::default()).records.is_empty());
+    assert_eq!(
+        read_store(&root, Limits::default()).records.len(),
+        rooted.len()
     );
 }

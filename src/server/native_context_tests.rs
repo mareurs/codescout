@@ -953,3 +953,48 @@ async fn an_interactive_cancel_leaves_no_descendant_of_the_command_alive() {
         "descendant sleep (pid {pid}) is still alive after the interactive call ended"
     );
 }
+
+/// Codex runs one server per subagent, so a Codex call names no agent here and is
+/// given no root, whatever stamp it carries.
+#[tokio::test]
+async fn a_stamped_codex_call_names_no_agent_and_gets_no_root() {
+    const PRINCIPAL: &str = "native-root/agent-a";
+    let (dir, mut server) = make_server().await;
+    std::fs::write(dir.path().join("marker.txt"), "default-marker\n").unwrap();
+    let other = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(other.path().join(".codescout")).unwrap();
+    std::fs::write(other.path().join("marker.txt"), "root-marker\n").unwrap();
+    server
+        .agent
+        .set_principal_root(PRINCIPAL, other.path().to_path_buf())
+        .await;
+    let probe = std::sync::Arc::new(super::tests::CallerProbe::default());
+    server.tools.push(probe.clone());
+
+    let mut wire = NativeContextWire::serve("codex-mcp-client", dir, server).await;
+    let meta = json!({"sessionId":"native-root","threadId":"native-child","callId":"c"});
+    let mut text = String::new();
+    for (id, name, arguments) in [
+        (
+            2,
+            "caller_probe",
+            json!({"dev.codescout.mcp/agentId": PRINCIPAL}),
+        ),
+        (
+            3,
+            "read_file",
+            json!({"path":"marker.txt","dev.codescout.mcp/agentId": PRINCIPAL}),
+        ),
+    ] {
+        wire.send(
+            json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{
+                "name":name,"arguments":arguments,"_meta":meta
+            }}),
+        )
+        .await;
+        text = wire.recv(id).await.to_string();
+    }
+
+    assert_eq!(*probe.seen.lock().unwrap(), vec![None]);
+    assert!(text.contains("default-marker"), "{text}");
+}
