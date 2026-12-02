@@ -187,6 +187,12 @@ enum Commands {
         verb: codescout::cli::observations::Verb,
     },
 
+    /// Search the typed text of past agent sessions by meaning (sync extracts and indexes it first)
+    Transcripts {
+        #[command(subcommand)]
+        verb: codescout::cli::transcripts::Verb,
+    },
+
     /// Read and mutate artifacts (find, get, graph, state-at, create, event,
     /// augment, refresh, …).
     Doc {
@@ -589,31 +595,10 @@ async fn run_main() -> Result<()> {
                 .or_else(|| std::env::current_dir().ok())
                 .unwrap_or_else(|| std::path::PathBuf::from("."));
             tracing::info!("Indexing project at {}", root.display());
-
-            // Resolve project_id via Agent activation, then drive the
-            // retrieval-stack sync directly. Mirrors the MCP `index(action='build')`
-            // path (src/tools/semantic/index.rs), minus the background spawn.
-            let agent = codescout::agent::Agent::new(Some(root.clone())).await?;
-            let project_id = agent
-                .with_project(|p| Ok(p.project_id().to_string()))
-                .await?;
-            // A member opened by its directory is keyed by the id the workspace above gives it,
-            // as the server keys it; `Agent::new` saw only the name on disk.
-            let project_id = codescout::agent::workspace_member_id(&root)
-                .await
-                .unwrap_or(project_id);
-            let client =
-                codescout::retrieval::client::RetrievalClient::from_env(Some(&root)).await?;
-            let opts = codescout::retrieval::sync::SyncOpts {
-                force_reindex: force,
-                record_index_state: true,
-                ignore_patterns: codescout::config::project::ProjectConfig::load_or_default(&root)
-                    .map(|c| c.ignored_paths.patterns)
-                    .unwrap_or_default(),
-                ..Default::default()
-            };
-            let report = client.sync_project(&project_id, &root, opts).await?;
-            println!("{report}");
+            println!(
+                "{}",
+                codescout::cli::index::index_project(&root, force).await?
+            );
         }
         Commands::MigrateMemories {
             project,
@@ -763,6 +748,7 @@ async fn run_main() -> Result<()> {
             println!("{}", serde_json::to_string(&report)?);
         }
         Commands::Observations { verb } => codescout::cli::observations::run(verb)?,
+        Commands::Transcripts { verb } => codescout::cli::transcripts::run(verb).await?,
         Commands::Version => {
             let info = serde_json::json!({
                 "version": env!("CARGO_PKG_VERSION"),

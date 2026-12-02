@@ -21,11 +21,13 @@ pub mod doc_augment;
 pub mod doc_event;
 pub mod help_grammar;
 pub mod hot_view;
+pub mod index;
 pub mod key_gate;
 pub mod py;
 pub mod tee;
 mod text_fields;
 pub mod trackers;
+pub mod transcripts;
 
 pub mod doctor;
 pub mod write_lock;
