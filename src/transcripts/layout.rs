@@ -100,6 +100,9 @@ pub struct SessionMeta {
     pub source_offset: u64,
     pub turns: usize,
     pub segments: usize,
+    /// Byte length of the last segment after the last completed sync.
+    #[serde(default)]
+    pub last_segment_len: u64,
     /// Full uuids of the turns already written.
     pub seen_uuids: Vec<String>,
 }
@@ -182,5 +185,9 @@ mod tests {
         };
         let s = serde_json::to_string(&m).unwrap();
         assert_eq!(serde_json::from_str::<SessionMeta>(&s).unwrap(), m);
+        let old = r#"{"harness":"h","profile":"p","project":"q","session_id":"s","cwd":"","git_branch":"","first_ts":"","last_ts":"","source_path":"","source_offset":5,"turns":1,"segments":1,"seen_uuids":["u"]}"#;
+        let m = serde_json::from_str::<SessionMeta>(old).unwrap();
+        assert_eq!(m.last_segment_len, 0);
+        assert_eq!(m.source_offset, 5);
     }
 }

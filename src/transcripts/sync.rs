@@ -78,22 +78,29 @@ fn bad_name(s: &str) -> bool {
     s.is_empty() || s.contains('/') || s.contains('\\') || s == ".."
 }
 
-/// Delete `<session_id>.NNNN.md` files of one session in a project directory.
-fn delete_segments(dir: &Path, session_id: &str) {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return;
+/// Delete the `<session_id>.NNNN.md` files of one session in a project
+/// directory whose number is above `above` (`0` deletes all of them).
+fn delete_segments(dir: &Path, session_id: &str, above: usize) -> anyhow::Result<()> {
+    let rd = match std::fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e).with_context(|| format!("read {}", dir.display())),
     };
     let prefix = format!("{session_id}.");
-    for e in rd.flatten() {
+    for e in rd {
+        let e = e.with_context(|| format!("read {}", dir.display()))?;
         let name = e.file_name().to_string_lossy().into_owned();
-        let is_segment = name
+        let number = name
             .strip_prefix(&prefix)
             .and_then(|r| r.strip_suffix(".md"))
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()));
-        if is_segment {
-            let _ = std::fs::remove_file(e.path());
+            .filter(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+            .and_then(|n| n.parse::<usize>().ok());
+        if number.is_some_and(|n| n > above) {
+            std::fs::remove_file(e.path())
+                .with_context(|| format!("remove {}", e.path().display()))?;
         }
     }
+    Ok(())
 }
 
 /// Bring the segments and the sidecar of one session up to date with its source.
@@ -133,13 +140,36 @@ pub fn sync_source(
         .unwrap_or_else(|| PathBuf::from("."));
     let mut changed = false;
     if size < meta.source_offset {
-        delete_segments(&seg_dir, &src.session_id);
+        delete_segments(&seg_dir, &src.session_id, 0)?;
         for u in &meta.seen_uuids {
             global_seen.remove(u);
         }
         meta = SessionMeta::default();
         report.rebuilt = 1;
         changed = true;
+    } else {
+        // A run interrupted after appending segments but before the sidecar
+        // rename left bytes the sidecar does not know: cut them off.
+        delete_segments(&seg_dir, &src.session_id, meta.segments)?;
+        if meta.segments > 0 {
+            let p = segment_path(
+                out,
+                &src.profile,
+                &src.project,
+                &src.session_id,
+                meta.segments,
+            );
+            if let Ok(md) = std::fs::metadata(&p) {
+                if md.len() > meta.last_segment_len {
+                    let f = std::fs::OpenOptions::new()
+                        .write(true)
+                        .open(&p)
+                        .with_context(|| format!("open {}", p.display()))?;
+                    f.set_len(meta.last_segment_len)
+                        .with_context(|| format!("truncate {}", p.display()))?;
+                }
+            }
+        }
     }
 
     let mut consumed = 0usize;
@@ -159,7 +189,8 @@ pub fn sync_source(
             continue;
         }
         let in_last = if meta.segments > 0 {
-            meta.turns - TURNS_PER_SEGMENT * (meta.segments - 1)
+            meta.turns
+                .saturating_sub(TURNS_PER_SEGMENT * (meta.segments - 1))
         } else {
             TURNS_PER_SEGMENT
         };
@@ -181,13 +212,29 @@ pub fn sync_source(
             meta.first_ts = turn.timestamp.clone();
         }
         meta.last_ts = turn.timestamp.clone();
-        meta.cwd = turn.cwd.clone();
-        meta.git_branch = turn.git_branch.clone();
+        if !turn.cwd.is_empty() {
+            meta.cwd = turn.cwd.clone();
+        }
+        if !turn.git_branch.is_empty() {
+            meta.git_branch = turn.git_branch.clone();
+        }
         global_seen.insert(turn.uuid.clone());
         meta.seen_uuids.push(turn.uuid);
         report.turns_written += 1;
     }
     drop(open);
+    if report.turns_written > 0 {
+        let p = segment_path(
+            out,
+            &src.profile,
+            &src.project,
+            &src.session_id,
+            meta.segments,
+        );
+        meta.last_segment_len = std::fs::metadata(&p)
+            .with_context(|| format!("stat {}", p.display()))?
+            .len();
+    }
 
     if consumed > 0 {
         changed = true;
@@ -227,7 +274,10 @@ fn collect_sidecars(dir: &Path, seen: &mut HashSet<String>) {
         let p = e.path();
         if p.is_dir() {
             collect_sidecars(&p, seen);
-        } else if let Ok(s) = std::fs::read_to_string(&p) {
+        } else if p.extension().is_some_and(|x| x == "json") {
+            let Ok(s) = std::fs::read_to_string(&p) else {
+                continue;
+            };
             if let Ok(m) = serde_json::from_str::<SessionMeta>(&s) {
                 seen.extend(m.seen_uuids);
             }
@@ -350,12 +400,16 @@ mod tests {
         assert_eq!(m.first_ts, "2026-12-01T21:03:00.000Z");
         assert_eq!(m.last_ts, "2026-12-01T21:03:03.000Z");
         assert_eq!(m.source_path, e.src("s1").display().to_string());
-        let mode = |p: &Path| {
+        #[cfg(unix)]
+        {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::metadata(p).unwrap().permissions().mode() & 0o777
-        };
-        assert_eq!(mode(&e.seg("s1", 1)), 0o600);
-        assert_eq!(mode(e.seg("s1", 1).parent().unwrap()), 0o700);
+            let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&e.seg("s1", 1)), 0o600);
+            assert_eq!(mode(&meta_path(&e.out, ".claude", "s1")), 0o600);
+            assert_eq!(mode(e.seg("s1", 1).parent().unwrap()), 0o700);
+            assert_eq!(mode(&e.out.join("claude-code").join(".claude")), 0o700);
+            assert_eq!(mode(&e.out.join(".meta")), 0o700);
+        }
     }
 
     #[test]
@@ -454,20 +508,81 @@ mod tests {
     #[test]
     fn a_source_shorter_than_its_offset_is_rebuilt() {
         let e = env();
-        std::fs::write(e.src("s1"), lines(0..6)).unwrap();
+        std::fs::write(e.src("s1"), lines(0..250)).unwrap();
         e.sync();
-        let replacement = lines(10..12);
+        assert!(e.seg("s1", 2).exists());
+        // The replacement is shorter and reuses the first turns' uuids.
+        let replacement = lines(0..3);
         std::fs::write(e.src("s1"), &replacement).unwrap();
         let r = e.sync();
         assert_eq!(r.rebuilt, 1);
-        assert_eq!(r.turns_written, 2);
+        assert_eq!(r.turns_written, 3);
+        assert!(!e.seg("s1", 2).exists());
         let seg = std::fs::read_to_string(e.seg("s1", 1)).unwrap();
-        assert_eq!(seg.matches("## ").count(), 2);
-        assert!(!seg.contains(" 00000000\n"));
+        assert_eq!(seg.matches("## ").count(), 3);
+        assert!(seg.contains(" 00000000\n") && seg.contains(" 00000002\n"));
+        assert!(!seg.contains(" 00000003\n"));
         let m = e.meta("s1");
-        assert_eq!(m.turns, 2);
-        assert_eq!(m.seen_uuids.len(), 2);
+        assert_eq!((m.turns, m.segments), (3, 1));
+        assert_eq!(m.seen_uuids.len(), 3);
         assert_eq!(m.source_offset, replacement.len() as u64);
+        assert_eq!(m.last_segment_len, seg.len() as u64);
+    }
+
+    #[test]
+    fn a_fork_copy_in_a_later_run_is_skipped_through_the_sidecar_seed() {
+        let e = env();
+        std::fs::write(e.src("a"), lines(0..3)).unwrap();
+        e.sync();
+        std::fs::write(e.src("b"), lines(1..5)).unwrap();
+        let r = e.sync();
+        assert_eq!(r.sources, 2);
+        assert_eq!(r.turns_written, 2);
+        let b = std::fs::read_to_string(e.seg("b", 1)).unwrap();
+        assert_eq!(b.matches("## ").count(), 2);
+        assert!(b.contains(" 00000003\n") && b.contains(" 00000004\n"));
+        assert!(!b.contains(" 00000001\n"));
+        // A leftover temporary sidecar is not read.
+        let tmp = meta_path(&e.out, ".claude", "a").with_file_name(".zz.json.tmp");
+        std::fs::write(&tmp, r#"{"seen_uuids":["x"]}"#).unwrap();
+        let mut seen = HashSet::new();
+        collect_sidecars(&e.out.join(".meta"), &mut seen);
+        assert_eq!(seen.len(), 5);
+    }
+
+    #[test]
+    fn an_interrupted_run_leaves_no_duplicates() {
+        let e = env();
+        let first = lines(0..3);
+        std::fs::write(e.src("s1"), &first).unwrap();
+        e.sync();
+        // Crash: bytes appended to the last segment and a next segment
+        // created, but the sidecar never renamed.
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(e.seg("s1", 1))
+            .unwrap();
+        f.write_all(render_stray().as_bytes()).unwrap();
+        std::fs::write(e.seg("s1", 2), render_stray()).unwrap();
+        let mut all = first.clone();
+        all.push_str(&lines(3..5));
+        std::fs::write(e.src("s1"), &all).unwrap();
+        let r = e.sync();
+        assert_eq!(r.turns_written, 2);
+        let one = std::fs::read_to_string(e.seg("s1", 1)).unwrap();
+        assert!(!e.seg("s1", 2).exists());
+        assert!(!one.contains("deadbeef"));
+        for i in 0..5 {
+            assert_eq!(one.matches(&format!(" {i:08x}\n")).count(), 1, "{i}");
+        }
+        let m = e.meta("s1");
+        assert_eq!((m.turns, m.segments), (5, 1));
+        assert_eq!(m.last_segment_len, one.len() as u64);
+    }
+
+    fn render_stray() -> String {
+        "## 2026-12-01T21:03:59 agent deadbeef\n\nstray bytes of an interrupted run\n\n".into()
     }
 
     #[test]
@@ -483,7 +598,7 @@ mod tests {
         assert_eq!(a.matches("## ").count(), 3);
         assert_eq!(b.matches("## ").count(), 1);
         assert!(b.contains(" 00000003\n"));
-        // A later run seeds from the sidecars and still writes nothing twice.
+        // A second run writes nothing twice.
         let r = e.sync();
         assert_eq!(r.turns_written, 0);
     }
