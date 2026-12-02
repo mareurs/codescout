@@ -136,6 +136,11 @@ fn assemble(rows: &[String]) -> String {
     text
 }
 
+/// The same map as [`render`] with no name in the `N more` row.
+pub fn render_unnamed(src: &MapSources) -> String {
+    render_rows(src, false)
+}
+
 /// Render the map. At most [`MEMORY_CAP`] memory rows show (the first existing topics of the
 /// fixed list); every other topic folds into one `N more topics` row. When the rows exceed
 /// the budget they drop in this order: the project row (whole, never truncated), then box rows
@@ -150,6 +155,11 @@ fn assemble(rows: &[String]) -> String {
 /// topics`, `N more collections` and the last row are six rows and well under the budget (pinned
 /// by `memory_rows_fit_when_every_other_row_has_dropped`).
 pub fn render(src: &MapSources) -> String {
+    render_rows(src, true)
+}
+
+/// Both renderings: the names are added after the rows are settled, so the rows are the same.
+fn render_rows(src: &MapSources, with_names: bool) -> String {
     let mut topics: Vec<&str> = src.memories.iter().map(String::as_str).collect();
     topics.sort_unstable();
     topics.dedup();
@@ -222,7 +232,7 @@ pub fn render(src: &MapSources) -> String {
         rows.push(last_row.to_string());
         let text = assemble(&rows);
         if rows.len() <= MAP_MAX_ROWS && text.chars().count() <= MAP_BUDGET {
-            if rest == 0 {
+            if rest == 0 || !with_names {
                 return text;
             }
             // Names come after the rows are settled, so they never cost a row.
@@ -284,7 +294,7 @@ mod tests {
 
     #[test]
     fn equal_entry_counts_keep_the_address_order() {
-        // `a/y` before `a-b/x` is the level-wise order, not the string order.
+        // `render` keeps the order it is given; `gather` does the level-wise sort.
         let boxes = vec![n("a/y", 2), n("a-b/x", 2), n("c/z", 2)];
         assert_eq!(more_row(boxes), "- 3 more: a/y, a-b/x, c/z (codescout box)");
     }
@@ -296,6 +306,23 @@ mod tests {
             more_row(boxes),
             "- 5 more: m/c5, m/c4, m/c3 (codescout box)"
         );
+    }
+
+    #[test]
+    fn the_unnamed_form_is_the_same_map_with_the_count_alone() {
+        let src = MapSources {
+            memories: mem(&["gotchas"]),
+            boxes: vec![n("a/bugs", 1), n("m/one", 2)],
+            ..ledger()
+        };
+        assert_eq!(
+            render_unnamed(&src),
+            render(&src).replace(
+                "1 more: m/one (codescout box)",
+                "1 more collections: codescout box"
+            )
+        );
+        assert_ne!(render_unnamed(&src), render(&src));
     }
 
     #[test]

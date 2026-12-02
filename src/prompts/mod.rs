@@ -85,6 +85,11 @@ struct StatusSegment {
     priority: StatusPriority,
 }
 
+/// The text of the map segment.
+fn map_text(map: &str) -> String {
+    format!("\n\n{map}\n")
+}
+
 /// Render the dynamic suffix as droppable segments. See [`build_project_status_block`]
 /// for the concatenated form, which is what the renderer's own tests assert on.
 fn build_project_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
@@ -214,7 +219,7 @@ fn build_project_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
     // declared later) and, like the prompt, overflows to the response block when it does not fit.
     if let Some(map) = &status.map {
         segs.push(StatusSegment {
-            text: format!("\n\n{map}\n"),
+            text: map_text(&map.named),
             label: "map",
             priority: StatusPriority::Map,
         });
@@ -255,11 +260,30 @@ fn build_project_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
 /// surfaces them; losing those to a compaction is worse than losing a memories list. It
 /// overflows to the response channel when it does not fit, rather than being dropped. `Map`, the
 /// generated project map, stays for the same reason and overflows the same way, after the prompt.
+///
+/// The names of the map are optional: when [`drop_plan`] would drop the named map and keeps the
+/// short one, the segment holds the short one. A map dropped in both forms stays named. Both
+/// channels read the segments from here, so they never disagree about the form.
 fn persistent_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
-    build_project_status_segments(status)
+    let mut segments: Vec<StatusSegment> = build_project_status_segments(status)
         .into_iter()
         .filter(|s| s.priority != StatusPriority::Substitutable)
-        .collect()
+        .collect();
+    let map_at = segments
+        .iter()
+        .position(|s| s.priority == StatusPriority::Map);
+    if let (Some(map), Some(at)) = (&status.map, map_at) {
+        let dropped = |segments: &[StatusSegment]| {
+            drop_plan(SERVER_INSTRUCTIONS, segments).is_some_and(|(dropped, _)| dropped[at])
+        };
+        if dropped(&segments) {
+            let named = std::mem::replace(&mut segments[at].text, map_text(&map.short));
+            if dropped(&segments) {
+                segments[at].text = named;
+            }
+        }
+    }
+    segments
 }
 
 /// The segments of `## Project Status` that the 2048-character instructions channel could not
@@ -871,6 +895,16 @@ pub fn detect_worktree_info(root: &std::path::Path) -> Option<WorktreeInfo> {
     })
 }
 
+/// The two renderings of one project map: the same rows, with and without the names in the
+/// `N more` row. `persistent_status_segments` chooses between them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectMap {
+    /// `crate::map::render`.
+    pub named: String,
+    /// `crate::map::render_unnamed`.
+    pub short: String,
+}
+
 /// Dynamic project status used to build server instructions.
 #[derive(Debug)]
 pub struct ProjectStatus {
@@ -880,8 +914,8 @@ pub struct ProjectStatus {
     pub memories: Vec<String>,
     pub has_index: bool,
     pub system_prompt: Option<String>,
-    /// The project map (`crate::map::render`), a persistent status segment.
-    pub map: Option<String>,
+    /// The project map, a persistent status segment.
+    pub map: Option<ProjectMap>,
     /// Other projects in the workspace, if this is a multi-project repo.
     /// None for single-project activations; Some([]) is never emitted.
     pub workspace: Option<Vec<WorkspaceProjectSummary>>,
@@ -1545,7 +1579,10 @@ mod tests {
             languages: vec!["rust".into()],
             memories: vec![],
             has_index: true,
-            map: map.map(str::to_string),
+            map: map.map(|m| ProjectMap {
+                named: m.to_string(),
+                short: m.to_string(),
+            }),
             system_prompt: prompt,
             workspace: None,
             worktree: None,
@@ -1667,16 +1704,16 @@ mod tests {
         }
     }
 
-    /// The map `crate::map::render` returns for this repository's shape: 3 named memory rows,
-    /// 25 more topics, 2 named boxes (the row cap drops frictions), 39 more collections, the
-    /// largest of them named.
-    fn realistic_map() -> String {
+    /// The two renderings of this repository's shape: 3 named memory rows, 25 more topics, 2
+    /// named boxes (the row cap drops frictions), 39 more collections. The three largest of
+    /// them carry this repository's real addresses.
+    fn realistic_map() -> ProjectMap {
         use crate::map::{BoxRow, MapSources};
-        let row = |address: &str, template: Option<&str>| BoxRow {
+        let row = |address: &str, template: Option<&str>, entries: usize| BoxRow {
             address: address.to_string(),
             key: address.rsplit('/').next().unwrap().to_string(),
             template: template.map(str::to_string),
-            entries: 12,
+            entries,
         };
         let mut memories: Vec<String> = ["development-commands", "gotchas", "architecture"]
             .iter()
@@ -1684,20 +1721,48 @@ mod tests {
             .collect();
         memories.extend((0..25).map(|i| format!("topic-{i}")));
         let mut boxes = vec![
-            row("quality/bugs", None),
-            row("knowledge/adr", Some("adr")),
-            row("quality/frictions", None),
+            row("knowledge/adr", Some("adr"), 40),
+            row("knowledge/prompt-surface-measurement-session-log", None, 10),
         ];
-        boxes.extend((0..38).map(|i| row(&format!("misc/c{i}"), None)));
-        let map = crate::map::render(&MapSources {
+        boxes.extend((0..36).map(|i| row(&format!("misc/c{i}"), None, 1)));
+        boxes.push(row("quality/bugs", None, 50));
+        boxes.push(row("quality/frictions", None, 30));
+        boxes.push(row("runtime/residuals", None, 20));
+        let sources = MapSources {
             memories,
             boxes,
             entry_points: None,
             root_ledger: true,
-        });
-        assert!(map.contains("25 more topics"), "{map}");
-        assert!(map.contains("39 more: "), "{map}");
+        };
+        let map = ProjectMap {
+            named: crate::map::render(&sources),
+            short: crate::map::render_unnamed(&sources),
+        };
+        assert!(map.named.contains("25 more topics"), "{}", map.named);
+        assert!(
+            map.named.contains(
+                "- 39 more: quality/frictions, runtime/residuals, \
+                 knowledge/prompt-surface-measurement-session-log (codescout box)"
+            ),
+            "{}",
+            map.named
+        );
+        assert!(
+            map.short.contains("- 39 more collections: codescout box"),
+            "{}",
+            map.short
+        );
         map
+    }
+
+    /// A status of this repository carrying `map` beside a prompt too large for the channel.
+    fn realistic_status(map: &ProjectMap, path: &str, main_repo: Option<&str>) -> ProjectStatus {
+        let mut status = status_with_map(None, Some("y".repeat(5832)));
+        status.map = Some(map.clone());
+        status.name = "codescout".into();
+        status.path = path.into();
+        status.worktree = main_repo.map(worktree_of);
+        status
     }
 
     fn worktree_of(path: &str) -> WorktreeInfo {
@@ -1709,53 +1774,95 @@ mod tests {
     }
 
     /// The load-bearing case: a realistic map beside the 5,832-byte prompt, in the main checkout.
-    /// The prompt moves to the response block; the map stays persistent; the whole text fits.
+    /// The prompt moves to the response block; the named map stays persistent; the text fits.
     #[test]
     fn a_realistic_map_stays_persistent_when_a_5832_byte_prompt_overflows() {
         let map = realistic_map();
-        let prompt = "y".repeat(5832);
-        let mut status = status_with_map(Some(&map), Some(prompt.clone()));
-        status.name = "codescout".into();
-        status.path = "/home/marius/work/claude/codescout".into();
+        let status = realistic_status(&map, "/home/marius/work/claude/codescout", None);
 
         let rendered = build_server_instructions(Some(&status));
-        assert!(rendered.contains(&map), "the map is persistent: {rendered}");
-        assert!(!rendered.contains(&prompt[..100]), "{rendered}");
+        assert!(rendered.contains(&map.named), "named: {rendered}");
         assert!(
             rendered.contains("status trimmed: custom instructions"),
             "{rendered}"
-        );
-        assert!(
-            rendered.chars().count() <= CLIENT_INSTRUCTIONS_CHAR_LIMIT,
-            "{} chars",
-            rendered.chars().count()
-        );
-        let block = build_status_response_block(&status, &[]).expect("a response block");
-        assert!(block.contains(&prompt), "the prompt arrives whole");
-        assert!(!block.contains("Project map"), "{block}");
-    }
-
-    /// The same map beside the worktree banner and the long paths of this very worktree.
-    #[test]
-    fn a_realistic_map_still_fits_beside_the_worktree_banner_and_long_paths() {
-        let map = realistic_map();
-        let mut status = status_with_map(Some(&map), Some("y".repeat(5832)));
-        status.name = "onboarding-map".into();
-        status.path = "/home/marius/work/claude/codescout/.worktrees/onboarding-map".into();
-        status.worktree = Some(worktree_of("/home/marius/work/claude/codescout"));
-
-        let rendered = build_server_instructions(Some(&status));
-        assert!(rendered.contains(&map), "the map is persistent: {rendered}");
-        assert!(rendered.contains("**Worktree:**"), "{rendered}");
-        assert!(
-            !rendered.contains("status trimmed: map"),
-            "the map was not dropped: {rendered}"
         );
         assert!(
             rendered.chars().count() <= CLIENT_INSTRUCTIONS_CHAR_LIMIT - CHANNEL_SAFETY_MARGIN,
             "{} chars",
             rendered.chars().count()
         );
+        let block = build_status_response_block(&status, &[]).expect("a response block");
+        assert!(
+            block.contains(&"y".repeat(5832)),
+            "the prompt arrives whole"
+        );
+        assert!(!block.contains("Project map"), "{block}");
+    }
+
+    /// Beside the worktree banner the map is persistent: named where it fits, and without its
+    /// names where long paths leave no room for them.
+    #[test]
+    fn beside_a_worktree_banner_the_map_stays_persistent_named_only_where_it_fits() {
+        let map = realistic_map();
+        for (path, main, named) in [
+            (
+                "/home/marius/work/claude/codescout/.worktrees/onboarding-map",
+                "/home/marius/work/claude/codescout",
+                true,
+            ),
+            (
+                "/home/someone/.cache/cc-tmp/claude-1000/-home-someone-work-claude-codescout/\
+                 f25ed590-cec2-4d5a-a86d-56f3158f5172/scratchpad/absent-wt",
+                "/home/someone/work/claude/codescout",
+                false,
+            ),
+        ] {
+            let status = realistic_status(&map, path, Some(main));
+            let rendered = build_server_instructions(Some(&status));
+            let (kept, other) = if named {
+                (&map.named, &map.short)
+            } else {
+                (&map.short, &map.named)
+            };
+            assert!(rendered.contains("**Worktree:**"), "{rendered}");
+            assert!(rendered.contains(kept), "{path}: {rendered}");
+            assert!(!rendered.contains(other), "{path}: {rendered}");
+            assert!(
+                rendered.chars().count() <= CLIENT_INSTRUCTIONS_CHAR_LIMIT - CHANNEL_SAFETY_MARGIN,
+                "{} chars",
+                rendered.chars().count()
+            );
+            let block = build_status_response_block(&status, &[]).expect("a response block");
+            assert!(!block.contains("Project map"), "{block}");
+        }
+    }
+
+    /// At every path length the two channels agree: the map is in exactly one of them, once,
+    /// named while it fits, then short, then carried named in the response block.
+    #[test]
+    fn at_every_path_length_the_map_is_in_exactly_one_channel_once() {
+        let map = realistic_map();
+        let mut seen = Vec::new();
+        for len in 1..600 {
+            let status = realistic_status(&map, &"p".repeat(len), None);
+            let rendered = build_server_instructions(Some(&status));
+            let block = build_status_response_block(&status, &[]).expect("a response block");
+            let count =
+                rendered.matches("Project map").count() + block.matches("Project map").count();
+            assert_eq!(count, 1, "path length {len}: {rendered}\n{block}");
+            let form = if rendered.contains(&map.named) {
+                "named"
+            } else if rendered.contains(&map.short) {
+                "short"
+            } else {
+                assert!(block.contains(&map.named), "path length {len}: {block}");
+                "response"
+            };
+            if seen.last() != Some(&form) {
+                seen.push(form);
+            }
+        }
+        assert_eq!(seen, ["named", "short", "response"]);
     }
 
     /// The degraded path: a map larger than what is left after the anchors, the trim note and the

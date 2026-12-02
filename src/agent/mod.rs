@@ -2279,7 +2279,10 @@ impl Agent {
             // above, because a workspace sub-project keeps its memories in the workspace layout.
             let mut sources = crate::map::gather::gather(&project_root);
             sources.memories = map_memories(&memories);
-            let map = crate::map::render(&sources);
+            let map = crate::prompts::ProjectMap {
+                named: crate::map::render(&sources),
+                short: crate::map::render_unnamed(&sources),
+            };
             (memories, system_prompt, worktree, map)
         })
         .await
@@ -4741,7 +4744,7 @@ mod tests {
             .await
             .unwrap();
         let status = agent.project_status().await.unwrap();
-        let map = status.map.expect("an active project has a map");
+        let map = status.map.expect("an active project has a map").named;
         assert!(
             map.starts_with("Project map (read before searching):"),
             "{map}"
@@ -4794,7 +4797,7 @@ mod tests {
             "{:?}",
             status.memories
         );
-        let map = status.map.expect("a map");
+        let map = status.map.expect("a map").named;
         assert!(map.contains("traps: memory gotchas"), "{map}");
     }
 
