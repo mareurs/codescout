@@ -1,6 +1,7 @@
 //! Typed text of harness session transcripts.
 
 pub mod claude_code;
+pub mod layout;
 
 /// Who typed a turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
