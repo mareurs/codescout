@@ -16100,6 +16100,7 @@ mod guide_hint_tests {
             session_id_explicit: Some(session_id.to_string()),
             guide_hints_dir: Some(ledger_dir.path().to_path_buf()),
             servers_dir: Some(ledger_dir.path().join("servers")),
+            agent_records_dir: Some(ledger_dir.path().join("state")),
             librarian: crate::librarian::LibrarianEnv {
                 workspace: Some(ws_path),
                 db: Some(dir_a.path().join("librarian.db")),
@@ -16190,6 +16191,7 @@ mod guide_hint_tests {
             session_id_explicit: Some("two-restarts-session".to_string()),
             guide_hints_dir: Some(ledger_dir.path().to_path_buf()),
             servers_dir: Some(ledger_dir.path().join("servers")),
+            agent_records_dir: Some(ledger_dir.path().join("state")),
             librarian: crate::librarian::LibrarianEnv {
                 workspace: Some(ws_path),
                 db: Some(dir_a.path().join("librarian.db")),
