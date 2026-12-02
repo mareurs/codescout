@@ -47,17 +47,32 @@ pub struct TranscriptHit {
     pub score: f32,
 }
 
-/// The index path prefix a search is scoped to.
-pub fn scope_path(profile: Option<&str>) -> String {
-    match profile {
-        Some(p) => format!("claude-code/{p}"),
-        None => "claude-code".to_string(),
+/// The most candidates the vec0 KNN accepts (sqlite-vec `k` limit; the store's own constant is private).
+const VEC0_K_CEILING: usize = 4096;
+
+/// Is any narrowing filter set?
+pub fn has_filters(a: &SearchArgs) -> bool {
+    a.profile.is_some()
+        || a.project.is_some()
+        || a.session.is_some()
+        || a.speaker.is_some()
+        || a.since.is_some()
+        || a.until.is_some()
+}
+
+/// How many nearest chunks to fetch: filters are post-filters, so they get the whole ceiling.
+pub fn pool_size(a: &SearchArgs) -> usize {
+    if has_filters(a) {
+        VEC0_K_CEILING
+    } else {
+        a.limit.saturating_mul(OVERFETCH).min(VEC0_K_CEILING)
     }
 }
 
-/// Project substring and session prefix, on the parsed path.
-pub fn path_matches(project: &str, session_id: &str, a: &SearchArgs) -> bool {
-    a.project.as_deref().is_none_or(|p| project.contains(p))
+/// Profile (exact), project (substring) and session (prefix), on the parsed path.
+pub fn path_matches(profile: &str, project: &str, session_id: &str, a: &SearchArgs) -> bool {
+    a.profile.as_deref().is_none_or(|p| profile == p)
+        && a.project.as_deref().is_none_or(|p| project.contains(p))
         && a.session
             .as_deref()
             .is_none_or(|s| session_id.starts_with(s))
@@ -158,13 +173,15 @@ impl SearchOutcome {
             return None;
         }
         let mut s = format!(
-            "{} of {} hits; examined {} candidates under {}",
+            "{} of {} hits; examined {} candidates under claude-code",
             self.hits.len(),
             a.limit,
-            self.candidates,
-            scope_path(a.profile.as_deref())
+            self.candidates
         );
         let mut set = Vec::new();
+        if let Some(v) = &a.profile {
+            set.push(format!("profile={v}"));
+        }
         if let Some(v) = &a.project {
             set.push(format!("project~{v}"));
         }
@@ -184,7 +201,14 @@ impl SearchOutcome {
         if !set.is_empty() {
             s.push_str(&format!(" ({})", set.join(", ")));
         }
-        if self.more_unseen {
+        if has_filters(a) {
+            if self.candidates >= pool_size(a) && self.hits.len() < a.limit {
+                s.push_str(&format!(
+                    "; only the nearest {} chunks were examined and the filters apply to those: add words that name the topic",
+                    self.candidates
+                ));
+            }
+        } else if self.more_unseen {
             s.push_str("; more candidates exist, raise --limit");
         }
         if self.unreadable_files > 0 {
@@ -204,9 +228,9 @@ pub async fn search(out: &Path, a: &SearchArgs) -> anyhow::Result<SearchOutcome>
     let client = RetrievalClient::from_env(Some(out))
         .await
         .with_context(|| format!("{} is not a searchable index", out.display()))?;
-    let mut opts = SearchOpts::new(a.limit.saturating_mul(OVERFETCH));
+    let mut opts = SearchOpts::new(pool_size(a));
+    opts.overfetch = opts.limit; // the store fetches `overfetch` rows; `new` would double it past the ceiling
     opts.rerank = false;
-    opts.path = Some(scope_path(a.profile.as_deref()));
     let page = client
         .search_code("transcripts", &a.query, opts)
         .await
@@ -255,7 +279,8 @@ pub async fn search(out: &Path, a: &SearchArgs) -> anyhow::Result<SearchOutcome>
             });
         match assemble_hit(text, meta, hit) {
             Some((header, th))
-                if path_matches(&th.project, &th.session_id, a) && keep(&header, a) =>
+                if path_matches(&th.profile, &th.project, &th.session_id, a)
+                    && keep(&header, a) =>
             {
                 o.hits.push(th)
             }
@@ -316,9 +341,62 @@ mod tests {
     }
 
     #[test]
-    fn scope_path_is_the_harness_or_harness_and_profile() {
-        assert_eq!(scope_path(None), "claude-code");
-        assert_eq!(scope_path(Some("main")), "claude-code/main");
+    fn an_unfiltered_query_fetches_limit_times_five() {
+        let mut a = args();
+        a.limit = 20;
+        assert!(!has_filters(&a));
+        assert_eq!(pool_size(&a), 100);
+    }
+
+    #[test]
+    fn a_filtered_query_fetches_up_to_the_vec0_ceiling() {
+        for f in 0..6 {
+            let mut a = args();
+            a.limit = 5;
+            match f {
+                0 => a.profile = Some("p".into()),
+                1 => a.project = Some("p".into()),
+                2 => a.session = Some("s".into()),
+                3 => a.speaker = Some(Speaker::Agent),
+                4 => a.since = Some("2026".into()),
+                _ => a.until = Some("2026".into()),
+            }
+            assert!(has_filters(&a));
+            assert_eq!(pool_size(&a), 4096);
+        }
+    }
+
+    #[test]
+    fn limit_times_five_never_overflows_or_passes_the_ceiling() {
+        let mut a = args();
+        a.limit = usize::MAX;
+        assert_eq!(pool_size(&a), 4096);
+        a.limit = 1000;
+        assert_eq!(pool_size(&a), 4096);
+        a.limit = 819;
+        assert_eq!(pool_size(&a), 4095);
+    }
+
+    #[test]
+    fn a_starved_filtered_result_names_the_pool_it_examined() {
+        let mut a = args();
+        a.limit = 5;
+        a.speaker = Some(Speaker::Operator);
+        let mut o = outcome(1);
+        o.candidates = 4096;
+        o.filtered_out = 4095;
+        o.more_unseen = true;
+        let n = o.note(&a).unwrap();
+        assert!(
+            n.contains("only the nearest 4096 chunks were examined"),
+            "{n}"
+        );
+        assert!(n.contains("add words that name the topic"), "{n}");
+        assert!(n.contains("speaker=operator"), "{n}");
+        assert!(!n.contains("raise --limit"), "{n}");
+        // filters set but the pool was not exhausted: no starvation clause
+        o.candidates = 50;
+        assert!(!o.note(&a).unwrap().contains("only the nearest"));
     }
 
     #[test]
@@ -350,16 +428,25 @@ mod tests {
     }
 
     #[test]
-    fn path_matches_takes_project_as_substring_and_session_as_prefix() {
+    fn path_matches_checks_profile_project_and_session_together() {
         let mut a = args();
-        assert!(path_matches("-home-m-codescout", "abc123", &a));
+        assert!(path_matches("main", "-home-m-codescout", "abc123", &a));
         a.project = Some("codescout".into());
-        assert!(path_matches("-home-m-codescout", "abc123", &a));
-        assert!(!path_matches("-home-m-other", "abc123", &a));
-        assert!(!path_matches("-home-m-CodeScout", "abc123", &a));
+        assert!(path_matches("main", "-home-m-codescout", "abc123", &a));
+        assert!(!path_matches("main", "-home-m-other", "abc123", &a));
+        assert!(!path_matches("main", "-home-m-CodeScout", "abc123", &a));
         a.session = Some("abc".into());
-        assert!(path_matches("-home-m-codescout", "abc123", &a));
-        assert!(!path_matches("-home-m-codescout", "zabc123", &a));
+        assert!(path_matches("main", "-home-m-codescout", "abc123", &a));
+        assert!(!path_matches("main", "-home-m-codescout", "zabc123", &a));
+        a.profile = Some(".claude-albert".into());
+        assert!(!path_matches("main", "-home-m-codescout", "abc123", &a));
+        assert!(!path_matches(".claude", "-home-m-codescout", "abc123", &a));
+        assert!(path_matches(
+            ".claude-albert",
+            "-home-m-codescout",
+            "abc123",
+            &a
+        ));
     }
 
     #[test]
@@ -467,7 +554,8 @@ mod tests {
         o.filtered_out = 48;
         let n = o.note(&a).unwrap();
         assert!(n.contains("2 of 5 hits"), "{n}");
-        assert!(n.contains("claude-code/main"), "{n}");
+        assert!(n.contains("under claude-code"), "{n}");
+        assert!(n.contains("profile=main"), "{n}");
         assert!(n.contains("50 candidates"), "{n}");
         assert!(n.contains("48 removed by filters"), "{n}");
         assert!(n.contains("speaker=operator"), "{n}");

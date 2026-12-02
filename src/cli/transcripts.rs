@@ -163,6 +163,19 @@ where
     })
 }
 
+/// Write `v` and a newline; a reader that closed the pipe early is not a failure.
+fn write_json_line<W: std::io::Write>(w: &mut W, v: &serde_json::Value) -> anyhow::Result<()> {
+    match writeln!(w, "{v}") {
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        Err(e) => Err(e).context("write to stdout"),
+        Ok(()) => Ok(()),
+    }
+}
+
+fn print_json(v: &serde_json::Value) -> anyhow::Result<()> {
+    write_json_line(&mut std::io::stdout().lock(), v)
+}
+
 pub async fn run(verb: Verb) -> anyhow::Result<()> {
     match verb {
         Verb::Sync {
@@ -185,7 +198,7 @@ pub async fn run(verb: Verb) -> anyhow::Result<()> {
                 crate::cli::index::index_project(&o, false).await
             })
             .await?;
-            println!("{v}");
+            print_json(&v)?;
             // The report is already printed; `main` turns this error into exit status 1.
             if failed {
                 anyhow::bail!("the index run failed after extraction; see `error` above");
@@ -209,16 +222,13 @@ pub async fn run(verb: Verb) -> anyhow::Result<()> {
             };
             let out = output_dir()?;
             if !out.join(".codescout").join("project.toml").is_file() {
-                println!(
-                    "{}",
-                    serde_json::json!({
-                        "hits": [],
-                        "note": format!(
-                            "no transcript index at {}: run `codescout transcripts sync`",
-                            out.display()
-                        ),
-                    })
-                );
+                print_json(&serde_json::json!({
+                    "hits": [],
+                    "note": format!(
+                        "no transcript index at {}: run `codescout transcripts sync`",
+                        out.display()
+                    ),
+                }))?;
                 return Ok(());
             }
             let args = SearchArgs {
@@ -236,7 +246,7 @@ pub async fn run(verb: Verb) -> anyhow::Result<()> {
             if let Some(note) = outcome.note(&args) {
                 v["note"] = note.into();
             }
-            println!("{v}");
+            print_json(&v)?;
         }
     }
     Ok(())
@@ -245,6 +255,33 @@ pub async fn run(verb: Verb) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct FailWith(std::io::ErrorKind);
+    impl std::io::Write for FailWith {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(self.0.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(self.0.into())
+        }
+    }
+
+    #[test]
+    fn a_closed_pipe_is_not_a_failure() {
+        let v = serde_json::json!({"hits": []});
+        assert!(write_json_line(&mut FailWith(std::io::ErrorKind::BrokenPipe), &v).is_ok());
+        let mut ok = Vec::new();
+        write_json_line(&mut ok, &v).unwrap();
+        assert_eq!(String::from_utf8(ok).unwrap(), "{\"hits\":[]}\n");
+    }
+
+    #[test]
+    fn any_other_write_error_is_reported() {
+        let v = serde_json::json!({"hits": []});
+        let e =
+            write_json_line(&mut FailWith(std::io::ErrorKind::PermissionDenied), &v).unwrap_err();
+        assert!(format!("{e:#}").contains("write to stdout"), "{e:#}");
+    }
 
     #[test]
     fn parse_speaker_accepts_the_aliases_case_insensitively() {
