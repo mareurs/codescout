@@ -8,7 +8,9 @@ You just activated a project. Load what it already knows before you explore or e
   `architecture`, `gotchas`, and `conventions` usually pay off.
 - Bug or tracking work: `codescout box` lists this project's boxes. Search with
   `codescout box find "<words>"` before you file, and do not file a known item again.
-  A rediscovery is marked KNOWN and cites the entry key.
+  A rediscovery is marked KNOWN and cites the entry key. Open a box (`codescout box <key>`)
+  before you write in it: its readme holds the entry rules. Before the session ends, file each
+  open item that no box takes with `codescout box add`.
 - Long task: use `run_in_background=true`, end your turn, and the companion hook wakes you.
   Do not poll. To wait N minutes, start `sleep <N*60>` that way. Subagents get no wake.
 
