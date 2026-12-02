@@ -213,7 +213,7 @@ pub async fn search(out: &Path, a: &SearchArgs) -> anyhow::Result<SearchOutcome>
         .with_context(|| format!("searching the transcripts index of {}", out.display()))?;
 
     let mut texts: HashMap<String, Option<String>> = HashMap::new();
-    let mut metas: HashMap<(String, String), SessionMeta> = HashMap::new();
+    let mut metas: HashMap<(String, String, String), SessionMeta> = HashMap::new();
     let mut o = SearchOutcome {
         candidates: page.hits.len(),
         more_unseen: page.more_unseen,
@@ -223,7 +223,7 @@ pub async fn search(out: &Path, a: &SearchArgs) -> anyhow::Result<SearchOutcome>
         if o.hits.len() >= a.limit {
             break;
         }
-        let Some((profile, _, session)) = parse_path(&hit.file_path) else {
+        let Some((profile, project, session)) = parse_path(&hit.file_path) else {
             o.filtered_out += 1;
             continue;
         };
@@ -239,16 +239,20 @@ pub async fn search(out: &Path, a: &SearchArgs) -> anyhow::Result<SearchOutcome>
             continue;
         };
         let meta = metas
-            .entry((profile.to_string(), session.to_string()))
-            .or_insert_with(
-                || match std::fs::read_to_string(meta_path(out, profile, session)) {
+            .entry((
+                profile.to_string(),
+                project.to_string(),
+                session.to_string(),
+            ))
+            .or_insert_with(|| {
+                match std::fs::read_to_string(meta_path(out, profile, project, session)) {
                     Err(_) => SessionMeta::default(),
                     Ok(s) => serde_json::from_str(&s).unwrap_or_else(|_| {
                         o.bad_sidecars += 1;
                         SessionMeta::default()
                     }),
-                },
-            );
+                }
+            });
         match assemble_hit(text, meta, hit) {
             Some((header, th))
                 if path_matches(&th.project, &th.session_id, a) && keep(&header, a) =>

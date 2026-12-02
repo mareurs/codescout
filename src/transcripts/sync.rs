@@ -114,7 +114,7 @@ pub fn sync_source(
         report.skipped_sources = 1;
         return Ok(report);
     }
-    let mpath = meta_path(out, &src.profile, &src.session_id);
+    let mpath = meta_path(out, &src.profile, &src.project, &src.session_id);
     let mut meta = match std::fs::read_to_string(&mpath) {
         Ok(s) => match serde_json::from_str::<SessionMeta>(&s) {
             Ok(m) => m,
@@ -358,7 +358,7 @@ mod tests {
             segment_path(&self.out, ".claude", "proj", name, n)
         }
         fn meta(&self, name: &str) -> SessionMeta {
-            let p = meta_path(&self.out, ".claude", name);
+            let p = meta_path(&self.out, ".claude", "proj", name);
             serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
         }
         fn sync(&self) -> SyncReport {
@@ -405,7 +405,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode(&e.seg("s1", 1)), 0o600);
-            assert_eq!(mode(&meta_path(&e.out, ".claude", "s1")), 0o600);
+            assert_eq!(mode(&meta_path(&e.out, ".claude", "proj", "s1")), 0o600);
             assert_eq!(mode(e.seg("s1", 1).parent().unwrap()), 0o700);
             assert_eq!(mode(&e.out.join("claude-code").join(".claude")), 0o700);
             assert_eq!(mode(&e.out.join(".meta")), 0o700);
@@ -418,7 +418,7 @@ mod tests {
         std::fs::write(e.src("s1"), lines(0..4)).unwrap();
         e.sync();
         let seg_before = std::fs::read(e.seg("s1", 1)).unwrap();
-        let meta_file = meta_path(&e.out, ".claude", "s1");
+        let meta_file = meta_path(&e.out, ".claude", "proj", "s1");
         let meta_before = std::fs::read(&meta_file).unwrap();
         let mtime = std::fs::metadata(&meta_file).unwrap().modified().unwrap();
         let r = e.sync();
@@ -543,7 +543,7 @@ mod tests {
         assert!(b.contains(" 00000003\n") && b.contains(" 00000004\n"));
         assert!(!b.contains(" 00000001\n"));
         // A leftover temporary sidecar is not read.
-        let tmp = meta_path(&e.out, ".claude", "a").with_file_name(".zz.json.tmp");
+        let tmp = meta_path(&e.out, ".claude", "proj", "a").with_file_name(".zz.json.tmp");
         std::fs::write(&tmp, r#"{"seen_uuids":["x"]}"#).unwrap();
         let mut seen = HashSet::new();
         collect_sidecars(&e.out.join(".meta"), &mut seen);
@@ -583,6 +583,55 @@ mod tests {
 
     fn render_stray() -> String {
         "## 2026-12-01T21:03:59 agent deadbeef\n\nstray bytes of an interrupted run\n\n".into()
+    }
+
+    #[test]
+    fn the_same_session_id_in_two_projects_keeps_two_sidecars() {
+        let e = env();
+        let other = e.root.join("proj2");
+        std::fs::create_dir_all(&other).unwrap();
+        let (p1, p2) = (e.src("session"), other.join("session.jsonl"));
+        std::fs::write(&p1, lines(0..3)).unwrap();
+        std::fs::write(&p2, lines(10..15)).unwrap();
+        let r = e.sync();
+        assert_eq!((r.sources, r.turns_written, r.rebuilt), (2, 8, 0));
+        let m1 = meta_path(&e.out, ".claude", "proj", "session");
+        let m2 = meta_path(&e.out, ".claude", "proj2", "session");
+        assert!(m1.exists() && m2.exists());
+        let seg1 = segment_path(&e.out, ".claude", "proj", "session", 1);
+        let seg2 = segment_path(&e.out, ".claude", "proj2", "session", 1);
+        let (t1, t2) = (
+            std::fs::read_to_string(&seg1).unwrap(),
+            std::fs::read_to_string(&seg2).unwrap(),
+        );
+        assert_eq!(
+            (t1.matches("## ").count(), t2.matches("## ").count()),
+            (3, 5)
+        );
+        let r = e.sync();
+        assert_eq!(
+            r,
+            SyncReport {
+                sources: 2,
+                ..Default::default()
+            }
+        );
+        let side2 = std::fs::read(&m2).unwrap();
+        // Appending to one source leaves the other project untouched.
+        let mut all = lines(0..3);
+        all.push_str(&lines(3..5));
+        std::fs::write(&p1, all).unwrap();
+        let r = e.sync();
+        assert_eq!((r.turns_written, r.rebuilt), (2, 0));
+        assert_eq!(
+            std::fs::read_to_string(&seg1)
+                .unwrap()
+                .matches("## ")
+                .count(),
+            5
+        );
+        assert_eq!(std::fs::read_to_string(&seg2).unwrap(), t2);
+        assert_eq!(std::fs::read(&m2).unwrap(), side2);
     }
 
     #[test]

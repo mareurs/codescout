@@ -21,11 +21,12 @@ pub fn segment_path(
         .join(format!("{session_id}.{n:04}.md"))
 }
 
-/// `<out>/.meta/claude-code/<profile>/<session-id>.json`.
-pub fn meta_path(out: &Path, profile: &str, session_id: &str) -> PathBuf {
+/// `<out>/.meta/claude-code/<profile>/<project>/<session-id>.json`.
+pub fn meta_path(out: &Path, profile: &str, project: &str, session_id: &str) -> PathBuf {
     out.join(".meta")
         .join("claude-code")
         .join(profile)
+        .join(project)
         .join(format!("{session_id}.json"))
 }
 
@@ -131,8 +132,8 @@ mod tests {
         let p = segment_path(Path::new("/out"), "main", "proj", "sess", 12);
         assert!(p.ends_with("sess.0012.md"));
         assert_eq!(
-            meta_path(Path::new("/out"), "main", "sess"),
-            Path::new("/out/.meta/claude-code/main/sess.json")
+            meta_path(Path::new("/out"), "main", "proj", "sess"),
+            Path::new("/out/.meta/claude-code/main/proj/sess.json")
         );
     }
 
