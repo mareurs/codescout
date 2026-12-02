@@ -37,7 +37,7 @@ The operator chose: the whole conversation, the operator's turns and the agent's
 
 - `codescout index` is incremental at chunk level. Verified 2026-12-02: one turn appended to a 5.2 MB markdown file added exactly 1 chunk in 421 ms.
 - `RetrievalClient::search_in(collection, project_id, overlay, query, SearchOpts)` is generic over the collection. `SearchOpts` has `limit`, `overfetch`, `path` (a scope prefix) and `exclude_paths`. `Hit` carries `chunk_id`, `file_path`, `start_line`, `end_line`, `content`, `score`.
-- `CodeVectorStore::query` filters only by project id, language and path. It has no time or speaker filter. Those two filters are applied after the query, on the parsed header of each hit, with `overfetch`.
+- `CodeVectorStore::query` filters only by project id, language and path, and a query that carries a `path` runs an exact scan with one vec0 lookup per row (measured: 58.6 s over 215,618 chunks, warm). Without a `path` it uses the vec0 nearest-neighbour search, whose `k` is at most 4096 (measured: 0.65 s). So `search` never passes a `path`: every filter is applied after the query, to the nearest K chunks.
 - `codescout call` reaches only `doc` and `librarian`. Semantic search has no CLI door, so a new verb builds `RetrievalClient::from_env(Some(&dir))` itself, as `Commands::Index` in `src/main.rs` does.
 - The embedder is `CodeRankEmbed` by project config. A Romanian query ranked the right turns first in the spike.
 - No module in `src/` reads transcripts today.
@@ -56,6 +56,13 @@ Source: profile `~/.claude-albert`, 84 files, 432 MB of `.jsonl`.
 - All five profiles hold 31.8 GB of `.jsonl`. If text is 2.6% everywhere, it is about 0.8 GB and the first index takes about 6 hours. Only albert was measured.
 - Duplicates: a resumed or forked session copies earlier turns into a new file. In `~/.claude-sdd`, 154 of 250,242 uuids appear in two files with different session ids. In `~/.claude-albert`, none do.
 - Quality: one Romanian query ranked the operator's opening turn and the agent's summary first; hit 3 was off-topic. One query is not evidence (see Verification).
+
+## Results (2026-12-02, the built feature on the real data)
+
+- First full run, all five profiles: 1,515 sources processed and 1,651 skipped as automated runs (project names starting `-tmp-` or containing `--cache-`); 165,532 turns, 215,618 chunks, 34 minutes (extraction about 9 minutes, indexing 1,481 s, about 146 chunks per second); the database is 996 MB. The text is about 97 MB, not the 0.8 GB the spike's extrapolation gave: tier 1 is about 0.3% of the 31.8 GB of `.jsonl`.
+- A second `sync` took 12 s: 86 new turns (live sessions kept writing), 121 new chunks.
+- One query: 1.06 s (embed 83 ms, vector search 651 ms); with `--profile`, 2.05 s. A first version that passed a `path` took 59 s.
+- Gold questions (22, drafted by the controller from real operator turns, 13 Romanian and 9 English; the list is kept local): top 5 = 19/22 (86%), MRR 0.82, the same three misses on the 9,759-chunk index of one profile and on the full index. The questions share vocabulary with their target turns, so 86% is an upper estimate. The retrieval is dense only (sqlite-vec backend, the sparse leg is skipped).
 
 The spike code lives in the scratchpad and is not part of the repository.
 
@@ -88,7 +95,7 @@ The spike code lives in the scratchpad and is not part of the repository.
 - Metadata sidecar, not indexed: `.meta/claude-code/<profile>/<project>/<session-id>.json` with `harness`, `profile`, `project`, `session_id`, `cwd`, `git_branch`, `first_ts`, `last_ts`, `source_path`, `source_offset`, `turns`, `segments`. The offset is the number of source bytes already extracted, always at a line end.
 - Turn in a segment: a header line `## <ISO time> <operator|agent> <uuid>` then the text. The header is the embedded context. Session id and profile are not in the text, so they add no noise to the vectors; they live in the path and the sidecar.
 
-**Search.** `codescout transcripts search "<query>"` with `--project`, `--profile`, `--session`, `--speaker`, `--since`, `--until`, `--limit`. It calls `search_in` on the `code_chunks` collection with project id `transcripts`. `--project`, `--profile` and `--session` map to a path scope. `--speaker`, `--since` and `--until` filter the parsed header, with `overfetch`. Every hit in the JSON answer carries the fields in Goals, taken from the path, the header and the sidecar, with no flag.
+**Search.** `codescout transcripts search "<query>"` with `--project`, `--profile`, `--session`, `--speaker`, `--since`, `--until`, `--limit`. It calls `search_in` on the `code_chunks` collection with project id `transcripts`. It never passes a `path`. `--profile` (exact config directory name), `--project` (substring of the project directory name), `--session` (prefix of the session id), `--speaker`, `--since` and `--until` are all applied to the nearest K chunks, K being `limit * 5` without a filter and 4096 (the vec0 ceiling) with one. A filter that leaves fewer than `limit` hits makes the note say how many chunks were examined. Every hit in the JSON answer carries the fields in Goals, taken from the path, the header and the sidecar, with no flag.
 
 **Extraction rules (tier 1).** Keep `user` records whose content is typed text and `assistant` text blocks. Drop sidechains, tool results, tool calls, attachments, API request records, `<system-reminder>`, `<pasted_content>`, `<local-command-*>` blocks and compact summaries. A turn with fewer than 20 characters after the strip is dropped. A uuid already written is skipped (resume and fork copies).
 
@@ -101,7 +108,7 @@ The spike code lives in the scratchpad and is not part of the repository.
 - Tier 2 (tool calls): the adapter emits more turns with another speaker value; the rest stays unchanged.
 - A better embedder: `codescout index --force` on the transcripts directory; the markdown stays.
 
-**Revisit-when:** the gold-question check fails with the current embedder; a speaker or time filter returns too few hits because of `overfetch`; a second adapter lands (extract a trait then, not before).
+**Revisit-when:** the gold-question check fails with the current embedder; a filter returns too few hits because it applies only to the nearest 4096 chunks (then fix the store's path-scoped scan or add a metadata filter to the vec0 table); a second adapter lands (extract a trait then, not before).
 
 **Confidence:** medium-high. Incremental indexing and search are verified on real data; the cost estimate rests on one profile and quality on one query.
 
@@ -120,5 +127,4 @@ The spike code lives in the scratchpad and is not part of the repository.
 
 - The exact module names under `src/transcripts/`, kept close to the layout above.
 - The `--since` and `--until` formats (ISO date and ISO time, as `git log` accepts).
-- The `overfetch` factor for the speaker and time filters.
 - Whether `sync` runs the index in the same process or prints the command to run.
