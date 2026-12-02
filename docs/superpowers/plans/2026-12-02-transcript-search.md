@@ -1,3 +1,5 @@
+> **Superseded in part.** The spec (`2026-12-02-transcript-search-design.md`) is current. Rulings made while building changed: the sidecar path includes the project (`.meta/<harness>/<profile>/<project>/<session>.json`); `search` never passes a path scope and applies every filter to the nearest chunks; `search` and `sync` print one JSON object each; `--since`/`--until` are UTC and validated; `scope_path`, `search_in` and `chrono` do not appear in the code; `sync` has `--profile`, `--project`, `--session` and `--all`, and skips automated runs by default.
+
 # Transcript Search Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.

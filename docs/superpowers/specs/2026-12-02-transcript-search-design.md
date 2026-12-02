@@ -97,11 +97,16 @@ The spike code lives in the scratchpad and is not part of the repository.
 
 **Search.** `codescout transcripts search "<query>"` with `--project`, `--profile`, `--session`, `--speaker`, `--since`, `--until`, `--limit`. It calls `search_in` on the `code_chunks` collection with project id `transcripts`. It never passes a `path`. `--profile` (exact config directory name), `--project` (substring of the project directory name), `--session` (prefix of the session id), `--speaker`, `--since` and `--until` are all applied to the nearest K chunks, K being `limit * 5` without a filter and 4096 (the vec0 ceiling) with one. A filter that leaves fewer than `limit` hits makes the note say how many chunks were examined. Every hit in the JSON answer carries the fields in Goals, taken from the path, the header and the sidecar, with no flag.
 
-**Extraction rules (tier 1).** Keep `user` records whose content is typed text and `assistant` text blocks. Drop sidechains, tool results, tool calls, attachments, API request records, `<system-reminder>`, `<pasted_content>`, `<local-command-*>` blocks and compact summaries. A turn with fewer than 20 characters after the strip is dropped. A uuid already written is skipped (resume and fork copies).
+**Extraction rules (tier 1).** Keep `user` records typed by a human (`origin.kind == "human"` when the field exists; older records fall back to the text heuristics) and `assistant` text blocks. Drop sidechains, tool results, tool calls, attachments, API request records, `<system-reminder>`, `<pasted_content>`, `<local-command-*>` blocks, compact summaries, meta and API-error records, and records whose uuid or timestamp is too short to form a header. A turn with fewer than 20 characters after the strip is dropped. A uuid already written is skipped (resume and fork copies). Sessions of automated runs are skipped by default: a project directory name that starts with `-tmp-` or contains `--cache-` (the working directory was under /tmp or a .cache directory); `--all` or an explicit `--project` includes them.
+
+**Surface (the contract a consumer integrates against).**
+- `codescout transcripts sync [--profile NAME] [--project TEXT] [--session PREFIX] [--all] [--no-index]` prints one JSON object `{"extracted": {sources, turns_written, skipped_lines, skipped_sources, rebuilt, excluded_sources}, "index": "<report>" | null}`. If the index step fails after the extraction succeeded, it prints the same object with `"index": null` and an `"error"` string, and exits 1. A second `sync` while one runs is refused at once (`another sync is running`, exit 1).
+- `codescout transcripts search "<query>" [--project TEXT] [--profile NAME] [--session PREFIX] [--speaker operator|agent] [--since T] [--until T] [--limit N]` prints one JSON object `{"hits": [...]}` plus a `"note"` string only when the result is short or degraded. A hit carries `harness`, `profile`, `project`, `session_id`, `uuid8`, `timestamp` (UTC, ends in `Z`), `speaker`, `cwd` (the session's last working directory), `file` (an absolute path; `start_line` and `end_line` are 1-based lines of that file), `excerpt` (at most 800 characters) and `score`. `--speaker` accepts `operator|user|human` and `agent|assistant`. Time bounds are UTC: `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM` or `YYYY-MM-DDTHH:MM:SS`, with a space allowed for `T` and an optional `Z`; other forms are refused with the accepted list. A directory that was never synced is not an error: `{"hits":[],"note":"no transcript index at <dir>: run `codescout transcripts sync`"}`, exit 0. A reader that closes the pipe early is not a failure.
+- Environment: `CODESCOUT_TRANSCRIPTS_DIR` overrides the output directory (default `<data dir>/codescout/transcripts`); `CODESCOUT_TRANSCRIPTS_ROOTS` is a path list of `projects` directories that overrides the default roots (every `~/.claude` and `~/.claude-*` that has a `projects` directory).
 
 **Consequences:**
 - Now easier: the overseer's question "was this confirmed or reversed after turn T" is one call with a time filter.
-- Now harder: a text copy of private conversation on disk (same sensitivity as the originals); a first index of about 6 hours that runs as a background job.
+- Now harder: a text copy of private conversation on disk (same sensitivity as the originals); a first index that took 34 minutes on the real data and runs as a background job.
 
 **Change scenarios absorbed:**
 - A new harness: one adapter function and its tests; the layout, the hit shape and the index stay unchanged.
@@ -110,7 +115,7 @@ The spike code lives in the scratchpad and is not part of the repository.
 
 **Revisit-when:** the gold-question check fails with the current embedder; a filter returns too few hits because it applies only to the nearest 4096 chunks (then fix the store's path-scoped scan or add a metadata filter to the vec0 table); a second adapter lands (extract a trait then, not before).
 
-**Confidence:** medium-high. Incremental indexing and search are verified on real data; the cost estimate rests on one profile and quality on one query.
+**Confidence:** medium-high. Extraction, incremental indexing, search and resume after an interrupted index are verified on real data; quality rests on 22 questions written by the controller (an upper estimate).
 
 ## Verification
 
@@ -120,7 +125,8 @@ The spike code lives in the scratchpad and is not part of the repository.
 
 ## Privacy
 
-- The directory is mode 0700. Excerpts are data; no code path executes or follows them.
+- The directory is mode 0700. Excerpts are data; no code path executes or follows them. The 0700 guarantee covers the default sqlite-vec store, which lives inside the directory; with `CODESCOUT_SQLITE_DIR` set or a `server-stack` build (a Qdrant backend), chunk text is stored elsewhere.
+- `sync` never removes segments, so a transcript that Claude Code later deletes stays in the copy.
 - A hit returns the project, the profile and the cwd, so the caller can apply its own private-repository switch (the overseer's `summary.privatePrefixes`). The tool does not filter by privacy in v1.
 
 ## Left to the builder
