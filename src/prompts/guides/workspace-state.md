@@ -1,13 +1,15 @@
 # Workspace state
 
-The codescout server holds one active project per process, shared by every caller in the
-session: the parent and its subagents. `workspace(action="activate", path=…)` moves it;
-`workspace=<absolute path>` on a single call pins that call instead.
+The codescout server holds one active project per process, the default for every caller of that
+server. `workspace(action="activate", path=…)` by the main agent moves it; by a subagent it moves
+only that subagent (§ Subagent semantics). `workspace=<absolute path>` on a single call pins that
+call instead.
 
 ## What `workspace(action="activate")` does
 
-- Switches the active project. A bare project id, or a member of the current workspace, only
-  switches focus. Any other path must be an existing directory, else a `RecoverableError`.
+- Switches the caller's project. A relative `path` resolves against the caller's root. For the
+  main agent, a bare project id, or a member of the current workspace, only switches focus. Any
+  other path must be an existing directory, else a `RecoverableError`.
 - Prewarms LSP in the background, registers dependencies for cross-project navigation, and
   returns `project_hints` (language, manifest, entry points, build commands).
 - Its response carries `[codescout] paths are relative to <root>`; later responses omit it.
@@ -21,9 +23,8 @@ session: the parent and its subagents. `workspace(action="activate", path=…)` 
 The first project activated in a session is home; any other is foreign. Every activation is
 read-write: `read_only` is accepted and ignored, at home and elsewhere.
 
-Activation is per MCP server process: one process serves one client session and its subagents,
-and a peer session runs its own. After activating a foreign root, activate home again before
-the turn ends.
+Activation is per MCP server process, and a peer session runs its own. After the main agent
+activates a foreign root, activate home again before the turn ends.
 
 ## Path-relative annotation
 
@@ -32,10 +33,17 @@ Path fields resolve against the active or pinned root; root-valued fields
 
 ## Subagent semantics
 
-A subagent that shares the parent's server shares its active project and path banner. With
-the companion hook each subagent has its own guide ledger, so hints the parent triggered
-still fire for it; without the hook they share one. A subagent that activates another root
-moves the parent's default too, so brief subagents to pin, not to activate.
+- Claude Code (with the companion plugin) and OpenCode: a subagent may `activate`. It moves only
+  that subagent, and its later calls need no `workspace=`. The response says `moved: this
+  subagent`. `moved: every caller` means the server did not know the caller and the move affected
+  everyone.
+- A subagent cannot move focus to a member of the current workspace; pass `project_id=` or
+  `workspace=`.
+- A subagent that never activates follows the main agent (in OpenCode, its parent).
+- Codex, and any client without identity: pass `workspace=<absolute root>` on each call.
+
+With the companion hook each subagent has its own guide ledger, so hints the parent triggered
+still fire for it; without the hook they share one.
 
 ## Per-call workspace pinning
 
@@ -45,8 +53,8 @@ multi-workspace work: re-activating moves the root under a peer.
 
 ## Unpinned concurrent use is unsupported
 
-Concurrent callers on different roots must pin every call; unpinned calls race on the one
-default. The server warns the switcher (`concurrent_activation_warning`, when it replaces a
-root another caller activated within 5 s) and tells the next other caller once per move
-(`_workspace_notice`, naming who moved it and the pin that fixes it). Both need the
+Concurrent callers that share the default and need different roots must pin every call; unpinned
+calls race on it. The server warns the switcher (`concurrent_activation_warning`, when it
+replaces a root another caller activated within 5 s) and tells the next other caller once per
+move (`_workspace_notice`, naming who moved it and the pin that fixes it). Both need the
 companion's caller identity, and neither prevents the race.

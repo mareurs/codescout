@@ -102,30 +102,28 @@ workspace(action="activate", path="/path/to/sibling", read_only=false)
 workspace(action="activate", path="<absolute path of THIS repo>", read_only=false)
 ```
 
-## Concurrent multi-workspace: one server, one active project
+## Concurrent multi-workspace: one server, a root per subagent
 
-The codescout MCP server holds a single active project at a time — **any**
-`workspace(activate)` call, whether from the top-level session or from a subagent,
-replaces it for every caller sharing that server, with no notice to a call already in
-flight. **When briefing a subagent — an `Agent` dispatch, or an `agent()` call inside a
-`Workflow` script — to work in a different repo, tell it to pass `workspace=<abs path>`
-on each call. Never brief it to call `workspace(action="activate")` itself**; that is
-the one form that mutates the shared state every other concurrent caller resolves
-against.
+The codescout MCP server holds one default project. A `workspace(activate)` by the top-level
+session, or by a caller the server cannot identify, replaces it for every caller that follows
+it, with no notice to a call already in flight.
 
-This is not hypothetical. `docs/issues/archive/2026-08-23-subagent-activate-mutates-parent-active-project.md`
-traces a live incident where exactly this mistake, in a `Workflow` script's subagent
-prompt, broke the parent session's own writes mid-turn with a misleading "read-only"
-error — three separate times in one session, all recovered after the fact, none
-prevented in advance.
+- **Claude Code (with this plugin) and OpenCode:** a subagent may call
+  `workspace(action="activate")`. It moves only that subagent, and its later calls need no
+  `workspace=`. The response says `moved: this subagent`; `moved: every caller` means the server
+  did not know the caller and the move affected everyone.
+- A subagent cannot move focus to a member of the current workspace; it passes `project_id=` or
+  `workspace=`.
+- A subagent that never activates follows the main agent (in OpenCode, its parent).
+- **Codex, and any client without identity:** pass `workspace=<absolute root>` on each call.
 
 After any `workspace(activate, path=foreign)` issued by the top-level session itself,
 restore the home project before finishing the turn. Full rules: `get_guide("workspace-state")`.
 
 
 **Unpinned concurrent use is unsupported** (decided 2026-10-16, closing the open question in
-`docs/plans/2026-05-30-per-request-workspace-pinning.md` § Risks). A session that runs
-concurrent callers against different roots must pin every call; unpinned calls race on the one
+`docs/plans/2026-05-30-per-request-workspace-pinning.md` § Risks). Concurrent callers that share
+the default and need different roots must pin every call; unpinned calls race on the one
 default and the server will not arbitrate. The server's two softer answers both depend on the
 principal stamp this plugin's `principal-stamp.mjs` writes: the activate response warns the
 switcher, and the first unpinned call of any other principal after the default leaves home

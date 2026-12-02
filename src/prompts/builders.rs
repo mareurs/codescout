@@ -281,8 +281,10 @@ pub(crate) fn build_system_prompt_draft(
                          use `workspace(action=\"activate\", path=\"<id>\")`, but **always `workspace(action=\"activate\")` back to your original \
                          project when done.** Forgetting to return leaves all subsequent tool calls operating \
                          against the wrong project.\n");
-        draft.push_str("- **Subagents:** the MCP server state is shared with the parent conversation. \
-                         You **MUST** `workspace(action=\"activate\")` back to the original project before completing your task.\n\n");
+        draft.push_str("- **Subagents:** where the server knows the caller (Claude Code with the \
+                         companion plugin, OpenCode), a subagent's activate moves only that subagent. \
+                         If a response says `moved: every caller`, activate the original project again \
+                         before completing the task. In Codex pass `workspace=<absolute root>` on each call.\n\n");
         draft.push_str(
             "**Markdown files** (memories, plans, docs): \
              `read_file(\"path\")` returns the heading map; `read_file(\"path\", heading=\"## Section\")` returns one section.\n\n",
@@ -526,8 +528,8 @@ response with this structured summary:\n\n",
 informative but concise — aim for 300-500 tokens total.\n\n",
     );
     s.push_str(
-        "LAST ACTION: Call workspace(action=\"activate\", path=\".\") before returning to ensure the parent's \
-project state is unchanged.",
+        "LAST ACTION: If an activate response said `moved: every caller`, call \
+workspace(action=\"activate\", path=<the original project root>) before returning.",
     );
     s
 }

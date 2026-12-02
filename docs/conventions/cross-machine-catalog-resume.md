@@ -256,11 +256,9 @@ and the **catalog**. Both bit during the 2026-08-28 pass.
 - **With linked worktrees present, an unpinned write lands in the active project.** The answer
   carries `wrote_to`, the checkout it reached. On a resume that is the main checkout. To write in
   another tree, pass `workspace=<path>` on the call; for longer work there, `workspace(action="activate")`.
-- **Subagents must not call `workspace(action="activate")`.** It mutates the
-  *parent's* active project mid-turn
-  (`docs/issues/archive/2026-08-23-subagent-activate-mutates-parent-active-project.md`, since fixed and archived).
-  Brief them to pass `workspace=<path>` per call instead. All four restore agents on
-  this pass were briefed that way and none tripped it.
+- **A subagent may call `workspace(action="activate")` where the server knows it** (Claude Code
+  with the companion plugin, OpenCode): it moves only that subagent. Elsewhere, brief it to pass
+  `workspace=<path>` on each call.
 
 ## Related
 
