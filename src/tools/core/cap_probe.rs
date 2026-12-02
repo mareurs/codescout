@@ -253,6 +253,30 @@ pub(crate) fn tally(rows: &[ProbeRow]) -> Tally {
 pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
     // -- src/map/mod.rs --
     ProbeRow {
+        // BOUND: the cited test renders 5 nameable collections against `MAP_NAMES_CAP` 3; the
+        // `5 more: ` count beside the 3 names says that others exist. Mutation: not run.
+        id: "map.names",
+        coverage: Coverage::Probed {
+            marker: Marker::TextContains(" more: "),
+            mutation: Mutation::NotYet(
+                "the count in the named row was not deleted and the row observed red",
+            ),
+            cited_test: "the_more_row_names_at_most_three_and_counts_every_unrowed_collection",
+        },
+    },
+    ProbeRow {
+        // BOUND: the cited test renders a name one character past `MAP_NAMES_BUDGET` 420; the
+        // row then keeps the `1 more collections` count with no name. Mutation: not run.
+        id: "map.names_budget",
+        coverage: Coverage::Probed {
+            marker: Marker::TextContains("more collections"),
+            mutation: Mutation::NotYet(
+                "the more-collections emission was not deleted and the row observed red",
+            ),
+            cited_test: "the_names_budget_is_inclusive",
+        },
+    },
+    ProbeRow {
         // BOUND: the cited test renders 13 memory topics against `MEMORY_CAP` 3; the `10 more
         // topics` row carries the count. Mutation: not run.
         id: "map.memory_rows",

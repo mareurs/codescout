@@ -7,9 +7,17 @@
 
 pub mod gather;
 
+use crate::cli::boxes::root::ROOT_LEDGER;
+
 /// Maximum length of the rendered text, in characters.
 // cap-class: RESULT_CAP map.budget — probed
 pub const MAP_BUDGET: usize = 500;
+/// Most collection names in the `N more` row.
+// cap-class: RESULT_CAP map.names — probed
+const MAP_NAMES_CAP: usize = 3;
+/// A name joins the `N more` row only while the whole map stays at or under this many characters.
+// cap-class: RESULT_CAP map.names_budget — probed
+const MAP_NAMES_BUDGET: usize = 420;
 /// Maximum number of rows (the header line is not a row).
 // cap-class: RESULT_CAP map.rows — probed
 pub const MAP_MAX_ROWS: usize = 8;
@@ -45,6 +53,8 @@ pub struct BoxRow {
     pub key: String,
     /// The `template:` key of the collection readme, when it has one.
     pub template: Option<String>,
+    /// The number of `.md` files directly in the collection folder, the readme not counted.
+    pub entries: usize,
 }
 
 /// Everything `render` reads.
@@ -82,6 +92,41 @@ fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The `N more` row with the names that fit, or the count alone.
+fn more_row(rest: usize, names: &[&str]) -> String {
+    if names.is_empty() {
+        format!("{rest} more collections: codescout box")
+    } else {
+        format!("{rest} more: {} (codescout box)", names.join(", "))
+    }
+}
+
+/// The settled `rows` as text, with the row at `at` (the count of `rest` collections) naming the
+/// largest of `unrowed`: by entry count, then in the order given (address order). A name is
+/// added only while the text stays within [`MAP_NAMES_BUDGET`]; the first that does not fit
+/// ends the list. Empty collections and the root ledger are never named.
+fn name_largest(mut rows: Vec<String>, at: usize, rest: usize, unrowed: &[&BoxRow]) -> String {
+    let mut largest: Vec<&BoxRow> = unrowed
+        .iter()
+        .copied()
+        .filter(|b| b.entries > 0 && b.address != ROOT_LEDGER)
+        .collect();
+    // Stable: equal counts keep the address order.
+    largest.sort_by_key(|b| std::cmp::Reverse(b.entries));
+    let mut text = assemble(&rows);
+    let mut names: Vec<&str> = Vec::new();
+    for b in largest.into_iter().take(MAP_NAMES_CAP) {
+        names.push(&b.address);
+        rows[at] = more_row(rest, &names);
+        let longer = assemble(&rows);
+        if longer.chars().count() > MAP_NAMES_BUDGET {
+            break;
+        }
+        text = longer;
+    }
+    text
+}
+
 fn assemble(rows: &[String]) -> String {
     let mut text = String::from(MAP_HEADER);
     for r in rows {
@@ -96,7 +141,10 @@ fn assemble(rows: &[String]) -> String {
 /// the budget they drop in this order: the project row (whole, never truncated), then box rows
 /// from the end. The header and the last row never drop.
 ///
-/// A dropped box row is counted in `N more collections`. The project row is the one row dropped
+/// Once the rows are settled, the `N more` row names up to [`MAP_NAMES_CAP`] of the largest
+/// collections it counts (see `name_largest`).
+///
+/// A dropped box row is counted in the `N more` row. The project row is the one row dropped
 /// without a count: it is optional and no caller supplies it today. A named memory row never drops at
 /// these bounds: with every box row and the project row gone, the three named rows, `N more
 /// topics`, `N more collections` and the last row are six rows and well under the budget (pinned
@@ -166,14 +214,24 @@ pub fn render(src: &MapSources) -> String {
                 .map(|(l, b)| format!("{l}: codescout box {}", b.address)),
         );
         let rest = total - picked.len();
+        let more_at = rows.len();
         if rest > 0 {
-            rows.push(format!("{rest} more collections: codescout box"));
+            rows.push(more_row(rest, &[]));
         }
         rows.extend(project.clone());
         rows.push(last_row.to_string());
         let text = assemble(&rows);
         if rows.len() <= MAP_MAX_ROWS && text.chars().count() <= MAP_BUDGET {
-            return text;
+            if rest == 0 {
+                return text;
+            }
+            // Names come after the rows are settled, so they never cost a row.
+            let unrowed: Vec<&BoxRow> = src
+                .boxes
+                .iter()
+                .filter(|b| !picked.iter().any(|(_, p)| p.address == b.address))
+                .collect();
+            return name_largest(rows, more_at, rest, &unrowed);
         }
         if project.take().is_some() || picked.pop().is_some() {
             continue;
@@ -194,7 +252,114 @@ mod tests {
             address: address.to_string(),
             key: address.rsplit('/').next().unwrap().to_string(),
             template: template.map(str::to_string),
+            entries: 0,
         }
+    }
+
+    /// A collection that holds `entries` entry files.
+    fn n(address: &str, entries: usize) -> BoxRow {
+        BoxRow {
+            entries,
+            ..b(address, None)
+        }
+    }
+
+    /// The row that counts the collections with no row of their own.
+    fn more_row(boxes: Vec<BoxRow>) -> String {
+        let text = render(&MapSources { boxes, ..ledger() });
+        text.lines()
+            .find(|l| l.contains(" more"))
+            .unwrap_or_else(|| panic!("no more row: {text}"))
+            .to_string()
+    }
+
+    #[test]
+    fn the_more_row_names_collections_by_entry_count() {
+        let boxes = vec![n("a/low", 1), n("b/high", 9), n("c/mid", 5)];
+        assert_eq!(
+            more_row(boxes),
+            "- 3 more: b/high, c/mid, a/low (codescout box)"
+        );
+    }
+
+    #[test]
+    fn equal_entry_counts_keep_the_address_order() {
+        // `a/y` before `a-b/x` is the level-wise order, not the string order.
+        let boxes = vec![n("a/y", 2), n("a-b/x", 2), n("c/z", 2)];
+        assert_eq!(more_row(boxes), "- 3 more: a/y, a-b/x, c/z (codescout box)");
+    }
+
+    #[test]
+    fn the_more_row_names_at_most_three_and_counts_every_unrowed_collection() {
+        let boxes = (1..=5).map(|i| n(&format!("m/c{i}"), i)).collect();
+        assert_eq!(
+            more_row(boxes),
+            "- 5 more: m/c5, m/c4, m/c3 (codescout box)"
+        );
+    }
+
+    #[test]
+    fn empty_collections_the_root_ledger_and_rowed_collections_are_not_named() {
+        let boxes = vec![
+            n("a/bugs", 50),
+            n("m/empty", 0),
+            n("m/one", 1),
+            n("runtime/runtime", 99),
+        ];
+        assert_eq!(more_row(boxes), "- 3 more: m/one (codescout box)");
+    }
+
+    #[test]
+    fn with_no_collection_to_name_the_row_stays_the_count_alone() {
+        let boxes = vec![n("m/empty", 0), n("runtime/runtime", 9)];
+        assert_eq!(more_row(boxes), "- 2 more collections: codescout box");
+    }
+
+    #[test]
+    fn names_stop_at_the_first_that_passes_the_names_budget() {
+        let a = format!("a/{}", "x".repeat(200));
+        let long = format!("b/{}", "y".repeat(200));
+        let boxes = vec![n(&a, 3), n(&long, 2), n("c/z", 1)];
+        // `c/z` would fit, but the list stops at the name before it.
+        assert_eq!(more_row(boxes), format!("- 3 more: {a} (codescout box)"));
+    }
+
+    #[test]
+    fn the_names_budget_is_inclusive() {
+        let render_len = |len: usize| {
+            render(&MapSources {
+                boxes: vec![n(&format!("a/{}", "x".repeat(len)), 1)],
+                ..ledger()
+            })
+        };
+        let base = render_len(1).chars().count() - 1;
+        let at = render_len(MAP_NAMES_BUDGET - base);
+        assert_eq!(at.chars().count(), MAP_NAMES_BUDGET, "{at}");
+        assert!(at.contains("- 1 more: a/x"), "{at}");
+        let over = render_len(MAP_NAMES_BUDGET - base + 1);
+        assert!(
+            over.contains("- 1 more collections: codescout box"),
+            "{over}"
+        );
+    }
+
+    #[test]
+    fn names_never_cause_a_row_to_drop() {
+        let long = "x".repeat(80);
+        let boxes = vec![
+            n(&format!("{long}/bugs"), 1),
+            n(&format!("{long}/adr"), 1),
+            n(&format!("{long}/frictions"), 1),
+            n("m/big", 9),
+        ];
+        let text = render(&MapSources { boxes, ..ledger() });
+        for key in ["bugs", "adr", "frictions"] {
+            assert!(text.contains(&format!("{long}/{key}")), "{text}");
+        }
+        assert!(
+            text.contains("- 1 more collections: codescout box"),
+            "{text}"
+        );
     }
 
     /// Sources of a repository with the root ledger and nothing else.
@@ -213,7 +378,8 @@ mod tests {
     // a test describes, byte for byte, with `MapSources` as the same tree in plain data. To
     // build a tree: `touch <tree>/.codescout/memories/<topic>.md` for each memory topic, and
     // for each collection write `<tree>/docs/boxes/<box>/<coll>/readme.md` as `---`, an optional
-    // `template: <t>` line, `---` (a folder without a readme is no collection). The root ledger
+    // `template: <t>` line, `---` (a folder without a readme is no collection); a collection with
+    // entries also gets one empty `e<i>.md` each. The root ledger
     // is the collection `runtime/runtime`: a tree that holds it is a `root_ledger: true` tree,
     // and `MapSources.boxes` then lists `b("runtime/runtime", None)` too.
 
@@ -329,6 +495,36 @@ mod tests {
 - decisions: codescout box knowledge/adr\n\
 - frictions: codescout box quality/frictions\n\
 - 1 more collections: codescout box\n\
+- anything else to record: codescout box add";
+        assert_eq!(render(&src), golden);
+    }
+
+    // Collections with entries: the `N more` row names the largest. Tree f: topics
+    // `development-commands`, `gotchas`; collections with their entry counts `overseer/design`
+    // (43), `overseer/residuals` (29), `project-notes/ideas` (0), `quality/frictions` (7),
+    // `raw/notes` (5), `raw/reports` (12), `runtime/runtime` (60).
+    // python3 scripts/evals/onboarding-map-find-test/make_map.py <tree f>
+    #[test]
+    fn matches_make_map_py_where_the_more_row_names_collections() {
+        let src = MapSources {
+            memories: mem(&["development-commands", "gotchas"]),
+            boxes: vec![
+                n("overseer/design", 43),
+                n("overseer/residuals", 29),
+                n("project-notes/ideas", 0),
+                n("quality/frictions", 7),
+                n("raw/notes", 5),
+                n("raw/reports", 12),
+                n("runtime/runtime", 60),
+            ],
+            entry_points: None,
+            root_ledger: true,
+        };
+        let golden = "Project map (read before searching):\n\
+- commands: memory development-commands\n\
+- traps: memory gotchas\n\
+- frictions: codescout box quality/frictions\n\
+- 6 more: overseer/design, overseer/residuals, raw/reports (codescout box)\n\
 - anything else to record: codescout box add";
         assert_eq!(render(&src), golden);
     }

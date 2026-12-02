@@ -1668,13 +1668,15 @@ mod tests {
     }
 
     /// The map `crate::map::render` returns for this repository's shape: 3 named memory rows,
-    /// 25 more topics, 2 named boxes (the row cap drops frictions), 39 more collections.
+    /// 25 more topics, 2 named boxes (the row cap drops frictions), 39 more collections, the
+    /// largest of them named.
     fn realistic_map() -> String {
         use crate::map::{BoxRow, MapSources};
         let row = |address: &str, template: Option<&str>| BoxRow {
             address: address.to_string(),
             key: address.rsplit('/').next().unwrap().to_string(),
             template: template.map(str::to_string),
+            entries: 12,
         };
         let mut memories: Vec<String> = ["development-commands", "gotchas", "architecture"]
             .iter()
@@ -1694,7 +1696,7 @@ mod tests {
             root_ledger: true,
         });
         assert!(map.contains("25 more topics"), "{map}");
-        assert!(map.contains("39 more collections"), "{map}");
+        assert!(map.contains("39 more: "), "{map}");
         map
     }
 

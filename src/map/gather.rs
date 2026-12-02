@@ -59,6 +59,21 @@ fn readme_frontmatter(dir: &Path) -> Option<frontmatter::Frontmatter> {
     frontmatter::parse(&text).ok()?.0
 }
 
+/// The number of `.md` files directly in the collection folder `dir`, the readme not counted.
+/// Only the directory listing is read; a link is not followed, so it is not counted.
+fn entry_count(dir: &Path) -> usize {
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    read.flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter(|e| {
+            e.path().extension().is_some_and(|x| x == "md")
+                && !e.file_name().to_str().is_some_and(is_folder_index)
+        })
+        .count()
+}
+
 /// Every live box collection: a folder with a readme, its `template:` from the readme
 /// frontmatter. An ended collection is dropped; a readme that does not parse keeps the collection
 /// with no template. Sorted one path level at a time (box name, then collection name).
@@ -66,8 +81,8 @@ fn box_rows(root: &Path) -> Vec<BoxRow> {
     let mut rows: Vec<BoxRow> = collection_addresses(root)
         .into_iter()
         .filter_map(|a| {
-            let schema =
-                readme_frontmatter(&root.join(a.dir())).and_then(|fm| parse_schema(&fm).ok());
+            let dir = root.join(a.dir());
+            let schema = readme_frontmatter(&dir).and_then(|fm| parse_schema(&fm).ok());
             if schema.as_ref().is_some_and(|s| s.ended.is_some()) {
                 return None;
             }
@@ -75,6 +90,7 @@ fn box_rows(root: &Path) -> Vec<BoxRow> {
                 address: a.to_string(),
                 key: a.collection.to_string(),
                 template: schema.and_then(|s| s.template_name),
+                entries: entry_count(&dir),
             })
         })
         .collect();
@@ -132,6 +148,32 @@ mod tests {
         assert_eq!(s.boxes[0].template, None);
         assert_eq!(s.boxes[1].key, "bugs");
         assert_eq!(s.boxes[1].template.as_deref(), Some("issues"));
+    }
+
+    #[test]
+    fn counts_the_entry_files_directly_in_a_collection() {
+        let d = tempfile::tempdir().unwrap();
+        write(d.path(), "docs/boxes/work/a/README.md", &readme(""));
+        for rel in ["one.md", "two.md", "notes.txt", "noext", "sub/nested.md"] {
+            write(d.path(), &format!("docs/boxes/work/a/{rel}"), "x");
+        }
+        std::fs::create_dir_all(d.path().join("docs/boxes/work/a/dir.md")).unwrap();
+        write(d.path(), "docs/boxes/work/b/readme.md", &readme(""));
+        let s = gather(d.path());
+        let counts: Vec<usize> = s.boxes.iter().map(|b| b.entries).collect();
+        assert_eq!(counts, [2, 0]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_entry_is_not_counted() {
+        let d = tempfile::tempdir().unwrap();
+        write(d.path(), "docs/boxes/work/a/readme.md", &readme(""));
+        write(d.path(), "outside/x.md", "x");
+        let dir = d.path().join("docs/boxes/work/a");
+        std::os::unix::fs::symlink(d.path().join("outside/x.md"), dir.join("file.md")).unwrap();
+        std::os::unix::fs::symlink(d.path().join("outside"), dir.join("folder.md")).unwrap();
+        assert_eq!(gather(d.path()).boxes[0].entries, 0);
     }
 
     #[test]

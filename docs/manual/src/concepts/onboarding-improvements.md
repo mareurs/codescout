@@ -44,7 +44,9 @@ optional parameter, `repo_name`, and no `force`: a project is onboarded once.
 
 The instructions an agent receives at session start carry a generated
 **project map**: the boxes and the memories of the project, rendered from
-the repository. Nothing
+the repository. It has a row
+for bugs, decisions and frictions, and one row that counts the other
+collections and names the largest of them when they fit. Nothing
 stored in `.codescout/project.toml` ages, so no version counter, no
 regenerated system prompt and no `refresh_prompt` parameter exist.
 
