@@ -32,13 +32,9 @@ A line earns residency here only if a session that never opens another doc would
 
 The laws for reading a green or red result → [`docs/conventions/testing-discipline.md`](docs/conventions/testing-discipline.md); their derivations → [`docs/conventions/what-green-is-evidence-for.md`](docs/conventions/what-green-is-evidence-for.md). Run mutation tests with `./scripts/mutation-probe.sh` (probe entry in `quality/probes`).
 
-## Bug Tracking
+## Language
 
-Every bug noticed during work is one entry of the bugs box. `codescout box bugs` shows how to add one; its readme alone holds the entry rules, and `get_guide` guides stay repo-neutral (a test enforces it and names the remedy). Search first: `codescout box bugs find "<words>"`. Older bugs stay in `docs/issues/`.
-
-## Session Intelligence Trackers
-
-Every tracker prefix, with its file, append call and promotion path → [`docs/TAXONOMY.md`](docs/TAXONOMY.md). Trackers are boxes (`codescout box`); the box card and the citation grammar → `get_guide("box")`. Write trackers, issues, bugs, memories, prompts and every other text of this repository in English, whatever language the conversation uses.
+Write trackers, issues, bugs, memories, prompts and every other text of this repository in English, whatever language the conversation uses.
 
 ## Git Workflow
 
@@ -67,12 +63,6 @@ The prompt surfaces (the `src/prompts/` ones and `.codescout/system-prompt.md`),
 ## Companion Plugin: codescout-companion
 
 `codescout-companion` (`../claude-plugins/codescout-companion/`) is always active here, and its hooks print `[cs-hint]` advisories. Hook inventory and cross-repo flow → [`docs/architecture/companion-plugin.md`](docs/architecture/companion-plugin.md).
-
-## Boxes
-
-A box is a folder that teaches its own use. Run `codescout box` for the state, and `codescout box <key>` before working in a box. The harness index: [`.codescout/harness.md`](.codescout/harness.md).
-
-A verb is code this repository maintains: it has a test, changes with its box, and goes when nothing uses it (`harness.md`, "Add a verb"). After you move documents, repoint their citations, dry run first: `codescout box repoint '<json>'` for catalog documents, `scripts/repoint_files.py` for other tracked files.
 
 ## Docs
 

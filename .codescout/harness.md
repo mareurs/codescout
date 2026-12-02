@@ -72,6 +72,8 @@ A bundle that sits inside the repository outside `.codescout/box/templates` has 
 A singleton template of a repository needs `.codescout/box/templates` under `exclude` in `key-space.toml`.
 A collection owns its readme and its verbs from then on: a change to the template changes no collection that exists. To move a collection to a newer template, the template author ships a migration script and runs it with `codescout py <script>`; it checks `template_version`, rewrites the readme through the door and the verbs as files, and sets the new version.
 
+After you move documents without `codescout box mv`, repoint their citations, dry run first: `codescout box repoint '<json>'` for catalog documents, `scripts/repoint_files.py` for other tracked files.
+
 ## Add a verb
 
 1. Write `<verb>.py` in a `scripts/` folder: `docs/boxes/<box>/<collection>/scripts/` (a collection verb), `docs/boxes/<box>/scripts/` (a box verb) or `docs/boxes/scripts/` (a root verb, for work that belongs to no one box, such as `repoint` and `measure`). `scripts/` may hold any file the verbs read; only a `.py` file directly in it is a verb. `scripts` is a reserved key; `tests` is not. The verb's name must not be a core name (the fifteen of the card); `check.py` in a collection's (or the root's) `scripts/` folder is the one core-named script that runs, after the core `check`; a core-named script in a box's `scripts/` never runs. The first line of its module docstring is the description that `codescout box <box>/<collection>` prints.

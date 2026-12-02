@@ -431,7 +431,7 @@ What stays as it is:
 - Code, identifiers, commands, paths and error text are quoted exactly, in whatever language they are in.
 - A quotation of the user may keep its original language. Mark it as a quotation and give the English reading beside it, so a search on the English wording still finds the entry.
 
-The one-line form of this rule is in `CLAUDE.md` § *Session Intelligence Trackers*, because a session that never opens this file would otherwise answer in the user's language.
+The one-line form of this rule is in `CLAUDE.md` § *Language*, because a session that never opens this file would otherwise answer in the user's language.
 
 ## Archive cadence
 

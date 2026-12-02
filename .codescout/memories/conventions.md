@@ -123,7 +123,7 @@ The static slice cap is **1900 characters** (`STATIC_SLICE_CHAR_BUDGET`), below 
 
 ## Bug Tracking
 
-Every noticed bug is one entry of the bugs box: `codescout box bugs` shows the open view and how to add one, and `codescout box bugs find "<words>"` searches first (CLAUDE.md § Bug Tracking). Bugs filed before 2026-11-22 stay files in `docs/issues/`.
+Every noticed bug is one entry of the bugs box: `codescout box bugs` shows the open view and how to add one, and `codescout box bugs find "<words>"` searches first; the box readme holds the entry rules. Bugs filed before 2026-11-22 stay files in `docs/issues/`.
 
 ## Commit Style
 
