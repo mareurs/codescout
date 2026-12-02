@@ -37,12 +37,12 @@ The direct run above. The codescout run: `references 52 LSP error (code -32603):
 
 ## Fix
 
-Not done. Options, not chosen: do not send `$/cancelRequest` to pyright (keep the pending-entry cleanup); or detach the cut requests instead of dropping them; or restart the server after the error. Each has a cost; the first needs a per-server flag.
+Partly done, commit `cd7a84e17`: the `uses` pass detaches a cut request (`tokio::spawn`, `timeout_at` on the handle) instead of dropping it, so the pass no longer sends a cancel. Still open: (1) the detached task reaches the 30 s timeout in `request_with_timeout` (`src/lsp/client.rs`, about line 1158), which sends `$/cancelRequest`; (2) every other drop path (an outer tool timeout, a cancelled tool call) still sends it; (3) nothing bounds or dedups detached work across calls. Not chosen yet: a per-server flag that suppresses `$/cancelRequest` for pyright, checked in `InFlightRequest::drop` and before the 30 s cancel; or a restart of the server after the error.
 
 ## Tests added
 
-None.
+For the partial fix: `a_request_cut_at_the_budget_is_not_dropped_so_no_cancel_reaches_the_server` (mock counter `references_dropped_unfinished`). It cannot see the client-level cancel of path (1).
 
 ## Resume
 
-Decide the fix with the user. A failing test first: a mock server that errors on a request after a cancel, and a check that the next `references` call still answers.
+Add the per-server flag. A failing test first, on the real `LspClient`: a mock server that errors on a request after a cancel, and a check that the next `references` call still answers.
