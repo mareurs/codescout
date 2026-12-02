@@ -272,6 +272,37 @@ pub(crate) fn current_caller() -> Option<String> {
     CALLER.try_with(|c| c.clone()).ok().flatten()
 }
 
+/// The agent behind a tool call, as far as the harness says who it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Caller {
+    /// The key this caller's project root is stored and looked up under: the
+    /// stamped or recorded principal, else the OpenCode session id.
+    pub key: String,
+    /// Whether the caller is a subagent rather than a session's main agent.
+    pub is_subagent: bool,
+}
+
+tokio::task_local! {
+    /// Set by `CodeScoutServer::dispatch_tool_call` beside `CALLER`. Distinct from
+    /// it: `CALLER` falls back to the session's own id, while this is `None`
+    /// unless the call itself names its agent.
+    static AGENT_CALLER: Option<Caller>;
+}
+
+/// Run `future` with `caller` as [`current_agent_caller`].
+pub(crate) async fn scope_agent_caller<F: std::future::Future>(
+    caller: Option<Caller>,
+    future: F,
+) -> F::Output {
+    AGENT_CALLER.scope(caller, future).await
+}
+
+/// The [`Caller`] of the tool call this task is serving; `None` outside a call
+/// and when the call names no agent.
+pub fn current_agent_caller() -> Option<Caller> {
+    AGENT_CALLER.try_with(|c| c.clone()).ok().flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

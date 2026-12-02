@@ -6,6 +6,7 @@ pub(crate) mod build_check;
 mod declared_member_tests;
 #[cfg(test)]
 mod existing_root_tests;
+mod principal_roots;
 mod project_sync;
 mod write_guard;
 pub(crate) use project_sync::{BeginRefusal, ProjectSyncJob};
@@ -67,6 +68,9 @@ pub struct Agent {
     /// Per-session dedup for library nudge hints (e.g. "index this library").
     /// Wrapped in Arc so Agent remains Clone.
     pub nudged_libraries: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    /// caller key -> the project root that caller's unpinned calls resolve to. See
+    /// [`principal_roots`][crate::agent::principal_roots].
+    principal_roots: Arc<std::sync::Mutex<HashMap<String, PathBuf>>>,
     /// Limits concurrent embedding API calls to avoid overwhelming the embedding server.
     pub embedding_semaphore: Arc<tokio::sync::Semaphore>,
     /// Per-library indexing state (Idle / FetchingSources / Indexing / Done / Failed).
@@ -747,6 +751,32 @@ pub(crate) fn bounded_for_message(s: &str) -> String {
     out
 }
 
+/// What a refusal calls the root a subagent's call was given in place of a pin.
+pub(crate) const CALLER_ROOT: &str = "this subagent's activated root";
+
+/// [`pin_resolution_refusal`] for a call that carried no pin and was given its caller's own
+/// root. It never falls back to the default project.
+pub(crate) fn caller_root_refusal(root: &Path, e: anyhow::Error) -> crate::tools::RecoverableError {
+    let message = match e.downcast::<crate::tools::RecoverableError>() {
+        // From `existing_project_dir`, which already names the root.
+        Ok(refusal) => refusal.message,
+        Err(e) => {
+            // A config failure is shown as its file only, never what is in it.
+            let why = match config_load_failure(&e) {
+                Some(config) => config.to_string(),
+                None => bounded_for_message(&format!("{e:#}")),
+            };
+            let shown = bounded_for_message(&root.display().to_string());
+            format!("{CALLER_ROOT} '{shown}' could not be used: {why}")
+        }
+    };
+    crate::tools::RecoverableError::with_hint(
+        message,
+        "Activate an existing project with workspace(action=\"activate\", path=...), or pass \
+         workspace= on the call. The call did not run on another project.",
+    )
+}
+
 /// The recoverable refusal for a pin whose project could not be made resident, whatever the
 /// route: the dispatch check, `ensure_resident` inside a tool body and the write gate all use
 /// it, so the same failure reads the same on every path.
@@ -1148,6 +1178,7 @@ impl Agent {
             })),
             indexing: Arc::new(std::sync::Mutex::new(IndexingState::Idle)),
             nudged_libraries: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
+            principal_roots: Arc::new(std::sync::Mutex::new(HashMap::new())),
             embedding_semaphore: Arc::new(tokio::sync::Semaphore::new(2)),
             library_index_states: Arc::new(std::sync::Mutex::new(HashMap::new())),
             active_sync_abort: Arc::new(std::sync::Mutex::new(None)),

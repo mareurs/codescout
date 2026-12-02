@@ -1903,6 +1903,8 @@ impl CodeScoutServer {
         // conversation key, for the same reason: `req.arguments` moves next.
         let asserted_tool_use_id =
             crate::tools::session_key::tool_use_id_from_meta(req.meta.as_ref().map(|m| &m.0));
+        let opencode_session =
+            crate::tools::session_key::opencode_session_from_meta(req.meta.as_ref().map(|m| &m.0));
 
         let mut input: Value = Self::parse_input(req.arguments);
 
@@ -1937,6 +1939,20 @@ impl CodeScoutServer {
             .as_deref()
             .and_then(|p| p.split_once('/'))
             .map(|(_, agent)| agent.to_string());
+
+        // The agent behind this call, for its own project root below and for the tools
+        // (`session_key::current_agent_caller`). A principal wins; else the OpenCode
+        // session, which is a subagent when a link names its parent.
+        let agent_caller = match &asserted_principal {
+            Some(principal) => Some(crate::tools::session_key::Caller {
+                key: principal.clone(),
+                is_subagent: asserted_agent.is_some(),
+            }),
+            None => opencode_session.map(|session| crate::tools::session_key::Caller {
+                is_subagent: self.agent_records.parent_of(&session).is_some(),
+                key: session,
+            }),
+        };
 
         // The native Codex root the request itself carries, parsed once for the recorder (here
         // and in `refuse_pin`) and for the task-local scope below. It is per-call, unlike the
@@ -2029,7 +2045,7 @@ impl CodeScoutServer {
         // (see `refuse_pin`). The incident that found this was diagnosed from a usage row, and
         // a refused call that left none would have been invisible.
         // docs/issues/2026-10-18-a-workspace-pin-naming-a-path-that-does-not-exist-creates-a-project-there.md
-        let workspace_override = match Self::extract_workspace_override(&input) {
+        let mut workspace_override = match Self::extract_workspace_override(&input) {
             Ok(pin) => pin,
             Err(refusal) => {
                 return Exit::Recorded(
@@ -2047,13 +2063,46 @@ impl CodeScoutServer {
                 );
             }
         };
+        // With no pin, the caller's own root stands in for one, and everything below
+        // treats it as a pin: residency, the access gate, the write lock, the recorder.
+        // Not for `workspace(activate)`, which selects a project itself and is the way
+        // out of a root that no longer exists.
+        let is_activate = req.name == "workspace"
+            && input.get("action").and_then(Value::as_str) == Some("activate");
+        let mut from_caller_root = false;
+        if workspace_override.is_none() && !is_activate {
+            if let Some(caller) = &agent_caller {
+                workspace_override = self
+                    .agent
+                    .inherited_principal_root(&caller.key, |key| self.agent_records.parent_of(key))
+                    .await;
+                from_caller_root = workspace_override.is_some();
+            }
+        }
         if let Some(root) = workspace_override.as_deref() {
-            if let Err(e) = self.agent.ensure_resident(root.to_path_buf()).await {
+            // A resident entry outlives its directory, and `ensure_resident` says
+            // "workspace pin" of a missing one, so a caller's root is checked by name first.
+            let resident = async {
+                if from_caller_root {
+                    crate::agent::existing_project_dir(
+                        root.to_path_buf(),
+                        crate::agent::CALLER_ROOT,
+                    )?;
+                }
+                self.agent.ensure_resident(root.to_path_buf()).await
+            }
+            .await;
+            if let Err(e) = resident {
+                let refusal = if from_caller_root {
+                    crate::agent::caller_root_refusal(root, e)
+                } else {
+                    crate::agent::pin_resolution_refusal(root, e)
+                };
                 return Exit::Recorded(
                     self.refuse_pin(
                         &req.name,
                         &input,
-                        crate::agent::pin_resolution_refusal(root, e),
+                        refusal,
                         asserted_principal.as_deref(),
                         asserted_conversation.as_deref(),
                         native_root.as_deref(),
@@ -2296,6 +2345,8 @@ impl CodeScoutServer {
         );
 
         let tool_call_fut = crate::tools::session_key::scope_caller(caller, tool_call_fut);
+        let tool_call_fut =
+            crate::tools::session_key::scope_agent_caller(agent_caller, tool_call_fut);
 
         let tool_call_fut = crate::tools::invocation_context::scope(native, tool_call_fut);
 
@@ -11319,6 +11370,7 @@ mod tests {
     }
 
     include!("server/workspace_pin_tests.rs");
+    include!("server/principal_root_tests.rs");
 
     /// docs/issues/archive/2026-09-28-a-pinned-write-lifts-a-read-only-activation-for-every-caller.md
     /// (mechanism B, probe rows 5, 7 and 8).
