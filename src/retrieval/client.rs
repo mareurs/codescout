@@ -349,10 +349,18 @@ impl RetrievalClient {
     }
 
     pub async fn from_env(root: Option<&std::path::Path>) -> Result<Self> {
+        Self::from_env_on(root, VectorBackend::resolve()).await
+    }
+
+    /// Like [`Self::from_env`], but on a backend the caller names instead of the one the
+    /// environment selects. For a store whose location is part of its contract.
+    pub async fn from_env_on(
+        root: Option<&std::path::Path>,
+        backend: VectorBackend,
+    ) -> Result<Self> {
         let config = RetrievalConfig::from_env_and_project(root)?;
         // Backend selection (server Qdrant vs daemon-free sqlite-vec lite stack).
         // sqlite-vec never touches the network — no Qdrant connect probe.
-        let backend = VectorBackend::resolve();
         let lite = matches!(backend, VectorBackend::SqliteVec);
         let code_store: Arc<dyn CodeVectorStore> = match backend {
             VectorBackend::SqliteVec => {

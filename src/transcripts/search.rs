@@ -3,6 +3,7 @@
 use super::layout::{header_above, meta_path, Header, SessionMeta};
 use super::{Speaker, HARNESS, PROJECT_ID};
 use crate::retrieval::client::RetrievalClient;
+use crate::retrieval::code_store::VectorBackend;
 use crate::retrieval::search::{Hit, SearchOpts};
 use anyhow::Context;
 use serde::Serialize;
@@ -275,13 +276,19 @@ impl SearchOutcome {
     }
 }
 
+/// The client over the directory's own sqlite-vec store. The text copy lives there (the privacy
+/// contract), whatever backend the environment selects for other projects.
+async fn client_for(out: &Path) -> anyhow::Result<RetrievalClient> {
+    RetrievalClient::from_env_on(Some(out), VectorBackend::SqliteVec)
+        .await
+        .with_context(|| format!("{} is not a searchable index", out.display()))
+}
+
 pub async fn search(out: &Path, a: &SearchArgs) -> anyhow::Result<SearchOutcome> {
     if a.limit == 0 {
         return Ok(SearchOutcome::default());
     }
-    let client = RetrievalClient::from_env(Some(out))
-        .await
-        .with_context(|| format!("{} is not a searchable index", out.display()))?;
+    let client = client_for(out).await?;
     let mut opts = SearchOpts::new(pool_size(a));
     opts.overfetch = opts.limit; // the store fetches `overfetch` rows; `new` would double it past the ceiling
     opts.rerank = false;
@@ -399,6 +406,33 @@ mod tests {
             score: 0.5,
             rerank_score: None,
         }
+    }
+
+    /// The index is in the directory's own sqlite-vec store; an environment that selects Qdrant
+    /// for other projects must not move the search there (it then examined 0 chunks and said so
+    /// only in a note). Runs in a CHILD process so the backend variable is set without touching
+    /// the shared suite. Needs the HTTP embed transport: a build without it cannot construct a
+    /// client when an embedder url is configured, and the backend choice does not depend on it.
+    #[cfg(all(unix, feature = "remote-embed"))]
+    #[test]
+    fn the_client_uses_sqlite_vec_even_when_the_environment_selects_qdrant() {
+        crate::platform::test_child::run(
+            module_path!(),
+            "the_client_uses_sqlite_vec_even_when_the_environment_selects_qdrant",
+            &[("CODESCOUT_VECTOR_BACKEND", Some("qdrant"))],
+            || {
+                let dir = tempfile::tempdir().unwrap();
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                let client = rt.block_on(client_for(dir.path())).unwrap();
+                assert!(
+                    client.lite,
+                    "the transcripts client must be the sqlite-vec one"
+                );
+            },
+        );
     }
 
     #[test]

@@ -2,8 +2,19 @@
 
 use std::path::Path;
 
+use crate::retrieval::code_store::VectorBackend;
+
 /// Build or refresh the retrieval index of the project at `root`; returns the printed report.
 pub async fn index_project(root: &Path, force: bool) -> anyhow::Result<String> {
+    index_project_on(root, force, VectorBackend::resolve()).await
+}
+
+/// [`index_project`] on a named vector backend instead of the one the environment selects.
+pub async fn index_project_on(
+    root: &Path,
+    force: bool,
+    backend: VectorBackend,
+) -> anyhow::Result<String> {
     // Resolve project_id via Agent activation, then drive the
     // retrieval-stack sync directly. Mirrors the MCP `index(action='build')`
     // path (src/tools/semantic/index.rs), minus the background spawn.
@@ -16,7 +27,8 @@ pub async fn index_project(root: &Path, force: bool) -> anyhow::Result<String> {
     let project_id = crate::agent::workspace_member_id(root)
         .await
         .unwrap_or(project_id);
-    let client = crate::retrieval::client::RetrievalClient::from_env(Some(root)).await?;
+    let client =
+        crate::retrieval::client::RetrievalClient::from_env_on(Some(root), backend).await?;
     let opts = crate::retrieval::sync::SyncOpts {
         force_reindex: force,
         record_index_state: true,

@@ -209,7 +209,12 @@ pub async fn run(verb: Verb) -> anyhow::Result<()> {
             ensure_project(&out)?;
             let roots = default_roots();
             let (v, failed) = sync_and_index(&out, &roots, &filter, no_index, |o| async move {
-                crate::cli::index::index_project(&o, false).await
+                crate::cli::index::index_project_on(
+                    &o,
+                    false,
+                    crate::retrieval::code_store::VectorBackend::SqliteVec,
+                )
+                .await
             })
             .await?;
             print_json(&v)?;
