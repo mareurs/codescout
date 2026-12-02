@@ -33,10 +33,10 @@ pub enum Verb {
         /// Who typed it: `operator` or `agent`.
         #[arg(long)]
         speaker: Option<String>,
-        /// ISO date or time; matches from the start of the period given.
+        /// ISO date or time; inclusive of the whole period given.
         #[arg(long)]
         since: Option<String>,
-        /// ISO date or time; matches to the end of the period given.
+        /// ISO date or time; inclusive of the whole period given.
         #[arg(long)]
         until: Option<String>,
         /// Most hits to return.
@@ -67,12 +67,20 @@ pub fn output_dir() -> anyhow::Result<PathBuf> {
 /// `CODESCOUT_TRANSCRIPTS_ROOTS` (a path list), else the `projects` directories of the
 /// `.claude*` profiles in the home directory.
 pub fn default_roots() -> Vec<PathBuf> {
-    if let Some(v) = std::env::var_os("CODESCOUT_TRANSCRIPTS_ROOTS") {
-        return std::env::split_paths(&v).collect();
+    if let Some(r) = roots_from(std::env::var_os("CODESCOUT_TRANSCRIPTS_ROOTS").as_deref()) {
+        return r;
     }
     dirs::home_dir()
         .map(|h| default_roots_in(&h))
         .unwrap_or_default()
+}
+
+/// The non-empty entries of a roots variable's value; `None` when unset or all empty.
+fn roots_from(v: Option<&std::ffi::OsStr>) -> Option<Vec<PathBuf>> {
+    let r: Vec<PathBuf> = std::env::split_paths(v?)
+        .filter(|p| !p.as_os_str().is_empty())
+        .collect();
+    (!r.is_empty()).then_some(r)
 }
 
 /// The `projects` directory of each `.claude` or `.claude-*` entry of `home`, sorted.
@@ -113,22 +121,49 @@ pub fn ensure_project(out: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Extract, then index unless `no_index`. Returns the JSON to print and whether indexing failed;
+/// an index failure keeps what was extracted.
+async fn sync_and_index<F, Fut>(
+    out: &Path,
+    roots: &[PathBuf],
+    no_index: bool,
+    index: F,
+) -> anyhow::Result<(serde_json::Value, bool)>
+where
+    F: FnOnce(PathBuf) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<String>>,
+{
+    let report = sync_all(out, roots)?;
+    if no_index {
+        return Ok((
+            serde_json::json!({"extracted": report, "index": null}),
+            false,
+        ));
+    }
+    Ok(match index(out.to_path_buf()).await {
+        Ok(s) => (serde_json::json!({"extracted": report, "index": s}), false),
+        Err(e) => (
+            serde_json::json!({"extracted": report, "index": null, "error": format!("{e:#}")}),
+            true,
+        ),
+    })
+}
+
 pub async fn run(verb: Verb) -> anyhow::Result<()> {
     match verb {
         Verb::Sync { no_index } => {
             let out = output_dir()?;
             ensure_project(&out)?;
             let roots = default_roots();
-            let report = sync_all(&out, &roots)?;
-            let index = if no_index {
-                None
-            } else {
-                Some(crate::cli::index::index_project(&out, false).await?)
-            };
-            println!(
-                "{}",
-                serde_json::json!({"extracted": report, "index": index})
-            );
+            let (v, failed) = sync_and_index(&out, &roots, no_index, |o| async move {
+                crate::cli::index::index_project(&o, false).await
+            })
+            .await?;
+            println!("{v}");
+            // The report is already printed; `main` turns this error into exit status 1.
+            if failed {
+                anyhow::bail!("the index run failed after extraction; see `error` above");
+            }
         }
         Verb::Search {
             query,
@@ -195,6 +230,40 @@ mod tests {
         }
         assert_eq!(parse_speaker("robot"), None);
         assert_eq!(parse_speaker(""), None);
+    }
+
+    #[tokio::test]
+    async fn a_failed_index_still_prints_what_was_extracted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = tmp.path().join("out");
+        let root = tmp.path().join(".claude").join("projects");
+        std::fs::create_dir_all(root.join("proj")).unwrap();
+        let line = r#"{"type":"user","uuid":"00000001-0000-0000-0000-000000000000","timestamp":"2026-12-01T21:03:00.000Z","cwd":"/w","gitBranch":"main","origin":{"kind":"human"},"message":{"content":"typed text number one is long enough"}}"#;
+        std::fs::write(root.join("proj").join("s1.jsonl"), format!("{line}\n")).unwrap();
+        let (v, failed) = sync_and_index(&out, &[root], false, |_| async {
+            Err(anyhow::anyhow!("no embedder").context("index run"))
+        })
+        .await
+        .unwrap();
+        assert!(failed);
+        assert_eq!(v["extracted"]["turns_written"], 1);
+        assert!(v["index"].is_null());
+        assert_eq!(v["error"], "index run: no embedder");
+    }
+
+    #[test]
+    fn an_empty_roots_variable_falls_back_to_the_defaults() {
+        use std::ffi::OsStr;
+        assert_eq!(roots_from(None), None);
+        assert_eq!(roots_from(Some(OsStr::new(""))), None);
+        #[cfg(unix)]
+        {
+            assert_eq!(roots_from(Some(OsStr::new(":"))), None);
+            assert_eq!(
+                roots_from(Some(OsStr::new("/a::/b"))),
+                Some(vec![PathBuf::from("/a"), PathBuf::from("/b")])
+            );
+        }
     }
 
     #[test]
