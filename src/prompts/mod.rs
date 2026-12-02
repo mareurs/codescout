@@ -261,9 +261,10 @@ fn build_project_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
 /// overflows to the response channel when it does not fit, rather than being dropped. `Map`, the
 /// generated project map, stays for the same reason and overflows the same way, after the prompt.
 ///
-/// The names of the map are optional: when [`drop_plan`] would drop the named map and keeps the
-/// short one, the segment holds the short one. A map dropped in both forms stays named. Both
-/// channels read the segments from here, so they never disagree about the form.
+/// The names of the map are optional: the segment holds the short map when [`drop_plan`] drops
+/// more segments with the named one, so the names never cost any segment its place. When both
+/// forms cost the same drops, the named one stays. Both channels read the segments from here, so
+/// they never disagree about the form.
 fn persistent_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
     let mut segments: Vec<StatusSegment> = build_project_status_segments(status)
         .into_iter()
@@ -273,14 +274,13 @@ fn persistent_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
         .iter()
         .position(|s| s.priority == StatusPriority::Map);
     if let (Some(map), Some(at)) = (&status.map, map_at) {
-        let dropped = |segments: &[StatusSegment]| {
-            drop_plan(SERVER_INSTRUCTIONS, segments).is_some_and(|(dropped, _)| dropped[at])
+        let drops = |segments: &[StatusSegment]| {
+            drop_plan(SERVER_INSTRUCTIONS, segments).map_or(0, |(_, labels)| labels.len())
         };
-        if dropped(&segments) {
-            let named = std::mem::replace(&mut segments[at].text, map_text(&map.short));
-            if dropped(&segments) {
-                segments[at].text = named;
-            }
+        let with_names = drops(&segments);
+        let named = std::mem::replace(&mut segments[at].text, map_text(&map.short));
+        if with_names <= drops(&segments) {
+            segments[at].text = named;
         }
     }
     segments
@@ -1835,6 +1835,35 @@ mod tests {
             let block = build_status_response_block(&status, &[]).expect("a response block");
             assert!(!block.contains("Project map"), "{block}");
         }
+    }
+
+    /// The names cost no other segment its place: a prompt that fits beside the short map and
+    /// not beside the named one stays persistent, and the map goes without its names.
+    #[test]
+    fn a_prompt_that_fits_beside_the_short_map_is_not_pushed_out_by_the_names() {
+        let map = realistic_map();
+        let mut status = realistic_status(&map, "/home/marius/work/claude/codescout", None);
+        status.system_prompt = Some(String::new());
+        let empty: usize = persistent_status_segments(&status)
+            .iter()
+            .filter(|s| s.priority != StatusPriority::Map)
+            .map(|s| s.text.chars().count())
+            .sum();
+        // The largest prompt that fits beside the short map.
+        let room =
+            channel_budget(SERVER_INSTRUCTIONS) - empty - map_text(&map.short).chars().count();
+        let prompt = "z".repeat(room);
+        status.system_prompt = Some(prompt.clone());
+
+        let rendered = build_server_instructions(Some(&status));
+        assert!(rendered.contains(&prompt), "the prompt stays: {rendered}");
+        assert!(rendered.contains(&map.short), "short: {rendered}");
+        assert!(!rendered.contains("status trimmed"), "{rendered}");
+        let block = build_status_response_block(&status, &[]);
+        assert!(
+            !block.is_some_and(|b| b.contains("Project map") || b.contains(&prompt)),
+            "nothing overflows"
+        );
     }
 
     /// At every path length the two channels agree: the map is in exactly one of them, once,
