@@ -110,8 +110,9 @@ it, with no notice to a call already in flight.
 
 - **Claude Code (with this plugin) and OpenCode:** a subagent may call
   `workspace(action="activate")`. It moves only that subagent, and its later calls need no
-  `workspace=`. The response says `moved: this subagent`; `moved: every caller` means the server
-  did not know the caller and the move affected everyone.
+  `workspace=`. The response says `moved: this subagent`. A main agent always gets
+  `moved: every caller`; in a subagent's response it means the server did not know the caller and
+  the move affected everyone.
 - A subagent cannot move focus to a member of the current workspace; it passes `project_id=` or
   `workspace=`.
 - A subagent that never activates follows the main agent (in OpenCode, its parent).
