@@ -26,6 +26,7 @@ const MAX_RECORD_BYTES: u64 = 512;
 // cap-class: NOT_A_CAP — validates a file-name key; it truncates no returned content
 const MAX_KEY_BYTES: usize = 128;
 /// Records older than this are removed at server start.
+// cap-class: NOT_A_CAP — retention window for call records; it deletes bookkeeping files and no tool result reads it
 const MAX_RECORD_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Reader of the agent records. `dir` is the codescout state directory; `None`

@@ -1976,6 +1976,38 @@ async fn tag_external_path_returns_project_for_a_uri_spelled_internal_path() {
     assert_eq!(tag, "project");
 }
 
+/// A caller with a root of its own registers a discovered library there, not in the default.
+#[tokio::test]
+async fn tag_external_path_registers_in_the_callers_root() {
+    let (default_dir, other) = (tempdir().unwrap(), tempdir().unwrap());
+    for dir in [&default_dir, &other] {
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    }
+    let agent = Agent::new(Some(default_dir.path().to_path_buf()))
+        .await
+        .unwrap();
+    let root = std::fs::canonicalize(other.path()).unwrap();
+    agent.ensure_resident(root.clone()).await.unwrap();
+
+    let lib_dir = tempdir().unwrap();
+    std::fs::write(
+        lib_dir.path().join("Cargo.toml"),
+        "[package]\nname = \"fake_lib\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(lib_dir.path().join("src")).unwrap();
+    let lib_file = lib_dir.path().join("src").join("lib.rs");
+    std::fs::write(&lib_file, "pub fn hello() {}").unwrap();
+
+    let tag = tag_external_path(&lib_file, &root, &agent, Some(&root)).await;
+    assert_eq!(tag, "lib:fake_lib");
+
+    let registered =
+        |pin| agent.with_project_at(pin, |p| Ok(p.library_registry.lookup("fake_lib").is_some()));
+    assert!(registered(Some(root.as_path())).await.unwrap());
+    assert!(!registered(None).await.unwrap());
+}
+
 #[tokio::test]
 async fn tag_external_path_discovers_and_registers() {
     let dir = tempdir().unwrap();

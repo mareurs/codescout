@@ -1747,9 +1747,10 @@ async fn perform_full_onboarding(
     let (agent_prompt, subagent_prompt) = if workspace_mode {
         let libraries: Vec<crate::library::registry::LibraryEntry> = ctx
             .agent
-            .library_registry()
+            .with_project_at(ctx.workspace_override.as_deref(), |p| {
+                Ok(p.library_registry.all().to_vec())
+            })
             .await
-            .map(|r| r.all().to_vec())
             .unwrap_or_default();
         let mut system_prompt_draft = build_system_prompt_draft(
             &lang_list,
@@ -2160,6 +2161,43 @@ mod tests {
             )),
             workspace_override: None,
         }
+    }
+
+    /// The system prompt draft lists the libraries of the project onboarded, not the default's.
+    #[tokio::test]
+    async fn a_pinned_workspace_onboarding_drafts_the_pinned_projects_libraries() {
+        let (default_dir, pinned_dir) =
+            (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let pinned = std::fs::canonicalize(pinned_dir.path()).unwrap();
+        for member in ["alpha", "beta"] {
+            std::fs::create_dir_all(pinned.join(member)).unwrap();
+            std::fs::write(pinned.join(member).join("go.mod"), "module m\n").unwrap();
+        }
+        std::fs::create_dir_all(pinned.join(".codescout")).unwrap();
+        let mut ctx = project_ctx(default_dir.path()).await;
+        ctx.agent.ensure_resident(pinned.clone()).await.unwrap();
+        for (root, name) in [(None, "defaultlib"), (Some(pinned.as_path()), "pinnedlib")] {
+            ctx.agent
+                .with_project_at_mut(root, |p| {
+                    p.library_registry.register(
+                        name.to_string(),
+                        pinned.clone(),
+                        "rust".to_string(),
+                        crate::library::registry::DiscoveryMethod::Manual,
+                        true,
+                    );
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        }
+        ctx.workspace_override = Some(pinned.clone());
+
+        let out = perform_full_onboarding(pinned.clone(), &ctx).await.unwrap();
+
+        let prompt = out["subagent_prompt"].as_str().expect("workspace mode");
+        assert!(prompt.contains("pinnedlib"), "{prompt}");
+        assert!(!prompt.contains("defaultlib"), "{prompt}");
     }
 
     #[tokio::test]

@@ -484,6 +484,7 @@ fn table_project(dir: &std::path::Path, who: &str) {
     )
     .unwrap();
     std::fs::write(dir.join(format!("only-{who}.txt")), "x\n").unwrap();
+    member(dir, &format!("{who}member"));
     std::fs::write(
         dir.join("code.rs"),
         format!("pub fn shared() {{}}\n\npub fn {who}_only() {{}}\n"),
@@ -515,6 +516,12 @@ async fn every_path_tool_honours_the_callers_root() {
         "pub fn in_root_library() {}\n",
     )
     .unwrap();
+    // Discovery runs at activation, so the default is activated again to find its member.
+    server
+        .agent
+        .activate(dir.path().to_path_buf(), None)
+        .await
+        .unwrap();
     server.agent.ensure_resident(root.clone()).await.unwrap();
     server
         .agent
@@ -586,6 +593,13 @@ async fn every_path_tool_honours_the_callers_root() {
             serde_json::json!({"action": "status"}),
             "root-workspace",
             "default-workspace",
+        ),
+        // The project list, which is read apart from the workspace name.
+        (
+            "workspace",
+            serde_json::json!({"action": "status"}),
+            "rootmember",
+            "defaultmember",
         ),
     ] {
         let text = call(tool, arguments).await;
