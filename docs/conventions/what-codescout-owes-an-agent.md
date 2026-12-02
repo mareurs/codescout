@@ -22,7 +22,7 @@ Figures marked *usage* come from `.codescout/usage.db` of this checkout, `client
 
 **Each call leaves a row, and a gap in the rows is reported as a gap.** *Usage:* 56,964 of 58,913 `run_command` rows (97%) hold the exit code. A rate quoted from `usage.db` names its window and its filter.
 
-**codescout makes no choice that leaves the machine or costs money without an answer from the user.** The value it writes is the value it recommended, and both are local unless the user said otherwise. Broken today: [[2026-12-01-onboarding-writes-a-hosted-embedding-model-nobody-chose]].
+**codescout makes no choice that leaves the machine or costs money without an answer from the user.** The value it writes is the value it recommended, and both are local unless the user said otherwise.
 
 ## Context
 
@@ -38,10 +38,18 @@ Figures marked *usage* come from `.codescout/usage.db` of this checkout, `client
 
 **No tool waits for onboarding.** Verified 2026-12-01 on a fresh repository: all LSP tools were listed before `onboarding()`.
 
-**The agent that talks to the user asks the questions; the subagent only explores.** Broken today: [[2026-12-01-the-onboarding-prompt-asks-the-user-five-times-and]].
+**The agent that talks to the user asks the questions, once; a subagent never waits for an answer.**
 
 **A memory holds what the code and the docs do not say.** `language-patterns` holds general advice for each language, which a current model knows. *Usage*, actors with at least 20 calls: 42 of 107 main sessions (39%) and 14 of 182 subagents (8%) read a memory; 3 of the 107 read `architecture`. An earlier window gave 63.8% and 8.9% ([[2026-11-23-baseline-memories-are-read-by-name-at-session-start-and]]). The topics read most hold the state of a work stream. Nobody measured whether a read changed a result.
 
-**The answer to "is this project onboarded" is one line.** Broken today: [[2026-12-01-onboarding-on-an-onboarded-project-prints-5-8-kb-and-lists]].
+**The answer to "is this project onboarded" is one line.**
 
-**The map comes from the repository, not from a file onboarding wrote.** On branch `feat/onboarding-generated-map` (not merged), the server renders a map of memory topics and box collections into the persistent instructions, and onboarding writes only `development-commands` and `gotchas`, with a config that never names a hosted, keyed or url option. On that branch the two "Broken today" lines above about the hosted embedding model and the onboarded-project answer no longer hold; the map's value is measured in `docs/evals/2026-12-01-onboarding-map-find-test-preregistration.md` (pilots only, N 8/9 without the map). The workspace onboarding prompt still names the removed `force` parameter.
+**The map comes from the repository, not from a file onboarding wrote.** The server renders a map of memory topics and box collections into the persistent instructions; onboarding writes only `development-commands` and `gotchas`, with a config that never names a hosted, keyed or url option. Its value is not shown: in two pilots a fresh agent without it found 8 of 9 facts (`docs/evals/2026-12-01-onboarding-map-find-test-preregistration.md`). The workspace onboarding prompt still names the `force` parameter, which no tool has ([[2026-12-01-the-workspace-onboarding-prompt-names-the-removed-force]]).
+
+## Generated text
+
+**Decoration never displaces content.** In the 2,048-character instructions channel, an optional part appears only when it costs no other part its place. The first version of the map's collection names would have pushed the whole map out of the channel in 4 of 10 linked worktrees (arithmetic from the real names and paths, 2026-12-02).
+
+**Generated output is checked on real data of more than one layout.** The map's rows matched three fixed collection names, so one measured project got no box row at all. Its size tests used short invented names and passed in a range real names never stay in.
+
+**Repository text does not enter the system prompt unchecked.** Only validated slugs and fixed labels reach the map; no title, summary or readme text. No figure.
