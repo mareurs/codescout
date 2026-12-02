@@ -1,6 +1,7 @@
 //! Parse Claude Code `.jsonl` session records into typed turns.
 
 use super::{Speaker, Turn};
+use std::path::PathBuf;
 
 /// Turns shorter than this (after stripping and trimming) are dropped.
 const MIN_CHARS: usize = 20;
@@ -95,6 +96,59 @@ pub fn parse_record(line: &str) -> Option<Turn> {
         git_branch: field("gitBranch"),
         text,
     })
+}
+
+/// One Claude Code session file found on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceFile {
+    pub profile: String,
+    pub project: String,
+    pub session_id: String,
+    pub path: PathBuf,
+}
+
+/// Find `*.jsonl` files directly inside each project directory of the
+/// given `.../projects` roots, sorted by path. The profile is the name of the
+/// root's parent directory. A root that cannot be read yields nothing.
+pub fn discover(roots: &[PathBuf]) -> Vec<SourceFile> {
+    let mut found = Vec::new();
+    for root in roots {
+        let profile = root
+            .parent()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let Ok(projects) = std::fs::read_dir(root) else {
+            continue;
+        };
+        for project in projects.flatten() {
+            let pdir = project.path();
+            if !pdir.is_dir() {
+                continue;
+            }
+            let project_name = project.file_name().to_string_lossy().into_owned();
+            let Ok(files) = std::fs::read_dir(&pdir) else {
+                continue;
+            };
+            for f in files.flatten() {
+                let path = f.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+                    continue;
+                }
+                let Some(stem) = path.file_stem() else {
+                    continue;
+                };
+                found.push(SourceFile {
+                    profile: profile.clone(),
+                    project: project_name.clone(),
+                    session_id: stem.to_string_lossy().into_owned(),
+                    path,
+                });
+            }
+        }
+    }
+    found.sort_by(|a, b| a.path.cmp(&b.path));
+    found
 }
 
 #[cfg(test)]
@@ -210,5 +264,33 @@ mod tests {
         assert!(parse_record("{not json").is_none());
         assert!(parse_record("").is_none());
         assert!(parse_record(r#"{"type":"summary"}"#).is_none());
+    }
+
+    #[test]
+    fn discover_finds_sources_under_projects_directories_sorted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root_b = tmp.path().join(".claude-b").join("projects");
+        let root_a = tmp.path().join(".claude").join("projects");
+        std::fs::create_dir_all(root_b.join("-p2")).unwrap();
+        std::fs::create_dir_all(root_a.join("-p1").join("nested")).unwrap();
+        std::fs::write(root_b.join("-p2").join("s2.jsonl"), "").unwrap();
+        std::fs::write(root_a.join("-p1").join("s1.jsonl"), "").unwrap();
+        std::fs::write(root_a.join("-p1").join("notes.txt"), "").unwrap();
+        std::fs::write(root_a.join("-p1").join("nested").join("deep.jsonl"), "").unwrap();
+        std::fs::write(root_a.join("loose.jsonl"), "").unwrap();
+        let missing = tmp.path().join("gone").join("projects");
+        let found = discover(&[root_b.clone(), root_a.clone(), missing]);
+        let got: Vec<(String, String, String)> = found
+            .iter()
+            .map(|s| (s.profile.clone(), s.project.clone(), s.session_id.clone()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (".claude".into(), "-p1".into(), "s1".into()),
+                (".claude-b".into(), "-p2".into(), "s2".into()),
+            ]
+        );
+        assert_eq!(found[0].path, root_a.join("-p1").join("s1.jsonl"));
     }
 }

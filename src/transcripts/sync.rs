@@ -1,0 +1,548 @@
+//! Incremental sync of Claude Code sessions into segment files.
+
+use super::claude_code::{discover, parse_record, SourceFile};
+use super::layout::{meta_path, render_turn, segment_path, SessionMeta, TURNS_PER_SEGMENT};
+use anyhow::Context;
+use std::collections::HashSet;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+/// What one sync run did.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SyncReport {
+    pub sources: usize,
+    pub turns_written: usize,
+    /// Lines that are not valid JSON.
+    pub skipped_lines: usize,
+    pub skipped_sources: usize,
+    pub rebuilt: usize,
+}
+
+impl SyncReport {
+    fn add(&mut self, o: &SyncReport) {
+        self.sources += o.sources;
+        self.turns_written += o.turns_written;
+        self.skipped_lines += o.skipped_lines;
+        self.skipped_sources += o.skipped_sources;
+        self.rebuilt += o.rebuilt;
+    }
+}
+
+fn create_dirs(dir: &Path) -> std::io::Result<()> {
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o700);
+    }
+    b.create(dir)
+}
+
+fn open_append(path: &Path) -> std::io::Result<std::fs::File> {
+    if let Some(dir) = path.parent() {
+        create_dirs(dir)?;
+    }
+    let mut o = std::fs::OpenOptions::new();
+    o.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    o.open(path)
+}
+
+/// Write `bytes` to a temporary file next to `path`, then rename it over `path`.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    create_dirs(dir)?;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = dir.join(format!(".{name}.tmp"));
+    let _ = std::fs::remove_file(&tmp);
+    let mut o = std::fs::OpenOptions::new();
+    o.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let mut f = o.open(&tmp)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, path)
+}
+
+fn bad_name(s: &str) -> bool {
+    s.is_empty() || s.contains('/') || s.contains('\\') || s == ".."
+}
+
+/// Delete `<session_id>.NNNN.md` files of one session in a project directory.
+fn delete_segments(dir: &Path, session_id: &str) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let prefix = format!("{session_id}.");
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let is_segment = name
+            .strip_prefix(&prefix)
+            .and_then(|r| r.strip_suffix(".md"))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()));
+        if is_segment {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// Bring the segments and the sidecar of one session up to date with its source.
+pub fn sync_source(
+    out: &Path,
+    src: &SourceFile,
+    global_seen: &mut HashSet<String>,
+) -> anyhow::Result<SyncReport> {
+    let mut report = SyncReport::default();
+    if bad_name(&src.profile) || bad_name(&src.project) || bad_name(&src.session_id) {
+        report.skipped_sources = 1;
+        return Ok(report);
+    }
+    let mpath = meta_path(out, &src.profile, &src.session_id);
+    let mut meta = match std::fs::read_to_string(&mpath) {
+        Ok(s) => match serde_json::from_str::<SessionMeta>(&s) {
+            Ok(m) => m,
+            Err(_) => {
+                report.skipped_sources = 1;
+                return Ok(report);
+            }
+        },
+        Err(_) => SessionMeta::default(),
+    };
+
+    let bytes = match read_from(&src.path, meta.source_offset) {
+        Some(b) => b,
+        None => {
+            report.skipped_sources = 1;
+            return Ok(report);
+        }
+    };
+    let (size, tail) = bytes;
+    let seg_dir = segment_path(out, &src.profile, &src.project, &src.session_id, 1)
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let mut changed = false;
+    if size < meta.source_offset {
+        delete_segments(&seg_dir, &src.session_id);
+        for u in &meta.seen_uuids {
+            global_seen.remove(u);
+        }
+        meta = SessionMeta::default();
+        report.rebuilt = 1;
+        changed = true;
+    }
+
+    let mut consumed = 0usize;
+    let mut open: Option<(usize, std::fs::File)> = None;
+    while let Some(nl) = tail[consumed..].iter().position(|&b| b == b'\n') {
+        let raw = &tail[consumed..consumed + nl];
+        consumed += nl + 1;
+        let line = String::from_utf8_lossy(raw);
+        if serde_json::from_str::<serde::de::IgnoredAny>(&line).is_err() {
+            report.skipped_lines += 1;
+            continue;
+        }
+        let Some(turn) = parse_record(&line) else {
+            continue;
+        };
+        if global_seen.contains(&turn.uuid) {
+            continue;
+        }
+        let in_last = if meta.segments > 0 {
+            meta.turns - TURNS_PER_SEGMENT * (meta.segments - 1)
+        } else {
+            TURNS_PER_SEGMENT
+        };
+        if in_last >= TURNS_PER_SEGMENT {
+            meta.segments += 1;
+        }
+        let n = meta.segments;
+        if open.as_ref().map(|(k, _)| *k) != Some(n) {
+            let p = segment_path(out, &src.profile, &src.project, &src.session_id, n);
+            let f = open_append(&p).with_context(|| format!("open {}", p.display()))?;
+            open = Some((n, f));
+        }
+        if let Some((_, f)) = open.as_mut() {
+            f.write_all(render_turn(&turn).as_bytes())
+                .context("write segment")?;
+        }
+        meta.turns += 1;
+        if meta.first_ts.is_empty() {
+            meta.first_ts = turn.timestamp.clone();
+        }
+        meta.last_ts = turn.timestamp.clone();
+        meta.cwd = turn.cwd.clone();
+        meta.git_branch = turn.git_branch.clone();
+        global_seen.insert(turn.uuid.clone());
+        meta.seen_uuids.push(turn.uuid);
+        report.turns_written += 1;
+    }
+    drop(open);
+
+    if consumed > 0 {
+        changed = true;
+    }
+    if changed {
+        meta.harness = "claude-code".into();
+        meta.profile = src.profile.clone();
+        meta.project = src.project.clone();
+        meta.session_id = src.session_id.clone();
+        meta.source_path = src.path.display().to_string();
+        meta.source_offset += consumed as u64;
+        let json = serde_json::to_vec_pretty(&meta)?;
+        write_atomic(&mpath, &json).with_context(|| format!("write {}", mpath.display()))?;
+    }
+    Ok(report)
+}
+
+/// The file's length, and its bytes from `offset` (the whole file when the
+/// file is shorter). `None` when it cannot be read.
+fn read_from(path: &Path, offset: u64) -> Option<(u64, Vec<u8>)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    let size = f.metadata().ok()?.len();
+    let mut buf = Vec::new();
+    if size >= offset {
+        f.seek(SeekFrom::Start(offset)).ok()?;
+    }
+    f.read_to_end(&mut buf).ok()?;
+    Some((size, buf))
+}
+
+fn collect_sidecars(dir: &Path, seen: &mut HashSet<String>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            collect_sidecars(&p, seen);
+        } else if let Ok(s) = std::fs::read_to_string(&p) {
+            if let Ok(m) = serde_json::from_str::<SessionMeta>(&s) {
+                seen.extend(m.seen_uuids);
+            }
+        }
+    }
+}
+
+/// Sync every session found under the given `.../projects` roots.
+pub fn sync_all(out: &Path, roots: &[PathBuf]) -> anyhow::Result<SyncReport> {
+    let mut seen = HashSet::new();
+    collect_sidecars(&out.join(".meta"), &mut seen);
+    let mut total = SyncReport::default();
+    for src in discover(roots) {
+        let r = sync_source(out, &src, &mut seen)?;
+        total.add(&r);
+        total.sources += 1;
+    }
+    Ok(total)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transcripts::claude_code::{discover, SourceFile};
+    use crate::transcripts::layout::{meta_path, segment_path, SessionMeta};
+    use std::collections::HashSet;
+    use std::path::{Path, PathBuf};
+
+    fn rec(uuid: &str, kind: &str, n: usize) -> String {
+        let origin = if kind == "user" {
+            r#""origin":{"kind":"human"},"#
+        } else {
+            ""
+        };
+        format!(
+            r#"{{"type":"{kind}","uuid":"{uuid}","timestamp":"2026-12-01T21:03:{:02}.000Z","cwd":"/w","gitBranch":"main",{origin}"message":{{"content":"typed text number {n} is long enough"}}}}"#,
+            n % 60
+        )
+    }
+
+    fn lines(range: std::ops::Range<usize>) -> String {
+        let mut s = String::new();
+        for i in range {
+            let kind = if i % 2 == 0 { "user" } else { "assistant" };
+            s.push_str(&rec(
+                &format!("{i:08x}-0000-0000-0000-000000000000"),
+                kind,
+                i,
+            ));
+            s.push('\n');
+        }
+        s
+    }
+
+    struct Env {
+        _tmp: tempfile::TempDir,
+        out: PathBuf,
+        root: PathBuf,
+    }
+
+    fn env() -> Env {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = tmp.path().join("out");
+        let root = tmp.path().join(".claude").join("projects");
+        std::fs::create_dir_all(root.join("proj")).unwrap();
+        Env {
+            _tmp: tmp,
+            out,
+            root,
+        }
+    }
+
+    impl Env {
+        fn src(&self, name: &str) -> PathBuf {
+            self.root.join("proj").join(format!("{name}.jsonl"))
+        }
+        fn seg(&self, name: &str, n: usize) -> PathBuf {
+            segment_path(&self.out, ".claude", "proj", name, n)
+        }
+        fn meta(&self, name: &str) -> SessionMeta {
+            let p = meta_path(&self.out, ".claude", name);
+            serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
+        }
+        fn sync(&self) -> SyncReport {
+            sync_all(&self.out, std::slice::from_ref(&self.root)).unwrap()
+        }
+    }
+
+    #[test]
+    fn a_first_sync_writes_segments_and_a_sidecar() {
+        let e = env();
+        let text = lines(0..4);
+        std::fs::write(e.src("s1"), &text).unwrap();
+        let r = e.sync();
+        assert_eq!(
+            r,
+            SyncReport {
+                sources: 1,
+                turns_written: 4,
+                ..Default::default()
+            }
+        );
+        let seg = std::fs::read_to_string(e.seg("s1", 1)).unwrap();
+        assert_eq!(seg.matches("\n## 2026-12-01T21:03:").count() + 1, 4);
+        assert!(seg.starts_with("## 2026-12-01T21:03:00 operator 00000000\n\n"));
+        assert!(seg.contains("## 2026-12-01T21:03:01 agent 00000001\n"));
+        let m = e.meta("s1");
+        assert_eq!(m.harness, "claude-code");
+        assert_eq!(
+            (m.profile.as_str(), m.project.as_str()),
+            (".claude", "proj")
+        );
+        assert_eq!(m.session_id, "s1");
+        assert_eq!(m.turns, 4);
+        assert_eq!(m.segments, 1);
+        assert_eq!(m.source_offset, text.len() as u64);
+        assert_eq!(m.seen_uuids.len(), 4);
+        assert_eq!(m.cwd, "/w");
+        assert_eq!(m.git_branch, "main");
+        assert_eq!(m.first_ts, "2026-12-01T21:03:00.000Z");
+        assert_eq!(m.last_ts, "2026-12-01T21:03:03.000Z");
+        assert_eq!(m.source_path, e.src("s1").display().to_string());
+        let mode = |p: &Path| {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+        };
+        assert_eq!(mode(&e.seg("s1", 1)), 0o600);
+        assert_eq!(mode(e.seg("s1", 1).parent().unwrap()), 0o700);
+    }
+
+    #[test]
+    fn a_second_sync_on_unchanged_sources_writes_nothing() {
+        let e = env();
+        std::fs::write(e.src("s1"), lines(0..4)).unwrap();
+        e.sync();
+        let seg_before = std::fs::read(e.seg("s1", 1)).unwrap();
+        let meta_file = meta_path(&e.out, ".claude", "s1");
+        let meta_before = std::fs::read(&meta_file).unwrap();
+        let mtime = std::fs::metadata(&meta_file).unwrap().modified().unwrap();
+        let r = e.sync();
+        assert_eq!(
+            r,
+            SyncReport {
+                sources: 1,
+                ..Default::default()
+            }
+        );
+        assert_eq!(std::fs::read(e.seg("s1", 1)).unwrap(), seg_before);
+        assert_eq!(std::fs::read(&meta_file).unwrap(), meta_before);
+        assert_eq!(
+            std::fs::metadata(&meta_file).unwrap().modified().unwrap(),
+            mtime
+        );
+    }
+
+    #[test]
+    fn an_appended_source_adds_only_the_new_turns() {
+        let e = env();
+        std::fs::write(e.src("s1"), lines(0..3)).unwrap();
+        e.sync();
+        let first = std::fs::read_to_string(e.seg("s1", 1)).unwrap();
+        let mut all = lines(0..3);
+        all.push_str(&lines(3..5));
+        std::fs::write(e.src("s1"), &all).unwrap();
+        let r = e.sync();
+        assert_eq!(r.turns_written, 2);
+        let now = std::fs::read_to_string(e.seg("s1", 1)).unwrap();
+        assert!(now.starts_with(&first));
+        assert!(now.len() > first.len());
+        assert!(now.contains(" 00000004\n"));
+        let m = e.meta("s1");
+        assert_eq!(m.turns, 5);
+        assert_eq!(m.source_offset, all.len() as u64);
+    }
+
+    #[test]
+    fn the_201st_turn_opens_segment_0002() {
+        let e = env();
+        std::fs::write(e.src("s1"), lines(0..201)).unwrap();
+        let r = e.sync();
+        assert_eq!(r.turns_written, 201);
+        let one = std::fs::read_to_string(e.seg("s1", 1)).unwrap();
+        let two = std::fs::read_to_string(e.seg("s1", 2)).unwrap();
+        assert_eq!(one.matches("\n\n## ").count() + 1, 200);
+        assert!(two.starts_with("## "));
+        assert!(two.contains(" 000000c8\n"));
+        assert_eq!(two.matches("## ").count(), 1);
+        assert!(!e.seg("s1", 3).exists());
+        let m = e.meta("s1");
+        assert_eq!((m.turns, m.segments), (201, 2));
+        // Appending more continues in segment 2.
+        let mut all = lines(0..201);
+        all.push_str(&lines(201..203));
+        std::fs::write(e.src("s1"), &all).unwrap();
+        e.sync();
+        let two = std::fs::read_to_string(e.seg("s1", 2)).unwrap();
+        assert_eq!(two.matches("## ").count(), 3);
+        assert!(!e.seg("s1", 3).exists());
+    }
+
+    #[test]
+    fn a_half_written_last_line_is_not_consumed() {
+        let e = env();
+        let complete = lines(0..2);
+        let third = rec("00000002-0000-0000-0000-000000000000", "user", 2);
+        let (head, tail) = third.split_at(30);
+        std::fs::write(e.src("s1"), format!("{complete}{head}")).unwrap();
+        let r = e.sync();
+        assert_eq!(r.turns_written, 2);
+        assert_eq!(r.skipped_lines, 0);
+        assert_eq!(e.meta("s1").source_offset, complete.len() as u64);
+        std::fs::write(e.src("s1"), format!("{complete}{head}{tail}\n")).unwrap();
+        let r = e.sync();
+        assert_eq!(r.turns_written, 1);
+        let seg = std::fs::read_to_string(e.seg("s1", 1)).unwrap();
+        assert_eq!(seg.matches(" 00000002\n").count(), 1);
+        assert_eq!(e.meta("s1").turns, 3);
+        assert_eq!(
+            e.meta("s1").source_offset,
+            (complete.len() + third.len() + 1) as u64
+        );
+    }
+
+    #[test]
+    fn a_source_shorter_than_its_offset_is_rebuilt() {
+        let e = env();
+        std::fs::write(e.src("s1"), lines(0..6)).unwrap();
+        e.sync();
+        let replacement = lines(10..12);
+        std::fs::write(e.src("s1"), &replacement).unwrap();
+        let r = e.sync();
+        assert_eq!(r.rebuilt, 1);
+        assert_eq!(r.turns_written, 2);
+        let seg = std::fs::read_to_string(e.seg("s1", 1)).unwrap();
+        assert_eq!(seg.matches("## ").count(), 2);
+        assert!(!seg.contains(" 00000000\n"));
+        let m = e.meta("s1");
+        assert_eq!(m.turns, 2);
+        assert_eq!(m.seen_uuids.len(), 2);
+        assert_eq!(m.source_offset, replacement.len() as u64);
+    }
+
+    #[test]
+    fn a_uuid_in_two_sources_is_written_once() {
+        let e = env();
+        std::fs::write(e.src("a"), lines(0..3)).unwrap();
+        std::fs::write(e.src("b"), lines(1..4)).unwrap();
+        let r = e.sync();
+        assert_eq!(r.sources, 2);
+        assert_eq!(r.turns_written, 4);
+        let a = std::fs::read_to_string(e.seg("a", 1)).unwrap();
+        let b = std::fs::read_to_string(e.seg("b", 1)).unwrap();
+        assert_eq!(a.matches("## ").count(), 3);
+        assert_eq!(b.matches("## ").count(), 1);
+        assert!(b.contains(" 00000003\n"));
+        // A later run seeds from the sidecars and still writes nothing twice.
+        let r = e.sync();
+        assert_eq!(r.turns_written, 0);
+    }
+
+    #[test]
+    fn a_malformed_line_and_an_unreadable_source_are_counted_not_fatal() {
+        let e = env();
+        let mut text = lines(0..1);
+        text.push_str("{not json\n");
+        text.push_str(&lines(1..2));
+        std::fs::write(e.src("s1"), &text).unwrap();
+        // A directory named like a source cannot be read as a file.
+        std::fs::create_dir_all(e.src("dir")).unwrap();
+        let r = e.sync();
+        assert_eq!(r.sources, 2);
+        assert_eq!(r.turns_written, 2);
+        assert_eq!(r.skipped_lines, 1);
+        assert_eq!(r.skipped_sources, 1);
+        assert_eq!(e.meta("s1").source_offset, text.len() as u64);
+    }
+
+    #[test]
+    fn a_root_that_does_not_exist_yields_no_sources() {
+        let e = env();
+        let gone = e.root.parent().unwrap().join("nope").join("projects");
+        assert!(discover(std::slice::from_ref(&gone)).is_empty());
+        let r = sync_all(&e.out, &[gone]).unwrap();
+        assert_eq!(r, SyncReport::default());
+    }
+
+    #[test]
+    fn a_source_with_a_path_separator_in_its_name_is_refused() {
+        let e = env();
+        std::fs::write(e.src("s1"), lines(0..2)).unwrap();
+        for (profile, project, id) in [
+            ("..", "proj", "s1"),
+            (".claude", "a/b", "s1"),
+            (".claude", "proj", "..\\x"),
+            (".claude", "", "s1"),
+            (".claude", "proj", ".."),
+        ] {
+            let src = SourceFile {
+                profile: profile.into(),
+                project: project.into(),
+                session_id: id.into(),
+                path: e.src("s1"),
+            };
+            let mut seen = HashSet::new();
+            let r = sync_source(&e.out, &src, &mut seen).unwrap();
+            assert_eq!(
+                r,
+                SyncReport {
+                    skipped_sources: 1,
+                    ..Default::default()
+                },
+                "{profile}/{project}/{id}"
+            );
+            assert!(seen.is_empty());
+        }
+        assert!(!e.out.exists());
+    }
+}

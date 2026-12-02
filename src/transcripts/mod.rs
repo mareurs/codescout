@@ -2,6 +2,7 @@
 
 pub mod claude_code;
 pub mod layout;
+pub mod sync;
 
 /// Who typed a turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
