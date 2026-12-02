@@ -12,7 +12,8 @@ call instead.
   other path must be an existing directory, else a `RecoverableError`.
 - Prewarms LSP in the background, registers dependencies for cross-project navigation, and
   returns `project_hints` (language, manifest, entry points, build commands).
-- Its response carries `[codescout] paths are relative to <root>`; later responses omit it.
+- The main agent's response carries `[codescout] paths are relative to <root>`; later responses
+  omit it. A subagent's activate response carries no such line.
 - Guide hints: with the companion hook, a same-project activation keeps the set of guides
   already delivered. A genuine project switch and a server restart send a short reminder, not
   the whole `project-activation-bootstrap` guide; a switch back to the home project sends nothing.
@@ -35,8 +36,10 @@ Path fields resolve against the active or pinned root; root-valued fields
 
 - Claude Code (with the companion plugin) and OpenCode: a subagent may `activate`. It moves only
   that subagent, and its later calls need no `workspace=`. The response says `moved: this
-  subagent`. `moved: every caller` means the server did not know the caller and the move affected
+  subagent`. A subagent that reads `moved: every caller` was not identified: the move affected
   everyone.
+- A server restart drops subagent roots, and unpinned calls then resolve to the main agent's
+  project: activate again.
 - A subagent cannot move focus to a member of the current workspace; pass `project_id=` or
   `workspace=`.
 - A subagent that never activates follows the main agent (in OpenCode, its parent).

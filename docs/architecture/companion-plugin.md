@@ -125,7 +125,8 @@ restore the home project before finishing the turn. Full rules: `get_guide("work
 `docs/plans/2026-05-30-per-request-workspace-pinning.md` § Risks). Concurrent callers that share
 the default and need different roots must pin every call; unpinned calls race on the one
 default and the server will not arbitrate. The server's two softer answers both depend on the
-principal stamp this plugin's `principal-stamp.mjs` writes: the activate response warns the
+caller identity this plugin supplies (in Claude Code, the call record `agent_calls/<tool_use_id>`
+written for a subagent's call, not `principal-stamp.mjs`): the activate response warns the
 switcher, and the first unpinned call of any other principal after the default leaves home
 carries a `_workspace_notice` naming the mover (`Agent::displaced_default_notice`). Without
 this plugin both are silent, because a parent and its subagents then look like one caller.

@@ -278,13 +278,13 @@ pub(crate) fn build_system_prompt_draft(
         draft.push_str("**Cross-project navigation:**\n");
         draft.push_str("- **Quick lookups** (1–3 calls): pass `project_id=\"<id>\"` to scope the call — no state change.\n");
         draft.push_str("- **Sustained exploration** (reading memories, semantic search, many tool calls): \
-                         use `workspace(action=\"activate\", path=\"<id>\")`, but **always `workspace(action=\"activate\")` back to your original \
+                         use `workspace(action=\"activate\", path=\"<id>\")` (main agent only: a subagent cannot activate a member by id and passes `project_id=`), but **always `workspace(action=\"activate\")` back to your original \
                          project when done.** Forgetting to return leaves all subsequent tool calls operating \
                          against the wrong project.\n");
         draft.push_str("- **Subagents:** where the server knows the caller (Claude Code with the \
                          companion plugin, OpenCode), a subagent's activate moves only that subagent. \
-                         If a response says `moved: every caller`, activate the original project again \
-                         before completing the task. In Codex pass `workspace=<absolute root>` on each call.\n\n");
+                         Unless the activate response says `moved: this subagent`, activate the original \
+                         project again before completing the task. In Codex pass `workspace=<absolute root>` on each call.\n\n");
         draft.push_str(
             "**Markdown files** (memories, plans, docs): \
              `read_file(\"path\")` returns the heading map; `read_file(\"path\", heading=\"## Section\")` returns one section.\n\n",
@@ -528,7 +528,7 @@ response with this structured summary:\n\n",
 informative but concise — aim for 300-500 tokens total.\n\n",
     );
     s.push_str(
-        "LAST ACTION: If an activate response said `moved: every caller`, call \
+        "LAST ACTION: Unless the activate response said `moved: this subagent`, call \
 workspace(action=\"activate\", path=<the original project root>) before returning.",
     );
     s

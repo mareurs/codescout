@@ -1413,10 +1413,10 @@ pub fn check_tool_access(
                      workspace='<absolute path of the project you meant>' on this call — every \
                      mutating tool takes it, and it resolves the project per-call. To lift the \
                      block here instead, call {} \
-                     — but that is process-wide: activation replaces the \
-                     default for every caller sharing this process, so if a subagent or another \
-                     caller on this session activated it read-only, re-activating flips it under \
-                     them mid-task.",
+                     — but that is process-wide when run by the main agent or by a caller the \
+                     server could not identify: it replaces the default for every caller sharing \
+                     this process, so if another caller activated it read-only, re-activating \
+                     flips it under them mid-task.",
                     root.display(),
                     activate_writable_call(&root.display().to_string())
                 ),
@@ -1436,7 +1436,7 @@ pub fn check_tool_access(
                 // No project root was available to the config builder, so say
                 // only what is known rather than asserting a cause.
                 None => bail!(
-                    "File writes are disabled for this project. To write somewhere else without changing anything process-wide, pass workspace='<absolute path of the project you meant>' on this call — every mutating tool takes it. If this project was activated in read-only mode, call workspace(action='activate', path=<the project's path>, read_only=false) to enable writes — but that is process-wide and affects every caller sharing this process. If you didn't expect this, a subagent may have changed the active project — call workspace(action='status') to check."
+                    "File writes are disabled for this project. To write somewhere else without changing anything process-wide, pass workspace='<absolute path of the project you meant>' on this call — every mutating tool takes it. If this project was activated in read-only mode, call workspace(action='activate', path=<the project's path>, read_only=false) to enable writes — but from the main agent, or a caller the server could not identify, that is process-wide and affects every caller sharing this process. If you didn't expect this, another caller may have changed the active project — call workspace(action='status') to check."
                 ),
             }
         }
@@ -4629,7 +4629,7 @@ mod tests {
         assert!(
             err.to_string().contains("workspace(action='status')"),
             "read-only refusal should point at workspace(action='status') so a caller can \
-             discover the active project may have been changed by a subagent: {err}"
+             discover that another caller may have changed the active project: {err}"
         );
     }
 
