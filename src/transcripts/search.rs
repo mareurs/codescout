@@ -137,11 +137,74 @@ pub fn assemble_hit(
     Some((header, th))
 }
 
-pub async fn search(out: &Path, a: &SearchArgs) -> anyhow::Result<Vec<TranscriptHit>> {
+/// What a search found and what it could not examine.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SearchOutcome {
+    pub hits: Vec<TranscriptHit>,
+    /// Hits the retrieval page returned.
+    pub candidates: usize,
+    /// Candidates removed by `path_matches`, `keep` or a failed `assemble_hit`.
+    pub filtered_out: usize,
+    /// The retrieval pool was capped; more candidates exist.
+    pub more_unseen: bool,
+    pub unreadable_files: usize,
+    pub bad_sidecars: usize,
+}
+
+impl SearchOutcome {
+    /// One line naming the scope examined, or `None` for a full, clean result.
+    pub fn note(&self, a: &SearchArgs) -> Option<String> {
+        if self.hits.len() >= a.limit && self.unreadable_files == 0 && self.bad_sidecars == 0 {
+            return None;
+        }
+        let mut s = format!(
+            "{} of {} hits; examined {} candidates under {}",
+            self.hits.len(),
+            a.limit,
+            self.candidates,
+            scope_path(a.profile.as_deref())
+        );
+        let mut set = Vec::new();
+        if let Some(v) = &a.project {
+            set.push(format!("project~{v}"));
+        }
+        if let Some(v) = &a.session {
+            set.push(format!("session={v}*"));
+        }
+        if let Some(v) = a.speaker {
+            set.push(format!("speaker={}", v.as_str()));
+        }
+        if let Some(v) = &a.since {
+            set.push(format!("since={v}"));
+        }
+        if let Some(v) = &a.until {
+            set.push(format!("until={v}"));
+        }
+        s.push_str(&format!("; {} removed by filters", self.filtered_out));
+        if !set.is_empty() {
+            s.push_str(&format!(" ({})", set.join(", ")));
+        }
+        if self.more_unseen {
+            s.push_str("; more candidates exist, raise --limit");
+        }
+        if self.unreadable_files > 0 {
+            s.push_str(&format!("; {} unreadable files", self.unreadable_files));
+        }
+        if self.bad_sidecars > 0 {
+            s.push_str(&format!("; {} malformed sidecars", self.bad_sidecars));
+        }
+        Some(s)
+    }
+}
+
+pub async fn search(out: &Path, a: &SearchArgs) -> anyhow::Result<SearchOutcome> {
+    if a.limit == 0 {
+        return Ok(SearchOutcome::default());
+    }
     let client = RetrievalClient::from_env(Some(out))
         .await
         .with_context(|| format!("{} is not a searchable index", out.display()))?;
-    let mut opts = SearchOpts::new(a.limit * OVERFETCH);
+    let mut opts = SearchOpts::new(a.limit.saturating_mul(OVERFETCH));
     opts.rerank = false;
     opts.path = Some(scope_path(a.profile.as_deref()));
     let page = client
@@ -151,36 +214,51 @@ pub async fn search(out: &Path, a: &SearchArgs) -> anyhow::Result<Vec<Transcript
 
     let mut texts: HashMap<String, Option<String>> = HashMap::new();
     let mut metas: HashMap<(String, String), SessionMeta> = HashMap::new();
-    let mut found = Vec::new();
+    let mut o = SearchOutcome {
+        candidates: page.hits.len(),
+        more_unseen: page.more_unseen,
+        ..Default::default()
+    };
     for hit in &page.hits {
-        if found.len() >= a.limit {
+        if o.hits.len() >= a.limit {
             break;
         }
         let Some((profile, _, session)) = parse_path(&hit.file_path) else {
+            o.filtered_out += 1;
             continue;
         };
-        let text = texts
-            .entry(hit.file_path.clone())
-            .or_insert_with(|| std::fs::read_to_string(out.join(&hit.file_path)).ok());
+        let text = texts.entry(hit.file_path.clone()).or_insert_with(|| {
+            let t = std::fs::read_to_string(out.join(&hit.file_path)).ok();
+            if t.is_none() {
+                o.unreadable_files += 1;
+            }
+            t
+        });
         let Some(text) = text.as_deref() else {
+            o.filtered_out += 1;
             continue;
         };
         let meta = metas
             .entry((profile.to_string(), session.to_string()))
-            .or_insert_with(|| {
-                std::fs::read_to_string(meta_path(out, profile, session))
-                    .ok()
-                    .and_then(|s| serde_json::from_str(&s).ok())
-                    .unwrap_or_default()
-            });
-        let Some((header, th)) = assemble_hit(text, meta, hit) else {
-            continue;
-        };
-        if path_matches(&th.project, &th.session_id, a) && keep(&header, a) {
-            found.push(th);
+            .or_insert_with(
+                || match std::fs::read_to_string(meta_path(out, profile, session)) {
+                    Err(_) => SessionMeta::default(),
+                    Ok(s) => serde_json::from_str(&s).unwrap_or_else(|_| {
+                        o.bad_sidecars += 1;
+                        SessionMeta::default()
+                    }),
+                },
+            );
+        match assemble_hit(text, meta, hit) {
+            Some((header, th))
+                if path_matches(&th.project, &th.session_id, a) && keep(&header, a) =>
+            {
+                o.hits.push(th)
+            }
+            _ => o.filtered_out += 1,
         }
     }
-    Ok(found)
+    Ok(o)
 }
 
 #[cfg(test)]
@@ -342,6 +420,99 @@ mod tests {
         );
         let (_, th) = assemble_hit(&text, &SessionMeta::default(), &h).unwrap();
         assert_eq!(th.cwd, "");
+    }
+
+    fn outcome(n_hits: usize) -> SearchOutcome {
+        let h = TranscriptHit {
+            harness: "claude-code".into(),
+            profile: "main".into(),
+            project: "p".into(),
+            session_id: "s".into(),
+            uuid8: "0123abcd".into(),
+            timestamp: "2026-12-01T10:00:00".into(),
+            speaker: "agent".into(),
+            cwd: String::new(),
+            file: "f".into(),
+            start_line: 1,
+            end_line: 2,
+            excerpt: String::new(),
+            score: 0.5,
+        };
+        SearchOutcome {
+            hits: vec![h; n_hits],
+            candidates: 50,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_full_result_with_no_errors_has_no_note() {
+        let mut a = args();
+        a.limit = 3;
+        assert_eq!(outcome(3).note(&a), None);
+    }
+
+    #[test]
+    fn a_short_result_names_the_scope_examined_and_the_filters_that_removed_hits() {
+        let mut a = args();
+        a.limit = 5;
+        a.profile = Some("main".into());
+        a.speaker = Some(Speaker::Operator);
+        a.since = Some("2026-12-01".into());
+        let mut o = outcome(2);
+        o.filtered_out = 48;
+        let n = o.note(&a).unwrap();
+        assert!(n.contains("2 of 5 hits"), "{n}");
+        assert!(n.contains("claude-code/main"), "{n}");
+        assert!(n.contains("50 candidates"), "{n}");
+        assert!(n.contains("48 removed by filters"), "{n}");
+        assert!(n.contains("speaker=operator"), "{n}");
+        assert!(n.contains("since=2026-12-01"), "{n}");
+        assert!(!n.contains("until") && !n.contains("project"), "{n}");
+        assert!(!n.contains("raise --limit"), "{n}");
+    }
+
+    #[test]
+    fn an_unreadable_file_or_bad_sidecar_gets_a_note_even_when_the_result_is_full() {
+        let mut a = args();
+        a.limit = 3;
+        let mut o = outcome(3);
+        o.unreadable_files = 2;
+        let n = o.note(&a).unwrap();
+        assert!(n.contains("2 unreadable files"), "{n}");
+        assert!(!n.contains("malformed"), "{n}");
+        let mut o = outcome(3);
+        o.bad_sidecars = 1;
+        let n = o.note(&a).unwrap();
+        assert!(n.contains("1 malformed sidecars"), "{n}");
+        assert!(n.contains("claude-code"), "{n}");
+    }
+
+    #[test]
+    fn a_capped_pool_tells_the_caller_to_raise_the_limit() {
+        let mut a = args();
+        a.limit = 5;
+        let mut o = outcome(1);
+        o.more_unseen = true;
+        let n = o.note(&a).unwrap();
+        assert!(n.contains("raise --limit"), "{n}");
+        assert!(n.contains("50 candidates"), "{n}");
+    }
+
+    #[test]
+    fn an_excerpt_is_cut_at_800_characters_not_bytes() {
+        let text = render_turn(&turn(
+            "0123abcd-1",
+            "2026-12-01T10:00:00",
+            Speaker::Agent,
+            "x",
+        ));
+        let mut h = hit("claude-code/main/proj/s.0001.md", 3, 4);
+        h.content = "ăș".repeat(600);
+        let (_, th) = assemble_hit(&text, &SessionMeta::default(), &h).unwrap();
+        assert_eq!(th.excerpt.chars().count(), 800);
+        assert_eq!(th.excerpt.len(), 1600);
+        assert!(th.excerpt.starts_with("ăș") && th.excerpt.ends_with('ș'));
     }
 
     #[test]
