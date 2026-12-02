@@ -6689,8 +6689,6 @@ mod tests {
         let allowlist_entries: &[&str] = &[
             // Fields of the `onboarding` response, named by the `onboarding_prompt` slice.
             "embedding_choice",
-            // The branch name, from the fourth surface's SHA-plus-patch-id rule.
-            "experiments",
             "gitignore_commit",
             "gitignore_note",
             "gotchas",

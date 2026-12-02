@@ -2,7 +2,7 @@
 
 **Read [`CLAUDE.md`](CLAUDE.md) before doing anything else in this repository.**
 It is the full instruction set: the development gate and the order its commands
-must run in, testing discipline, bug tracking, git workflow on a shared checkout,
+must run in, testing discipline, git workflow on a shared checkout,
 and the conventions this project enforces with automated checks. Nothing in this
 file substitutes for it.
 

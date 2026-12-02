@@ -42,7 +42,7 @@ Commit your own finished work at once; do not ask. The one index is shared, so s
 
 ## Reaching a Peer Session — address by scope, not by the list you were handed
 
-Before any peer count or peer routing is load-bearing, use the `session-bridge:coordinating-sessions` skill. The rules and measurements, written for the retired `reaching-peer-sessions` skill → [`docs/conventions/reaching-a-peer-session.md`](docs/conventions/reaching-a-peer-session.md).
+Before any peer count or peer routing is load-bearing, use the `session-bridge:coordinating-sessions` skill. The rules and measurements → [`docs/conventions/reaching-a-peer-session.md`](docs/conventions/reaching-a-peer-session.md).
 
 ## Observer Blindness — when care is the wrong instrument
 
@@ -54,7 +54,7 @@ The rule and its corollary for recorded history → [`docs/conventions/parsers-o
 
 ## Design Principles
 
-Conventions and architecture → memories `conventions` and `architecture`. Before adding or modifying a tool, read [`docs/PROGRESSIVE_DISCOVERABILITY.md`](docs/PROGRESSIVE_DISCOVERABILITY.md), and for one that can return a negative result, [`docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`](docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md). Test isolation → [`docs/conventions/test-env-isolation.md`](docs/conventions/test-env-isolation.md).
+Before adding or modifying a tool, read [`docs/PROGRESSIVE_DISCOVERABILITY.md`](docs/PROGRESSIVE_DISCOVERABILITY.md), and for one that can return a negative result, [`docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`](docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md). Test isolation → [`docs/conventions/test-env-isolation.md`](docs/conventions/test-env-isolation.md).
 
 ## Prompt Surface Consistency
 

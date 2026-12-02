@@ -3139,7 +3139,7 @@ mod tests {
     /// tested against sizes chosen to discriminate, not only against a file that is within budget
     /// today.
     // cap-class: NOT_A_CAP — test-only ratchet asserting a document's size; it bounds no runtime path
-    const CLAUDE_MD_BYTE_BUDGET: usize = 7_600;
+    const CLAUDE_MD_BYTE_BUDGET: usize = 6_550;
 
     /// Whether the `CLAUDE.md` at `path` is within `budget` bytes, and what to do when it is not.
     /// It measures the file itself, so the live test and the synthetic ones share one measurement
@@ -4061,17 +4061,15 @@ mod tests {
              Directive as found: {directive:?}"
         );
     }
-    /// The gate's test-lane commands are restated on three more LIVE surfaces: the committed
-    /// system prompt (injected into every session, subagents included) and two memories, one of
+    /// The gate's test-lane commands are restated on two more LIVE surfaces, both memories, one of
     /// which calls itself "the executable summary" of `scripts/gate.sh`. The order test above
-    /// reads only `CLAUDE.md`, so these three can drift unseen. A surface that names the lean
+    /// reads only `CLAUDE.md`, so these two can drift unseen. A surface that names the lean
     /// lane must name the current one; the retired lean form is the discriminating needle,
     /// because `cargo test --workspace` occurs legitimately in
     /// `cargo test --workspace --doc`.
     #[test]
     fn live_gate_surfaces_name_the_same_test_lanes_as_claude_md() {
-        const SURFACES: [&str; 3] = [
-            ".codescout/system-prompt.md",
+        const SURFACES: [&str; 2] = [
             ".codescout/memories/development-commands.md",
             ".codescout/memories/conventions.md",
         ];
