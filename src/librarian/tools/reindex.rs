@@ -28,13 +28,17 @@ fn backfill_commits(
 ) -> anyhow::Result<()> {
     use git2::{Repository, Sort};
 
-    let repo = match Repository::open(repo_path) {
+    // `discover`, not `open`: a project reindex runs from the sub-project directory, which is
+    // not a repository root, and `open` does not search the parents. The rows are keyed by the
+    // repository's own root, the key `get` reads (`current_project.git_root`).
+    let repo = match Repository::discover(repo_path) {
         Ok(r) => r,
         Err(e) => {
             tracing::debug!("skipping {}: not a git repo ({})", repo_path.display(), e);
             return Ok(());
         }
     };
+    let repo_root: std::path::PathBuf = repo.workdir().unwrap_or(repo_path).components().collect();
     let mut walk = repo.revwalk()?;
     walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)?;
     if let Err(e) = walk.push_head() {
@@ -46,7 +50,7 @@ fn backfill_commits(
         return Ok(());
     }
 
-    let git_root_str = crate::util::fs::RepoPath::from(repo_path).into_string();
+    let git_root_str = crate::util::fs::RepoPath::from(&repo_root).into_string();
     let rows: anyhow::Result<Vec<_>> = walk
         .enumerate()
         .map(|(order, oid_result)| {
@@ -574,6 +578,52 @@ mod tests {
         assert!(
             err.to_string().contains("temp dir"),
             "unexpected error: {err}"
+        );
+    }
+
+    /// A project reindex from a sub-project directory that is not a git root still fills the
+    /// commit history of the repository around it, under the repository's root: `get` reads
+    /// the `commits` table by `current_project.git_root`. `Repository::open(abs_path)` fails on
+    /// such a directory, and the backfill used to skip it without a word
+    /// (bug `2026-12-02-reindex-at-scope-project-backfills-no-commit-history-from-a`).
+    #[tokio::test]
+    async fn a_project_reindex_from_a_sub_project_backfills_the_commits_of_its_repository() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join("p1/docs")).unwrap();
+        std::fs::write(root.join("p1/docs/a.md"), "# A\n").unwrap();
+
+        let ctx = mk_ctx_with_project(root.to_path_buf(), "p1");
+        let v = call(&ctx, json!({"scope": "project"})).await.unwrap();
+
+        assert_eq!(v["backfill_error_count"], json!(0), "{v}");
+        let by_root: i64 = ctx
+            .catalog
+            .lock()
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM commits WHERE git_root=?1",
+                rusqlite::params![crate::util::fs::RepoPath::from(root)],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            by_root >= 1,
+            "the sub-project's repository has commits and none reached the table: {v}"
+        );
+        let by_sub: i64 = ctx
+            .catalog
+            .lock()
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM commits WHERE git_root=?1",
+                rusqlite::params![crate::util::fs::RepoPath::from(&root.join("p1"))],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            by_sub, 0,
+            "rows are keyed by the repository root, not the sub-project"
         );
     }
 
