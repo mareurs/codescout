@@ -5,7 +5,7 @@ RESUME HERE. Ledger: `docs/boxes/quality/albert-feedback/` (key `albert-feedback
 
 ## Done and verified live (details: the ledger entries and `git log`)
 - Index, tree, rename, CRLF, `create_file` and activate fixes (A-004 to A-009, A-013, A-015, A-101, A-102): code `7eab3a15d`, `c97d074f9`.
-- `search_by_description` (then named `semantic_search`): `limit=0` refused, `limit>100` lowered with `limit_note`, `score_note` when the score does not measure relevance, `offset` read (a window above 500 refused), `detail_level` refused by name and gone from the schema (`src/tools/semantic/detail_level.rs`).
+- `search_by_description` (then named semantic_search): `limit=0` refused, `limit>100` lowered with `limit_note`, `score_note` when the score does not measure relevance, `offset` read (a window above 500 refused), `detail_level` refused by name and gone from the schema (`src/tools/semantic/detail_level.rs`).
 - `references`: `offset` pages the result, a capped result says `showing N of T — offset O; pass offset=N`, a cut group reads `(7 of 49)` (`src/tools/file_page.rs`, `src/tools/symbol/references_page.rs`). `grep` group labels read `(4 of 12)` when the collection finished (`stamp_file_totals`); after an early stop the count is only a floor and the label stays the shown count.
 - A-011: `config.project.languages` is detected from the files when the config has no `languages` key (`src/config/detected_languages.rs`).
 - A-017 items: `memory(recall)` snippet and RFC 3339 `created_at` (`src/tools/memory/recall_view.rs`); an entry create returns `collection`; `memory(read)` of a missing topic gives up to five `did_you_mean` names and `available_count`.

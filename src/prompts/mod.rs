@@ -3107,6 +3107,10 @@ mod tests {
         // this gate unsatisfiable without lying about the domain; the paren catches
         // exactly the call form and nothing else.
         "artifact(",
+        // Renamed to `search_by_description` in 1eaa62b0d. The Rust file and struct keep
+        // the old name (`semantic_search.rs`, `SemanticSearch`), so no prose surface may
+        // name the file either: a guide that needs it names the directory.
+        "semantic_search",
     ];
 
     /// `CLAUDE.md` is injected into every session as a `<system-reminder>` but is
@@ -4427,6 +4431,82 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Memories that may name a retired tool, each with the reason. An entry that matches nothing
+    /// fails [`memories_name_no_retired_tool`], so the list cannot hold stale permissions.
+    const MEMORY_RETIRED_TOOL_MENTIONS: &[(&str, &str)] = &[
+        (
+            "architecture.md",
+            "it lists the call forms the tool-surface collapse retired, so no surface reintroduces them",
+        ),
+        (
+            "test-design-discipline.md",
+            "a lesson about the hook chain of the retired `edit_markdown`, kept as history",
+        ),
+    ];
+
+    /// A memory is read as current knowledge, so a retired tool name in one sends the agent to a
+    /// call that fails. `semantic_search` sat in two memories for a month after its rename, and
+    /// a copy of the tool list in `project-overview` had drifted the same way.
+    ///
+    /// Memories are prose that names real files (`semantic_search.rs`) and quotes history, so the
+    /// plain `contains` of the gates above would refuse correct text. This one matches the forms
+    /// that name a tool: the name in backticks, or the name followed by `(`. A memory that must
+    /// name a retired tool is listed in [`MEMORY_RETIRED_TOOL_MENTIONS`] with the reason.
+    #[test]
+    fn memories_name_no_retired_tool() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".codescout/memories");
+        let mut used = vec![false; MEMORY_RETIRED_TOOL_MENTIONS.len()];
+        let mut found = Vec::new();
+        let mut files: Vec<_> = std::fs::read_dir(&dir)
+            .expect("list .codescout/memories")
+            .map(|e| e.expect("dir entry").path())
+            .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "md"))
+            .collect();
+        files.sort();
+        assert!(
+            !files.is_empty(),
+            "no memory read: the scan would pass over nothing"
+        );
+        for path in files {
+            let file = path.file_name().unwrap().to_string_lossy().to_string();
+            let text = std::fs::read_to_string(&path).expect("read memory");
+            for &dead in DEPRECATED_TOOL_NAMES {
+                // `artifact(` is listed with its paren because `artifact` is a live noun: only
+                // the call form names the tool.
+                let named = match dead.strip_suffix('(') {
+                    Some(_) => text.contains(dead),
+                    None => {
+                        text.contains(&format!("`{dead}`")) || text.contains(&format!("{dead}("))
+                    }
+                };
+                if !named {
+                    continue;
+                }
+                match MEMORY_RETIRED_TOOL_MENTIONS
+                    .iter()
+                    .position(|(f, _)| *f == file)
+                {
+                    Some(i) => used[i] = true,
+                    None => found.push(format!("{file} names `{dead}`")),
+                }
+            }
+        }
+        for (i, (file, _)) in MEMORY_RETIRED_TOOL_MENTIONS.iter().enumerate() {
+            if !used[i] {
+                found.push(format!(
+                    "MEMORY_RETIRED_TOOL_MENTIONS lists {file}, which names no retired tool now; remove the entry"
+                ));
+            }
+        }
+        assert!(
+            found.is_empty(),
+            "memories name retired tools:\n  {}\n\nName the live tool, or write the old name without \
+             backticks when it is history, or list (memory, reason) in \
+             MEMORY_RETIRED_TOOL_MENTIONS.",
+            found.join("\n  ")
+        );
     }
 
     // ---------- Y-C: surface roundtrip snapshots (gates I-01) ----------
