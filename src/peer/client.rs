@@ -104,6 +104,7 @@ mod tests {
         ServerEnv {
             guide_hints_dir: Some(dir.join("guide_hints")),
             servers_dir: Some(dir.join("servers")),
+            agent_records_dir: Some(dir.join("state")),
             ..Default::default()
         }
     }

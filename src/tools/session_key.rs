@@ -161,6 +161,19 @@ pub fn tool_use_id_from_meta(
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
+/// The `_meta` key OpenCode sends the calling session's id in.
+pub const OPENCODE_SESSION_META_KEY: &str = "ai.opencode/sessionID";
+
+/// The OpenCode session id asserted on this request's `_meta`, if any, with
+/// [`conversation_from_meta`]'s silence rules.
+pub fn opencode_session_from_meta(
+    meta: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> Option<String> {
+    let raw = meta?.get(OPENCODE_SESSION_META_KEY)?.as_str()?;
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
 /// The argument key a companion hook stamps this call's principal into.
 ///
 /// **Cross-repo twin:** `codescout-companion/hooks/principal-stamp.mjs` in the
@@ -350,6 +363,22 @@ mod tests {
                 key.contains('/') || key.contains('.') || key.contains('-'),
                 "probe key must be vendor-namespaced, not bare: {key}"
             );
+        }
+    }
+
+    #[test]
+    fn an_opencode_session_is_read_from_its_meta_key() {
+        // Literal wire key, for the reason `a_tool_use_id_is_read_from_its_meta_key` gives.
+        let m = meta_map(&[("ai.opencode/sessionID", serde_json::json!(" ses_1 "))]);
+        assert_eq!(
+            opencode_session_from_meta(Some(&m)),
+            Some("ses_1".to_string())
+        );
+        assert_eq!(opencode_session_from_meta(None), None);
+        assert_eq!(opencode_session_from_meta(Some(&meta_map(&[]))), None);
+        for silent in [serde_json::json!(42), serde_json::json!("  ")] {
+            let m = meta_map(&[("ai.opencode/sessionID", silent)]);
+            assert_eq!(opencode_session_from_meta(Some(&m)), None);
         }
     }
 

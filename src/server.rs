@@ -90,6 +90,10 @@ pub struct ServerEnv {
     /// set this to a tempdir, same rationale as `guide_hints_dir` and
     /// `servers_dir`.
     pub guide_rearm_dir: Option<PathBuf>,
+    /// Overrides the codescout state directory that holds the agent records
+    /// (`agent_records.rs`). `None` ⇒ `per_user_state_dir()/codescout`. Tests
+    /// set this to a tempdir, same rationale as `guide_rearm_dir`.
+    pub agent_records_dir: Option<PathBuf>,
     /// `CODESCOUT_PEER_ENABLED` — raw value, layered against `[peer] enabled` in
     /// project.toml by `peer_enabled_at_runtime`. `None` ⇒ not set in the
     /// environment; captured raw (not pre-parsed to bool) so the layering function
@@ -152,6 +156,7 @@ impl ServerEnv {
                 .and_then(|v| parse_guide_idle_ttl(&v)),
             servers_dir: None,
             guide_rearm_dir: None,
+            agent_records_dir: None,
             #[cfg(unix)]
             peer_enabled: std::env::var("CODESCOUT_PEER_ENABLED").ok(),
             librarian: crate::librarian::LibrarianEnv::from_env(),
@@ -276,6 +281,9 @@ pub struct CodeScoutServer {
     /// Plain field, no `Arc<Mutex<_>>`: `poll()` takes `&self` and does only
     /// filesystem I/O, with no in-memory state to synchronize.
     guide_rearm: crate::tools::guide_rearm::GuideRearmInbox,
+    /// Companion-written records naming the agent of a call that carries no
+    /// stamp — see `src/tools/agent_records.rs` module docs.
+    agent_records: crate::tools::agent_records::AgentRecords,
     debug: bool,
     /// Last capabilities snapshot that was broadcast to the client via
     /// `notifications/tools/list_changed`. Used to suppress redundant broadcasts.
@@ -524,6 +532,11 @@ impl CodeScoutServer {
             crate::util::fs::per_user_state_dir().map(|d| d.join("codescout").join("guide_rearm"))
         });
         let guide_rearm = crate::tools::guide_rearm::GuideRearmInbox::new(guide_rearm_dir);
+        let agent_records_dir = env
+            .agent_records_dir
+            .clone()
+            .or_else(|| crate::util::fs::per_user_state_dir().map(|d| d.join("codescout")));
+        let agent_records = crate::tools::agent_records::AgentRecords::new(agent_records_dir);
         let idle_ttl = env.guide_idle_ttl.unwrap_or(std::time::Duration::from_secs(
             crate::tools::guide_ledger::DEFAULT_IDLE_TTL_SECS,
         ));
@@ -599,6 +612,7 @@ impl CodeScoutServer {
             session_key,
             rendezvous,
             guide_rearm,
+            agent_records,
             debug,
             last_broadcast_caps: Arc::new(parking_lot::Mutex::new(None)),
             resources,
@@ -1899,7 +1913,14 @@ impl CodeScoutServer {
         // unknown top-level key is silently IGNORED at the live tool surface. The
         // reason is hygiene, and `session_key::PRINCIPAL_ARG_KEY` carries the
         // measurement that corrected the stronger claim this comment used to make.
-        let asserted_principal = crate::tools::session_key::principal_from_arguments(&mut input);
+        // Where the companion cannot rewrite arguments (Claude Code in auto mode) it
+        // records the principal under the call's tool-use id instead.
+        let asserted_principal = crate::tools::session_key::principal_from_arguments(&mut input)
+            .or_else(|| {
+                asserted_tool_use_id
+                    .as_deref()
+                    .and_then(|id| self.agent_records.take_call(id))
+            });
 
         // The `agent_id` half, taken BEFORE `asserted_principal` is moved into the
         // ledger adoption below. The companion composes the stamp as
@@ -13351,6 +13372,7 @@ pub(crate) mod test_support {
         ServerEnv {
             guide_hints_dir: Some(dir.join("guide_hints")),
             servers_dir: Some(dir.join("servers")),
+            agent_records_dir: Some(dir.join("state")),
             ..Default::default()
         }
     }
@@ -13601,6 +13623,7 @@ mod guide_hint_tests {
             guide_hints_dir: Some(dir.join("guide_hints")),
             servers_dir: Some(dir.join("servers")),
             guide_rearm_dir: Some(dir.join("guide_rearm")),
+            agent_records_dir: Some(dir.join("state")),
             ..Default::default()
         }
     }
@@ -14553,6 +14576,79 @@ mod guide_hint_tests {
             Some("toolu_wire1"),
             "the wire-level _meta tool_use_id must reach the tool_calls row through call_tool's fold"
         );
+    }
+
+    /// One `run_command` call with `_meta."claudecode/toolUseId"`, then the
+    /// `agent_id` of its `usage.db` row.
+    async fn agent_id_of_call(
+        server: &CodeScoutServer,
+        root: &std::path::Path,
+        tool_use_id: &str,
+        stamp: Option<&str>,
+    ) -> Option<String> {
+        let mut arguments = json!({"command": "echo hi"});
+        if let Some(stamp) = stamp {
+            arguments["dev.codescout.mcp/agentId"] = json!(stamp);
+        }
+        let req: CallToolRequestParams = serde_json::from_value(json!({
+            "name": "run_command",
+            "arguments": arguments,
+            "_meta": {"claudecode/toolUseId": tool_use_id},
+        }))
+        .unwrap();
+        server
+            .call_tool_inner(req, None, None, tokio_util::sync::CancellationToken::new())
+            .await
+            .unwrap();
+
+        rusqlite::Connection::open(root.join(".codescout").join("usage.db"))
+            .unwrap()
+            .query_row(
+                "SELECT agent_id FROM tool_calls WHERE tool_use_id = ?1",
+                [tool_use_id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    fn write_call_record(root: &std::path::Path, tool_use_id: &str, body: &str) -> PathBuf {
+        let dir = root.join("state").join("agent_calls");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(tool_use_id);
+        std::fs::write(&path, body).unwrap();
+        path
+    }
+
+    #[tokio::test]
+    async fn a_call_record_names_the_agent_in_the_usage_row() {
+        let (dir, server) = make_server().await;
+        let record = write_call_record(dir.path(), "toolu_sub", "sess-1/agent-a");
+        // A record for another call is never adopted.
+        let foreign = write_call_record(dir.path(), "toolu_foreign", "sess-1/agent-z");
+
+        let named = agent_id_of_call(&server, dir.path(), "toolu_sub", None).await;
+        let unnamed = agent_id_of_call(&server, dir.path(), "toolu_parent", None).await;
+
+        assert_eq!(named.as_deref(), Some("agent-a"));
+        assert_eq!(unnamed, None, "a call with no record stays unidentified");
+        assert!(!record.exists(), "the call consumed its record");
+        assert!(foreign.exists());
+    }
+
+    #[tokio::test]
+    async fn a_stamp_wins_over_a_call_record() {
+        let (dir, server) = make_server().await;
+        write_call_record(dir.path(), "toolu_both", "sess-1/agent-record");
+
+        let agent = agent_id_of_call(
+            &server,
+            dir.path(),
+            "toolu_both",
+            Some("sess-1/agent-stamp"),
+        )
+        .await;
+
+        assert_eq!(agent.as_deref(), Some("agent-stamp"));
     }
 
     include!("server/native_context_tests.rs");
@@ -15909,6 +16005,7 @@ mod guide_hint_tests {
                 session_id_explicit: Some(session_id.to_string()),
                 guide_hints_dir: Some(ledger_dir.path().to_path_buf()),
                 servers_dir: Some(ledger_dir.path().join("servers")),
+                agent_records_dir: Some(ledger_dir.path().join("state")),
                 librarian: crate::librarian::LibrarianEnv {
                     workspace: Some(ws_path),
                     db: Some(project_dir.join("librarian.db")),
