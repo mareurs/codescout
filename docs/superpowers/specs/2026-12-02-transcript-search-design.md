@@ -125,7 +125,7 @@ The spike code lives in the scratchpad and is not part of the repository.
 
 ## Privacy
 
-- The directory is mode 0700. Excerpts are data; no code path executes or follows them. The 0700 guarantee covers the default sqlite-vec store, which lives inside the directory; with `CODESCOUT_SQLITE_DIR` set or a `server-stack` build (a Qdrant backend), chunk text is stored elsewhere.
+- The directory is mode 0700. Excerpts are data; no code path executes or follows them. `sync` and `search` always use the sqlite-vec store inside the directory, whatever `CODESCOUT_VECTOR_BACKEND` selects for other projects (`RetrievalClient::from_env_on` with `VectorBackend::SqliteVec`). With `CODESCOUT_SQLITE_DIR` set, chunk text is stored there instead.
 - `sync` never removes segments, so a transcript that Claude Code later deletes stays in the copy.
 - A hit returns the project, the profile and the cwd, so the caller can apply its own private-repository switch (the overseer's `summary.privatePrefixes`). The tool does not filter by privacy in v1.
 
