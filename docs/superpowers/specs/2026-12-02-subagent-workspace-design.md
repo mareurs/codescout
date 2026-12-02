@@ -1,6 +1,6 @@
 # A subagent has a workspace of its own
 
-Status: draft, waiting for the operator. Idea: `knowledge/horizon`
+Status: built on branch `subagent-workspace` (here and in `claude-plugins`), 2026-12-02; waiting for the merge. Idea: `knowledge/horizon`
 `2026-12-01-a-subagent-has-a-workspace-of-its-own-and-its-activate-does`.
 
 ## Intent
@@ -90,3 +90,23 @@ writes it in the same side record.
 
 A headless auto-mode run shows: a subagent activates a second repository, writes a relative path
 there with no `workspace=`, and a parent write made after that lands in the parent's project.
+
+## Checked end to end (2026-12-02, Claude Code 2.1.334, auto mode)
+
+`claude -p --model sonnet --permission-mode auto --mcp-config <codescout built from this branch>
+--strict-mcp-config`, with `CLAUDE_CODE_PLUGIN_DIRS` on the companion worktree and a temporary
+`XDG_STATE_HOME`, in a fresh repository `A` beside `B`. One subagent: `activate path=../B`, then
+`create_file` with a relative path and no `workspace=`, then a native `Bash` write, then a native
+`Bash` with `run_in_background`. Then the parent wrote with `create_file` and `Bash`.
+
+Result: `B` holds only the subagent's two files, `A` only the parent's two. The background `Bash`
+was denied and wrote nothing. The `activate` answered `moved: this subagent`. No record file stayed
+behind. The brief names `../B`: an absolute foreign path made the companion rewrite the `Agent`
+call, which auto mode refuses.
+
+## Limit found by the review
+
+The roots live in the server's memory. After a restart a subagent's unpinned call resolves to the
+main agent's project, and the companion still holds the old root, so its worktree guard allows the
+write. Not fixed in this version.
+
