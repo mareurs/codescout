@@ -1182,7 +1182,8 @@ async fn search_library_symbols(
     matches: &mut Vec<Value>,
 ) -> anyhow::Result<()> {
     // Search library directories when scope includes them
-    let lib_roots = resolve_library_roots(scope, &ctx.agent).await?;
+    let lib_roots =
+        resolve_library_roots(scope, &ctx.agent, ctx.workspace_override.as_deref()).await?;
     for (lib_name, lib_root) in &lib_roots {
         if !lib_root.exists() {
             continue;

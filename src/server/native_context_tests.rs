@@ -995,6 +995,17 @@ async fn a_stamped_codex_call_names_no_agent_and_gets_no_root() {
         text = wire.recv(id).await.to_string();
     }
 
-    assert_eq!(*probe.seen.lock().unwrap(), vec![None]);
+    // No `sessionId`: not a parsed Codex invocation, and still a Codex client.
+    wire.send(
+        json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{
+            "name":"caller_probe",
+            "arguments":{"dev.codescout.mcp/agentId": PRINCIPAL},
+            "_meta":{"callId":"c"}
+        }}),
+    )
+    .await;
+    wire.recv(4).await;
+
+    assert_eq!(*probe.seen.lock().unwrap(), vec![None, None]);
     assert!(text.contains("default-marker"), "{text}");
 }

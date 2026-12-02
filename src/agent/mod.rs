@@ -2359,8 +2359,23 @@ impl Agent {
     /// Build workspace project summaries for multi-project repos.
     /// Returns None for single-project workspaces.
     pub async fn workspace_summary(&self) -> Option<Vec<crate::prompts::WorkspaceProjectSummary>> {
+        self.workspace_summary_at(None).await
+    }
+
+    /// [`Self::workspace_summary`] of the resident workspace at `workspace_override`,
+    /// or of the default one when there is none.
+    pub async fn workspace_summary_at(
+        &self,
+        workspace_override: Option<&Path>,
+    ) -> Option<Vec<crate::prompts::WorkspaceProjectSummary>> {
         let inner = self.inner.read().await;
-        let ws = inner.default_workspace()?;
+        let ws = match workspace_override {
+            Some(root) => {
+                let key = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+                inner.workspaces.get(&key)?
+            }
+            None => inner.default_workspace()?,
+        };
         if ws.projects.len() <= 1 {
             return None;
         }

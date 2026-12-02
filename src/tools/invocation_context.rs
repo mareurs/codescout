@@ -16,13 +16,16 @@ pub(crate) struct CodexFields {
     pub version: Option<String>,
 }
 
+/// The MCP client name Codex reports at `initialize`.
+pub(crate) const CODEX_CLIENT_NAME: &str = "codex-mcp-client";
+
 /// One native validation policy for command context and stock observations.
 /// A nested turn root never substitutes for a missing top-level sessionId.
 pub(crate) fn codex_fields(
     meta: Option<&serde_json::Map<String, serde_json::Value>>,
     client: Option<&ClientIdentity>,
 ) -> Result<Option<CodexFields>, &'static str> {
-    let Some(client) = client.filter(|c| c.name == "codex-mcp-client") else {
+    let Some(client) = client.filter(|c| c.name == CODEX_CLIENT_NAME) else {
         return Ok(None);
     };
     let empty = serde_json::Map::new();

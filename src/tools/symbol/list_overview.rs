@@ -632,7 +632,9 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
                 }
             }
 
-            let lib_roots = resolve_library_roots(&scope, &ctx.agent).await?;
+            let lib_roots =
+                resolve_library_roots(&scope, &ctx.agent, ctx.workspace_override.as_deref())
+                    .await?;
             for (lib_name, lib_root) in &lib_roots {
                 let walker = ignore::WalkBuilder::new(lib_root)
                     .max_depth(None)

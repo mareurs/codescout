@@ -625,8 +625,12 @@ impl References {
         let deadline = deadline.min(tool_budget.saturating_sub(CALL_HIERARCHY_BOUND));
 
         // Resolve all library roots for classification (Scope::All to get every lib).
-        let lib_roots =
-            resolve_library_roots(&crate::library::scope::Scope::All, &ctx.agent).await?;
+        let lib_roots = resolve_library_roots(
+            &crate::library::scope::Scope::All,
+            &ctx.agent,
+            ctx.workspace_override.as_deref(),
+        )
+        .await?;
         let ident = name_path.rsplit('/').next().unwrap_or(name_path);
         let env = AttemptEnv {
             root: &root,

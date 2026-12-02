@@ -245,6 +245,13 @@ impl Tool for ActivateProject {
         )?;
         let read_only = optional_bool_param(&input, "read_only");
 
+        // A subagent moves only itself: it never reaches the server-wide activation below.
+        if let Some(caller) =
+            crate::tools::session_key::current_agent_caller().filter(|c| c.is_subagent)
+        {
+            return activate_for_subagent(path, caller, ctx).await;
+        }
+
         // Focus-switch path: a member of the CURRENT workspace, named either by bare
         // project id or by a path that resolves to that project's root. Returns
         // early — never reaches root resolution below, so the guide ledger stays
@@ -802,7 +809,10 @@ impl Tool for ProjectStatus {
         // states a dependency edge), so it is still looked up from the declared
         // config by id, same as `Agent::workspace_summary`.
         // docs/issues/archive/2026-08-26-list-projects-reports-declared-projects-not-workspace-members.md
-        let live_projects = ctx.agent.discovered_projects().await;
+        let live_projects = ctx
+            .agent
+            .discovered_projects_at(ctx.workspace_override.as_deref())
+            .await;
         // `workspace.toml` is repository content: bounded regular-file read, never a plain
         // `read_to_string` (a link to a FIFO held this call for ever).
         let workspace_info = if crate::config::workspace::workspace_config_path(&root).exists() {
@@ -850,6 +860,8 @@ enum HintScenario {
     AlreadyHome,
     /// Switching to a non-home project
     SwitchAway,
+    /// A subagent's activate: only its own root changed.
+    Subagent,
 }
 
 /// The hint for re-activating the home project with another access mode: the root did not move,
@@ -1117,6 +1129,92 @@ fn repo_name_note(
     }
 }
 
+/// `activate` by a subagent: give it a root of its own and leave the server's default,
+/// guide ledger and activation record as they are.
+async fn activate_for_subagent(
+    path: &str,
+    caller: crate::tools::session_key::Caller,
+    ctx: &ToolContext,
+) -> anyhow::Result<Value> {
+    let member_refusal = || {
+        super::RecoverableError::new(
+            "sub-project focus is per server; pass project_id= or workspace= on the calls",
+        )
+    };
+    let default_root = ctx.agent.default_workspace_root().await;
+    // What a relative path is relative to: the pin, else the caller's root, else the default.
+    let base = ctx
+        .workspace_override
+        .clone()
+        .or(caller.root)
+        .or_else(|| default_root.clone());
+    // The workspaces whose members are refused: the default's and the caller's.
+    let mut members = Vec::new();
+    for (workspace_root, pin) in [(default_root, None), (base.clone(), base.as_deref())] {
+        let Some(workspace_root) = workspace_root else {
+            continue;
+        };
+        for project in ctx.agent.discovered_projects_at(pin).await {
+            members.push((workspace_root.clone(), project));
+        }
+    }
+
+    let by_id = !path.contains('/') && !path.contains('\\');
+    if by_id && members.iter().any(|(_, p)| p.id == path) {
+        return Err(member_refusal().into());
+    }
+    let target = match &base {
+        Some(base) => base.join(path),
+        None => PathBuf::from(path),
+    };
+    if !target.is_dir() {
+        return Err(super::RecoverableError::with_hint(
+            format!("path '{}' is not a directory", path),
+            "Provide an absolute path to an existing directory.",
+        )
+        .into());
+    }
+    let root = target.canonicalize().unwrap_or(target);
+    let is_member = members.iter().any(|(workspace_root, p)| {
+        p.relative_root != std::path::Path::new(".")
+            && std::fs::canonicalize(workspace_root.join(&p.relative_root))
+                .is_ok_and(|member| member == root)
+    });
+    if is_member {
+        return Err(member_refusal().into());
+    }
+
+    // Load it before storing it, so a root that cannot be used is never kept.
+    ctx.agent
+        .ensure_resident(root.clone())
+        .await
+        .map_err(|e| crate::agent::caller_root_refusal(&root, e))?;
+    ctx.agent
+        .set_principal_root(&caller.key, root.clone())
+        .await;
+
+    let own = ToolContext {
+        agent: ctx.agent.clone(),
+        lsp: ctx.lsp.clone(),
+        output_buffer: ctx.output_buffer.clone(),
+        progress: ctx.progress.clone(),
+        peer: ctx.peer.clone(),
+        section_coverage: ctx.section_coverage.clone(),
+        guide_hints_emitted: ctx.guide_hints_emitted.clone(),
+        workspace_override: Some(root.clone()),
+    };
+    let languages = own
+        .agent
+        .with_project_at(own.workspace_override.as_deref(), |p| {
+            Ok(p.config.project.languages.clone())
+        })
+        .await
+        .unwrap_or_default();
+    crate::lsp::prewarm_lsp_background(own.lsp.clone(), root.clone(), &languages);
+    let auto_registered = crate::library::auto_register::auto_register_deps(&root, &own).await;
+    build_activation_response(&own, HintScenario::Subagent, &auto_registered).await
+}
+
 /// Build the activation response JSON for both full-activation and focus-switch paths.
 async fn build_activation_response(
     ctx: &ToolContext,
@@ -1181,7 +1279,11 @@ async fn build_activation_response(
         crate::retrieval::index_state::git_sync_status(&project_root_path),
     );
 
-    let workspace = ctx.agent.workspace_summary().await;
+    let subagent = matches!(scenario, HintScenario::Subagent);
+    let workspace = ctx
+        .agent
+        .workspace_summary_at(ctx.workspace_override.as_deref().filter(|_| subagent))
+        .await;
     timer.lap("workspace_summary");
     let workspace_json = workspace.as_ref().map(|projects| {
         projects
@@ -1199,6 +1301,10 @@ async fn build_activation_response(
 
     let home_root = ctx.agent.home_root().await;
     let hint = match scenario {
+        HintScenario::Subagent => format!(
+            "CWD: {}. Relative paths resolve there; no workspace= needed. The default project did not change.",
+            project_root_str
+        ),
         HintScenario::FirstActivation => format!(
             "CWD: {}. Run workspace(action='status') for health checks and memory staleness.",
             project_root_str
@@ -1279,6 +1385,7 @@ async fn build_activation_response(
         "memories": short.top,
         "project_hints": hints,
         "hint": hint,
+        "moved": if subagent { "this subagent" } else { "every caller" },
     });
     if !short.namespaces.is_empty() {
         result["memory_namespaces"] = json!(short.namespaces);
@@ -1406,6 +1513,10 @@ fn format_activate_project(result: &Value) -> String {
     let mut parts = vec![format!(
         "activated · {name} ({mode}) · {mem_count} memories · index: {index_status}"
     )];
+
+    if let Some(moved) = result["moved"].as_str() {
+        parts.push(format!("moved: {moved}"));
+    }
 
     if let Some(ws) = result["workspace"].as_array() {
         parts.push(format!("{} workspace projects", ws.len()));

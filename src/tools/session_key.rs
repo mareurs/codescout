@@ -280,6 +280,8 @@ pub struct Caller {
     pub key: String,
     /// Whether the caller is a subagent rather than a session's main agent.
     pub is_subagent: bool,
+    /// The root this caller's unpinned calls resolve to, its own or an inherited one.
+    pub root: Option<std::path::PathBuf>,
 }
 
 tokio::task_local! {

@@ -290,10 +290,14 @@ pub(crate) async fn resolve_write_path_for(
 pub(crate) async fn resolve_library_roots(
     scope: &crate::library::scope::Scope,
     agent: &crate::agent::Agent,
+    workspace_override: Option<&std::path::Path>,
 ) -> anyhow::Result<Vec<(String, PathBuf)>> {
-    let registry = match agent.library_registry().await {
-        Some(r) => r,
-        None => return Ok(vec![]),
+    let registry = match agent
+        .with_project_at(workspace_override, |p| Ok(p.library_registry.clone()))
+        .await
+    {
+        Ok(r) => r,
+        Err(_) => return Ok(vec![]),
     };
 
     let matched: Vec<&crate::library::registry::LibraryEntry> = registry
@@ -640,6 +644,7 @@ pub(crate) async fn tag_external_path(
     path: &std::path::Path,
     project_root: &std::path::Path,
     agent: &crate::agent::Agent,
+    workspace_override: Option<&std::path::Path>,
 ) -> String {
     if crate::util::fs::strip_verbatim(path)
         .starts_with(crate::util::fs::strip_verbatim(project_root))
@@ -648,28 +653,36 @@ pub(crate) async fn tag_external_path(
     }
 
     // Check if already registered
-    if let Some(registry) = agent.library_registry().await {
-        if let Some(entry) = registry.is_library_path(path) {
-            return format!("lib:{}", entry.name);
-        }
+    let registered = agent
+        .with_project_at(workspace_override, |p| {
+            Ok(p.library_registry
+                .is_library_path(path)
+                .map(|entry| entry.name.clone()))
+        })
+        .await;
+    if let Ok(Some(name)) = registered {
+        return format!("lib:{name}");
     }
 
     // Attempt auto-discovery
     if let Some(discovered) = crate::library::discovery::discover_library_root(path) {
         let name = discovered.name.clone();
-        let mut inner = agent.inner.write().await;
-        if let Some(project) = inner.active_project_mut() {
-            project.library_registry.register(
-                discovered.name,
-                discovered.path,
-                discovered.language,
-                crate::library::registry::DiscoveryMethod::LspFollowThrough,
-                true,
-            );
-            // Best-effort save — don't fail the tool call if this fails
-            let registry_path = project.root.join(".codescout").join("libraries.json");
-            let _ = project.library_registry.save(&registry_path);
-        }
+        // Best-effort: no project to register in leaves the tag as it is.
+        let _ = agent
+            .with_project_at_mut(workspace_override, |project| {
+                project.library_registry.register(
+                    discovered.name,
+                    discovered.path,
+                    discovered.language,
+                    crate::library::registry::DiscoveryMethod::LspFollowThrough,
+                    true,
+                );
+                // Best-effort save: don't fail the tool call if this fails
+                let registry_path = project.root.join(".codescout").join("libraries.json");
+                let _ = project.library_registry.save(&registry_path);
+                Ok(())
+            })
+            .await;
         format!("lib:{}", name)
     } else {
         "external".to_string()

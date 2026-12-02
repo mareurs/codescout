@@ -159,7 +159,8 @@ pub(crate) async fn fetch_definition(ctx: &ToolContext, input: &Value) -> anyhow
     for loc in &definitions {
         let def_path = uri_to_path(loc.uri.as_str());
         let (file_display, source_tag) = if let Some(ref p) = def_path {
-            let tag = tag_external_path(p, &root, &ctx.agent).await;
+            let tag =
+                tag_external_path(p, &root, &ctx.agent, ctx.workspace_override.as_deref()).await;
             let display = relative_display_path(p, &root);
             (display, tag)
         } else {
@@ -276,7 +277,13 @@ pub(crate) async fn fetch_hover(ctx: &ToolContext, input: &Value) -> anyhow::Res
         .await?;
     timer.record(&*ctx.lsp, raw_lang, &root).await;
 
-    let source_tag = tag_external_path(&full_path, &root, &ctx.agent).await;
+    let source_tag = tag_external_path(
+        &full_path,
+        &root,
+        &ctx.agent,
+        ctx.workspace_override.as_deref(),
+    )
+    .await;
     let location = format!(
         "{}:{}",
         full_path.file_name().unwrap_or_default().to_string_lossy(),

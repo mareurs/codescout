@@ -1384,6 +1384,11 @@ impl CodeScoutServer {
             }
         }
 
+        self.attach_build_notice(call_result)
+    }
+
+    /// Append the author-side build notice when one is pending.
+    fn attach_build_notice(&self, mut call_result: CallToolResult) -> CallToolResult {
         // Author-side build notice. Attached here, beside the banner, for the reason the
         // banner is here: it is cross-cutting, so it belongs at the response boundary
         // rather than in a tool-name branch. Consumed on read, so a break is announced
@@ -1888,14 +1893,11 @@ impl CodeScoutServer {
         });
 
         // Codex runs a server per subagent, so its calls name no agent here.
-        let native = crate::tools::invocation_context::NativeInvocation::from_meta(
-            meta,
-            client_identity(peer).as_ref(),
-        );
-        let agent = if matches!(
-            native,
-            crate::tools::invocation_context::NativeInvocation::Codex { .. }
-        ) {
+        // By client name: a Codex call whose `_meta` lacks a valid root `sessionId` is not
+        // a parsed `NativeInvocation`, and is still Codex.
+        let codex = client_identity(peer)
+            .is_some_and(|c| c.name == crate::tools::invocation_context::CODEX_CLIENT_NAME);
+        let mut agent = if codex {
             None
         } else {
             // A principal wins; else the OpenCode session, which is a subagent when a
@@ -1905,12 +1907,14 @@ impl CodeScoutServer {
                     key: principal.clone(),
                     // `<session_id>/<agent_id>`: only a subagent's holds the second part.
                     is_subagent: principal.contains('/'),
+                    root: None,
                 }),
                 None => {
                     crate::tools::session_key::opencode_session_from_meta(meta).map(|session| {
                         crate::tools::session_key::Caller {
                             is_subagent: self.agent_records.parent_of(&session).is_some(),
                             key: session,
+                            root: None,
                         }
                     })
                 }
@@ -1924,6 +1928,9 @@ impl CodeScoutServer {
             }
             None => None,
         };
+        if let Some(agent) = &mut agent {
+            agent.root = root.clone();
+        }
         CallAgent {
             principal,
             agent,
@@ -2017,6 +2024,8 @@ impl CodeScoutServer {
             agent: agent_caller,
             root: caller_root,
         } = who;
+        // A subagent's call leaves the server's once-per-activation gates alone.
+        let is_subagent = agent_caller.as_ref().is_some_and(|c| c.is_subagent);
 
         // The `agent_id` half, taken BEFORE `asserted_principal` is moved into the
         // ledger adoption below. The companion composes the stamp as
@@ -2566,16 +2575,22 @@ impl CodeScoutServer {
         // paths with nothing left in context saying they were relative. Keeping the two
         // stores adjacent is what stops them drifting apart again.
         // docs/issues/archive/2026-08-21-path-relative-banner-not-rearmed-after-compaction.md
-        if is_activate || is_post_compact {
+        // A subagent's activate moved only itself, so nothing is re-armed for it.
+        if (is_activate && !is_subagent) || is_post_compact {
             self.path_note_emitted_since_activation
                 .store(false, std::sync::atomic::Ordering::Relaxed);
             self.status_block_emitted_since_activation
                 .store(false, std::sync::atomic::Ordering::Relaxed);
         }
 
-        let call_result = self
-            .post_process(call_result, &req.name, ctx.workspace_override.as_deref())
-            .await;
+        let call_result = if !is_subagent {
+            self.post_process(call_result, &req.name, ctx.workspace_override.as_deref())
+                .await
+        } else if req.name == "run_command" {
+            call_result
+        } else {
+            self.attach_build_notice(call_result)
+        };
 
         Exit::Recorded(call_result)
     }
@@ -14946,8 +14961,8 @@ mod guide_hint_tests {
         );
     }
 
-    /// A subagent that moves the default is named to its PARENT, through the real
-    /// dispatch — and the activation guard tells a parent from its subagent.
+    /// A principal that moves the default is named to the one it displaced, through the
+    /// real dispatch. A subagent cannot move the default, so the mover is a second session.
     ///
     /// Two sites, so a test of each alone proves nothing: `call_tool_inner` must hand
     /// the stamped principal to the tools (`scope_caller`), and the tools must read it
@@ -14958,7 +14973,7 @@ mod guide_hint_tests {
     /// whole process — so step 2's warning never fired under Claude Code, and the harmed
     /// party (step 3) was never told at all.
     #[tokio::test]
-    async fn a_subagent_moving_the_default_is_reported_to_the_parent_via_the_stamped_principal() {
+    async fn another_principal_moving_the_default_is_reported_via_the_stamped_principal() {
         async fn call(
             server: &CodeScoutServer,
             tool: &str,
@@ -15001,12 +15016,12 @@ mod guide_hint_tests {
             "first move, nobody to race: {out}"
         );
 
-        // 2. A stamped subagent moves it again, rapidly. Parent and subagent share the
+        // 2. Another stamped session moves it again, rapidly. Both share the
         //    process and its session id, so only the stamp can tell them apart.
-        let out = call(&server, "workspace", activate(&f2), Some("sess-1/agent-a")).await;
+        let out = call(&server, "workspace", activate(&f2), Some("sess-2")).await;
         assert!(
             out.contains("concurrent_activation_warning"),
-            "a subagent displacing its parent inside the window must warn the switcher: {out}"
+            "a second session displacing the first inside the window must warn the switcher: {out}"
         );
 
         // 2b. A PINNED call names its own tree, so nothing was resolved by default and
@@ -15020,15 +15035,15 @@ mod guide_hint_tests {
         )
         .await;
         assert!(
-            !out.contains("sess-1/agent-a"),
+            !out.contains("sess-2"),
             "a pinned call resolved nothing by default: {out}"
         );
 
         // 3. THE HARMED PARTY. The parent's next unpinned call resolves against the
-        //    subagent's root, and must hear who moved it.
+        //    other session's root, and must hear who moved it.
         let out = call(&server, "run_command", json!({"command": "echo hi"}), None).await;
         assert!(
-            out.contains("sess-1/agent-a") && out.contains("workspace=<absolute path>"),
+            out.contains("sess-2") && out.contains("workspace=<absolute path>"),
             "the parent must be told which principal moved the default, and the pin \
              that fixes it: {out}"
         );
@@ -15036,7 +15051,7 @@ mod guide_hint_tests {
         // 4. Once per move.
         let out = call(&server, "run_command", json!({"command": "echo hi"}), None).await;
         assert!(
-            !out.contains("sess-1/agent-a"),
+            !out.contains("sess-2"),
             "the same move is not repeated to the same caller: {out}"
         );
 
@@ -15046,7 +15061,7 @@ mod guide_hint_tests {
             &server,
             "run_command",
             json!({"command": "echo hi"}),
-            Some("sess-1/agent-a"),
+            Some("sess-2"),
         )
         .await;
         assert!(
@@ -15061,7 +15076,7 @@ mod guide_hint_tests {
         )
         .await;
         assert!(
-            out.contains("sess-1/agent-a"),
+            out.contains("sess-2"),
             "a sibling that did not move it is owed the notice: {out}"
         );
     }
@@ -15133,12 +15148,12 @@ mod guide_hint_tests {
             .content
     }
 
-    /// A subagent that switches PROJECTS BY ID inside the home workspace moves where
+    /// A principal that switches PROJECTS BY ID inside the home workspace moves where
     /// unpinned calls resolve exactly as a path activation does, so its parent is owed
     /// the same notice. `activate_within_workspace` skipped `note_activation`, so that
     /// move was never recorded and never reported.
     #[tokio::test]
-    async fn a_subagent_switching_projects_by_id_is_reported_to_the_parent() {
+    async fn another_principal_switching_projects_by_id_is_reported_to_the_parent() {
         let (home, server) = make_server_with_subproject().await;
         // See the first subagent-notice test: pin the window so wall-clock delay between the two
         // activations cannot decide the verdict.
@@ -15157,13 +15172,7 @@ mod guide_hint_tests {
         )
         .await;
 
-        let out = dispatch_text(
-            &server,
-            "workspace",
-            activate("api"),
-            Some("sess-1/agent-a"),
-        )
-        .await;
+        let out = dispatch_text(&server, "workspace", activate("api"), Some("sess-2")).await;
         assert!(
             out.contains("concurrent_activation_warning"),
             "a by-id switch by a different principal inside the window must warn the switcher: {out}"
@@ -15171,10 +15180,10 @@ mod guide_hint_tests {
 
         let out = dispatch_text(&server, "run_command", json!({"command": "echo hi"}), None).await;
         // Separators differ by platform (and JSON doubles a Windows backslash), so compare with
-        // every `/` and `\` removed: `sess-1/agent-a` and `packages/api` stay adjacent words.
+        // every `/` and `\` removed: `sess-2` and `packages/api` stay adjacent words.
         let flat = out.replace(['/', '\\'], "");
         assert!(
-            flat.contains("sess-1agent-a") && flat.contains("packagesapi"),
+            flat.contains("sess-2") && flat.contains("packagesapi"),
             "the parent must be told the by-id switch moved it, and to where: {out}"
         );
 
@@ -15183,7 +15192,7 @@ mod guide_hint_tests {
             &server,
             "workspace",
             activate(crate::workspace::ROOT_PROJECT_ID),
-            Some("sess-1/agent-a"),
+            Some("sess-2"),
         )
         .await;
         let out = dispatch_text(

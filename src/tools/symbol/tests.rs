@@ -1931,7 +1931,7 @@ async fn tag_external_path_returns_project_for_internal() {
     let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
     let root = agent.require_project_root().await.unwrap();
     let internal = root.join("src/main.rs");
-    let tag = tag_external_path(&internal, &root, &agent).await;
+    let tag = tag_external_path(&internal, &root, &agent, None).await;
     assert_eq!(tag, "project");
 }
 /// A language server reports `C:\…` (a `file://` URI cannot carry the `\\?\` marker) while the
@@ -1952,7 +1952,7 @@ async fn tag_external_path_returns_project_for_a_uri_spelled_path_under_a_verbat
     let verbatim_root = std::path::PathBuf::from(format!(r"\\?\{}", plain.display()));
     let uri_spelled = plain.join("src").join("app.py");
 
-    let tag = tag_external_path(&uri_spelled, &verbatim_root, &agent).await;
+    let tag = tag_external_path(&uri_spelled, &verbatim_root, &agent, None).await;
     assert_eq!(tag, "project");
 }
 
@@ -1972,7 +1972,7 @@ async fn tag_external_path_returns_project_for_a_uri_spelled_internal_path() {
     let uri_spelled = crate::util::fs::strip_verbatim(&root)
         .join("src")
         .join("app.py");
-    let tag = tag_external_path(&uri_spelled, &root, &agent).await;
+    let tag = tag_external_path(&uri_spelled, &root, &agent, None).await;
     assert_eq!(tag, "project");
 }
 
@@ -1995,7 +1995,7 @@ async fn tag_external_path_discovers_and_registers() {
     let lib_file = lib_src.join("lib.rs");
     std::fs::write(&lib_file, "pub fn hello() {}").unwrap();
 
-    let tag = tag_external_path(&lib_file, &root, &agent).await;
+    let tag = tag_external_path(&lib_file, &root, &agent, None).await;
     assert_eq!(tag, "lib:fake_lib");
 
     // Verify it was registered
@@ -8457,7 +8457,7 @@ async fn edit_code_remove_still_refuses_when_an_overshooting_range_swallows_a_si
 async fn resolve_library_roots_empty_when_no_libraries() {
     let dir = tempdir().unwrap();
     let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
-    let roots = resolve_library_roots(&crate::library::scope::Scope::Libraries, &agent)
+    let roots = resolve_library_roots(&crate::library::scope::Scope::Libraries, &agent, None)
         .await
         .unwrap();
     assert!(roots.is_empty());
@@ -8479,7 +8479,7 @@ async fn resolve_library_roots_returns_registered_libraries() {
             true,
         );
     }
-    let roots = resolve_library_roots(&crate::library::scope::Scope::Libraries, &agent)
+    let roots = resolve_library_roots(&crate::library::scope::Scope::Libraries, &agent, None)
         .await
         .unwrap();
     assert_eq!(roots.len(), 1);
@@ -8514,6 +8514,7 @@ async fn resolve_library_roots_filters_by_name() {
     let roots = resolve_library_roots(
         &crate::library::scope::Scope::Library("alpha".to_string()),
         &agent,
+        None,
     )
     .await
     .unwrap();
@@ -8537,7 +8538,7 @@ async fn resolve_library_roots_project_scope_returns_empty() {
             true,
         );
     }
-    let roots = resolve_library_roots(&crate::library::scope::Scope::Project, &agent)
+    let roots = resolve_library_roots(&crate::library::scope::Scope::Project, &agent, None)
         .await
         .unwrap();
     assert!(roots.is_empty());
@@ -8567,7 +8568,7 @@ async fn resolve_library_roots_all_scope_returns_all() {
             true,
         );
     }
-    let roots = resolve_library_roots(&crate::library::scope::Scope::All, &agent)
+    let roots = resolve_library_roots(&crate::library::scope::Scope::All, &agent, None)
         .await
         .unwrap();
     assert_eq!(roots.len(), 2);
@@ -8600,6 +8601,7 @@ async fn resolve_library_roots_excludes_source_unavailable() {
     let result = resolve_library_roots(
         &crate::library::scope::Scope::Library("unavailable".to_string()),
         &agent,
+        None,
     )
     .await;
     assert!(
@@ -8610,7 +8612,7 @@ async fn resolve_library_roots_excludes_source_unavailable() {
     assert!(err.contains("source code is not available"), "error: {err}");
 
     // All scope should silently skip unavailable
-    let roots = resolve_library_roots(&crate::library::scope::Scope::All, &agent)
+    let roots = resolve_library_roots(&crate::library::scope::Scope::All, &agent, None)
         .await
         .unwrap();
     assert_eq!(

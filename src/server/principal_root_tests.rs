@@ -214,14 +214,16 @@ async fn an_opencode_child_inherits_its_parents_root() {
     let (dir, _other, server, root) = rooted_server().await;
     link(dir.path(), "ses_grandchild", "ses_child");
     link(dir.path(), "ses_child", "ses_parent");
-    server.agent.set_principal_root("ses_parent", root).await;
+    server.agent.set_principal_root("ses_child", root).await;
 
-    for session in ["ses_parent", "ses_child", "ses_grandchild"] {
+    for session in ["ses_child", "ses_grandchild"] {
         let text = read_marker_in_opencode_session(&server, session).await;
         assert!(text.contains("root-marker"), "{session}: {text}");
     }
-    let stranger = read_marker_in_opencode_session(&server, "ses_other").await;
-    assert!(stranger.contains("default-marker"), "{stranger}");
+    for session in ["ses_parent", "ses_other"] {
+        let text = read_marker_in_opencode_session(&server, session).await;
+        assert!(text.contains("default-marker"), "{session}: {text}");
+    }
 }
 
 #[tokio::test]
@@ -309,6 +311,7 @@ async fn a_tool_call_can_ask_who_its_agent_caller_is() {
         Some(Caller {
             key: key.to_string(),
             is_subagent,
+            root: None,
         })
     };
     assert_eq!(
@@ -321,6 +324,306 @@ async fn a_tool_call_can_ask_who_its_agent_caller_is() {
             None,
         ]
     );
+}
+
+/// `workspace(action="activate")` made by `principal`.
+async fn activate_as(server: &CodeScoutServer, principal: &str, path: &str) -> String {
+    call_as(
+        server,
+        "workspace",
+        serde_json::json!({
+            "action": "activate", "path": path,
+            "dev.codescout.mcp/agentId": principal,
+        }),
+        serde_json::json!({}),
+    )
+    .await
+}
+
+fn member(dir: &std::path::Path, name: &str) {
+    std::fs::create_dir_all(dir.join(name)).unwrap();
+    std::fs::write(dir.join(name).join("go.mod"), format!("module {name}\n")).unwrap();
+}
+
+#[tokio::test]
+async fn a_subagent_activate_leaves_the_default_root_alone() {
+    let (dir, _other, server, root) = rooted_server().await;
+    let before = server.agent.default_workspace_root().await;
+    std::fs::create_dir_all(root.join("nested")).unwrap();
+    std::fs::write(root.join("nested").join("marker.txt"), "nested-marker\n").unwrap();
+
+    let text = activate_as(&server, AGENT_A, &root.to_string_lossy()).await;
+
+    assert_eq!(
+        server.agent.default_workspace_root().await,
+        before,
+        "{text}"
+    );
+    assert_eq!(
+        server.agent.principal_root(AGENT_A).await,
+        Some(root.clone())
+    );
+    let child = read_marker(&server, Some(AGENT_A)).await;
+    assert!(child.contains("root-marker"), "{child}");
+    let parent = read_marker(&server, None).await;
+    assert!(parent.contains("default-marker"), "{parent}");
+    assert!(!dir.path().join("nested").exists());
+
+    // A relative path is resolved against the caller's own root.
+    activate_as(&server, AGENT_A, "nested").await;
+    assert_eq!(
+        server.agent.principal_root(AGENT_A).await,
+        Some(root.join("nested"))
+    );
+}
+
+#[tokio::test]
+async fn a_subagent_activate_replaces_a_dead_root_and_stores_only_a_directory() {
+    let (_dir, other, server, root) = rooted_server().await;
+    server.agent.set_principal_root(AGENT_A, root.clone()).await;
+
+    let refused = activate_as(&server, AGENT_A, "no-such-dir").await;
+    assert!(refused.contains("is not a directory"), "{refused}");
+    assert_eq!(server.agent.principal_root(AGENT_A).await, Some(root));
+
+    drop(other);
+    let third = tempdir().unwrap();
+    let next = marked_project(third.path(), "next-marker");
+    activate_as(&server, AGENT_A, &next.to_string_lossy()).await;
+    let text = read_marker(&server, Some(AGENT_A)).await;
+    assert!(text.contains("next-marker"), "{text}");
+}
+
+#[tokio::test]
+async fn a_main_activate_stores_no_root() {
+    let (_dir, _other, server, root) = rooted_server().await;
+
+    let text = activate_as(&server, "sess-1", &root.to_string_lossy()).await;
+
+    assert_eq!(server.agent.principal_root("sess-1").await, None, "{text}");
+    assert_eq!(server.agent.default_workspace_root().await, Some(root));
+}
+
+#[tokio::test]
+async fn a_subagent_activate_response_says_whom_it_moved() {
+    let (_dir, _other, server, root) = rooted_server().await;
+    let path = root.to_string_lossy().into_owned();
+
+    let child = activate_as(&server, AGENT_A, &path).await;
+    assert!(child.contains("this subagent"), "{child}");
+    assert!(!child.contains("every caller"), "{child}");
+    assert!(!child.contains("remember to"), "{child}");
+
+    let parent = activate_as(&server, "sess-1", &path).await;
+    assert!(parent.contains("every caller"), "{parent}");
+}
+
+#[tokio::test]
+async fn a_subagent_activate_of_a_workspace_member_is_refused() {
+    const REFUSAL: &str =
+        "sub-project focus is per server; pass project_id= or workspace= on the calls";
+    let (dir, _other, server, root) = rooted_server().await;
+    member(dir.path(), "dmember");
+    member(&root, "rmember");
+    server
+        .agent
+        .activate(dir.path().to_path_buf(), None)
+        .await
+        .unwrap();
+
+    // A member of the default workspace, by id and by path.
+    let by_path = dir.path().join("dmember").to_string_lossy().into_owned();
+    for path in ["dmember", by_path.as_str()] {
+        let text = activate_as(&server, AGENT_A, path).await;
+        assert!(text.contains(REFUSAL), "{path}: {text}");
+    }
+    assert_eq!(server.agent.principal_root(AGENT_A).await, None);
+
+    // A member of the workspace the caller is rooted at.
+    server.agent.set_principal_root(AGENT_A, root.clone()).await;
+    for path in ["rmember", "./rmember"] {
+        let text = activate_as(&server, AGENT_A, path).await;
+        assert!(text.contains(REFUSAL), "{path}: {text}");
+    }
+    assert_eq!(server.agent.principal_root(AGENT_A).await, Some(root));
+}
+
+#[tokio::test]
+async fn a_subagent_activate_does_not_rearm_the_status_block() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (_dir, _other, server, root) = rooted_server().await;
+    let path = root.to_string_lossy().into_owned();
+
+    // Its calls do not consume the once-per-activation gates.
+    activate_as(&server, AGENT_A, &path).await;
+    let read = read_marker(&server, Some(AGENT_A)).await;
+    assert!(!read.contains("paths are relative to"), "{read}");
+    assert!(!server.path_note_emitted_since_activation.load(SeqCst));
+    assert!(!server.status_block_emitted_since_activation.load(SeqCst));
+
+    // Nor does its activate re-arm them.
+    server
+        .path_note_emitted_since_activation
+        .store(true, SeqCst);
+    server
+        .status_block_emitted_since_activation
+        .store(true, SeqCst);
+    activate_as(&server, AGENT_A, &path).await;
+    assert!(server.path_note_emitted_since_activation.load(SeqCst));
+    assert!(server.status_block_emitted_since_activation.load(SeqCst));
+}
+
+/// A project whose every file names it, for the table below.
+fn table_project(dir: &std::path::Path, who: &str) {
+    std::fs::create_dir_all(dir.join(".codescout").join("memories")).unwrap();
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("marker.txt"), format!("{who}-marker\n")).unwrap();
+    std::fs::write(
+        dir.join("sub").join("marker.txt"),
+        format!("{who}-sub-marker\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join(format!("only-{who}.txt")), "x\n").unwrap();
+    std::fs::write(
+        dir.join("code.rs"),
+        format!("pub fn shared() {{}}\n\npub fn {who}_only() {{}}\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join(".codescout").join("memories").join("note.md"),
+        format!("{who}-memory\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join(".codescout").join("workspace.toml"),
+        format!("[workspace]\nname = \"{who}-workspace\"\n"),
+    )
+    .unwrap();
+}
+
+/// `search_by_description` is not here: it needs an embedder and a vector store.
+#[tokio::test]
+async fn every_path_tool_honours_the_callers_root() {
+    let (dir, server) = make_server().await;
+    let other = tempdir().unwrap();
+    let root = std::fs::canonicalize(other.path()).unwrap();
+    table_project(dir.path(), "default");
+    table_project(&root, "root");
+    let library = tempdir().unwrap();
+    std::fs::write(
+        library.path().join("lib.rs"),
+        "pub fn in_root_library() {}\n",
+    )
+    .unwrap();
+    server.agent.ensure_resident(root.clone()).await.unwrap();
+    server
+        .agent
+        .with_project_at_mut(Some(&root), |p| {
+            p.library_registry.register(
+                "rootlib".to_string(),
+                library.path().to_path_buf(),
+                "rust".to_string(),
+                crate::library::registry::DiscoveryMethod::Manual,
+                true,
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+    server.agent.set_principal_root(AGENT_A, root.clone()).await;
+
+    let call = |tool: &'static str, mut arguments: serde_json::Value| {
+        arguments["dev.codescout.mcp/agentId"] = serde_json::json!(AGENT_A);
+        call_as(&server, tool, arguments, serde_json::json!({}))
+    };
+
+    // Reads: the answer holds the root's marker and not the default's.
+    for (tool, arguments, wanted, unwanted) in [
+        (
+            "read_file",
+            serde_json::json!({"path": "marker.txt"}),
+            "root-marker",
+            "default-marker",
+        ),
+        (
+            "symbols",
+            serde_json::json!({"path": "code.rs"}),
+            "root_only",
+            "default_only",
+        ),
+        (
+            "symbols",
+            serde_json::json!({"name": "in_root_library", "scope": "lib:rootlib"}),
+            "lib.rs",
+            "not found",
+        ),
+        (
+            "grep",
+            serde_json::json!({"pattern": "-marker"}),
+            "root-marker",
+            "default-marker",
+        ),
+        (
+            "tree",
+            serde_json::json!({"path": "."}),
+            "only-root.txt",
+            "only-default.txt",
+        ),
+        (
+            "run_command",
+            serde_json::json!({"command": "cat marker.txt", "cwd": "sub"}),
+            "root-sub-marker",
+            "default-sub-marker",
+        ),
+        (
+            "memory",
+            serde_json::json!({"action": "read", "topic": "note"}),
+            "root-memory",
+            "default-memory",
+        ),
+        (
+            "workspace",
+            serde_json::json!({"action": "status"}),
+            "root-workspace",
+            "default-workspace",
+        ),
+    ] {
+        let text = call(tool, arguments).await;
+        assert!(text.contains(wanted), "{tool}: {text}");
+        assert!(!text.contains(unwanted), "{tool}: {text}");
+    }
+
+    // Writes: the file that changes is the root's.
+    let read = |base: &std::path::Path, name: &str| {
+        std::fs::read_to_string(base.join(name)).unwrap_or_default()
+    };
+
+    let text = call(
+        "create_file",
+        serde_json::json!({"path": "new.txt", "content": "x\n"}),
+    )
+    .await;
+    assert!(root.join("new.txt").exists(), "create_file: {text}");
+    assert!(!dir.path().join("new.txt").exists(), "create_file: {text}");
+
+    let text = call(
+        "edit_file",
+        serde_json::json!({"path": "marker.txt", "old_string": "marker", "new_string": "edited"}),
+    )
+    .await;
+    assert_eq!(read(&root, "marker.txt"), "root-edited\n", "{text}");
+    assert_eq!(read(dir.path(), "marker.txt"), "default-marker\n", "{text}");
+
+    let text = call(
+        "edit_code",
+        serde_json::json!({
+            "path": "code.rs", "symbol": "shared", "action": "replace",
+            "body": "pub fn shared() { /* edited */ }",
+        }),
+    )
+    .await;
+    assert!(read(&root, "code.rs").contains("edited"), "{text}");
+    assert!(!read(dir.path(), "code.rs").contains("edited"), "{text}");
 }
 
 /// A rooted caller's observations all go to its root's store, as a pinned call's do.
