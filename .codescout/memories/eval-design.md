@@ -630,7 +630,7 @@ assumption about how tools are addressed:
 
 - **path-addressed** tools (`Read(file_path=…)`, `cat X`): the target is in the args, so
   grep-then-open scores one hit per file.
-- **query-addressed** tools (`references(symbol=…)`, `grep(pattern=…)`, `semantic_search`):
+- **query-addressed** tools (`references(symbol=…)`, `grep(pattern=…)`, `search_by_description`):
   the targets come back in the **result**; the args hold only the query.
 
 So the metric scored ~zero for exactly the tools whose value proposition is *not having to
