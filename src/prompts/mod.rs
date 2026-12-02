@@ -4061,18 +4061,15 @@ mod tests {
              Directive as found: {directive:?}"
         );
     }
-    /// The gate's test-lane commands are restated on two more LIVE surfaces, both memories, one of
-    /// which calls itself "the executable summary" of `scripts/gate.sh`. The order test above
-    /// reads only `CLAUDE.md`, so these two can drift unseen. A surface that names the lean
+    /// The gate's test-lane commands are restated in one more LIVE surface, the memory that
+    /// calls itself "the executable summary" of `scripts/gate.sh`. The order test above
+    /// reads only `CLAUDE.md`, so that copy can drift unseen. A surface that names the lean
     /// lane must name the current one; the retired lean form is the discriminating needle,
     /// because `cargo test --workspace` occurs legitimately in
     /// `cargo test --workspace --doc`.
     #[test]
     fn live_gate_surfaces_name_the_same_test_lanes_as_claude_md() {
-        const SURFACES: [&str; 2] = [
-            ".codescout/memories/development-commands.md",
-            ".codescout/memories/conventions.md",
-        ];
+        const SURFACES: [&str; 1] = [".codescout/memories/development-commands.md"];
         const LANES: [&str; 2] = [
             "cargo nextest run --workspace --no-default-features",
             "cargo nextest run --workspace",

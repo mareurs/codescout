@@ -2,56 +2,7 @@
 
 ## Pre-Commit Requirements
 
-Four commands, and **the order is load-bearing** — not a checklist you may reorder. The executable
-form is `./scripts/gate.sh`: it runs the light Python lane (`scripts/python-tests.py --lane light`),
-then these four, in a `target/` slot **leased for that run** from a pool (`scripts/slot-pool.sh`),
-so a peer session's build cannot replace `target/debug/codescout` mid-run. It is not mandatory — a
-session typing the four commands itself still shares `target/` — and a targeted run leases its own
-slot with `scripts/with-slot.sh cargo test …`
-(`docs/issues/2026-09-14-the-gate-ordering-guarantee-is-false-under-concurrency.md`):
-
-1. `./bundled/fmt-mine.sh` — NOT bare `cargo fmt`, which rewrites every peer's
-   uncommitted Rust on a shared checkout. Formats only what this session wrote and
-   refuses the rest, naming the owner. Without a resolvable session context it exits 2 and asks
-   for `--context <absolute file>` or an operator-declared `--exclusive-checkout <absolute Git
-   root>`; `--check` is read-only and needs no identity.
-2. `cargo clippy --workspace --all-targets --features local-embed -- -D warnings`, then the same
-   with `--no-default-features` instead of the feature (the lean set; same lane, either red fails it)
-3. `cargo nextest run --workspace --no-default-features` — the **LEAN** lane, runs **THIRD**
-4. `cargo nextest run --workspace` — the default lane, runs **LAST**
-
-Each test lane is followed by a `cargo test --workspace --doc` step (with the lane's feature flags),
-because nextest does not run doctests; `scripts/gate.sh` runs both and needs `cargo-nextest`
-installed (`cargo install cargo-nextest --locked`).
-
-All four must pass. No exceptions.
-
-**The bare `cargo clippy -- -D warnings` is not a gate step.** It lints only the root
-package's non-test targets with default features, so it passes trees CI fails. CI runs both
-forms (the `clippy` job in `ci.yml`: narrow at `:374`, wide at `:385`, and a lean line at `:391` — reverified 2026-11-12; the line numbers have moved several times,
-from `:50`/`:61` to `:94`/`:105` to `:369`/`:380` to these); only the wide one reaches `#[test]` code and
-`codescout-embed`'s feature-gated `local` module. Running the narrow one locally buys
-nothing the wide one does not already cover.
-
-**Why the lean lane runs third and the default lane last.** The workspace shares one
-`target/`, and `tests/cli_doc.rs` resolves `target/debug/codescout` by path at run time
-(the CLI's `artifact` subcommand was collapsed into `doc`; `cli_doc.rs` carries
-`the_old_artifact_subcommand_is_gone` as the regression test for that collapse). The lean
-lane leaves a binary built without the default features there; the librarian is in every build, so
-it still answers `doc`. Ending on the default lane rebuilds it, so following the gate cannot
-leave the trap armed for the next
-session. Do not restate a fresh red/pass count here (re-deriving it means overwriting the
-shared `target/debug/codescout` binary and arming the trap for other sessions).
-`tests/cli_doc.rs` lists **40** tests (`cargo test --test cli_doc -- --list`, 2026-11-27: listed, not run; it was 17 on 2026-11-20); CLAUDE.md states no figure.
-
-**Both test lanes carry `--workspace`, and the lean one is `test` not `check`.** Bare
-`cargo test` builds only the root package's targets, so every workspace-member test is
-invisible to it — an inline `#[cfg(test)]` module included, not just `tests/`. A `check`
-compiles the lean targets without running them, so a lean-only *runtime* failure never
-surfaces.
-
-Full evidence and measurements: `docs/conventions/gate-ordering.md`. Executable summary with
-the build commands and the binary-freshness probe: memory `development-commands`.
+Run `./scripts/gate.sh` before a commit; the order of its Cargo commands is load-bearing. The commands, their order and why: memory `development-commands` § The pre-commit gate. Full evidence and measurements: `docs/conventions/gate-ordering.md`.
 ## Error Handling
 
 - `RecoverableError` for expected, input-driven failures → `isError: false` (sibling calls survive)

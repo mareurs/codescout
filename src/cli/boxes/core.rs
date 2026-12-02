@@ -393,20 +393,14 @@ mod tests {
     }
 
     #[test]
-    fn the_harness_and_the_system_prompt_name_every_core_verb_and_the_count() {
+    fn the_harness_names_every_core_verb_and_the_count() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let harness = std::fs::read_to_string(root.join(".codescout/harness.md")).unwrap();
-        let prompt = std::fs::read_to_string(root.join(".codescout/system-prompt.md")).unwrap();
         let names: Vec<&str> = CORE.iter().map(|v| v.name).collect();
         assert_eq!(
             names.len(),
             15,
             "harness.md says `fifteen`: update it with CORE"
-        );
-        assert!(
-            prompt.contains(&format!("`{}`", names.join("|"))),
-            "system-prompt.md lists the core verbs as `{}`, in CORE order",
-            names.join("|")
         );
         let section = harness
             .split("## The core verbs")

@@ -23,50 +23,7 @@ embedded workspace artifact registry ("librarian") that indexes markdown docs in
 
 ## Key MCP Tool Categories
 
-**21 tools, registered unconditionally.** Read the derivation, not just the number — the two
-available methods answer different questions and this section has been wrong in both
-directions before.
-
-- **Source walk** (re-walked 2026-10-19; `server_tool_count_is_l3_target` pins the 19 core tools):
-  `CodeScoutServer::from_parts_with_env` (`src/server.rs`, the `vec![…]` at the top of the fn)
-  pushes 19 unconditionally — `ReadFile`, `Tree`, `Grep`, `CreateFile`, `EditFile`,
-  `RunCommand`, `Onboarding`, `ApproveWrite`, `Symbols`, `References`, `SymbolAt`, `CallGraph`,
-  `EditCode`, `Memory`, `SemanticSearch`, `Index`, `Workspace`, `Library`, `GetGuide` — plus 2
-  from the librarian's `all_tools()` (`src/librarian/tools/mod.rs`, wrapped by `adapters_for` and
-  extended in after the runtime-enabled check): `Artifact`, advertised
-  under the name `doc`, and `Librarian`. Both librarian tools are compiled into every build and
-  registered unless the librarian is opted out at runtime (`LIBRARIAN_ENABLED=0`).
-- **Live handshake** (2026-09-03; re-observed 2026-10-19 as this session's own tool list): an MCP
-  `tools/list` against the running binary returned the same 21.
-
-**The handshake is the authoritative one and the source walk is the cheap one.** They answer
-different questions: the walk says what this checkout WOULD advertise, the handshake says what
-the process actually IS advertising. On a shared tree those diverge routinely — the running
-server is whatever binary was last `cargo rb`'d, which lags HEAD by however many commits have
-landed since. When the two disagree, the handshake is right about the session you are in.
-
-The 2026-09-02/03 tool-surface collapse cut this from 26: `read_markdown` / `edit_markdown`
-folded into `read_file` / `edit_file`, and `artifact` / `artifact_event` / `artifact_augment` /
-`artifact_refresh` became actions on the single `doc` tool.
-
-- **Symbol navigation:** `symbols`, `symbol_at`, `references`, `call_graph` (`src/tools/symbol/`)
-- **Reading:** `read_file` — heading-addressed on markdown, `force=true` for a raw line range
-- **Semantic search:** `semantic_search`, `index` (`src/tools/semantic/`)
-- **Code editing:** `edit_code` (LSP-aware), `edit_file` (text + markdown heading grammar), `create_file`
-- **Memory:** `memory` (advertised: read, list, add, edit, now, close, drop, write, delete, reviewed; `read` with `query` and no topic searches by meaning; `remember`, `forget` and `refresh_anchors` stay callable and are not advertised; `src/tools/memory/mod.rs`)
-- **Librarian:** `doc` (find/get/create/update/move/append_entry/augment/gather/…), `librarian`. `tools/list` advertises 9 of `doc`'s 17 actions; all 17 are callable by name (`src/librarian/advertised.rs`)
-- **Workspace:** `workspace` (`src/tools/config/`), `onboarding`, `tree`, `grep`, `run_command`, `library`
-- **Guidance + guards:** `get_guide` (`src/tools/guide.rs`), `approve_write`
-
-**21 is a CEILING, not what every session sees**, and both directions of that have burned
-someone. `call_graph`, `references` and `symbol_at` are `Availability::RequiresLsp` and are
-filtered out of `tools/list` when no language server is available — a bare session
-advertises **18**. `run_command` is `RequiresShell`, and `semantic_search` and `index` are
-`RequiresEmbeddings`, so those are filtered too when the shell is off or no embedding backend
-is available. A project that sets `[librarian] doc_over_mcp = false` (this one does) also loses `doc` from `tools/list`: **20**. Going the other way, two tools are **opt-in and sit outside the 21**:
-`peer` (Unix-only, gated by `peer_enabled_at_runtime`, `src/server.rs`) and `probe`
-(`CODESCOUT_PROBE=1`, debug-only, the `env.probe` branch of the same constructor). Counting either into the total, or reporting 18
-as the surface, is the standing error this paragraph exists to prevent.
+The registry and its count: memory `architecture` § Tool Registry / Count. The `tools/list` of your own session is the authority, and the registered set is only a ceiling. `Availability` filters remove `call_graph`, `references` and `symbol_at` when no language server is available, `run_command` when the shell is off, and `search_by_description` and `index` when no embedding backend is available. `[librarian] doc_over_mcp = false` (this project) removes `doc` and `librarian`.
 
 ## Runtime Requirements
 
