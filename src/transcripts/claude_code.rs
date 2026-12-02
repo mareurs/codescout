@@ -42,9 +42,33 @@ pub fn parse_record(line: &str) -> Option<Turn> {
     if v.get("isSidechain").and_then(|b| b.as_bool()) == Some(true) {
         return None;
     }
+    let flag = |k: &str| v.get(k).and_then(|b| b.as_bool()) == Some(true);
+    if flag("isCompactSummary") {
+        return None;
+    }
     let speaker = match v.get("type").and_then(|t| t.as_str())? {
-        "user" => Speaker::Operator,
-        "assistant" => Speaker::Agent,
+        "user" => {
+            if flag("isMeta") {
+                return None;
+            }
+            // Newer transcripts mark the origin of a prompt; only a human typed it.
+            if let Some(kind) = v
+                .get("origin")
+                .and_then(|o| o.get("kind"))
+                .and_then(|k| k.as_str())
+            {
+                if kind != "human" {
+                    return None;
+                }
+            }
+            Speaker::Operator
+        }
+        "assistant" => {
+            if flag("isApiErrorMessage") {
+                return None;
+            }
+            Speaker::Agent
+        }
         _ => return None,
     };
     let content = v.get("message")?.get("content")?;
@@ -139,6 +163,46 @@ mod tests {
         assert!(parse_record(&rec("user", json!("short one"))).is_none());
         assert!(parse_record(&rec("user", json!("exactly twenty chars"))).is_some());
         assert!(parse_record(&rec("user", json!("nineteen chars here"))).is_none());
+    }
+
+    fn with(kind: &str, content: &str, key: &str, val: serde_json::Value) -> String {
+        let mut r: serde_json::Value = serde_json::from_str(&rec(kind, json!(content))).unwrap();
+        r[key] = val;
+        r.to_string()
+    }
+
+    const LONG: &str = "a long enough typed prompt text";
+
+    #[test]
+    fn a_human_origin_string_turn_is_kept() {
+        let line = with("user", LONG, "origin", json!({"kind": "human"}));
+        assert_eq!(parse_record(&line).unwrap().text, LONG);
+    }
+
+    #[test]
+    fn peer_and_task_notification_origins_are_dropped() {
+        for kind in ["peer", "task-notification"] {
+            let line = with("user", LONG, "origin", json!({"kind": kind}));
+            assert!(parse_record(&line).is_none(), "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_record_without_origin_follows_the_old_heuristics() {
+        assert!(parse_record(&rec("user", json!(LONG))).is_some());
+        assert!(parse_record(&rec("user", json!("short"))).is_none());
+    }
+
+    #[test]
+    fn compact_summary_meta_and_api_error_records_are_dropped() {
+        let l = with("user", LONG, "isCompactSummary", json!(true));
+        assert!(parse_record(&l).is_none());
+        let l = with("user", LONG, "isMeta", json!(true));
+        assert!(parse_record(&l).is_none());
+        let l = with("assistant", LONG, "isApiErrorMessage", json!(true));
+        assert!(parse_record(&l).is_none());
+        // the same records without the flag are kept
+        assert!(parse_record(&rec("assistant", json!(LONG))).is_some());
     }
 
     #[test]
