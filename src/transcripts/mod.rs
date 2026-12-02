@@ -2,6 +2,7 @@
 
 pub mod claude_code;
 pub mod layout;
+pub mod search;
 pub mod sync;
 
 /// Who typed a turn.
