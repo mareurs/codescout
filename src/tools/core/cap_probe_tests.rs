@@ -70,7 +70,8 @@ fn missing_cited_tests(rows: &[super::cap_probe::ProbeRow]) -> Vec<&'static str>
         .collect()
 }
 /// Returns the id of every `NoMarker` row whose `bug` does not name an existing issue
-/// file: empty, not a `docs/issues/<name>.md` path, or absent under `root`. A `NoMarker`
+/// file: empty, not a `docs/issues/<name>.md` or `docs/boxes/quality/bugs/<name>.md` path
+/// (the bugs box holds the live bugs; `docs/issues/` the older ones), or absent under `root`. A `NoMarker`
 /// row asserts "this is a production defect", and the assertion is only as good as the
 /// filing behind it — without this check the variant would be a second place to park
 /// an unescalated finding, one with a more alarming name.
@@ -84,8 +85,10 @@ fn bugs_without_a_file(
         .filter_map(|row| match &row.coverage {
             Coverage::NoMarker { bug, .. } => {
                 let bug = bug.trim();
-                let in_issues = bug.starts_with("docs/issues/") && bug.ends_with(".md");
-                (!in_issues || !root.join(bug).is_file()).then_some(row.id)
+                let in_a_bug_folder = (bug.starts_with("docs/issues/")
+                    || bug.starts_with("docs/boxes/quality/bugs/"))
+                    && bug.ends_with(".md");
+                (!in_a_bug_folder || !root.join(bug).is_file()).then_some(row.id)
             }
             _ => None,
         })
@@ -224,7 +227,7 @@ fn probe_rows_are_well_formed() {
     );
     assert!(
         bad_bugs.is_empty(),
-        "NoMarker ProbeRow ids whose `bug` is not an existing docs/issues/ file — a row is a \
+        "NoMarker ProbeRow ids whose `bug` is not an existing docs/issues/ or bugs-box file — a row is a \
          production defect only once the defect has been filed, and an unfiled one is the \
          silent backlog item this variant exists to prevent: {bad_bugs:?}"
     );
@@ -341,8 +344,8 @@ fn the_classification_guards_flag_what_they_exist_to_flag() {
     assert_eq!(
         bugs_without_a_file(&rows, std::path::Path::new(env!("CARGO_MANIFEST_DIR"))),
         vec!["fixture.unfiled", "fixture.empty_bug", "fixture.wrong_dir"],
-        "a NoMarker row must cite a real file under docs/issues/; an existing file elsewhere \
-         does not count, and an Untested row has no bug to check"
+        "a NoMarker row must cite a real file under docs/issues/ or docs/boxes/quality/bugs/; \
+         an existing file elsewhere does not count, and an Untested row has no bug to check"
     );
 }
 
