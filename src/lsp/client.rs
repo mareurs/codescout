@@ -468,7 +468,8 @@ pub(crate) enum LspTransport {
 /// dropped before a response arrives (an outer `tokio::time::timeout` such as the per-language
 /// budget in `search_project_symbols`, or a cancelled tool call), the pending entry is removed
 /// and, when the request had reached the wire, the server is sent `$/cancelRequest` so it stops
-/// computing an answer nobody awaits. The inner timeout path disarms it and sends its own cancel.
+/// computing an answer nobody awaits (unless `sends_cancel` is false: pyright breaks on the cancel).
+/// The inner timeout path disarms it and sends its own cancel under the same rule.
 struct InFlightRequest {
     id: i64,
     pending: PendingRequests,
@@ -476,6 +477,9 @@ struct InFlightRequest {
     /// The request message was fully written, so the server may be working on it.
     sent: bool,
     armed: bool,
+    /// False for a server that breaks on `$/cancelRequest` (see `init_options::sends_cancel`):
+    /// the pending entry is still removed, the cancel is not sent.
+    sends_cancel: bool,
 }
 
 impl Drop for InFlightRequest {
@@ -487,7 +491,7 @@ impl Drop for InFlightRequest {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&self.id);
-        if !self.sent {
+        if !self.sent || !self.sends_cancel {
             return;
         }
         // `Drop` cannot await: hand the write to the runtime. No runtime (shutdown) means
@@ -605,6 +609,9 @@ pub struct LspClient {
     pub(crate) references_warmup_done: AtomicBool,
     /// Consecutive `null` `documentSymbol` answers per file; see [`NullRuns`].
     null_runs: NullRuns,
+    /// Whether a request nobody awaits any more is cancelled with `$/cancelRequest`. False for a
+    /// server that breaks on the cancel; see `init_options::sends_cancel`.
+    sends_cancel: bool,
 }
 
 impl LspClient {
@@ -863,6 +870,7 @@ impl LspClient {
             progress,
             references_warmup_done: AtomicBool::new(false),
             null_runs: NullRuns::default(),
+            sends_cancel: crate::lsp::init_options::sends_cancel(&config.command),
         };
 
         // Perform the LSP initialize handshake
@@ -980,6 +988,7 @@ impl LspClient {
             progress,
             references_warmup_done: AtomicBool::new(false),
             null_runs: NullRuns::default(),
+            sends_cancel: true,
         })
     }
 
@@ -1108,6 +1117,7 @@ impl LspClient {
             writer: self.writer.clone(),
             sent: false,
             armed: true,
+            sends_cancel: self.sends_cancel,
         };
 
         let msg = json!({
@@ -1155,7 +1165,9 @@ impl LspClient {
                 // Tell the server to stop working on this id — otherwise it
                 // keeps computing (real CPU waste for slow kotlin-lsp /
                 // rust-analyzer queries during Gradle or Cargo load).
-                let _ = self.notify("$/cancelRequest", json!({ "id": id })).await;
+                if self.sends_cancel {
+                    let _ = self.notify("$/cancelRequest", json!({ "id": id })).await;
+                }
                 Err(RecoverableError::with_hint(
                     format!(
                         "LSP request timed out after {}s: {}",
@@ -2975,6 +2987,7 @@ struct Point {
             progress: Arc::new(ProgressTracker::default()),
             references_warmup_done: AtomicBool::new(false),
             null_runs: NullRuns::default(),
+            sends_cancel: true,
         }
     }
 
@@ -3042,6 +3055,97 @@ struct Point {
         assert!(
             wire.contains("$/cancelRequest") && wire.contains("\"id\":1"),
             "a dropped request must send $/cancelRequest for its id: {wire}"
+        );
+    }
+
+    /// The wire bytes a client wrote after `request_with_timeout("workspace/symbol")` was ended
+    /// either by an outer deadline (`outer` shorter than `inner`) or by its own timeout.
+    async fn wire_after_a_request_that_nobody_awaits(
+        sends_cancel: bool,
+        outer: std::time::Duration,
+        inner: std::time::Duration,
+    ) -> String {
+        use tokio::io::AsyncReadExt;
+        let mut client = bare_client(
+            LspTransport::Socket {
+                socket_path: "/unused.sock".into(),
+            },
+            None,
+        );
+        client.sends_cancel = sends_cancel;
+        let (server_end, mut capture) = tokio::io::duplex(64 * 1024);
+        client.writer = Arc::new(Mutex::new(Box::new(server_end)));
+
+        let _ = tokio::time::timeout(
+            outer,
+            client.request_with_timeout("workspace/symbol", json!({"query": "x"}), inner),
+        )
+        .await;
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            client.pending.lock().unwrap().is_empty(),
+            "the pending entry must be removed whether or not a cancel is sent"
+        );
+        drop(client);
+        let mut wire = Vec::new();
+        capture.read_to_end(&mut wire).await.unwrap();
+        String::from_utf8_lossy(&wire).into_owned()
+    }
+
+    /// pyright fails every later `references` request after one `$/cancelRequest`. A client for a
+    /// server that cannot take the cancel drops the request without sending it.
+    #[tokio::test(start_paused = true)]
+    async fn a_dropped_request_sends_no_cancel_to_a_server_that_cannot_take_it() {
+        let wire = wire_after_a_request_that_nobody_awaits(
+            false,
+            std::time::Duration::from_secs(8),
+            std::time::Duration::from_secs(30),
+        )
+        .await;
+        assert!(
+            wire.contains("\"method\":\"workspace/symbol\""),
+            "premise: the request itself was written: {wire}"
+        );
+        assert!(
+            !wire.contains("$/cancelRequest"),
+            "no cancel may reach a server that breaks on it: {wire}"
+        );
+    }
+
+    /// The 30 s timeout inside `request_with_timeout` is the second path that cancels. A detached
+    /// request (the `uses` pass) reaches it, so it follows the same rule.
+    #[tokio::test(start_paused = true)]
+    async fn a_request_that_times_out_sends_no_cancel_to_a_server_that_cannot_take_it() {
+        let wire = wire_after_a_request_that_nobody_awaits(
+            false,
+            std::time::Duration::from_secs(60),
+            std::time::Duration::from_secs(30),
+        )
+        .await;
+        assert!(
+            wire.contains("\"method\":\"workspace/symbol\""),
+            "premise: the request itself was written: {wire}"
+        );
+        assert!(
+            !wire.contains("$/cancelRequest"),
+            "no cancel may reach a server that breaks on it: {wire}"
+        );
+    }
+
+    /// The other servers keep the cancel on the timeout path too: it stops work nobody awaits.
+    #[tokio::test(start_paused = true)]
+    async fn a_request_that_times_out_still_sends_cancel_to_other_servers() {
+        let wire = wire_after_a_request_that_nobody_awaits(
+            true,
+            std::time::Duration::from_secs(60),
+            std::time::Duration::from_secs(30),
+        )
+        .await;
+        assert!(
+            wire.contains("$/cancelRequest") && wire.contains("\"id\":1"),
+            "the timeout path must cancel id 1: {wire}"
         );
     }
 
@@ -3610,6 +3714,7 @@ struct Point {
             progress: Arc::new(ProgressTracker::default()),
             references_warmup_done: AtomicBool::new(false),
             null_runs: NullRuns::default(),
+            sends_cancel: true,
         };
 
         assert!(

@@ -47,6 +47,20 @@ pub(crate) fn wants_progress(server_command: &str) -> bool {
     is_rust_analyzer(server_command)
 }
 
+/// Whether codescout sends `$/cancelRequest` for a request nobody awaits any more.
+///
+/// pyright does not survive it: after one cancel for a `textDocument/references` request, every
+/// later `references` request fails with `this._token.cancel is not a function` until the server
+/// restarts (measured on a bare pyright with no codescout in the path; bug
+/// `2026-12-01-a-dropped-lsp-request-sends-cancelrequest-and-pyright-then`). Without the cancel
+/// the server finishes the request and the reader discards its answer. The other servers keep the
+/// cancel: it is what stops a slow rust-analyzer or kotlin-lsp query from burning CPU.
+pub(crate) fn sends_cancel(server_command: &str) -> bool {
+    Path::new(server_command)
+        .file_stem()
+        .is_none_or(|stem| stem != "pyright-langserver")
+}
+
 /// Whether codescout declares `textDocument.callHierarchy` to `server_command`.
 /// `typescript-language-server` leaves `callHierarchyProvider` out of its capabilities until the
 /// client declares it, and `LspClient::prepare_call_hierarchy` returns `None` without the provider,
@@ -310,6 +324,23 @@ mod tests {
             "my-rust-analyzer-wrapper",
         ] {
             assert!(!wants_progress(command), "{command}");
+        }
+    }
+    /// pyright breaks on `$/cancelRequest` (bare pyright, no codescout: every later `references`
+    /// fails with `this._token.cancel is not a function`). Only that server loses the cancel;
+    /// for the others it stops work nobody awaits.
+    #[test]
+    fn only_pyright_is_denied_the_cancel_request() {
+        assert!(!sends_cancel("pyright-langserver"));
+        assert!(!sends_cancel("/usr/bin/pyright-langserver"));
+        for command in [
+            "rust-analyzer",
+            "typescript-language-server",
+            "gopls",
+            "kotlin-lsp",
+            "jdtls",
+        ] {
+            assert!(sends_cancel(command), "{command} keeps the cancel");
         }
     }
     /// `typescript-language-server` advertises `callHierarchyProvider` only to a client that declares
