@@ -20,6 +20,26 @@ active project does not change. After that, the subagent passes relative or abso
 - Relative paths already work: `create_file` with a relative `path` and a `workspace=` pin wrote
   under the pin, and `validate_write_path` joins a relative path to the project root.
 
+## Other harnesses (measured 2026-12-02)
+
+A probe MCP server logged `initialize` and each `tools/call` while a parent and one subagent called
+it.
+
+- **Codex 0.172.0.** The subagent's call reached a second server process (its own `initialize`).
+  `_meta.sessionId` is shared; the subagent's `_meta.threadId` differs from it and
+  `x-codex-turn-metadata` holds `thread_source: "subagent"` and `parent_thread_id`. One run. A
+  subagent's `activate` therefore cannot move its parent. Not measured: whether the subagent's
+  process starts on the parent's activated project; it likely does not.
+- **OpenCode 2.4.2** (local model). Parent and subagent share one server process.
+  `_meta."ai.opencode/sessionID"` differs: the subagent has its own session id. The call carries no
+  parent id. The server does not read this key today.
+
+So the identity source differs per harness: the side record (Claude Code), nothing needed for
+isolation (Codex), the `_meta` session id (OpenCode). OpenCode needs the parent link too, or a
+subagent that never activates follows the server default and not its parent's activation.
+Open: how the server learns it. Proposed: the companion's OpenCode plugin knows `parentID` and
+writes it in the same side record.
+
 ## Design
 
 1. **Identity channel.** For a subagent's codescout call, the companion hook writes one record,
