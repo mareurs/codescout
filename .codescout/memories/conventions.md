@@ -29,7 +29,6 @@ Do NOT call `call()` directly from `ServerHandler`; it bypasses buffer routing.
 
 Every tool defaults to compact/exploring output. Full bodies only with `detail_level: "full"`.
 A write tool answers with an acknowledgement or operation metadata, and never echoes the file contents.
-Two modes via `OutputGuard` (`src/tools/output.rs`): Exploring (compact, capped at 200 items) / Focused (full detail, paginated).
 Overflow → actionable hint + `by_file` distribution map, never truncated garbage.
 See `docs/PROGRESSIVE_DISCOVERABILITY.md` before adding or modifying any tool.
 

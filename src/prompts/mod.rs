@@ -3216,6 +3216,263 @@ mod tests {
         assert!(claude_md_budget_verdict(&dir.path().join("absent"), 1_000).is_err());
     }
 
+    /// The most bytes a ratcheted budget may sit above its file. A budget far above the file is
+    /// room for regrowth that no commit decided: the commit that moves text out must lower it
+    /// (`CLAUDE_MD_BYTE_BUDGET`'s doc comment), and this bound is what makes that rule checkable.
+    // cap-class: NOT_A_CAP — test-only bound on a test-only ratchet; it bounds no runtime path
+    const MAX_RATCHET_SLACK: usize = 200;
+
+    /// `.codescout/system-prompt.md` holds only the rules no other surface holds, and it does not
+    /// fit the persistent instructions channel, so it arrives once, in a tool response. The
+    /// ratchet keeps it from growing back into a copy of the other surfaces.
+    // cap-class: NOT_A_CAP — test-only ratchet asserting a document's size; it bounds no runtime path
+    const SYSTEM_PROMPT_BYTE_BUDGET: usize = 1_650;
+
+    /// Whether a ratcheted `budget` sits within [`MAX_RATCHET_SLACK`] of the `len` it bounds.
+    fn ratchet_slack_verdict(label: &str, len: usize, budget: usize) -> Result<(), String> {
+        let slack = budget.saturating_sub(len);
+        if slack <= MAX_RATCHET_SLACK {
+            return Ok(());
+        }
+        Err(format!(
+            "{label} is {len} bytes and its budget is {budget}: {slack} bytes of slack, over the \
+             {MAX_RATCHET_SLACK} allowed. Text moved out and the budget stayed. Lower the budget \
+             to {len} (or a little above) in the commit that moved the text out."
+        ))
+    }
+
+    #[test]
+    fn claude_md_and_system_prompt_budgets_have_no_slack() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let system_prompt = root.join(".codescout/system-prompt.md");
+        let len = std::fs::metadata(&system_prompt).expect("stat").len() as usize;
+        assert!(
+            len <= SYSTEM_PROMPT_BYTE_BUDGET,
+            ".codescout/system-prompt.md is {len} bytes, over its {SYSTEM_PROMPT_BYTE_BUDGET}-byte \
+             budget. It holds only rules no other surface holds: put a new rule's home elsewhere \
+             and point to it, or remove as many bytes in the same commit."
+        );
+        for (label, path, budget) in [
+            ("CLAUDE.md", root.join("CLAUDE.md"), CLAUDE_MD_BYTE_BUDGET),
+            (
+                ".codescout/system-prompt.md",
+                system_prompt,
+                SYSTEM_PROMPT_BYTE_BUDGET,
+            ),
+        ] {
+            let len = std::fs::metadata(&path).expect("stat").len() as usize;
+            if let Err(msg) = ratchet_slack_verdict(label, len, budget) {
+                panic!("{msg}");
+            }
+        }
+    }
+
+    #[test]
+    fn ratchet_slack_verdict_is_exact_at_the_boundary_and_names_the_new_budget() {
+        assert!(ratchet_slack_verdict("f", 1_000, 1_000 + MAX_RATCHET_SLACK).is_ok());
+        assert!(
+            ratchet_slack_verdict("f", 1_000, 900).is_ok(),
+            "over budget is the other test's"
+        );
+        let msg = ratchet_slack_verdict("f", 1_000, 1_001 + MAX_RATCHET_SLACK)
+            .expect_err("one byte past the slack must be refused");
+        assert!(msg.contains("Lower the budget to 1000"), "{msg}");
+    }
+
+    /// Words of a surface as the shared-passage test compares them: comments dropped, lower
+    /// case, backticks gone, split on anything outside `[a-z0-9_./-]`.
+    fn surface_words(text: &str) -> Vec<String> {
+        let comment = regex::Regex::new(r"(?s)<!--.*?-->").unwrap();
+        let text = comment
+            .replace_all(text, " ")
+            .to_lowercase()
+            .replace('`', "");
+        let word = regex::Regex::new(r"[a-z0-9_./-]+").unwrap();
+        word.find_iter(&text)
+            .map(|m| m.as_str().to_string())
+            .collect()
+    }
+
+    /// Length, in words, of a passage that counts as shared.
+    const SHARED_PASSAGE_WORDS: usize = 8;
+
+    fn passages(text: &str) -> std::collections::BTreeSet<String> {
+        surface_words(text)
+            .windows(SHARED_PASSAGE_WORDS)
+            .map(|w| w.join(" "))
+            .collect()
+    }
+
+    /// Passages that may appear on two instruction surfaces, each with the reason. A passage is
+    /// written as it reads; the test normalises it as it does the surfaces.
+    const SHARED: &[(&str, &str)] = &[
+        (
+            "cargo clippy --workspace --all-targets --features local-embed -- -D warnings",
+            "the gate: CLAUDE.md and memory development-commands each state it, and two tests \
+             pin both copies to the same lanes",
+        ),
+        (
+            "A foreground pipe that ends in a terminal filter",
+            "the name of the pipe rule: iron-laws-detail defines it, progressive-disclosure \
+             applies it",
+        ),
+        (
+            "`pending: committed at the end of the turn`",
+            "the literal output line of a batched box write, quoted by harness.md and the scribe \
+             guide",
+        ),
+        (
+            "`reindex` refuses when no target has opted in.",
+            "a dated state record in memory artifact-identity-state quotes the librarian guide",
+        ),
+    ];
+
+    /// Every instruction surface an agent receives here, as it receives it: the repository's
+    /// instruction files, the rendered server instructions and box card, every guide, and the
+    /// top-level memories. Box readmes are left out: a template copies its readme on purpose.
+    fn instruction_surfaces() -> Vec<(String, String)> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let read = |rel: &str| {
+            std::fs::read_to_string(root.join(rel))
+                .unwrap_or_else(|e| panic!("cannot read {rel}: {e}"))
+        };
+        let mut surfaces: Vec<(String, String)> = [
+            "CLAUDE.md",
+            "AGENTS.md",
+            ".codescout/system-prompt.md",
+            ".codescout/harness.md",
+        ]
+        .iter()
+        .map(|rel| (rel.to_string(), read(rel)))
+        .collect();
+        surfaces.push((
+            "server_instructions".into(),
+            build_server_instructions(None),
+        ));
+        surfaces.push((
+            "codescout box help".into(),
+            crate::cli::boxes::core::help_text(root, None, None).expect("box help renders"),
+        ));
+        for dir in ["src/prompts/guides", ".codescout/memories"] {
+            let mut files: Vec<_> = std::fs::read_dir(root.join(dir))
+                .unwrap_or_else(|e| panic!("cannot list {dir}: {e}"))
+                .map(|e| e.expect("dir entry").path())
+                .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "md"))
+                .collect();
+            files.sort();
+            for path in files {
+                let rel = path.strip_prefix(root).unwrap().display().to_string();
+                surfaces.push((rel.clone(), read(&rel)));
+            }
+        }
+        surfaces
+    }
+
+    /// What [`instruction_surfaces_share_no_unlisted_passage`] reports for `surfaces`: one line per
+    /// surface pair that shares an unlisted passage, and one per `shared` entry that matched
+    /// nothing. Empty means clean.
+    fn shared_passage_problems(
+        surfaces: &[(String, String)],
+        shared: &[(&str, &str)],
+    ) -> Vec<String> {
+        let mut owners: std::collections::BTreeMap<String, std::collections::BTreeSet<&str>> =
+            Default::default();
+        for (name, text) in surfaces {
+            for passage in passages(text) {
+                owners.entry(passage).or_default().insert(name.as_str());
+            }
+        }
+        let allowed: Vec<std::collections::BTreeSet<String>> =
+            shared.iter().map(|(text, _)| passages(text)).collect();
+        let mut used = vec![false; shared.len()];
+        let mut by_pair: std::collections::BTreeMap<String, Vec<&str>> = Default::default();
+        for (passage, names) in &owners {
+            if names.len() < 2 {
+                continue;
+            }
+            if let Some(i) = allowed.iter().position(|a| a.contains(passage)) {
+                used[i] = true;
+                continue;
+            }
+            let pair = names.iter().copied().collect::<Vec<_>>().join(" | ");
+            by_pair.entry(pair).or_default().push(passage.as_str());
+        }
+        let mut problems: Vec<String> = by_pair
+            .iter()
+            .map(|(pair, found)| {
+                format!(
+                    "{pair}: {} shared passage(s), e.g. \"{}\"",
+                    found.len(),
+                    found[0]
+                )
+            })
+            .collect();
+        for (i, (text, _)) in shared.iter().enumerate() {
+            if allowed[i].is_empty() {
+                problems.push(format!(
+                    "SHARED entry is under {SHARED_PASSAGE_WORDS} words, so it matches nothing: {text:?}"
+                ));
+            } else if !used[i] {
+                problems.push(format!(
+                    "SHARED entry no longer appears on two surfaces; remove it: {text:?}"
+                ));
+            }
+        }
+        problems
+    }
+
+    /// A rule stated on two instruction surfaces drifts: one copy is edited and the other keeps
+    /// the old rule, and nothing reports it. This finds a passage of eight words or more that two
+    /// surfaces share. The remedy is one home and a pointer, or an entry in [`SHARED`] that says
+    /// why both copies must exist. An entry that no longer matches anything is reported too, so
+    /// the list cannot hold stale permissions.
+    ///
+    /// It sees copies, not paraphrases: a rule restated in other words passes. The
+    /// `tracker-hygiene` sweep is the place for that class.
+    #[test]
+    fn instruction_surfaces_share_no_unlisted_passage() {
+        let problems = shared_passage_problems(&instruction_surfaces(), SHARED);
+        assert!(
+            problems.is_empty(),
+            "instruction surfaces repeat each other:\n  {}\n\nKeep the rule on the one surface \
+             that reaches its reader first and point to it from the other, or add \
+             (passage, reason) to SHARED in src/prompts/mod.rs when both copies must exist.",
+            problems.join("\n  ")
+        );
+    }
+
+    /// The three verdicts on synthetic surfaces: a copy is reported with both names, a listed copy
+    /// passes, and a listed passage that no surface shares is reported as stale. Case, backticks
+    /// and comments do not hide a copy.
+    #[test]
+    fn shared_passage_problems_reports_a_copy_a_listed_copy_and_a_stale_entry() {
+        let rule = "Run the gate before every commit because the order of its lanes matters";
+        let surfaces = vec![
+            ("a.md".to_string(), format!("# A\n\n{rule}.\n")),
+            (
+                "b.md".to_string(),
+                format!("Intro.\n`{}` <!-- note -->\n", rule.to_uppercase()),
+            ),
+            (
+                "c.md".to_string(),
+                "Nothing in common with the others here at all.".to_string(),
+            ),
+        ];
+        let copy = shared_passage_problems(&surfaces, &[]);
+        assert_eq!(copy.len(), 1, "{copy:?}");
+        assert!(copy[0].starts_with("a.md | b.md:"), "{copy:?}");
+
+        assert!(shared_passage_problems(&surfaces, &[(rule, "why")]).is_empty());
+
+        let stale = "this passage is on no surface at all anywhere";
+        let report = shared_passage_problems(&surfaces, &[(rule, "why"), (stale, "why")]);
+        assert_eq!(report.len(), 1, "{report:?}");
+        assert!(report[0].contains("remove it"), "{report:?}");
+
+        let short = shared_passage_problems(&surfaces, &[(rule, "why"), ("too short", "why")]);
+        assert!(short[0].contains("under 8 words"), "{short:?}");
+    }
+
     /// The bug template must state every token `doctor`'s fix-anchor check
     /// enforces, because a session writing a bug record reads the template and never the check.
     /// The grammar lives in the repo's template, not in the `tracker-conventions` guide, because
@@ -5105,8 +5362,13 @@ mod redesign_invariants {
             .collect::<Vec<_>>()
             .join(" ");
         assert!(
-            runtime.contains("box writes there too, and a batched box records in that worktree's own state folder"),
-            "the runtime guide says batched boxes write in a worktree"
+            runtime.contains("box writes go there too")
+                && runtime.contains(
+                    "The worktree rules and the `augment` refusal: see [Opted-in checkout](librarian.md#opted-in-checkout)"
+                ),
+            "the runtime guide says box writes go to the session's checkout and points to the \
+             librarian guide's § Opted-in checkout, which states the batched-worktree rule \
+             (asserted above); it does not restate it"
         );
         assert!(
             !runtime.contains("only for an unbatched box"),

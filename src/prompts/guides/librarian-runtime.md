@@ -27,11 +27,9 @@ each one's coverage). `status` shows derived progress as rows with
 
 `doc(create)` and `doc(update)` write the file and nothing else: the next read refreshes the
 derived index from it, never the reverse. `create`, `update`, `move`, `delete`,
-`append_entry`, `event_create`, `link` and `rekey_prefix` edit files in the session's own checkout (box writes there too, and a
-batched box records in that worktree's own state folder). `augment` is refused with the line
-that names its sidecar file. On a checkout that has not committed the
-opt-in line each of these writes, `augment` included, is refused with the line to commit:
-see [Opted-in checkout](librarian.md#opted-in-checkout). No `doc` write makes an old-catalog row.
+`append_entry`, `event_create`, `link` and `rekey_prefix` edit files in the session's own checkout, and box writes go there too. On a checkout that has not committed the
+opt-in line each of these writes, `augment` included, is refused with the line to commit. The
+worktree rules and the `augment` refusal: see [Opted-in checkout](librarian.md#opted-in-checkout). No `doc` write makes an old-catalog row.
 Every `doc` write on an opted-in checkout holds `.codescout/checkout.lock` for the
 whole call.
 
