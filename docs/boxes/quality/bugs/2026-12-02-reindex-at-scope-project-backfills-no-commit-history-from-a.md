@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: open
+status: landed
 title: reindex at scope=project backfills no commit history from a sub-project that is not a git root, so get freshness loses its commit distance
+anchors:
+- src/librarian/tools/reindex.rs#backfill_commits sha256:272e21647b38f03f246ee4560cc1d290eb33d65c1c82f5e5cfce170f37fea5fe
 created: 2026-12-02
 entry_kind: bug
 log:
 - '2026-12-02 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
+- '2026-12-02 open -> landed codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
 severity: low
 status_since: 2026-12-02
-anchors:
-- src/librarian/tools/reindex.rs#backfill_commits sha256:272e21647b38f03f246ee4560cc1d290eb33d65c1c82f5e5cfce170f37fea5fe
 ---
 
 ## Summary
@@ -28,3 +29,8 @@ Read from the code on `HEAD` (reindex.rs, `Scope::Project => vec![cp.abs_path.cl
 
 1. Resolve the repository with `Repository::discover(path)` and key the rows by its working-directory root, the key `get` reads (`current_project.git_root`). Smallest; keeps the old-catalog table until E8-5.
 2. Leave it: the table and its one reader die with the old catalog (E8-5). Costs a freshness figure for sub-projects until then.
+
+## Fix provenance
+
+- **SHA:** `0ce931401b7c22e6f5f61f1279a4ae5da91b2dcc` (`experiments`)
+- **patch-id:** `37c120ff1eb0897eb34f6a856425cafc40466885`
