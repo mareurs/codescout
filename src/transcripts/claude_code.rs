@@ -107,6 +107,44 @@ pub struct SourceFile {
     pub path: PathBuf,
 }
 
+/// Which sources a sync extracts. Explicit filters use the vocabulary of `search`.
+#[derive(Debug, Clone, Default)]
+pub struct SourceFilter {
+    /// Exact config directory name.
+    pub profile: Option<String>,
+    /// Case-sensitive substring of the project directory name.
+    pub project: Option<String>,
+    /// Prefix of the session id.
+    pub session: Option<String>,
+    /// Also extract automated runs.
+    pub all: bool,
+}
+
+/// An automated run: cwd under `/tmp` or under a `.cache` directory.
+pub fn is_noise_project(project: &str) -> bool {
+    project.starts_with("-tmp-") || project.contains("--cache-")
+}
+
+impl SourceFilter {
+    /// Whether the explicit filters accept `s`.
+    pub fn selects(&self, s: &SourceFile) -> bool {
+        self.profile.as_deref().is_none_or(|p| s.profile == p)
+            && self
+                .project
+                .as_deref()
+                .is_none_or(|p| s.project.contains(p))
+            && self
+                .session
+                .as_deref()
+                .is_none_or(|p| s.session_id.starts_with(p))
+    }
+
+    /// Whether the noise rule drops `s`; `--all` and an explicit project filter turn it off.
+    pub fn excludes_noise(&self, s: &SourceFile) -> bool {
+        !self.all && self.project.is_none() && is_noise_project(&s.project)
+    }
+}
+
 /// Find `*.jsonl` files directly inside each project directory of the
 /// given `.../projects` roots, sorted by path. The profile is the name of the
 /// root's parent directory. A root that cannot be read yields nothing.
@@ -155,6 +193,47 @@ pub fn discover(roots: &[PathBuf]) -> Vec<SourceFile> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn is_noise_project_matches_tmp_and_cache_names_only() {
+        for n in [
+            "-tmp-claude-1000-x",
+            "-home-marius--cache-cc-tmp-x",
+            "-tmp-prompt-test-ab12cd34",
+        ] {
+            assert!(is_noise_project(n), "{n}");
+        }
+        for n in [
+            "-home-marius-tmp",
+            "-home-marius-work-claude-codescout",
+            "-home-marius-cache-notes",
+        ] {
+            assert!(!is_noise_project(n), "{n}");
+        }
+    }
+
+    #[test]
+    fn source_filter_selects_by_profile_project_and_session() {
+        let s = SourceFile {
+            profile: ".claude-albert".into(),
+            project: "-home-m-work-codescout".into(),
+            session_id: "abcd1234-0000".into(),
+            path: PathBuf::new(),
+        };
+        let f = |p: Option<&str>, j: Option<&str>, i: Option<&str>| SourceFilter {
+            profile: p.map(Into::into),
+            project: j.map(Into::into),
+            session: i.map(Into::into),
+            all: false,
+        };
+        assert!(f(None, None, None).selects(&s));
+        assert!(f(Some(".claude-albert"), None, None).selects(&s));
+        assert!(!f(Some(".claude"), None, None).selects(&s));
+        assert!(f(None, Some("work-code"), None).selects(&s));
+        assert!(!f(None, Some("Work-code"), None).selects(&s));
+        assert!(f(None, None, Some("abcd")).selects(&s));
+        assert!(!f(None, None, Some("1234")).selects(&s));
+    }
 
     fn rec(kind: &str, content: serde_json::Value) -> String {
         json!({"type": kind, "uuid": "u1", "timestamp": "2026-12-01T10:00:00.000Z",

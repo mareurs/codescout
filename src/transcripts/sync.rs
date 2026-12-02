@@ -1,6 +1,6 @@
 //! Incremental sync of Claude Code sessions into segment files.
 
-use super::claude_code::{discover, parse_record, SourceFile};
+use super::claude_code::{discover, parse_record, SourceFile, SourceFilter};
 use super::layout::{meta_path, render_turn, segment_path, SessionMeta, TURNS_PER_SEGMENT};
 use anyhow::Context;
 use std::collections::HashSet;
@@ -16,6 +16,8 @@ pub struct SyncReport {
     pub skipped_lines: usize,
     pub skipped_sources: usize,
     pub rebuilt: usize,
+    /// Automated runs left out by the noise rule.
+    pub excluded_sources: usize,
 }
 
 impl SyncReport {
@@ -25,6 +27,7 @@ impl SyncReport {
         self.skipped_lines += o.skipped_lines;
         self.skipped_sources += o.skipped_sources;
         self.rebuilt += o.rebuilt;
+        self.excluded_sources += o.excluded_sources;
     }
 }
 
@@ -286,11 +289,22 @@ fn collect_sidecars(dir: &Path, seen: &mut HashSet<String>) {
 }
 
 /// Sync every session found under the given `.../projects` roots.
-pub fn sync_all(out: &Path, roots: &[PathBuf]) -> anyhow::Result<SyncReport> {
+pub fn sync_all(
+    out: &Path,
+    roots: &[PathBuf],
+    filter: &SourceFilter,
+) -> anyhow::Result<SyncReport> {
     let mut seen = HashSet::new();
     collect_sidecars(&out.join(".meta"), &mut seen);
     let mut total = SyncReport::default();
     for src in discover(roots) {
+        if !filter.selects(&src) {
+            continue;
+        }
+        if filter.excludes_noise(&src) {
+            total.excluded_sources += 1;
+            continue;
+        }
         let r = sync_source(out, &src, &mut seen)?;
         total.add(&r);
         total.sources += 1;
@@ -362,7 +376,12 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
         }
         fn sync(&self) -> SyncReport {
-            sync_all(&self.out, std::slice::from_ref(&self.root)).unwrap()
+            sync_all(
+                &self.out,
+                std::slice::from_ref(&self.root),
+                &SourceFilter::default(),
+            )
+            .unwrap()
         }
     }
 
@@ -669,12 +688,69 @@ mod tests {
         assert_eq!(e.meta("s1").source_offset, text.len() as u64);
     }
 
+    fn noise_env(filter: &SourceFilter) -> (Env, SyncReport) {
+        let e = env();
+        for (k, p) in ["-tmp-claude-1000-x", "-home-m--cache-cc-tmp-y"]
+            .into_iter()
+            .enumerate()
+        {
+            std::fs::create_dir_all(e.root.join(p)).unwrap();
+            let r = (k + 1) * 10..(k + 1) * 10 + 2;
+            std::fs::write(e.root.join(p).join("n1.jsonl"), lines(r)).unwrap();
+        }
+        std::fs::write(e.src("s1"), lines(0..2)).unwrap();
+        let r = sync_all(&e.out, std::slice::from_ref(&e.root), filter).unwrap();
+        (e, r)
+    }
+
+    #[test]
+    fn a_noise_project_is_skipped_and_counted_by_default() {
+        let (e, r) = noise_env(&SourceFilter::default());
+        assert_eq!(r.sources, 1);
+        assert_eq!(r.excluded_sources, 2);
+        assert_eq!(r.turns_written, 2);
+        assert!(e.seg("s1", 1).is_file());
+        assert!(!e
+            .out
+            .join("claude-code/.claude/-tmp-claude-1000-x")
+            .exists());
+    }
+
+    #[test]
+    fn all_includes_the_noise_projects() {
+        let f = SourceFilter {
+            all: true,
+            ..Default::default()
+        };
+        let (e, r) = noise_env(&f);
+        assert_eq!((r.sources, r.excluded_sources), (3, 0));
+        assert!(e
+            .out
+            .join("claude-code/.claude/-tmp-claude-1000-x")
+            .is_dir());
+    }
+
+    #[test]
+    fn an_explicit_project_filter_overrides_the_noise_rule() {
+        let f = SourceFilter {
+            project: Some("-tmp-claude".into()),
+            ..Default::default()
+        };
+        let (e, r) = noise_env(&f);
+        assert_eq!((r.sources, r.excluded_sources), (1, 0));
+        assert!(e
+            .out
+            .join("claude-code/.claude/-tmp-claude-1000-x")
+            .is_dir());
+        assert!(!e.seg("s1", 1).exists());
+    }
+
     #[test]
     fn a_root_that_does_not_exist_yields_no_sources() {
         let e = env();
         let gone = e.root.parent().unwrap().join("nope").join("projects");
         assert!(discover(std::slice::from_ref(&gone)).is_empty());
-        let r = sync_all(&e.out, &[gone]).unwrap();
+        let r = sync_all(&e.out, &[gone], &SourceFilter::default()).unwrap();
         assert_eq!(r, SyncReport::default());
     }
 

@@ -101,3 +101,34 @@ fn an_unknown_speaker_is_refused_with_the_two_valid_values() {
     assert!(err.contains("robot"), "{err}");
     assert!(err.contains("operator") && err.contains("agent"), "{err}");
 }
+
+#[test]
+fn sync_with_a_profile_filter_extracts_only_that_profile() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("out");
+    let a = tmp.path().join(".claude").join("projects");
+    let b = tmp.path().join(".claude-albert").join("projects");
+    for (root, id) in [(&a, 1usize), (&b, 2)] {
+        std::fs::create_dir_all(root.join("proj")).unwrap();
+        let line = rec(&format!("{id:08x}-0000-0000-0000-000000000000"), "user", id);
+        std::fs::write(root.join("proj").join(format!("s{id}.jsonl")), line + "\n").unwrap();
+    }
+    let roots = std::env::join_paths([&a, &b]).unwrap();
+    let o = run(
+        &out,
+        Path::new(&roots),
+        &["sync", "--no-index", "--profile", ".claude-albert"],
+    );
+    assert!(
+        o.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["extracted"]["sources"], 1);
+    assert_eq!(v["extracted"]["turns_written"], 1);
+    assert_eq!(v["extracted"]["excluded_sources"], 0);
+    let base = out.join("claude-code");
+    assert!(base.join(".claude-albert/proj/s2.0001.md").is_file());
+    assert!(!base.join(".claude").exists());
+}

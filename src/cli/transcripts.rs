@@ -1,5 +1,6 @@
 //! `codescout transcripts sync|search`: extract, index and search the typed text of past sessions.
 
+use crate::transcripts::claude_code::SourceFilter;
 use crate::transcripts::search::{search, SearchArgs};
 use crate::transcripts::sync::sync_all;
 use crate::transcripts::Speaker;
@@ -16,6 +17,18 @@ pub enum Verb {
         /// Extract only; skip the index run.
         #[arg(long)]
         no_index: bool,
+        /// Exact config directory name, such as `.claude-albert`.
+        #[arg(long)]
+        profile: Option<String>,
+        /// Substring of the project directory name.
+        #[arg(long)]
+        project: Option<String>,
+        /// Prefix of the session id.
+        #[arg(long)]
+        session: Option<String>,
+        /// Also extract automated runs under /tmp or a .cache directory.
+        #[arg(long)]
+        all: bool,
     },
     /// Search the indexed text by meaning (prints one JSON object with `hits`).
     Search {
@@ -126,6 +139,7 @@ pub fn ensure_project(out: &Path) -> anyhow::Result<()> {
 async fn sync_and_index<F, Fut>(
     out: &Path,
     roots: &[PathBuf],
+    filter: &SourceFilter,
     no_index: bool,
     index: F,
 ) -> anyhow::Result<(serde_json::Value, bool)>
@@ -133,7 +147,7 @@ where
     F: FnOnce(PathBuf) -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<String>>,
 {
-    let report = sync_all(out, roots)?;
+    let report = sync_all(out, roots, filter)?;
     if no_index {
         return Ok((
             serde_json::json!({"extracted": report, "index": null}),
@@ -151,11 +165,23 @@ where
 
 pub async fn run(verb: Verb) -> anyhow::Result<()> {
     match verb {
-        Verb::Sync { no_index } => {
+        Verb::Sync {
+            no_index,
+            profile,
+            project,
+            session,
+            all,
+        } => {
+            let filter = SourceFilter {
+                profile,
+                project,
+                session,
+                all,
+            };
             let out = output_dir()?;
             ensure_project(&out)?;
             let roots = default_roots();
-            let (v, failed) = sync_and_index(&out, &roots, no_index, |o| async move {
+            let (v, failed) = sync_and_index(&out, &roots, &filter, no_index, |o| async move {
                 crate::cli::index::index_project(&o, false).await
             })
             .await?;
@@ -240,11 +266,12 @@ mod tests {
         std::fs::create_dir_all(root.join("proj")).unwrap();
         let line = r#"{"type":"user","uuid":"00000001-0000-0000-0000-000000000000","timestamp":"2026-12-01T21:03:00.000Z","cwd":"/w","gitBranch":"main","origin":{"kind":"human"},"message":{"content":"typed text number one is long enough"}}"#;
         std::fs::write(root.join("proj").join("s1.jsonl"), format!("{line}\n")).unwrap();
-        let (v, failed) = sync_and_index(&out, &[root], false, |_| async {
-            Err(anyhow::anyhow!("no embedder").context("index run"))
-        })
-        .await
-        .unwrap();
+        let (v, failed) =
+            sync_and_index(&out, &[root], &SourceFilter::default(), false, |_| async {
+                Err(anyhow::anyhow!("no embedder").context("index run"))
+            })
+            .await
+            .unwrap();
         assert!(failed);
         assert_eq!(v["extracted"]["turns_written"], 1);
         assert!(v["index"].is_null());
