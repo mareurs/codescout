@@ -2358,6 +2358,25 @@ mod tests {
         }
     }
 
+    /// Every parameter an onboarding prompt passes to `onboarding(...)` is one the tool takes.
+    /// An unknown one is dropped, so a retry it orders answers "Already onboarded".
+    #[test]
+    fn the_onboarding_prompts_name_only_parameters_of_the_schema() {
+        let schema = Onboarding.input_schema();
+        let props = schema["properties"].as_object().expect("properties");
+        let named = regex::Regex::new(r"onboarding\(\s*([a-z_]+)\s*[:=]").unwrap();
+        for prompt in ["onboarding_prompt.md", "workspace_onboarding_prompt.md"] {
+            let text = crate::prompts::load_prompt(prompt);
+            for found in named.captures_iter(&text) {
+                assert!(
+                    props.contains_key(&found[1]),
+                    "{prompt} passes `{}` to onboarding, which does not take it",
+                    &found[1]
+                );
+            }
+        }
+    }
+
     /// The agent gets the prompt in the response itself (no file to open first), with the two
     /// facts the server chose and the line it did not run.
     #[tokio::test]

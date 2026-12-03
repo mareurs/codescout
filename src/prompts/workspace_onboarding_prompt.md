@@ -39,8 +39,6 @@ written. The summary is required input for Phase 3 subagent prompts.
 
 ## Phase 2 — Stale-Project Cleanup
 
-**Runs only when `onboarding(force: true)`.** Skip this phase otherwise.
-
 1. List `.codescout/projects/*/` directories.
 2. Intersect with the live project list from Phase 1.
 3. Orphans = directories not in the live set.
@@ -181,7 +179,8 @@ Onboarding aborted at Phase 4 — coverage incomplete after retries:
   <project>   missing: [<topic>, <topic>]
 
 Workspace synthesis and CLAUDE.md refresh skipped.
-Re-run onboarding(force=true) to retry just the failed projects.
+To run the whole flow again: memory(action="delete", topic="onboarding"),
+then onboarding().
 ```
 
 Skip Phase 5 and Phase 6 on abort.
