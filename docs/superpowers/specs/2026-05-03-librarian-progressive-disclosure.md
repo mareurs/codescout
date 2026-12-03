@@ -1,9 +1,9 @@
 ---
 anchors:
-- src/librarian/tools/create.rs#call sha256:ec0252fe90a9ab6614577a5179c2b933ba6324d0e1ca50b64cc9e7f3206c2499
-- src/librarian/tools/find.rs#call sha256:c2fb46789079739f23eb77d847879d306e2a1999dd842c60850a4b0d52ce0aa3
-- src/librarian/tools/find_derived.rs#DerivedPage/catalog_summary sha256:1a77b5fdd0ab0c65eca9cc96e5322494360c66faaa4efa9015df1227d1f3b710
-- src/librarian/tools/artifact.rs#impl Tool for Artifact/description sha256:c0b5ca48fe43e4fe06fbe44adf31b8bded79f4b520f780b96a70d1d7da2365eb
+- src/librarian/tools/create.rs#call sha256:730651dd074b7a22666281ba11cdb350a101aecb59a66f93e1aecee34bc83759
+- src/librarian/tools/find.rs#call sha256:376b2f73eba351a8a0e9466130b5e3f2306dc8fdaad52910ce6fc1285b3db251
+- src/librarian/tools/find_derived.rs#DerivedPage/index_summary sha256:44fe7618ff373bc8185441ed026c988af463d5679b19523bf114c41f641fef34
+- src/librarian/tools/artifact.rs#impl Tool for Artifact/description sha256:3c72adf27493f9065ba80ce1921cea67d36052cb0dc00fdd62f8b6db024e63e0
 ---
 
 # Librarian Progressive Disclosure & Tracker Terminology
@@ -25,56 +25,56 @@ Close two gaps in the librarian tool surface:
 
 ### 1. `artifact` tool description
 
-Append one sentence to the existing description:
+The description carries one sentence on trackers:
 
-> Trackers are artifacts with `kind=tracker` — augmented documents that auto-refresh their body
-> via a persistent prompt; call `librarian(tracker_design)` before creating one.
+> A tracker is a kind=tracker document that may carry an augmentation (a persistent prompt); call
+> librarian(tracker_design) before creating one.
 
-**File:** `crates/librarian-mcp/src/tools/artifact.rs`
+**File:** `src/librarian/tools/artifact.rs`
 `impl Tool for Artifact / description`
 
 ---
 
-### 2. `artifact(find)` — catalog summary on cold call
+### 2. `doc(find)` — index summary on cold call
 
-**Trigger:** `find` called with none of: `filter`, `semantic`, `kind`, `status` set (i.e. no
-narrowing params — the natural "what's here?" orientation call). `scope` does not count as a
-narrowing param and does not suppress the catalog summary.
+**Trigger:** `find` called with none of: `filter`, `semantic`, `kind`, `status`, `augmented`
+set (and no top-level `rel_path`, which is lifted into the filter) — the natural "what's here?"
+orientation call. `scope` does not count as a narrowing param and does not suppress the summary.
 
 **Inject** into the response alongside the normal `items` array:
 
 ```json
-"catalog": {
+"index": {
   "total": 12,
   "by_kind": { "tracker": 3, "plan": 4, "spec": 5 },
   "augmented": 3
 }
 ```
 
-- `total` — count of non-archived artifacts in the active scope
-- `by_kind` — map of kind → count, non-archived only, scoped same as `total`
-- `augmented` — count of artifacts with an augmentation row, same scope
+- `total` — count of the documents of the derived index that the page's filter matches in the
+  active scope (archived and superseded hidden, as on the page)
+- `by_kind` — map of kind → count, scoped same as `total`
+- `augmented` — count of those documents whose committed sidecar gives a prompt
 
-**File:** `crates/librarian-mcp/src/tools/find.rs`  
-Inject after building hints, gated on the "cold call" condition.
+**File:** `src/librarian/tools/find.rs` (`call`); the summary is
+`src/librarian/tools/find_derived.rs` `DerivedPage::index_summary`.
 
-**Why not always:** Focused finds (filtered, semantic) don't need catalog noise. Cold finds are
+**Why not always:** Focused finds (filtered, semantic) don't need the summary. Cold finds are
 the orientation moment — that's when the summary pays off.
 
 ---
 
-### 3. `artifact(create, kind=tracker)` without `augment` — warning hint
+### 3. `doc(create, kind=tracker)` — hint
 
-When `create` is called with `kind=tracker` and no `augment` field:
+When `create` makes a `kind=tracker` document (`create` refuses `augment`, so it never carries
+one):
 
 - **Do not fail.** Creation proceeds normally.
-- **Append to response:**
+- **Append to response** a `tracker_hint` that sends the caller to `librarian(tracker_design)`
+  and, for a refresh prompt, to declare `expects_augmentation: <sidecar>` in the frontmatter and
+  commit that file.
 
-```json
-"tracker_hint": "Tracker created without augmentation. Call librarian(tracker_design) to pick an archetype and attach a refresh prompt via artifact_augment."
-```
-
-**File:** `crates/librarian-mcp/src/tools/create.rs`
+**File:** `src/librarian/tools/create.rs` (`call`)
 
 ---
 
@@ -100,6 +100,6 @@ add:
 
 ## Testing
 
-- Unit test in `find.rs`: cold call (no params) returns `catalog` field; focused call (with filter) does not
-- Unit test in `create.rs`: `kind=tracker` without `augment` returns `tracker_hint`; with `augment` does not
+- Unit test (`find_derived_tests.rs`): a cold call (no params) returns the `index` field; a focused call (with a filter) does not
+- Unit test in `create.rs`: `kind=tracker` returns `tracker_hint`; another kind does not
 - Existing tests must continue to pass unchanged

@@ -493,7 +493,10 @@ Three-query sandwich for `workspace_state_at`:
   v1 hardcodes `topo_distance_from_head: None` at every call site, so the
   rule never fires. The `FreshnessInputs::topo_distance_from_head` field
   remains in the API for v1.1, when reindex's commits-table backfill is
-  used to derive distances.
+  used to derive distances. **Superseded (E8-2, K4):** the commit-distance
+  rule is dropped; `topo_distance_from_head`, `freshness_horizon` and
+  `FRESHNESS_HORIZON_DEFAULT` are deleted, and freshness never reads `stale`
+  by commit distance.
 
 ## 11. Rollout
 
