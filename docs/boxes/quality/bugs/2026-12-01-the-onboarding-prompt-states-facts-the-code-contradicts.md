@@ -1,16 +1,18 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: 'The onboarding prompt states facts the code contradicts: model scope, opt.id, the recommended option, read_only activation'
 anchors:
 - src/prompts/source.md sha256:50d7f4ba7c764f0adcabb045c1554d9cd74048cfa3e37e6a5f84a391e7fd5b59
+closed: 2026-12-03
 created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 open created codescout:648b7f33-a105-4903-aafc-63966f8241ed'
 - '2026-12-01 open -> landed codescout:anonymous'
+- '2026-12-03 landed -> fixed codescout:648b7f33-a105-4903-aafc-63966f8241ed'
 severity: medium
-status_since: 2026-12-01
+status_since: 2026-12-03
 ---
 
 **Summary:** The onboarding and refresh prompts state things the code contradicts, so the subagent follows false instructions.
@@ -36,3 +38,7 @@ status_since: 2026-12-01
 
 - **SHA:** `936debda1adcfc48c438a1173e066324b9fbaaf2` (`experiments`)
 - **patch-id:** `600a423380a4e596e50fd7408dfdccaf047e91be`
+
+## Closed
+
+Fixed in `936debda1`. Checked 2026-12-03: no `opt.id`, "Press Enter" or `read_only` switch in the prompts; the commit added tests for these claims. No live onboarding run.
