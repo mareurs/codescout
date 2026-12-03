@@ -72,10 +72,11 @@ impl DocDoor for LibrarianDoor<'_> {
         &self.root
     }
     /// The in-crate writer of the anchors ([`write_anchors`]) on this door's context. Its refusal
-    /// is bridged to the host `RecoverableError`, as [`DocDoor::call`] bridges `doc`'s. `id` is a
-    /// key, or the hex id of a document the checkout's derived index holds; a checkout that has not
-    /// opted in is refused. On an opted-in checkout the write holds the checkout write lock of the
-    /// session's git root, as every `doc` write does (E6b-R27).
+    /// is bridged to the host `RecoverableError` with its kind, as [`DocDoor::call`] bridges
+    /// `doc`'s. `id` is the key of a document the checkout's derived index holds; a 16-hex id is
+    /// refused (`RefusalKind::HexId`), and so is a checkout that has not opted in. On an opted-in
+    /// checkout the write holds the checkout write lock of the session's git root, as every `doc`
+    /// write does (E6b-R27).
     async fn set_anchors(&self, id: &str, anchors: &[Anchor]) -> Result<Value> {
         let _checkout = match crate::librarian::tools::derived_checkout(self.ctx) {
             Ok(Some(project)) => Some(
@@ -378,7 +379,7 @@ mod tests {
     /// On an opted-in checkout `doc(create)` names a new entry by `key` and `rel_path` and leaves
     /// out `id` and `abs_path` (E4c-2). The box writes of the command line still reach it: `add`
     /// files it and names it by its key, `now` and `close` rewrite it, `list` lists it, and the
-    /// anchors of a decision are written by the file's hex id, `hex_id_of`.
+    /// anchors of a decision are written by its key.
     // mutation: `created_path` reads only `abs_path`.
     #[tokio::test]
     async fn box_writes_through_the_librarian_door_work_on_an_opted_in_checkout() {
@@ -435,9 +436,9 @@ mod tests {
         assert!(Path::new(&file).is_file(), "{file}: {created}");
         let anchor = Anchor::parse(&format!("src/a.rs#f sha256:{}", "c".repeat(64))).unwrap();
         let done = door
-            .set_anchors(&hex_id_of(door.root(), &created), &[anchor])
+            .set_anchors(created["key"].as_str().unwrap(), &[anchor])
             .await
-            .unwrap_or_else(|e| panic!("anchors by the old id of a derived answer: {e:#}"));
+            .unwrap_or_else(|e| panic!("anchors by the key of a derived answer: {e:#}"));
         assert_eq!(done["anchors"], json!(1), "{done}");
     }
     /// An opted-in checkout with the decision box `log` and the committed file `src/a.rs` (an
@@ -569,11 +570,11 @@ mod tests {
     }
 
     /// T14-C1 (E6b Task 12): on a checkout whose old-catalog rows are not kept (solo opted in,
-    /// writes on) `create` rows no entry, and the box writes whose refusals wrap a missing catalog
-    /// row (`without_a_catalog_row`, and `reaffirm`'s `set_anchors` refusal) never reach one: the
-    /// anchors by the key and by the hex id of the file, `reaffirm` (its anchors, then its
-    /// `doc(get)` rewrite) and `set` (its `doc(get)` probe) all resolve over the derived index, and
-    /// the old catalog stays empty.
+    /// writes on) `create` rows no entry, and the box writes reach it by key: the anchors,
+    /// `reaffirm` (its anchors, then its `doc(get)` rewrite) and `set` all resolve over the derived
+    /// index, and the old catalog stays empty. The hex id of the file is refused through the door,
+    /// classed `HexId` after the bridge, so a box verb matches it by kind (H1).
+    // mutation: drop `with_kind` from `bridge_recoverable_error`.
     #[tokio::test]
     async fn a_stopped_checkout_writes_box_entries_that_have_no_row() {
         use crate::memory::intent::boxes::{box_set, file_entry, NewBoxEntry};
@@ -605,9 +606,20 @@ mod tests {
         door.set_anchors(&key, std::slice::from_ref(&anchor))
             .await
             .unwrap_or_else(|e| panic!("anchors by key: {e:#}"));
-        door.set_anchors(&hex_id_of(door.root(), &created), &[anchor])
+        let err = door
+            .set_anchors(&hex_id_of(door.root(), &created), &[anchor])
             .await
-            .unwrap_or_else(|e| panic!("anchors by the hex id: {e:#}"));
+            .expect_err("a hex id is refused");
+        let refusal = err
+            .downcast_ref::<RecoverableError>()
+            .unwrap_or_else(|| panic!("a refusal the agent can correct: {err:#}"));
+        assert_eq!(
+            refusal.kind,
+            Some(crate::tools::RefusalKind::HexId),
+            "{refusal:?}"
+        );
+        assert!(refusal.message.contains("by its key"), "{refusal:?}");
+        assert!(!refusal.message.contains('\n'), "{refusal:?}");
         box_reaffirm(
             &door,
             "log",
@@ -634,6 +646,104 @@ mod tests {
         assert!(
             text.contains("still right") && text.contains("Pick X again"),
             "{text}"
+        );
+        assert_eq!(row_count(&ctx), 0, "no write made a row");
+    }
+
+    /// K1: in a main checkout (no linked worktree) whose old catalog holds no row for the entries,
+    /// every box write that names an entry reaches it by its key: `edit`, `now`, `set` and `close`
+    /// on a finding, `reaffirm` and `supersede` on a decision. The old catalog stays empty.
+    // mutation: `entry_handle` returns the hex id of the file.
+    #[tokio::test]
+    async fn box_edit_on_an_entry_with_no_catalog_row_works_in_a_main_checkout() {
+        use crate::memory::intent::boxes::{
+            box_close, box_edit, box_set, linked_worktree, NewBoxEntry,
+        };
+        use crate::memory::intent::decisions::{box_reaffirm, box_supersede, file_decision};
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[
+            (
+                "docs/boxes/log/log/readme.md",
+                "---\nkind: collection\ntitle: Log\nlifetime: ledger\nentry_kinds: [decision, finding]\n\
+                 statuses: {open: open, done: terminal, superseded: terminal}\n\
+                 initial_status: open\n---\nA box.\n",
+            ),
+            ("src/a.rs", "fn f() {}\n"),
+        ]);
+        let project = current_project::resolve(&root, &WorkspaceConfig::default()).unwrap();
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_root(Root {
+                name: "r".into(),
+                path: root.clone(),
+            })
+            .with_current_project(Arc::new(project))
+            .build();
+        assert!(
+            linked_worktree(&root).is_none(),
+            "precondition: a main checkout"
+        );
+        let door = LibrarianDoor::new(&ctx).unwrap();
+
+        let added = box_add(&door, "log", "finding", "Saw Y", "## Now\n\nold\n", None)
+            .await
+            .unwrap_or_else(|e| panic!("add: {e:#}"));
+        assert_eq!(row_count(&ctx), 0, "precondition: the entry has no row");
+        let finding = root.join(added["entry"]["path"].as_str().unwrap());
+        box_edit(&door, "log", "Saw Y", "old", "edited")
+            .await
+            .unwrap_or_else(|e| panic!("edit: {e:#}"));
+        box_now(&door, "log", "Saw Y", "measuring")
+            .await
+            .unwrap_or_else(|e| panic!("now: {e:#}"));
+        box_set(
+            &door,
+            "log",
+            "Saw Y",
+            Some("Saw Y again"),
+            &serde_json::Map::new(),
+            None,
+            &[],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("set: {e:#}"));
+        box_close(&door, "log", "Saw Y again", "done", "seen")
+            .await
+            .unwrap_or_else(|e| panic!("close: {e:#}"));
+        let text = std::fs::read_to_string(&finding).unwrap();
+        assert!(
+            text.contains("title: Saw Y again") && text.contains("status: done"),
+            "{text}"
+        );
+        assert!(text.contains("measuring"), "{text}");
+
+        let decision = |title| NewBoxEntry {
+            kind: Some("decision"),
+            title,
+            body: "We chose it.\n",
+            status: None,
+            fields: None,
+            tags: &[],
+        };
+        let filed = file_decision(
+            &door,
+            "log",
+            &decision("Pick X"),
+            &["src/a.rs".to_string()],
+            &[],
+            &[],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("add --anchor: {e:#}"));
+        let old_key = filed["key"].as_str().unwrap().to_string();
+        box_reaffirm(&door, "log", "Pick X", None, Some("still right"))
+            .await
+            .unwrap_or_else(|e| panic!("reaffirm: {e:#}"));
+        box_supersede(&door, "log", &[old_key.as_str()], &decision("Pick Z"), &[])
+            .await
+            .unwrap_or_else(|e| panic!("supersede: {e:#}"));
+        let old = std::fs::read_to_string(root.join(filed["rel_path"].as_str().unwrap())).unwrap();
+        assert!(
+            old.contains("still right") && old.contains("status: superseded"),
+            "{old}"
         );
         assert_eq!(row_count(&ctx), 0, "no write made a row");
     }

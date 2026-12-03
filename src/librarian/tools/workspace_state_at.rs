@@ -988,7 +988,7 @@ mod tests {
         ] {
             assert_eq!(
                 artifact(&v, &root, rel)["id"],
-                json!(id_at(&root, rel)),
+                serde_json::Value::Null,
                 "{why}: {v}"
             );
         }
@@ -1016,7 +1016,7 @@ mod tests {
         );
         assert_eq!(
             moved["id"],
-            json!(id_at(&root, "docs/moved.md")),
+            serde_json::Value::Null,
             "one current holder, but not this document: {v}"
         );
         assert!(
@@ -1064,7 +1064,7 @@ mod tests {
         let b = artifact(&v, &beta, "notes/b.md");
         assert_eq!(
             (&b["repo"], &b["id"]),
-            (&json!("beta"), &json!(id_at(&beta, "notes/b.md"))),
+            (&json!("beta"), &serde_json::Value::Null),
             "{v}"
         );
         assert!(b.get("abs_path").is_none(), "{b}");
@@ -1151,7 +1151,7 @@ mod tests {
         let deleted = artifact(&v, &p.root, "docs/deleted.md");
         assert_eq!(
             deleted["id"],
-            json!(id_at(&p.root, "docs/deleted.md")),
+            serde_json::Value::Null,
             "the old id of its path: {v}"
         );
         assert_eq!(deleted["key"], "deleted", "{v}");
@@ -1533,7 +1533,7 @@ mod tests {
         );
         assert_eq!(
             artifact(&v, &beta, "docs/a.md")["id"],
-            json!(id_at(&beta, "docs/a.md")),
+            serde_json::Value::Null,
             "a member's artifact carries its own checkout's old id: {v}"
         );
         assert_eq!(v["scope"]["applied"], "umbrella", "{v}");
@@ -1767,7 +1767,7 @@ mod tests {
         let v = state(&derived_ctx(project.clone(), &[]), head.clone()).await;
         assert_eq!(
             artifact(&v, &wt, "docs/A_Doc.md")["id"],
-            json!(id_at(&main, "docs/A_Doc.md")),
+            serde_json::Value::Null,
             "the session's own rule: the main checkout's id: {v}"
         );
 
@@ -1785,7 +1785,7 @@ mod tests {
         let v = state(&ctx, json!({"scope": "umbrella", "timestamp": i64::MAX})).await;
         assert_eq!(
             artifact(&v, &wt, "docs/A_Doc.md")["id"],
-            json!(id_at(&main, "docs/A_Doc.md")),
+            serde_json::Value::Null,
             "{v}"
         );
         assert!(
@@ -1794,7 +1794,7 @@ mod tests {
         );
         assert_eq!(
             artifact(&v, &beta, "docs/b.md")["id"],
-            json!(id_at(&beta, "docs/b.md")),
+            serde_json::Value::Null,
             "{v}"
         );
     }

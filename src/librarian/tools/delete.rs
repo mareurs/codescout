@@ -160,12 +160,12 @@ async fn call_derived(
         crate::librarian::util::refuse_catalogued_dir_outside_repo(&roots, parent, "delete from")?;
     }
 
-    // `key` and `rel_path` name the document; `id` only where no key does.
-    let handle = target.key.clone().unwrap_or_else(|| target.old_id.clone());
+    // `key` and `rel_path` name the document (K3: never a 16-hex `id`).
+    let handle = target
+        .key
+        .clone()
+        .unwrap_or_else(|| target.rel_path.clone());
     let mut out = json!({"key": target.key, "rel_path": target.rel_path});
-    if target.key.is_none() {
-        out["id"] = json!(target.old_id);
-    }
 
     if !force {
         let git_state = file_git_state(abs_path);
@@ -214,18 +214,14 @@ async fn call_gone(
     let mut out = json!({"key": key, "rel_path": rel, "file": "already gone"});
 
     if !force {
-        let (id, cascades) = {
+        let cascades = {
             let cat = ctx.catalog.lock();
             let Some(id) = row_id_at(&cat, &abs_path)? else {
                 return Err(nothing_to_delete());
             };
-            let cascades = cascades_of(&cat, Some(&id))?;
-            (id, cascades)
+            cascades_of(&cat, Some(&id))?
         };
-        if key.is_none() {
-            out["id"] = json!(id);
-        }
-        let handle = key.unwrap_or(id);
+        let handle = key.unwrap_or_else(|| rel.to_string());
         out["dry_run"] = json!(true);
         out["deleted"] = json!(false);
         out["old_catalog_row"] = json!(true);
@@ -242,17 +238,13 @@ async fn call_gone(
         return Ok(out);
     }
 
-    let (id, existed) = {
+    let existed = {
         let cat = ctx.catalog.lock();
         let Some(id) = row_id_at(&cat, &abs_path)? else {
             return Err(nothing_to_delete());
         };
-        let existed = artifact::delete(&cat, &id)?;
-        (id, existed)
+        artifact::delete(&cat, &id)?
     };
-    if key.is_none() {
-        out["id"] = json!(id);
-    }
     out["deleted"] = json!(existed);
     Ok(out)
 }

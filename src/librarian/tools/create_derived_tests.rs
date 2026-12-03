@@ -140,85 +140,6 @@ async fn a_derived_create_in_a_stopped_worktree_writes_no_row_and_leaves_the_mai
     assert_eq!(count(&ctx, "artifact_link"), 0, "no worktree_of");
 }
 
-/// T12-I1: in a stopped linked worktree a create writes no row, and where the key cannot address
-/// the file its answer carries `id`, the hash of the session's path (R19). That id resolves in the
-/// same session: `doc(get)` names the file before any row exists, a typed write by that id writes
-/// its section into the file and no row, and the id still names the file after. With a
-/// main-checkout row at `<main_root>/<rel>` the typed write still rows nothing.
-// mutation: drop the session-path match of `read_by_hex`'s no-row branch.
-#[tokio::test]
-async fn a_stopped_worktree_resolves_the_id_its_rowless_create_answers() {
-    const KEYLESS: &str = "docs/Spec Notes.md";
-    for with_main_row in [false, true] {
-        let label = if with_main_row {
-            "with a main row"
-        } else {
-            "without a main row"
-        };
-        let (_tmp, main, wt, project) = linked_worktree(&[]);
-        let main_row = TestArtifactRowBuilder::new(&id_at(&main, KEYLESS))
-            .with_abs_path(main.join(KEYLESS))
-            .with_kind("spec")
-            .with_status("draft")
-            .with_title("Spec Notes")
-            .build();
-        let rows: &[ArtifactRow] = if with_main_row {
-            std::slice::from_ref(&main_row)
-        } else {
-            &[]
-        };
-        let ctx = derived_ctx(project, rows);
-        assert!(!old_rows_maintained(&ctx, &wt), "{label}: precondition");
-
-        let out = create(&ctx, plain_args(KEYLESS, "Spec Notes"))
-            .await
-            .unwrap_or_else(|e| panic!("{label}: create: {e:#}"));
-        let id = out["id"]
-            .as_str()
-            .unwrap_or_else(|| panic!("{label}: a keyless file is answered by id: {out}"))
-            .to_string();
-        assert_eq!(id, id_at(&wt, KEYLESS), "{label}: the session path's id");
-        assert!(row_of(&ctx, &wt, KEYLESS).is_none(), "{label}: no row yet");
-
-        let get = |id: String| {
-            let ctx = &ctx;
-            async move {
-                Artifact
-                    .call(ctx, json!({"action": "get", "id": id}))
-                    .await
-                    .unwrap_or_else(|e| panic!("{label}: get by the answered id: {e:#}"))
-            }
-        };
-        assert_eq!(get(id.clone()).await["rel_path"], json!(KEYLESS), "{label}");
-
-        Artifact
-            .call(
-                &ctx,
-                json!({"action": "event_create", "id": id,
-                       "event": {"kind": "note", "payload": {"text": "hello"}}}),
-            )
-            .await
-            .unwrap_or_else(|e| panic!("{label}: event_create by the answered id: {e:#}"));
-        assert!(
-            row_of(&ctx, &wt, KEYLESS).is_none(),
-            "{label}: the typed write rows nothing"
-        );
-        let text = std::fs::read_to_string(wt.join(KEYLESS)).unwrap();
-        assert_eq!(
-            text.matches("<!-- event ").count(),
-            1,
-            "{label}: the note is written into the file: {text}"
-        );
-        assert_eq!(
-            count(&ctx, "artifact"),
-            i64::from(with_main_row),
-            "{label}: only the main row, if any"
-        );
-        assert_eq!(count(&ctx, "events"), 0, "{label}: no fork, no event row");
-        assert_eq!(get(id.clone()).await["rel_path"], json!(KEYLESS), "{label}");
-    }
-}
-
 /// Every column of the row `id`, unmasked.
 fn raw_row(ctx: &ToolContext, id: &str) -> Vec<String> {
     let cat = ctx.catalog.lock();
@@ -495,7 +416,7 @@ async fn a_derived_create_on_a_stopped_checkout_writes_no_row() {
         ),
         (
             create(&ctx, plain_args("docs/b/dup.md", "Dup")).await,
-            json!({"key": "dup", "rel_path": "docs/b/dup.md", "id": id_at(&root, "docs/b/dup.md")}),
+            json!({"key": "dup", "rel_path": "docs/b/dup.md"}),
         ),
     ];
     for (out, expected) in answers {
@@ -615,7 +536,7 @@ async fn a_derived_create_in_a_mixed_umbrella_writes_no_row() {
         .unwrap();
     assert_eq!(
         out,
-        json!({"key": "dup", "rel_path": "docs/b/dup.md", "id": id_at(&root, "docs/b/dup.md")}),
+        json!({"key": "dup", "rel_path": "docs/b/dup.md"}),
         "{out}"
     );
     create(&ctx, entry_args()).await.unwrap();

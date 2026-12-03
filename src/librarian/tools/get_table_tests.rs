@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
-use super::testfixture::{derived_ctx, id_at, plain};
+use super::testfixture::{derived_ctx, plain};
 use super::ToolContext;
 use crate::librarian::derived::testkit::opted_in;
 
@@ -56,9 +56,12 @@ fn project(files: &[(&str, &str)]) -> Project {
     Project { _tmp: tmp, root }
 }
 
-/// The id of the file at `rel` under `root`, which a hex `id` names over the derived index.
-fn seed(_ctx: &ToolContext, root: &Path, rel: &str, _kind: &str) -> String {
-    id_at(root, rel)
+/// The key of the file at `rel` under `root`, which names it over the derived index.
+fn seed(_ctx: &ToolContext, _root: &Path, rel: &str, _kind: &str) -> String {
+    crate::librarian::identity::key::key_of(rel)
+        .expect("a seeded file has a key")
+        .as_str()
+        .to_string()
 }
 
 async fn get(ctx: &ToolContext, args: Value) -> anyhow::Result<Value> {

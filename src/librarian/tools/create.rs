@@ -704,10 +704,6 @@ fn write_new_derived(
     let names = super::written_names(ctx, project, full, key_is_unique)
         .unwrap_or_else(|| super::derived_read::DocNames::new(below_git_root, None).unsure());
     let mut out = serde_json::Map::new();
-    out.insert(
-        "id".into(),
-        json!(crate::librarian::ids::artifact_id_from_abs(full)),
-    );
     names.put(&mut out);
     Ok(Value::Object(out))
 }

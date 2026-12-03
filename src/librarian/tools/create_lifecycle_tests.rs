@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use tempfile::TempDir;
 
 use super::create::{call, preflight};
-use super::testfixture::{derived_ctx, id_at, plain};
+use super::testfixture::{derived_ctx, plain};
 use super::{Tool as _, ToolContext};
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::frontmatter;
@@ -220,11 +220,12 @@ async fn a_lifecycle_entry_create_on_the_derived_path_lists_nothing_and_drops_id
 }
 /// A lifecycle create into a folder git ignores: nothing refuses it (`load_collection` walks the
 /// folder, `check_key` compares listed paths only), and the new file is not listed, so its key
-/// addresses nothing and the result keeps `id`. The ignore rules are asked in process, so the
+/// addresses nothing; the result names it by `key` and `rel_path` all the same, never by a 16-hex
+/// `id` (K3). The ignore rules are asked in process, so the
 /// create still lists nothing. Entries are ignored by a name pattern here (the readme is listed),
 /// the collection by its folder.
 #[tokio::test]
-async fn a_lifecycle_create_into_a_folder_git_ignores_keeps_id_and_lists_nothing() {
+async fn a_lifecycle_create_into_a_folder_git_ignores_names_no_id_and_lists_nothing() {
     use crate::librarian::derived::testkit::opted_in;
     use crate::librarian::lifecycle::scan::{key_listings_of, list_checkout_paths};
     let sorted_keys = |v: &Value| {
@@ -245,12 +246,7 @@ async fn a_lifecycle_create_into_a_folder_git_ignores_keeps_id_and_lists_nothing
         !list_checkout_paths(&root).unwrap().contains(&pick_x_rel()),
         "precondition: git does not list the entry"
     );
-    assert_eq!(
-        sorted_keys(&v),
-        ["collection", "id", "key", "rel_path"],
-        "{v}"
-    );
-    assert_eq!(v["id"], json!(id_at(&root, &pick_x_rel())), "{v}");
+    assert_eq!(sorted_keys(&v), ["collection", "key", "rel_path"], "{v}");
     assert_eq!(
         key_listings_of(&root),
         listed,
@@ -268,12 +264,7 @@ async fn a_lifecycle_create_into_a_folder_git_ignores_keeps_id_and_lists_nothing
         "precondition: git does not list the readme"
     );
     // The readme names its own collection (as the entry above does), whatever `id` says.
-    assert_eq!(
-        sorted_keys(&v),
-        ["collection", "id", "key", "rel_path"],
-        "{v}"
-    );
-    assert_eq!(v["id"], json!(id_at(&root, NEW_README)), "{v}");
+    assert_eq!(sorted_keys(&v), ["collection", "key", "rel_path"], "{v}");
     assert_eq!(
         key_listings_of(&root),
         listed,
@@ -1327,7 +1318,10 @@ async fn doc_update_sets_tags_on_a_created_collection() {
     let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
     let ctx = derived_ctx(plain(&root), &[]);
     call(&ctx, new_ledger(ledger_schema())).await.unwrap();
-    let id = id_at(&root, NEW_README);
+    let id = crate::librarian::identity::key::key_of(NEW_README)
+        .unwrap()
+        .as_str()
+        .to_string();
 
     super::update::call(
         &ctx,

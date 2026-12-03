@@ -744,7 +744,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 // `updated_at` is a value of the history CACHE (E4a-R15): milliseconds of the
                 // newest `doc_history.committed_at`, `null` without history.
                 let mut item = json!({
-                    "id": r.id,
                     "kind": r.kind,
                     "status": r.status,
                     "title": r.title,
@@ -752,8 +751,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                     "updated_at": derived.updated_at_ms,
                 });
                 // `key` (`null` when the file name gives none) and the `rel_path` relative to
-                // the item's own checkout (E4c1-R4); no `abs_path`, and `id` only where the key
-                // cannot address the document (E4c2-R3).
+                // the item's own checkout (E4c1-R4); no `abs_path` and no 16-hex `id` (K3).
                 if let Some(obj) = item.as_object_mut() {
                     // `shared`: another document holds the key, so at least two do.
                     let holders = if derived.shared { 2 } else { 1 };
@@ -837,12 +835,13 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                     // it survives every edit above it — which is exactly the class
                     // of change that breaks a line number. Cheap, too: no title
                     // text, so this is ~55 chars whatever the entry is called.
-                    // Named as the item names its document: the old id, or on the derived path
-                    // the key where the item drops `id` for it (E4c2-R3).
-                    if let Some(tok) = &chunk.entry_token {
+                    // Named by the item's key (K3); a document with no key has no input that
+                    // names it, so it gets no recovery action.
+                    if let (Some(tok), Some(name)) =
+                        (&chunk.entry_token, super::derived_read::reference_of(&item))
+                    {
                         item["matched"]["retrieve"] = json!(format!(
-                            "doc(action=\"get\", id=\"{}\", heading=\"{tok}\")",
-                            super::derived_read::reference_of(&item).unwrap_or_default()
+                            "doc(action=\"get\", id=\"{name}\", heading=\"{tok}\")"
                         ));
                     }
                 }

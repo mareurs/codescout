@@ -5307,21 +5307,19 @@ mod tests {
                         .call(
                             json!({
                                 "action":"create","kind":"spec","title":"Runtime probe",
-                                "rel_path":"docs/runtime-probe.md","body":original
+                                "rel_path":"docs/runtime-doc-probe.md","body":original
                             }),
                             &ctx,
                         )
                         .await
                         .unwrap();
-                    // A derived create names the document by its key.
-                    let id = seeded["id"]
-                        .as_str()
-                        .or(seeded["key"].as_str())
-                        .expect("creation must return an id or a key");
+                    // A derived create names the document by its key, one no other file holds (the
+                    // memory arm's private topic has the key `runtime-probe`).
+                    let id = seeded["key"].as_str().expect("creation must return a key");
                     (
                         json!({"action":"update","id":id,"patch":{"body":"tiny"}}),
                         json!({"action":"update","id":id,"patch":{"body":original.replace("original", "modified")}}),
-                        Some(root.join("docs/runtime-probe.md")),
+                        Some(root.join("docs/runtime-doc-probe.md")),
                     )
                 }
                 _ => panic!("content-bearing tool {name} has no runtime shrink fixture"),
@@ -6583,7 +6581,7 @@ mod tests {
     /// measured audit keeps has its own guard: `augment_schema_does_not_restate_the_merge_rule_per_field`
     /// and `injected_workspace_description_keeps_the_routing_clause`.
     // cap-class: NOT_A_CAP — test-only ratchet on the advertised tool surface; it bounds no runtime path
-    const TOOL_SURFACE_CHAR_BUDGET: usize = 44_710;
+    const TOOL_SURFACE_CHAR_BUDGET: usize = 44_386;
 
     #[tokio::test]
     async fn tool_surface_under_budget() {
@@ -13299,8 +13297,8 @@ mod tests {
             ("state_at", "supply exactly one of `commit` or `timestamp`"),
             ("rekey_prefix", "has not opted in to the derived index"),
             ("link", "has not opted in to the derived index"),
-            ("graph", "is not in this checkout's derived index"),
-            ("event_list", "is not in this checkout's derived index"),
+            ("graph", "is a 16-hex id, which names no document"),
+            ("event_list", "is a 16-hex id, which names no document"),
             ("augment", "has not opted in to the derived index"),
         ];
         let (_dir, server) = make_server().await;

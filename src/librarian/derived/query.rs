@@ -191,14 +191,17 @@ pub(crate) fn skipped_with_key(conn: &Connection, key: &str) -> rusqlite::Result
 }
 
 /// Whether `skipped` holds `rel_path`, for any reason: a file of the checkout (committed, or in
-/// the working tree) that the index keeps no document for.
+/// the working tree) that the index keeps no document for. The tests' precondition reader.
+#[cfg(test)]
 pub(crate) fn is_skipped(conn: &Connection, rel_path: &str) -> rusqlite::Result<bool> {
     conn.prepare_cached("SELECT EXISTS (SELECT 1 FROM skipped WHERE rel_path = ?1)")?
         .query_row(params![rel_path], |r| r.get(0))
 }
 
 /// Whether `skipped` holds `rel_path` with reason `outside_key_space`: a file the key space keeps
-/// out of the index, as opposed to a symlink or a file that is not UTF-8.
+/// out of the index, as opposed to a symlink or a file that is not UTF-8. The tests' precondition
+/// reader.
+#[cfg(test)]
 pub(crate) fn is_outside_key_space(conn: &Connection, rel_path: &str) -> rusqlite::Result<bool> {
     conn.prepare_cached(
         "SELECT EXISTS (SELECT 1 FROM skipped WHERE rel_path = ?1 AND reason = ?2)",

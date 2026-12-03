@@ -1055,8 +1055,8 @@ mod tests {
         refused("event_list", out, &ctx);
     }
 
-    // `doc event list --id x`: text that is neither a 16-hex id nor a key is refused with the
-    // dispatcher's own text, which names the field and says what is accepted.
+    // `doc event list --id x`: text that is not a key is refused with the dispatcher's own text,
+    // which names the field and says what is accepted.
     #[tokio::test]
     #[ignore = "bug 2026-11-29-a-read-verb-resolves-or-classifies-its-key-after-the-audit: a refused input stamps `doc.event_list`"]
     async fn input_that_is_neither_hex_nor_a_key_is_refused_with_the_resolve_text() {
@@ -1066,7 +1066,7 @@ mod tests {
             .expect_err("a path is neither a key nor an id");
         let msg = format!("{err:#}");
         assert!(
-            msg.contains("`id`") && msg.contains("neither a document key nor a 16-hex id"),
+            msg.contains("`id`") && msg.contains("which is not a document key"),
             "got: {msg}"
         );
         assert_eq!(audit_ctx_verb(&ctx), None, "a refused input stamped");

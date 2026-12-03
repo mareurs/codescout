@@ -533,12 +533,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // checkout's files and its derived index, and nowhere else (E7c-1, R1, R2). The resolver's
     // own index read is handed back, so the document's augmentation is read from the same refresh.
     let project = super::derived_checkout_for_write(ctx)?;
-    let (fresh, mut targets) = super::write_target::resolve_many(
-        ctx,
-        project,
-        &[("id", super::write_target::FieldRole::Subject, &a.id)],
-    )
-    .await?;
+    let (fresh, mut targets) =
+        super::write_target::resolve_many(ctx, project, &[("id", &a.id)]).await?;
     let target = targets.remove(0);
     let aug = crate::librarian::derived::query::augmentation_of(&fresh.conn, &target.rel_path)?;
     drop(fresh);
@@ -599,25 +595,12 @@ async fn call_derived(
         &new_content,
     )?;
 
+    // K3: the answer names the document by its key, never by a 16-hex id.
     let mut out = json!({"updated": true});
-    match super::written_names(ctx, project, &target.abs_path, false) {
-        Some(names) => {
-            out["key"] = json!(names.key);
-            if names.needs_id {
-                out["id"] = json!(target.old_id);
-            }
-        }
-        None => {
-            out["key"] = json!(target.key);
-        }
-    }
-    // A document with no key is named by its path, and keeps `id`: the handle the next call can
-    // address it by. In a worktree session `id` is the one `find` lists there, which resolves
-    // back to the worktree's own file (`write_target`).
-    if target.key.is_none() {
-        out["rel_path"] = json!(target.rel_path);
-        out["id"] = json!(target.old_id);
-    }
+    out["key"] = match super::written_names(ctx, project, &target.abs_path, false) {
+        Some(names) => json!(names.key),
+        None => json!(target.key),
+    };
     add_report(
         &mut out,
         Report {
@@ -1200,8 +1183,9 @@ mod tests {
         )
         .await
         .unwrap();
-        let id = made_id(&ctx, &v);
+        let key = made_id(&ctx, &v);
         let root = ctx.current_project.as_deref().unwrap().git_root.clone();
+        let id = crate::librarian::tools::testfixture::id_at(&root, "doc.md");
         let row_before = crate::librarian::catalog::artifact::get(&ctx.catalog.lock(), &id)
             .unwrap()
             .expect("the seed made the old row");
@@ -1210,7 +1194,7 @@ mod tests {
         call(
             &ctx,
             serde_json::json!({
-                "id": id,
+                "id": key,
                 "patch": {"title": "New", "status": "fixed", "body": "REWRITTEN"}
             }),
         )
@@ -1244,20 +1228,13 @@ mod tests {
             .unwrap()
     }
 
-    /// The id by which a test names the document `create` just made: the 16-hex id of its file, the
-    /// id the old catalog and the derived index both resolve (a derived create names its answer by
-    /// `key` and `rel_path`, and by `id` only where a key cannot address the file).
-    fn made_id(ctx: &ToolContext, created: &Value) -> String {
-        if let Some(id) = created["id"].as_str() {
-            return id.to_string();
-        }
-        let project = ctx.current_project.as_deref().unwrap();
-        crate::librarian::tools::testfixture::id_at(
-            &project.git_root,
-            created["rel_path"]
-                .as_str()
-                .expect("a create names rel_path"),
-        )
+    /// The id by which a test names the document `create` just made: its key, the one name a
+    /// derived create answers with (K3).
+    fn made_id(_ctx: &ToolContext, created: &Value) -> String {
+        created["key"]
+            .as_str()
+            .expect("a create names its key")
+            .to_string()
     }
 
     #[tokio::test]
@@ -2036,7 +2013,7 @@ text
         let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
-                "repo": "r", "rel_path": "doc_tls.md",
+                "repo": "r", "rel_path": "doc-tls.md",
                 "kind": "spec", "title": "T", "body": "b"
             }),
         )
@@ -2069,7 +2046,7 @@ text
         let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
-                "repo": "r", "rel_path": "doc_tlf.md",
+                "repo": "r", "rel_path": "doc-tlf.md",
                 "kind": "spec", "title": "T", "body": "b"
             }),
         )
@@ -2194,7 +2171,7 @@ text
         let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
-                "repo": "r", "rel_path": "doc_agree.md",
+                "repo": "r", "rel_path": "doc-agree.md",
                 "kind": "spec", "title": "T", "body": "b"
             }),
         )
@@ -2226,7 +2203,7 @@ text
         let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
-                "repo": "r", "rel_path": "doc_conflict.md",
+                "repo": "r", "rel_path": "doc-conflict.md",
                 "kind": "spec", "title": "T", "body": "b"
             }),
         )
@@ -2280,7 +2257,7 @@ text
         for (param, value, needle) in cases {
             let tmp = TempDir::new().unwrap();
             let ctx = mk_ctx(tmp.path().to_path_buf());
-            let rel = format!("doc_{param}.md");
+            let rel = format!("doc-{}.md", param.replace('_', "-"));
             let v = crate::librarian::tools::create::call(
                 &ctx,
                 serde_json::json!({
@@ -2324,7 +2301,7 @@ text
         let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
-                "repo": "r", "rel_path": "doc_tag_conflict.md",
+                "repo": "r", "rel_path": "doc-tag-conflict.md",
                 "kind": "spec", "title": "T", "body": "b"
             }),
         )
@@ -2344,7 +2321,7 @@ text
         assert!(err
             .downcast_ref::<super::super::LibrarianRecoverableError>()
             .is_some());
-        let content = std::fs::read_to_string(tmp.path().join("doc_tag_conflict.md")).unwrap();
+        let content = std::fs::read_to_string(tmp.path().join("doc-tag-conflict.md")).unwrap();
         assert!(
             !content.contains("fromtop") && !content.contains("frompatch"),
             "a refused call must not write either reading. File:\n{content}"
@@ -2360,7 +2337,7 @@ text
         let v = crate::librarian::tools::create::call(
             &ctx,
             serde_json::json!({
-                "repo": "r", "rel_path": "doc_tag_agree.md",
+                "repo": "r", "rel_path": "doc-tag-agree.md",
                 "kind": "spec", "title": "T", "body": "b"
             }),
         )
@@ -2378,7 +2355,7 @@ text
         .unwrap();
 
         assert!(out.get("corrections").is_none(), "got: {out}");
-        let content = std::fs::read_to_string(tmp.path().join("doc_tag_agree.md")).unwrap();
+        let content = std::fs::read_to_string(tmp.path().join("doc-tag-agree.md")).unwrap();
         assert!(
             content.contains("sametag"),
             "the agreed value must still be written"
@@ -2718,8 +2695,8 @@ text
         .unwrap_err();
         assert!(
             err.to_string()
-                .contains("not in this checkout's derived index"),
-            "an id of no document is refused: {err}"
+                .contains("is a 16-hex id, which names no document"),
+            "a hex id is refused: {err}"
         );
     }
 
@@ -3186,7 +3163,7 @@ text
     /// A spec at `rel_path` whose sidecar declares `append_mode` and `history_cap`, in a checkout
     /// that keeps no old-catalog row: the shape the index reads from the committed files alone, so
     /// the seed commits both files.
-    /// Returns its 16-hex id.
+    /// Returns its key.
     async fn seed_with_augment(
         ctx: &ToolContext,
         rel_path: &str,
@@ -3227,7 +3204,10 @@ text
                 "seed",
             ],
         );
-        crate::librarian::tools::testfixture::id_at(&root, rel_path)
+        crate::librarian::identity::key::key_of(rel_path)
+            .expect("a seeded file has a key")
+            .as_str()
+            .to_string()
     }
 
     #[tokio::test]

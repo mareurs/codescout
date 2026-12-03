@@ -654,7 +654,7 @@ mod tests {
     use crate::librarian::tools::find_derived::find_derived_tests::{
         base_of, in_umbrella, md, member,
     };
-    use crate::librarian::tools::testfixture::{id_at, plain};
+    use crate::librarian::tools::testfixture::plain;
     use crate::librarian::tools::{TestToolContextBuilder, ToolContext};
     use crate::librarian::workspace::{Root, Umbrella};
 
@@ -1125,10 +1125,9 @@ mod tests {
         );
     }
 
-    /// Items name a document by `key` and `rel_path`, never `abs_path`, and keep `id` only where
-    /// the key cannot address the document (here: a file whose name gives no key), at scope
-    /// `project` and at scope `repo`; `retrieve` uses the name the item carries.
-    // mutation: keep `abs_path` on derived semantic items; drop `id` from the keyless item; route
+    /// Items name a document by `key` and `rel_path`, never `abs_path` or a 16-hex `id` (K3), at
+    /// scope `project` and at scope `repo`; `retrieve` uses the key, and a keyless item has none.
+    // mutation: keep `abs_path` on derived semantic items; give a keyless item a `retrieve`; route
     // scope `repo` to the old path.
     #[tokio::test]
     async fn items_name_key_and_rel_path_and_no_abs_path() {
@@ -1152,18 +1151,12 @@ mod tests {
                 assert!(i.as_object().unwrap().contains_key("key"), "{scope}: {i}");
                 let token = i["matched"]["entry_token"].as_str();
                 if rel == "docs/Bad_Name.md" {
-                    let id = id_at(&fx.root, rel);
-                    assert_eq!(i["id"], json!(id), "{scope}: the keyless keeps its id: {i}");
+                    assert!(i.get("id").is_none(), "{scope}: no 16-hex id (K3): {i}");
                     assert_eq!(i["key"], Value::Null, "{scope}: {i}");
-                    if let Some(tok) = token {
-                        assert_eq!(
-                            i["matched"]["retrieve"],
-                            json!(format!(
-                                "doc(action=\"get\", id=\"{id}\", heading=\"{tok}\")"
-                            )),
-                            "{scope}: {i}"
-                        );
-                    }
+                    assert!(
+                        i["matched"].get("retrieve").is_none(),
+                        "{scope}: no input names a keyless document: {i}"
+                    );
                 } else {
                     assert_eq!(rel, "docs/plan.md");
                     assert!(i.get("id").is_none(), "{scope}: a unique key drops id: {i}");

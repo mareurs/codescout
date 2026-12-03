@@ -171,7 +171,6 @@ pub(super) async fn subject(
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_millis() as i64);
     let mut head = json!({
-        "id": target.old_id,
         "abs_path": abs_path.display().to_string(),
         "kind": document.kind,
         "status": document.status,
@@ -190,27 +189,13 @@ pub(super) async fn subject(
         "created_at": document.created_at_ms,
         "updated_at": document.updated_at_ms,
     });
-    // `key` (or `null`) and the git-root-relative `rel_path` (E4c1-R4); `abs_path` goes, and `id`
-    // goes when the key addresses the document: one document of the index holds it (E4c2-R3).
-    let holders = match document.key.as_deref() {
-        Some(key) => query::documents_with_key(&fresh.conn, key)?.len(),
-        None => 0,
-    };
-    let names = DocNames::from_row(&document).shared(holders);
+    // `key` and the git-root-relative `rel_path` (E4c1-R4); `abs_path` goes, and no 16-hex `id`
+    // is offered (K3).
     if let Some(obj) = head.as_object_mut() {
-        names.put(obj);
+        DocNames::from_row(&document).put(obj);
     }
     if document.uncommitted {
         head["uncommitted"] = json!(true);
-    }
-    // The note sends the caller to `[[key]]`, so only where that key names this document alone
-    // (M7): a keyless or shared-key document keeps its `id` and gets no note.
-    if let (true, Some(key), false) = (target.hex_input, document.key.as_deref(), names.needs_id) {
-        // E4a-R11: the input as given, without its outer whitespace (`classify` trims it so).
-        let hex = id.trim_matches(|c: char| c.is_ascii_whitespace());
-        head["id_note"] = json!(format!(
-            "`{hex}` is a 16-hex id; this document's key is `{key}`, so pass id=\"[[{key}]]\""
-        ));
     }
     let latest_event = query::events_of(&fresh.conn, &target.rel_path, None, None, None, 1)?
         .into_iter()

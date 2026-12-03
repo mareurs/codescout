@@ -184,18 +184,9 @@ fn derived_state_at(
     if let Some(note) = derived.status_note {
         out["status_note"] = json!(note);
     }
-    // E4c2-R3: the subject is named by `key`, and by its 16-hex `id` too where the key cannot
-    // address it: the key is null, or another document of the checkout holds it. `with_subject`
-    // resolved the subject in the session's own checkout, so it is never of another repository.
-    // No `rel_path` and no `put`: a top-level path would move `doc.state_at` off the librarian
-    // guide route (`names_tracker_path` reads it, E4c1-R4).
-    let holders = match row.key.as_deref() {
-        Some(key) => query::documents_with_key(&fresh.conn, key)?.len(),
-        None => 0,
-    };
-    if DocNames::from_row(&row).shared(holders).needs_id {
-        out["id"] = json!(target.old_id);
-    }
+    // E4c2-R3, K3: the subject is named by `key`, the one form its input took. No `rel_path` and
+    // no `put`: a top-level path would move `doc.state_at` off the librarian guide route
+    // (`names_tracker_path` reads it, E4c1-R4).
     Ok(out)
 }
 
@@ -810,12 +801,8 @@ mod derived_tests {
         assert_eq!(now["frontmatter"]["title"], "Notes two");
         assert!(now["frontmatter"].get("topic").is_none(), "{now}");
 
-        let by_hex = stated(
-            &ctx,
-            json!({"id": id_at(&h.root, NOTES), "commit": prefix(v1)}),
-        )
-        .await;
-        assert_eq!(by_hex, v, "a key and the hex id read one document");
+        let by_form = stated(&ctx, json!({"id": "[[notes]]", "commit": prefix(v1)})).await;
+        assert_eq!(by_form, v, "a key and its `[[key]]` form read one document");
     }
 
     // mutation: apply the old catalog's `field_patch` or `status_change` events over the text.
@@ -927,8 +914,10 @@ mod derived_tests {
             )],
         );
         let ctx = h.ctx();
-        let read =
-            |rel: &str, at: git2::Oid| json!({"id": id_at(&h.root, rel), "commit": prefix(at)});
+        let read = |rel: &str, at: git2::Oid| {
+            let key = crate::librarian::identity::key::key_of(rel).unwrap();
+            json!({"id": key.as_str(), "commit": prefix(at)})
+        };
 
         let at_v1 = stated(&ctx, read(ENTRY, v1)).await;
         assert_eq!(
@@ -996,7 +985,6 @@ mod derived_tests {
         let target = ReadTarget {
             rel_path: NOTES.to_owned(),
             old_id: id_at(&h.root, NOTES),
-            hex_input: false,
         };
         let commit = prefix(v1);
 
@@ -1570,64 +1558,5 @@ mod derived_tests {
             ]),
             "{g}"
         );
-    }
-    // P12 (E4c2-R3): the derived top level names its subject. A uniquely keyed subject carries
-    // `key` and no `id`; a keyless subject (`key: null`) and one whose key another document holds
-    // carry the 16-hex `id` too, since nothing else in the answer addresses them. No `rel_path`:
-    // a top-level path would move `doc.state_at` off the librarian guide route (E4c1-R4, pinned
-    // above).
-    // mutation: never give `id`, or give it always, or count no holders of the key.
-    #[tokio::test]
-    async fn state_at_names_a_keyless_or_shared_key_subject_by_id() {
-        let h = History::new();
-        let body = status("active");
-        let c1 = h.commit(
-            T0,
-            &[
-                ("docs/a.md", body.as_str()),
-                ("docs/Bad_Name.md", body.as_str()),
-                ("docs/x/same.md", body.as_str()),
-                ("docs/y/same.md", body.as_str()),
-            ],
-        );
-        let ctx = h.ctx();
-        let keys = |v: &Value| -> std::collections::BTreeSet<String> {
-            v.as_object().unwrap().keys().cloned().collect()
-        };
-        let base: std::collections::BTreeSet<String> = [
-            "as_of",
-            "as_of_commit",
-            "freshness_at_as_of",
-            "freshness_changed",
-            "freshness_now",
-            "frontmatter",
-            "key",
-            "latest_event_at_as_of",
-            "status_at_as_of",
-            "supersession_chain",
-            "supersession_keys",
-        ]
-        .map(String::from)
-        .into();
-        let with_id = |mut set: std::collections::BTreeSet<String>| {
-            set.insert("id".to_owned());
-            set
-        };
-
-        let unique = stated(&ctx, json!({"id": "a", "commit": prefix(c1)})).await;
-        assert_eq!(keys(&unique), base, "{unique}");
-        assert_eq!(unique["key"], "a", "{unique}");
-
-        let bad = id_at(&h.root, "docs/Bad_Name.md");
-        let keyless = stated(&ctx, json!({"id": bad, "commit": prefix(c1)})).await;
-        assert_eq!(keys(&keyless), with_id(base.clone()), "{keyless}");
-        assert_eq!(keyless["key"], Value::Null, "{keyless}");
-        assert_eq!(keyless["id"], json!(bad), "{keyless}");
-
-        let x = id_at(&h.root, "docs/x/same.md");
-        let shared = stated(&ctx, json!({"id": x, "commit": prefix(c1)})).await;
-        assert_eq!(keys(&shared), with_id(base.clone()), "{shared}");
-        assert_eq!(shared["key"], "same", "{shared}");
-        assert_eq!(shared["id"], json!(x), "{shared}");
     }
 }

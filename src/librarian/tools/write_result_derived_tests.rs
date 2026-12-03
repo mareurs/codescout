@@ -14,8 +14,8 @@ use serde_json::{json, Value};
 use super::{artifact::Artifact, create, update, Tool, ToolContext};
 use crate::librarian::catalog::augmentation::{self, AugmentationRow};
 use crate::librarian::current_project::CurrentProject;
-use crate::librarian::derived::testkit::{git, linked_worktree, opted_in};
-use crate::librarian::lifecycle::scan::{key_listings_of, list_checkout_paths};
+use crate::librarian::derived::testkit::{linked_worktree, opted_in};
+use crate::librarian::lifecycle::scan::key_listings_of;
 use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::tools::testfixture::{derived_ctx, id_at, mixed_umbrella, plain};
 
@@ -52,7 +52,7 @@ const TRACKER: &str = "---\nkind: tracker\ntitle: T\nstatus: active\nentry_prefi
 
 /// An opted-in checkout holding a tracker (`docs/trackers/t.md`, a prose ledger with prefix `R`
 /// whose augmentation has the entry collection `items`), a spec and `extra`; the derived context
-/// of a plain session in it. Returns the temp dir, the root, the context and the tracker's id.
+/// of a plain session in it. Returns the temp dir, the root, the context and the tracker's key.
 fn ledger_checkout(extra: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolContext, String) {
     let other = spec_text("Other");
     let mut files = vec![(TRACKER_REL, TRACKER), (OTHER_REL, other.as_str())];
@@ -65,11 +65,10 @@ fn ledger_checkout(extra: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolC
             row(&root, OTHER_REL, "spec"),
         ],
     );
-    let tracker = id_at(&root, TRACKER_REL);
     augmentation::upsert(
         &ctx.catalog.lock(),
         &AugmentationRow {
-            artifact_id: tracker.clone(),
+            artifact_id: id_at(&root, TRACKER_REL),
             prompt: "p".into(),
             params: r#"{"items":[{"id":"F-1","t":"a"}],"note":"base"}"#.into(),
             created_at: "2026-01-01T00:00:00.000Z".into(),
@@ -81,12 +80,12 @@ fn ledger_checkout(extra: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolC
         },
     )
     .unwrap();
-    (tmp, root, ctx, tracker)
+    (tmp, root, ctx, "t".to_string())
 }
 
 /// E8-1a: on a checkout whose old-catalog rows are kept (an umbrella with a member that has not
-/// opted in) the answers are the same as on a stopped one, `{key, rel_path}` after one listing, and
-/// `id` (the hash of the file's path) for a null key, and no row is written.
+/// opted in) the answers are the same as on a stopped one, `{key, rel_path}` after one listing, with
+/// a null key where the name gives none (K3: never an `id`), and no row is written.
 #[tokio::test]
 async fn create_on_the_derived_path_returns_key_and_rel_path_and_writes_no_row() {
     let (_tmp, root, ctx) = mixed_umbrella(&[]);
@@ -109,9 +108,8 @@ async fn create_on_the_derived_path_returns_key_and_rel_path_and_writes_no_row()
     let v = create::call(&ctx, spec("docs/Spec Notes.md"))
         .await
         .unwrap();
-    assert_eq!(sorted_keys(&v), ["id", "key", "rel_path"], "{v}");
+    assert_eq!(sorted_keys(&v), ["key", "rel_path"], "{v}");
     assert_eq!(v["key"], Value::Null, "{v}");
-    assert_eq!(v["id"], json!(id_at(&root, "docs/Spec Notes.md")), "{v}");
     assert_eq!(key_listings_of(&root), listed);
     let rows: i64 = ctx
         .catalog
@@ -124,7 +122,7 @@ async fn create_on_the_derived_path_returns_key_and_rel_path_and_writes_no_row()
 
 /// The stopped twin of [`create_on_the_derived_path_returns_key_and_rel_path_without_id_or_abs_path`]
 /// (E6b Task 12): on a solo opted-in checkout the answers are the same, `{key, rel_path}` after one
-/// listing, and `id` (the hash of the file's path) for a null key, and no row is written.
+/// listing, with a null key where the name gives none, and no row is written.
 #[tokio::test]
 async fn create_on_a_stopped_checkout_answers_alike_and_writes_no_row() {
     let (_tmp, root) = opted_in(&[]);
@@ -148,9 +146,8 @@ async fn create_on_a_stopped_checkout_answers_alike_and_writes_no_row() {
     let v = create::call(&ctx, spec("docs/Spec Notes.md"))
         .await
         .unwrap();
-    assert_eq!(sorted_keys(&v), ["id", "key", "rel_path"], "{v}");
+    assert_eq!(sorted_keys(&v), ["key", "rel_path"], "{v}");
     assert_eq!(v["key"], Value::Null, "{v}");
-    assert_eq!(v["id"], json!(id_at(&root, "docs/Spec Notes.md")), "{v}");
     assert_eq!(key_listings_of(&root), listed);
     let rows: i64 = ctx
         .catalog
@@ -159,41 +156,6 @@ async fn create_on_a_stopped_checkout_answers_alike_and_writes_no_row() {
         .query_row("SELECT count(*) FROM artifact", [], |r| r.get(0))
         .unwrap();
     assert_eq!(rows, 0, "no row");
-}
-
-/// R3 (b): another file of the checkout already has the key, so the key names neither and the
-/// result keeps `id`. The control in the same checkout: a key nobody else holds drops it.
-#[tokio::test]
-async fn create_of_a_file_whose_key_another_file_holds_keeps_id() {
-    let (_tmp, root) = opted_in(&[("docs/a/x.md", "# x\n")]);
-    let ctx = derived_ctx(plain(&root), &[]);
-
-    let v = create::call(&ctx, spec("docs/b/x.md")).await.unwrap();
-    assert_eq!(sorted_keys(&v), ["id", "key", "rel_path"], "{v}");
-    assert_eq!(v["id"], json!(id_at(&root, "docs/b/x.md")), "{v}");
-    assert_eq!(v["key"], json!("x"), "{v}");
-
-    let v = create::call(&ctx, spec("docs/b/y.md")).await.unwrap();
-    assert_eq!(sorted_keys(&v), ["key", "rel_path"], "control: {v}");
-}
-
-/// R3 (d): git cannot list the checkout (its index is not an index), so the holders of the key
-/// cannot be counted and the result keeps `id`. The write itself is not refused.
-#[tokio::test]
-async fn create_keeps_id_when_the_checkout_cannot_be_listed() {
-    let (_tmp, root) = opted_in(&[]);
-    let ctx = derived_ctx(plain(&root), &[]);
-    std::fs::write(root.join(".git/index"), b"not an index").unwrap();
-    assert!(
-        list_checkout_paths(&root).is_err(),
-        "precondition: git cannot list the checkout"
-    );
-
-    let v = create::call(&ctx, spec("docs/x.md")).await.unwrap();
-    assert_eq!(sorted_keys(&v), ["id", "key", "rel_path"], "{v}");
-    assert_eq!(v["id"], json!(id_at(&root, "docs/x.md")), "{v}");
-    assert_eq!(v["key"], json!("x"), "{v}");
-    assert!(root.join("docs/x.md").is_file());
 }
 
 /// A sub-project's create resolves `rel_path` below the project, names the file relative to the
@@ -229,8 +191,8 @@ async fn create_in_a_sub_project_lists_the_git_root_and_reports_a_git_root_relat
     );
 }
 
-/// `update` names no path (so the guide router keeps it on `librarian`): `{key, updated}` for a
-/// uniquely keyed document, and `id` beside them when another document holds the key.
+/// `update` names no path (so the guide router keeps it on `librarian`): `{key, updated}` (K3: no
+/// `id`).
 #[tokio::test]
 async fn update_on_the_derived_path_returns_key_and_updated_and_no_path() {
     let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
@@ -247,37 +209,24 @@ async fn update_on_the_derived_path_returns_key_and_updated_and_no_path() {
         ],
     );
 
-    let out = update::call(
-        &ctx,
-        json!({"id": id_at(&root, "docs/alpha.md"), "patch": {"title": "New"}}),
-    )
-    .await
-    .unwrap();
+    let out = update::call(&ctx, json!({"id": "alpha", "patch": {"title": "New"}}))
+        .await
+        .unwrap();
     assert_eq!(sorted_keys(&out), ["key", "updated"], "{out}");
     assert_eq!(out["key"], json!("alpha"), "{out}");
     let text = std::fs::read_to_string(root.join("docs/alpha.md")).unwrap();
     assert!(text.contains("title: New"), "{text}");
-
-    let beta_id = id_at(&root, "docs/a/beta.md");
-    let out = update::call(&ctx, json!({"id": beta_id, "patch": {"title": "New"}}))
-        .await
-        .unwrap();
-    assert_eq!(sorted_keys(&out), ["id", "key", "updated"], "{out}");
-    assert_eq!(out["id"], json!(beta_id), "{out}");
-    assert_eq!(out["key"], json!("beta"), "{out}");
 }
 
-/// A worktree session's update by a main-checkout id lands on the worktree's copy and forks
-/// nothing (E6a-R3): the id never changes, so the answer is `{key, updated}` with no
-/// `requested_id` and no `abs_path`, and the copy is named by its key.
+/// A worktree session's update by key lands on the worktree's copy and forks nothing (E6a-R3): the
+/// answer is `{key, updated}` with no `requested_id` and no `abs_path`.
 #[tokio::test]
 async fn update_in_a_worktree_session_names_the_copy_by_key_without_requested_id_or_abs_path() {
     let alpha = spec_text("Alpha");
     let (_tmp, main, wt, project) = linked_worktree(&[("docs/alpha.md", alpha.as_str())]);
-    let main_id = id_at(&main, "docs/alpha.md");
     let ctx = derived_ctx(project, &[row(&main, "docs/alpha.md", "spec")]);
 
-    let out = update::call(&ctx, json!({"id": main_id, "patch": {"title": "New"}}))
+    let out = update::call(&ctx, json!({"id": "alpha", "patch": {"title": "New"}}))
         .await
         .unwrap();
     assert_eq!(sorted_keys(&out), ["key", "updated"], "{out}");
@@ -299,7 +248,7 @@ async fn link_and_augment_name_the_file_they_wrote_by_key_and_rel_path_without_a
     let out = Artifact
         .call(
             &ctx,
-            json!({"action": "link", "src_id": id_at(&root, OTHER_REL), "dst_id": tracker,
+            json!({"action": "link", "src_id": "other", "dst_id": tracker,
                    "rel": "implements"}),
         )
         .await
@@ -324,55 +273,9 @@ async fn link_and_augment_name_the_file_they_wrote_by_key_and_rel_path_without_a
         "augment: {text}"
     );
     assert!(
-        !text.contains(&tracker) && !text.contains(&root.display().to_string()),
+        !text.contains(&id_at(&root, TRACKER_REL)) && !text.contains(&root.display().to_string()),
         "augment: {text}"
     );
-}
-
-/// A plain `link` from a file whose key another file holds names it by `key` and `rel_path`, and
-/// by its 16-hex `id` too: the key names two files, and nothing else in the answer addresses this
-/// one (E4c2-R3 (b)). An `augment` of it is refused naming its `rel_path`.
-// mutation: drop the `id` `WriteTarget::names` asks for where the key cannot address the file.
-#[tokio::test]
-async fn a_routed_write_to_a_shared_key_names_its_document_by_id() {
-    const SHARED: &str = "docs/specs/a/plan.md";
-    let plan = spec_text("Plan");
-    let (_tmp, root) = opted_in(&[
-        (SHARED, plan.as_str()),
-        ("docs/specs/b/plan.md", plan.as_str()),
-        (OTHER_REL, plan.as_str()),
-    ]);
-    let ctx = derived_ctx(
-        plain(&root),
-        &[row(&root, SHARED, "spec"), row(&root, OTHER_REL, "spec")],
-    );
-    let hex = id_at(&root, SHARED);
-
-    let err = Artifact
-        .call(
-            &ctx,
-            json!({"action": "augment", "id": hex, "augment": {"prompt": "p"}}),
-        )
-        .await
-        .unwrap_err();
-    assert!(
-        format!("{err:#}").starts_with(&format!("{SHARED}: ")),
-        "{err:#}"
-    );
-    for args in [
-        json!({"action": "link", "src_id": hex, "dst_id": id_at(&root, OTHER_REL),
-               "rel": "implements"}),
-    ] {
-        let out = Artifact.call(&ctx, args.clone()).await.unwrap();
-        assert_eq!(
-            sorted_keys(&out),
-            ["id", "key", "rel_path", "status"],
-            "{args}: {out}"
-        );
-        assert_eq!(out["key"], json!("plan"), "{args}: {out}");
-        assert_eq!(out["rel_path"], json!(SHARED), "{args}: {out}");
-        assert_eq!(out["id"], json!(hex), "{args}: {out}");
-    }
 }
 
 /// In an `append_entry` result `id` is the entry token, not a document reference: it stays when
@@ -396,9 +299,8 @@ async fn append_entry_keeps_its_entry_token_id() {
 }
 
 /// A `supersedes` link moves the destination's status; `superseded` names that document by
-/// `key` and `rel_path`. A destination whose key another file holds has no `[[key]]` form that
-/// names it alone, so the link has no text home: it is refused (E7b-1 R5) before the status
-/// moves, and no answer names the destination.
+/// `key` and `rel_path`. A destination whose key another file holds has no input that names it alone
+/// (K2): it is refused before the status moves, and no answer names the destination.
 #[tokio::test]
 async fn link_superseded_follows_the_reference_rule() {
     let (new_plan, old_plan) = (spec_text("New plan"), spec_text("Old plan"));
@@ -418,18 +320,16 @@ async fn link_superseded_follows_the_reference_rule() {
                 row(&root, "docs/specs/old-plan.md", "spec"),
             ],
         );
-        let dst = id_at(&root, "docs/specs/old-plan.md");
-
         let result = Artifact
             .call(
                 &ctx,
-                json!({"action": "link", "src_id": id_at(&root, "docs/specs/new-plan.md"),
-                       "dst_id": dst, "rel": "supersedes"}),
+                json!({"action": "link", "src_id": "new-plan",
+                       "dst_id": "old-plan", "rel": "supersedes"}),
             )
             .await;
         if shared {
             let msg = format!("{:#}", result.expect_err("a destination with a shared key"));
-            assert!(msg.contains("target not nameable"), "{msg}");
+            assert!(msg.contains("rename one of them"), "{msg}");
             assert_eq!(
                 std::fs::read_to_string(root.join("docs/specs/old-plan.md")).unwrap(),
                 old_plan,
@@ -455,67 +355,6 @@ async fn link_superseded_follows_the_reference_rule() {
         assert!(out.get("abs_path").is_none(), "{out}");
         assert_eq!(out["rel_path"], json!("docs/specs/old-plan.md"), "{out}");
     }
-}
-
-/// R3 (d): the write lands on a path git ignores, while one listed file holds its key. The one
-/// holder the count finds is that other file, so the key names it and not the write: the result
-/// keeps `id`.
-#[tokio::test]
-async fn a_write_git_ignores_keeps_id_when_another_file_holds_its_key() {
-    let (_tmp, root) = opted_in(&[("docs/x.md", "# x\n"), ("ignored/.gitignore", "*.md\n")]);
-    let ctx = derived_ctx(plain(&root), &[]);
-    let listed = key_listings_of(&root);
-
-    let v = create::call(&ctx, spec("ignored/x.md")).await.unwrap();
-    assert!(
-        !list_checkout_paths(&root)
-            .unwrap()
-            .contains(&"ignored/x.md".to_owned()),
-        "precondition: git does not list the write"
-    );
-    assert_eq!(sorted_keys(&v), ["id", "key", "rel_path"], "{v}");
-    assert_eq!(v["id"], json!(id_at(&root, "ignored/x.md")), "{v}");
-    assert_eq!(v["key"], json!("x"), "{v}");
-    assert_eq!(
-        key_listings_of(&root) - listed,
-        1,
-        "still one listing per write"
-    );
-}
-
-/// R3 (d), the same through a nested repository: git does not descend into it, so a write there
-/// is not listed and the one listed holder of its key is another file. The result keeps `id`.
-#[tokio::test]
-async fn a_write_inside_a_nested_repository_keeps_id_when_another_file_holds_its_key() {
-    let (_tmp, root) = opted_in(&[("docs/x.md", "# x\n")]);
-    let nested = root.join("nested");
-    std::fs::create_dir_all(&nested).unwrap();
-    git(&nested, &["init", "--quiet"]);
-    let ctx = derived_ctx(plain(&root), &[]);
-
-    let v = create::call(&ctx, spec("nested/x.md")).await.unwrap();
-    assert!(
-        !list_checkout_paths(&root)
-            .unwrap()
-            .contains(&"nested/x.md".to_owned()),
-        "precondition: git does not list the write"
-    );
-    assert_eq!(sorted_keys(&v), ["id", "key", "rel_path"], "{v}");
-    assert_eq!(v["id"], json!(id_at(&root, "nested/x.md")), "{v}");
-    assert_eq!(v["key"], json!("x"), "{v}");
-}
-
-/// R3 (d): no listed file holds the key, not even the write (git ignores it), so the key
-/// addresses nothing and the result keeps `id`.
-#[tokio::test]
-async fn a_write_whose_key_no_listed_file_holds_keeps_id() {
-    let (_tmp, root) = opted_in(&[("ignored/.gitignore", "*.md\n")]);
-    let ctx = derived_ctx(plain(&root), &[]);
-
-    let v = create::call(&ctx, spec("ignored/lonely.md")).await.unwrap();
-    assert_eq!(sorted_keys(&v), ["id", "key", "rel_path"], "{v}");
-    assert_eq!(v["id"], json!(id_at(&root, "ignored/lonely.md")), "{v}");
-    assert_eq!(v["key"], json!("lonely"), "{v}");
 }
 
 /// The other side of the membership rule: a listed write that is the one holder of its key drops

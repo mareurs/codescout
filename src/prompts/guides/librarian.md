@@ -14,9 +14,9 @@ Every artifact is a markdown file with YAML frontmatter: `id`, `kind` (`spec`, `
 is the source of truth and the catalog an index rebuilt from it; a link or an event is a line or
 a section of the file.
 
-- Name a document by its `key` (or `[[key]]`). Responses give `key` and `rel_path`, and the
-  16-hex `id` only where no key names the document. `id` derives from the absolute path, so a
-  file at another path has another one.
+- Name a document by its `key` (or `[[key]]`); a 16-hex id is refused. Responses give `key` and
+  `rel_path`. A file whose name gives no key, or whose key another file holds, has no name until
+  you rename it.
 - `create` needs `kind`, `title` and `rel_path`, and the file must not exist: `find` first,
   so you do not make a duplicate.
 - `rel_path` is not a frontmatter field and `update` cannot change it: use `move`.
@@ -245,9 +245,9 @@ worktrees can issue one id: the merge of their branches shows it, as a conflict 
 or as `entry_defined_twice` at two. `create`, `update`, `move`, `delete`, `augment`,
 `append_entry`, `event_create`, `link` and `rekey_prefix` in a checkout that has not opted in
 are refused, with the line to commit;
-so is an `id`, a link end, an event target or a 16-hex cite that only the old catalog
-holds, which is named instead by its key (a cite by its path); a file the key space keeps out
-has neither. A `create` writes the session's own
+so is a 16-hex id in any field (an `id`, a link end, an event target, a cite): name the
+document by its key (a cite by its key, `<key>:<TOKEN>` or path); a file the key space keeps out
+has no key. A `create` writes the session's own
 checkout.
 No `doc` write makes an old-catalog row (`create`, `update`, `link`, `append_entry`
 with or without `cites`, `event_create`, `delete`), in a worktree or the main checkout. `update`

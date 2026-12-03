@@ -120,14 +120,14 @@ async fn doc_update_refuses_to_write_through_a_catalogued_link_to_a_file_outside
     let (_outside, _tmp, root, ctx, victim, id) = derived_outward_link(VICTIM);
     let link = root.join("outward.md");
 
-    let err = update::call(&ctx, json!({"id": id, "patch": {"status": "fixed"}}))
+    let err = update::call(&ctx, json!({"id": "outward", "patch": {"status": "fixed"}}))
         .await
         .expect_err("an update through an outward link must be refused");
 
     let msg = format!("{err:#}");
     assert!(
-        msg.contains("a link or a file that is not UTF-8"),
-        "the refusal names why: {msg}"
+        msg.contains("no committed or working-tree document of this checkout has the key"),
+        "the index holds no document for a link: {msg}"
     );
     assert_victim_untouched(&victim, &link, VICTIM);
     // Refused BEFORE any catalog mutation: the row still says what the file said.
@@ -185,14 +185,15 @@ async fn doc_update_refuses_a_stale_row_whose_link_now_points_inside_the_root_bu
     std::fs::remove_file(&alias).unwrap();
     std::os::unix::fs::symlink("real.md", &alias).unwrap();
 
-    let err = update::call(&ctx, json!({"id": alias_id, "patch": {"status": "fixed"}}))
+    let err = update::call(&ctx, json!({"id": "alias", "patch": {"status": "fixed"}}))
         .await
         .expect_err("a write through an in-root link is refused");
-    assert!(format!("{err:#}").contains("a link or a file that is not UTF-8"));
+    assert!(format!("{err:#}")
+        .contains("no committed or working-tree document of this checkout has the key `alias`"));
     assert_eq!(std::fs::read_to_string(&real).unwrap(), VICTIM);
 
     // The target, addressed directly, is the supported route.
-    update::call(&ctx, json!({"id": real_id, "patch": {"status": "fixed"}}))
+    update::call(&ctx, json!({"id": "real", "patch": {"status": "fixed"}}))
         .await
         .unwrap();
     assert!(std::fs::read_to_string(&real)
@@ -222,19 +223,19 @@ async fn a_frontmatter_field_write_refuses_a_catalogued_link_to_a_file_outside_t
 /// happened: the resolver refuses the link before any writer runs.
 #[tokio::test]
 async fn a_field_patch_event_on_a_catalogued_outward_link_fails_and_leaves_the_victim() {
-    let (_outside, _tmp, root, ctx, victim, id) = derived_outward_link(VICTIM);
+    let (_outside, _tmp, root, ctx, victim, _id) = derived_outward_link(VICTIM);
     let link = root.join("outward.md");
 
     let res = event_create::call(
         &ctx,
-        json!({"artifact_id": id, "kind": "field_patch",
+        json!({"artifact_id": "outward", "kind": "field_patch",
                "payload": {"field": "status", "to": "fixed"}}),
     )
     .await;
 
     let err = res.expect_err("the event must not succeed");
     assert!(
-        format!("{err:#}").contains("a link or a file that is not UTF-8"),
+        format!("{err:#}").contains("no committed or working-tree document of this checkout"),
         "{err:#}"
     );
     assert_victim_untouched(&victim, &link, VICTIM);
@@ -360,17 +361,15 @@ async fn doc_link_supersedes_does_not_flip_the_status_of_a_file_behind_a_catalog
     const NEWER: &str = "---\nkind: spec\nstatus: draft\ntitle: N\n---\n\nb\n";
     let (_outside, _tmp, root, ctx, victim, dst_id) =
         derived_outward_link_beside(VICTIM, &[("newer.md", NEWER)]);
-    let src_id = crate::librarian::tools::testfixture::id_at(&root, "newer.md");
-
     let err = super::link::call(
         &ctx,
-        json!({"src_id": src_id, "dst_id": dst_id, "rel": "supersedes"}),
+        json!({"src_id": "newer", "dst_id": "outward", "rel": "supersedes"}),
     )
     .await
     .expect_err("superseding an artifact whose file is a link must be refused");
 
     assert!(
-        format!("{err:#}").contains("a link or a file that is not UTF-8"),
+        format!("{err:#}").contains("no committed or working-tree document of this checkout"),
         "{err:#}"
     );
     assert_victim_untouched(&victim, &root.join("outward.md"), VICTIM);

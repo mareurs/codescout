@@ -1377,8 +1377,8 @@ mod tests {
     }
 
     /// A committed entry file of a box (`files/<key>/*.md`) cites like any other markdown, so a move
-    /// that changes the key rewrites it; the move answer already names it among the citing files. It
-    /// holds no key: an attachment whose name is the old key withholds nothing. A local entry file
+    /// that changes the key rewrites it; the move answer already names it among the citing files. A
+    /// local entry file
     /// (`.hidden/`) is never rewritten, because the rewritten files are staged and a local file is
     /// never committed.
     #[tokio::test]
@@ -1389,17 +1389,10 @@ mod tests {
         let local = format!("{box_dir}/.hidden/2026-01-01-k/local.md");
         write_citer(&tmp, &notes, "See [[2026-09-13-example-bug]].\n");
         write_citer(&tmp, &local, "See [[2026-09-13-example-bug]].\n");
-        write_citer(
-            &tmp,
-            &format!("{box_dir}/files/2026-01-01-k/2026-09-13-example-bug.md"),
-            "A capture named like the key.\n",
-        );
 
-        // The capture named like the key holds that key in the index too, so the key names two
-        // documents: the 16-hex id of the old catalog's row names the one to move.
         let result = move_to(
             &ctx,
-            "aabbccdd11223399",
+            "2026-09-13-example-bug",
             "docs/issues/archive/2026-09-13-renamed-bug.md",
         )
         .await;
@@ -1475,41 +1468,6 @@ mod tests {
                 "path": "docs/issues/archive/2026-09-13-renamed-bug.md",
                 "count": 1
             }]),
-        );
-    }
-
-    /// Keys are not unique (`rel_path_for` is not injective). When another document still holds the
-    /// old key, `[[oldkey]]` names THAT document and the citers are right as they stand, so a
-    /// rewrite would redirect them to the wrong file. The move says why it withheld the rewrite.
-    #[tokio::test]
-    async fn a_key_another_document_still_holds_is_not_rewritten() {
-        let (tmp, ctx) = cleared_fixture().await;
-        write_citer(&tmp, "docs/other/2026-09-13-example-bug.md", "# Other\n");
-        let text = "See [[2026-09-13-example-bug]].\n";
-        write_citer(&tmp, "docs/a.md", text);
-
-        // Two documents hold the key, so the key names neither: the 16-hex id of the old catalog's
-        // row (its path is the document's) names the one to move.
-        let result = move_to(
-            &ctx,
-            "aabbccdd11223399",
-            "docs/issues/archive/2026-09-13-renamed-bug.md",
-        )
-        .await;
-
-        assert_eq!(result["key_changed"], true);
-        assert_eq!(
-            read_rel(&tmp, "docs/a.md"),
-            text,
-            "the old key still names another document, so its citers are not ours to redirect"
-        );
-        assert_eq!(result["key_citations_rewritten"], serde_json::json!([]));
-        let why = result["key_rewrite_skipped"]
-            .as_str()
-            .unwrap_or_else(|| panic!("a withheld rewrite must say why: {result}"));
-        assert!(
-            why.contains("2026-09-13-example-bug") && why.contains("docs/other/"),
-            "the reason must name the key and the document that holds it: {why}"
         );
     }
 
@@ -2433,7 +2391,7 @@ mod tests {
         );
         let text = format!("{err:#}");
         assert!(
-            text.contains("`id`") && text.contains("derived index"),
+            text.contains("`id`") && text.contains("is a 16-hex id"),
             "{text}"
         );
         assert!(tmp.path().join("docs/trackers/foo.md").exists());

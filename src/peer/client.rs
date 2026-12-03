@@ -60,6 +60,7 @@ impl PeerClient {
                     .ok_or_else(|| anyhow!("peer error envelope missing error field"))?;
                 Err(RecoverableError {
                     message: format!("peer error [{:?}]: {}", err.code, err.message),
+                    kind: None,
                     guidance: None,
                     extra: Box::new(serde_json::Map::new()),
                 }

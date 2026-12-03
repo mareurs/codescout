@@ -1522,7 +1522,7 @@ mod tests {
                     let path = e.path();
                     if path.is_dir() {
                         dirs.push(path);
-                    } else if crate::librarian::ids::artifact_id_from_abs(&path) == id {
+                    } else if path.file_stem().is_some_and(|stem| stem == id) {
                         return Some(path);
                     }
                 }
@@ -1544,9 +1544,11 @@ mod tests {
                 Some("get") => {
                     let id = input["id"].as_str().unwrap();
                     let Some(path) = self.file_of(id) else {
-                        return Err(
-                            RecoverableError::new(format!("unknown artifact id {id}")).into()
-                        );
+                        return Err(RecoverableError::new(format!(
+                            "`id`: no committed or working-tree document of this checkout has \
+                                 the key `{id}`"
+                        ))
+                        .into());
                     };
                     let text = std::fs::read_to_string(path).unwrap();
                     return Ok(json!({"id": id, "body": PromoteDoor::split(&text).1}));
@@ -1617,7 +1619,6 @@ mod tests {
             )
             .unwrap();
             Ok(json!({
-                "id": crate::librarian::ids::artifact_id_from_abs(&abs),
                 "abs_path": crate::util::fs::to_forward_slash(&abs),
                 "key": key,
                 "collection": collection,

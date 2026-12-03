@@ -811,7 +811,7 @@ fn today_iso() -> String {
 pub(crate) fn cite_did_not_resolve(raw: &str) -> anyhow::Error {
     LibrarianRecoverableError::with_hint(
         format!("append_entry: cite `{raw}` did not resolve"),
-        "Cite a document of this checkout by its repo-relative path; a unique suffix of it is enough.".to_string(),
+        "Cite a document of this checkout by its key or its repo-relative path (a unique suffix of it is enough), or an entry as <key>:<TOKEN>.".to_string(),
     )
 }
 

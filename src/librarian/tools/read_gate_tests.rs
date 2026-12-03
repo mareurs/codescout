@@ -695,127 +695,111 @@ async fn status_reindex_and_audit_log_with_no_project_are_not_gated() {
     }
 }
 
-// E7e-2: a hex id the derived index does not hold is refused.
+// H1: a 16-hex id is refused in every field that names a document.
 
-/// The four verbs that take a hex id, each with the call that reaches it through the door.
-fn hex_id_reads(id: &str) -> Vec<(&'static str, Value)> {
-    vec![
-        ("doc.get", json!({"action": "get", "id": id})),
-        (
-            "doc.graph",
-            json!({"action": "graph", "id": id, "depth": 1}),
-        ),
-        (
-            "doc.state_at",
-            json!({"action": "state_at", "id": id, "timestamp": 9_999_999_999_999i64}),
-        ),
-        ("doc.event_list", json!({"action": "event_list", "id": id})),
-    ]
-}
-
-/// Drop every table of the old catalog but `artifact`, the one table the id lookup reads.
-fn drop_every_table_but_artifact(ctx: &ToolContext) {
-    let cat = ctx.catalog.lock();
-    let tables: Vec<String> = cat
-        .conn
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    assert!(
-        tables.len() > 5 && tables.iter().any(|t| t == "artifact"),
-        "the catalog has tables to drop, and the `artifact` one to keep: {tables:?}"
-    );
-    cat.conn.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
-    for table in tables.iter().filter(|t| t.as_str() != "artifact") {
-        let _ = cat
-            .conn
-            .execute_batch(&format!("DROP TABLE IF EXISTS \"{table}\""));
-    }
-    let events: i64 = cat
-        .conn
-        .query_row(
-            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'events'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(events, 0, "the other tables are gone");
-}
-
-/// A hex id of a row under neither root of an opted-in checkout refuses for `get`, `graph`,
-/// `state_at` and `event_list` with the not-held text, names no absolute path, and reads no old
-/// table but the row's own: with every other catalog table dropped the call still refuses.
-/// Mutation: return the old catalog for the outside row in `read_by_hex`.
+/// A 16-hex id, in every field that names a document (`id` of each read and of a write, `src_id`
+/// and `dst_id` of `link`, a cite of `append_entry`), is refused in one line that names the key
+/// remedy, classed `RefusalKind::HexId`, and never as an "unknown artifact id"; nothing is
+/// written. The id is the one the old catalog keys the document by, which a read used to resolve.
+// mutation: answer a hex id in `classify` as a document again.
 #[tokio::test]
-async fn a_hex_id_of_a_row_under_neither_root_refuses_for_get_graph_state_at_and_event_list() {
-    let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-    let elsewhere = root.parent().unwrap().join("other-repo");
-    let outside = super::testfixture::id_at(&elsewhere, "docs/far.md");
-    let cat = Catalog::open_in_memory().unwrap();
-    artifact::upsert(
-        &cat,
-        &super::find_derived::find_derived_tests::old_row(&elsewhere, "docs/far.md", OLD_ONLY),
-    )
-    .unwrap();
-    let ctx = TestToolContextBuilder::new(cat)
-        .with_current_project(Arc::new(plain(&root)))
-        .build();
-    drop_every_table_but_artifact(&ctx);
-
-    for (key, args) in hex_id_reads(&outside) {
-        let err = run(&ctx, key, args)
-            .await
-            .expect_err(&format!("{key}: refused"));
-        let msg = message(err, key);
-        assert!(
-            msg.contains(&super::doc_ref::hex_not_held_where_instead()),
-            "{key}: {msg}"
-        );
-        assert!(!msg.contains("no such table"), "{key}: {msg}");
-        assert!(!msg.contains(OLD_ONLY), "{key}: {msg}");
-        assert!(
-            !msg.contains(root.to_str().unwrap()) && !msg.contains(elsewhere.to_str().unwrap()),
-            "{key}: no absolute path: {msg}"
-        );
-    }
-}
-
-/// A hex id of a file of the checkout that the key space keeps out of the index refuses with the
-/// outside-the-key-space text.
-/// Mutation: give the skipped file the not-held text in `read_by_hex`.
-#[tokio::test]
-async fn a_hex_id_of_a_skipped_file_refuses_with_the_not_indexed_text() {
+async fn a_hex_id_is_refused_in_one_line_naming_the_key() {
+    let ledger = "docs/trackers/log.md";
     let (_tmp, root) = opted_in(&[
-        (".codescout/key-space.toml", "exclude = [\"contrib\"]\n"),
-        ("contrib/vendor.md", "# Vendor\n"),
         ("docs/plan.md", "# Plan\n"),
+        ("docs/notes.md", "# Notes\n"),
+        (
+            ledger,
+            "---\nkind: tracker\ntitle: Log\nstatus: active\nentry_prefix: F\n---\n\n# Log\n\n## Archive\n",
+        ),
     ]);
-    let id = super::testfixture::id_at(&root, "contrib/vendor.md");
-    let cat = Catalog::open_in_memory().unwrap();
-    artifact::upsert(
-        &cat,
-        &super::find_derived::find_derived_tests::old_row(&root, "contrib/vendor.md", OLD_ONLY),
-    )
-    .unwrap();
-    let ctx = TestToolContextBuilder::new(cat)
-        .with_current_project(Arc::new(plain(&root)))
-        .build();
+    let ctx = derived_ctx(
+        plain(&root),
+        &[super::find_derived::find_derived_tests::old_row(
+            &root,
+            "docs/plan.md",
+            OLD_ONLY,
+        )],
+    );
+    let hex = super::testfixture::id_at(&root, "docs/plan.md");
+    let files = |root: &std::path::Path| -> Vec<String> {
+        ["docs/plan.md", "docs/notes.md", ledger]
+            .iter()
+            .map(|rel| std::fs::read_to_string(root.join(rel)).unwrap())
+            .collect()
+    };
+    let before = files(&root);
 
-    for (key, args) in hex_id_reads(&id) {
+    let calls: Vec<(&str, &str, Value)> = vec![
+        ("id", "doc.get", json!({"action": "get", "id": hex})),
+        (
+            "id",
+            "doc.graph",
+            json!({"action": "graph", "id": hex, "depth": 1}),
+        ),
+        (
+            "id",
+            "doc.state_at",
+            json!({"action": "state_at", "id": hex, "timestamp": 9_999_999_999_999i64}),
+        ),
+        (
+            "id",
+            "doc.event_list",
+            json!({"action": "event_list", "id": hex}),
+        ),
+        (
+            "id",
+            "doc.update",
+            json!({"action": "update", "id": hex, "patch": {"title": "X"}}),
+        ),
+        (
+            "id",
+            "doc.delete",
+            json!({"action": "delete", "id": hex, "force": true}),
+        ),
+        (
+            "src_id",
+            "doc.link",
+            json!({"action": "link", "src_id": hex, "dst_id": "notes", "rel": "supersedes"}),
+        ),
+        (
+            "dst_id",
+            "doc.link",
+            json!({"action": "link", "src_id": "notes", "dst_id": hex, "rel": "supersedes"}),
+        ),
+        (
+            "cites",
+            "doc.append_entry",
+            json!({"action": "append_entry", "id": "log", "id_prefix": "F", "title": "T",
+                   "body": "b", "anchor_heading": "## Archive", "cites": [hex]}),
+        ),
+    ];
+    for (field, key, args) in calls {
         let err = run(&ctx, key, args)
             .await
-            .expect_err(&format!("{key}: refused"));
-        let msg = message(err, key);
-        assert!(
-            msg.contains(&super::doc_ref::outside_key_space_where_instead()),
-            "{key}: {msg}"
+            .expect_err(&format!("{key} `{field}`: refused"));
+        let refusal = err
+            .downcast::<LibrarianRecoverableError>()
+            .unwrap_or_else(|e| panic!("{key}: a refusal must be recoverable, got: {e:#}"));
+        assert_eq!(
+            refusal.kind,
+            Some(super::RefusalKind::HexId),
+            "{key} `{field}`"
         );
-        assert!(!msg.contains(OLD_ONLY), "{key}: {msg}");
-        assert!(!msg.contains(root.to_str().unwrap()), "{key}: {msg}");
+        let text = refusal.to_string();
+        assert!(text.starts_with(&format!("`{field}`")), "{key}: {text}");
+        assert!(
+            text.contains("by its key") && text.contains("doc(action=\"find\")"),
+            "{key} `{field}`: the key remedy: {text}"
+        );
+        assert!(!text.contains('\n'), "{key} `{field}`: one line: {text}");
+        assert!(
+            !text.contains("unknown artifact id") && !text.contains(OLD_ONLY),
+            "{key} `{field}`: {text}"
+        );
+        assert!(!text.contains(root.to_str().unwrap()), "{key}: {text}");
     }
+    assert_eq!(files(&root), before, "nothing was written");
 }
 
 /// A `get` in a linked-worktree session carries no `overlay_hint`, even where a `worktree_of` link
@@ -849,20 +833,8 @@ async fn a_get_in_a_worktree_session_has_no_overlay_hint() {
     )
     .unwrap();
 
-    let out = run(&ctx, "doc.get", json!({"action": "get", "id": main_id}))
+    let out = run(&ctx, "doc.get", json!({"action": "get", "id": "plan"}))
         .await
         .unwrap();
     assert!(out.get("overlay_hint").is_none(), "{out}");
-}
-
-/// The not-held refusal says what a CLI caller can do as well as `workspace=`, once, in one line,
-/// and names no absolute path.
-#[test]
-fn the_not_held_refusal_names_the_cli_remedy_once() {
-    let text = super::doc_ref::hex_not_held_where_instead();
-    assert!(text.contains("workspace="), "{text}");
-    assert!(text.contains("--project"), "{text}");
-    assert_eq!(text.matches("--project").count(), 1, "{text}");
-    assert!(!text.contains('\n'), "{text}");
-    assert!(!text.contains("/home") && !text.contains("/tmp"), "{text}");
 }

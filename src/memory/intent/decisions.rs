@@ -20,8 +20,8 @@ use anyhow::Result;
 use serde_json::{json, Value};
 
 use super::boxes::{
-    box_declarations, entry_section, file_entry, locate_entry, refuse, rewrite_entry,
-    without_a_catalog_row, Declared, DocDoor, LiveDuplicate, NewBoxEntry,
+    box_declarations, entry_section, file_entry, locate_entry, refuse, rewrite_entry, Declared,
+    DocDoor, LiveDuplicate, NewBoxEntry,
 };
 use super::text::append_to_section;
 use crate::librarian::frontmatter;
@@ -222,11 +222,10 @@ async fn resolve_olds(door: &dyn DocDoor, olds: &[&str], new_dir: &str) -> Resul
                 "a box that holds decisions declares `superseded: terminal`",
             ));
         }
-        let id =
-            super::boxes::entry_handle(super::boxes::names_entries_by_key(door), &root.join(&path));
-        door.call(json!({ "action": "get", "id": id }))
-            .await
-            .map_err(|e| without_a_catalog_row(placement.address.collection.as_str(), &path, e))?;
+        // `doc` reads the entry by its key before anything is written: a file it cannot address
+        // is refused here, with its remedy.
+        let id = super::boxes::entry_handle(&root.join(&path));
+        door.call(json!({ "action": "get", "id": id })).await?;
         resolved.push(Old {
             key: key.to_string(),
             rel_path: path,
@@ -630,24 +629,7 @@ pub(crate) async fn box_reaffirm_tracked(
     let hashed = prepared(root, &targets, hint)?;
 
     if !hashed.is_empty() {
-        door.set_anchors(&at.id, &hashed).await.map_err(|e| {
-            let no_row = e
-                .downcast_ref::<RecoverableError>()
-                .is_some_and(|r| r.message.starts_with("no catalogued document has the id"));
-            if no_row {
-                refuse(
-                    format!(
-                        "the entry file {} of box `{box_key}` has no catalog row, so its anchors \
-                         cannot be written",
-                        at.rel_path
-                    ),
-                    "run librarian(action=\"reindex\") so the catalog reads the file, then repeat \
-                     the call",
-                )
-            } else {
-                e
-            }
-        })?;
+        door.set_anchors(&at.id, &hashed).await?;
         written
             .changed
             .push((box_key.to_string(), at.rel_path.clone()));
@@ -1439,10 +1421,9 @@ mod tests {
         let inner = LibrarianDoor::new(&c.ctx).unwrap();
         let (first, first_rel) = add_decision(&inner, "a", "Closes fine").await;
         let (second, second_rel) = add_decision(&inner, "b", "Fails to close").await;
-        let second_id = crate::librarian::ids::artifact_id_from_abs(&c.root.join(&second_rel));
         let door = FailUpdateOf {
             inner: &inner,
-            id: second_id,
+            id: second.clone(),
         };
 
         let err = box_supersede(

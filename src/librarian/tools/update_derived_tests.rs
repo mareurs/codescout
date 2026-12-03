@@ -86,12 +86,7 @@ async fn update_by_key_edits_the_file_and_writes_no_old_row() {
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str())]);
     let ctx = derived_ctx(plain(&root), &[]);
 
-    let hex = id_at(&root, ALPHA);
-    for (text, status) in [
-        ("alpha", "active"),
-        ("[[alpha]]", "fixed"),
-        (hex.as_str(), "shipped"),
-    ] {
+    for (text, status) in [("alpha", "active"), ("[[alpha]]", "fixed")] {
         let out = update(&ctx, text, json!({"status": status})).await.unwrap();
         assert_eq!(
             out,
@@ -162,8 +157,8 @@ async fn update_in_a_worktree_session_edits_the_worktree_file_and_forks_nothing(
     let main_file = std::fs::read(main.join(ALPHA)).unwrap();
     let main_row = old_row(&ctx, &main, ALPHA);
 
-    for text in ["alpha".to_string(), id_at(&main, ALPHA)] {
-        let out = update(&ctx, &text, json!({"title": format!("From {text}")}))
+    for text in ["alpha", "[[alpha]]"] {
+        let out = update(&ctx, text, json!({"title": format!("From {text}")}))
             .await
             .unwrap();
         assert_eq!(
@@ -377,8 +372,8 @@ async fn a_broken_index_refuses_the_update_and_leaves_the_file_unchanged() {
     let row_before = old_row(&ctx, &root, ALPHA);
     break_derived_index(&root);
 
-    for text in ["alpha".to_string(), id_at(&root, ALPHA)] {
-        let msg = refusal(update(&ctx, &text, json!({"status": "fixed"})).await);
+    for text in ["alpha", "[[alpha]]"] {
+        let msg = refusal(update(&ctx, text, json!({"status": "fixed"})).await);
         assert!(msg.contains(BROKEN_INDEX_REFUSAL), "{text}: {msg}");
     }
     assert_eq!(std::fs::read(root.join(ALPHA)).unwrap(), before);
@@ -386,9 +381,9 @@ async fn a_broken_index_refuses_the_update_and_leaves_the_file_unchanged() {
     assert_eq!(count(&ctx, "events"), 0);
 }
 
-/// R2 (E7c-1): a hex id only the old catalog holds (a document the key space keeps out, with a
-/// row) is refused like a key the index does not hold: the file, the row and the events stay. The
-/// id may come padded, as the door would have trimmed it.
+/// H1: a hex id of a document only the old catalog holds (one the key space keeps out, with a row)
+/// is refused with the one hex refusal: the file, the row and the events stay. The id may come
+/// padded.
 #[tokio::test]
 async fn a_hex_id_the_index_does_not_hold_is_refused() {
     let (_tmp, root) = opted_in(&[
@@ -413,12 +408,10 @@ async fn a_hex_id_the_index_does_not_hold_is_refused() {
         .await,
     );
 
-    assert!(
-        msg.contains(&crate::librarian::tools::doc_ref::outside_key_space_where_instead())
-            && !msg.contains("workspace="),
-        "the not-indexed remedy, with no workspace= remedy: {msg}"
+    assert_eq!(
+        msg,
+        crate::librarian::tools::doc_ref::hex_refusal("id").message
     );
-    assert!(msg.contains(&hex), "names the id: {msg}");
     assert_eq!(
         std::fs::read(root.join("contrib/vendor.md")).unwrap(),
         before,
@@ -655,56 +648,4 @@ async fn an_update_keeps_a_classifier_rule_tag_in_the_index_and_out_of_the_file(
         "a removed tag goes, the rule's stays"
     );
     assert_eq!(old_row(&ctx, &root, ALPHA), row_before, "the old row");
-}
-
-/// A document whose file name gives no key is named by its `rel_path` and by `id`, the handle the
-/// next call can address it by; `key` is null. In a worktree session the `id` resolves back to the
-/// worktree's own file.
-#[tokio::test]
-async fn a_keyless_document_is_named_by_rel_path_and_id() {
-    use super::write_target::resolve_for_write;
-    let rel = "docs/Spec Notes.md";
-    let text = spec_text("Notes");
-
-    let (_tmp, root) = opted_in(&[(rel, text.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[]);
-    let hex = id_at(&root, rel);
-    let out = update(&ctx, &hex, json!({"status": "fixed"}))
-        .await
-        .unwrap();
-    assert_eq!(
-        out,
-        json!({"key": null, "rel_path": rel, "id": hex, "updated": true}),
-        "{out}"
-    );
-    assert!(std::fs::read_to_string(root.join(rel))
-        .unwrap()
-        .contains("status: fixed"));
-
-    let (_tmp, main, wt, project) = linked_worktree(&[(rel, text.as_str())]);
-    let ctx = derived_ctx(project, &[]);
-    let out = update(&ctx, &id_at(&main, rel), json!({"status": "fixed"}))
-        .await
-        .unwrap();
-    assert_eq!(out["rel_path"], json!(rel), "{out}");
-    assert_eq!(out["key"], Value::Null, "{out}");
-    let emitted = out["id"]
-        .as_str()
-        .expect("a keyless document keeps its id")
-        .to_string();
-    let project = ctx.current_project.as_deref().unwrap();
-    let target = resolve_for_write(&ctx, project, "id", &emitted)
-        .await
-        .expect("the emitted id must resolve to a derived target");
-    assert_eq!(
-        target.abs_path,
-        wt.join(rel),
-        "the id resolves to the worktree file"
-    );
-    assert!(std::fs::read_to_string(wt.join(rel))
-        .unwrap()
-        .contains("status: fixed"));
-    assert!(!std::fs::read_to_string(main.join(rel))
-        .unwrap()
-        .contains("status: fixed"));
 }

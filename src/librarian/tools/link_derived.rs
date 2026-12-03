@@ -2,9 +2,8 @@
 //! I-8).
 //!
 //! `src_id` and `dst_id` reach the verb as typed (R26) and are resolved over the checkout's derived
-//! index in one read ([`resolve_many`]). An end the index does not hold, a hex id only the old
-//! catalog holds included, is refused led by its field (E7c-1, R2): there is no other store to
-//! write through.
+//! index in one read ([`resolve_many`]). An end the index does not hold, and a 16-hex id, is
+//! refused led by its field (E7c-1, R2, H1): there is no other store to write through.
 //!
 //! The order is R17's:
 //!
@@ -17,14 +16,11 @@
 //! 2. the files: a superseding link's destination `status: superseded`
 //!    ([`write_field_to_file`]), then the relation line in the source, `[[key]]` of the destination
 //!    ([`target_form`]);
-//! 3. the answer: no row is written. Each end is named by `WriteTarget::old_id`: a typed hex id
-//!    with no row is echoed back; a key resolves to `old_id_for`, the hash of `<checkout>/<rel_path>` (in a
-//!    linked worktree, of the main checkout's path, unless the old catalog holds a worktree row).
-//!    An error after the destination's status write says the destination already changed (the
-//!    write is idempotent).
+//! 3. the answer: no row is written. An error after the destination's status write says the
+//!    destination already changed (the write is idempotent).
 //!
-//! The answer names each document by `key` and `rel_path`, with `id` only where the key cannot
-//! address it. No refusal names an absolute path or `reindex`.
+//! The answer names each document by `key` and `rel_path` (K3). No refusal names an absolute path
+//! or `reindex`.
 
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -35,22 +31,18 @@ use super::link::{
     splice_line, superseding_an_entry, Args, Twin, REL_INSTEAD, TARGET_INSTEAD,
 };
 use super::update::write_field_to_file;
-use super::write_target::{name_answer, resolve_many, FieldRole, WriteTarget};
+use super::write_target::{name_answer, resolve_many, WriteTarget};
 use super::ToolContext;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::text::link_text::{is_superseding, label_for_rel};
 
-/// `link` on `project`'s checkout. Both ends are documents of the index: an id
-/// only the old catalog holds is refused by the resolver (R2).
+/// `link` on `project`'s checkout. Both ends are documents of the index, named by key.
 pub(super) async fn call(ctx: &ToolContext, project: &CurrentProject, a: &Args) -> Result<Value> {
     let superseding = is_superseding(&a.rel);
     let (fresh, resolved) = resolve_many(
         ctx,
         project,
-        &[
-            ("src_id", FieldRole::Subject, &a.src_id),
-            ("dst_id", FieldRole::Reference, &a.dst_id),
-        ],
+        &[("src_id", &a.src_id), ("dst_id", &a.dst_id)],
     )
     .await?;
     let [src, dst]: [WriteTarget; 2] = resolved
@@ -124,21 +116,17 @@ pub(super) async fn call(ctx: &ToolContext, project: &CurrentProject, a: &Args) 
         }
     };
 
-    // 3. The answer: each end by the id of its path. No row is written.
-    let (src_id, dst_id) = (&src.old_id, &dst.old_id);
-
-    // The names may run git; no catalog lock is held.
+    // 3. The answer: each end by its key and path. No row is written. The names may run git; no
+    // catalog lock is held.
     Ok(match superseded {
         Some(dst) => {
             let names = dst.names(ctx, project);
             let mut superseded = serde_json::Map::new();
-            superseded.insert("id".into(), json!(dst_id));
             superseded.insert("status".into(), json!("superseded"));
             superseded.insert("previous_status".into(), json!(dst.row.status));
             names.put(&mut superseded);
             name_answer(
                 &names,
-                dst_id,
                 json!({"ok": true, "superseded": superseded, "text_twin": text_twin}),
             )
         }
@@ -150,7 +138,7 @@ pub(super) async fn call(ctx: &ToolContext, project: &CurrentProject, a: &Args) 
             } else {
                 json!({"ok": true, "text_twin": text_twin})
             };
-            name_answer(&src.names(ctx, project), src_id, out)
+            name_answer(&src.names(ctx, project), out)
         }
     })
 }

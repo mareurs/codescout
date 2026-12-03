@@ -61,10 +61,6 @@ struct Allowed {
 /// Every allowed place. Each is also asserted present in the fixture's output, so an entry whose
 /// field has gone fails ([`no_derived_path_output_names_a_document_by_hex_or_absolute_path`]).
 const ALLOWLIST: &[Allowed] = &[
-    Allowed {
-        pointer: "/get_by_hex/id_note",
-        owner: "E6 (`get`'s `id_note` echo)",
-    },
     // The scope a result names (ADR 2026-08-27, negative results name their scope): the session's
     // project folder and git root, a checkout and not a document. E4c2-R1 does not list it.
     Allowed {
@@ -110,8 +106,8 @@ const UNOWNED: &str = "no plan names it; owner unknown";
 const OWNED: &[&str] = &[
     "/get/id",
     "/get/abs_path",
-    "/get_by_hex/id",
-    "/get_by_hex/abs_path",
+    "/get_by_form/id",
+    "/get_by_form/abs_path",
     "/get_created/id",
     "/get_created/abs_path",
     "/find/items/*/id",
@@ -285,7 +281,7 @@ async fn sweep_outputs(root: &Path, ctx: &ToolContext) -> Value {
                "include_observations": true})
     };
     put("get", doc(ctx, get("alpha".to_owned())).await);
-    put("get_by_hex", doc(ctx, get(id_at(root, ALPHA))).await);
+    put("get_by_form", doc(ctx, get("[[alpha]]".to_owned())).await);
     put("find", doc(ctx, json!({"action": "find"})).await);
     put(
         "find_bugs",
@@ -606,8 +602,8 @@ async fn no_derived_path_output_names_a_document_by_hex_or_absolute_path() {
         ("/get/links/outgoing/1/key", "old-plan"),
         ("/get/links/outgoing/1/rel", "supersedes"),
         ("/get/links/incoming/0/key", "beta"),
-        ("/get_by_hex/links/outgoing/0/key", "beta"),
-        ("/get_by_hex/links/incoming/0/key", "beta"),
+        ("/get_by_form/links/outgoing/0/key", "beta"),
+        ("/get_by_form/links/incoming/0/key", "beta"),
         // Final review t4m5: the derived `link_scan` names the linting document by key and the
         // quoted id's document by its grammar form.
         ("/link_scan/legacy_forms/items/0/key", "legacy"),
@@ -626,7 +622,7 @@ async fn no_derived_path_output_names_a_document_by_hex_or_absolute_path() {
             .is_some_and(|text| text.starts_with(&format!("{TRACKER_REL}: "))),
         "the refusal of an augment names the document by its path: {outputs:#}"
     );
-    for name in ["get", "get_by_hex"] {
+    for name in ["get", "get_by_form"] {
         assert_eq!(
             outputs[name]["links"]["outgoing"].as_array().map(Vec::len),
             Some(2),
@@ -700,7 +696,7 @@ fn the_sweep_matcher_takes_a_star_for_one_array_index_only() {
     assert!(matches("/get/links/*/src_id", "/get/links/12/src_id"));
     assert!(!matches("/get/links/*/src_id", "/get/links/x/src_id"));
     assert!(!matches("/get/links/*/src_id", "/get/links/0/1/src_id"));
-    assert!(!matches("/get/id_note", "/get_by_hex/id_note"));
+    assert!(!matches("/get/id_note", "/get_by_form/id_note"));
     let hits = findings(
         &json!({"a": "0123456789abcdef", "b": "x 0123456789abcdef0 y", "c": "/r/x/f.md",
                 "d": {"0123456789abcdef": 1}}),

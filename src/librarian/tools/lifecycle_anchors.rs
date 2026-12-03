@@ -144,11 +144,7 @@ fn write_derived(ctx: &ToolContext, target: WriteTarget, anchors: &[Anchor]) -> 
     })?;
     // A leaf link and a path outside the repository are refused here.
     crate::librarian::util::write_catalogued_file(&roots, &target.abs_path, &text)?;
-    let mut out = json!({"key": target.key, "rel_path": target.rel_path, "anchors": anchors.len()});
-    if target.key.is_none() {
-        out["id"] = json!(target.old_id);
-    }
-    Ok(out)
+    Ok(json!({"key": target.key, "rel_path": target.rel_path, "anchors": anchors.len()}))
 }
 
 #[cfg(test)]
@@ -497,11 +493,7 @@ mod tests {
         let (_tmp, root) = opted_in(&as_refs(&files));
         let ctx = derived_ctx(plain(&root), &[]);
 
-        for handle in [
-            KEY.to_string(),
-            format!("[[{KEY}]]"),
-            id_at(&root, DECISION),
-        ] {
+        for handle in [KEY.to_string(), format!("[[{KEY}]]")] {
             // Each round starts from a file with no anchors.
             std::fs::write(root.join(DECISION), entry("decision", "")).unwrap();
             let done = write_anchors(&ctx, &handle, &anchors())
@@ -616,7 +608,7 @@ mod tests {
         };
         let before = tables(&ctx);
 
-        for handle in [KEY.to_string(), id_at(&main, DECISION)] {
+        for handle in [KEY.to_string(), format!("[[{KEY}]]")] {
             std::fs::write(wt.join(DECISION), entry("decision", "")).unwrap();
             let done = write_anchors(&ctx, &handle, &anchors())
                 .await
@@ -752,9 +744,8 @@ mod tests {
 
         let msg = format!("{err:#}");
         assert!(
-            msg.contains(&crate::librarian::tools::doc_ref::outside_key_space_where_instead())
-                && !msg.contains("workspace="),
-            "the not-indexed remedy, with no workspace= remedy: {msg}"
+            msg.contains("is a 16-hex id, which names no document"),
+            "the hex refusal: {msg}"
         );
         assert_eq!(read(&root, kept_out), before, "the file is unchanged");
         assert_eq!(

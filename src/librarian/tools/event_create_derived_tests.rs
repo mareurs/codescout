@@ -443,8 +443,8 @@ async fn a_note_on_a_document_whose_frontmatter_does_not_parse_is_refused_and_wr
     assert_eq!(count(&ctx, "artifact"), 0, "no row was ensured");
 }
 
-/// E7c-1 R2: an `also_mutates` id only the old catalog holds (a document outside the key space)
-/// is refused by the resolver, led by the field, before the twin is judged: nothing is written.
+/// H1: an `also_mutates` hex id of a document only the old catalog holds (outside the key space)
+/// is refused with the one hex refusal, before the twin is judged: nothing is written.
 #[tokio::test]
 async fn an_also_mutates_id_only_the_old_catalog_holds_is_refused() {
     let (_tmp, root) = opted_in(&[
@@ -460,23 +460,19 @@ async fn an_also_mutates_id_only_the_old_catalog_holds_is_refused() {
 
     let msg = refusal(event(&ctx, "notes", ev).await);
 
-    assert!(msg.contains("event.also_mutates[0]"), "{msg}");
-    assert!(
-        msg.contains(&crate::librarian::tools::doc_ref::outside_key_space_where_instead())
-            && !msg.contains("workspace="),
-        "the not-indexed remedy, with no workspace= remedy: {msg}"
+    assert_eq!(
+        msg,
+        crate::librarian::tools::doc_ref::hex_refusal("event.also_mutates[0]").message
     );
     assert_eq!(read(&root.join(NOTES)), NOTES_TEXT);
     assert_eq!(count(&ctx, "events"), 0);
     assert_eq!(count(&ctx, "artifact"), artifacts, "no row was ensured");
 }
 
-/// An `also_mutates` item that no checkout of the index holds is a field the call only refers to:
-/// repeating the call elsewhere cannot make it resolve, so the refusal says the call cannot name it
-/// and gives no `workspace=` remedy; the call's own `id` keeps it.
-/// Mutation: make `write_target::FieldRole::Reference` fall to the subject's remedy.
+/// H1: a 16-hex id is refused in `event.also_mutates` and in `id` alike, with the one hex refusal
+/// led by its field: no field tells the caller to repeat the call elsewhere.
 #[tokio::test]
-async fn a_field_that_is_not_the_subject_is_not_told_to_repeat_the_call_elsewhere() {
+async fn a_hex_id_in_also_mutates_and_in_id_gets_the_one_hex_refusal() {
     let (_tmp, root) = opted_in(&[(NOTES, NOTES_TEXT), (PLAN, PLAN_TEXT)]);
     let ctx = derived_ctx(plain(&root), &[]);
     let unknown = "0123456789abcdef";
@@ -484,36 +480,17 @@ async fn a_field_that_is_not_the_subject_is_not_told_to_repeat_the_call_elsewher
     also["also_mutates"] = json!([unknown]);
 
     let msg = refusal(event(&ctx, "notes", also).await);
-    assert!(msg.starts_with("`event.also_mutates[0]`: "), "{msg}");
-    assert!(msg.contains("so this call cannot name it"), "{msg}");
-    assert!(!msg.contains("workspace="), "{msg}");
+    assert_eq!(
+        msg,
+        crate::librarian::tools::doc_ref::hex_refusal("event.also_mutates[0]").message
+    );
 
     let msg = refusal(event(&ctx, unknown, note("by an unknown id")).await);
-    assert!(msg.starts_with("`id`: "), "{msg}");
-    assert!(
-        msg.contains(&crate::librarian::tools::doc_ref::hex_not_held_where_instead()),
-        "the subject keeps workspace= and the CLI remedy: {msg}"
+    assert_eq!(
+        msg,
+        crate::librarian::tools::doc_ref::hex_refusal("id").message
     );
-}
-
-/// E7b-1 R3: an `also_mutates` target that the index holds but whose file name gives no key has no
-/// `[[key]]` form, so the twin cannot name it: the event is refused and nothing is written.
-#[tokio::test]
-async fn an_also_mutates_target_that_is_a_keyless_document_of_the_index_is_refused() {
-    let (_tmp, root) = opted_in(&[("docs/Bad_Name.md", "# Bad\n"), (NOTES, NOTES_TEXT)]);
-    let ctx = derived_ctx(plain(&root), &[]);
-    let keyless = id_at(&root, "docs/Bad_Name.md");
-    let artifacts = count(&ctx, "artifact");
-    let mut ev = note("touches a keyless document");
-    ev["also_mutates"] = json!([keyless]);
-
-    let msg = refusal(event(&ctx, "notes", ev).await);
-
-    assert!(msg.contains("target not nameable: "), "{msg}");
-    assert!(msg.contains("`docs/Bad_Name.md` has no key"), "{msg}");
-    assert_eq!(read(&root.join(NOTES)), NOTES_TEXT);
-    assert_eq!(count(&ctx, "events"), 0);
-    assert_eq!(count(&ctx, "artifact"), artifacts, "no row was ensured");
+    assert!(!msg.contains("workspace="), "{msg}");
 }
 
 /// E7b-1 R3: a document that cannot be read has no text to judge, so the note is refused.
@@ -989,9 +966,10 @@ async fn a_write_with_no_project_is_refused() {
     assert_eq!(count(&ctx, "artifact"), 0);
 }
 
-/// R2 (E7c-1): a document id only the old catalog holds (a file the key space keeps out of the
-/// index) is refused led by the field, and no row, event, edge or fork appears: here the `id` (an
-/// `also_mutates` item is pinned by `an_also_mutates_id_only_the_old_catalog_holds_is_refused`).
+/// H1: a hex id of a document only the old catalog holds (a file the key space keeps out of the
+/// index) is refused with the one hex refusal, and no row, event, edge or fork appears: here the
+/// `id` (an `also_mutates` item is pinned by
+/// `an_also_mutates_id_only_the_old_catalog_holds_is_refused`).
 #[tokio::test]
 async fn a_hex_id_only_the_old_catalog_holds_is_refused_as_the_document() {
     const VENDOR: &str = "contrib/vendor.md";
@@ -1006,11 +984,9 @@ async fn a_hex_id_only_the_old_catalog_holds_is_refused_as_the_document() {
     let before = catalog_snapshot(&ctx, &root);
 
     let msg = refusal(event(&ctx, vendor.as_str(), note("by id")).await);
-    assert!(msg.starts_with("`id`: "), "{msg}");
-    assert!(
-        msg.contains(&crate::librarian::tools::doc_ref::outside_key_space_where_instead())
-            && !msg.contains("workspace="),
-        "the not-indexed remedy, with no workspace= remedy: {msg}"
+    assert_eq!(
+        msg,
+        crate::librarian::tools::doc_ref::hex_refusal("id").message
     );
 
     assert_eq!(read(&root.join(VENDOR)), vendor_text);
@@ -1357,7 +1333,7 @@ async fn a_mutates_target_is_written_into_the_section_as_its_key() {
     use crate::librarian::text::event_text::parse_event_sections;
     let (_tmp, root, ctx) = derived(&[(NOTES, NOTES_TEXT), (A, A_TEXT)]);
     let mut ev = note("changed things");
-    ev["also_mutates"] = json!([id_at(&root, A)]);
+    ev["also_mutates"] = json!(["a"]);
 
     let out = event(&ctx, "notes", ev).await.unwrap();
 
@@ -1429,14 +1405,9 @@ async fn a_note_on_a_document_only_the_main_checkout_has_is_refused_and_forks_no
     let by_id = refusal(event(&ctx, &main_row.id, note("x")).await);
 
     assert!(by_key.starts_with("`id`: "), "{by_key}");
-    // A path of the main checkout that the worktree has no file for: the main checkout may hold
-    // it, so the refusal also says to call it there.
     assert_eq!(
         by_id,
-        crate::librarian::tools::doc_ref::hex_not_in_index_refusal(
-            &main_row.id,
-            &crate::librarian::tools::doc_ref::hex_not_held_where_instead(),
-        )
+        crate::librarian::tools::doc_ref::hex_refusal("id").message
     );
     assert_eq!(catalog_snapshot(&ctx, &wt), before, "nothing was forked");
     assert!(!wt.join(A).exists(), "no file in the worktree");

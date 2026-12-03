@@ -839,10 +839,8 @@ enum Opening {
 /// One entry of a box: from the box folder (`open_box`), or as `doc(find)` lists it (a box query).
 #[derive(Clone, Debug)]
 struct Entry {
-    /// What names the entry in the next `doc` call. From the box folder, the catalog's id of the
-    /// file, `sha256(abs_path)`; from a `doc(find)` item, [`reference_of`] the item: its `id` when
-    /// it has one, else its `key` (the derived path leaves out `id` where the key addresses the
-    /// document, E4c-2).
+    /// What names the entry in the next `doc` call: its key. From the box folder, the file's stem
+    /// ([`entry_handle`]); from a `doc(find)` item, [`reference_of`] the item.
     id: String,
     title: String,
     status: String,
@@ -916,25 +914,14 @@ pub(crate) fn normalise(title: &str) -> String {
         .join(" ")
 }
 
-/// Whether the entries of a box are named to `doc` by key: the root of the door is a linked
-/// worktree ([`linked_worktree`]), where the hash of an entry's path under the root is no id the
-/// derived reads give (they give the hash of the path in the main checkout, or the id of a row at
-/// the worktree's path). Anywhere else the entry is named by the hash of its path
-/// ([`entry_handle`]).
-pub(super) fn names_entries_by_key(door: &dyn DocDoor) -> bool {
-    linked_worktree(door.root()).is_some()
-}
-
 /// The name by which `doc` is handed the entry file `abs`: its key, the file's stem (`create` names
-/// an entry by it), where `by_key` ([`names_entries_by_key`]), else the old catalog's id of the
-/// file, `sha256` of its path ([`artifact_id_from_abs`](crate::librarian::ids::artifact_id_from_abs)).
-pub(super) fn entry_handle(by_key: bool, abs: &Path) -> String {
-    if by_key {
-        if let Some(stem) = abs.file_stem().and_then(|s| s.to_str()) {
-            return stem.to_string();
-        }
+/// an entry by it), in every checkout (K1). A file name that is no key, or a key another file
+/// holds, is refused by `doc` with the remedy, to rename the file.
+pub(super) fn entry_handle(abs: &Path) -> String {
+    match abs.file_stem() {
+        Some(stem) => stem.to_string_lossy().into_owned(),
+        None => crate::util::fs::to_forward_slash(abs),
     }
-    crate::librarian::ids::artifact_id_from_abs(abs)
 }
 
 /// Reads the box `key` from its folder under the door's root: the box folder, the entry kinds,
@@ -964,14 +951,13 @@ async fn open_box(door: &dyn DocDoor, key: &str, opening: Opening) -> Result<Box
         .unwrap_or_else(|_| crate::util::fs::to_forward_slash(Path::new(&loaded.dir)));
     let rows = crate::librarian::lifecycle::listing::rows(&loaded);
     let archived = rows.iter().filter(|row| row.node.archived).count();
-    let by_key = names_entries_by_key(door);
     let entries = rows
         .into_iter()
         .filter(|row| !row.node.archived)
         .map(|row| {
             let abs = door.root().join(&row.node.rel_path);
             Entry {
-                id: entry_handle(by_key, &abs),
+                id: entry_handle(&abs),
                 title: row.node.meta.title.clone(),
                 status: row.node.meta.status.clone(),
                 kind: row.node.meta.entry_kind.clone(),
@@ -1349,10 +1335,6 @@ pub(crate) async fn box_set_with_tags(
             ));
         }
     }
-    // An entry file the catalog has no row for cannot be updated; say so as `rewrite_entry` does.
-    door.call(json!({ "action": "get", "id": entry.id }))
-        .await
-        .map_err(|e| without_a_catalog_row(box_key, &entry.path, e))?;
     let mut patch = json!({});
     if let Some(title) = title {
         patch["title"] = json!(title);
@@ -1872,7 +1854,7 @@ async fn rewrite(
     .await
 }
 
-/// Reads the body of the entry the catalog row `id` names, applies `change` to it and writes the
+/// Reads the body of the entry `id` (its key) names, applies `change` to it and writes the
 /// result back with `status` when one is given. `path` and `box_key` only word the refusals: a
 /// refusal of `change` names the entry and the box. The decision verbs (`decisions.rs`) call it
 /// for an entry that a box key and a title cannot name (one in an archived stream folder).
@@ -1887,8 +1869,7 @@ pub(super) async fn rewrite_entry(
 ) -> Result<usize> {
     let got = door
         .call(json!({ "action": "get", "id": id, "full": true }))
-        .await
-        .map_err(|e| without_a_catalog_row(box_key, path, e))?;
+        .await?;
     // A body `doc(get)` cut short must never be written back: the rest of it would be lost.
     if got.get("overflow").is_some_and(|o| !o.is_null()) {
         return Err(refuse(
@@ -1943,24 +1924,6 @@ pub(super) async fn rewrite_entry(
     door.call(json!({ "action": "update", "id": id, "patch": patch, "force": true }))
         .await?;
     Ok(new_len)
-}
-
-/// The refusal of `doc(get)` for an entry the box folder holds but the catalog has no row for
-/// (`unknown artifact id`): it names the file, the box and the missing row, so the caller knows
-/// the catalog is behind the folder. Any other failure passes through unchanged.
-pub(super) fn without_a_catalog_row(box_key: &str, path: &str, e: anyhow::Error) -> anyhow::Error {
-    let no_row = e
-        .downcast_ref::<RecoverableError>()
-        .is_some_and(|r| r.message.starts_with("unknown artifact id "));
-    if !no_row {
-        return e;
-    }
-    refuse(
-        format!(
-            "the entry file {path} of box `{box_key}` has no catalog row, so `doc` cannot rewrite it"
-        ),
-        "run librarian(action=\"reindex\") so the catalog reads the file, then repeat the call",
-    )
 }
 
 /// What the readme of a box declares, as a decision verb checks it before it writes.
@@ -2028,7 +1991,7 @@ pub(super) async fn locate_entry(
     }
     if let Some(rel) = bx.unparsed.iter().find(|p| stem_of(p) == subject) {
         return Ok(EntryRef {
-            id: entry_handle(names_entries_by_key(door), &root.join(rel)),
+            id: entry_handle(&root.join(rel)),
             key: stem_of(rel),
             rel_path: rel.clone(),
         });
@@ -4204,8 +4167,13 @@ mod tests {
         }
         let answer = add(&fx, "notes", "Long entry", &body).await;
         let path = path_of(&answer);
-        // The hint addresses the entry by the hex id of its file.
-        let id = crate::librarian::tools::testfixture::id_at(&fx.root, &path);
+        // The hint addresses the entry by its key, the file's stem (K1).
+        let id = std::path::Path::new(&path)
+            .file_stem()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
         let before = read(&path);
 
         let err = err_text(box_now(&door(&fx).await, "notes", "Long entry", "new state").await);
@@ -5265,9 +5233,8 @@ mod tests {
         assert_eq!(entry.title, "Written by hand");
         assert_eq!(entry.status, "open");
         assert_eq!(
-            entry.id,
-            crate::librarian::ids::artifact_id_from_abs(Path::new(&path)),
-            "the id is the one the catalog gives the file"
+            entry.id, "2026-11-20-by-hand",
+            "the entry is named by its key, the file's stem (K1)"
         );
     }
 

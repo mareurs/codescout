@@ -168,15 +168,13 @@ impl DocNames {
         self
     }
 
-    /// Insert `"key"` (the key, or `null`) and `"rel_path"` into `obj`, remove its `"abs_path"`,
-    /// and remove its `"id"` unless the key cannot address the document ([`DocNames::needs_id`]).
+    /// Insert `"key"` (the key, or `null`) and `"rel_path"` into `obj`, and remove its
+    /// `"abs_path"` and its `"id"` (K3): no input takes a 16-hex id, so no answer offers one.
     pub(crate) fn put(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
         obj.insert("key".into(), serde_json::json!(self.key));
         obj.insert("rel_path".into(), serde_json::json!(self.rel_path));
         obj.remove("abs_path");
-        if !self.needs_id {
-            obj.remove("id");
-        }
+        obj.remove("id");
     }
 
     /// The one string that names the document where a field holds references (E4c2-R7): the key
@@ -247,18 +245,14 @@ impl<'c> NodeNames<'c> {
         Ok(self.names(rel_path)?.reference(&old_id))
     }
 
-    /// An object that names the document at `rel_path` (E4c2-R3): its `key` (or `null`) and
-    /// `rel_path`, and its old `id` only where the key cannot address it.
+    /// An object that names the document at `rel_path` (E4c2-R3, K3): its `key` (or `null`) and
+    /// `rel_path`.
     pub(super) fn object(
         &mut self,
         rel_path: &str,
     ) -> Result<serde_json::Map<String, serde_json::Value>> {
-        let old_id = self.ids.id_for(rel_path);
         let names = self.names(rel_path)?;
         let mut obj = serde_json::Map::new();
-        if names.needs_id {
-            obj.insert("id".into(), serde_json::json!(old_id));
-        }
         names.put(&mut obj);
         Ok(obj)
     }
@@ -345,11 +339,11 @@ mod tests {
         );
     }
 
-    /// `put` inserts `key` and `rel_path`, removes `abs_path` always and `id` unless it is needed;
-    /// every other field stays.
-    // mutation: `put` keeps `abs_path`; `put` drops `id` whatever `needs_id`.
+    /// `put` inserts `key` and `rel_path` and removes `abs_path` and `id` (K3), shared or keyless
+    /// alike; every other field stays.
+    // mutation: `put` keeps `abs_path`; `put` keeps `id` where `needs_id`.
     #[test]
-    fn put_drops_abs_path_and_drops_id_unless_it_is_needed() {
+    fn put_drops_abs_path_and_id_whatever_the_key() {
         use serde_json::json;
         let item = || {
             json!({"id": "0123456789abcdef", "abs_path": "/r/docs/plan.md", "kind": "spec"})
@@ -369,15 +363,13 @@ mod tests {
             .put(&mut shared);
         assert_eq!(
             serde_json::Value::Object(shared),
-            json!({"id": "0123456789abcdef", "key": "plan", "rel_path": "docs/plan.md",
-                   "kind": "spec"})
+            json!({"key": "plan", "rel_path": "docs/plan.md", "kind": "spec"})
         );
         let mut keyless = item();
         DocNames::new("docs/Bad.md".into(), None).put(&mut keyless);
         assert_eq!(
             serde_json::Value::Object(keyless),
-            json!({"id": "0123456789abcdef", "key": null, "rel_path": "docs/Bad.md",
-                   "kind": "spec"})
+            json!({"key": null, "rel_path": "docs/Bad.md", "kind": "spec"})
         );
     }
 
@@ -455,7 +447,6 @@ mod tests {
                 ReadTarget {
                     rel_path: "docs/plan.md".to_string(),
                     old_id: id_at(&root, "docs/plan.md"),
-                    hex_input: false,
                 },
             )
         );
@@ -537,72 +528,33 @@ mod tests {
         );
     }
 
-    /// A 16-hex id follows `resolve_for_read`: over the index a hex id with no old row and no
-    /// derived match, a row inside the checkout the index neither holds nor skips, or a row outside
-    /// both roots is refused naming the checkout; a row of a document of the index resolves with
-    /// `hex_input` set.
+    /// H1: a 16-hex id is refused by `with_subject` with the one hex refusal, whatever the old
+    /// catalog holds for it: a row of a document of the index, a row outside both roots, no row.
+    // mutation: resolve a hex id through its old row in `resolve_for_read`.
     #[tokio::test]
-    async fn a_hex_id_follows_resolve_for_read() {
+    async fn a_hex_id_is_refused_whatever_its_row() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
         let plan = id_at(&root, "docs/plan.md");
-        let gone = id_at(&root, "docs/gone.md");
         let elsewhere = tempfile::tempdir().unwrap();
         let outside = id_at(elsewhere.path(), "docs/x.md");
-        let unknown = "0123456789abcdef";
         let ctx = derived_ctx(
             plain(&root),
             &[
                 row(&plan, abs(&root, "docs/plan.md")),
-                row(&gone, abs(&root, "docs/gone.md")),
                 row(&outside, abs(elsewhere.path(), "docs/x.md")),
             ],
         );
-
-        let target = with_subject(&ctx, &plan, |_, target, _| Ok(target.clone()))
-            .await
-            .expect("a hex id of a document of the index reads the index");
-        assert_eq!(target.rel_path, "docs/plan.md");
-        assert!(target.hex_input);
-        assert_eq!(target.old_id, plan);
-        let outside_err = with_subject(&ctx, &outside, |_, _, _| Ok(()))
-            .await
-            .expect_err("a row outside both roots is not in this checkout's index");
-        assert_eq!(
-            outside_err
-                .downcast_ref::<LibrarianRecoverableError>()
-                .unwrap_or_else(|| panic!("a recoverable refusal, got: {outside_err:#}"))
-                .message,
-            crate::librarian::tools::doc_ref::hex_not_in_index_refusal(
-                &outside,
-                &crate::librarian::tools::doc_ref::hex_not_held_where_instead()
-            ),
-        );
-        for (hex, instead) in [
-            (
-                gone.as_str(),
-                crate::librarian::tools::doc_ref::HEX_FILE_NOT_INDEXED_WHERE_INSTEAD.to_string(),
-            ),
-            (
-                unknown,
-                crate::librarian::tools::doc_ref::hex_not_held_where_instead(),
-            ),
-        ] {
+        for hex in [plan.as_str(), outside.as_str(), "0123456789abcdef"] {
             let err = with_subject(&ctx, hex, |_, _, _| Ok(()))
                 .await
-                .expect_err("the checkout does not hold it");
+                .expect_err("a hex id is refused");
             let refusal = err
                 .downcast_ref::<LibrarianRecoverableError>()
                 .unwrap_or_else(|| panic!("a recoverable refusal, got: {err:#}"));
             assert_eq!(
                 refusal.message,
-                crate::librarian::tools::doc_ref::hex_not_in_index_refusal(hex, &instead)
-            );
-            // A row for a file of this checkout names no other checkout that could hold it.
-            assert_eq!(
-                refusal.message.contains("workspace="),
-                hex == unknown,
-                "{}",
-                refusal.message
+                crate::librarian::tools::doc_ref::hex_refusal("id").message,
+                "{hex}"
             );
         }
     }

@@ -51,17 +51,10 @@ pub struct LibrarianRecoverableError {
     pub kind: Option<RefusalKind>,
 }
 
-/// The refusals of a hex id that a door recognises by class ([`LibrarianRecoverableError::kind`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RefusalKind {
-    /// The id names no document of this checkout's derived index, and the document may be held by
-    /// another checkout: the remedy is to repeat the call there
-    /// (`doc_ref::hex_not_held_where_instead`).
-    HexNotHeld,
-    /// The id names no document of this checkout's derived index, and no other checkout is the
-    /// remedy (a file the index skips, or one it does not hold).
-    HexNotInIndex,
-}
+/// The refusals a door recognises by class ([`LibrarianRecoverableError::kind`]): the host's
+/// [`crate::tools::RefusalKind`], which [`crate::librarian::adapter::bridge_recoverable_error`]
+/// carries across.
+pub use crate::tools::RefusalKind;
 
 impl std::fmt::Display for LibrarianRecoverableError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

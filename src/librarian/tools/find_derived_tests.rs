@@ -208,13 +208,8 @@ async fn committed_documents_the_old_catalog_lacks_are_listed_with_their_keys() 
     assert_eq!(v["count"], 3);
     for rel in ["docs/Bad_Name.md", "docs/notes.md", "docs/plan.md"] {
         let i = item(&v, &root, rel);
-        // E4c2-R3: the keyless document keeps its old id; a uniquely keyed one is named by its key.
-        let id = (rel == "docs/Bad_Name.md").then(|| json!(id_at(&root, rel)));
-        assert_eq!(
-            i.get("id"),
-            id.as_ref(),
-            "the old id where the key cannot name it: {i}"
-        );
+        // K3: no item carries a 16-hex id, keyless or not.
+        assert_eq!(i.get("id"), None, "no id: {i}");
         assert_eq!(i["updated_at"], json!(at), "the commit's time: {i}");
         assert!(i.get("uncommitted").is_none(), "committed: {i}");
     }
@@ -368,7 +363,7 @@ async fn find_derived_items_drop_id_only_where_the_key_addresses_the_document() 
         let i = item(&v, &root, rel);
         assert_eq!(
             (&i["key"], &i["id"]),
-            (&json!("cursor"), &json!(id_at(&root, rel))),
+            (&json!("cursor"), &Value::Null),
             "a key two documents hold keeps the id: {i}"
         );
     }
@@ -379,7 +374,7 @@ async fn find_derived_items_drop_id_only_where_the_key_addresses_the_document() 
         let i = item(&v, &root, rel);
         assert_eq!(
             (i.get("key"), &i["id"]),
-            (Some(&Value::Null), &json!(id_at(&root, rel))),
+            (Some(&Value::Null), &Value::Null),
             "a null key keeps the id: {i}"
         );
     }
@@ -390,7 +385,7 @@ async fn find_derived_items_drop_id_only_where_the_key_addresses_the_document() 
     assert_eq!(rels(&v, &root), ["docs/manual/src/agents/cursor.md"], "{v}");
     assert_eq!(
         v["items"][0]["id"],
-        json!(id_at(&root, "docs/manual/src/agents/cursor.md")),
+        Value::Null,
         "holders are counted over the checkout, not the scope: {v}"
     );
 }
@@ -417,7 +412,7 @@ async fn find_derived_at_scope_umbrella_keeps_id_on_items_of_another_repository(
             let i = item(&v, &beta, rel);
             assert_eq!(
                 (&i["repo"], &i["id"]),
-                (&json!("beta"), &json!(id_at(&beta, rel))),
+                (&json!("beta"), &Value::Null),
                 "{scope}: an item of another repository keeps its id: {v}"
             );
             assert!(i.get("abs_path").is_none(), "{scope}: {i}");
@@ -471,7 +466,7 @@ async fn find_derived_at_scope_umbrella_drops_id_on_items_of_the_sessions_own_re
         for rel in ["docs/x/dup.md", "docs/y/dup.md"] {
             assert_eq!(
                 item(&v, &alpha, rel)["id"],
-                json!(id_at(&alpha, rel)),
+                Value::Null,
                 "{scope}: shared in this checkout: {v}"
             );
         }
@@ -506,11 +501,7 @@ async fn find_derived_in_a_linked_worktree_session_at_umbrella_scope_follows_the
             "the session's own checkout: no id: {i}"
         );
     }
-    assert_eq!(
-        item(&v, &beta, "docs/b.md")["id"],
-        json!(id_at(&beta, "docs/b.md")),
-        "{v}"
-    );
+    assert_eq!(item(&v, &beta, "docs/b.md")["id"], Value::Null, "{v}");
 }
 
 /// E4c2-R1: the claim hint of a derived `find` lists each unclaimed bug by the reference a
@@ -534,7 +525,7 @@ async fn find_derived_claim_hint_names_references() {
         .map(|r| r.as_str().unwrap().to_owned())
         .collect();
     unclaimed.sort();
-    let mut want = vec!["one-bug".to_owned(), id_at(&root, "docs/Two_Bug.md")];
+    let mut want = vec!["one-bug".to_owned()];
     want.sort();
     assert_eq!(unclaimed, want, "{v}");
 }
@@ -979,7 +970,7 @@ async fn a_worktree_session_lists_its_own_checkout() {
     let keyless = &v["items"][1];
     assert_eq!(
         keyless["id"],
-        json!(id_at(&main, "docs/Keyless_Doc.md")),
+        Value::Null,
         "the main checkout's old id: {keyless}"
     );
 }
@@ -1686,7 +1677,7 @@ async fn find_scope_umbrella_merges_checkouts_in_the_total_order_with_repo_on_ea
     assert_eq!(item(&v, &beta, "docs/u.md")["uncommitted"], true, "{v}");
     assert_eq!(
         item(&v, &beta, "docs/a.md")["id"],
-        json!(id_at(&beta, "docs/a.md")),
+        Value::Null,
         "a member's item carries its own checkout's old id: {v}"
     );
     assert!(
@@ -2171,15 +2162,11 @@ async fn find_scope_umbrella_in_a_linked_worktree_reads_its_own_checkout_with_th
     for rel in ["docs/A_Doc.md", "docs/W_Doc.md"] {
         assert_eq!(
             item(&v, &wt, rel)["id"],
-            json!(id_at(&main, rel)),
+            Value::Null,
             "the session's own rule: the main checkout's id: {v}"
         );
     }
-    assert_eq!(
-        item(&v, &beta, "docs/b.md")["id"],
-        json!(id_at(&beta, "docs/b.md")),
-        "{v}"
-    );
+    assert_eq!(item(&v, &beta, "docs/b.md")["id"], Value::Null, "{v}");
 }
 
 /// E4b2-R9: a member that is a subdirectory of its checkout keeps only the documents under it

@@ -359,9 +359,8 @@ const LEDGER: &str = "---\nkind: tracker\nentry_prefix: T\n---\n\n## T-1 — a\n
 
 /// What `rekey_prefix` (apply) tells the caller to do next, and what the `delete` preview says of
 /// the scan rows, over `ctx` whose checkout holds [`LEDGER`] at `docs/ledger.md` under `root`.
-async fn agent_texts(ctx: &ToolContext, root: &Path) -> (String, String) {
-    let id = id_at(root, "docs/ledger.md");
-    let preview = crate::librarian::tools::delete::call(ctx, json!({"id": id}))
+async fn agent_texts(ctx: &ToolContext, _root: &Path) -> (String, String) {
+    let preview = crate::librarian::tools::delete::call(ctx, json!({"id": "ledger"}))
         .await
         .unwrap();
     (

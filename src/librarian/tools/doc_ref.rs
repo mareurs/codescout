@@ -1,11 +1,12 @@
 //! A document key where `doc` takes a document id.
 //!
-//! `id`, `src_id` and `dst_id`, where the action reads them ([`key_fields`]), take a 16-hex id, a
-//! bare key (`conventions`) or a key in the citation grammar (`[[conventions]]`); so does
-//! `artifact_id`, the internal spelling of `id` for `event_list` and `state_at` ([`id_aliases`]).
-//! Every verb resolves its own key field over the checkout's derived index: the derived-read
-//! actions' `id` ([`DERIVED_READ_ACTIONS`]) through [`resolve_for_read`] (E4a-R14, E4b2-R3), the
-//! write actions' key fields (`DERIVED_WRITE_ACTIONS`) in `write_target`.
+//! `id`, `src_id` and `dst_id`, where the action reads them ([`key_fields`]), take a bare key
+//! (`conventions`) or a key in the citation grammar (`[[conventions]]`); so does `artifact_id`, the
+//! internal spelling of `id` for `event_list` and `state_at` ([`id_aliases`]). A 16-hex id is
+//! refused in every one of them with [`hex_refusal`] (H1). Every verb resolves its own key field
+//! over the checkout's derived index: the derived-read actions' `id` ([`DERIVED_READ_ACTIONS`])
+//! through [`resolve_for_read`] (E4a-R14, E4b2-R3), the write actions' key fields
+//! (`DERIVED_WRITE_ACTIONS`) in `write_target`.
 //! [`refuse_read_with_no_index`] is the door that refuses a derived-read call with no index to
 //! read.
 //!
@@ -14,11 +15,9 @@
 //! (E4a-R8). Both share [`classify`], the validation of a key field's form.
 
 use super::{LibrarianRecoverableError, RefusalKind, ToolContext};
-use crate::librarian::catalog::artifact;
 use crate::librarian::catalog::cite_text::chosen_rows_under;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::build::NAME_COMMITTED;
-use crate::librarian::derived::diff::{scope_of, Scope};
 use crate::librarian::derived::query;
 use crate::librarian::derived::reader::Fresh;
 use crate::librarian::identity::grammar::{parse_target, Reference};
@@ -116,40 +115,40 @@ fn id_aliases(action: &str) -> &'static [&'static str] {
     }
 }
 
-/// What the text of a key field names, once its form is checked ([`classify`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Input {
-    /// A 16-hex id, trimmed.
-    Hex(String),
-    /// A whole document: always a [`Reference::File`], `[[key]]` or `[[repo/key]]`.
-    Document(Reference),
+/// The refusal of a 16-hex id in the key field `field` (H1): no input takes one, and a document
+/// is named by its key. The one place the text lives; every door that meets a hex id gives it,
+/// classed [`RefusalKind::HexId`].
+pub(crate) fn hex_refusal(field: &str) -> LibrarianRecoverableError {
+    LibrarianRecoverableError {
+        message: format!(
+            "`{field}` is a 16-hex id, which names no document: name the document by its key \
+             (doc(action=\"find\") lists the keys)"
+        ),
+        hint: None,
+        kind: Some(RefusalKind::HexId),
+    }
 }
 
 /// The validation half of resolving `text` for the argument `field`; it reads neither the
-/// context nor a catalog. Outer ASCII whitespace is trimmed; a 16-hex id is [`Input::Hex`];
-/// otherwise one `[[` ... `]]` pair is removed if there is one and the rest is read as a
-/// citation target. A bracketed or uppercase hex id, an entry (`[[key:TOKEN]]`, qualified or
-/// not), a path and anything else the grammar does not read as a whole document are refused,
-/// each with the correction, as a [`LibrarianRecoverableError`] that names the field.
-pub(crate) fn classify(field: &str, text: &str) -> Result<Input> {
+/// context nor a catalog. Outer ASCII whitespace is trimmed and one `[[` ... `]]` pair is removed
+/// if there is one; the rest is read as a citation target and answered when it names a whole
+/// document, always a [`Reference::File`] (`[[key]]` or `[[repo/key]]`). A 16-hex id, bare,
+/// bracketed or uppercase, is refused with [`hex_refusal`]; an entry (`[[key:TOKEN]]`, qualified
+/// or not), a path and anything else the grammar does not read as a whole document are refused
+/// with the correction, as a [`LibrarianRecoverableError`] that names the field.
+pub(crate) fn classify(field: &str, text: &str) -> Result<Reference> {
     let trimmed = trimmed(text);
-    if is_hex16(trimmed) {
-        return Ok(Input::Hex(trimmed.to_string()));
-    }
     let inner = trimmed
         .strip_prefix("[[")
         .and_then(|rest| rest.strip_suffix("]]"))
         .unwrap_or(trimmed);
     let lowercase = inner.trim().to_ascii_lowercase();
     if is_hex16(&lowercase) {
-        return Err(refused(format!(
-            "`{field}` is {trimmed:?}, a 16-hex id; pass it bare and lowercase: \
-             {field}=\"{lowercase}\"."
-        )));
+        return Err(anyhow::Error::new(hex_refusal(field)));
     }
     let reference = parse_target(inner);
     match &reference {
-        Reference::File { .. } => Ok(Input::Document(reference)),
+        Reference::File { .. } => Ok(reference),
         Reference::Entry {
             repo: Some(repo),
             key,
@@ -181,9 +180,10 @@ pub(crate) fn classify(field: &str, text: &str) -> Result<Input> {
                 _ => String::new(),
             };
             Err(refused(format!(
-                "`{field}` is {trimmed:?}, which is neither a document key nor a 16-hex id. Paths \
-                 are not accepted: doc(action=\"find\", rel_path=\"...\") returns the key of the \
-                 document at a path, and its id where a key cannot name it.{did_you_mean}"
+                "`{field}` is {trimmed:?}, which is not a document key. Paths are not accepted: \
+                 doc(action=\"find\", rel_path=\"...\") returns the key of the document at a \
+                 path; a file whose name gives no key has none, so rename the file to give it \
+                 one.{did_you_mean}"
             )))
         }
     }
@@ -201,8 +201,6 @@ pub(crate) struct ReadTarget {
     pub rel_path: String,
     /// The id the old catalog's facts about the document are read by (E4a-R8, [`old_id_for`]).
     pub old_id: String,
-    /// The input was a 16-hex id, not a key.
-    pub hex_input: bool,
 }
 
 /// Where a read that a key field names is served from ([`resolve_for_read`]).
@@ -215,26 +213,16 @@ pub(crate) enum ReadResolution {
 /// Resolve the text of the key field `field` for a read over `fresh`, the derived index of
 /// `project`'s checkout ([`derived_checkout`](super::derived_checkout) is `Some(project)`).
 ///
-/// [`classify`] first, with its refusals. Then:
-///
-/// - a key reads the index's documents with that key: one resolves; several are refused naming
-///   each path; none is refused with E3's outside-key-space text when the key space keeps a file
-///   with that key out of the index, else as unknown to this checkout. `[[repo/key]]` is
-///   accepted only when `repo` is the name the commit gives the repository (`name_source`
-///   committed), with E3's refusal otherwise;
-/// - a 16-hex id with an old-catalog row reads the row's path relative to the git root, or to
-///   the main checkout in a linked-worktree session: a path the index holds resolves; a path the
-///   index keeps in `skipped` (a file of the checkout with no document: outside the key space, a
-///   symlink, not UTF-8) is refused as not indexed; a row outside both roots (another repository
-///   or worktree) and any other path the index does not hold are refused as not in this
-///   checkout's derived index;
-/// - a 16-hex id with no old-catalog row is matched against the old id of every document of the
-///   index (an id copied from a derived `find`); with no match it is refused with the same text.
+/// [`classify`] first, with its refusals (a 16-hex id among them). Then a key reads the index's
+/// documents with that key: one resolves; several are refused naming each path; none is refused
+/// with E3's outside-key-space text when the key space keeps a file with that key out of the
+/// index, else as unknown to this checkout. `[[repo/key]]` is accepted only when `repo` is the
+/// name the commit gives the repository (`name_source` committed), with E3's refusal otherwise.
 ///
 /// The old id of a resolved document is [`old_id_for`]'s, read once per call. Every refusal is
 /// a [`LibrarianRecoverableError`] led by `field` that names no absolute path and never names
-/// `reindex` (E4a-R10). Takes the catalog lock only inside each old-catalog read; it does not
-/// refresh `fresh`.
+/// `reindex` (E4a-R10). Takes the catalog lock only inside the old-id read; it does not refresh
+/// `fresh`.
 pub(crate) fn resolve_for_read(
     ctx: &ToolContext,
     project: &CurrentProject,
@@ -242,11 +230,8 @@ pub(crate) fn resolve_for_read(
     field: &str,
     text: &str,
 ) -> Result<ReadResolution> {
-    let resolution = match classify(field, text)? {
-        Input::Document(reference) => read_by_reference(ctx, project, fresh, &reference),
-        Input::Hex(id) => read_by_hex(ctx, project, fresh, id),
-    };
-    resolution.map_err(|e| name_the_field(field, e))
+    let reference = classify(field, text)?;
+    read_by_reference(ctx, project, fresh, &reference).map_err(|e| name_the_field(field, e))
 }
 
 /// [`resolve_for_read`] for a whole-document reference.
@@ -272,11 +257,10 @@ fn read_by_reference(
         [rel_path] => Ok(ReadResolution::Checkout(ReadTarget {
             old_id: old_id_for(ctx, project, rel_path)?,
             rel_path: rel_path.clone(),
-            hex_input: false,
         })),
         [] if !query::skipped_with_key(&fresh.conn, key.as_str())?.is_empty() => {
             Err(refused(format!(
-                "the key `{key}` {HEX_NOT_IN_INDEX}: {}",
+                "the key `{key}` {NOT_IN_INDEX}: {}",
                 outside_key_space_where_instead()
             )))
         }
@@ -295,148 +279,17 @@ fn read_by_reference(
     }
 }
 
-/// What every refusal of a hex id the index does not hold says of the id, after its text.
-pub(crate) const HEX_NOT_IN_INDEX: &str = "is not in this checkout's derived index";
+/// What a refusal of a key whose file the index does not hold says of the key, after its text.
+pub(crate) const NOT_IN_INDEX: &str = "is not in this checkout's derived index";
 
-/// What a refused hex id is told to do instead, after the refusal says what it is not. An id that
-/// names no file of this checkout: a document of this checkout is named by its key, and another
-/// checkout's document is called in that checkout, with `workspace=` over MCP and `--project`
-/// from the CLI (which refuses `workspace=`).
-pub(crate) fn hex_not_held_where_instead() -> String {
-    format!(
-        "name a document of this checkout by its key (`doc(find)` lists them), or repeat the \
-         call with `workspace=<the checkout that holds it>` ({})",
-        super::CLI_PROJECT_REMEDY
-    )
-}
-
-/// What a refused key or id of a file that the key space keeps out of the index is told: the file is
-/// in the checkout, the index holds no document for it, and so neither its key nor its id names it
-/// until the key space takes it in.
+/// What a refused key of a file that the key space keeps out of the index is told: the file is in
+/// the checkout, the index holds no document for it, and so no key names it until the key space
+/// takes it in.
 pub(crate) fn outside_key_space_where_instead() -> String {
     format!(
         "the file lies outside the key space ({KEY_SPACE_FILE_REL}), so the index holds no \
-         document for it and neither a key nor an id names it; take its path out of the key \
-         space to name it"
+         document for it and no key names it; take its path out of the key space to name it"
     )
-}
-
-/// The same for an id of a link, or of a file that is not UTF-8 text, that the index keeps in
-/// `skipped`: it is in the checkout and no key or id names it.
-pub(crate) const HEX_SKIPPED_WHERE_INSTEAD: &str =
-    "it is a link or a file that is not UTF-8 text, \
-     which the derived index of this checkout does not hold, so neither a key nor an id names it";
-
-/// The same for an id whose old-catalog row names a path in this checkout, or in the main checkout
-/// of a worktree session, that the derived index holds no document for, does not skip, and that no
-/// other checkout is known to hold: the file may be deleted, git-ignored or behind a link out of
-/// the repository, and the one step that is true for each is to name a document of the index.
-pub(crate) const HEX_FILE_NOT_INDEXED_WHERE_INSTEAD: &str = "the file at its path may be deleted, \
-     git-ignored or behind a link out of the repository, so name a document of this checkout by \
-     its key (`doc(find)` lists them)";
-
-/// The refusal of a hex id the derived index holds no document for, as [`resolve_for_read`] gives
-/// it, for a test that pins another module's text: `id` and the where-instead `instead`.
-#[cfg(test)]
-pub(crate) fn hex_not_in_index_refusal(id: &str, instead: &str) -> String {
-    format!("`id`: the document with id `{id}` is not in this checkout's derived index: {instead}")
-}
-
-/// [`resolve_for_read`] for a 16-hex id.
-fn read_by_hex(
-    ctx: &ToolContext,
-    project: &CurrentProject,
-    fresh: &Fresh,
-    id: String,
-) -> Result<ReadResolution> {
-    let not_held = |id: &str, instead: &str, kind: RefusalKind| {
-        anyhow::Error::new(LibrarianRecoverableError {
-            message: format!("the document with id `{id}` {HEX_NOT_IN_INDEX}: {instead}"),
-            hint: None,
-            kind: Some(kind),
-        })
-    };
-    let stored = {
-        let cat = ctx.catalog.lock();
-        artifact::get(&cat, &id)?.map(|row| row.abs_path)
-    };
-    let Some(abs_path) = stored else {
-        // In a linked-worktree session a document with no row is also named by the hash of its
-        // session path, the id `ensure_old_row` inserts for it (R19) and a rowless `create`
-        // answers (T12-I1).
-        let old_ids = old_ids(ctx, project)?;
-        for document in query::documents(&fresh.conn)? {
-            let session_id = project
-                .main_root
-                .is_some()
-                .then(|| artifact_id_from_abs(&project.git_root.join(&document.rel_path)));
-            if old_ids.id_for(&document.rel_path) == id || session_id.as_deref() == Some(&id) {
-                return Ok(ReadResolution::Checkout(ReadTarget {
-                    rel_path: document.rel_path,
-                    old_id: id,
-                    hex_input: true,
-                }));
-            }
-        }
-        return Err(not_held(
-            &id,
-            &hex_not_held_where_instead(),
-            RefusalKind::HexNotHeld,
-        ));
-    };
-    // The row's path under this checkout, or, in a linked-worktree session, under the main
-    // checkout (`in_main`): the remedy of a refusal differs between the two.
-    let inside = abs_path.to_str().and_then(|abs_path| {
-        std::iter::once((project.git_root.as_path(), false))
-            .chain(project.main_root.as_deref().map(|main| (main, true)))
-            .find_map(|(root, in_main)| match scope_of(root, abs_path) {
-                Scope::Inside(rel) => Some((rel, in_main)),
-                Scope::OtherRoot | Scope::Worktree => None,
-            })
-    });
-    // A row under neither root is another repository's or another worktree's: this checkout's
-    // index does not hold it, and it is called in the checkout that does.
-    let Some((rel_path, in_main)) = inside else {
-        return Err(not_held(
-            &id,
-            &hex_not_held_where_instead(),
-            RefusalKind::HexNotHeld,
-        ));
-    };
-    if query::document_at(&fresh.conn, &rel_path)?.is_none() {
-        // A file of this checkout the index keeps no document for (outside the key space, a
-        // symlink, not UTF-8) is in the checkout but not in the index: no other checkout holds it.
-        if query::is_skipped(&fresh.conn, &rel_path)? {
-            let instead = if query::is_outside_key_space(&fresh.conn, &rel_path)? {
-                outside_key_space_where_instead()
-            } else {
-                HEX_SKIPPED_WHERE_INSTEAD.to_string()
-            };
-            return Err(not_held(&id, &instead, RefusalKind::HexNotInIndex));
-        }
-        // A file of the main checkout that this worktree has no document for may be held there, and
-        // the call can be made there; a path of this checkout the index neither holds nor skips, or
-        // a main path with no file, has no such remedy.
-        let main_has_the_file = in_main
-            && project.main_root.as_deref().is_some_and(|main| {
-                std::fs::symlink_metadata(main.join(&rel_path))
-                    .is_ok_and(|meta| meta.file_type().is_file())
-            });
-        let (instead, kind) = if main_has_the_file {
-            (hex_not_held_where_instead(), RefusalKind::HexNotHeld)
-        } else {
-            (
-                HEX_FILE_NOT_INDEXED_WHERE_INSTEAD.to_string(),
-                RefusalKind::HexNotInIndex,
-            )
-        };
-        return Err(not_held(&id, &instead, kind));
-    }
-    Ok(ReadResolution::Checkout(ReadTarget {
-        old_id: old_id_for(ctx, project, &rel_path)?,
-        rel_path,
-        hex_input: true,
-    }))
 }
 
 /// The old ids of a session's documents, from one read of the old catalog (E4a-R8):
@@ -606,16 +459,26 @@ mod tests {
             .message
     }
 
-    /// A 16-hex id is read as it is, trimmed of outer whitespace: `classify` reads no catalog and
-    /// no project.
+    /// Every spelling of a 16-hex id (bare, padded, bracketed, uppercase) is refused with the one
+    /// hex refusal, classed `HexId`, before any catalog or project is read (H1).
+    // mutation: answer a bare lowercase hex id in `classify` as a document.
     #[test]
-    fn hex_passes_through_without_a_catalog_read() {
-        for text in [HEX.to_string(), format!(" {HEX}\n"), format!("\t{HEX} ")] {
-            assert_eq!(
-                classify("id", &text).unwrap(),
-                Input::Hex(HEX.to_string()),
-                "{text:?}"
-            );
+    fn every_spelling_of_a_hex_id_is_refused_with_the_one_hex_refusal() {
+        for text in [
+            HEX.to_string(),
+            format!(" {HEX}\n"),
+            format!("\t{HEX} "),
+            format!("[[{HEX}]]"),
+            format!(" [[ {HEX} ]] "),
+            HEX.to_ascii_uppercase(),
+            format!("[[{}]]", HEX.to_ascii_uppercase()),
+        ] {
+            let refusal = classify("id", &text)
+                .expect_err("a hex id is refused")
+                .downcast::<LibrarianRecoverableError>()
+                .unwrap_or_else(|e| panic!("{text:?}: a refusal must be recoverable, got: {e:#}"));
+            assert_eq!(refusal.kind, Some(RefusalKind::HexId), "{text:?}");
+            assert_eq!(refusal.message, hex_refusal("id").message, "{text:?}");
         }
     }
 
@@ -624,7 +487,7 @@ mod tests {
         for text in ["conventions", "[[conventions]]"] {
             assert_eq!(
                 classify("id", text).unwrap(),
-                Input::Document(parse_target("conventions")),
+                parse_target("conventions"),
                 "{text}"
             );
         }
@@ -653,13 +516,14 @@ mod tests {
         ] {
             let msg = classify_refusal("id", text);
             assert!(
-                msg.contains("`id`") && msg.contains("neither a document key nor a 16-hex id"),
+                msg.contains("`id`") && msg.contains("which is not a document key"),
                 "{text}: {msg}"
             );
             assert!(
                 msg.contains("Paths are not accepted")
                     && msg.contains("doc(action=\"find\", rel_path=")
-                    && msg.contains("returns the key of the document at a path"),
+                    && msg.contains("returns the key of the document at a path")
+                    && msg.contains("rename the file"),
                 "{text}: {msg}"
             );
         }
@@ -682,7 +546,7 @@ mod tests {
         ] {
             assert_eq!(
                 classify("id", text).unwrap(),
-                Input::Document(parse_target("conventions")),
+                parse_target("conventions"),
                 "{text:?}"
             );
         }
@@ -776,26 +640,6 @@ mod tests {
                 &[]
             };
             assert_eq!(key_fields(&action), expected, "{action}");
-        }
-    }
-
-    #[test]
-    fn a_bracketed_or_uppercase_hex_id_is_refused_naming_the_bare_lowercase_id() {
-        for text in [
-            "[[0123456789abcdef]]",
-            " [[ 0123456789abcdef ]] ",
-            "0123456789ABCDEF",
-            "[[0123456789ABCDEF]]",
-        ] {
-            let msg = classify_refusal("id", text);
-            assert!(
-                msg.starts_with("`id`") && msg.contains("id=\"0123456789abcdef\""),
-                "{text:?}: {msg}"
-            );
-            assert!(
-                !msg.contains("neither a document key nor a 16-hex id"),
-                "{text:?}: {msg}"
-            );
         }
     }
 
@@ -912,18 +756,14 @@ mod tests {
         format!("---\nkind: note\ntitle: {rel}\nstatus: active\n---\n\n{body}")
     }
 
-    /// [`two_docs`] on an opted-in checkout: `src.md` and `dst.md`, and their ids.
+    /// [`two_docs`] on an opted-in checkout: `src.md` and `dst.md`, and their keys.
     fn derived_two_docs() -> (tempfile::TempDir, PathBuf, ToolContext, String, String) {
         let (src_text, dst_text) = (
             note_text("src.md", "## Src\n\nsource\n"),
             note_text("dst.md", "## Dst\n\ndestination\n"),
         );
         let (tmp, root, ctx) = derived_session(&[("src.md", &src_text), ("dst.md", &dst_text)]);
-        let ids = (
-            crate::librarian::tools::testfixture::id_at(&root, "src.md"),
-            crate::librarian::tools::testfixture::id_at(&root, "dst.md"),
-        );
-        (tmp, root, ctx, ids.0, ids.1)
+        (tmp, root, ctx, "src".to_string(), "dst".to_string())
     }
 
     /// `(src path, dst path, rel)` of every link row, paths relative to `root`.
@@ -953,12 +793,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn link_by_keys_equals_link_by_hex() {
+    async fn link_by_bare_keys_equals_link_by_bracketed_keys() {
         for rel in ["implements", "supersedes"] {
             let (_a, root_a, ctx_a, src_a, dst_a) = derived_two_docs();
             let (_b, root_b, ctx_b, _src_b, dst_b) = derived_two_docs();
 
-            let by_hex = Artifact
+            let by_bare = Artifact
                 .call(
                     &ctx_a,
                     json!({"action": "link", "src_id": src_a, "dst_id": dst_a, "rel": rel}),
@@ -982,7 +822,7 @@ mod tests {
             };
             assert_eq!(
                 in_fixture(&by_key, &root_b, &dst_b),
-                in_fixture(&by_hex, &root_a, &dst_a),
+                in_fixture(&by_bare, &root_a, &dst_a),
                 "{rel}: the answer"
             );
             // The frontmatter carries the id, which is derived from the path: the two fixtures'
@@ -1009,9 +849,7 @@ mod tests {
     #[tokio::test]
     async fn event_create_and_event_list_accept_a_key() {
         let probe = note_text("probe.md", "## Probe\n\noriginal\n");
-        let (_tmp, root, ctx) = derived_session(&[("probe.md", &probe)]);
-        let id = crate::librarian::tools::testfixture::id_at(&root, "probe.md");
-
+        let (_tmp, _root, ctx) = derived_session(&[("probe.md", &probe)]);
         Artifact
             .call(
                 &ctx,
@@ -1020,7 +858,7 @@ mod tests {
             )
             .await
             .unwrap();
-        for text in ["probe", id.as_str()] {
+        for text in ["probe", "[[probe]]"] {
             let listed = Artifact
                 .call(&ctx, json!({"action": "event_list", "id": text}))
                 .await
@@ -1152,12 +990,12 @@ mod tests {
             "{wrong_item}"
         );
     }
-    /// `event.also_mutates` names documents, so it takes a key like `id` does: `[[dst]]`, `dst`
-    /// and the hex id write the same `mutates` line.
+    /// `event.also_mutates` names documents, so it takes a key like `id` does: `[[dst]]` and `dst`
+    /// write the same `mutates` line.
     #[tokio::test]
-    async fn an_also_mutates_key_writes_the_same_edge_as_its_hex_id() {
-        let (_tmp, root, ctx, src, dst) = derived_two_docs();
-        for target in ["[[dst]]", "dst", dst.as_str()] {
+    async fn an_also_mutates_key_writes_the_same_edge_in_either_form() {
+        let (_tmp, root, ctx, src, _dst) = derived_two_docs();
+        for target in ["[[dst]]", "dst"] {
             let written = Artifact
                 .call(
                     &ctx,
@@ -1217,14 +1055,13 @@ mod tests {
     /// ([`id_aliases`]): before that, `event_list` answered an empty page and `state_at` answered
     /// "artifact not found" for a key that names a document with events.
     #[tokio::test]
-    async fn a_key_in_artifact_id_answers_like_the_hex_id_for_event_list_and_state_at() {
+    async fn a_key_in_artifact_id_answers_like_the_key_in_id_for_event_list_and_state_at() {
         let probe = note_text("probe.md", "## Probe\n\noriginal\n");
-        let (_tmp, root, ctx) = derived_session(&[("probe.md", &probe)]);
-        let id = crate::librarian::tools::testfixture::id_at(&root, "probe.md");
+        let (_tmp, _root, ctx) = derived_session(&[("probe.md", &probe)]);
         Artifact
             .call(
                 &ctx,
-                json!({"action": "event_create", "id": id,
+                json!({"action": "event_create", "id": "probe",
                        "event": {"kind": "note", "payload": {"text": "by-alias-marker"}}}),
             )
             .await
@@ -1232,7 +1069,7 @@ mod tests {
 
         for action in ["event_list", "state_at"] {
             let args = |field: &str, value: &str| json!({"action": action, field: value, "timestamp": i64::MAX});
-            let by_hex = Artifact.call(&ctx, args("id", &id)).await.unwrap();
+            let by_id = Artifact.call(&ctx, args("id", "probe")).await.unwrap();
             for value in ["probe", "[[probe]]"] {
                 let by_key = Artifact
                     .call(&ctx, args("artifact_id", value))
@@ -1240,7 +1077,7 @@ mod tests {
                     .unwrap_or_else(|e| {
                         panic!("{action} artifact_id={value:?} was refused: {e:#}")
                     });
-                assert_eq!(by_key.to_string(), by_hex.to_string(), "{action} {value}");
+                assert_eq!(by_key.to_string(), by_id.to_string(), "{action} {value}");
             }
         }
         let listed = Artifact
@@ -1325,7 +1162,7 @@ mod tests {
     }
     // --- E4a: a read target over the derived index -------------------------------------------
 
-    use crate::librarian::derived::testkit::{linked_worktree, opted_in};
+    use crate::librarian::derived::testkit::opted_in;
 
     /// A context plain in a committed repository that has not opted in, and its temp directory.
     fn not_opted_in_ctx() -> (tempfile::TempDir, ToolContext) {
@@ -1385,11 +1222,10 @@ mod tests {
             .message
     }
 
-    fn in_checkout(rel: &str, old_id: &str, hex_input: bool) -> ReadResolution {
+    fn in_checkout(rel: &str, old_id: &str) -> ReadResolution {
         ReadResolution::Checkout(ReadTarget {
             rel_path: rel.to_string(),
             old_id: old_id.to_string(),
-            hex_input,
         })
     }
 
@@ -1411,13 +1247,13 @@ mod tests {
         for text in ["plan", "[[plan]]", " [[plan]]\n"] {
             assert_eq!(
                 read_at(&ctx, &fresh, text).unwrap(),
-                in_checkout("docs/plan.md", &id_at(&root, "docs/plan.md"), false),
+                in_checkout("docs/plan.md", &id_at(&root, "docs/plan.md")),
                 "{text:?}"
             );
         }
         assert_eq!(
             read_at(&ctx, &fresh, "draft").unwrap(),
-            in_checkout("docs/draft.md", &id_at(&root, "docs/draft.md"), false),
+            in_checkout("docs/draft.md", &id_at(&root, "docs/draft.md")),
             "a working-tree document resolves by its key"
         );
     }
@@ -1448,7 +1284,7 @@ mod tests {
             assert!(derived_checkout(ctx).unwrap().is_some(), "precondition");
             assert_eq!(
                 read_at(ctx, &fresh_of(&root), "plan").unwrap(),
-                in_checkout("docs/plan.md", &live, false),
+                in_checkout("docs/plan.md", &live),
                 "precondition: the derived index holds the key once"
             );
             for action in DERIVED_WRITE_ACTIONS {
@@ -1625,37 +1461,10 @@ mod tests {
         assert_eq!(
             read_refusal(&ctx, &fresh, "vendor"),
             format!(
-                "`id`: the key `vendor` {HEX_NOT_IN_INDEX}: {}",
+                "`id`: the key `vendor` {NOT_IN_INDEX}: {}",
                 outside_key_space_where_instead()
             )
         );
-    }
-
-    /// A key and a hex id of one file outside the key space (`contrib/vendor.md`) are refused with
-    /// the one text of that reason, and neither refusal points to the other: the file is in the
-    /// checkout and the index holds no document for it, so neither names it.
-    /// Mutation: put "use its 16-hex id instead" back into the key refusal, or "by its key" into
-    /// the id refusal.
-    #[test]
-    fn the_key_and_the_hex_id_of_a_file_outside_the_key_space_do_not_point_to_each_other() {
-        let (_tmp, root) = opted_in(&[
-            (".codescout/key-space.toml", "exclude = [\"contrib\"]\n"),
-            ("contrib/vendor.md", "# Vendor\n"),
-            ("docs/plan.md", "# Plan\n"),
-        ]);
-        let hex = id_at(&root, "contrib/vendor.md");
-        let ctx = ctx_at(&root, &[(&hex, abs(&root, "contrib/vendor.md"))]);
-        let fresh = fresh_of(&root);
-
-        let by_key = read_refusal(&ctx, &fresh, "vendor");
-        let by_id = read_refusal(&ctx, &fresh, &hex);
-
-        for msg in [&by_key, &by_id] {
-            assert!(msg.contains(&outside_key_space_where_instead()), "{msg}");
-            assert!(!msg.contains("16-hex id instead"), "{msg}");
-            assert!(!msg.contains("by its key"), "{msg}");
-            assert!(!msg.contains("workspace="), "{msg}");
-        }
     }
 
     /// A qualified key is this checkout's only under the name its commit gives it.
@@ -1670,7 +1479,7 @@ mod tests {
 
         assert_eq!(
             read_at(&ctx, &fresh, "[[home/plan]]").unwrap(),
-            in_checkout("docs/plan.md", &id_at(&root, "docs/plan.md"), false)
+            in_checkout("docs/plan.md", &id_at(&root, "docs/plan.md"))
         );
         assert_eq!(
             read_refusal(&ctx, &fresh, "[[other/plan]]"),
@@ -1685,139 +1494,6 @@ mod tests {
         assert!(
             read_refusal(&ctx, &fresh, "[[repo/plan]]").contains("names another repository"),
             "an unconfirmed name is not a committed one"
-        );
-    }
-
-    /// A hex id with an old row reads the row's path; the old id is E3's for that path, which is
-    /// the input for a row stored as the indexer spells it and not for a `//` spelling.
-    #[test]
-    fn a_hex_id_resolves_through_its_old_row_to_the_same_document() {
-        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-        let hex = id_at(&root, "docs/plan.md");
-        let doubled = format!("{}//docs/plan.md", root.display());
-        let ctx = ctx_at(&root, &[(&hex, abs(&root, "docs/plan.md")), (HEX, doubled)]);
-        let fresh = fresh_of(&root);
-
-        assert_eq!(
-            read_at(&ctx, &fresh, &format!(" {hex}\t")).unwrap(),
-            in_checkout("docs/plan.md", &hex, true)
-        );
-        assert_eq!(
-            read_at(&ctx, &fresh, "plan").unwrap(),
-            in_checkout("docs/plan.md", &hex, false),
-            "the key and the hex id name one document"
-        );
-        assert_eq!(
-            read_at(&ctx, &fresh, HEX).unwrap(),
-            in_checkout("docs/plan.md", &hex, true),
-            "the old id follows the path, not the row a `//` spelling holds"
-        );
-    }
-
-    /// A hex id this checkout does not hold is refused naming the checkout and never `reindex`
-    /// (E4a-R10): an old row inside the checkout for a file it does not hold, and an id that neither
-    /// the old catalog nor any derived document's old id matches.
-    #[test]
-    fn a_hex_id_this_checkout_does_not_hold_is_refused() {
-        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-        let gone = id_at(&root, "docs/gone.md");
-        let ctx = ctx_at(&root, &[(&gone, abs(&root, "docs/gone.md"))]);
-        let fresh = fresh_of(&root);
-
-        // An id naming no file of the checkout: a key, or the checkout that holds it. A row for a
-        // file of this checkout that the index holds nothing for: neither names it.
-        for (id, instead) in [
-            (
-                gone.as_str(),
-                HEX_FILE_NOT_INDEXED_WHERE_INSTEAD.to_string(),
-            ),
-            (HEX, hex_not_held_where_instead()),
-        ] {
-            let msg = read_refusal(&ctx, &fresh, id);
-            assert_eq!(
-                msg,
-                format!(
-                    "`id`: the document with id `{id}` is not in this checkout's derived index: \
-                     {instead}"
-                )
-            );
-            assert!(!msg.contains("reindex"), "{msg}");
-        }
-        let gone_msg = read_refusal(&ctx, &fresh, gone.as_str());
-        assert!(
-            !gone_msg.contains("workspace="),
-            "no remedy that cannot work: {gone_msg}"
-        );
-    }
-
-    /// The refusal of a hex id whose row names a path the index holds no document for and does
-    /// not skip depends on the root the path lies under, and is pinned by its full text. Under this
-    /// checkout (the file is absent, committed and deleted from the working tree, or git-ignored)
-    /// no other checkout holds it: the step is to name a document by its key. Under the main
-    /// checkout of a worktree session (a file only main has) the main checkout may hold it, so the
-    /// text also says to call it there. A row of main for a file main does not have (a stale row)
-    /// has no such remedy, and gets the text of this checkout's own paths.
-    /// Mutation: swap the two constants at the `main_has_the_file` branch of `read_by_hex`.
-    #[test]
-    fn a_hex_id_of_a_path_the_index_holds_nothing_for_is_told_what_is_true_for_its_root() {
-        let refused_with = |id: &str, instead: &str| {
-            format!(
-                "`id`: the document with id `{id}` is not in this checkout's derived index: \
-                 {instead}"
-            )
-        };
-        let own = "the file at its path may be deleted, git-ignored or behind a link out of the \
-                   repository, so name a document of this checkout by its key (`doc(find)` lists \
-                   them)";
-        let main_only = "name a document of this checkout by its key (`doc(find)` lists them), or \
-                         repeat the call with `workspace=<the checkout that holds it>` (from the \
-                         CLI, run inside the project, or pass --project <root>)";
-
-        // This checkout's own root: a row for a file that never existed, one committed and deleted
-        // from the working tree, and one git ignores.
-        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n"), ("docs/del.md", "# Del\n")]);
-        std::fs::remove_file(root.join("docs/del.md")).unwrap();
-        std::fs::write(root.join("docs/ign.md"), "# Ign\n").unwrap();
-        std::fs::create_dir_all(root.join(".git/info")).unwrap();
-        std::fs::write(root.join(".git/info/exclude"), "docs/ign.md\n").unwrap();
-        let rels = ["docs/gone.md", "docs/del.md", "docs/ign.md"];
-        let rows: Vec<(String, String)> = rels
-            .iter()
-            .map(|rel| (id_at(&root, rel), abs(&root, rel)))
-            .collect();
-        let borrowed: Vec<(&str, String)> =
-            rows.iter().map(|(i, a)| (i.as_str(), a.clone())).collect();
-        let ctx = ctx_at(&root, &borrowed);
-        let fresh = fresh_of(&root);
-        for ((id, _), rel) in rows.iter().zip(rels) {
-            assert_eq!(
-                read_refusal(&ctx, &fresh, id),
-                refused_with(id, own),
-                "{rel}"
-            );
-        }
-
-        // The main checkout's path in a worktree session: a file only main has, where the call can
-        // be made, and a row of main for a file main does not have either, where it cannot.
-        let (_tmp, main, wt, project) = linked_worktree(&[("docs/plan.md", "# Plan\n")]);
-        std::fs::write(main.join("docs/only.md"), "# Only\n").unwrap();
-        let id = id_at(&main, "docs/only.md");
-        let stale = id_at(&main, "docs/stale.md");
-        let ctx = worktree_ctx(
-            &project,
-            &[
-                (&id, abs(&main, "docs/only.md")),
-                (&stale, abs(&main, "docs/stale.md")),
-            ],
-        );
-        let fresh = fresh_of(&wt);
-        assert_eq!(
-            read_refusal(&ctx, &fresh, &id),
-            refused_with(&id, main_only)
-        );
-        assert_eq!(
-            read_refusal(&ctx, &fresh, &stale),
-            refused_with(&stale, own)
         );
     }
 
@@ -2024,12 +1700,8 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(
-                (
-                    target.rel_path.as_str(),
-                    target.old_id.as_str(),
-                    target.hex_input
-                ),
-                ("docs/plan.md", id_at(&root, "docs/plan.md").as_str(), false)
+                (target.rel_path.as_str(), target.old_id.as_str()),
+                ("docs/plan.md", id_at(&root, "docs/plan.md").as_str())
             );
         }
     }
@@ -2162,196 +1834,6 @@ mod tests {
         assert!(
             !opted(&root),
             "an unborn HEAD has no committed .gitignore: the checkout has not opted in"
-        );
-    }
-
-    /// An id copied from a derived `find` (the old id of a document the old catalog has no row
-    /// for) resolves to that document.
-    #[test]
-    fn a_hex_id_with_no_old_row_resolves_through_old_id_for() {
-        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n"), ("docs/other.md", "# O\n")]);
-        let ctx = ctx_at(&root, &[]);
-        let fresh = fresh_of(&root);
-
-        let hex = id_at(&root, "docs/plan.md");
-        assert_eq!(
-            read_at(&ctx, &fresh, &hex).unwrap(),
-            in_checkout("docs/plan.md", &hex, true)
-        );
-    }
-
-    /// A row of another repository, or of another worktree of this one, is not in this checkout's
-    /// index: the id is refused with the not-held text, whichever spelling of the id is given.
-    /// Mutation: return the old catalog for the outside row in `read_by_hex`.
-    #[test]
-    fn a_hex_id_of_an_old_row_outside_this_checkout_is_refused() {
-        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-        let elsewhere = root.parent().unwrap().join("other-repo");
-        let other_worktree = root.join(".worktrees/feat");
-        let wt_id = "fedcba9876543210";
-        let ctx = ctx_at(
-            &root,
-            &[
-                (HEX, abs(&elsewhere, "docs/plan.md")),
-                (wt_id, abs(&other_worktree, "docs/plan.md")),
-            ],
-        );
-        let fresh = fresh_of(&root);
-
-        for (text, id) in [(format!(" {HEX}\n"), HEX), (wt_id.to_string(), wt_id)] {
-            assert_eq!(
-                read_refusal(&ctx, &fresh, &text),
-                format!(
-                    "`id`: the document with id `{id}` is not in this checkout's derived index: {}",
-                    hex_not_held_where_instead()
-                ),
-                "{text:?}"
-            );
-        }
-    }
-
-    /// A file the index keeps in `skipped` has no document, so its hex id is refused with the text
-    /// of its skip reason: the key-space text for a file the key space keeps out, the link or
-    /// not-UTF-8 text for the others.
-    /// Mutation: give the skipped file the not-held text in `read_by_hex`.
-    #[test]
-    fn a_hex_id_of_a_document_the_index_skips_is_refused_as_not_indexed() {
-        let (_tmp, root) = opted_in(&[
-            (".codescout/key-space.toml", "exclude = [\"contrib\"]\n"),
-            ("contrib/vendor.md", "# Vendor\n"),
-            ("docs/plan.md", "# Plan\n"),
-        ]);
-        #[cfg(unix)]
-        {
-            use crate::librarian::derived::testkit::git;
-            std::os::unix::fs::symlink("plan.md", root.join("docs/link.md")).unwrap();
-            git(&root, &["add", "-A"]);
-            git(
-                &root,
-                &[
-                    "-c",
-                    "user.name=T",
-                    "-c",
-                    "user.email=t@example.invalid",
-                    "commit",
-                    "--quiet",
-                    "-m",
-                    "a symlink",
-                ],
-            );
-        }
-        let mut skipped = vec!["contrib/vendor.md"];
-        if cfg!(unix) {
-            skipped.push("docs/link.md");
-        }
-        let rows: Vec<(String, String)> = skipped
-            .iter()
-            .map(|rel| (id_at(&root, rel), abs(&root, rel)))
-            .collect();
-        let rows: Vec<(&str, String)> = rows
-            .iter()
-            .map(|(id, p)| (id.as_str(), p.clone()))
-            .collect();
-        let ctx = ctx_at(&root, &rows);
-        let fresh = fresh_of(&root);
-
-        for rel in skipped {
-            assert!(
-                query::document_at(&fresh.conn, rel).unwrap().is_none()
-                    && query::is_skipped(&fresh.conn, rel).unwrap(),
-                "precondition: the index skips {rel}"
-            );
-            let id = id_at(&root, rel);
-            assert_eq!(
-                read_refusal(&ctx, &fresh, &id),
-                format!(
-                    "`id`: the document with id `{id}` {HEX_NOT_IN_INDEX}: {}",
-                    if rel.starts_with("contrib/") {
-                        outside_key_space_where_instead()
-                    } else {
-                        HEX_SKIPPED_WHERE_INSTEAD.to_string()
-                    }
-                ),
-                "{rel}"
-            );
-        }
-    }
-
-    /// A derived-reading context for `project`, its old catalog holding `rows`.
-    fn worktree_ctx(project: &CurrentProject, rows: &[(&str, String)]) -> ToolContext {
-        let cat = Catalog::open_in_memory().unwrap();
-        for (id, abs_path) in rows {
-            upsert(
-                &cat,
-                &TestArtifactRowBuilder::new(id)
-                    .with_abs_path(abs_path.clone())
-                    .build(),
-            )
-            .unwrap();
-        }
-        TestToolContextBuilder::new(cat)
-            .with_current_project(Arc::new(project.clone()))
-            .build()
-    }
-
-    /// In a linked-worktree session the old row of a hex id is most often the main checkout's: it
-    /// resolves through `main_root`, and its old id is the worktree's row where one exists.
-    #[test]
-    fn a_hex_id_of_a_main_row_resolves_in_a_worktree_session() {
-        let (_tmp, main, wt, project) =
-            linked_worktree(&[("docs/plan.md", "# Plan\n"), ("docs/b.md", "# B\n")]);
-        let plan_main = id_at(&main, "docs/plan.md");
-        let b_main = id_at(&main, "docs/b.md");
-        let b_wt = id_at(&wt, "docs/b.md");
-        let ctx = worktree_ctx(
-            &project,
-            &[
-                (&plan_main, abs(&main, "docs/plan.md")),
-                (&b_main, abs(&main, "docs/b.md")),
-                (&b_wt, abs(&wt, "docs/b.md")),
-            ],
-        );
-        let fresh = fresh_of(&wt);
-
-        assert_eq!(
-            read_at(&ctx, &fresh, &plan_main).unwrap(),
-            in_checkout("docs/plan.md", &plan_main, true),
-            "a main row resolves through main_root"
-        );
-        for id in [&b_main, &b_wt] {
-            assert_eq!(
-                read_at(&ctx, &fresh, id).unwrap(),
-                in_checkout("docs/b.md", &b_wt, true),
-                "the worktree's row is the old id of a document it forked"
-            );
-        }
-    }
-
-    /// In a linked-worktree session an id with no old row matches the old id E4a-R8 gives: the id
-    /// of the path under the main checkout, for a committed document and for one only the
-    /// worktree's working tree holds. It also matches the id of the worktree's own path, the id
-    /// `ensure_old_row` inserts there and a rowless `create` answers (T12-I1). An id of no
-    /// document's path is refused.
-    #[test]
-    fn a_hex_id_with_no_old_row_resolves_through_old_id_for_in_a_worktree_session() {
-        let (_tmp, main, wt, project) = linked_worktree(&[("docs/plan.md", "# Plan\n")]);
-        std::fs::write(wt.join("docs/draft.md"), "# Draft\n").unwrap();
-        let ctx = worktree_ctx(&project, &[]);
-        let fresh = fresh_of(&wt);
-
-        for rel in ["docs/plan.md", "docs/draft.md"] {
-            for id in [id_at(&main, rel), id_at(&wt, rel)] {
-                assert_eq!(
-                    read_at(&ctx, &fresh, &id).unwrap(),
-                    in_checkout(rel, &id, true),
-                    "{rel} {id}"
-                );
-            }
-        }
-        assert!(
-            read_refusal(&ctx, &fresh, &id_at(&wt, "docs/missing.md"))
-                .contains("is not in this checkout's derived index"),
-            "an id of no document's path is refused"
         );
     }
 

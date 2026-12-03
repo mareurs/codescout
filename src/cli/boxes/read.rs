@@ -4205,7 +4205,7 @@ mod tests {
         fn row(&self, file: &str, status: &str, title: &str) -> Value {
             let abs = self.root.join(format!("docs/boxes/k/k/{file}.md"));
             json!({
-                "id": crate::librarian::ids::artifact_id_from_abs(&abs),
+                "key": file,
                 "abs_path": crate::util::fs::to_forward_slash(&abs),
                 "title": title,
                 "status": status,

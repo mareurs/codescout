@@ -1161,14 +1161,18 @@ fn doc_call_can_write(input: &Value) -> bool {
 /// exists to prevent. See
 /// docs/issues/archive/2026-07-10-librarian-recoverable-error-downcast-never-matches.md.
 ///
-/// `codescout call` (`src/cli/call.rs`) applies it too, so a script sees the body the MCP
-/// caller sees.
+/// `codescout call` (`src/cli/call.rs`) applies it too, so a script sees the body the MCP caller
+/// sees. The refusal's `kind` crosses with it, so a caller of the command-line door (the box
+/// verbs) matches a refusal by class.
 pub(crate) fn bridge_recoverable_error(e: anyhow::Error) -> anyhow::Error {
     match e.downcast::<crate::librarian::tools::LibrarianRecoverableError>() {
-        Ok(lib) => match lib.hint {
-            Some(h) => crate::tools::RecoverableError::with_hint(lib.message, h).into(),
-            None => crate::tools::RecoverableError::new(lib.message).into(),
-        },
+        Ok(lib) => {
+            let bridged = match lib.hint {
+                Some(h) => crate::tools::RecoverableError::with_hint(lib.message, h),
+                None => crate::tools::RecoverableError::new(lib.message),
+            };
+            bridged.with_kind(lib.kind).into()
+        }
         Err(orig) => orig,
     }
 }
@@ -2613,6 +2617,20 @@ mod tests {
             .expect("must downcast to the host RecoverableError route_tool_error looks for");
         assert_eq!(host.message, "artifact not found");
         assert!(host.guidance.is_some(), "hint must map to guidance");
+        assert_eq!(host.kind, None, "an unclassed refusal stays unclassed");
+    }
+
+    /// A classed refusal keeps its class across the bridge, so a box verb on the command-line door
+    /// matches it by kind, never by its words.
+    // mutation: build the host error without `with_kind`.
+    #[test]
+    fn bridge_keeps_the_refusal_kind() {
+        let e = anyhow::Error::new(crate::librarian::tools::doc_ref::hex_refusal("id"));
+        let bridged = bridge_recoverable_error(e);
+        let host = bridged
+            .downcast_ref::<crate::tools::RecoverableError>()
+            .expect("a librarian refusal bridges to the host type");
+        assert_eq!(host.kind, Some(crate::tools::RefusalKind::HexId));
     }
 
     #[test]

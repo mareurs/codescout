@@ -25,9 +25,6 @@ const OLD: &str = "docs/specs/old-plan.md";
 const OLD_TEXT: &str = "---\nkind: spec\ntitle: Old plan\nstatus: active\n---\n\n# Old plan\n";
 const OTHER: &str = "docs/other.md";
 const OTHER_TEXT: &str = "---\nkind: spec\ntitle: Other\nstatus: draft\n---\n\n# Other\n";
-/// A file name that gives no key: only its hex id and its `rel_path` name it.
-const KEYLESS: &str = "docs/Spec Notes.md";
-const KEYLESS_TEXT: &str = "---\nkind: spec\ntitle: Notes\nstatus: draft\n---\n\n# Notes\n";
 /// A lifecycle entry: its status is written by `doc(update)` alone.
 const ENTRY: &str = "docs/boxes/bugs/bugs/2026-01-01-broken.md";
 const ENTRY_KEY: &str = "2026-01-01-broken";
@@ -175,28 +172,6 @@ async fn a_supersedes_link_names_both_ends_by_the_path_hash_ids_with_no_old_row(
     assert_eq!(count(&ctx, "events"), 0, "no superseded_by event");
 }
 
-/// The answer names a document its key cannot address (a key two documents hold) by the hash of
-/// its path: `id` is `old_id` of the target, which with no old-catalog row is the id the file's own
-/// path gives.
-// mutation: answer the id of a row (or none) instead of the path hash.
-#[tokio::test]
-async fn a_link_from_a_shared_key_document_answers_the_path_hash_id() {
-    const A: &str = "docs/x/dup.md";
-    const B: &str = "docs/y/dup.md";
-    let text = "---\nkind: spec\ntitle: Dup\nstatus: draft\n---\n\n# Dup\n";
-    let (_tmp, root, ctx) = mixed_umbrella(&[(A, text), (B, text), (OLD, OLD_TEXT)]);
-    let src = id_at(&root, A);
-
-    let out = link(&ctx, &src, "old-plan", "implements").await.unwrap();
-
-    assert_eq!(
-        out,
-        json!({"status": "ok", "key": "dup", "rel_path": A, "id": src}),
-        "{out}"
-    );
-    assert_eq!(count(&ctx, "artifact"), 0, "no row");
-}
-
 /// R3, R19, I-1: a link in a linked worktree writes the worktree's files and no row, edge or event
 /// (no shadow, no fork, no lineage); the main checkout's files and rows stay byte-identical.
 #[tokio::test]
@@ -232,27 +207,6 @@ async fn a_link_in_a_worktree_writes_the_worktree_files_and_leaves_the_main_rows
     assert_eq!(count(&ctx, "artifact"), 2, "only the main rows: no shadow");
     assert_eq!(count(&ctx, "artifact_link"), 0, "no edge, no lineage");
     assert_eq!(count(&ctx, "events"), 0, "no event, no fork");
-}
-
-/// E7b-1 R5: a destination the index holds with no key has no `[[key]]` form, so the link has no
-/// text home: it is refused, naming the source and why, before any row or file is written.
-#[tokio::test]
-async fn a_link_whose_destination_has_no_key_is_refused() {
-    let (_tmp, root, ctx) = derived(&[(NEW, NEW_TEXT), (KEYLESS, KEYLESS_TEXT)]);
-    let keyless = id_at(&root, KEYLESS);
-
-    let msg = refusal(link(&ctx, "new-plan", &keyless, "implements").await);
-
-    assert!(
-        msg.contains("doc(link)")
-            && msg.contains(&format!("`{NEW}` is not written"))
-            && msg.contains(&format!("target not nameable: `{KEYLESS}` has no key")),
-        "{msg}"
-    );
-    assert_eq!(read(&root.join(NEW)), NEW_TEXT);
-    assert!(links(&ctx).is_empty(), "no edge row");
-    assert_eq!(count(&ctx, "artifact"), 0, "no ensured row");
-    assert_names_no_path(&[msg], &[&root]);
 }
 
 /// E7b-1 R5: a rel that gives no label cannot be written as a relation line, so the link is
@@ -371,21 +325,6 @@ async fn a_superseding_link_from_a_ledger_leaves_the_destination_status() {
     assert_eq!(read(&root.join(LEDGER)), LEDGER_TEXT);
     assert!(links(&ctx).is_empty());
     assert_eq!(count(&ctx, "artifact"), 0);
-}
-
-/// A superseding link whose destination has no key is refused before the destination's status
-/// write too.
-#[tokio::test]
-async fn a_superseding_link_to_a_keyless_destination_leaves_its_status() {
-    let (_tmp, root, ctx) = derived(&[(NEW, NEW_TEXT), (KEYLESS, KEYLESS_TEXT)]);
-    let keyless = id_at(&root, KEYLESS);
-
-    let msg = refusal(link(&ctx, "new-plan", &keyless, "supersedes").await);
-
-    assert!(msg.contains("target not nameable"), "{msg}");
-    assert_eq!(read(&root.join(KEYLESS)), KEYLESS_TEXT);
-    assert_eq!(read(&root.join(NEW)), NEW_TEXT);
-    assert!(links(&ctx).is_empty());
 }
 
 /// Review Focus 5: the shared check runs first, so a ledger that already holds the identical line
@@ -569,8 +508,8 @@ fn with_rows(files: &[(&str, &str)], rows: &[&str]) -> (tempfile::TempDir, PathB
     (tmp, root, ctx)
 }
 
-/// R2 (E7c-1): a source only the old catalog holds (a hex id the index does not hold) is refused
-/// like a key the index does not hold: no line is written, no edge and no row made.
+/// H1: a source named by the hex id of a document only the old catalog holds is refused with the
+/// one hex refusal: no line is written, no edge and no row made.
 #[tokio::test]
 async fn a_source_only_the_old_catalog_holds_is_refused() {
     let (_tmp, root, ctx) = with_rows(
@@ -581,11 +520,9 @@ async fn a_source_only_the_old_catalog_holds_is_refused() {
 
     let msg = refusal(link(&ctx, &vendor, "old-plan", "implements").await);
 
-    assert!(msg.starts_with("`src_id`: "), "{msg}");
-    assert!(
-        msg.contains(&crate::librarian::tools::doc_ref::outside_key_space_where_instead())
-            && !msg.contains("workspace="),
-        "the not-indexed remedy, with no workspace= remedy: {msg}"
+    assert_eq!(
+        msg,
+        crate::librarian::tools::doc_ref::hex_refusal("src_id").message
     );
     assert_eq!(read(&root.join(VENDOR)), VENDOR_TEXT, "no line written");
     assert!(links(&ctx).is_empty(), "no edge");
@@ -593,8 +530,8 @@ async fn a_source_only_the_old_catalog_holds_is_refused() {
     assert_eq!(read(&root.join(OLD)), OLD_TEXT);
 }
 
-/// R2 (E7c-1): a superseding link whose destination only the old catalog holds is refused like a
-/// key the index does not hold: the destination's file and row keep their status, no edge is made.
+/// H1: a superseding link whose destination is named by a hex id is refused with the one hex
+/// refusal: the destination's file and row keep their status, no edge is made.
 #[tokio::test]
 async fn a_superseding_link_to_a_destination_only_the_old_catalog_holds_is_refused() {
     let (_tmp, root, ctx) = with_rows(
@@ -605,11 +542,9 @@ async fn a_superseding_link_to_a_destination_only_the_old_catalog_holds_is_refus
 
     let msg = refusal(link(&ctx, "new-plan", &vendor, "supersedes").await);
 
-    assert!(msg.starts_with("`dst_id`: "), "{msg}");
-    assert!(
-        msg.contains(&crate::librarian::tools::doc_ref::outside_key_space_where_instead())
-            && !msg.contains("workspace="),
-        "the not-indexed remedy, with no workspace= remedy: {msg}"
+    assert_eq!(
+        msg,
+        crate::librarian::tools::doc_ref::hex_refusal("dst_id").message
     );
     assert_eq!(
         read(&root.join(VENDOR)),
@@ -629,8 +564,8 @@ async fn a_superseding_link_to_a_destination_only_the_old_catalog_holds_is_refus
     assert_eq!(count(&ctx, "artifact"), 2);
 }
 
-/// R2 (E7c-1): a plain link to a destination only the old catalog holds (a document of another
-/// repository, named in its `.codescout/repo.toml`) is refused: no line, no edge, no row.
+/// H1: a plain link to a destination named by the hex id of another repository's document is
+/// refused with the one hex refusal: no line, no edge, no row.
 #[tokio::test]
 async fn a_plain_link_to_a_destination_only_the_old_catalog_holds_is_refused() {
     let (_tmp, root) = opted_in(&[(NEW, NEW_TEXT)]);
@@ -649,10 +584,9 @@ async fn a_plain_link_to_a_destination_only_the_old_catalog_holds_is_refused() {
 
     let msg = refusal(link(&ctx, "new-plan", &far, "implements").await);
 
-    assert!(msg.starts_with("`dst_id`: "), "{msg}");
-    assert!(
-        msg.contains("so this call cannot name it") && !msg.contains("workspace="),
-        "a field that is not the subject cannot be repeated elsewhere: {msg}"
+    assert_eq!(
+        msg,
+        crate::librarian::tools::doc_ref::hex_refusal("dst_id").message
     );
     assert_eq!(read(&root.join(NEW)), NEW_TEXT, "no line written");
     assert!(links(&ctx).is_empty(), "no edge");
@@ -989,10 +923,10 @@ async fn a_link_to_or_from_a_document_only_the_main_checkout_has_is_refused_and_
 
     for rel in ["implements", "supersedes"] {
         for (src, dst, field) in [
-            ("new-plan", "old-plan", "`dst_id`: "),
-            ("new-plan", main_row.id.as_str(), "`dst_id`: "),
-            ("old-plan", "new-plan", "`src_id`: "),
-            (main_row.id.as_str(), "new-plan", "`src_id`: "),
+            ("new-plan", "old-plan", "`dst_id`"),
+            ("new-plan", main_row.id.as_str(), "`dst_id`"),
+            ("old-plan", "new-plan", "`src_id`"),
+            (main_row.id.as_str(), "new-plan", "`src_id`"),
         ] {
             let msg = refusal(link(&ctx, src, dst, rel).await);
             assert!(msg.starts_with(field), "{rel} {src} {dst}: {msg}");
@@ -1003,35 +937,4 @@ async fn a_link_to_or_from_a_document_only_the_main_checkout_has_is_refused_and_
     assert!(!wt.join(OLD).exists(), "no file in the worktree");
     assert_eq!(read(&wt.join(NEW)), NEW_TEXT);
     assert_eq!(read(&main.join(OLD)), OLD_TEXT);
-}
-
-/// A worktree link by the typed hex id of the worktree path answers that id back (the rowless branch
-/// of the hex resolver echoes it), whether or not the main checkout has a row for the document, and
-/// writes no row, fork event, `worktree_of` link or edge. The answer keeps `id` for a source whose
-/// key two documents hold. (By key, `old_id` is the main checkout's path hash instead, `old_id_for`.)
-// mutation: row each end at the worktree path, or answer another id than the typed one.
-#[tokio::test]
-async fn a_worktree_link_echoes_the_typed_worktree_path_id() {
-    const A: &str = "docs/x/dup.md";
-    const B: &str = "docs/y/dup.md";
-    let text = "---\nkind: spec\ntitle: Dup\nstatus: draft\n---\n\n# Dup\n";
-    let (_tmp, main, wt, project) = linked_worktree(&[(A, text), (B, text), (OLD, OLD_TEXT)]);
-    let main_row = index_row(&main, A);
-    let ctx = derived_ctx(project, std::slice::from_ref(&main_row));
-    let before = count(&ctx, "artifact");
-
-    let out = link(&ctx, &id_at(&wt, A), "old-plan", "implements")
-        .await
-        .unwrap();
-
-    assert_eq!(out["id"], json!(id_at(&wt, A)), "{out}");
-    assert_ne!(id_at(&wt, A), main_row.id, "the worktree path hashes apart");
-    assert!(read(&wt.join(A)).contains("**Implements:** [[old-plan]]"));
-    assert_eq!(
-        count(&ctx, "artifact"),
-        before,
-        "no row at the worktree path"
-    );
-    assert_eq!(count(&ctx, "artifact_link"), 0, "no edge, no worktree_of");
-    assert_eq!(count(&ctx, "events"), 0, "no fork");
 }
