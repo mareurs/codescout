@@ -47,40 +47,21 @@ The report carries a `catalog_health` block:
 - `hidden_rows` — how many rows are currently suppressed from `find`;
 - `move_candidates` — dead rows that look like moves rather than deletions;
 - `move_candidates_detail` — the evidence, per candidate;
-- `hint` — which fix to reach for.
+- `hint` — one sentence per condition a reader can act on.
 
 A move candidate is detected by **commit-hash overlap**: if a dead row and a
-live row share git history, the file was moved, and pruning the dead row would
-throw away history that has a valid new home.
+live row share git history, the file was moved.
 
-## Repair modes
+## Repair
 
-Both are dry-run by default and require `confirm=true` to write.
-
-```text
-librarian(action="doctor", fix="prune_missing", root="/abs/dead/root", confirm=true)
-```
-
-Batch-drops rows under a root that is genuinely gone. The request is validated
-first: the root must be absolute, and it must actually be dead — pointing this
-at a live root is refused rather than executed.
-
-```text
-librarian(action="doctor", fix="rehome", root="/abs/old", new_root="/abs/new", confirm=true)
-```
-
-The move case. Rewrites the ids of every row under `root` to the ids they would
-have had under `new_root`, **preserving all child rows** — events,
-observations, links, and augmentation follow the artifact rather than being
-cascade-deleted. This is why it exists as its own mode instead of
-prune-then-reindex: a prune drops the children, and reindex cannot invent them
-back.
+`doctor` repairs no catalog row. Its one `fix`, `export_augmentations`, writes
+each augmentation's shape to a committed sidecar; it is a dry run until
+`confirm=true`.
 
 ## Where this lives
 
 `src/librarian/catalog/gc.rs` (the `catalog_meta` accessors and grace/cutoff
-helpers), the v10 migration, and `src/librarian/tools/doctor.rs` for the checks
-and fixes.
+helpers), the v10 migration, and `src/librarian/tools/doctor.rs` for the checks.
 
 ## Related
 
