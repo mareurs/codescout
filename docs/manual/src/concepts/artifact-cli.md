@@ -3,7 +3,7 @@
 > **Status:** experimental — see [Experimental Features](../experimental/index.md).
 
 For shell scripts, git hooks, and CI jobs that cannot speak MCP, the
-`codescout` binary exposes the artifact catalog under `codescout doc`. Names mirror
+`codescout` binary exposes the document tools under `codescout doc`. Names mirror
 the MCP tool names 1:1, so any MCP example translates trivially.
 
 Each subcommand prints a **pretty table**; add `--json` for machine consumers.
@@ -20,7 +20,7 @@ it:
 - **CI jobs and shell pipelines** that want to fail a build when an audit
   finds high-severity drift need a binary they can pipe through `jq`.
 
-The CLI gives both groups direct catalog access without bootstrapping a
+The CLI gives both groups direct access to the documents without bootstrapping a
 session, while keeping the MCP surface as the single source of truth for
 behaviour — the CLI is a thin wrapper that calls the same code paths.
 
@@ -185,4 +185,4 @@ the CLI inherits it.
 
 - Design spec: `docs/superpowers/specs/2026-05-16-artifact-cli-design.md`
 - Implementation plan: `docs/superpowers/plans/2026-05-16-artifact-cli.md`
-- [Librarian Embedded](librarian-embedded.md) — the catalog the CLI reads
+- [Librarian Embedded](librarian-embedded.md) — the librarian the CLI drives

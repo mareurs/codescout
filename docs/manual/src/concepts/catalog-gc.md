@@ -5,36 +5,10 @@
 > `[Unreleased]` in
 > [CHANGELOG.md](https://github.com/mareurs/codescout/blob/experiments/CHANGELOG.md).
 
-The artifact catalog tolerates files disappearing. A row whose file is gone is
-stamped, not dropped — and if the file comes back, the row does too.
-
-## Why a grace period
-
-The catalog is keyed by absolute path, and paths move for reasons that have
-nothing to do with an artifact being deleted: a branch checkout, a rebase, a
-worktree pruned, a rename in progress. Dropping a row the moment its file is
-missing loses that artifact's entire history — events, observations, links,
-augmentation params — for what is usually a transient absence.
-
-So the catalog records *when* a file went missing (`missing_since`, schema v10)
-and defers the consequences.
-
-## What the stamp changes
-
-| Surface | Behaviour once past the grace window |
-|---|---|
-| `doc(action="find")` | Row is hidden (listing and semantic search) |
-| `doc(action="get")` | Still returns it — an explicit id is an explicit request |
-| `librarian(action="doctor")` | Still reports it, and counts it |
-
-Hiding is deliberately confined to the surfaces an agent browses. A stale row
-should stop polluting "what's live right now?" without becoming unreachable to
-someone who holds its id.
-
-An existence-based reconciliation pass (`reconcile_missing_since`) stamps rows
-whose files vanished and *clears the stamp* on rows whose files returned. It
-runs throttled and best-effort on ordinary librarian calls, so a catalog that
-drifted heals without anyone remembering to run a repair.
+No call collects or repairs rows of the old artifact catalog. `find`, `get` and `doctor` read
+each checkout's derived index, which is rebuilt from the files: a file that disappears leaves
+the index on the next read, and one that comes back returns with it. The old catalog file stays
+on disk for the audit trail and for `librarian(action="doctor", fix="export_augmentations")`.
 
 ## `doctor`'s health block
 
@@ -63,8 +37,7 @@ each augmentation's shape to a committed sidecar; it is a dry run until
 
 ## Where this lives
 
-`src/librarian/catalog/gc.rs` (the `catalog_meta` accessors and grace/cutoff
-helpers), the v10 migration, and `src/librarian/tools/doctor.rs` for the checks.
+`src/librarian/tools/doctor.rs` for the checks and the health block.
 
 ## Related
 

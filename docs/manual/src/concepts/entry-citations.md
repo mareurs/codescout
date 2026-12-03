@@ -44,7 +44,7 @@ The call above writes an entry as a `## F-N — <title>` body section; it takes 
 entries are `## R-42 — <title>` body sections. Those are **ledgers**, and a ledger is a much
 narrower thing than a tracker — an artifact that owns an id namespace.
 
-Declare one in **frontmatter**, not in the catalog:
+Declare one in **frontmatter**:
 
 ```yaml
 entry_prefix: R          # or a sequence, for a ledger owning two namespaces:
@@ -53,9 +53,8 @@ entry_prefix:            #   a session log carrying both F-N frictions and W-N w
   - W
 ```
 
-Frontmatter because the catalog is machine-local and git-ignored: a declaration stored
-only in the augmentation is absent in a fresh clone, and every `append_entry` there
-fails.
+Frontmatter because it travels with the file: a declaration kept anywhere else is absent in a
+fresh clone, and every `append_entry` there fails.
 
 Then **omit `entry_collection`** to reserve an id without writing anything:
 
@@ -110,22 +109,23 @@ Pass `cites` alongside the entry:
 
 ```text
 doc(action="append_entry",
-         id="<tracker-id>",
+         id="<tracker-key>",
          id_prefix="W",
          title="...", body="...", anchor_heading="## History",
-         cites=["a1b2c3d4e5f60718", "docs/issues/2026-08-01-foo.md"])
+         cites=["plan", "plan:T-3", "docs/issues/2026-08-01-foo.md"])
 ```
 
 Each ref is resolved as one of:
 
-- a 16-hex artifact id of a document of this checkout's derived index (an id that only the old
-  catalog holds, such as a document of another repository, is refused; cite a document of this
-  checkout by its repo-relative path instead);
+- a key (`plan` or `[[plan]]`): the one document of the checkout's derived index with that key,
+  written `[[plan]]`;
+- an entry (`plan:T-3`): that entry of the document, written `[[plan:T-3]]`; an entry the document
+  does not hold is refused;
 - a unique `rel_path`: a suffix of it made of whole path segments is enough (`issues/2026-08-01-foo.md`,
   not `01-foo.md`).
 
-A `<slug>:<local>` ref is read as a path: it finds no document and is refused as unresolved. The
-call writes the ledger's file only: the cites are written as the `**Cites:**` line of the section,
+A key form that no document holds is tried as a path. A 16-hex id is refused: name the document by
+its key. The call writes the ledger's file only: the cites are written as the `**Cites:**` line of the section,
 and the checkout's derived index reads that line as an edge. No `entry_cite` row is written.
 **An unresolvable or ambiguous ref
 aborts the whole call**: a bare entry id such as `F-12` names no document and is refused as

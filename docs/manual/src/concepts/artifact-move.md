@@ -12,7 +12,7 @@ doc(action="move", id="my-tracker", new_rel_path="docs/archive/my-tracker.md")
 
 | Parameter | Required | Description |
 |-----------|----------|-------------|
-| `id` | yes | The document's key (`my-tracker` or `[[my-tracker]]`), resolved over the derived index of the session's own checkout. A 16-hex id works only for a document the index holds. |
+| `id` | yes | The document's key (`my-tracker` or `[[my-tracker]]`), resolved over the derived index of the session's own checkout. A 16-hex id is refused. |
 | `new_rel_path` | yes | Destination path relative to the repository root; it must not exist |
 
 The checkout must have opted in to the derived index (`doc` writes are refused otherwise, before any change). A session in a linked worktree moves its worktree's file.
