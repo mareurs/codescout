@@ -82,8 +82,8 @@ fn ledger_checkout(extra: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolC
     (tmp, root, ctx, "t".to_string())
 }
 
-/// E8-1a: on a checkout whose old-catalog rows are kept (an umbrella with a member that has not
-/// opted in) the answers are the same as on a stopped one, `{key, rel_path}`, with
+/// E8-1a: in an umbrella with a member that has not opted in the answers are the same as on a
+/// solo checkout, `{key, rel_path}`, with
 /// a null key where the name gives none (K3: never an `id`), and no row is written.
 #[tokio::test]
 async fn create_on_the_derived_path_returns_key_and_rel_path_and_writes_no_row() {
@@ -111,11 +111,11 @@ async fn create_on_the_derived_path_returns_key_and_rel_path_and_writes_no_row()
     assert_eq!(rows, 0, "no row");
 }
 
-/// The stopped twin of [`create_on_the_derived_path_returns_key_and_rel_path_without_id_or_abs_path`]
+/// The solo-checkout twin of [`create_on_the_derived_path_returns_key_and_rel_path_without_id_or_abs_path`]
 /// (E6b Task 12): on a solo opted-in checkout the answers are the same, `{key, rel_path}`, with a
 /// null key where the name gives none, and no row is written.
 #[tokio::test]
-async fn create_on_a_stopped_checkout_answers_alike_and_writes_no_row() {
+async fn create_on_a_solo_checkout_answers_alike_and_writes_no_row() {
     let (_tmp, root) = opted_in(&[]);
     let ctx = derived_ctx(plain(&root), &[]);
 

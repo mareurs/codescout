@@ -2107,8 +2107,7 @@ mod tests {
         assemble(tmp, root, true, vec![]).await
     }
 
-    /// [`derived_fixture`] in an umbrella whose other member has not opted in, so the checkout's
-    /// old-catalog rows are kept (E6b-R18) and `create` rows its files.
+    /// [`derived_fixture`] in an umbrella whose other member has not opted in.
     async fn mixed_derived_fixture() -> Fixture {
         let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
         let sibling = std::fs::canonicalize(tmp.path()).unwrap().join("sibling");

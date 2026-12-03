@@ -107,13 +107,13 @@ fn assert_names_no_path(texts: &[String], paths: &[&Path]) {
     }
 }
 
-/// The stopped twin of
+/// The solo-checkout twin of
 /// [`a_derived_create_in_a_worktree_writes_the_worktree_file_and_leaves_the_main_row_byte_identical`]
 /// (Task 12): in a linked worktree of a solo opted-in checkout the create writes the worktree's file
 /// and no row, forks nothing, and leaves the main checkout's row byte-identical.
 #[tokio::test]
-async fn a_derived_create_in_a_stopped_worktree_writes_no_row_and_leaves_the_main_row_byte_identical(
-) {
+async fn a_derived_create_in_a_solo_worktree_writes_no_row_and_leaves_the_main_row_byte_identical()
+{
     let (_tmp, main, wt, project) = linked_worktree(&[(ALPHA, ALPHA_TEXT)]);
     let main_row = TestArtifactRowBuilder::new(&id_at(&main, ALPHA))
         .with_abs_path(main.join(ALPHA))
@@ -154,12 +154,12 @@ fn raw_row(ctx: &ToolContext, id: &str) -> Vec<String> {
     .unwrap()
 }
 
-/// The stopped twin of [`two_derived_creates_on_one_path_leave_one_file_and_one_row`] (Task 12): on
+/// The solo-checkout twin of [`two_derived_creates_on_one_path_leave_one_file_and_one_row`] (Task 12): on
 /// a solo opted-in checkout the first writer still wins by the file, the loser answers
 /// `path exists: <rel_path>`, the winner's bytes stay, and neither writes a row. Plain and entry
 /// create alike.
 #[tokio::test]
-async fn two_derived_creates_on_one_path_on_a_stopped_checkout_leave_one_file() {
+async fn two_derived_creates_on_one_path_on_a_solo_checkout_leave_one_file() {
     for (label, rel, winner, loser) in [
         (
             "plain",
@@ -198,11 +198,11 @@ async fn two_derived_creates_on_one_path_on_a_stopped_checkout_leave_one_file() 
     }
 }
 
-/// The stopped twin of [`a_derived_create_refused_inside_ensure_old_row_removes_its_file`] (Task
+/// The solo-checkout twin of [`a_derived_create_refused_inside_ensure_old_row_removes_its_file`] (Task
 /// 12): a create that writes no row never asks `ensure_old_row`, so the id another path's row holds
 /// refuses nothing: the file is written, no row is added and the holder is unchanged.
 #[tokio::test]
-async fn a_stopped_checkout_create_never_reaches_ensure_old_row() {
+async fn a_solo_checkout_create_never_reaches_ensure_old_row() {
     let (_tmp, root) = opted_in(&[("docs/old.md", ALPHA_TEXT)]);
     let holder = TestArtifactRowBuilder::new(&id_at(&root, "docs/x.md"))
         .with_abs_path(root.join("docs/old.md"))
@@ -384,7 +384,7 @@ async fn refusals_through_links_and_modes_name_no_absolute_path() {
 // mutation: call `ensure_old_row` on every create; answer a rowless create
 // with an `id` the key can address.
 #[tokio::test]
-async fn a_derived_create_on_a_stopped_checkout_writes_no_row() {
+async fn a_derived_create_on_a_solo_checkout_writes_no_row() {
     let (_tmp, root) = opted_in(&[
         ("docs/a/dup.md", "# A\n"),
         (BOX_README, BOX),
@@ -438,7 +438,7 @@ async fn a_derived_create_on_a_stopped_checkout_writes_no_row() {
     assert_eq!(count(&ctx, "artifact"), 0, "no row in the worktree");
 }
 
-/// R19, R25 (Task 12), E8-1a: documents a stopped checkout's create wrote with no row stay rowless
+/// R19, R25 (Task 12), E8-1a: documents a create wrote with no row stay rowless
 /// under the typed writes: `event_create`, `append_entry` with a cite and `link` by key succeed and
 /// write no row.
 #[tokio::test]

@@ -234,16 +234,14 @@ impl TestToolContextBuilder {
         self
     }
 
-    /// Run the test as a checkout that reads its derived index and keeps its old-catalog rows:
-    /// every root and the session's git root (the ones already set, so call this after them)
-    /// becomes a git checkout that has opted in (`opt_in_in_place`), in an umbrella whose other
-    /// member has no git repository (`rows_kept_umbrella`, the old E6b-R18 rows-kept shape), and the
-    /// context reads derived. For a test of the old catalog's writers, which a checkout whose rows
-    /// are not kept does not run.
+    /// Run the test as a checkout that reads its derived index: every root and the session's git
+    /// root (the ones already set, so call this after them) becomes a git checkout that has opted
+    /// in (`opt_in_in_place`), in an umbrella whose other member has no git repository
+    /// (`umbrella_with_a_missing_member`), and the context reads derived.
     ///
     /// Precondition: every root is a temporary directory outside any other listed root, since
     /// `opt_in_in_place` tests the root's own `.git` and would `git init` a root nested in another.
-    pub(crate) fn with_kept_checkouts(mut self) -> Self {
+    pub(crate) fn with_opted_in_checkouts(mut self) -> Self {
         let mut checkouts: Vec<std::path::PathBuf> =
             self.roots.iter().map(|r| r.path.clone()).collect();
         if let Some(cp) = &self.current_project {
@@ -254,7 +252,7 @@ impl TestToolContextBuilder {
         for root in checkouts {
             testfixture::opt_in_in_place(&root);
             self.umbrellas
-                .extend(testfixture::rows_kept_umbrella(&root));
+                .extend(testfixture::umbrella_with_a_missing_member(&root));
         }
         self
     }

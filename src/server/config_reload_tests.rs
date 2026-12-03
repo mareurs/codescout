@@ -1010,7 +1010,7 @@ async fn the_failed_reload_notice_rides_a_held_destructive_response() {
     let librarian = crate::server::test_support::librarian_env(dir.path());
     std::fs::write(
         dir.path().join("librarian-workspace.toml"),
-        crate::server::test_support::rows_kept_workspace(dir.path()),
+        crate::server::test_support::workspace_with_a_missing_member(dir.path()),
     )
     .unwrap();
     let env = ServerEnv {

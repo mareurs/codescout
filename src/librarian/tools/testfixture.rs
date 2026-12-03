@@ -293,10 +293,9 @@ pub(crate) fn mixed_umbrella(files: &[(&str, &str)]) -> (TempDir, PathBuf, super
 }
 
 /// An umbrella `u` of the checkout at `root` and a second member that has no git repository (a path
-/// that does not exist): the shape that kept a checkout's old-catalog rows under E6b-R18, with
-/// no directory to hold. For a test that has
-/// no temp dir to give a sibling member.
-pub(crate) fn rows_kept_umbrella(
+/// that does not exist), with no directory to hold. For a test that has no temp dir to give a
+/// sibling member.
+pub(crate) fn umbrella_with_a_missing_member(
     root: &std::path::Path,
 ) -> Vec<crate::librarian::workspace::Umbrella> {
     vec![crate::librarian::workspace::Umbrella {

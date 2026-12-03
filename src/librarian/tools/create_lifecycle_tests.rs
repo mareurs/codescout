@@ -66,8 +66,8 @@ fn checkout(files: &[(&str, &str)]) -> TempDir {
     tmp
 }
 
-/// The session in the opted-in checkout `root`, reading its derived index. The checkout is
-/// stopped: every member of its umbrellas has opted in, so a create writes no old-catalog row.
+/// The session in the opted-in checkout `root`, reading its derived index. A create writes no
+/// old-catalog row.
 fn mk_ctx(root: &Path) -> ToolContext {
     derived_ctx(plain(root), &[])
 }
@@ -179,7 +179,7 @@ async fn collection_takes_an_address_and_refuses_a_bare_name_two_boxes_hold() {
 }
 
 /// The entry's result names it by `{collection, key, rel_path}` (E4c2-R6), with no `abs_path` and,
-/// no `id` (K3). The checkout is stopped, so no old-catalog row is
+/// no `id` (K3). No old-catalog row is
 /// written ([`creates_an_entry_from_the_schema_and_template`] has the row).
 #[tokio::test]
 async fn a_lifecycle_entry_create_on_the_derived_path_names_no_id() {
@@ -204,7 +204,7 @@ async fn a_lifecycle_entry_create_on_the_derived_path_names_no_id() {
     assert_eq!(fm.kind.as_deref(), Some("entry"));
     assert_eq!(fm.status.as_deref(), Some("open"), "the initial_status");
     assert_eq!(body.trim(), TEMPLATE);
-    assert_eq!(artifact_count(&ctx), 0, "a stopped checkout keeps no row");
+    assert_eq!(artifact_count(&ctx), 0, "a create writes no row");
 }
 /// A lifecycle create into a folder git ignores: nothing refuses it (`load_collection` walks the
 /// folder, `check_key` compares listed paths only), and the new file is not listed, so its key
@@ -702,7 +702,7 @@ async fn a_collection_is_made_beside_its_scripts_folder_and_refused_beside_any_o
 }
 
 /// The readme's result is `{key, rel_path, collection}` (E4c2-R6), the entry made in it at once
-/// names its path by `rel_path` and not `abs_path`. The checkout is stopped, so neither call writes
+/// names its path by `rel_path` and not `abs_path`. Neither call writes
 /// a row
 /// ([`creates_a_ledger_collection_that_load_collection_reads`] has the row).
 #[tokio::test]
@@ -728,7 +728,7 @@ async fn creates_a_ledger_collection_that_load_collection_reads_on_the_derived_p
     let loaded = load_collection_dir(&root, NEW_DIR).unwrap();
     assert_eq!(loaded.address.collection.as_str(), "frictions");
     assert_eq!(loaded.schema().entry_kinds, ["friction"]);
-    assert_eq!(artifact_count(&ctx), 0, "a stopped checkout keeps no row");
+    assert_eq!(artifact_count(&ctx), 0, "a create writes no row");
 
     let entry = call(
         &ctx,

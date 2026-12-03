@@ -13614,7 +13614,7 @@ pub(crate) mod test_support {
         std::fs::write(
             &ws_path,
             if rows_kept {
-                rows_kept_workspace(&root)
+                workspace_with_a_missing_member(&root)
             } else {
                 String::new()
             },
@@ -13640,9 +13640,8 @@ pub(crate) mod test_support {
     }
 
     /// The workspace file of an umbrella `u` over the checkout at `root` and a second member that
-    /// has no git repository (a path that does not exist): the shape that kept a checkout's
-    /// old-catalog rows under E6b-R18.
-    pub(crate) fn rows_kept_workspace(root: &std::path::Path) -> String {
+    /// has no git repository (a path that does not exist).
+    pub(crate) fn workspace_with_a_missing_member(root: &std::path::Path) -> String {
         format!(
             "[[umbrella]]\nname = \"u\"\nmembers = [{:?}, \"/no-such-member-of-an-umbrella\"]\n",
             root.display().to_string()
@@ -13849,7 +13848,7 @@ mod guide_hint_tests {
         let ws_path = dir.path().join("librarian-workspace.toml");
         std::fs::write(
             &ws_path,
-            crate::server::test_support::rows_kept_workspace(dir.path()),
+            crate::server::test_support::workspace_with_a_missing_member(dir.path()),
         )
         .unwrap();
         let env = ServerEnv {
@@ -17426,7 +17425,7 @@ mod guide_hint_tests {
         let librarian = crate::server::test_support::librarian_env(dir.path());
         std::fs::write(
             dir.path().join("librarian-workspace.toml"),
-            crate::server::test_support::rows_kept_workspace(dir.path()),
+            crate::server::test_support::workspace_with_a_missing_member(dir.path()),
         )
         .unwrap();
         let env = ServerEnv {

@@ -19,7 +19,7 @@ use crate::librarian::derived_vectors::test_support::{
 use crate::librarian::embedding::test_support::CountingEmbedder;
 use crate::librarian::embedding::EmbeddingService;
 use crate::librarian::tools::testfixture::{
-    catalog_snapshot, indexed_row, mixed_umbrella, plain, rows_kept_umbrella,
+    catalog_snapshot, indexed_row, mixed_umbrella, plain, umbrella_with_a_missing_member,
 };
 use crate::librarian::workspace::{Root, Umbrella};
 
@@ -75,12 +75,12 @@ fn session(project: CurrentProject, umbrellas: Vec<Umbrella>) -> ToolContext {
 
 /// An opted-in checkout holding `ALPHA` (committed) and `NEW` (on disk), a session in it with
 /// no embedder and an empty old catalog. With `kept` the checkout sits in an umbrella whose other
-/// member has no git repository (`rows_kept_umbrella`), the shape that once kept old-catalog rows.
+/// member has no git repository (`umbrella_with_a_missing_member`).
 fn bare(kept: bool) -> (tempfile::TempDir, PathBuf, ToolContext) {
     let (tmp, root) = opted_in(&[(ALPHA, ALPHA_TEXT)]);
     std::fs::write(root.join(NEW), NEW_TEXT).unwrap();
     let umbrellas = if kept {
-        rows_kept_umbrella(&root)
+        umbrella_with_a_missing_member(&root)
     } else {
         vec![]
     };
@@ -123,7 +123,7 @@ async fn a_reindex_with_no_embedder_writes_nothing_to_the_old_catalog() {
 async fn a_reindex_with_an_embedder_runs_the_derived_phase_and_writes_no_row() {
     let (_tmp, root) = opted_in(&[(ALPHA, ALPHA_TEXT)]);
     std::fs::write(root.join(NEW), NEW_TEXT).unwrap();
-    let ctx = session(plain(&root), rows_kept_umbrella(&root));
+    let ctx = session(plain(&root), umbrella_with_a_missing_member(&root));
 
     let out = reindex(&ctx, "project").await;
 

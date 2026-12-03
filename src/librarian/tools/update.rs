@@ -1125,8 +1125,8 @@ mod tests {
         mk_ctx_in(tmp_root, Catalog::open_in_memory().unwrap(), false)
     }
 
-    /// [`mk_ctx`] in an umbrella with a member that has not opted in, so the old-catalog rows of
-    /// the checkout are kept and a `create` writes its row (`rows_kept_umbrella`).
+    /// [`mk_ctx`] in an umbrella with a member that has no git repository
+    /// (`umbrella_with_a_missing_member`).
     fn mk_rowed_ctx(tmp_root: std::path::PathBuf) -> ToolContext {
         mk_ctx_in(tmp_root, Catalog::open_in_memory().unwrap(), true)
     }
@@ -1146,7 +1146,7 @@ mod tests {
         if rows_kept {
             project.umbrella = Some("u".into());
             builder = builder.with_umbrellas(
-                crate::librarian::tools::testfixture::rows_kept_umbrella(&root),
+                crate::librarian::tools::testfixture::umbrella_with_a_missing_member(&root),
             );
         }
         let ctx = builder
@@ -1161,11 +1161,11 @@ mod tests {
         ctx
     }
 
-    /// The no-row twin of every test above, on a checkout that DOES keep old rows (`rows_kept_umbrella`):
-    /// an update writes the file and leaves the row of the document, and every other table, as they
-    /// were. Red on a writer that refreshes the row (its `file_sha256` and `status` would move).
+    /// The no-row twin of every test above, on a checkout in an umbrella whose old catalog holds a
+    /// row of the document: an update writes the file and leaves the row of the document, and every
+    /// other table, as they were. Red on a writer that refreshes the row (its `file_sha256` and `status` would move).
     #[tokio::test]
-    async fn an_update_in_a_rows_kept_checkout_leaves_the_old_row_as_it_was() {
+    async fn an_update_leaves_the_old_row_of_the_document_as_it_was() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
         let v = crate::librarian::tools::testfixture::create_with_old_row(

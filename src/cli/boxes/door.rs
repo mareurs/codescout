@@ -576,7 +576,7 @@ mod tests {
     /// classed `HexId` after the bridge, so a box verb matches it by kind (H1).
     // mutation: drop `with_kind` from `bridge_recoverable_error`.
     #[tokio::test]
-    async fn a_stopped_checkout_writes_box_entries_that_have_no_row() {
+    async fn a_solo_checkout_writes_box_entries_that_have_no_row() {
         use crate::memory::intent::boxes::{box_set, file_entry, NewBoxEntry};
         use crate::memory::intent::decisions::box_reaffirm;
         let (_tmp, root, ctx) = anchor_checkout();

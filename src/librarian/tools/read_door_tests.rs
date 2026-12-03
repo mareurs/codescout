@@ -401,7 +401,7 @@ fn ctx_for(fx: &Fx) -> ToolContext {
     // makes way for one) that keeps its old rows, so a read site reads the checkout.
     if let Some((_, g)) = &fx.project {
         let _ = std::fs::remove_dir(g.join(".git"));
-        b = b.with_kept_checkouts();
+        b = b.with_opted_in_checkouts();
     }
     b.build()
 }
