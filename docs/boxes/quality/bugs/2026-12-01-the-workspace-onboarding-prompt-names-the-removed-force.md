@@ -1,15 +1,18 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: The workspace onboarding prompt names the removed force parameter, so a retry and Phase 2 cannot run
+anchors:
+- src/prompts/workspace_onboarding_prompt.md sha256:5270b54230f955222712ed6f3ae648d8312da1566f4ed188d59f243801eabd10
+closed: 2026-12-03
 created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 open created codescout:648b7f33-a105-4903-aafc-63966f8241ed'
+- '2026-12-03 open -> landed codescout:648b7f33-a105-4903-aafc-63966f8241ed'
+- '2026-12-03 landed -> fixed codescout:648b7f33-a105-4903-aafc-63966f8241ed'
 severity: medium
-status_since: 2026-12-01
-anchors:
-- src/prompts/workspace_onboarding_prompt.md sha256:5270b54230f955222712ed6f3ae648d8312da1566f4ed188d59f243801eabd10
+status_since: 2026-12-03
 ---
 
 ## Summary
@@ -43,3 +46,12 @@ None.
 ## Resume
 
 Decide the re-run path for a workspace, then change the prompt and add the schema test.
+
+## Fix provenance
+
+- **SHA:** `fb1dc09f073387993bbc17d31c81dca4a7bc7eb3` (`experiments`)
+- **patch-id:** `ff0061cdb51da535bcb3f35d36041e68a315ea15`
+
+## Closed
+
+Fixed in `fb1dc09f0` on `experiments`: Phase 2 runs on every workspace onboarding, and the abort message says to delete the `onboarding` memory and call again. No `force` parameter. Test `the_onboarding_prompts_name_only_parameters_of_the_schema`. Not done: the generated types and `session-start.mjs` text in claude-plugins named under Evidence.
