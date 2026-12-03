@@ -1,8 +1,8 @@
-//! The live writers of the librarian (E8-1a) touch no old-catalog row.
+//! The live writers of the librarian (E8-1a) and the doctor's population and scope (E8-2) touch
+//! no old-catalog row.
 //!
-//! `WRITERS` lists the writer files of the slice. A file leaves `EXEMPT` when its writer no
-//! longer reads or writes the old catalog; from then on its code outside `#[cfg(test)]` modules
-//! may not name any token of `FORBIDDEN`.
+//! The code of each file in `WRITERS` and `DOCTOR_READERS` outside `#[cfg(test)]` modules may not
+//! name any token of `FORBIDDEN`.
 
 use std::path::Path;
 
@@ -20,15 +20,14 @@ const WRITERS: &[&str] = &[
     "src/librarian/tools/augment.rs",
 ];
 
-/// The writers that still name the old catalog: `delete.rs` only, until E8-2 rules on Gone.
-const EXEMPT: &[&str] = &[
-    // Exempt for `call_gone` only (the stale-row repair: `DeleteResolution::Gone` from
-    // `resolve_for_delete`, by key for a committed document the working tree deleted and by hex
-    // for an old row); it goes when E8-2 rules on Gone.
-    "src/librarian/tools/delete.rs",
+/// Repo-relative paths of the doctor files that build its population and scope from the derived
+/// index (E8-2 T4).
+const DOCTOR_READERS: &[&str] = &[
+    "src/librarian/tools/doctor/population.rs",
+    "src/librarian/tools/doctor/scope.rs",
 ];
 
-/// What a converted writer may not name outside its test module.
+/// What a guarded file may not name outside its test module.
 const FORBIDDEN: &[&str] = &[
     "ctx.catalog",
     "crate::librarian::catalog",
@@ -117,30 +116,30 @@ fn forbidden_in(text: &str) -> Option<&'static str> {
         .find(|token| live.contains(*token))
 }
 
-#[test]
-fn the_live_writers_touch_no_old_catalog() {
-    for rel in WRITERS.iter().filter(|rel| !EXEMPT.contains(rel)) {
+/// Panics naming the first file of `rels` whose live part names a token of `FORBIDDEN`.
+fn assert_no_old_catalog(rels: &[&str]) {
+    for rel in rels {
         let text = std::fs::read_to_string(repo_file(rel))
             .unwrap_or_else(|e| panic!("{rel} cannot be read: {e}"));
         if let Some(token) = forbidden_in(&text) {
-            panic!(
-                "{rel} names `{token}` outside its test module; a converted writer touches no old \
-                 catalog row"
-            );
+            panic!("{rel} names `{token}` outside its test module; it touches no old catalog row");
         }
     }
 }
 
 #[test]
-fn the_exempt_list_names_only_writers() {
-    assert!(
-        EXEMPT.len() <= 1,
-        "the guard is closed: only `delete.rs` (for `call_gone`) may be exempt"
-    );
-    for rel in EXEMPT {
-        assert!(WRITERS.contains(rel), "{rel} is exempt but is no writer");
-    }
-    for rel in WRITERS {
+fn the_live_writers_touch_no_old_catalog() {
+    assert_no_old_catalog(WRITERS);
+}
+
+#[test]
+fn the_doctor_population_and_scope_touch_no_old_catalog() {
+    assert_no_old_catalog(DOCTOR_READERS);
+}
+
+#[test]
+fn every_guarded_file_exists() {
+    for rel in WRITERS.iter().chain(DOCTOR_READERS) {
         assert!(repo_file(rel).is_file(), "{rel} does not exist");
     }
 }
