@@ -1523,13 +1523,15 @@ async fn a_bug_record_outside_the_catalog_is_still_checked_on_the_derived_path()
     }
 }
 
-/// Ruling P14, `terminal_status_with_caveat`: a `TRACKED` home named by a 16-hex id is an old
-/// id, resolved to the document of this checkout with that old id; a home named by a key is
-/// resolved through the derived index. Silent while the home is open, reported once it is closed
-/// or found nowhere, a home only an old catalog holds included (R3).
-// mutation: skip the derived old-id lookup; skip the key lookup; read the old catalog again.
+/// Ruling P14 and review-t4 I1, `terminal_status_with_caveat`: a `TRACKED` home named by a key
+/// or a repo-relative path is resolved through the derived index: silent while the home is open,
+/// reported once it is closed. A home named by a 16-hex id is a legacy form doctor does not
+/// resolve: reported, in one sentence, whether a document of the checkout has that old id (open
+/// or closed) or none has.
+// mutation: resolve a hex home to the document with that old id again; skip the key lookup or the
+// path lookup.
 #[tokio::test]
-async fn terminal_status_with_caveat_resolves_a_tracked_home_by_old_id_and_by_key_on_the_derived_path(
+async fn terminal_status_with_caveat_resolves_a_tracked_home_by_key_or_path_and_names_a_hex_one_legacy(
 ) {
     use crate::librarian::tools::doc_ref::OldIds;
 
@@ -1544,6 +1546,9 @@ async fn terminal_status_with_caveat_resolves_a_tracked_home_by_old_id_and_by_ke
                 "Body.\n",
             )
         };
+        let bug = |name: &str, caveat: String| {
+            (format!("docs/issues/2026-02-{name}.md"), tracked(caveat))
+        };
         vec![
             (
                 "docs/plans/home-open.md".to_string(),
@@ -1553,106 +1558,66 @@ async fn terminal_status_with_caveat_resolves_a_tracked_home_by_old_id_and_by_ke
                 "docs/plans/home-closed.md".to_string(),
                 fg_doc("plan", "done", "Home closed", "", "Done.\n"),
             ),
-            (
-                "docs/issues/2026-02-01-by-id-open.md".to_string(),
-                tracked(format!("TRACKED {} — rest", id("docs/plans/home-open.md"))),
+            bug(
+                "01-by-id-open",
+                format!("TRACKED {} — rest", id("docs/plans/home-open.md")),
             ),
-            (
-                "docs/issues/2026-02-02-by-id-closed.md".to_string(),
-                tracked(format!("TRACKED {}", id("docs/plans/home-closed.md"))),
+            bug(
+                "02-by-id-closed",
+                format!("TRACKED {}", id("docs/plans/home-closed.md")),
             ),
-            (
-                "docs/issues/2026-02-03-by-key-open.md".to_string(),
-                tracked("TRACKED home-open — rest".to_string()),
+            bug("03-by-key-open", "TRACKED home-open — rest".to_string()),
+            bug("04-by-key-closed", "TRACKED home-closed".to_string()),
+            bug(
+                "05-by-path-open",
+                "TRACKED docs/plans/home-open.md — rest".to_string(),
             ),
-            (
-                "docs/issues/2026-02-04-by-key-closed.md".to_string(),
-                tracked("TRACKED home-closed".to_string()),
+            bug(
+                "06-by-path-closed",
+                "TRACKED docs/plans/home-closed.md".to_string(),
             ),
-            (
-                "docs/issues/2026-02-05-catalog-only.md".to_string(),
-                tracked("TRACKED aaaaaaaaaaaaaaaa".to_string()),
-            ),
-            (
-                "docs/issues/2026-02-06-nowhere.md".to_string(),
-                tracked("TRACKED cccccccccccccccc".to_string()),
-            ),
+            bug("07-by-id-nowhere", "TRACKED cccccccccccccccc".to_string()),
         ]
     };
-    let reported = |report: &Value| -> Vec<(String, String)> {
-        report_rows(report, "terminal_status_with_caveat")
-            .iter()
-            .filter_map(|v| {
-                let path = v["path"].as_str().unwrap();
-                let name = path.rsplit('/').next().unwrap();
-                name.starts_with("2026-02-").then(|| {
-                    (
-                        name.trim_end_matches(".md").to_string(),
-                        v["detail"].as_str().unwrap().to_string(),
-                    )
-                })
-            })
-            .collect()
-    };
-    // A home only the old catalog holds: another checkout's open plan, which no member serves.
-    let with_catalog_home = |root: &std::path::Path, mut rows: Vec<_>| {
-        rows.push(
-            TestArtifactRowBuilder::new("aaaaaaaaaaaaaaaa")
-                .with_abs_path(root.parent().unwrap().join("elsewhere/home.md"))
-                .with_kind("plan")
-                .with_status("active")
-                .build(),
-        );
-        rows
-    };
-    // The old catalog holds the bug records (no other row is read) and none of the
-    // homes of this checkout.
-    let bug_rows: Vec<(&str, &str, &str, &str)> = [
-        ("e000000000000001", "docs/issues/2026-02-01-by-id-open.md"),
-        ("e000000000000002", "docs/issues/2026-02-02-by-id-closed.md"),
-        ("e000000000000003", "docs/issues/2026-02-03-by-key-open.md"),
-        (
-            "e000000000000004",
-            "docs/issues/2026-02-04-by-key-closed.md",
-        ),
-        ("e000000000000005", "docs/issues/2026-02-05-catalog-only.md"),
-        ("e000000000000006", "docs/issues/2026-02-06-nowhere.md"),
-    ]
-    .into_iter()
-    .map(|(id, rel)| (id, rel, "bug", "fixed"))
-    .collect();
 
-    let (_tmp, root, rows) = file_grain_fixture_at(true, bugs, &bug_rows);
-    let rows = with_catalog_home(&root, rows);
-    let derived = reported(
-        &call(&file_grain_ctx(&root, &rows), json!({}))
-            .await
-            .unwrap(),
-    );
-    let names: Vec<&str> = derived.iter().map(|(n, _)| n.as_str()).collect();
+    let (_tmp, root, rows) = file_grain_fixture_at(true, bugs, &[]);
+    let report = call(&file_grain_ctx(&root, &rows), json!({}))
+        .await
+        .unwrap();
+    let reported: Vec<(String, String)> = report_rows(&report, "terminal_status_with_caveat")
+        .iter()
+        .filter_map(|v| {
+            let name = v["path"].as_str().unwrap().rsplit('/').next().unwrap();
+            name.starts_with("2026-02-").then(|| {
+                (
+                    name.trim_end_matches(".md").to_string(),
+                    v["detail"].as_str().unwrap().to_string(),
+                )
+            })
+        })
+        .collect();
+    let names: Vec<&str> = reported.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(
         names,
         [
+            "2026-02-01-by-id-open",
             "2026-02-02-by-id-closed",
             "2026-02-04-by-key-closed",
-            "2026-02-05-catalog-only",
-            "2026-02-06-nowhere"
+            "2026-02-06-by-path-closed",
+            "2026-02-07-by-id-nowhere",
         ],
-        "{derived:#?}"
+        "{reported:#?}"
     );
-    assert!(
-        derived[0].1.contains("whose status is `done`"),
-        "{derived:?}"
-    );
-    assert!(
-        derived[1].1.contains("`home-closed`") && derived[1].1.contains("`done`"),
-        "{derived:?}"
-    );
-    for (name, detail) in &derived[2..] {
-        assert!(
-            detail.contains("resolves to no artifact"),
-            "{name}: {detail}"
-        );
+    for (name, detail) in &reported {
+        if name.contains("-by-id-") {
+            assert!(detail.contains("legacy 16-hex id"), "{name}: {detail}");
+            assert!(!detail.contains("whose status is"), "{name}: {detail}");
+        } else {
+            assert!(
+                detail.contains("whose status is `done`"),
+                "{name}: {detail}"
+            );
+        }
     }
 }
 

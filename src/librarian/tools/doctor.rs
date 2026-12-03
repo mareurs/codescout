@@ -414,6 +414,11 @@ const ROW_GRAIN_SCOPED_CHECKS: &[Check] = &[
     // Row grain: one finding per declaring artifact, admitted by that artifact's own id.
     Check::EntryPrefixDeclaredTwice,
     Check::TerminalStatusWithCaveat,
+    // The augmentation checks read the derived `problem` rows, and `call` gates each row
+    // through `admit` (review-t4 I4).
+    Check::AugmentationDeclaredButAbsent,
+    Check::AugmentationDeclarationUnparseable,
+    Check::SidecarUnparseable,
     Check::ArchivedFixShaUnresolvable,
     Check::TerminalStatusWithoutFixAnchor,
     // Added with the check itself, as a sibling of the line above: same scan, same population,
@@ -505,12 +510,30 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         not_run,
         docs,
         served,
+        scoped_rows,
         remedy: not_opted_in_remedy,
     } = derived_checks;
     // The file-grain scans read each member checkout from its own derived index (E4d-R16, R3); a
     // checkout nothing serves contributes no document.
     doctor_scope.serve(docs);
     all_violations.extend(derived_rows);
+    // The augmentation checks' rows are scoped like every row-grain finding (Ruling 17): a
+    // sibling project's is scoped out and tallied in `row_checks_scoped_by_project`.
+    for (row, file) in scoped_rows {
+        let file = file.to_string_lossy();
+        let admitted = match Check::from_wire(&row.check) {
+            Some(Check::AugmentationDeclarationUnparseable) => {
+                doctor_scope.admit("augmentation_declaration_unparseable", "", &file)
+            }
+            Some(Check::AugmentationDeclaredButAbsent) => {
+                doctor_scope.admit("augmentation_declared_but_absent", "", &file)
+            }
+            _ => doctor_scope.admit("sidecar_unparseable", "", &file),
+        };
+        if admitted {
+            all_violations.push(row);
+        }
+    }
     // `doctor_scope`'s scoped-out rows are folded in LATER, after every scan_* call in
     // this function has had the chance to call `admit()` — see the fold site below,
     // near the end of this function, well after the row-grain checks' own `admit()`
@@ -685,16 +708,15 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // one part of a report that takes the catalog lock, held only for this block.
     let cat = ctx.catalog.lock();
     let mut audit_health = crate::librarian::catalog::audit::health(&cat.conn)?;
-    // Task 6: scoped to the active project's repo root (main checkout for a
-    // linked worktree) — same destination `export` itself now uses. No
-    // active project means no scope to report against.
-    let pending = match ctx.current_project.as_deref() {
-        Some(cp) => {
-            let audit_repo_root = cp.main_root.as_deref().unwrap_or(&cp.git_root);
-            crate::librarian::catalog::audit::shard::unexported_count(&cat.conn, audit_repo_root)?
-        }
-        None => 0,
+    // Task 6: scoped to the active project's repo root (main checkout for a linked worktree) —
+    // the destination `export` itself uses. A report has a current project: the call without one
+    // was refused above.
+    let Some(cp) = ctx.current_project.as_deref() else {
+        anyhow::bail!("internal: no current project after the no-project refusal");
     };
+    let audit_repo_root = cp.main_root.as_deref().unwrap_or(&cp.git_root);
+    let pending =
+        crate::librarian::catalog::audit::shard::unexported_count(&cat.conn, audit_repo_root)?;
     audit_health["host"] = json!(crate::librarian::catalog::audit::host::resolve_host_id(
         &cat.conn
     )?);
@@ -716,33 +738,29 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         audit_health["host_previous"] = json!(prev);
         let mut stranded_files: Vec<Value> = Vec::new();
         let mut stranded_rows = 0usize;
-        if let Some(cp) = ctx.current_project.as_deref() {
-            let audit_repo_root = cp.main_root.as_deref().unwrap_or(&cp.git_root);
-            let dir = crate::librarian::catalog::audit::host::audit_dir(audit_repo_root);
-            if let Ok(entries) = std::fs::read_dir(&dir) {
-                for entry in entries.flatten() {
-                    let name = entry.file_name().to_string_lossy().to_string();
-                    let Some((shard_host, _month)) =
-                        crate::librarian::catalog::audit::host::parse_shard_file_name(&name)
-                    else {
-                        continue;
-                    };
-                    if shard_host != prev {
-                        continue;
-                    }
-                    // Line count, not a parse: a stranded-row COUNT is what an operator
-                    // acts on, and a malformed line is still a stranded line. Through the read
-                    // door: the shard directory is committed, so a repository can ship a link
-                    // there, and a count of a file outside it is not this repository's.
-                    let rows = crate::librarian::read_door::ReadDoor::new(vec![
-                        audit_repo_root.to_path_buf()
-                    ])
-                    .text(&entry.path())
-                    .map(|s| s.lines().filter(|l| !l.trim().is_empty()).count())
-                    .unwrap_or(0);
-                    stranded_rows += rows;
-                    stranded_files.push(json!({ "file": name, "rows": rows }));
+        let dir = crate::librarian::catalog::audit::host::audit_dir(audit_repo_root);
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                let Some((shard_host, _month)) =
+                    crate::librarian::catalog::audit::host::parse_shard_file_name(&name)
+                else {
+                    continue;
+                };
+                if shard_host != prev {
+                    continue;
                 }
+                // Line count, not a parse: a stranded-row COUNT is what an operator
+                // acts on, and a malformed line is still a stranded line. Through the read
+                // door: the shard directory is committed, so a repository can ship a link
+                // there, and a count of a file outside it is not this repository's.
+                let rows =
+                    crate::librarian::read_door::ReadDoor::new(vec![audit_repo_root.to_path_buf()])
+                        .text(&entry.path())
+                        .map(|s| s.lines().filter(|l| !l.trim().is_empty()).count())
+                        .unwrap_or(0);
+                stranded_rows += rows;
+                stranded_files.push(json!({ "file": name, "rows": rows }));
             }
         }
         audit_health["host_previous_stranded_rows"] = json!(stranded_rows);
@@ -1061,11 +1079,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 /// **The skip is REPORTED, not merely `continue`d.** Idempotence is correct; delivering it
 /// through silence was not. A decision to decline leaves no trace in a count of what was
 /// written, so `exported: 0` is a truthful answer to "how many did you create?" and the
-/// wrong answer to "did you fix my drift?" — which is what callers sent here actually
-/// asked. `sidecar_shape_drift` prescribed this fix for a case whose sidecar exists by that
-/// check's own precondition, making every such run a guaranteed no-op that returned no
-/// error and named no artifact. The remedy text is fixed; this reports the no-op whether or
-/// not anyone suspected one.
+/// wrong answer to "did you refresh my sidecar?". This reports the no-op whether or not anyone
+/// suspected one.
 fn export_augmentation_sidecars(
     cat: &crate::librarian::catalog::Catalog,
     scope_root: &std::path::Path,
@@ -1135,7 +1150,7 @@ fn export_augmentation_sidecars(
                 "path": abs_path,
                 "sidecar": sidecar_rel,
                 "reason": "already exported and declared — this fix CREATES sidecars and \
-                           never refreshes them. To republish a shape this catalog owns, \
+                           never refreshes them. To republish a shape this machine holds, \
                            delete the sidecar and re-run.",
             }));
             continue;
@@ -1285,9 +1300,9 @@ async fn run_fix(ctx: &ToolContext, fix: &str, root: Option<&str>, confirm: bool
             "Commit docs/augmentations/ and the stamped frontmatter together — the \
              sidecar is only a recovery path once it is in git."
         } else {
-            "dry run: nothing written. Re-run with confirm=true. Run this on a \
-             machine whose catalog still HOLDS the augmentations — it can only \
-             export rows this catalog has."
+            "dry run: nothing written. Re-run with confirm=true. Run this on the \
+             machine that still HOLDS the augmentations — it exports only what this \
+             machine holds."
         },
     }))
 }
@@ -3299,10 +3314,9 @@ fn scan_premature_archive_citation(scope: &mut scope::DoctorScope) -> Result<Vec
             // been confirmed to carry an actual premature citation. (Round-2 fix: the earlier
             // up-front gate inflated `row_checks_scoped_by_project` for rows with no citation
             // at all.)
-            // `id` is passed as `""` — the query above never selects an artifact id, and this
-            // check is deliberately NOT on `admits_relevance_exemption`'s allow-list (same
-            // reasoning as `backslash_in_git_root`), so the relevance-exemption branch never
-            // fires and the id is inert; only `scope.contains(abs_path)` gates this check.
+            // `admit_doc` passes the document's old id (none for a document of the session's
+            // own checkout), and this check is on `admits_relevance_exemption`'s allow-list, so
+            // a foreign document a local one cites is admitted.
             if !scope.admit_doc("premature_archive_citation", doc) {
                 continue;
             }
@@ -3379,16 +3393,16 @@ fn caveat_is_discharged(caveat: &str) -> bool {
     MARKERS.contains(&token)
 }
 
-/// The home a `TRACKED` caveat routes its residual to: `None` when the caveat is not a
-/// `TRACKED` one, `Some(None)` when it is but names no usable artifact id, `Some(Some(id))`
-/// for a 16-hex id (quotes and trailing punctuation trimmed).
+/// Whether a `TRACKED` caveat names its home by a 16-hex id: `None` when the caveat is not a
+/// `TRACKED` one, `Some(Some(id))` for a 16-hex id (quotes and trailing punctuation trimmed),
+/// `Some(None)` otherwise. A 16-hex id is a legacy form doctor does not resolve (review-t4 I1,
+/// judged as K7 judges a hex cite); the home is named by [`tracked_word`].
 ///
 /// **Why a routing rather than a fifth discharge verb.** Most permanent caveats record
 /// unshipped WORK — a second half, a guard not built — and silencing them with a marker would
-/// delete the only surface still reporting it. `TRACKED` moves the work to an artifact whose
+/// delete the only surface still reporting it. `TRACKED` moves the work to a document whose
 /// own status is queryable, and the scan stays silent only while that home is open: close or
-/// archive it (a move re-keys the id, and the dead-artifact-id pre-commit check then forces
-/// the citation to follow) and this record reports again.
+/// archive it and this record reports again.
 fn tracked_home(caveat: &str) -> Option<Option<&str>> {
     let mut words = caveat.split_whitespace();
     let first = words
@@ -3405,8 +3419,8 @@ fn tracked_home(caveat: &str) -> Option<Option<&str>> {
 }
 
 /// The word a `TRACKED` caveat names its home by, whatever its shape: `None` when the caveat is
-/// not a `TRACKED` one or names nothing. Trimmed as [`tracked_home`] trims it. On the derived path
-/// a word that is not a 16-hex id is tried as a key (ruling P14); the catalog reads ids only.
+/// not a `TRACKED` one or names nothing. Trimmed as [`tracked_home`] trims it. It is looked up as
+/// a document key or repo-relative path of the record's own checkout (ruling P14).
 fn tracked_word(caveat: &str) -> Option<&str> {
     let mut words = caveat.split_whitespace();
     let first = words
@@ -3515,54 +3529,32 @@ fn scan_terminal_status_with_caveat(scope: &mut scope::DoctorScope) -> Result<Ve
         let derived = scope.doc_source();
         let lost_home = match tracked_home(&caveat) {
             None => None,
-            // Ruling P14, on the derived path: a home named by a word that is not a 16-hex id
-            // may be a key, resolved through the derived index (the one document holding it).
-            Some(None) => match tracked_word(&caveat).and_then(|key| {
-                derived
-                    .status_of_key(key, Some(doc.member))
-                    .map(|s| (key.to_string(), s.to_string()))
-            }) {
-                Some((key, s)) if CLOSED.contains(&s.as_str()) => Some(format!(
-                    "its residual is `TRACKED` to `{key}`, whose status is `{s}` — the \
-                     home closed, so the work lost it"
-                )),
-                Some(_) => continue,
+            // Review-t4 I1: a 16-hex id is a legacy form doctor does not resolve, as K7 judges a
+            // hex cite. One finding, the same wherever a document with that old id lies.
+            Some(Some(home)) => Some(format!(
+                "its residual is `TRACKED` to `{home}`, a legacy 16-hex id doctor does not \
+                 resolve"
+            )),
+            // Ruling P14: the home is the document of the record's own checkout whose key or
+            // repo-relative path the word is.
+            Some(None) => match tracked_word(&caveat) {
                 None => Some(
-                    "its caveat opens with `TRACKED` but names no 16-hex artifact id, so the residual \
-                     it routes has no home"
+                    "its caveat opens with `TRACKED` but names no home, so the residual it routes \
+                     has none"
                         .to_string(),
                 ),
-            },
-            Some(Some(home)) => {
-                // Ruling P14: a 16-hex id is an old id by definition. It resolves first to the
-                // document with that old id (`OldIds`) in the record's own checkout (`doc.member`;
-                // in a worktree session both copies of a document have one old id), then in another
-                // member served from its index (R3). Found by neither while a member of the report
-                // is served by nothing (E7e-1), the home may lie there, so no finding is made about
-                // it; found by neither otherwise, the home is gone. A home found is named by its
-                // key too, beside the hex the caveat holds.
-                let mut home_key = String::new();
-                let home_status = derived
-                    .doc_of_old_id(home, Some(doc.member))
-                    .map(|(s, key)| {
-                        if let Some(key) = key {
-                            home_key = format!(" (`{key}`)");
-                        }
-                        s.to_string()
-                    });
-                match home_status {
-                    None if !derived.serves_every_member() => continue,
+                Some(word) => match derived.status_of_home(word, doc.member) {
+                    Some(s) if CLOSED.contains(&s) => Some(format!(
+                        "its residual is `TRACKED` to `{word}`, whose status is `{s}` — the \
+                         home closed, so the work lost it"
+                    )),
+                    Some(_) => continue,
                     None => Some(format!(
-                        "its residual is `TRACKED` to `{home}`, which resolves to no artifact — \
-                         the home was moved or deleted, so the work lost it"
+                        "its residual is `TRACKED` to `{word}`, which is no document key or path \
+                         of its checkout, so the work has no home"
                     )),
-                    Some(s) if CLOSED.contains(&s.as_str()) => Some(format!(
-                        "its residual is `TRACKED` to `{home}`{home_key}, whose status is `{s}` — \
-                         the home closed, so the work lost it"
-                    )),
-                    _ => continue,
-                }
-            }
+                },
+            },
         };
 
         if !scope.admit_doc("terminal_status_with_caveat", doc) {
@@ -3583,10 +3575,10 @@ fn scan_terminal_status_with_caveat(scope: &mut scope::DoctorScope) -> Result<Ve
             match lost_home {
                 Some(problem) => format!(
                     "status is `{status}` (terminal) and {problem}. Re-home it — `TRACKED \
-                     <id>` of an OPEN artifact carrying the work — or, if the work is done or \
-                     can never be, discharge the caveat with a leading CLEARED / REFUTED / \
-                     RESOLVED / WITHDRAWN, or STANDING. See the repo's bug template \
-                     (codescout: docs/issues/_TEMPLATE.md)."
+                     <key>` (or the repo-relative path) of an OPEN document carrying the work — \
+                     or, if the work is done or can never be, discharge the caveat with a \
+                     leading CLEARED / REFUTED / RESOLVED / WITHDRAWN, or STANDING. See the \
+                     repo's bug template (codescout: docs/issues/_TEMPLATE.md)."
                 ),
                 None => format!(
                     "status is `{status}` (terminal) but `unverified:` is set, so the canonical \
@@ -3594,7 +3586,7 @@ fn scan_terminal_status_with_caveat(scope: &mut scope::DoctorScope) -> Result<Ve
                      reach this record. The caveat says: \"{shown}\". Either discharge it and \
                      clear the field, or leave both: the record stays honest AND findable, which \
                      is the whole point of the field. Remaining WORK can be routed with a leading \
-                     `TRACKED <id>` of an open artifact carrying it; a limit no action can settle \
+                     `TRACKED <key>` of an open document carrying it; a limit no action can settle \
                      takes a leading STANDING. See the repo's bug template (codescout: \
                      docs/issues/_TEMPLATE.md)."
                 ),
@@ -5757,54 +5749,31 @@ mod tests {
 
     /// A `TRACKED` caveat is silent only while its home exists and is not terminal — the
     /// routed residual stays reachable from the home's own status, and the moment the home
-    /// closes or vanishes the residual has lost it and this record reports again.
+    /// closes or vanishes the residual has lost it and this record reports again. A home named
+    /// by a 16-hex id is a legacy form, reported whatever document holds that id (review-t4 I1).
     ///
-    /// Four records, one per outcome, so each branch is exercised by an input every other
-    /// branch admits: an open home (silent), a closed home, a missing home, a malformed
-    /// routing (all three reported). `standing` is the control that the new plain marker
-    /// silences through the same scan.
+    /// One record per outcome, so each branch is exercised by an input every other branch
+    /// admits: an open home (silent), a closed home, a missing home, a malformed routing and a
+    /// hex home whose document is open (all four reported). `standing` is the control that the
+    /// plain marker silences through the same scan.
     #[tokio::test]
     async fn terminal_status_with_caveat_honours_a_tracked_home_only_while_it_is_open() {
         let tmp = tempfile::tempdir().unwrap();
         let cat = Catalog::open_in_memory().unwrap();
-        // Homes. Their ids are their names — seed_bug keys the row on `name`.
+        // Homes. The fixture gives each document its seeded name as its key.
         seed_bug(&cat, tmp.path(), "aaaaaaaaaaaaaaaa", "open", None);
-        seed_bug(&cat, tmp.path(), "bbbbbbbbbbbbbbbb", "fixed", None);
-        seed_bug(
-            &cat,
-            tmp.path(),
-            "r-open-home",
-            "fixed",
-            Some("TRACKED aaaaaaaaaaaaaaaa — the progress surface"),
-        );
-        seed_bug(
-            &cat,
-            tmp.path(),
-            "r-closed-home",
-            "fixed",
-            Some("TRACKED bbbbbbbbbbbbbbbb — the second half"),
-        );
-        seed_bug(
-            &cat,
-            tmp.path(),
-            "r-no-home",
-            "fixed",
-            Some("TRACKED cccccccccccccccc — nowhere"),
-        );
-        seed_bug(
-            &cat,
-            tmp.path(),
-            "r-malformed",
-            "fixed",
-            Some("TRACKED in the work queue"),
-        );
-        seed_bug(
-            &cat,
-            tmp.path(),
-            "r-standing",
-            "fixed",
-            Some("STANDING — no test can observe it"),
-        );
+        seed_bug(&cat, tmp.path(), "home-open", "open", None);
+        seed_bug(&cat, tmp.path(), "home-closed", "fixed", None);
+        for (name, caveat) in [
+            ("r-open-home", "TRACKED home-open — the progress surface"),
+            ("r-closed-home", "TRACKED home-closed — the second half"),
+            ("r-no-home", "TRACKED home-nowhere — nowhere"),
+            ("r-malformed", "TRACKED"),
+            ("r-hex", "TRACKED aaaaaaaaaaaaaaaa — its document is open"),
+            ("r-standing", "STANDING — no test can observe it"),
+        ] {
+            seed_bug(&cat, tmp.path(), name, "fixed", Some(caveat));
+        }
 
         let mut ds =
             scope::DoctorScope::new(super::super::scope::Scope::All, &unscoped_ctx()).unwrap();
@@ -5821,8 +5790,8 @@ mod tests {
             .collect();
         assert_eq!(
             reported,
-            vec!["r-closed-home", "r-malformed", "r-no-home"],
-            "only the routings whose home is gone, closed or unnamed report: {v:#?}"
+            vec!["r-closed-home", "r-hex", "r-malformed", "r-no-home"],
+            "only the routings whose home is gone, closed, unnamed or hex report: {v:#?}"
         );
         let msg = |stem: &str| {
             v.iter()
@@ -5831,24 +5800,30 @@ mod tests {
                 .unwrap()
         };
         assert!(
-            msg("r-closed-home").contains("bbbbbbbbbbbbbbbb")
+            msg("r-closed-home").contains("`home-closed`")
                 && msg("r-closed-home").contains("fixed"),
             "a closed home is named with its status: {}",
             msg("r-closed-home")
         );
         assert!(
-            msg("r-no-home").contains("cccccccccccccccc"),
+            msg("r-no-home").contains("`home-nowhere`"),
             "a missing home is named: {}",
             msg("r-no-home")
         );
+        assert!(
+            msg("r-hex").contains("legacy 16-hex id"),
+            "a hex home is a legacy form, not resolved: {}",
+            msg("r-hex")
+        );
         // The remedy, as SHAPE: a lost home must send the reader somewhere they can act —
-        // re-home it, or discharge it — not merely say it is lost.
-        for stem in ["r-closed-home", "r-no-home", "r-malformed"] {
+        // re-home it by key, or discharge it — not merely say it is lost.
+        for stem in ["r-closed-home", "r-no-home", "r-malformed", "r-hex"] {
             let m = msg(stem);
             assert!(
-                m.contains("Re-home") && m.contains("STANDING"),
+                m.contains("Re-home") && m.contains("`TRACKED <key>`") && m.contains("STANDING"),
                 "{stem}: the message must name both next moves: {m}"
             );
+            assert!(!m.contains("<id>"), "{stem}: no hex id as the form: {m}");
         }
     }
 
@@ -9736,12 +9711,12 @@ mod tests {
     ///   have read in the first place. Stronger than "some path that need not exist": the
     ///   `abs_path` on every finding here is a path this check itself just opened and read.
     ///
-    /// - the derived checks (`Check::is_derived_path_only`: `DuplicateKey`, `InvalidKey` and the
-    ///   three augmentation checks; E4d Task 2, E8-2 T4) — `key_violations` reads one member
-    ///   checkout's derived `problem` table and emits rows that name a document of that checkout
-    ///   by `rel_path`; it calls no `admit()`, because the member is chosen by the scope and
-    ///   nothing in its table belongs to another checkout. They are absent from `by_check` when
-    ///   they ran on no checkout.
+    /// - the key checks `DuplicateKey`, `InvalidKey` (E4d Task 2) — `key_violations` reads one
+    ///   member checkout's derived `problem` table and judges its key index whole; their rows name
+    ///   a document of that checkout by `rel_path`, and no `admit()` gates them, because the
+    ///   member is chosen by the scope. They are absent from `by_check` when they ran on no
+    ///   checkout. (The three augmentation checks read the same table but are gated row by row
+    ///   in `call`, so they are in `ROW_GRAIN_SCOPED_CHECKS`.)
     ///
     /// Both no-overlap (via the plain `+` length sum below, checked before the sets are
     /// unioned) and no-leftover (`accounted == all`) are asserted, so a variant double-
@@ -9786,15 +9761,13 @@ mod tests {
             // foreign-repo row for a scope gate to refuse. Same structural reason as
             // DeclaredRootMissing: there is no other project's tree for it to have read.
             Check::UnregisteredWorktreeDir.as_str(),
-            // The derived checks (E4d Task 2, E8-2 T4) read one member checkout's derived
-            // `problem` table (`key_violations`), so they call no `admit()`: the scope chooses
-            // which members' tables are read, and no other checkout's row can reach them. Their
-            // rows name a document of that checkout by `rel_path`.
+            // The key checks (E4d Task 2) read one member checkout's derived `problem` table
+            // (`key_violations`) and judge its key index whole, so they call no `admit()`: the
+            // scope chooses which members' tables are read. Their rows name a document of that
+            // checkout by `rel_path`. The augmentation checks read the same table but are gated
+            // by `admit()` in `call`, so they are row-grain.
             Check::DuplicateKey.as_str(),
             Check::InvalidKey.as_str(),
-            Check::AugmentationDeclarationUnparseable.as_str(),
-            Check::AugmentationDeclaredButAbsent.as_str(),
-            Check::SidecarUnparseable.as_str(),
         ]
         .into_iter()
         .collect();
@@ -9862,8 +9835,8 @@ mod tests {
     /// checkout and name a document by `rel_path`, so the relevance exemption has no call site
     /// to apply to.
     ///
-    /// E8-2 T4: the three augmentation checks join the derived checks and are excluded for the
-    /// same reason; `RetiredObjectStillPresent` left with its scan.
+    /// E8-2 T4: the three augmentation checks join the derived checks and are excluded: `call`
+    /// admits their rows with no old id; `RetiredObjectStillPresent` left with its scan.
     #[test]
     fn admits_relevance_exemption_allow_list_stays_exhaustive_over_check_all() {
         let allow_listed = Check::ALL
@@ -9884,8 +9857,8 @@ mod tests {
             assert!(
                 !check.admits_relevance_exemption(),
                 "{check:?} must stay excluded — the derived checks read a member's derived \
-                 `problem` table, call no admit(), and name a document by rel_path, so there is \
-                 no admitted row for relevance to be a property OF"
+                 `problem` table and pass no old id to admit(), so there is no cited id for \
+                 relevance to be a property OF"
             );
         }
         assert_eq!(
@@ -10114,6 +10087,76 @@ mod tests {
             total, 1,
             "the sibling's fence is the only drop: {scoped:#?}"
         );
+    }
+
+    /// Ruling 17 for the augmentation checks (review-t4 I4): they read the derived `problem` rows
+    /// of the whole checkout, but at `scope=project` on a project that is a directory of its
+    /// repository, a sibling project's augmentation finding is scoped OUT and announced in
+    /// `row_checks_scoped_by_project`, as every row-grain finding is; the active project's own
+    /// is reported.
+    // mutation: push the augmentation rows unscoped.
+    #[tokio::test]
+    async fn an_augmentation_finding_in_a_sibling_project_is_scoped_out_and_announced() {
+        use crate::librarian::derived::guard::IGNORE_LINE;
+        use crate::librarian::derived::testkit::committed_checkout;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = std::fs::canonicalize(tmp.path()).unwrap().join("repo");
+        let declaring = |decl: &str| {
+            format!("---\nkind: tracker\nstatus: active\nexpects_augmentation: {decl}\n---\n# T\n")
+        };
+        let ignore = format!("{IGNORE_LINE}\n");
+        let (gone, typo, bad) = (
+            declaring("docs/augmentations/gone.yaml"),
+            declaring("ture"),
+            declaring("docs/augmentations/bad.yaml"),
+        );
+        let files = [
+            (".gitignore", ignore.as_str()),
+            ("active-project/docs/gone.md", gone.as_str()),
+            ("active-project/docs/typo.md", typo.as_str()),
+            ("active-project/docs/bad.md", bad.as_str()),
+            ("sibling-project/docs/gone2.md", gone.as_str()),
+            ("sibling-project/docs/typo2.md", typo.as_str()),
+            ("sibling-project/docs/bad2.md", bad.as_str()),
+            ("docs/augmentations/bad.yaml", "prompt: [unclosed\n"),
+        ];
+        committed_checkout(&repo, &files);
+        let ctx = monorepo_ctx(
+            Catalog::open_in_memory().unwrap(),
+            &repo,
+            &repo.join("active-project"),
+        );
+
+        let out = call(&ctx, json!({})).await.unwrap();
+
+        for check in [
+            "augmentation_declared_but_absent",
+            "augmentation_declaration_unparseable",
+            "sidecar_unparseable",
+        ] {
+            let paths: Vec<&str> = out["violations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|v| v["check"] == check)
+                .map(|v| v["path"].as_str().unwrap())
+                .collect();
+            assert_eq!(paths.len(), 1, "{check}: {paths:?}");
+            assert!(
+                paths[0].starts_with("active-project/"),
+                "{check}: {paths:?}"
+            );
+        }
+        let scoped = out["catalog_health"]["row_checks_scoped_by_project"]
+            .as_object()
+            .unwrap_or_else(|| panic!("the drop must be announced: {out:#}"));
+        let sibling: u64 = scoped
+            .iter()
+            .filter(|(k, _)| k.contains("sibling-project"))
+            .map(|(_, v)| v.as_u64().unwrap())
+            .sum();
+        assert_eq!(sibling, 3, "{scoped:#?}");
     }
 
     /// The emitted hint must name every check it scoped out.

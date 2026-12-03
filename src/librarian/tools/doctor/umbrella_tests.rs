@@ -266,24 +266,22 @@ async fn doctor_in_a_linked_worktree_scope_project_corpus_adds_the_main_checkout
         pairs(&[("feat", "derived"), ("checkout", "derived")])
     );
 }
-/// t3cm3: in a worktree session the worktree copy and the main copy of a home have one old id
-/// (both are the hash of the main checkout's path while the worktree has no catalog row), so a
-/// `TRACKED` home named by hex is judged in the citing record's own checkout. Here the home is
-/// open in the main checkout and closed in the worktree: the main copy of the record is silent,
-/// the worktree's is reported.
-// mutation: look the old id up in every member, the session's first (ignore `doc.member`).
+
+/// t3cm3: a `TRACKED` home is judged in the citing record's own checkout. In a worktree session
+/// both the worktree and its main checkout hold the home `home`: open in the main checkout,
+/// closed in the worktree. The main copy of the record is silent, the worktree's is reported.
+// mutation: look the home up in the session's checkout for every record (ignore `doc.member`).
 #[tokio::test]
-async fn a_tracked_home_named_by_hex_is_judged_in_the_citing_records_own_checkout() {
+async fn a_tracked_home_is_judged_in_the_citing_records_own_checkout() {
     const HOME: &str = "docs/plans/home.md";
     const BUG: &str = "docs/issues/2026-02-01-tracked.md";
     let open = doc("plan", "active", "Home", "", "Work.\n");
     let (_tmp, main, wt, project) = linked_worktree(&[(HOME, open.as_str())]);
-    let id = OldIds::for_root(&main).id_for(HOME);
     let bug = doc(
         "bug",
         "fixed",
         "Tracked",
-        &format!("unverified: \"TRACKED {id}\"\n"),
+        "unverified: \"TRACKED home\"\n",
         "Body.\n",
     );
     commit_in(&main, &[(BUG, bug.as_str())]);
@@ -1157,92 +1155,64 @@ async fn a_qualified_citation_of_another_repository_is_not_credited_to_the_citer
     );
 }
 
-/// Review t3bm1: a `TRACKED <hex>` home the derived path resolves to a document is named by its
-/// key too, beside the hex the caveat holds.
-// mutation: name the resolved home by the hex alone.
+/// R3, ruling on review-t4 I1: a `TRACKED` home spelled as a 16-hex id is a legacy form doctor
+/// does not resolve, as K7 treats a hex cite. The record gives one finding naming the key remedy,
+/// the same whether a served member holds a document with that old id or none does, and whether
+/// or not a member of the umbrella is served by nothing.
+// mutation: resolve a hex home to the document with that old id again; stay silent while a member
+// is served by nothing.
 #[tokio::test]
-async fn a_tracked_home_resolved_on_the_derived_path_is_named_by_its_key() {
-    const HOME: &str = "docs/trackers/home-closed.md";
-    let tmp = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
-    let hex = OldIds::for_root(&root).id_for(HOME);
-    let ignore = format!("{IGNORE_LINE}\n");
-    let home = doc("tracker", "done", "Home", "", "Closed.\n");
-    let bug = doc(
-        "bug",
-        "fixed",
-        "Routed",
-        &format!("unverified: \"TRACKED {hex}\"\n"),
-        "Body.\n",
-    );
-    committed_checkout(
-        &root,
-        &[
-            (".gitignore", ignore.as_str()),
-            (HOME, home.as_str()),
-            ("docs/issues/2026-01-08-routed.md", bug.as_str()),
-        ],
-    );
-
-    let report = call(&derived_ctx(plain(&root), &[]), json!({}))
-        .await
-        .unwrap();
-
-    let caveats = rows(&report, "terminal_status_with_caveat");
-    assert_eq!(caveats.len(), 1, "{report:#}");
-    let detail = caveats[0]["detail"].as_str().unwrap();
-    assert!(
-        detail.contains(&format!(
-            "`TRACKED` to `{hex}` (`home-closed`), whose status is `done`"
-        )),
-        "{detail}"
-    );
-}
-
-/// E7e-1 (re-review R1), R3: a `TRACKED` home no served member holds, while a member of the
-/// report has not opted in, may lie in that member, which is read from nothing: no "resolves to
-/// no artifact" finding about it. The control: with every member served, the same caveat is
-/// reported as naming no artifact.
-// mutation: drop the `serves_every_member` guard of the home lookup in
-// `scan_terminal_status_with_caveat`.
-#[tokio::test]
-async fn a_tracked_home_in_a_member_that_has_not_opted_in_yields_no_finding() {
-    const HOME: &str = "00000000000000c9";
+async fn a_hex_tracked_home_gives_the_same_finding_whoever_holds_it() {
+    const HOME: &str = "docs/plans/home.md";
     let tmp = tempfile::tempdir().unwrap();
     let base = base_of(&tmp);
-    let bug = doc(
-        "bug",
-        "fixed",
-        "B",
-        &format!("unverified: \"TRACKED {HOME} the rest\"\n"),
-        "Body.\n",
-    );
+    let held = OldIds::for_root(&base.join("alpha")).id_for(HOME);
+    let tracked = |hex: &str| {
+        doc(
+            "bug",
+            "fixed",
+            "B",
+            &format!("unverified: \"TRACKED {hex} the rest\"\n"),
+            "Body.\n",
+        )
+    };
+    let (held_bug, gone_bug) = (tracked(&held), tracked("cccccccccccccccc"));
+    let open = doc("plan", "active", "Home", "", "Work.\n");
     let alpha = member(
         &base,
         "alpha",
         "alpha",
-        &[("docs/issues/2026-01-07-b.md", bug.as_str())],
+        &[
+            (HOME, open.as_str()),
+            ("docs/issues/2026-01-07-held.md", held_bug.as_str()),
+            ("docs/issues/2026-01-08-gone.md", gone_bug.as_str()),
+        ],
     );
     let osib = member_not_opted_in(&base, "osib", "osib");
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &osib], &[]);
+    let findings = |members: &[&Path]| {
+        let ctx = umbrella_ctx(in_umbrella(&alpha), members, &[]);
+        async move {
+            let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
+            rows(&report, "terminal_status_with_caveat")
+                .iter()
+                .map(|v| (v["path"].to_string(), v["detail"].to_string()))
+                .collect::<Vec<_>>()
+        }
+    };
 
-    let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
+    let alone = findings(&[&alpha]).await;
+    let mixed = findings(&[&alpha, &osib]).await;
 
-    assert!(
-        rows(&report, "terminal_status_with_caveat").is_empty(),
-        "no finding about a home read from a member that has not opted in: {report:#}"
-    );
-
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha], &[]);
-    let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
-    let caveats = rows(&report, "terminal_status_with_caveat");
-    assert_eq!(caveats.len(), 1, "control: every member served: {report:#}");
-    assert!(
-        caveats[0]["detail"]
-            .as_str()
-            .unwrap()
-            .contains("resolves to no artifact"),
-        "{}",
-        caveats[0]
-    );
+    assert_eq!(alone.len(), 2, "{alone:#?}");
+    assert_eq!(alone, mixed, "the finding does not flip with the umbrella");
+    for (path, detail) in &alone {
+        assert!(
+            detail.contains("legacy 16-hex id") && detail.contains("`TRACKED <key>`"),
+            "{path}: {detail}"
+        );
+        assert!(
+            !detail.contains("resolves to no artifact"),
+            "{path}: {detail}"
+        );
+    }
 }

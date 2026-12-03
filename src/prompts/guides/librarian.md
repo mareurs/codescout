@@ -162,7 +162,7 @@ At `umbrella` and `all` scope `find`, `context` and `workspace_state_at` read th
 
 What the `fix` schema does not say:
 
-- `export_augmentations` writes a sidecar only from an augmentation this catalog still holds: run
+- `export_augmentations` writes a sidecar only from an augmentation this machine still holds: run
   it on the machine that has one.
 
 The report is project-scoped too; a foreign finding appears only when a local document
@@ -173,9 +173,10 @@ every checkout, `umbrella` every member) from its own derived index; no other ch
 their checkout is read. A `not_opted_in` checkout gets no check, and
 `summary.not_opted_in_remedy` names the line to commit. Rows
 name documents by `key`, relative `path` (+ `checkout`). The key checks `duplicate_key` (one row
-per holder: `by_check` counts holders) and `invalid_key`, and the augmentation checks
-`augmentation_declaration_unparseable`, `augmentation_declared_but_absent` and
-`sidecar_unparseable`, run per `derived` checkout and are `by_check` keys
+per holder: `by_check` counts holders) and `invalid_key` judge a checkout's keys whole, not by
+project; the augmentation checks `augmentation_declaration_unparseable`,
+`augmentation_declared_but_absent` and `sidecar_unparseable` are project-scoped like the rest.
+All five run per `derived` checkout and are `by_check` keys
 once they ran on at least one checkout; `summary.not_run` lists the `pending` and `failed`
 checkouts, not `not_opted_in`, under these checks.
 

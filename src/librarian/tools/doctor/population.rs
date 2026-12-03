@@ -27,6 +27,14 @@ use crate::librarian::tools::{comparable_path, ToolContext};
 
 use super::{Check, Violation};
 
+/// The derived checks about one document's augmentation declaration: unlike the key checks, which
+/// judge a checkout's key index whole, each is scoped like a row-grain check.
+const AUGMENTATION_CHECKS: [&str; 3] = [
+    "augmentation_declaration_unparseable",
+    "augmentation_declared_but_absent",
+    "sidecar_unparseable",
+];
+
 /// Why the key checks of a member that was still opening at the fan-out deadline did not run.
 const PENDING: &str = "the derived index of this checkout was not ready by the fan-out deadline; \
                        retry the call";
@@ -136,12 +144,6 @@ impl DocSource {
         self.members.get(index)
     }
 
-    /// Whether every member of the source is served from its index: no checkout of the report is
-    /// served by nothing (not opted in, pending, failed).
-    pub(super) fn serves_every_member(&self) -> bool {
-        self.members.iter().all(|m| m.source == Source::Derived)
-    }
-
     /// The documents a scan reads, in `abs_path` order: the derived documents `keep` accepts, of
     /// every member served from its index, each tagged with its member.
     pub(super) fn documents(&self, keep: impl Fn(&DerivedDoc) -> bool) -> Vec<ScanDoc> {
@@ -164,39 +166,15 @@ impl DocSource {
         out
     }
 
-    /// The status and key of the derived document whose old id is `id` (a hex id is an old id),
-    /// looked up first in the checkout of `member` (else the session's own checkout), then in every
-    /// other member served from its index; `None` when no document has that old id.
-    /// The citer's checkout comes first because in a worktree session the worktree's copy and the
-    /// main checkout's copy of a document have one old id (both hash the main checkout's path): a
-    /// record is judged against its own checkout's copy. An old
-    /// id hashes an absolute path, so a home in another member is still found by it.
-    pub(super) fn doc_of_old_id(
-        &self,
-        id: &str,
-        member: Option<usize>,
-    ) -> Option<(&str, Option<&str>)> {
-        let owner = match member {
-            Some(index) => self.members.get(index),
-            None => self.members.iter().find(|m| m.session),
-        };
-        owner
-            .into_iter()
-            .chain(self.members.iter())
-            .flat_map(|m| &m.docs)
-            .find(|d| d.old_id == id)
-            .map(|d| (d.status.as_str(), d.key.as_deref()))
-    }
-
-    /// The status of the one document whose key is `key` in the checkout of `member` (keys belong
-    /// to one repository), else in the session's own checkout; `None` when no document holds the
-    /// key, or when several do (it names none of them).
-    pub(super) fn status_of_key(&self, key: &str, member: Option<usize>) -> Option<&str> {
-        let owner = match member {
-            Some(index) => self.members.get(index)?,
-            None => self.members.iter().find(|m| m.session)?,
-        };
-        let mut holders = owner.docs.iter().filter(|d| d.key.as_deref() == Some(key));
+    /// The status of the home a `TRACKED` caveat of a document of `member` names by `word`: the one
+    /// document of that checkout whose key is `word`, or whose repo-relative path is; `None` when
+    /// none is, or when several hold the key (it names none of them).
+    pub(super) fn status_of_home(&self, word: &str, member: usize) -> Option<&str> {
+        let owner = self.members.get(member)?;
+        if let Some(doc) = owner.docs.iter().find(|d| d.rel_path == word) {
+            return Some(doc.status.as_str());
+        }
+        let mut holders = owner.docs.iter().filter(|d| d.key.as_deref() == Some(word));
         match (holders.next(), holders.next()) {
             (Some(only), None) => Some(only.status.as_str()),
             _ => None,
@@ -306,6 +284,10 @@ pub(super) struct DerivedChecks {
     pub(super) not_run: Vec<NotRun>,
     pub(super) docs: DocSource,
     pub(super) served: Vec<Served>,
+    /// The augmentation checks' rows of a checkout the report does not take whole, each with its
+    /// document's file: `call` gates each through the scope, as every row-grain finding is
+    /// (Ruling 17), so a sibling project's finding is scoped out and tallied.
+    pub(super) scoped_rows: Vec<(Violation, PathBuf)>,
     /// The one line naming the checkouts of the report that have not opted in and what to
     /// commit; `None` when none.
     pub(super) remedy: Option<String>,
@@ -570,6 +552,7 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Resu
 
     let mut members = Vec::new();
     let mut rows = Vec::new();
+    let mut scoped_rows = Vec::new();
     let mut not_run = Vec::new();
     let mut ran = false;
     let mut unopted = Vec::new();
@@ -616,13 +599,19 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Resu
             Ok((index_read, ids)) => {
                 if p.report {
                     ran = true;
-                    let mut key_rows = key_violations(&index_read.problems);
-                    if !p.session {
-                        for row in &mut key_rows {
+                    for mut row in key_violations(&index_read.problems) {
+                        if !p.session {
                             row.checkout = Some(p.name.clone());
                         }
+                        // The key checks judge the checkout's key index whole; an augmentation
+                        // finding is about one document, scoped like the row-grain checks.
+                        if !p.whole && AUGMENTATION_CHECKS.contains(&row.check.as_str()) {
+                            let file = p.root.join(&row.path);
+                            scoped_rows.push((row, file));
+                        } else {
+                            rows.push(row);
+                        }
                     }
-                    rows.extend(key_rows);
                 }
                 let docs = member_docs(index, p.session, &p.name, index_read.documents, &ids);
                 (Source::Derived, docs, index_read.cross_repo)
@@ -664,6 +653,7 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Resu
         not_run,
         docs: DocSource::of_members(members),
         served,
+        scoped_rows,
         remedy: crate::librarian::tools::not_opted_in_line(&unopted, &unopted_no_git),
     })
 }
