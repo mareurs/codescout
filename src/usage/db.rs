@@ -2218,6 +2218,47 @@ mod tests {
         );
     }
 
+    /// The skill is the one reader of `usage.db` that a person asks for by name, and it went stale
+    /// when columns arrived that nothing made it name (21 of 41 at 2026-12-03). Pin it: every column
+    /// of every table `open_db` creates must appear in SKILL.md, in a query or in the line that lists
+    /// the columns it does not query. A column added to `open_db` fails here until the skill says
+    /// what to do with it.
+    // mutation: skip the `lsp_events` table; match a column as a substring instead of a whole word.
+    #[test]
+    fn analyze_usage_names_every_column_open_db_creates() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(".claude/skills/analyze-usage/SKILL.md");
+        let skill = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+        let (_dir, conn) = tmp();
+        let tables = created_tables(&conn);
+        assert!(!tables.is_empty(), "open_db created no tables");
+
+        let mut unnamed = Vec::new();
+        for table in &tables {
+            let mut stmt = conn
+                .prepare("SELECT name FROM pragma_table_info(?1)")
+                .unwrap();
+            let columns: Vec<String> = stmt
+                .query_map([table], |r| r.get::<_, String>(0))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+            assert!(!columns.is_empty(), "{table} has no columns");
+            for column in columns {
+                let word = regex::Regex::new(&format!(r"\b{}\b", regex::escape(&column))).unwrap();
+                if !word.is_match(&skill) {
+                    unnamed.push(format!("{table}.{column}"));
+                }
+            }
+        }
+        assert!(
+            unnamed.is_empty(),
+            "SKILL.md never names these `usage.db` column(s): {unnamed:?}. Query one, or add it to \
+             the line `Columns recorded but not queried here`"
+        );
+    }
+
     /// Negative control for the test above: the comparison must actually see both
     /// kinds of drift, and the parser must read only its own section. Without this
     /// an always-equal implementation would satisfy the real test.

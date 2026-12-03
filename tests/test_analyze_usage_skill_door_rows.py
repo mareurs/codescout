@@ -1,4 +1,4 @@
-"""The analyze-usage skill's overview (A) and session summary (G) queries leave door rows out.
+"""The analyze-usage skill's overview (A) and sessions (F) queries leave door rows out.
 
 The door (`codescout call`) writes `call:<tool>` rows into `tool_calls`. A query that counts them with
 the MCP calls raises the total, lowers the error rate and adds a session that never made an MCP call.
@@ -51,7 +51,8 @@ def test_the_overview_counts_mcp_calls_and_reports_every_door_row_apart(tmp_path
     result = dict(zip(names, row))
     assert result == {
         "total_calls": 2,
-        "error_pct": 50.0,
+        "errors": 1,
+        "recoverable": 0,
         "from_date": "2026-11-18",
         "to_date": "2026-11-18",
         "sessions": 1,
@@ -66,10 +67,12 @@ def test_a_database_of_door_rows_alone_has_no_mcp_calls(tmp_path):
     assert result["total_calls"] == 0
     assert result["door_calls"] == 5
     assert result["sessions"] == 0
-    assert result["error_pct"] is None
+    assert result["errors"] == 0
+    assert result["recoverable"] == 0
+    assert result["from_date"] is None
 
 
-def test_the_session_summary_lists_only_sessions_with_mcp_calls(tmp_path):
+def test_the_sessions_query_lists_only_sessions_with_mcp_calls(tmp_path):
     conn = database(tmp_path, MIXED)
-    rows = conn.execute(query_after("**G. Session summary**")).fetchall()
+    rows = conn.execute(query_after("**F. Sessions**")).fetchall()
     assert rows == [("s1", 2, 1, "symbols")]
