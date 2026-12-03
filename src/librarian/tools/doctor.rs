@@ -609,8 +609,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let args: Args = serde_json::from_value(args).map_err(|e| {
         LibrarianRecoverableError::with_hint(
             format!("doctor: bad args: {e}"),
-            "scope must be one of project|repo|umbrella|all; limit/offset are integers; \
-             see librarian(action=\"doctor\") in the input schema",
+            "scope must be one of project|repo|umbrella|all; confirm is a boolean; fix and root \
+             are strings; see librarian(action=\"doctor\") in the input schema",
         )
     })?;
 
@@ -15307,6 +15307,26 @@ root = "work/elsewhere/ghost"
             json!(["export_augmentations"]),
             "{}",
             schema["properties"]["fix"]
+        );
+    }
+
+    /// A wrongly typed argument is refused with a hint that names the arguments `doctor` reads and
+    /// no other: a hint naming a key doctor ignores sends the caller to fix the wrong field.
+    // mutation: name `limit`/`offset` in the hint again, or drop `confirm` from it.
+    #[tokio::test]
+    async fn a_bad_doctor_arg_is_hinted_with_the_args_doctor_reads() {
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+        let err = call(&ctx, json!({ "confirm": "yes" }))
+            .await
+            .expect_err("a string `confirm` is refused");
+        let hint = err
+            .downcast_ref::<LibrarianRecoverableError>()
+            .and_then(|e| e.hint.clone())
+            .expect("a recoverable error with a hint");
+        assert!(hint.contains("confirm"), "{hint}");
+        assert!(
+            !hint.contains("limit") && !hint.contains("offset"),
+            "{hint}"
         );
     }
 
