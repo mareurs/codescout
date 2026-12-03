@@ -6,10 +6,11 @@
 //! `find --meaning` is the one read that asks the semantic index: it goes through the `doc` door,
 //! which is async ([`find_through`]), and takes no write lock.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{anyhow, Context, Result};
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::core::CORE;
 use super::door::LibrarianDoor;
@@ -26,6 +27,7 @@ use crate::librarian::lifecycle::entry::{class_of, revisit_due};
 pub(crate) use crate::librarian::lifecycle::listing::{rows, unparsed_only, unread_json, Row};
 use crate::librarian::lifecycle::log::LogEvent;
 use crate::librarian::lifecycle::ranking::{hint, rank_key, rank_values, EntryTimes};
+use crate::librarian::lifecycle::schema::FieldType;
 use crate::librarian::lifecycle::timeline::{anchor_reasons, load::hash_in_worktree};
 use crate::memory::intent::boxes::{
     box_query, entry_section_heading, linked_worktree, normalise, DocDoor,
@@ -290,6 +292,9 @@ struct ListArgs {
     tag: Option<String>,
     /// Keep the entries of these kinds (`--kind a,b`; a repeated flag adds kinds).
     kind: Vec<String>,
+    /// Each `--<name> <value>` or `--<name>=<value>` that is none of the flags above, as written. `list`
+    /// reads it as a filter on a field the box declares ([`resolve_fields`]).
+    fields: Vec<(String, String)>,
 }
 
 /// The arguments after `list`, and the notes for what was read differently from how it was written:
@@ -301,9 +306,10 @@ fn list_args(args: &[String]) -> (ListArgs, Vec<String>) {
         all: false,
         tag: None,
         kind: Vec::new(),
+        fields: Vec::new(),
     };
     let mut notes = Vec::new();
-    let mut rest = args.iter();
+    let mut rest = args.iter().peekable();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--all" => out.all = true,
@@ -318,11 +324,30 @@ fn list_args(args: &[String]) -> (ListArgs, Vec<String>) {
                 (Some(word), _, _) => set_status(&mut out.status, Some(word), &mut notes),
                 (_, Some(word), _) => set_tag(&mut out.tag, Some(word), &mut notes),
                 (_, _, Some(word)) => set_kind(&mut out.kind, Some(word), &mut notes),
-                (None, None, None) => notes.push(format!(
-                    "ignored {}: `list` takes --all, --status S, --tag T and --kind K; `find <text>` \
-                     looks for a text",
-                    clipped(other)
-                )),
+                (None, None, None) => {
+                    let ignored = || {
+                        format!(
+                            "ignored {}: `list` takes --all, --status S, --tag T, --kind K and \
+                             --<field> V; `find <text>` looks for a text",
+                            clipped(other)
+                        )
+                    };
+                    let Some(flag) = other.strip_prefix("--").filter(|n| !n.is_empty()) else {
+                        notes.push(ignored());
+                        continue;
+                    };
+                    let (name, value) = match flag.split_once('=') {
+                        Some((name, value)) => (name, Some(value)),
+                        None => (
+                            flag,
+                            rest.next_if(|v| !v.starts_with("--")).map(String::as_str),
+                        ),
+                    };
+                    match value.map(str::trim).filter(|v| !v.is_empty()) {
+                        Some(value) => out.fields.push((name.to_string(), value.to_string())),
+                        None => notes.push(ignored()),
+                    }
+                }
             },
         }
     }
@@ -427,6 +452,50 @@ fn has_kind(row: &Row<'_>, kinds: &[String]) -> bool {
             .any(|k| k.eq_ignore_ascii_case(&row.node.meta.entry_kind))
 }
 
+/// Keep the `--<name> <value>` flags that name a field the box declares, under the declared spelling
+/// of the name (read without case). A flag that names none is dropped, and `notes` says which fields
+/// the box does declare.
+fn resolve_fields(
+    asked: Vec<(String, String)>,
+    declared: &BTreeMap<String, FieldType>,
+    notes: &mut Vec<String>,
+) -> Vec<(String, String)> {
+    let mut kept = Vec::new();
+    for (name, value) in asked {
+        match declared.keys().find(|d| d.eq_ignore_ascii_case(&name)) {
+            Some(d) => kept.push((d.clone(), value)),
+            None => {
+                let names: Vec<&str> = declared.keys().map(String::as_str).collect();
+                let fields = if names.is_empty() {
+                    "it declares no field".to_string()
+                } else {
+                    format!("its fields are {}", names.join(", "))
+                };
+                notes.push(format!(
+                    "ignored --{}: it is no flag of `list` and no field of this box; {fields}",
+                    clipped(&name)
+                ));
+            }
+        }
+    }
+    kept
+}
+
+/// Whether the entry's field `name` holds `value`, compared without case: a string or number equals
+/// it, and a list holds it as an element. An entry without the field holds nothing.
+fn holds_field(row: &Row<'_>, name: &str, value: &str) -> bool {
+    let same = |v: &Value| match v {
+        Value::String(s) => s.eq_ignore_ascii_case(value),
+        Value::Number(n) => n.to_string() == value,
+        _ => false,
+    };
+    match row.node.meta.fields.get(name) {
+        Some(Value::Array(items)) => items.iter().any(same),
+        Some(v) => same(v),
+        None => false,
+    }
+}
+
 /// The tags the entries of the box carry, sorted and without repeats, as the clause a refusal to find
 /// anything adds: `tags in use: a, b`, or `no entry carries a tag`.
 fn tags_in_use(rows: &[Row<'_>]) -> String {
@@ -505,6 +574,11 @@ pub(super) fn list_in(
         }
     }
     let all = rows(&loaded);
+    opts.fields = resolve_fields(
+        std::mem::take(&mut opts.fields),
+        &node.schema.fields,
+        &mut notes,
+    );
     // What the box shows unless asked for more: live entries; by status, every entry not archived.
     let searched = |row: &Row<'_>| {
         opts.all
@@ -522,6 +596,10 @@ pub(super) fn list_in(
             .is_none_or(|word| row.node.meta.status == word)
             && has_tag(row, opts.tag.as_deref())
             && has_kind(row, &opts.kind)
+            && opts
+                .fields
+                .iter()
+                .all(|(name, value)| holds_field(row, name, value))
     };
     let mut shown: Vec<&Row<'_>> = all
         .iter()
@@ -629,7 +707,10 @@ pub(super) fn list_in(
             ));
         }
         if shown.is_empty()
-            && (opts.status.is_some() || opts.tag.is_some() || !opts.kind.is_empty())
+            && (opts.status.is_some()
+                || opts.tag.is_some()
+                || !opts.kind.is_empty()
+                || !opts.fields.is_empty())
         {
             let searched_count = all.iter().filter(|row| searched(row)).count();
             let mut parts: Vec<String> = Vec::new();
@@ -641,6 +722,9 @@ pub(super) fn list_in(
             }
             if !opts.kind.is_empty() {
                 parts.push(format!("the kind {}", opts.kind.join(" or ")));
+            }
+            for (name, value) in &opts.fields {
+                parts.push(format!("{name} {value}"));
             }
             let asked = parts.join(" and ");
             text.push_str(&format!(
@@ -2124,6 +2208,45 @@ mod tests {
              2026-11-05-high-zombie  zombie  high  High zombie\n\
              4 live of 5 entries; 1 terminal and 0 archived are not shown (--all)\n"
         );
+    }
+
+    // `list --<declared field> <value>` keeps the entries whose field holds the value, as `--tag`
+    // keeps tags; the flag may be written `--severity=high` and its value read without case.
+    // mutation: the field flags are read and dropped; the value is compared with case.
+    #[test]
+    fn list_filters_on_a_declared_field() {
+        let r = ranked_box();
+        let want = "2026-11-01-high-open  open  high  High open\n\
+                    2026-11-05-high-zombie  zombie  high  High zombie\n\
+                    4 live of 5 entries; 1 terminal and 0 archived are not shown (--all)\n";
+        for rest in [
+            &["--severity", "high"][..],
+            &["--severity=high"][..],
+            &["--severity", "HIGH"][..],
+        ] {
+            let out = list_of(&r, rest);
+            assert_eq!(out.code, 0, "{out:?}");
+            assert!(out.stdout.starts_with(want), "{rest:?}: {}", out.stdout);
+        }
+    }
+
+    // A value no entry holds names the field and the entries searched; a flag that is no declared
+    // field is ignored, and the note names the fields the box declares.
+    // mutation: an unknown flag filters everything out; the empty result names no field.
+    #[test]
+    fn list_names_what_a_field_filter_found_nothing_for() {
+        let r = ranked_box();
+        let out = list_of(&r, &["--severity", "urgent"]);
+        assert!(
+            out.stdout
+                .contains("no entry has severity urgent among the 4 entries searched"),
+            "{}",
+            out.stdout
+        );
+        let out = list_of(&r, &["--nope", "x"]);
+        assert!(out.stdout.contains("ignored --nope"), "{}", out.stdout);
+        assert!(out.stdout.contains("severity"), "{}", out.stdout);
+        assert!(out.stdout.contains("High open"), "{}", out.stdout);
     }
 
     #[test]

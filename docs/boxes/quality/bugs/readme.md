@@ -12,6 +12,7 @@ fields:
     - high
     - medium
     - low
+    required: true
   claimed_by:
     type: scalar
   unverified:

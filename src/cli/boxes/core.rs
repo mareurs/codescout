@@ -70,8 +70,8 @@ pub const CORE: &[CoreVerb] = &[
     },
     CoreVerb {
         name: "list",
-        usage: "codescout box <key> list [--status S] [--all] [--tag T] [--kind K]",
-        summary: "live entries: key, status, title; on a box that declares `rank`, `sink` or `hints` the rows carry rank values and ` — hint`; `rank` and `sink` order them (`rank` lists enum, number or date fields and created, status_since, revisit_by, closed; ascending is oldest, smallest or an enum's declared order, and a `-` prefix reverses it; a missing value sorts last); --tag T keeps the entries that carry the tag T in their frontmatter `tags`; --kind K keeps the entries of that kind (a comma list or a repeated flag, case ignored); `list` with a filter and no box key reads every live box, as `find` does; `box add` JSON, a box's own verb or `codescout doc update` sets tags",
+        usage: "codescout box <key> list [--status S] [--all] [--tag T] [--kind K] [--<field> V]",
+        summary: "live entries: key, status, title; on a box that declares `rank`, `sink` or `hints` the rows carry rank values and ` — hint`; `rank` and `sink` order them (`rank` lists enum, number or date fields and created, status_since, revisit_by, closed; ascending is oldest, smallest or an enum's declared order, and a `-` prefix reverses it; a missing value sorts last); --tag T keeps the entries that carry the tag T in their frontmatter `tags`; --kind K keeps the entries of that kind (a comma list or a repeated flag, case ignored); --<field> V keeps the entries whose declared readme field holds V (`--severity high`; a list field holds it as an element, case ignored); `list` with a filter and no box key reads every live box, as `find` does; `box add` JSON, a box's own verb or `codescout doc update` sets tags",
     },
     CoreVerb {
         name: "now",

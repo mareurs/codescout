@@ -891,7 +891,8 @@ pub fn render_entry(
     })
 }
 
-/// Render a new entry file, dated today. See [`render_entry`].
+/// Render a new entry file, dated today. See [`render_entry`]. A field the readme declares
+/// `required: true` must be set (and not null) here; no later write asks for it again.
 pub fn new_entry(
     schema: &CollectionSchema,
     collection_dir: &str,
@@ -900,6 +901,20 @@ pub fn new_entry(
     today: NaiveDate,
     actor: &str,
 ) -> Result<EntryFile, Vec<WriteProblem>> {
+    let missing: Vec<EntryProblem> = schema
+        .required_fields
+        .iter()
+        .filter(|name| input.fields.get(*name).is_none_or(Value::is_null))
+        .filter_map(|name| {
+            Some(EntryProblem::FieldRequired {
+                field: name.clone(),
+                expected: schema.fields.get(name)?.clone(),
+            })
+        })
+        .collect();
+    if !missing.is_empty() {
+        return Err(vec![WriteProblem::Invalid(missing)]);
+    }
     let terminal = schema
         .statuses
         .get(input.status.unwrap_or(&schema.initial_status))

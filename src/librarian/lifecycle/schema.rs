@@ -4,7 +4,7 @@
 //! finds, so an author fixes the whole schema in one pass. The typed `title` comes from the
 //! frontmatter's own field; every other schema key lives in `Frontmatter::extra`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
@@ -200,6 +200,8 @@ pub struct CollectionSchema {
     pub initial_status: String,
     pub key_style: KeyStyle,
     pub fields: BTreeMap<String, FieldType>,
+    /// The declared fields that carry `required: true`: a new entry must set each of them.
+    pub required_fields: BTreeSet<String>,
     pub owner: Option<String>,
     pub exit_when: Option<String>,
     pub writer: Option<String>,
@@ -590,6 +592,33 @@ fn parse_statuses(
         errs.push(SchemaError::NoTerminalStatus);
     }
     Some((declared, known))
+}
+
+/// The declared fields whose spec says `required: true`. `required` is a boolean; a spec of a field
+/// that was refused already is not read again.
+fn parse_required_fields(
+    fm: &Frontmatter,
+    declared: &BTreeMap<String, FieldType>,
+    errs: &mut Vec<SchemaError>,
+) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let Some(map) = present(fm, KEY_FIELDS).and_then(Value::as_object) else {
+        return out;
+    };
+    for (name, spec) in map.iter().filter(|(n, _)| declared.contains_key(*n)) {
+        match spec.get("required") {
+            None | Some(Value::Null) => {}
+            Some(Value::Bool(true)) => {
+                out.insert(name.clone());
+            }
+            Some(Value::Bool(false)) => {}
+            Some(_) => errs.push(malformed(
+                KEY_FIELDS,
+                format!("`required` of {name:?} must be true or false"),
+            )),
+        }
+    }
+    out
 }
 
 fn parse_fields(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> BTreeMap<String, FieldType> {
@@ -1121,6 +1150,7 @@ pub fn parse_schema(fm: &Frontmatter) -> Result<CollectionSchema, Vec<SchemaErro
     };
 
     let fields = parse_fields(fm, &mut errs);
+    let required_fields = parse_required_fields(fm, &fields, &mut errs);
     let owner = optional_string(fm, KEY_OWNER, &mut errs);
     let exit_when = optional_string(fm, KEY_EXIT_WHEN, &mut errs);
     let ended = parse_ended(fm, &mut errs);
@@ -1191,6 +1221,7 @@ pub fn parse_schema(fm: &Frontmatter) -> Result<CollectionSchema, Vec<SchemaErro
             initial_status,
             key_style,
             fields,
+            required_fields,
             owner,
             exit_when,
             writer,

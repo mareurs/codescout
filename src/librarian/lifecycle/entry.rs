@@ -298,6 +298,12 @@ pub enum EntryProblem {
     FieldUndeclared(String),
     #[error("field {field:?} does not fit its declared type ({expected})")]
     FieldType { field: String, expected: FieldType },
+    /// The readme declares the field `required: true` and a new entry has none. Raised at add only:
+    /// an entry written before the readme asked for the field stays valid without it.
+    #[error(
+        "field {field:?} is required by the collection readme and the entry has none ({expected})"
+    )]
+    FieldRequired { field: String, expected: FieldType },
     /// The entry's frontmatter does not parse as an entry, so there is no meta to check
     /// against the schema: every parse error, as `parse_entry` reported them.
     #[error("frontmatter is not an entry: {}", joined(.0))]

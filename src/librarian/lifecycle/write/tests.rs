@@ -160,6 +160,59 @@ fn invalid(problems: &[WriteProblem]) -> Vec<EntryProblem> {
         .unwrap_or_default()
 }
 
+/// The schema of `schema()` whose field `severity` is `required: true`.
+fn required_schema() -> CollectionSchema {
+    let yaml = SCHEMA_YAML.replace("values: [low, high]", "values: [low, high], required: true");
+    parse_schema(&fm(&format!("{yaml}key_style: dated\n"))).unwrap()
+}
+
+// A field the readme declares `required: true` is asked of a NEW entry only: `new_entry` refuses one
+// without it and names the field and its type, and an entry that already lacks it stays valid and
+// keeps every later write.
+// mutation: `new_entry` skips the check; `validate_entry` demands the field of every entry.
+#[test]
+fn a_required_field_is_demanded_at_add_and_of_no_existing_entry() {
+    let schema = required_schema();
+    let refused = new_entry(
+        &schema,
+        DIR,
+        None,
+        &input("friction", "No severity"),
+        d("2026-11-14"),
+        ACTOR,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            invalid(&refused).as_slice(),
+            [EntryProblem::FieldRequired { field, .. }] if field == "severity"
+        ),
+        "{refused:?}"
+    );
+    let mut with = input("friction", "With severity");
+    with.fields.insert("severity".into(), json!("high"));
+    new_entry(&schema, DIR, None, &with, d("2026-11-14"), ACTOR).unwrap();
+
+    let old = make(&input("friction", "Old one")).unwrap();
+    assert!(validate_entry(&schema, &meta(&old.text)).is_empty());
+    change_status(&old.text, &schema, "fixed", None, d("2026-11-15"), ACTOR).unwrap();
+}
+
+// `required` is a boolean; any other value is a readme error that names the field.
+// mutation: `required: maybe` reads as false.
+#[test]
+fn required_that_is_not_a_boolean_is_a_schema_error() {
+    let yaml = SCHEMA_YAML.replace(
+        "values: [low, high]",
+        "values: [low, high], required: maybe",
+    );
+    let errs = parse_schema(&fm(&format!("{yaml}key_style: dated\n"))).unwrap_err();
+    assert!(
+        errs.iter().any(|e| e.to_string().contains("severity")),
+        "{errs:?}"
+    );
+}
+
 #[test]
 fn a_new_entry_reads_back_clean() {
     let file = make(&input("friction", "Wrong default")).unwrap();
