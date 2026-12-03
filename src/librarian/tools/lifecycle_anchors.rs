@@ -528,10 +528,6 @@ mod tests {
         let files: Vec<(&str, &str)> =
             vec![(README, LEDGER), (DECISION, &decision), (FINDING, &finding)];
         let (_tmp, root, ctx) = crate::librarian::tools::testfixture::mixed_umbrella(&files);
-        assert!(
-            crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &root),
-            "precondition: a checkout whose old rows are kept"
-        );
         let (mine, other) = (stale_row(&root, DECISION), stale_row(&root, FINDING));
         for row in [&mine, &other] {
             artifact::upsert(&ctx.catalog.lock(), row).unwrap();

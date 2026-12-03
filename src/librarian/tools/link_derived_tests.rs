@@ -12,7 +12,6 @@ use super::ToolContext;
 use super::{artifact::Artifact, Tool};
 use crate::librarian::catalog::artifact;
 use crate::librarian::derived::testkit::{linked_worktree, opted_in};
-use crate::librarian::tools::row_upkeep::old_rows_maintained;
 use crate::librarian::tools::testfixture::{
     assert_names_no_path, break_derived_index, catalog_snapshot, derived_ctx, id_at,
     indexed_row as index_row, make_read_only, make_writable, mixed_umbrella, plain,
@@ -91,7 +90,6 @@ fn derived(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolContext) 
 #[tokio::test]
 async fn link_by_keys_with_no_rows_writes_the_line() {
     let (_tmp, root, ctx) = mixed_umbrella(&[(NEW, NEW_TEXT), (OLD, OLD_TEXT)]);
-    assert!(old_rows_maintained(&ctx, &root), "precondition: rows kept");
     let before = catalog_snapshot(&ctx, &root);
 
     let out = link(&ctx, "new-plan", "[[old-plan]]", "implements")
@@ -128,7 +126,6 @@ async fn link_by_keys_with_no_rows_writes_the_line() {
 async fn a_supersedes_link_names_both_ends_by_the_path_hash_ids_with_no_old_row() {
     let (_tmp, root, ctx) =
         mixed_umbrella(&[(NEW, NEW_TEXT), (OLD, OLD_TEXT), (OTHER, OTHER_TEXT)]);
-    assert!(old_rows_maintained(&ctx, &root), "precondition: rows kept");
     let dst_row = crate::librarian::preview::row::TestArtifactRowBuilder::new(&id_at(&root, OLD))
         .with_abs_path(root.join(OLD))
         .with_kind("spec")

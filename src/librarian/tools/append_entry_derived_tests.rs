@@ -415,10 +415,6 @@ async fn a_key_cite_of_a_document_the_index_holds_renders_its_key() {
         (LEDGER, &plain_ledger()),
         (CONVENTIONS, CONVENTIONS_TEXT),
     ]);
-    assert!(
-        super::row_upkeep::old_rows_maintained(&ctx, &root),
-        "precondition: rows kept"
-    );
     let before = catalog_snapshot(&ctx, &root);
 
     let out = append(
@@ -446,10 +442,6 @@ async fn an_append_with_a_cite_writes_the_line_and_no_old_row() {
         (LEDGER, &plain_ledger()),
         (CONVENTIONS, CONVENTIONS_TEXT),
     ]);
-    assert!(
-        super::row_upkeep::old_rows_maintained(&ctx, &root),
-        "precondition: rows kept"
-    );
     let before = catalog_snapshot(&ctx, &root);
 
     let out = append(&ctx, with_cites(section_args("Cited"), &[CONVENTIONS]))

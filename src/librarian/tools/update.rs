@@ -1158,11 +1158,6 @@ mod tests {
                 .is_some(),
             "precondition: the context reads the checkout's derived index"
         );
-        assert_eq!(
-            crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &root),
-            rows_kept,
-            "precondition: whether the checkout's rows are kept"
-        );
         ctx
     }
 

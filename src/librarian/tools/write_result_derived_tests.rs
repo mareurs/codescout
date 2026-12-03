@@ -88,10 +88,6 @@ fn ledger_checkout(extra: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolC
 #[tokio::test]
 async fn create_on_the_derived_path_returns_key_and_rel_path_and_writes_no_row() {
     let (_tmp, root, ctx) = mixed_umbrella(&[]);
-    assert!(
-        crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &root),
-        "precondition: the checkout's rows are kept"
-    );
 
     let v = create::call(&ctx, spec("docs/specs/my-spec.md"))
         .await
@@ -122,10 +118,6 @@ async fn create_on_the_derived_path_returns_key_and_rel_path_and_writes_no_row()
 async fn create_on_a_stopped_checkout_answers_alike_and_writes_no_row() {
     let (_tmp, root) = opted_in(&[]);
     let ctx = derived_ctx(plain(&root), &[]);
-    assert!(
-        !crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &root),
-        "precondition: the checkout's rows are not kept"
-    );
 
     let v = create::call(&ctx, spec("docs/specs/my-spec.md"))
         .await

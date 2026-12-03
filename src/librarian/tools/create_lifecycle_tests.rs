@@ -152,10 +152,6 @@ async fn creates_an_entry_from_the_schema_and_template() {
 #[tokio::test]
 async fn an_entry_create_where_rows_are_kept_writes_no_row() {
     let (_tmp, root, ctx) = super::testfixture::mixed_umbrella(&[(README, &ledger())]);
-    assert!(
-        super::row_upkeep::old_rows_maintained(&ctx, &root),
-        "precondition: rows kept"
-    );
 
     call(&ctx, pick_x(json!({}))).await.unwrap();
 

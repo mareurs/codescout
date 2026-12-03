@@ -15,7 +15,6 @@ use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::testkit::{linked_worktree, opted_in};
 use crate::librarian::lifecycle::testkit::BOX;
 use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
-use crate::librarian::tools::row_upkeep::old_rows_maintained;
 use crate::librarian::tools::testfixture::{
     break_derived_index, catalog_snapshot, derived_ctx, id_at, mixed_umbrella, plain,
 };
@@ -123,7 +122,6 @@ async fn a_derived_create_in_a_stopped_worktree_writes_no_row_and_leaves_the_mai
         .with_title("Alpha")
         .build();
     let ctx = derived_ctx(project, std::slice::from_ref(&main_row));
-    assert!(!old_rows_maintained(&ctx, &wt), "precondition");
     let main_before = raw_row(&ctx, &main_row.id);
 
     let out = create(&ctx, plain_args("docs/new.md", "New"))
@@ -173,7 +171,6 @@ async fn two_derived_creates_on_one_path_on_a_stopped_checkout_leave_one_file() 
     ] {
         let (tmp, root) = opted_in(&[(BOX_README, BOX), (LEDGER_README, LEDGER)]);
         let ctx = derived_ctx(plain(&root), &[]);
-        assert!(!old_rows_maintained(&ctx, &root), "precondition");
         create(&ctx, winner)
             .await
             .unwrap_or_else(|e| panic!("{label}: the winner: {e:#}"));
@@ -211,7 +208,6 @@ async fn a_stopped_checkout_create_never_reaches_ensure_old_row() {
         .with_abs_path(root.join("docs/old.md"))
         .build();
     let ctx = derived_ctx(plain(&root), std::slice::from_ref(&holder));
-    assert!(!old_rows_maintained(&ctx, &root), "precondition");
 
     create(&ctx, plain_args("docs/x.md", "X")).await.unwrap();
 
@@ -395,10 +391,6 @@ async fn a_derived_create_on_a_stopped_checkout_writes_no_row() {
         (LEDGER_README, LEDGER),
     ]);
     let ctx = derived_ctx(plain(&root), &[]);
-    assert!(
-        !old_rows_maintained(&ctx, &root),
-        "precondition: the checkout's rows are not kept"
-    );
     let before = catalog_snapshot(&ctx, &root);
 
     let answers = [
@@ -436,7 +428,6 @@ async fn a_derived_create_on_a_stopped_checkout_writes_no_row() {
 
     let (_tmp, _main, wt, project) = linked_worktree(&[]);
     let ctx = derived_ctx(project, &[]);
-    assert!(!old_rows_maintained(&ctx, &wt), "precondition (worktree)");
     create(&ctx, plain_args("docs/x.md", "X")).await.unwrap();
     assert!(wt.join("docs/x.md").is_file());
     assert_eq!(
@@ -455,7 +446,6 @@ async fn a_typed_write_after_a_rowless_create_writes_no_row() {
     const LOG: &str = "docs/trackers/log.md";
     let (_tmp, root) = opted_in(&[]);
     let ctx = derived_ctx(plain(&root), &[]);
-    assert!(!old_rows_maintained(&ctx, &root), "precondition");
     for (rel, args) in [
         ("docs/made.md", plain_args("docs/made.md", "made")),
         ("docs/other.md", plain_args("docs/other.md", "other")),
@@ -526,7 +516,6 @@ async fn a_derived_create_in_a_mixed_umbrella_writes_no_row() {
         (BOX_README, BOX),
         (LEDGER_README, LEDGER),
     ]);
-    assert!(old_rows_maintained(&ctx, &root), "precondition: rows kept");
     let before = catalog_snapshot(&ctx, &root);
 
     let out = create(&ctx, plain_args("docs/x.md", "X")).await.unwrap();

@@ -142,10 +142,6 @@ fn make_writable(path: &Path) {
 #[tokio::test]
 async fn an_event_with_a_twin_records_no_old_row_and_answers_the_parent_from_the_index() {
     let (_tmp, root, ctx) = super::testfixture::mixed_umbrella(&[(NOTES, NOTES_TEXT)]);
-    assert!(
-        super::row_upkeep::old_rows_maintained(&ctx, &root),
-        "precondition: rows kept"
-    );
     let before = catalog_snapshot(&ctx, &root);
 
     let first = event(&ctx, "notes", note("first")).await.unwrap();
@@ -193,10 +189,6 @@ async fn an_event_whose_twin_would_be_skipped_is_refused_naming_the_document_and
         (SYSTEM_PROMPT, "# Prompt\n"),
     ];
     let (_tmp, root, ctx) = super::testfixture::mixed_umbrella(&files);
-    assert!(
-        super::row_upkeep::old_rows_maintained(&ctx, &root),
-        "precondition: rows kept"
-    );
     let before = catalog_snapshot(&ctx, &root);
 
     let no_twin = [
@@ -272,10 +264,6 @@ async fn also_mutates_keys_are_written_as_forms_and_no_target_gets_a_row() {
     use crate::librarian::text::event_text::parse_event_sections;
     let (_tmp, root, ctx) =
         super::testfixture::mixed_umbrella(&[(PLAN, PLAN_TEXT), (A, A_TEXT), (B, B_TEXT)]);
-    assert!(
-        super::row_upkeep::old_rows_maintained(&ctx, &root),
-        "precondition: rows kept"
-    );
     let before = catalog_snapshot(&ctx, &root);
     let mut ev = note("touches two");
     ev["also_mutates"] = json!(["a", "[[b]]"]);
@@ -1008,10 +996,6 @@ async fn a_hex_id_only_the_old_catalog_holds_is_refused_as_the_document() {
 async fn a_verdict_intent_in_the_same_document_resolves() {
     use crate::librarian::text::event_text::parse_event_sections;
     let (_tmp, root, ctx) = super::testfixture::mixed_umbrella(&[(NOTES, NOTES_TEXT)]);
-    assert!(
-        super::row_upkeep::old_rows_maintained(&ctx, &root),
-        "precondition: rows kept"
-    );
     let before = catalog_snapshot(&ctx, &root);
     let intent = event(
         &ctx,

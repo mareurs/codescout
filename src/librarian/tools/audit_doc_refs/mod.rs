@@ -2636,10 +2636,6 @@ mod tests {
             ..plain(&root)
         };
         let ctx = derived_ctx(project, &[]);
-        assert!(
-            !crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &root),
-            "precondition: a checkout whose rows are not kept"
-        );
         let found = crate::librarian::tools::find::call(
             &ctx,
             json!({

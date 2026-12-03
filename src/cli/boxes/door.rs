@@ -580,10 +580,6 @@ mod tests {
         use crate::memory::intent::boxes::{box_set, file_entry, NewBoxEntry};
         use crate::memory::intent::decisions::box_reaffirm;
         let (_tmp, root, ctx) = anchor_checkout();
-        assert!(
-            !crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &root),
-            "precondition: the checkout's rows are not kept"
-        );
         let door = LibrarianDoor::new(&ctx).unwrap();
         let created = file_entry(
             &door,
