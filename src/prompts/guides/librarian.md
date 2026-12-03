@@ -1,6 +1,6 @@
 # Librarian & Artifact Guide
 
-Artifacts are Markdown files indexed by the librarian catalog. Use `get_guide("box")`
+Artifacts are Markdown files indexed by each checkout's derived index. Use `get_guide("box")`
 for box workflows and citation syntax.
 
 ---
@@ -11,7 +11,7 @@ for box workflows and citation syntax.
 
 Every artifact is a markdown file with YAML frontmatter: `id`, `kind` (`spec`, `plan`,
 `adr`, `tracker` or any custom value), `status`, `title`, `owners`, `tags`, `topic`. The file
-is the source of truth and the catalog an index rebuilt from it; a link or an event is a line or
+is the source of truth and the derived index is rebuilt from it; a link or an event is a line or
 a section of the file.
 
 - Name a document by its `key` (or `[[key]]`); a 16-hex id is refused. Responses give `key` and
@@ -154,10 +154,10 @@ At `umbrella` and `all` scope `find`, `context` and `workspace_state_at` read th
 | `workspace_state_at` | Every artifact as of a commit or timestamp. |
 | `audit_doc_refs` | Lints markdown for stale code refs (paths, symbols, links, line refs) into an `audit_issues` tracker. |
 | `legibility_scan` | Ranks refactor candidates from tool-call friction and the symbol index. `write=true` is refused. |
-| `doctor` | Read-only checks over each checkout's derived index: keys, augmentation sidecars, statement validity, bug records. `fix=` repairs. |
+| `doctor` | Read-only checks over each checkout's derived index: keys, augmentation sidecars, statement validity, bug records. `fix=export_augmentations` writes sidecars. |
 | `audit_log` | Who changed which catalog row, and when (`unknown` is an unidentified writer). It also reads other hosts' committed shards in `.codescout/audit/`; `export=true` writes this host's shard, which you commit. |
 
-### doctor repairs — what each `fix=` mode does
+### doctor repairs — the one `fix=` mode, and the report's scope
 <!-- serves: librarian.doctor -->
 
 What the `fix` schema does not say:
@@ -290,7 +290,7 @@ delete of a file git never held destroys its only copy.
 
 | Mistake | Fix |
 |---------|-----|
-| `librarian(action="find")` | `doc(action="find")`: `doc` acts on documents, `librarian` on the whole catalog |
+| `librarian(action="find")` | `doc(action="find")`: `doc` acts on documents, `librarian` on the whole workspace |
 | `doc(...)` without `action` | Every `doc` call names its `action` |
 | `filter={"eq":{"field":"kind","value":"tracker"}}` | `filter={"kind":{"eq":"tracker"}}`: a leaf is `{field:{op:value}}` |
 | `read_file` or `git mv` on a tracker | `doc(action="get")`, `doc(action="move")` |

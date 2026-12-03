@@ -181,11 +181,10 @@ never corrupt; do not assume every path-looking field in a response is
 relative). It never touches file content, shell output, prose, or error
 text — all byte-faithful. Root-valued fields (`cwd`,
 `git_root`, `new_root`, `old_root`, `project_root`, `repo_root`, `root`)
-stay absolute — they are the anchor the rest resolve against. The catalog
-itself always stores absolute paths; this is a display-time transform,
-not a change to what's on disk.
+stay absolute — they are the anchor the rest resolve against. This is a
+display-time transform, not a change to what's on disk.
 
-To check a path against catalog state, read the value straight from the
+To compare a path, read the value straight from the
 response — an allowlisted path field is relative, a root field absolute,
 and content is verbatim. **Relativization never rewrites `run_command`
 output**, so a path literal in shell output survives byte for byte.

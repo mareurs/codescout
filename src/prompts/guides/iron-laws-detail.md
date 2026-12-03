@@ -231,7 +231,7 @@ heading-addressed items (`heading`+`action`) and plain items
 
 **A ledger is refused regardless of which grammar or write
 path is used** — a document whose frontmatter declares an `entry_prefix`.
-A file with only an `id:`, a catalog row or an augmentation marker is not
+A file with only an `id:` or an augmentation marker is not
 refused; the path alone decides nothing. *Every*
 `edit_file` write path refuses
 those: a direct write bypasses `doc(update)`, so the body-shrink guard

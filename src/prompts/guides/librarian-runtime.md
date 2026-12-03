@@ -1,7 +1,7 @@
 # Librarian Runtime & Operational Reference
 
-What a live librarian does that no single call shows: scope hints, where catalog state
-lives, the vector cache and classifier rules. The artifact model, filters and
+What a live librarian does that no single call shows: scope hints, where state lives, the
+vector cache and classifier rules. The artifact model, filters and
 write rules are in the [Librarian & Artifact Guide](librarian.md).
 
 ## Default scope details
@@ -32,25 +32,25 @@ worktree rules and the `augment` refusal: see [Opted-in checkout](librarian.md#o
 Every `doc` write on an opted-in checkout holds `.codescout/checkout.lock` for the
 whole call.
 
-## Where catalog state lives (and what is *not* in the repo)
+## Where state lives (and what is *not* in the repo)
 
-The catalog is one SQLite file, `librarian/catalog.db` under the platform data directory
-(`~/.local/share/librarian/catalog.db` on Linux, `/tmp/librarian/catalog.db` without one), or
-wherever `LIBRARIAN_DB` points. It is machine-local and not in the repository; a teammate who
-clones the project gets only the markdown.
+Each opted-in checkout's derived index and vectors sidecar sit under its `.codescout/`, are
+gitignored, and are rebuilt from the committed files. The old machine-local catalog,
+`librarian/catalog.db` under the platform data directory or wherever `LIBRARIAN_DB` points, holds
+the audit trail (`librarian(action="audit_log")`, the `audit` block of a `doctor` report, the
+shard `reindex` exports) and is read by `doctor(fix="export_augmentations")`.
 
 | State | Source of truth | Rebuilt from disk? |
 |---|---|---|
-| Artifact rows (frontmatter, body text) | the `.md` file | Yes: every read takes them from the file |
-| Augmentation **shape** (`prompt`, `params_schema`, `entry_collection`, `append_mode`, `history_cap`) | the sidecar file under `docs/augmentations/`, declared by `expects_augmentation:` and authored by hand | Yes: every use reads the committed sidecar; `librarian(action="doctor", fix="export_augmentations")` writes a missing sidecar from an augmentation this catalog still holds |
-| Augmentation **params** (the live rows) | the catalog only | No: params churn, and committing them would bring back the params-vs-body drift the sidecar avoids |
+| Documents (frontmatter, body text, links, events) | the `.md` file | Yes: every read refreshes the derived index from the files |
+| Augmentation **shape** (`prompt`, `params_schema`, `entry_collection`, `append_mode`, `history_cap`) | the sidecar file under `docs/augmentations/`, declared by `expects_augmentation:` and authored by hand | Yes: every use reads the committed sidecar; `librarian(action="doctor", fix="export_augmentations")` writes a missing sidecar from an augmentation the old catalog on this machine still holds |
 
 - `doc(action="augment")` writes nothing: the sidecar under `docs/augmentations/` is a file you
   write and commit, and `create` refuses `augment` for the same reason.
-- `reindex` never touches an augmentation. A tracker cloned from the repository comes with its
-  shape and no rows; params never travel.
-- A file deleted and recreated gets a new `id` and orphans its augmentation. Relocate a file
-  with `doc(action="move")`, a rename: its `expects_augmentation:` declaration goes with it.
+- `reindex` never touches an augmentation. Codescout writes no augmentation params: repeating
+  rows live in a box.
+- Relocate a file with `doc(action="move")`, a rename: its `expects_augmentation:` declaration
+  goes with it.
 
 **Vectors have a cache of their own**, `vector-cache.db` beside the catalog: one file per
 user, shared by every repo, worktree and profile that uses that directory (`LIBRARIAN_DB`

@@ -356,7 +356,7 @@ impl GuideIndex {
     /// lets a `serves:` declaration compete with a tool's own result-based
     /// topic heuristic instead of sitting unreachable behind it: `librarian.md`
     /// § *doctor repairs* declares `librarian.doctor`, while every `doctor` scan
-    /// of a real catalog names tracker paths and so routes
+    /// of a real checkout names tracker paths and so routes
     /// `LibrarianAdapter::relevant_guide_topic` to `tracker-conventions`.
     ///
     /// Returning a topic here does NOT mean it wins. The caller tries the
