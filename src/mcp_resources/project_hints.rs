@@ -17,6 +17,10 @@ pub struct ProjectHints {
     /// Primary language detected from a manifest file (rust, typescript, etc.).
     /// `None` if no recognised manifest exists at the project root.
     pub primary_language: Option<String>,
+    /// `true` when the language scan stopped at its file or visit cap, so `primary_language`
+    /// comes from a prefix of the tree and may be wrong. Absent from the JSON when `false`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub language_scan_partial: bool,
     /// Filename of the manifest that drove detection (e.g. `Cargo.toml`).
     pub manifest: Option<String>,
     /// Entry-point files that actually exist on disk (capped at 3).
@@ -41,8 +45,8 @@ pub fn probe_project_hints(project_root: &Path, memories: &[String]) -> ProjectH
     // Python repo keeping package.json for tooling) was mislabeled. Manifest
     // language is the fallback when no source files are found.
     // (2026-06-03-project-languages-from-manifest-not-files)
-    let primary_language = crate::workspace::dominant_language(project_root)
-        .or_else(|| info.as_ref().map(|m| m.language.to_string()));
+    let (dominant, language_scan_partial) = crate::workspace::dominant_language(project_root);
+    let primary_language = dominant.or_else(|| info.as_ref().map(|m| m.language.to_string()));
     let (manifest, entry_points, build_commands) = match &info {
         Some(m) => (
             Some(m.manifest.to_string()),
@@ -53,6 +57,7 @@ pub fn probe_project_hints(project_root: &Path, memories: &[String]) -> ProjectH
     };
     ProjectHints {
         primary_language,
+        language_scan_partial,
         manifest,
         entry_points,
         build_commands,

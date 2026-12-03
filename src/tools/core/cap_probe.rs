@@ -998,22 +998,27 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
         ),
     },
     ProbeRow {
+        // BOUND (the condition `probed_rows_cite_a_real_test` cannot check): the cited test
+        // fills `FILE_CAP` 1000 with `.rs` files and leaves `z.py` over; the exactness test
+        // `a_scan_that_reaches_every_file_before_the_cap_is_not_partial` pins the boundary
+        // (999 + `z.py` is whole). The marker is a field of `project_hints` in the activation
+        // response, written by production in `probe_project_hints`. Mutation: killed.
         id: "workspace.scan_files",
-        coverage: Coverage::NoMarker {
-            reason: "the scan stops after 1000 source files in sorted path order and returns \
-                     the languages of that prefix with no flag: a tree with more source \
-                     files ranks by its first 1000, so the caller reads a partial count as \
-                     the answer (the wrong primary language of the reported friction)",
-            bug: "docs/boxes/quality/bugs/2026-12-01-scan-languages-by-dominance-stops-at-its-source-file-cap-and.md",
+        coverage: Coverage::Probed {
+            marker: Marker::JsonPath("$.language_scan_partial"),
+            mutation: Mutation::Killed,
+            cited_test: "a_scan_cut_by_the_file_cap_says_so_in_the_project_hints",
         },
     },
     ProbeRow {
+        // BOUND (the condition `probed_rows_cite_a_real_test` cannot check): the cited test
+        // writes 20_001 unrecognised files ahead of one `.rs` file, one over `VISIT_CAP`
+        // 20_000. Same marker as `workspace.scan_files`. Mutation: killed.
         id: "workspace.scan_visits",
-        coverage: Coverage::NoMarker {
-            reason: "the scan stops after 20_000 visited entries and returns what it has with \
-                     no flag: 20_001 unrecognised files ahead of a source file give an empty \
-                     language list for a tree that holds source",
-            bug: "docs/boxes/quality/bugs/2026-12-01-scan-languages-by-dominance-stops-at-its-source-file-cap-and.md",
+        coverage: Coverage::Probed {
+            marker: Marker::JsonPath("$.language_scan_partial"),
+            mutation: Mutation::Killed,
+            cited_test: "language_scan_stops_after_the_visit_cap_on_a_tree_of_unrecognised_files",
         },
     },
     // -- src/librarian/derived/chunk.rs --

@@ -209,7 +209,8 @@ pub fn discover_projects(
     // dirs (empty scan) keep their manifest langs unchanged.
     // (2026-06-03-project-languages-from-manifest-not-files)
     for p in &mut found {
-        let dominance = scan_languages_by_dominance(&workspace_root.join(&p.relative_root));
+        let dominance =
+            scan_languages_by_dominance(&workspace_root.join(&p.relative_root)).languages;
         if !dominance.is_empty() {
             p.languages = merge_languages(dominance, &p.languages);
         }
@@ -309,7 +310,7 @@ pub fn merge_declared_projects(
         }
 
         let languages = if entry.languages.is_empty() {
-            scan_languages_by_dominance(&workspace_root.join(&relative_root))
+            scan_languages_by_dominance(&workspace_root.join(&relative_root)).languages
         } else {
             entry.languages.clone()
         };
@@ -355,12 +356,22 @@ fn names_the_workspace_root(raw: &str) -> bool {
             .all(|part| part.is_empty() || part == ".")
 }
 
+/// What [`scan_languages_by_dominance`] found, and whether a bound ended the walk.
+pub(crate) struct LanguageScan {
+    /// Source languages, most files first.
+    pub languages: Vec<String>,
+    /// `true` when the file cap or the visit cap ended the walk with entries left, so the
+    /// ranking comes from a prefix of the tree (sorted path order) and may name the wrong
+    /// dominant language, or none.
+    pub truncated: bool,
+}
+
 /// Source languages in `dir`, ordered by file-count dominance (most files
 /// first). Bounded — `discover_projects` runs on every `Agent::new` / activate,
 /// so the walk is depth- and count-capped and gitignore-aware. Ties broken
-/// alphabetically for deterministic output.
+/// alphabetically for deterministic output. `truncated` says that a count cap ended the walk.
 /// (2026-06-03-project-languages-from-manifest-not-files)
-pub(crate) fn scan_languages_by_dominance(dir: &Path) -> Vec<String> {
+pub(crate) fn scan_languages_by_dominance(dir: &Path) -> LanguageScan {
     // cap-class: RESULT_CAP workspace.scan_depth — probed
     const MAX_DEPTH: usize = 6;
     // cap-class: RESULT_CAP workspace.scan_files — probed
@@ -378,8 +389,11 @@ pub(crate) fn scan_languages_by_dominance(dir: &Path) -> Vec<String> {
         .sort_by_file_name(|a, b| a.cmp(b))
         .build();
     let mut scanned = 0usize;
+    let mut truncated = false;
     for (visited, entry) in walker.flatten().enumerate() {
         if scanned >= FILE_CAP || visited >= VISIT_CAP {
+            // An entry is left: the walk yielded one more after the cap was reached.
+            truncated = true;
             break;
         }
         if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
@@ -401,16 +415,23 @@ pub(crate) fn scan_languages_by_dominance(dir: &Path) -> Vec<String> {
     }
     let mut pairs: Vec<(&'static str, usize)> = counts.into_iter().collect();
     pairs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-    pairs.into_iter().map(|(l, _)| l.to_string()).collect()
+    LanguageScan {
+        languages: pairs.into_iter().map(|(l, _)| l.to_string()).collect(),
+        truncated,
+    }
 }
 
 /// The dominant programming language in `dir` for `primary_language`, skipping
-/// documentation/markup kinds that should never be a project's primary language.
-pub(crate) fn dominant_language(dir: &Path) -> Option<String> {
+/// documentation/markup kinds that should never be a project's primary language, and whether
+/// a count cap cut the scan short (see [`LanguageScan::truncated`]).
+pub(crate) fn dominant_language(dir: &Path) -> (Option<String>, bool) {
     const SKIP: &[&str] = &["markdown"];
-    scan_languages_by_dominance(dir)
+    let scan = scan_languages_by_dominance(dir);
+    let language = scan
+        .languages
         .into_iter()
-        .find(|l| !SKIP.contains(&l.as_str()))
+        .find(|l| !SKIP.contains(&l.as_str()));
+    (language, scan.truncated)
 }
 
 /// Merge file-dominance languages (ordered, most files first) with
@@ -1015,22 +1036,62 @@ mod tests {
             fs::write(docs.join(format!("n{i}.md")), "# n").unwrap();
         }
         assert_eq!(
-            dominant_language(dir.path()).as_deref(),
+            dominant_language(dir.path()).0.as_deref(),
             Some("rust"),
             "languages: {:?}",
-            scan_languages_by_dominance(dir.path())
+            scan_languages_by_dominance(dir.path()).languages
         );
         // The field the activation response shows (the reported friction: "primary
         // language python for this Rust repository").
         let hints = crate::mcp_resources::project_hints::probe_project_hints(dir.path(), &[]);
         assert_eq!(hints.primary_language.as_deref(), Some("rust"));
+        assert!(!hints.language_scan_partial);
+    }
+
+    /// `n` files named `a{i}.rs`, then one `z.py`, in a fresh directory.
+    fn tree_of_rust_files_then_one_python_file(n: usize) -> tempfile::TempDir {
+        let dir = tempdir().unwrap();
+        for i in 0..n {
+            fs::write(dir.path().join(format!("a{i:04}.rs")), "fn f() {}").unwrap();
+        }
+        fs::write(dir.path().join("z.py"), "x = 1").unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_scan_cut_by_the_file_cap_says_so_in_the_project_hints() {
+        // 1000 source files fill the cap; `z.py` is the entry left over, so the ranking
+        // comes from a prefix of the tree.
+        let dir = tree_of_rust_files_then_one_python_file(1000);
+        let scan = scan_languages_by_dominance(dir.path());
+        assert!(scan.truncated);
+        assert_eq!(scan.languages, vec!["rust".to_string()]);
+        let hints = crate::mcp_resources::project_hints::probe_project_hints(dir.path(), &[]);
+        let v = serde_json::to_value(&hints).unwrap();
+        assert_eq!(v["language_scan_partial"], serde_json::json!(true));
+    }
+
+    #[test]
+    fn a_scan_that_reaches_every_file_before_the_cap_is_not_partial() {
+        // 999 source files and `z.py` make 1000: the cap is reached by the last entry and
+        // nothing is left over, so the scan is whole and the field is absent.
+        let dir = tree_of_rust_files_then_one_python_file(999);
+        let scan = scan_languages_by_dominance(dir.path());
+        assert!(!scan.truncated);
+        assert_eq!(
+            scan.languages,
+            vec!["rust".to_string(), "python".to_string()]
+        );
+        let hints = crate::mcp_resources::project_hints::probe_project_hints(dir.path(), &[]);
+        let v = serde_json::to_value(&hints).unwrap();
+        assert!(v.get("language_scan_partial").is_none(), "{v}");
     }
 
     #[test]
     fn language_scan_stops_after_the_visit_cap_on_a_tree_of_unrecognised_files() {
         // 20_001 unrecognised files sort before the one source file: the scan must
         // end at its visit cap without reaching it. Without that bound the tree
-        // would be walked to the end and report rust.
+        // would be walked to the end and report rust. The scan says it was cut.
         let dir = tempdir().unwrap();
         let junk = dir.path().join("a_junk");
         fs::create_dir_all(&junk).unwrap();
@@ -1040,10 +1101,12 @@ mod tests {
         let src = dir.path().join("b_src");
         fs::create_dir_all(&src).unwrap();
         fs::write(src.join("m.rs"), "fn main() {}").unwrap();
-        assert_eq!(
-            scan_languages_by_dominance(dir.path()),
-            Vec::<String>::new()
-        );
+        let scan = scan_languages_by_dominance(dir.path());
+        assert_eq!(scan.languages, Vec::<String>::new());
+        assert!(scan.truncated);
+        let hints = crate::mcp_resources::project_hints::probe_project_hints(dir.path(), &[]);
+        let v = serde_json::to_value(&hints).unwrap();
+        assert_eq!(v["language_scan_partial"], serde_json::json!(true));
     }
 
     #[test]
@@ -1781,7 +1844,7 @@ mod tests {
             "manifest lang retained as fallback: {:?}",
             langs
         );
-        assert_eq!(dominant_language(dir.path()).as_deref(), Some("python"));
+        assert_eq!(dominant_language(dir.path()).0.as_deref(), Some("python"));
     }
 }
 /// A discovered sub-project's sibling manifests are repository content: any of them can be a link

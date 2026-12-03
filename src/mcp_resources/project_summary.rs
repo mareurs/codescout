@@ -68,7 +68,7 @@ fn detect_primary_language(
     // Prefer the dominant language by file count (skips markdown); the build
     // manifest and configured list are only fallbacks when the directory has no
     // source files. (2026-06-03-project-languages-from-manifest-not-files)
-    if let Some(dom) = crate::workspace::dominant_language(project_root) {
+    if let (Some(dom), _) = crate::workspace::dominant_language(project_root) {
         return Some(dom);
     }
 

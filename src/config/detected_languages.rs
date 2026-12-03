@@ -28,7 +28,7 @@ pub(super) fn fill_absent_languages(merged: &mut toml::Value, root: &Path) {
     if project.contains_key("languages") {
         return;
     }
-    let detected = crate::workspace::scan_languages_by_dominance(root);
+    let detected = crate::workspace::scan_languages_by_dominance(root).languages;
     project.insert(
         "languages".to_string(),
         toml::Value::Array(detected.into_iter().map(toml::Value::String).collect()),
