@@ -292,6 +292,42 @@ async fn link_scan_in_a_linked_worktree_names_the_key_of_a_main_checkout_id() {
     );
 }
 
+/// In a linked-worktree session a document's own id is the hash of its path in the worktree or in
+/// the main checkout: either one quoted in the document itself is the self-citation carve-out, not
+/// a `hex_id` (E4d-P8).
+// mutation: hash the own id at the main checkout's root alone.
+#[tokio::test]
+async fn link_scan_in_a_linked_worktree_skips_a_documents_own_id_at_either_root() {
+    let (_tmp, main, wt, project) =
+        crate::librarian::derived::testkit::linked_worktree(&[("docs/target.md", "# Target\n")]);
+    let (wt_own, main_own) = (id_at(&wt, "docs/a.md"), id_at(&main, "docs/a.md"));
+    std::fs::write(
+        wt.join("docs/a.md"),
+        format!("# A\n\nMine {wt_own} and {main_own}.\n"),
+    )
+    .unwrap();
+    let ctx = derived_ctx(project, &[]);
+
+    let out = super::call(&ctx, json!({})).await.unwrap();
+
+    assert_eq!(out["legacy_forms"]["items"], json!([]), "{out:#}");
+}
+
+/// `counts.rests_on_unresolvable` counts the unresolved citations written on a `**Rests on:**`
+/// line (edge `rel` `rests_on`): one there, and not the unresolved citation of a plain line.
+// mutation: make the count a constant 0; count every unresolved citation.
+#[tokio::test]
+async fn an_unresolved_rests_on_citation_counts_in_rests_on_unresolvable() {
+    let text = "# A\n\n**Rests on:** [[nokey]]\n\nPlain [[other-missing]].\n";
+    let (_tmp, root) = opted_in(&[("docs/a.md", text)]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let out = super::call(&ctx, json!({})).await.unwrap();
+
+    assert_eq!(out["counts"]["dangling"], json!(2), "{out:#}");
+    assert_eq!(out["counts"]["rests_on_unresolvable"], json!(1), "{out:#}");
+}
+
 /// E4d-R5: the derived report reads one checkout's index, so a wider scope is refused rather than
 /// answered for the checkout alone (a narrowed answer would read as a complete one).
 // mutation: serve the checkout for any scope.

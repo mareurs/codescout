@@ -20,7 +20,9 @@
 //! null where that key is shared or several documents have the stem.
 //!
 //! A 16-hex id is a `hex_id` whatever it names (K7: no instrument of this checkout can call one
-//! dead), except the document's own id, which is skipped (the self-citation carve-out, E4d-P8,
+//! dead), except the document's own id (the hash of its path at the git root or, in a
+//! linked-worktree session, at the main checkout), which is skipped (the self-citation carve-out,
+//! E4d-P8,
 //! `legacy_id_verdict`). Its item names the grammar form to use (`cite_as`): the `[[key]]` of the
 //! document of this checkout whose path the id is the hash of, at the git root or, in a
 //! linked-worktree session, at the main checkout (`audit_doc_refs::rel_paths_of_ids`), where the
@@ -96,7 +98,10 @@ pub(super) async fn report(
     let main_root = project.main_root.clone();
     read_fresh(project, move |fresh| {
         let ids = LegacyIds {
-            own: OldIds::for_root(main_root.as_deref().unwrap_or(&git_root)),
+            own: std::iter::once(git_root.as_path())
+                .chain(main_root.as_deref())
+                .map(OldIds::for_root)
+                .collect(),
             main_root: main_root.as_deref(),
         };
         build(&fresh.conn, &git_root, &door, &ids, window)
@@ -104,11 +109,11 @@ pub(super) async fn report(
     .await
 }
 
-/// How the report reads 16-hex ids: `own` gives each document's own id (the self-citation
-/// carve-out), and `main_root`, the main checkout of a linked-worktree session, is a second root
-/// whose paths the prose's ids were minted at.
+/// How the report reads 16-hex ids: `own` gives each document's own ids (the self-citation
+/// carve-out), the hash of its path at the git root and, in a linked-worktree session, at the main
+/// checkout; `main_root` is that second root, whose paths the prose's ids were minted at.
 struct LegacyIds<'a> {
-    own: OldIds,
+    own: Vec<OldIds>,
     main_root: Option<&'a Path>,
 }
 
@@ -320,7 +325,7 @@ fn legacy_forms(
     documents: &[(String, Option<String>)],
     git_root: &Path,
     door: &ReadDoor,
-    ids: &OldIds,
+    own: &[OldIds],
 ) -> (Vec<LegacyHit>, usize) {
     let paths: BTreeSet<&str> = documents.iter().map(|(p, _)| p.as_str()).collect();
     // File stem -> the documents with that stem: a `<stem>:TOKEN` names a document only where its
@@ -343,7 +348,7 @@ fn legacy_forms(
             .map(|s| s.range)
             .filter(|r| text.get(r.clone()).is_some_and(|t| t.starts_with("[[")))
             .collect();
-        let own_id = ids.id_for(rel_path);
+        let own_ids: Vec<String> = own.iter().map(|ids| ids.id_for(rel_path)).collect();
         let mut here: Vec<LegacyHit> = Vec::new();
         for span in extract::citation_spans(&text) {
             if span.in_code {
@@ -361,9 +366,9 @@ fn legacy_forms(
             }
             let mut target = None;
             let counted = match span.kind {
-                CitationKind::ArtifactId => {
-                    legacy_id_verdict(&span.raw, &own_id) != Verdict::Resolved
-                }
+                CitationKind::ArtifactId => own_ids
+                    .iter()
+                    .all(|own_id| legacy_id_verdict(&span.raw, own_id) != Verdict::Resolved),
                 CitationKind::RelPathLink => {
                     target = linked_document(rel_path, &span.raw, &paths);
                     target.is_some()
