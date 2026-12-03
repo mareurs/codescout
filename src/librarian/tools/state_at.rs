@@ -254,9 +254,8 @@ fn committed_at_head(
 
 /// The document's freshness now on the derived path (E4b2-R5): `Superseded` when its status now is
 /// `superseded`, else `freshness::compute` over the current index's event sections (a
-/// `superseded_by` section anywhere in the history, the latest `reviewed`) and the file's mtime on disk, with no commit distance. `get` also passes
-/// `commits_behind_head` (its provenance's distance from `HEAD`), so `get` can say `stale` where
-/// this says `fresh`.
+/// `superseded_by` section anywhere in the history, the latest `reviewed`) and the file's mtime on
+/// disk, with no commit distance, as `get` computes it.
 pub(crate) fn freshness_now(
     fresh: &Fresh,
     rel_path: &str,

@@ -272,11 +272,6 @@ impl Tool for Artifact {
                     "description": "get: filter links by direction (default: both)"
                 },
                 "links_rel": { "type": "string", "description": "get: filter links to this rel type" },
-                "include_observations": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "get: include observation rows recorded against the document (default false)."
-                },
                 "full": { "type": "boolean", "default": false, "description": "get: include full body" },
                 "heading": { "type": "string", "description": "get: fetch one section by heading" },
                 "occurrence": { "type": "integer", "minimum": 1, "description": "get: 1-indexed selector when `heading` matches several sections. Omitted, an ambiguous heading returns body_meta.heading_ambiguous naming each match's line." },
@@ -1123,7 +1118,8 @@ pub(crate) mod tests {
             // refusal names, `graft`'s three (`from_id`, `into_id`, `force`) left with the
             // action, and `gather`, `list_stale` and `commit_refresh` took four more with them.
             // `augment.render_template` took one more on 2026-11-28, and the read is 89.
-            89,
+            // `get.include_observations` left on 2026-12-03 (K5): 88.
+            88,
             // Pinned from `sweep`'s own `unlabelled`, read 2026-10-05: nothing is skipped for want
             // of a label here, so a key that loses its `<action>:` prefix reds this call.
             &[],

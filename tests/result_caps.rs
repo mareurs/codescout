@@ -152,12 +152,12 @@
 //!   src/librarian/preview/plan.rs, src/librarian/preview/spec.rs) …`. The
 //!   refusal `resolve_cited_test` was written for, fired by the corpus that
 //!   motivated it.
-//! - the marker is not asserted → delete `assert!(text.ends_with('…'));` from
-//!   `src/librarian/preview/memory.rs:147`, the cited test, leaving it
-//!   compiling and green → `preview.observation_text: cited_test
-//!   "observation_text_truncated_to_limit" exists but its body does not assert
-//!   marker TextContains("…")`. This is the drift the citation mechanism
-//!   exists for, driven from the TEST side rather than the row side.
+//! - the marker is not asserted → delete the `text.contains("@tool_")` assertion
+//!   from `src/tools/core/tests.rs:1023-1026`, the cited test, leaving it
+//!   compiling and green → `tool_output.inline_tokens: cited_test
+//!   "call_content_buffers_at_token_threshold" exists but its body does not
+//!   assert marker TextContains("@tool_")`. This is the drift the citation
+//!   mechanism exists for, driven from the TEST side rather than the row side.
 //!
 //! `probe_rows_are_well_formed` (`src/tools/core/cap_probe_tests.rs`), all by
 //! editing the real `PROBE_ROWS`:

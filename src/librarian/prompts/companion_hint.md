@@ -23,7 +23,7 @@ ephemeral session state (don't persist).
 |-----------------------------------------------|-------------------------|
 | List artifacts of one kind                    | `doc` with `action=find`, `kind` param |
 | Multi-field filter (and/or/not)               | `doc` with `action=find`  |
-| Read one artifact + previews + observations   | `doc` with `action=get`   |
+| Read one artifact + previews                  | `doc` with `action=get`   |
 | Edges from a node (filtered by direction/rel) | `doc` with `action=get`, `include_links=true`, `links_direction`, `links_rel` |
 | BFS around a node (depth 1–3)                 | `doc` with `action=graph` |
 | Topic → packed markdown bundle                | `librarian` with `action=context` |

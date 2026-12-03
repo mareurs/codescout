@@ -13,18 +13,17 @@ pub mod spec;
 pub mod summary;
 
 use crate::librarian::preview::row::ArtifactRow;
-use crate::librarian::tools::ToolContext;
 use serde_json::Value;
 
 /// Compute a kind-specific preview for an artifact.
 ///
 /// `body` is the markdown body with frontmatter already stripped.
 /// Returns a tagged JSON object with at least a `"shape"` discriminator.
-pub fn extract(kind: &str, row: &ArtifactRow, body: &str, ctx: &ToolContext) -> Value {
+pub fn extract(kind: &str, row: &ArtifactRow, body: &str) -> Value {
     match kind {
         "plan" => plan::extract(row, body),
         "spec" => spec::extract(row, body),
-        "memory" => memory::extract(row, body, ctx),
+        "memory" => memory::extract(body),
         _ => default::extract(row, body),
     }
 }
@@ -32,9 +31,7 @@ pub fn extract(kind: &str, row: &ArtifactRow, body: &str, ctx: &ToolContext) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::Catalog;
     use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
-    use crate::librarian::tools::TestToolContextBuilder;
 
     fn mk_row(kind: &str) -> ArtifactRow {
         TestArtifactRowBuilder::new("x")
@@ -43,32 +40,27 @@ mod tests {
             .build()
     }
 
-    fn mk_ctx() -> ToolContext {
-        let cat = Catalog::open_in_memory().unwrap();
-        TestToolContextBuilder::new(cat).build()
-    }
-
     #[test]
     fn routes_plan_to_plan_extractor() {
-        let v = extract("plan", &mk_row("plan"), "- [ ] a\n", &mk_ctx());
+        let v = extract("plan", &mk_row("plan"), "- [ ] a\n");
         assert_eq!(v["shape"], "plan");
     }
 
     #[test]
     fn routes_spec_to_spec_extractor() {
-        let v = extract("spec", &mk_row("spec"), "# T\n\nx.\n", &mk_ctx());
+        let v = extract("spec", &mk_row("spec"), "# T\n\nx.\n");
         assert_eq!(v["shape"], "spec");
     }
 
     #[test]
     fn routes_memory_to_memory_extractor() {
-        let v = extract("memory", &mk_row("memory"), "", &mk_ctx());
+        let v = extract("memory", &mk_row("memory"), "");
         assert_eq!(v["shape"], "memory");
     }
 
     #[test]
     fn unknown_kind_falls_back_to_default() {
-        let v = extract("adr", &mk_row("adr"), "text\n", &mk_ctx());
+        let v = extract("adr", &mk_row("adr"), "text\n");
         assert_eq!(v["shape"], "default");
     }
 }

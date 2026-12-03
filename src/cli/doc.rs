@@ -267,9 +267,6 @@ pub struct GetArgs {
     /// Filter links to this rel type.
     #[arg(long = "links-rel")]
     pub links_rel: Option<String>,
-    /// Include observations in the response.
-    #[arg(long = "include-observations")]
-    pub include_observations: bool,
     /// Include events in the response.
     #[arg(long = "include-events")]
     pub include_events: bool,
@@ -312,9 +309,6 @@ fn build_get_tool_args(args: &GetArgs) -> Value {
     }
     if let Some(r) = &args.links_rel {
         tool_args.insert("links_rel".into(), Value::String(r.clone()));
-    }
-    if args.include_observations {
-        tool_args.insert("include_observations".into(), Value::Bool(true));
     }
     if args.include_events {
         tool_args.insert("include_events".into(), Value::Bool(true));
@@ -865,7 +859,6 @@ mod tests {
             include_links: false,
             links_direction: None,
             links_rel: None,
-            include_observations: false,
             include_events: false,
             common: CommonOpts::default(),
         }
@@ -883,14 +876,13 @@ mod tests {
         a.include_links = true;
         a.links_direction = Some("out".into());
         a.links_rel = Some("supersedes".into());
-        a.include_observations = true;
         a.include_events = true;
         assert_eq!(
             build_get_tool_args(&a),
             json!({
                 "id": "abc", "full": true, "heading": "## A", "start_line": 3, "end_line": 9,
                 "include_links": true, "links_direction": "out", "links_rel": "supersedes",
-                "include_observations": true, "include_events": true
+                "include_events": true
             })
         );
     }
@@ -1232,7 +1224,6 @@ mod tests {
             include_links: false,
             links_direction: None,
             links_rel: None,
-            include_observations: false,
             include_events: false,
             common: CommonOpts {
                 project: Some(std::path::PathBuf::from("/tmp/proj")),

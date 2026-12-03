@@ -3,11 +3,10 @@
 //! [`subject`] resolves `get`'s `id` itself (`refuse_read_with_no_index` leaves it as given there,
 //! E4a-R14). A document of the index gives the answer's head block and an [`ArtifactRow`] built
 //! from the index, so the rest of `get::call` (the body through the read door, `freshness`,
-//! `preview::extract`, `readme_table`) runs unchanged; the old catalog's facts (augmentation,
-//! observations, provenance, `entry_filter`) are read by the subject's old id
-//! (E4a-R8). The events are not among them: the two event facts of the answer (`latest_event` and
+//! `preview::extract`, `readme_table`) runs unchanged; it reads nothing of the old catalog. The
+//! two event facts of the answer (`latest_event` and
 //! the freshness inputs) are read from the index's `event` table, the store `event_list` reads
-//! (E4b2-R5). Neither are the links: `links` and `entry_links` are the index's `edge` rows from
+//! (E4b2-R5). So are the links: `links` and `entry_links` are the index's `edge` rows from
 //! and to the document ([`links_of`], E4d-R6), with [`LINKS_NOTE`] saying what they leave out.
 
 use anyhow::Result;

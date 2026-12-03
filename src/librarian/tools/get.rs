@@ -3,7 +3,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{LibrarianRecoverableError, ToolContext};
-use crate::librarian::catalog::{augmentation, observations};
 
 use crate::librarian::frontmatter;
 use crate::librarian::preview::headings;
@@ -233,8 +232,6 @@ fn stub_preview(full: &Value) -> Value {
 struct Args {
     id: String,
     #[serde(default)]
-    include_observations: Option<bool>,
-    #[serde(default)]
     include_links: Option<bool>,
     /// Filter links by direction: "out"|"in"|"both". Only applies when include_links=true. Default: "both".
     #[serde(default)]
@@ -323,11 +320,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         }
     }
 
-    // The subject: a document of the checkout's derived index. Every old-catalog read below is by
-    // `id`, the subject's (old) id, never by the caller's text `a.id`, which can be a key (E4a-R8).
-    // The events of the subject are its event sections, not old-catalog rows: `latest_event` and
-    // the freshness inputs, read with the index open (E4b2-R5). So are its links: the index's
-    // edges, read over the same open index (E4d-R6).
+    // The subject: a document of the checkout's derived index, with everything the answer reads of
+    // it: its event sections (`latest_event` and the freshness inputs, E4b2-R5), its links (the
+    // index's edges, E4d-R6) and its committed sidecar's augmentation shape.
     let want_links = a.include_links.unwrap_or(false);
     let link_query = want_links.then(|| super::get_derived::LinkQuery {
         direction: a.links_direction.clone(),
@@ -343,7 +338,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         superseded,
         links: derived_links,
     } = super::get_derived::subject(ctx, &a.id, link_query.as_ref()).await?;
-    let id = row.id.clone();
     let latest_event_row = latest_event.map(|e| LatestEvent {
         id: e.event_id,
         kind: e.kind,
@@ -351,62 +345,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         head_commit: e.head_commit,
     });
 
-    let want_observations = a.include_observations.unwrap_or(false);
-    let (observations_json, aug, commits_behind_head, head_commit) = {
-        let cat = ctx.catalog.lock();
-
-        let observations_json = if want_observations {
-            let obs = observations::list_for_artifact(&cat, &id)?;
-            Some(json!(obs
-                .into_iter()
-                .map(|o| json!({
-                    "id": o.id,
-                    "text": o.text,
-                    "source": o.source,
-                    "created_at": o.created_at,
-                }))
-                .collect::<Vec<_>>()))
-        } else {
-            None
-        };
-
-        let aug = augmentation::get(&cat, &id)?;
-
-        // Server-computed provenance (finding 7): report staleness from an unforgeable
-        // channel (git state the server computes), not content the artifact carries.
-        let git_root_str = ctx
-            .current_project
-            .as_ref()
-            .map(|p| crate::util::fs::RepoPath::from(&p.git_root).into_string());
-        let head_commit = git_root_str.as_deref().and_then(|gr| {
-            crate::librarian::catalog::commits::head_commit(&cat, gr)
-                .ok()
-                .flatten()
-        });
-        // `refreshed_at_commit` is the commit of the newest `reviewed` event section that
-        // carries one; `None` when the document has none.
-        let commits_behind_head = match (
-            git_root_str.as_deref(),
-            refreshed_at_commit.as_deref(),
-            head_commit.as_deref(),
-        ) {
-            (Some(gr), Some(rc), Some(hd)) => {
-                crate::librarian::catalog::commits::topo_distance(&cat, gr, rc, hd)
-                    .ok()
-                    .flatten()
-            }
-            _ => None,
-        };
-
-        (observations_json, aug, commits_behind_head, head_commit)
-    };
-
     // The head block: the derived index's (`get_derived`).
     let mut out = derived_head;
 
-    if let Some(v) = observations_json {
-        out["observations"] = v;
-    }
     if let Some(derived) = derived_links {
         out["links"] = derived.links;
         if let Some(entry_links) = derived.entry_links {
@@ -423,7 +364,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             superseded,
             latest_reviewed_at,
             file_updated_at: row.file_mtime,
-            topo_distance_from_head: commits_behind_head,
+            topo_distance_from_head: None,
             freshness_horizon: crate::librarian::freshness::FRESHNESS_HORIZON_DEFAULT,
         });
     out["freshness"] = serde_json::to_value(freshness)?;
@@ -436,16 +377,12 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         }),
         None => Value::Null,
     };
-    // Finding 7: server-computed provenance keys (unforgeable staleness signal). A key with no
-    // value is absent, not null: a document with no `reviewed` event has neither of the first two.
+    // `refreshed_at_commit`: the commit of the newest `reviewed` event section that carries one,
+    // absent (not null) when the document has none.
     let mut provenance = serde_json::Map::new();
     if let Some(c) = &refreshed_at_commit {
         provenance.insert("refreshed_at_commit".to_owned(), json!(c));
     }
-    if let Some(n) = commits_behind_head {
-        provenance.insert("commits_behind_head".to_owned(), json!(n));
-    }
-    provenance.insert("head_commit".to_owned(), json!(head_commit));
     out["provenance"] = Value::Object(provenance);
 
     // A collection readme gains its entry table (`get_table`) unless a body selector asks for
@@ -511,34 +448,16 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         out["entries"] = json!(matched);
     }
 
-    // A document of the checkout's index gives its shape from its committed sidecar; the old
-    // row, where there is one, adds the two timestamps only it holds. Without a sidecar shape the
-    // old row serves.
-    out["augmentation"] = match (derived_aug, aug) {
-        (Some(d), old) => {
-            let mut obj = json!({
-                "prompt": d.prompt,
-                "params_schema": d.params_schema,
-                "append_mode": d.append_mode,
-                "history_cap": d.history_cap,
-                "entry_collection": d.entry_collection,
-            });
-            if let Some(old) = old {
-                obj["created_at"] = json!(old.created_at);
-                obj["updated_at"] = json!(old.updated_at);
-            }
-            obj
-        }
-        (None, Some(a)) => json!({
-            "prompt": a.prompt,
-            "created_at": a.created_at,
-            "updated_at": a.updated_at,
-            "params_schema": a.params_schema,
-            "append_mode": a.append_mode,
-            "history_cap": a.history_cap,
-            "entry_collection": a.entry_collection,
+    // The shape the document's committed sidecar gives; `null` without one.
+    out["augmentation"] = match derived_aug {
+        Some(d) => json!({
+            "prompt": d.prompt,
+            "params_schema": d.params_schema,
+            "append_mode": d.append_mode,
+            "history_cap": d.history_cap,
+            "entry_collection": d.entry_collection,
         }),
-        (None, None) => Value::Null,
+        None => Value::Null,
     };
 
     // Through the read door (`read_door`): a row whose file resolves outside its repository, or
@@ -603,7 +522,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             .unwrap_or(0);
         out["frontmatter_lines"] = json!(line_offset);
 
-        let mut preview = crate::librarian::preview::extract(&row.kind, &row, body, ctx);
+        let mut preview = crate::librarian::preview::extract(&row.kind, &row, body);
         offset_preview_heading_lines(&mut preview, line_offset);
         // `body_selected` (already in scope, `Args::body_selected` computed above — do not
         // recompute it here) is the
@@ -769,7 +688,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 mod tests {
     use super::*;
     use crate::librarian::catalog::artifact;
-    use crate::librarian::catalog::observations::{self, ObservationRow};
     use crate::librarian::catalog::Catalog;
     use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
     use crate::librarian::tools::TestToolContextBuilder;
@@ -925,8 +843,8 @@ mod tests {
     }
 
     /// M4/Important-2 fix: direct unit test over `stub_preview` itself, not routed through
-    /// `call`. `memory` (`src/librarian/preview/memory.rs`) emits `{shape, observation_count,
-    /// latest_observations, summary, line_count}` — no `headings` key at all. Before this
+    /// `call`. `memory` (`src/librarian/preview/memory.rs`) emits `{shape, summary, line_count}`
+    /// — no `headings` key at all. Before this
     /// guard, `stub_preview` still ran its strip loop on any object: the `"summary" => {}`
     /// arm fired unconditionally and dropped `summary`, while the `"headings" =>` arm never
     /// fired (there was no such key) so no `HEADINGS_OMITTED_NOTE` was ever inserted in its
@@ -942,8 +860,6 @@ mod tests {
     fn stub_preview_passes_through_a_shape_with_no_headings_array_untouched() {
         let full = json!({
             "shape": "memory",
-            "observation_count": 2,
-            "latest_observations": [{"text": "an observation", "created_at": 1}],
             "summary": "some memory prose",
             "line_count": 4
         });
@@ -1713,51 +1629,24 @@ mod tests {
         );
     }
 
+    /// A `memory` document previews with the `memory` shape: its summary and line count, and no
+    /// observation fields (K5).
     #[tokio::test]
-    async fn memory_kind_does_not_deadlock_on_preview() {
+    async fn a_memory_document_previews_its_summary_and_no_observations() {
         let (ctx, dir) = checkout();
-        std::fs::write(
+        fs::write(
             dir.path().join("m.md"),
             "---\nkind: memory\n---\n\nMemory body.\n",
         )
         .unwrap();
-        // The observation belongs to the old row of the document, read by its old id.
-        let id = crate::librarian::tools::testfixture::id_at(dir.path(), "m.md");
-        {
-            let cat = ctx.catalog.lock();
-            artifact::upsert(
-                &cat,
-                &TestArtifactRowBuilder::new(&id)
-                    .with_abs_path(dir.path().join("m.md"))
-                    .with_kind("memory")
-                    .build(),
-            )
-            .unwrap();
-            observations::insert(
-                &cat,
-                &ObservationRow {
-                    id: None,
-                    artifact_id: id.clone(),
-                    text: "test observation".into(),
-                    source: None,
-                    created_at: 100,
-                },
-            )
-            .unwrap();
-        }
 
-        // This call would deadlock if `call` holds the catalog lock across
-        // `preview::extract` on a memory-kind artifact.
-        let v = tokio::time::timeout(
-            std::time::Duration::from_secs(3),
-            call(&ctx, json!({"id": "m"})),
-        )
-        .await
-        .expect("artifact_get should not deadlock on memory kind")
-        .unwrap();
+        let v = call(&ctx, json!({"id": "m"})).await.unwrap();
 
-        assert_eq!(v["preview"]["shape"], "memory");
-        assert_eq!(v["preview"]["observation_count"], 1);
+        assert_eq!(
+            v["preview"],
+            json!({"shape": "memory", "summary": "Memory body.", "line_count": 1}),
+            "{v}"
+        );
     }
 
     #[tokio::test]
@@ -1894,113 +1783,6 @@ mod tests {
         let res = call(&ctx, json!({"id": "a"})).await.unwrap();
         assert_eq!(res["freshness"], "unknown");
         assert!(res["latest_event"].is_null());
-    }
-
-    /// A document whose one event section is a `reviewed` event at `at_ms` that names `head` as its
-    /// head commit.
-    fn reviewed_doc(head: &str, at_ms: i64) -> String {
-        use crate::librarian::text::event_text::{render_event_section, EventText};
-        let event = EventText {
-            id: "ev1".to_owned(),
-            kind: "reviewed".to_owned(),
-            created_at_ms: at_ms,
-            author: None,
-            anchor_commit: None,
-            head_commit: Some(head.to_owned()),
-            parent: None,
-            resolves: None,
-            source: None,
-            mutates: Vec::new(),
-            payload: json!({}),
-        };
-        format!(
-            "---\nkind: spec\n---\n\n# A\n\n## Events\n\n{}",
-            render_event_section(&event)
-        )
-    }
-
-    /// The old catalog's `commits` of the checkout at `root`: `c_old` at topo order 0 and `c_head`
-    /// at `head_order`.
-    fn seed_commits(ctx: &ToolContext, root: &std::path::Path, head_order: i64) {
-        use crate::librarian::catalog::commits::{self, CommitRow};
-        let gr = crate::util::fs::RepoPath::from(root).into_string();
-        let row = |hash: &str, at: i64, order: i64| CommitRow {
-            hash: hash.into(),
-            git_root: gr.clone(),
-            authored_at: Some(at),
-            subject: None,
-            topo_order: Some(order),
-        };
-        commits::upsert_many(
-            &ctx.catalog.lock(),
-            &[row("c_old", 1, 0), row("c_head", 2, head_order)],
-        )
-        .unwrap();
-    }
-
-    #[tokio::test]
-    async fn artifact_get_includes_provenance_keys() {
-        let (ctx, dir) = checkout();
-        fs::write(dir.path().join("a.md"), reviewed_doc("c_old", 100)).unwrap();
-        seed_commits(&ctx, dir.path(), 5);
-        let res = call(&ctx, json!({"id": "a"})).await.unwrap();
-        assert_eq!(res["provenance"]["refreshed_at_commit"], "c_old");
-        assert_eq!(res["provenance"]["head_commit"], "c_head");
-        assert_eq!(res["provenance"]["commits_behind_head"].as_i64(), Some(5));
-    }
-
-    #[tokio::test]
-    async fn artifact_get_stale_when_commits_behind_horizon() {
-        let (ctx, dir) = checkout();
-        // The review is dated after the file's own time, so freshness reaches the commit-distance
-        // check (distance 100 > horizon 50 => stale).
-        fs::write(
-            dir.path().join("a.md"),
-            reviewed_doc("c_old", 4_000_000_000_000),
-        )
-        .unwrap();
-        seed_commits(&ctx, dir.path(), 100);
-        let res = call(&ctx, json!({"id": "a"})).await.unwrap();
-        assert_eq!(res["provenance"]["commits_behind_head"].as_i64(), Some(100));
-        assert_eq!(res["freshness"], "stale");
-    }
-
-    #[tokio::test]
-    async fn get_includes_entry_collection_in_augmentation() {
-        use crate::librarian::catalog::augmentation::{self, AugmentationRow};
-        let (ctx, dir) = checkout();
-        fs::write(dir.path().join("a.md"), "---\nkind: spec\n---\n\nBody.\n").unwrap();
-        // The document has no sidecar shape, so the old row's shape serves.
-        let id = crate::librarian::tools::testfixture::id_at(dir.path(), "a.md");
-        {
-            let cat = ctx.catalog.lock();
-            artifact::upsert(
-                &cat,
-                &TestArtifactRowBuilder::new(&id)
-                    .with_abs_path(dir.path().join("a.md"))
-                    .build(),
-            )
-            .unwrap();
-            augmentation::upsert(
-                &cat,
-                &AugmentationRow {
-                    artifact_id: id.clone(),
-                    prompt: "p".into(),
-                    params: "{\"rows\":[]}".into(),
-                    created_at: "0".into(),
-                    updated_at: "0".into(),
-                    params_schema: None,
-                    append_mode: true,
-                    history_cap: Some(10),
-                    entry_collection: Some("rows".into()),
-                },
-            )
-            .unwrap();
-        }
-        let res = call(&ctx, json!({"id": "a"})).await.unwrap();
-        assert_eq!(res["augmentation"]["entry_collection"], "rows");
-        assert_eq!(res["augmentation"]["append_mode"], true);
-        assert_eq!(res["augmentation"]["history_cap"].as_i64(), Some(10));
     }
 
     #[tokio::test]

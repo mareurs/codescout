@@ -1,5 +1,5 @@
 //! `doc(get)` over the checkout's derived index (E4a Task 5): identity and metadata from the
-//! index, the body from the working tree, the old catalog's facts by the old id (E4a-R8).
+//! index, the body from the working tree, the augmentation from the committed sidecar.
 //!
 //! Every test builds a temp project that is its own opted-in git repository
 //! (`derived::testkit::opted_in`), so a derived read never touches the developer's checkout.
@@ -283,7 +283,7 @@ async fn a_worktree_session_reads_its_own_checkout() {
 }
 
 #[tokio::test]
-async fn old_catalog_facts_still_come_by_the_old_id() {
+async fn old_catalog_rows_add_nothing_to_a_get() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN), ("docs/other.md", "# Other\n")]);
     let old = id_at(&root, "docs/plan.md");
     let other = id_at(&root, "docs/other.md");
@@ -346,16 +346,16 @@ async fn old_catalog_facts_still_come_by_the_old_id() {
         json!({"id": "plan", "include_observations": true, "include_links": true}),
     )
     .await;
-    // E4c2-R3: the head names the document by its unique key; the old catalog's facts below are
-    // still read by its old id.
+    // E4c2-R3: the head names the document by its unique key. K4, K5: no old-catalog fact is read,
+    // by any id: no augmentation, no observations.
     assert!(v.get("id").is_none(), "{v}");
     assert_eq!(v["key"], "plan", "{v}");
     assert_eq!(
         v["title"], "Plan A",
         "the head is the index's, not the row's"
     );
-    assert_eq!(v["augmentation"]["prompt"], "Keep updated", "{v}");
-    assert_eq!(v["observations"].as_array().map(Vec::len), Some(1), "{v}");
+    assert!(v["augmentation"].is_null(), "{v}");
+    assert!(v.get("observations").is_none(), "{v}");
     // Links are not an old-catalog fact on the derived path (E4d-R6): they are the index's edges,
     // and the file writes none, so the catalog-only `implements` link is not shown.
     assert_eq!(v["links"], json!({"outgoing": [], "incoming": []}), "{v}");
@@ -366,72 +366,9 @@ async fn old_catalog_facts_still_come_by_the_old_id() {
     assert_eq!(v["freshness"], "unknown", "{v}");
 }
 
-/// The augmentation block of `doc get` holds the standing instruction, the shape fields and the
-/// two timestamps, and nothing the refresh workflow wrote: no `params`, `last_refreshed_at`,
-/// `refresh_count` or `refreshed_at_commit`. A document with no old row has `augmentation: null`
-/// and is read all the same.
-// mutation: put `params`, `last_refreshed_at` or `refresh_count` back into the block.
-#[tokio::test]
-async fn an_augmentation_block_holds_the_prompt_the_shape_fields_and_the_timestamps_only() {
-    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN), ("docs/bare.md", "# Bare\n")]);
-    let old = id_at(&root, "docs/plan.md");
-    let ctx = derived_ctx(
-        plain(&root),
-        &[old_row(&old, &root, "docs/plan.md", "Plan A")],
-    );
-    {
-        let cat = ctx.catalog.lock();
-        augmentation::upsert(
-            &cat,
-            &AugmentationRow {
-                artifact_id: old.clone(),
-                prompt: "Keep updated".to_string(),
-                params: r#"{"rows":[]}"#.to_string(),
-                created_at: "2026-01-01T00:00:00.000Z".to_string(),
-                updated_at: "2026-01-03T00:00:00.000Z".to_string(),
-                params_schema: None,
-                append_mode: true,
-                history_cap: Some(10),
-                entry_collection: Some("rows".to_string()),
-            },
-        )
-        .unwrap();
-    }
-
-    let v = got(&ctx, json!({"id": "plan"})).await;
-    let keys: Vec<&str> = v["augmentation"]
-        .as_object()
-        .unwrap_or_else(|| panic!("augmentation is an object: {v}"))
-        .keys()
-        .map(String::as_str)
-        .collect();
-    let mut want = vec![
-        "append_mode",
-        "created_at",
-        "entry_collection",
-        "history_cap",
-        "params_schema",
-        "prompt",
-        "updated_at",
-    ];
-    let mut have = keys.clone();
-    have.sort_unstable();
-    want.sort_unstable();
-    assert_eq!(have, want, "{v}");
-    assert_eq!(v["augmentation"]["prompt"], "Keep updated", "{v}");
-    assert_eq!(v["augmentation"]["entry_collection"], "rows", "{v}");
-    assert_eq!(
-        v["augmentation"]["updated_at"], "2026-01-03T00:00:00.000Z",
-        "{v}"
-    );
-
-    let bare = got(&ctx, json!({"id": "bare"})).await;
-    assert!(bare["augmentation"].is_null(), "{bare}");
-}
-
 /// A document whose committed sidecar gives a prompt and shape fields, and which has no old
 /// catalog row (a fresh clone), is got with that shape: the same standing instruction `context`
-/// shows. The two timestamps only an old row holds are left out; with a row they come from it.
+/// shows.
 // mutation: read the augmentation from the old catalog row only.
 #[tokio::test]
 async fn a_get_of_an_augmented_file_with_no_row_keeps_its_shape_fields() {
@@ -448,41 +385,77 @@ async fn a_get_of_an_augmented_file_with_no_row_keeps_its_shape_fields() {
     assert_eq!(aug["entry_collection"], "rows", "{v}");
     assert_eq!(aug["append_mode"], true, "{v}");
     assert_eq!(aug["history_cap"], 5, "{v}");
-    assert!(
-        aug.get("created_at").is_none(),
-        "no row, no timestamps: {v}"
-    );
-    assert!(
-        aug.get("updated_at").is_none(),
-        "no row, no timestamps: {v}"
-    );
+}
 
-    // With an old row, the shape stays the sidecar's and the timestamps are the row's.
-    let old = id_at(&root, "docs/z.md");
-    let ctx = derived_ctx(plain(&root), &[old_row(&old, &root, "docs/z.md", "Z")]);
+/// K4, K5, Review Focus: a document whose committed sidecar gives a shape is got with exactly that
+/// shape, whatever an old row and an old augmentation row say; a document with an old augmentation
+/// row and no sidecar has `augmentation: null`. The answer reads no observation, no commit distance
+/// and no old timestamp: `provenance` carries neither `head_commit` nor `commits_behind_head`.
+// mutation: merge the old row's timestamps into the block; serve the old row when no sidecar.
+#[tokio::test]
+async fn get_of_a_sidecar_only_document_returns_its_augmentation() {
+    let doc = "---\nkind: tracker\nstatus: active\ntitle: Z\n\
+               expects_augmentation: docs/augmentations/z.yaml\n---\n# Z\n";
+    let sidecar = "prompt: P\nentry_collection: rows\nappend_mode: true\nhistory_cap: 5\n";
+    let (_tmp, root) = opted_in(&[
+        ("docs/z.md", doc),
+        ("docs/augmentations/z.yaml", sidecar),
+        ("docs/plan.md", PLAN),
+    ]);
+    let (z, plan) = (id_at(&root, "docs/z.md"), id_at(&root, "docs/plan.md"));
+    let ctx = derived_ctx(
+        plain(&root),
+        &[
+            old_row(&z, &root, "docs/z.md", "Z"),
+            old_row(&plan, &root, "docs/plan.md", "Plan A"),
+        ],
+    );
     {
         let cat = ctx.catalog.lock();
-        augmentation::upsert(
-            &cat,
-            &AugmentationRow {
-                artifact_id: old.clone(),
-                prompt: "OLD".to_string(),
-                params: "{}".to_string(),
-                created_at: "2026-01-01T00:00:00.000Z".to_string(),
-                updated_at: "2026-01-03T00:00:00.000Z".to_string(),
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: None,
-            },
-        )
-        .unwrap();
+        for id in [&z, &plan] {
+            augmentation::upsert(
+                &cat,
+                &AugmentationRow {
+                    artifact_id: id.clone(),
+                    prompt: "OLD".to_string(),
+                    params: "{}".to_string(),
+                    created_at: "2026-01-01T00:00:00.000Z".to_string(),
+                    updated_at: "2026-01-03T00:00:00.000Z".to_string(),
+                    params_schema: None,
+                    append_mode: false,
+                    history_cap: None,
+                    entry_collection: None,
+                },
+            )
+            .unwrap();
+        }
     }
-    let v = got(&ctx, json!({"id": "z"})).await;
-    assert_eq!(v["augmentation"]["prompt"], "P", "{v}");
+
+    let v = got(&ctx, json!({"id": "z", "include_observations": true})).await;
     assert_eq!(
-        v["augmentation"]["updated_at"], "2026-01-03T00:00:00.000Z",
+        key_set(&v["augmentation"]),
+        std::collections::BTreeSet::from([
+            "append_mode",
+            "entry_collection",
+            "history_cap",
+            "params_schema",
+            "prompt",
+        ]),
         "{v}"
+    );
+    assert_eq!(v["augmentation"]["prompt"], "P", "{v}");
+    assert_eq!(v["augmentation"]["entry_collection"], "rows", "{v}");
+    assert!(v.get("observations").is_none(), "{v}");
+    let provenance = v["provenance"].as_object().unwrap_or_else(|| panic!("{v}"));
+    assert!(
+        !provenance.contains_key("head_commit") && !provenance.contains_key("commits_behind_head"),
+        "{v}"
+    );
+
+    let plain_doc = got(&ctx, json!({"id": "plan"})).await;
+    assert!(
+        plain_doc["augmentation"].is_null(),
+        "an old augmentation row alone gives no augmentation: {plain_doc}"
     );
 }
 

@@ -177,7 +177,6 @@ pub(crate) fn tally(rows: &[ProbeRow]) -> Tally {
 // prompts.client_instructions_chars       | prompts/mod.rs:422 trim_note      | prompts/mod.rs:1284
 // grep.match_bytes                        | grep.rs:825 "truncated:"          | grep.rs:2031
 // preview.default_headings                | headings.rs:93 headings_truncated | preview/default.rs:87
-// preview.observation_text                | preview/memory.rs:50 "…"          | preview/memory.rs:148
 // tracker_design.existing_trackers        | tracker_design.rs:665-669 hint    | tracker_design.rs:975
 // index_state.skipped_sample              | NOT KILLED — see that row         | (n/a)
 // command_summary.buffer_query_lines      | run_command/output.rs:269         | run_command/tests.rs:2262
@@ -1069,18 +1068,6 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
             marker: Marker::JsonPath("$.headings_truncated"),
             mutation: Mutation::Killed,
             cited_test: "a_truncated_preview_still_names_its_final_heading",
-        },
-    },
-    // -- src/librarian/preview/memory.rs --
-    ProbeRow {
-        // BOUND (the condition `probed_rows_cite_a_real_test` cannot check): the cited
-        // test seeds 300 chars against `OBSERVATION_TEXT_MAX` 200. Marker written by
-        // production at `src/librarian/preview/memory.rs:50`.
-        id: "preview.observation_text",
-        coverage: Coverage::Probed {
-            marker: Marker::TextContains("…"),
-            mutation: Mutation::Killed,
-            cited_test: "observation_text_truncated_to_limit",
         },
     },
     // -- src/librarian/preview/spec.rs --

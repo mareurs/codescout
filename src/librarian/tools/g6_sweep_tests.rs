@@ -276,10 +276,7 @@ async fn sweep_outputs(root: &Path, ctx: &ToolContext) -> Value {
         out.insert(name.to_owned(), v);
     };
 
-    let get = |id: String| {
-        json!({"action": "get", "id": id, "include_links": true,
-               "include_observations": true})
-    };
+    let get = |id: String| json!({"action": "get", "id": id, "include_links": true});
     put("get", doc(ctx, get("alpha".to_owned())).await);
     put("get_by_form", doc(ctx, get("[[alpha]]".to_owned())).await);
     put("find", doc(ctx, json!({"action": "find"})).await);
