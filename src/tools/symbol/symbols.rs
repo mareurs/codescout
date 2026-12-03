@@ -533,7 +533,12 @@ async fn search_files_restricted(
     let files: Vec<PathBuf> = if is_glob(rel) {
         resolve_glob_for(&ctx.agent, ctx.workspace_override.as_deref(), rel).await?
     } else {
-        let full = root.join(rel);
+        // The same resolution as the overview mode: a path that does not exist is refused here,
+        // with what sits next to it, instead of reaching `documentSymbol` on a file that was never
+        // there and coming back as a `0 matches` that advises a retry.
+        let full =
+            crate::fs::resolve_read_path_for(&ctx.agent, ctx.workspace_override.as_deref(), rel)
+                .await?;
         if full.is_dir() {
             // Walk directory to find source files
             let walker = ignore::WalkBuilder::new(&full)

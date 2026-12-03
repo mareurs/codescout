@@ -13078,3 +13078,46 @@ fn format_compact_shows_the_advice_text_after_the_hint() {
     let advice_at = compact.find("ADVICE-LINE").expect("advice rendered");
     assert!(hint_at < advice_at, "{compact}");
 }
+
+/// `symbols(name=..., path=<file that no longer exists>)` reached `documentSymbol` on a file that
+/// was never there and answered `0 matches` with "the language server gave no symbols … Retry
+/// shortly". 36 of the 96 warned zeros mined from `usage.db` (2026-11-07 to 2026-12-01) were this:
+/// `src/agent.rs` and `src/tools/file_summary.rs` had become directory modules. The overview mode
+/// (`symbols(path=...)`) already refuses a missing path and names what sits next to it; the
+/// name-search mode must say the same instead of retrying advice that cannot work.
+/// `docs/boxes/quality/frictions/2026-11-10-symbols-answers-0-matches-as-success-when-the-language.md`
+#[tokio::test]
+async fn a_name_search_on_a_path_that_does_not_exist_is_refused_and_names_the_neighbour() {
+    use crate::lsp::mock::{MockLspClient, MockLspProvider};
+
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    // The file became a directory module: `src/agent.rs` is gone, `src/agent/` holds the symbol.
+    std::fs::create_dir_all(dir.path().join("src").join("agent")).unwrap();
+    std::fs::write(
+        dir.path().join("src").join("agent").join("mod.rs"),
+        "fn alpha() {}\n",
+    )
+    .unwrap();
+    let lsp = MockLspProvider::with_client(MockLspClient::new());
+    let ctx = path_scoped_ctx(dir.path(), lsp).await;
+
+    let err = Symbols
+        .call(json!({ "name": "alpha", "path": "src/agent.rs" }), &ctx)
+        .await
+        .expect_err("a path that does not exist must be refused, not answered as 0 matches");
+
+    let rec = err
+        .downcast_ref::<crate::tools::RecoverableError>()
+        .expect("a missing path is an input error the caller can correct");
+    assert!(
+        rec.message.contains("path not found"),
+        "must say the path is missing: {}",
+        rec.message
+    );
+    let hint = rec.hint().unwrap_or("");
+    assert!(
+        hint.contains("agent/"),
+        "must name the directory that holds what the missing file became: {hint}"
+    );
+}
