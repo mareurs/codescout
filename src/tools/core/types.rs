@@ -1783,9 +1783,12 @@ pub trait Tool: Send + Sync {
         let selector = self.selector_key(&input);
         // Captured BEFORE `self.call` consumes `input`, for the same reason as
         // `selector` above. Only UNPINNED writes are ambiguous: a pinned call
-        // already named its target, in the call itself.
+        // already named its target, in the call itself. An activation
+        // (`lifts_write_block`) is left out: it moves the root, and the one
+        // resolved here is the project being left.
         let annotate_root = ctx.workspace_override.is_none()
             && self.is_write(&input)
+            && !self.lifts_write_block(&input)
             && !WRITE_ROOT_ANNOTATION_EXEMPT.contains(&self.name());
         // Captured BEFORE `self.call` consumes `input`, for the same reason as
         // the two above — and note this clones ONE string, never `input`, which

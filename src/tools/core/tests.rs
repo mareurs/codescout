@@ -2453,6 +2453,37 @@ async fn an_unpinned_write_names_the_checkout_it_reached() {
     );
 }
 
+/// `activate` moves the root and writes no file of the caller's, so its answer must not carry
+/// `wrote_to`: the root resolved before the call is the project being left, and for a subagent
+/// it is the main agent's project.
+/// `docs/boxes/quality/bugs/2026-12-03-a-subagent-s-activate-answers-wrote-to-with-the-main-agent-s.md`
+#[tokio::test]
+async fn an_activate_does_not_claim_a_checkout_it_wrote_to() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (root, ctx) = worktree_repo_ctx(&tmp).await;
+
+    let content = crate::tools::config::Workspace
+        .call_content(
+            serde_json::json!({ "action": "activate", "path": root.display().to_string() }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    let text = content[0]
+        .as_text()
+        .map(|t| t.text.clone())
+        .unwrap_or_default();
+
+    assert!(
+        text.contains("project_root"),
+        "the activate answered: {text}"
+    );
+    assert!(
+        !text.contains("wrote_to"),
+        "an activate wrote nothing at the root it left: {text}"
+    );
+}
+
 /// A write must name the **path it wrote**, not only the checkout root.
 ///
 /// `OP-4` declares `**Serves:** edit_file(path~/.claude)`, and its predicate runs
