@@ -7625,9 +7625,7 @@ fn hand_written_entry(fx: &Fixture) -> String {
 }
 
 // E7e-1: an entry file of a checkout that has not opted in is read through the derived index only,
-// so `now`, `edit` and `close` on it are refused with the line to commit and write nothing. (The
-// `without_a_catalog_row` mapping of `rewrite` in `src/memory/intent/boxes.rs` answers an
-// `unknown artifact id`, which no `doc(get)` gives.)
+// so `now`, `edit` and `close` on it are refused with the line to commit and write nothing.
 // mutation: drop the `derived_checkout_for_read` call of `doc_ref::refuse_read_with_no_index` and
 // of `get_derived::subject`: the door refuses first, so only both together bring the old read back.
 #[test]

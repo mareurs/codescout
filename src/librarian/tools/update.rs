@@ -1119,8 +1119,8 @@ mod tests {
 
     /// A context over `tmp_root` made an opted-in git checkout (the committed opt-in line), reading
     /// its derived index: the only fixture a `doc(update)` can run on (E7c-1). The catalog is empty
-    /// and the one root is `r`, the git root. A stopped checkout: no old-catalog row is kept, so a
-    /// `create` writes none.
+    /// and the one root is `r`, the git root. A solo checkout; a `create` writes no old-catalog
+    /// row.
     fn mk_ctx(tmp_root: std::path::PathBuf) -> ToolContext {
         mk_ctx_in(tmp_root, Catalog::open_in_memory().unwrap(), false)
     }

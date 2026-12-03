@@ -97,11 +97,12 @@ impl ExtraKeySurface {
     /// whether that is a wrong-channel mistake or a permanent property of the field.
     fn unsettable_reason(self, key: &str) -> Option<&'static str> {
         match (self, key) {
-            (_, "id") => Some("`id` is derived from the artifact's path, never caller-supplied"),
-            (Self::Update, "kind") => Some(
-                "`kind` is fixed once the artifact exists — it drives catalog \
-                 classification, and `patch` does not accept it",
-            ),
+            (_, "id") => {
+                Some("`id` is never caller-supplied: a document is named by its key and rel_path")
+            }
+            (Self::Update, "kind") => {
+                Some("`kind` is fixed once the artifact exists, and `patch` does not accept it")
+            }
             _ => None,
         }
     }
@@ -743,7 +744,7 @@ mod tests {
         crate::librarian::derived::testkit::committed_checkout(root, &[(".gitignore", &ignore)]);
     }
 
-    /// A context over the opted-in checkout `root`, as a session in a stopped checkout.
+    /// A context over the opted-in checkout `root`, as a session in a solo checkout.
     fn mk_ctx(root: std::path::PathBuf) -> ToolContext {
         opt_in(&root);
         derived_ctx(plain(&root), &[])
@@ -1916,7 +1917,7 @@ mod tests {
         for surface in [ExtraKeySurface::Create, ExtraKeySurface::Update] {
             let h = hint_for("id", surface);
             assert!(
-                h.contains("derived from the artifact's path"),
+                h.contains("never caller-supplied"),
                 "`id` is never caller-settable: {h}"
             );
         }

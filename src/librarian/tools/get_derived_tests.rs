@@ -841,11 +841,11 @@ async fn get_links_on_the_derived_path_come_from_the_index() {
     );
 }
 
-/// E4d-R6: the derived `links` carry a `links_note` that names what the index does not hold until
-/// the cutover writes it into files.
+/// E4d-R6: the derived `links` carry a `links_note` that names the forms the index reads as links
+/// and the forms that are no link, and names no catalog.
 // mutation: drop the note; name only the scanner's forms; put the note on the old path.
 #[tokio::test]
-async fn get_links_carry_a_note_that_names_the_unexported_forms() {
+async fn get_links_carry_a_note_that_names_what_is_and_is_not_a_link() {
     let (_tmp, root, rows) = links_fixture();
     let ctx = derived_ctx(plain(&root), &rows);
 
@@ -854,24 +854,20 @@ async fn get_links_carry_a_note_that_names_the_unexported_forms() {
         .as_str()
         .unwrap_or_else(|| panic!("a links_note: {v}"));
     for named in [
-        "doc(link)",
-        "supersedes",
-        "implements",
-        "relates",
-        "related",
-        "peer_of",
-        "worktree_of",
-        "append_entry",
+        "[[key]]",
+        "[[key:TOKEN]]",
+        "relation line",
+        "Cites line",
         "16-hex id",
         "markdown path link",
         "<stem>:TOKEN",
-        "cutover",
-        // Final review m4: `doc(link)` writes a relation line, which the index shows; the note
-        // names the links the catalog alone holds.
-        "recorded in the catalog alone",
     ] {
         assert!(note.contains(named), "the note names {named:?}: {note}");
     }
+    assert!(
+        !note.contains("catalog") && !note.contains("cutover"),
+        "the note states the current forms only: {note}"
+    );
     let without = got(&ctx, json!({"id": "plan"})).await;
     assert!(
         without.get("links_note").is_none(),

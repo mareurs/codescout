@@ -62,14 +62,11 @@ pub(super) struct DerivedLinks {
 }
 
 /// The hint a derived `get` with links carries (E4d-R6): the index holds the citations the files
-/// write, so what lives only in the old catalog, or is written in a form the grammar does not take,
-/// is not a link here until the cutover writes it into the files.
+/// write in the grammar, and a form the grammar does not take is no link.
 pub(super) const LINKS_NOTE: &str = "links come from this checkout's derived index: the \
      citations its files write ([[key]], [[key:TOKEN]], a bare token of the document, a relation \
-     line). Not shown until the cutover writes them into files: links recorded in the catalog \
-     alone (by doc(link) before it wrote relation lines, or where it skipped the line: \
-     supersedes, implements, relates, related, peer_of, worktree_of), entry cites written by \
-     append_entry, and citations by a 16-hex id, a markdown path link or <stem>:TOKEN";
+     line, an entry's Cites line). A citation by a 16-hex id, a markdown path link or \
+     <stem>:TOKEN is no link";
 
 /// The links of the document at `rel_path`, whose key is `key`, over the index `conn`: outgoing
 /// from [`query::edges_from`], incoming from [`query::edges_to`] (none for a keyless document,
