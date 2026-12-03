@@ -59,7 +59,6 @@ fn ctx_over(
         lsp: codescout::lsp::MockLspProvider::with_client(codescout::lsp::MockLspClient::default()),
         // Resolved at the edge, never re-read mid-decision — passing the machine's real
         // env is correct here because this test writes only under its own TempDir.
-        temp_guard: codescout::librarian::tools::TempGuardEnv::from_env(),
         progress: None,
         tool_timeout_secs: codescout::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
         write_lock_timeout_secs: codescout::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,

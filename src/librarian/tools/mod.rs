@@ -119,18 +119,6 @@ pub struct ToolContext {
     /// docs/issues/archive/2026-07-05-audit-doc-refs-lsp-stubbed-off.md for why this
     /// field exists and why reuse (not duplication) is load-bearing.
     pub lsp: Arc<dyn crate::lsp::LspProvider>,
-    /// What the temp-write guard treats as "the OS temp dir", plus the opt-out —
-    /// resolved from the environment once, here, and never re-read inside the
-    /// decision.
-    ///
-    /// A field rather than an ambient read because the guard's premise is
-    /// otherwise inherited from the machine: a test could not construct an
-    /// "outside-temp" catalog without a writable directory outside
-    /// `std::env::temp_dir()`, and no such directory is guaranteed to exist.
-    /// Deriving one from `current_dir()` inverts silently when the cwd is itself
-    /// under temp. See
-    /// `docs/issues/archive/2026-08-30-temp-guard-tests-fail-from-a-tmp-checkout.md`.
-    pub temp_guard: crate::librarian::tools::temp_write_guard::TempGuardEnv,
     /// The caller's MCP progress reporter, carried across the adapter boundary by
     /// `LibrarianAdapter::derive_ctx`.
     ///
@@ -200,10 +188,6 @@ pub(crate) struct TestToolContextBuilder {
     embedding: Option<Arc<crate::librarian::embedding::EmbeddingService>>,
     derived_vectors: Option<Arc<dyn crate::librarian::derived_vectors::DerivedVectorsFactory>>,
     current_project: Option<Arc<crate::librarian::current_project::CurrentProject>>,
-    /// `None` means "inherit the machine's", which is right for the ~100 tests that
-    /// do not care. The temp-guard wiring tests set it, because inheriting is
-    /// exactly what made them fail from a cwd under `/tmp`.
-    temp_guard: Option<crate::librarian::tools::temp_write_guard::TempGuardEnv>,
     tool_timeout_secs: u64,
     write_lock_timeout_secs: u64,
 }
@@ -219,25 +203,9 @@ impl TestToolContextBuilder {
             embedding: None,
             derived_vectors: None,
             current_project: None,
-            temp_guard: None,
             tool_timeout_secs: crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
             write_lock_timeout_secs: crate::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
         }
-    }
-
-    /// State what counts as "temp" for the write guard instead of inheriting it.
-    ///
-    /// Needed by any test that must produce a REFUSAL, because a refusal requires a
-    /// catalog the guard classifies as outside-temp — and there is no directory
-    /// guaranteed to be outside `std::env::temp_dir()` on disk. Injecting a synthetic
-    /// temp root makes "inside" and "outside" properties of the fixture rather than of
-    /// the machine the suite happens to run on.
-    pub(crate) fn with_temp_guard(
-        mut self,
-        temp_guard: crate::librarian::tools::temp_write_guard::TempGuardEnv,
-    ) -> Self {
-        self.temp_guard = Some(temp_guard);
-        self
     }
 
     pub(crate) fn with_root(mut self, root: Root) -> Self {
@@ -345,9 +313,6 @@ impl TestToolContextBuilder {
             embedding: self.embedding,
             derived_vectors: self.derived_vectors,
             current_project: self.current_project,
-            temp_guard: self
-                .temp_guard
-                .unwrap_or_else(crate::librarian::tools::temp_write_guard::TempGuardEnv::from_env),
             // Tests that want to observe progress build the reporter themselves with
             // `ProgressReporter::with_sink` and set this field; the ~100 that do not
             // care get the production shape for a client that sent no token.
@@ -1136,14 +1101,6 @@ pub(crate) mod worktree;
 // Not a registered `Tool`: the write-key resolver of the derived write arm (E6a-R2, R3), called by
 // each verb that writes once `derived_checkout_for_write` has passed.
 pub(crate) mod write_target;
-// Not a registered `Tool` — an internal prevention guard (refuse
-// temp-workspace writes into the real catalog) consumed by `create`/`reindex`.
-pub(crate) mod temp_write_guard;
-/// Re-exported because `ToolContext::temp_guard` is a public field of a public
-/// struct, so any out-of-crate test constructing a context must be able to name
-/// its type. The module itself stays crate-private — the guard function is not
-/// public API, only the resolved inputs are.
-pub use temp_write_guard::TempGuardEnv;
 
 pub fn all_tools() -> Vec<Arc<dyn Tool>> {
     vec![Arc::new(artifact::Artifact), Arc::new(librarian::Librarian)]

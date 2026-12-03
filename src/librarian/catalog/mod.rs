@@ -747,21 +747,6 @@ pub(crate) fn snapshot_catalog(conn: &Connection, dest: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The catalog's backing DB file, or `None` for an in-memory connection.
-/// `PRAGMA database_list` yields rows `(seq, name, file)`; the `main` database's
-/// `file` column is `""` for an in-memory/temp connection and an absolute path
-/// for a file-backed one.
-pub(crate) fn catalog_db_path(conn: &rusqlite::Connection) -> Option<std::path::PathBuf> {
-    let file: String = conn
-        .query_row("PRAGMA database_list", [], |row| row.get::<_, String>(2))
-        .ok()?;
-    if file.is_empty() {
-        None
-    } else {
-        Some(std::path::PathBuf::from(file))
-    }
-}
-
 impl Catalog {
     fn from_conn(conn: Connection) -> Self {
         Self {
@@ -1872,21 +1857,5 @@ mod tests {
             catalog_needs_v6_migration(&legacy).unwrap(),
             "a file with the legacy columns must still be migrated"
         );
-    }
-
-    #[test]
-    fn catalog_db_path_none_for_in_memory() {
-        let cat = Catalog::open_in_memory().unwrap();
-        assert!(catalog_db_path(&cat.conn).is_none());
-    }
-
-    #[test]
-    fn catalog_db_path_some_for_file_backed() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("catalog.db");
-        let cat = Catalog::open(&path).unwrap();
-        let got = catalog_db_path(&cat.conn).expect("file-backed catalog must report a path");
-        // SQLite may hand back a canonicalized form; compare on the file name.
-        assert_eq!(got.file_name(), path.file_name());
     }
 }

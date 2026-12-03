@@ -166,8 +166,7 @@ pub struct MoveCandidate {
 /// failed: commits.hash`).
 ///
 /// Detection instead re-derives the active repo's OWN reachable commit set
-/// straight from git (mirroring
-/// `librarian::tools::reindex::backfill_commits`'s revwalk) and checks
+/// straight from git (a topological revwalk from HEAD) and checks
 /// which of those hashes the catalog already attributes to some OTHER
 /// (non-active) `git_root`.
 ///

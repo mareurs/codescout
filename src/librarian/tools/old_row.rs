@@ -158,7 +158,7 @@ pub(crate) struct EnsuredRow {
 /// open: it commits its own row work. Two cases, in a main checkout and in a linked worktree alike:
 ///
 /// 1. A row at `facts.abs_path`: it keeps its id and is refreshed ([`refresh_old_row_at`]).
-/// 2. Otherwise `guard_temp_workspace_write` first, then one transaction: `artifact::insert_new`
+/// 2. Otherwise one transaction: `artifact::insert_new`
 ///    (never `upsert`) of [`OldRowFacts::new_row`] (the hash of the session's path), its slug
 ///    minted. A worktree session's row is a row of its own at the worktree's path: the id is the
 ///    hash of that path, so it never meets the main checkout's row, which is not changed. An id another
@@ -183,11 +183,6 @@ pub(crate) fn ensure_old_row(
         });
     }
 
-    super::temp_write_guard::guard_temp_workspace_write(
-        &project.git_root,
-        &cat.conn,
-        &ctx.temp_guard,
-    )?;
     let row = facts.new_row();
     let tx = cat.conn.unchecked_transaction()?;
     match artifact::insert_new(cat, &row) {
@@ -642,32 +637,6 @@ mod tests {
             ),
             0
         );
-    }
-
-    #[test]
-    fn ensure_old_row_refuses_a_temp_checkout_on_the_shared_catalog() {
-        let (_scratch, env, inside, outside) =
-            crate::librarian::tools::temp_write_guard::synthetic_temp();
-        let root = inside.join("checkout");
-        committed_checkout(&root, &[(PLAN, SPEC)]);
-        let ctx = TestToolContextBuilder::new(Catalog::open(&outside.join("catalog.db")).unwrap())
-            .with_current_project(Arc::new(plain(&root)))
-            .with_temp_guard(env)
-            .build();
-
-        let err = ensure(&ctx, PLAN).expect_err("a temp checkout on the shared catalog");
-
-        let refusal = err
-            .downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
-            .unwrap_or_else(|| panic!("a recoverable refusal: {err:#}"));
-        assert!(
-            refusal
-                .message
-                .contains("refusing to write an artifact rooted under the system temp dir"),
-            "{}",
-            refusal.message
-        );
-        assert_eq!(count(&ctx, "SELECT count(*) FROM artifact"), 0);
     }
 
     #[test]

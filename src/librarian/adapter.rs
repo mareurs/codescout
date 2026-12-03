@@ -565,10 +565,6 @@ impl LibrarianAdapter {
             derived_vectors: self.ctx.derived_vectors.clone(),
             current_project,
             lsp: Arc::clone(&self.ctx.lsp),
-            // Carried over rather than re-resolved: this rebuilds a per-call context from
-            // the long-lived one, and re-reading the environment here would reintroduce
-            // the ambient dependency the field exists to remove.
-            temp_guard: self.ctx.temp_guard.clone(),
             // Comes from the CORE context, not `self.ctx` — this is the one place the two
             // context types meet, and the progress reporter is per-call state that only
             // the core side receives. `None` when the client sent no progress token.

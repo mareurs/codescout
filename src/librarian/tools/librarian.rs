@@ -47,7 +47,7 @@ impl Tool for Librarian {
     fn description(&self) -> &'static str {
         "Workspace librarian. \
          context: a topic/anchor bundle as markdown. \
-         reindex: embed the derived index of an opted-in checkout and backfill its commits. status: progress of a running reindex. \
+         reindex: embed the derived index of an opted-in checkout. status: progress of a running reindex. \
          tracker_design: archetypes and the teaching prompt; call before doc(create) for a tracker. \
          workspace_state_at: every artifact at a commit or timestamp. \
          audit_doc_refs: stale code refs in markdown (paths, symbols, line refs, links); writes an \

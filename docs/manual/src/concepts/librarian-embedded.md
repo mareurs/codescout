@@ -126,7 +126,7 @@ cwd → nearest `.git` ancestor → workspace root from the global `librarian/wo
 (in your user config directory).
 
 `librarian(action="reindex")` follows the same default: at `scope="project"` it embeds the derived
-index of the current checkout and fills the commit history of its repository.
+index of the current checkout.
 
 | Scope | Coverage |
 |-------|----------|

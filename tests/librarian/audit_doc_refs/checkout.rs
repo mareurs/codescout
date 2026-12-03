@@ -97,7 +97,6 @@ pub fn checkout_ctx(root: PathBuf, name: &str) -> ToolContext {
             umbrellas: vec![],
         }),
         rules: Arc::new(vec![]),
-        temp_guard: codescout::librarian::tools::TempGuardEnv::from_env(),
         progress: None,
         tool_timeout_secs: codescout::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
         write_lock_timeout_secs: codescout::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
