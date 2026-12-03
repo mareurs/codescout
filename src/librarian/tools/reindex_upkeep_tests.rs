@@ -95,12 +95,13 @@ fn bare(kept: bool) -> (tempfile::TempDir, PathBuf, ToolContext) {
     (tmp, root, ctx)
 }
 
-/// A reindex of an opted-in checkout with no embedder runs no derived phase and writes nothing to
-/// the old catalog: no `artifact` row, no `commits` row, and the answer carries no backfill or
-/// orphan counter, whether or not the checkout keeps old-catalog rows.
+/// A reindex of an opted-in checkout with no embedder runs no derived phase and writes no
+/// `artifact` or `commits` row of the old catalog, and the answer carries no backfill or orphan
+/// counter, in or out of an umbrella. (The audit shard export, which writes `catalog_meta` keys when
+/// the repository declares the shard union, is the audit trail's, E8-3; this layout declares none.)
 // mutation: backfill the commits of a target again; make `reindex` write an `artifact` row.
 #[tokio::test]
-async fn a_reindex_with_no_embedder_writes_nothing_to_the_old_catalog() {
+async fn a_reindex_with_no_embedder_writes_no_artifact_or_commits_row() {
     for kept in [true, false] {
         let (_tmp, root, ctx) = bare(kept);
         let out = reindex(&ctx, "project").await;
@@ -208,8 +209,8 @@ async fn a_target_with_no_git_repository_is_refused_as_not_a_git_repository() {
 
 /// E7e-1 Task 3 (R2): `reindex` of a checkout that has not opted in refuses, with a recoverable
 /// one-line refusal naming the line to commit and no path, and writes nothing: the old catalog is
-/// byte-identical, the commit backfill writes no `commits` row, and no derived index is made.
-// mutation: drop the refusal; let the backfill run for a checkout that has not opted in.
+/// byte-identical, no `commits` row is written, and no derived index is made.
+// mutation: drop the refusal.
 #[tokio::test]
 async fn reindex_on_a_checkout_that_has_not_opted_in_refuses_and_writes_nothing() {
     let tmp = tempfile::tempdir().unwrap();

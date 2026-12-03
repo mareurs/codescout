@@ -705,8 +705,8 @@ the call. `move` renames the document's file and rewrites the citations of its k
 `rekey_prefix` rewrites the ledger and its declared sidecar: neither reads or writes an
 old-catalog row.
 (`codescout box new` copies the scripts of its template first and removes the copy when the
-door refuses.) `delete` of a document whose file is gone drops its old-catalog row at that
-path, and is refused when there is none.
+door refuses.) `delete` of a committed document whose file is already gone answers that nothing
+is left to delete.
 
 `doc(create)` writes the new file in the session's own checkout: from a linked worktree that is
 the worktree's folder, and the main checkout's files and rows are not touched. It answers
@@ -733,8 +733,8 @@ checkout's file is a plain document.
 
 No `doc` write makes an old-catalog row: not `create`, `update`, `link`,
 `append_entry`, `event_create` or `delete`, in a worktree too. `delete` removes the file and
-nothing else: no old-catalog row, event, link or vector goes. A `delete` of a document whose file
-is already gone is the repair above, and drops the old-catalog row. A body write records no
+nothing else: no old-catalog row, event, link or vector goes. A `delete` of a committed document
+whose file is already gone answers that nothing is left to delete. A body write records no
 `field_patch` event. `append_entry` allocates its id from the file. `update` checks an
 entry-prefix claim against the documents of its checkout's index, in a worktree too. A `params`
 write is refused in every checkout. Every `doc` write on an opted-in checkout holds the checkout

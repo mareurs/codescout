@@ -1131,7 +1131,7 @@ mod tests {
         mk_ctx_in(tmp_root, Catalog::open_in_memory().unwrap(), true)
     }
 
-    fn mk_ctx_in(tmp_root: std::path::PathBuf, catalog: Catalog, rows_kept: bool) -> ToolContext {
+    fn mk_ctx_in(tmp_root: std::path::PathBuf, catalog: Catalog, in_umbrella: bool) -> ToolContext {
         use crate::librarian::derived::guard::IGNORE_LINE;
         let root = std::fs::canonicalize(&tmp_root).unwrap();
         crate::librarian::derived::testkit::committed_checkout(
@@ -1143,7 +1143,7 @@ mod tests {
             name: "r".into(),
             path: root.clone(),
         });
-        if rows_kept {
+        if in_umbrella {
             project.umbrella = Some("u".into());
             builder = builder.with_umbrellas(
                 crate::librarian::tools::testfixture::umbrella_with_a_missing_member(&root),

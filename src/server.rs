@@ -13581,9 +13581,7 @@ pub(crate) mod test_support {
         make_server_in_root_with(None, None, true, false).await
     }
 
-    /// [`make_opted_in_server`] in an umbrella with a member that has not opted in, so the
-    /// checkout's old-catalog rows are kept: a `doc(create)` rows its file, which the row-based
-    /// verbs (`move`) need.
+    /// [`make_opted_in_server`] in an umbrella with a member that has no git repository.
     pub(crate) async fn make_rowed_server() -> (tempfile::TempDir, CodeScoutServer) {
         make_server_in_root_with(None, None, true, true).await
     }
@@ -13592,7 +13590,7 @@ pub(crate) mod test_support {
         project_toml: Option<&str>,
         root_name: Option<&str>,
         opted_in: bool,
-        rows_kept: bool,
+        in_umbrella: bool,
     ) -> (tempfile::TempDir, CodeScoutServer) {
         let dir = tempdir().unwrap();
         let root = match root_name {
@@ -13613,7 +13611,7 @@ pub(crate) mod test_support {
         let ws_path = codescout_dir.join("librarian-workspace.toml");
         std::fs::write(
             &ws_path,
-            if rows_kept {
+            if in_umbrella {
                 workspace_with_a_missing_member(&root)
             } else {
                 String::new()
@@ -13838,9 +13836,8 @@ mod guide_hint_tests {
         (dir, server)
     }
 
-    /// [`make_server`] over an opted-in checkout in an umbrella with a member that has not opted
-    /// in, so the checkout's old-catalog rows are kept: a `doc(create)` rows its file, which
-    /// `doc(move)` needs (E7c-1).
+    /// [`make_server`] over an opted-in checkout in an umbrella with a member that has no git
+    /// repository.
     async fn make_keyed_rowed_server() -> (tempfile::TempDir, CodeScoutServer) {
         let dir = tempfile::Builder::new().prefix(".tmp").tempdir().unwrap();
         opt_in(dir.path());
@@ -17415,9 +17412,8 @@ mod guide_hint_tests {
         (dir, server)
     }
 
-    /// [`gate_server`] over an opted-in checkout in an umbrella with a member that has not opted
-    /// in, so the checkout's old-catalog rows are kept: a `doc(create)` rows its file, which
-    /// `doc(move)` needs (E7c-1).
+    /// [`gate_server`] over an opted-in checkout in an umbrella with a member that has no git
+    /// repository.
     async fn gate_server_rowed() -> (tempfile::TempDir, CodeScoutServer) {
         let dir = tempfile::tempdir().unwrap();
         opt_in(dir.path());

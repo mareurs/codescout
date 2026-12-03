@@ -2569,8 +2569,8 @@ mod tests {
     }
 
     /// A tracker that the derived index holds but the old catalog does not is found as it is, on a
-    /// checkout whose rows are kept (a mixed umbrella's member) and on one whose rows are not: its
-    /// id is the item's, no row is made, and the file is unchanged.
+    /// member of a mixed umbrella and on a solo checkout: its id is the item's, no row is made, and
+    /// the file is unchanged.
     // mutation: `tracker_of_hit` makes a row for the hit, or refuses a hit that has none.
     #[tokio::test]
     async fn a_tracker_the_old_catalog_lacks_is_found_and_no_row_is_made() {
@@ -2588,19 +2588,19 @@ mod tests {
             crate::librarian::catalog::artifact::get(&ctx.catalog.lock(), &id)
                 .unwrap()
                 .is_none(),
-            "no row is made on a checkout that keeps rows"
+            "no row is made on a mixed umbrella's member"
         );
         assert_eq!(std::fs::read_to_string(root.join(rel)).unwrap(), body);
 
         let (_tmp, root) = opted_in(&[(rel, body)]);
-        let stopped = derived_ctx(plain(&root), &[]);
-        let (id, _) = ensure_default_tracker(&stopped).await.unwrap();
+        let solo = derived_ctx(plain(&root), &[]);
+        let (id, _) = ensure_default_tracker(&solo).await.unwrap();
         assert_eq!(id, id_at(&root, rel));
         assert!(
-            crate::librarian::catalog::artifact::get(&stopped.catalog.lock(), &id)
+            crate::librarian::catalog::artifact::get(&solo.catalog.lock(), &id)
                 .unwrap()
                 .is_none(),
-            "no row is made on a checkout that does not keep rows"
+            "no row is made on a solo checkout"
         );
         assert_eq!(std::fs::read_to_string(root.join(rel)).unwrap(), body);
     }
