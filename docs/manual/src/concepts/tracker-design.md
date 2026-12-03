@@ -10,7 +10,7 @@ whenever the user asks to create a tracker.
   "design_version": "1",
   "system_prompt": "...",   // 7-step design guide
   "archetypes": [...],       // 6 archetype definitions
-  "existing_trackers": [...],// the checkout's tracker documents, each {key, rel_path, title} (cap 5)
+  "existing_trackers": [...],// the checkout's trackers that doc(find, kind="tracker", scope="repo") lists (archived, superseded, retired hidden), each {key, rel_path, title}, by rel_path (cap 5)
   "next_step": "..."
 }
 ```

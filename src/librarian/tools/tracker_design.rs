@@ -494,14 +494,19 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         }));
     }
 
-    // The existing trackers: the checkout's documents of kind `tracker`, from its derived index
-    // (K8). A call with no checkout that has opted in is refused (`derived_checkout_for_read`).
+    // The existing trackers: the checkout's documents of kind `tracker` that
+    // `doc(find, kind="tracker", scope="repo")` lists (an archived, superseded or retired one is
+    // hidden), from its derived index (K8), in `rel_path` order. A call with no checkout that has
+    // opted in is refused (`derived_checkout_for_read`).
     let project = super::derived_checkout_for_read(ctx)?;
     let trackers: Vec<query::DocumentRow> =
         super::get_derived::read_fresh(project, |fresh| Ok(query::documents(&fresh.conn)?))
             .await?
             .into_iter()
-            .filter(|document| document.kind == "tracker")
+            .filter(|document| {
+                document.kind == "tracker"
+                    && !super::HIDDEN_STATUSES.contains(&document.status.as_str())
+            })
             .collect();
     let total_trackers = trackers.len();
     // Only what Step 6 reads: the collision check needs the name and the title.
@@ -761,6 +766,45 @@ mod tests {
             "{v}"
         );
         assert_eq!(v["existing_trackers_total"], 1, "{v}");
+    }
+
+    /// `existing_trackers` holds the trackers `doc(find, kind="tracker", scope="repo")` lists: an
+    /// archived, superseded or retired tracker is left out of the list and of
+    /// `existing_trackers_total`, so the overflow hint's "full list" is the same population. The
+    /// order is `rel_path`, byte order.
+    // mutation: list trackers of every status; count every status in the total.
+    #[tokio::test]
+    async fn tracker_design_lists_only_the_trackers_find_shows_by_rel_path() {
+        let tracker = |status: &str, title: &str| {
+            format!("---\nkind: tracker\nstatus: {status}\ntitle: {title}\n---\n# T\n")
+        };
+        let (live_b, live_a, archived, superseded) = (
+            tracker("active", "B"),
+            tracker("open", "A"),
+            tracker("archived", "Old"),
+            tracker("superseded", "Older"),
+        );
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[
+            ("docs/trackers/b.md", &live_b),
+            ("docs/a/live.md", &live_a),
+            ("docs/trackers/archive/old.md", &archived),
+            ("docs/trackers/older.md", &superseded),
+        ]);
+        let ctx = crate::librarian::tools::testfixture::derived_ctx(
+            crate::librarian::tools::testfixture::plain(&root),
+            &[],
+        );
+
+        let v = call(&ctx, json!({})).await.unwrap();
+        assert_eq!(
+            v["existing_trackers"],
+            json!([
+                {"key": "live", "rel_path": "docs/a/live.md", "title": "A"},
+                {"key": "b", "rel_path": "docs/trackers/b.md", "title": "B"},
+            ]),
+            "{v}"
+        );
+        assert_eq!(v["existing_trackers_total"], 2, "{v}");
     }
 
     #[tokio::test]
