@@ -292,8 +292,6 @@ pub(crate) fn freshness_now(
         superseded,
         latest_reviewed_at: reviewed.first().map(|e| e.created_at_ms),
         file_updated_at: file_mtime,
-        topo_distance_from_head: None,
-        freshness_horizon: freshness::FRESHNESS_HORIZON_DEFAULT,
     }))
 }
 
@@ -443,8 +441,6 @@ pub(crate) fn state_from_parsed(
                     superseded: events.iter().any(|e| e.kind == "superseded_by"),
                     latest_reviewed_at,
                     file_updated_at: *file_updated_at_ms,
-                    topo_distance_from_head: None,
-                    freshness_horizon: freshness::FRESHNESS_HORIZON_DEFAULT,
                 }),
                 None,
             ),

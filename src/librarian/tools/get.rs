@@ -364,8 +364,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             superseded,
             latest_reviewed_at,
             file_updated_at: row.file_mtime,
-            topo_distance_from_head: None,
-            freshness_horizon: crate::librarian::freshness::FRESHNESS_HORIZON_DEFAULT,
         });
     out["freshness"] = serde_json::to_value(freshness)?;
     out["latest_event"] = match latest_event_row {
