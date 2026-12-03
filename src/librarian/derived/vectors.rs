@@ -181,7 +181,7 @@ const READ_PROGRESS_BUSY_MS: u64 = 500;
 pub fn read_progress(
     git_root: &Path,
 ) -> anyhow::Result<Option<crate::librarian::reindex_progress::Snapshot>> {
-    use crate::librarian::reindex_progress::{read_all_in, Snapshot, Table};
+    use crate::librarian::reindex_progress::{read_all, Snapshot};
     use anyhow::Context;
     use rusqlite::OpenFlags;
 
@@ -210,7 +210,7 @@ pub fn read_progress(
     if has_table == 0 {
         return Ok(Some(Snapshot::default()));
     }
-    Ok(Some(read_all_in(&conn, Table::Sidecar).context(
+    Ok(Some(read_all(&conn).context(
         "the vectors sidecar progress rows cannot be read",
     )?))
 }
@@ -322,9 +322,8 @@ mod tests {
         let path = vectors_in(dir.path());
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let writer = open(&path).unwrap();
-        crate::librarian::reindex_progress::publish_in(
+        crate::librarian::reindex_progress::publish(
             &writer,
-            crate::librarian::reindex_progress::Table::Sidecar,
             &crate::librarian::reindex_progress::ReindexProgress {
                 pid: 7,
                 started_ms: 1,

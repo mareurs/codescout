@@ -19,7 +19,7 @@ use crate::librarian::derived_vectors::{
     is_dimension_error, DerivedVector, DerivedVectorStore, UPSERT_BATCH,
 };
 use crate::librarian::embedding::{CachedEmbed, EmbeddingService};
-use crate::librarian::reindex_progress::{self, ReindexProgress, Table};
+use crate::librarian::reindex_progress::{self, ReindexProgress};
 
 use super::ToolContext;
 
@@ -286,7 +286,7 @@ async fn recover_dimension(
 /// Best-effort write of the derived phase's progress row into the sidecar. Never propagates, as
 /// a diagnostic must not fail the run it describes.
 fn publish_sidecar_progress(sidecar: &Connection, p: &ReindexProgress) {
-    if let Err(e) = reindex_progress::publish_in(sidecar, Table::Sidecar, p) {
+    if let Err(e) = reindex_progress::publish(sidecar, p) {
         tracing::warn!("publishing derived progress failed: {e}");
     }
 }
@@ -365,7 +365,7 @@ pub async fn run(
         total,
         scope: PROGRESS_SCOPE.to_string(),
     };
-    if let Err(e) = reindex_progress::prune_dead_in(&sidecar, Table::Sidecar) {
+    if let Err(e) = reindex_progress::prune_dead(&sidecar) {
         tracing::warn!("pruning dead derived progress rows failed: {e}");
     }
     let mut done = u32::try_from(report.up_to_date).unwrap_or(u32::MAX);
@@ -485,7 +485,7 @@ pub async fn run(
         }
     }
 
-    if let Err(e) = reindex_progress::clear_in(&sidecar, Table::Sidecar, pid) {
+    if let Err(e) = reindex_progress::clear(&sidecar, pid) {
         tracing::warn!("clearing derived progress row failed: {e}");
     }
     // Read after the loop: the cache file opens at the first lookup, so a failed open shows now.
@@ -1711,7 +1711,7 @@ mod tests {
                 self.lock_free.lock().push(cat.try_lock().is_some());
             }
             let cat = Catalog::open(&self.db).unwrap();
-            let rows = reindex_progress::read_all(&cat.conn).unwrap().runs.len();
+            let rows = catalog_progress_rows(&cat.conn);
             self.catalog_rows.lock().push(rows);
             let reader = TestToolContextBuilder::new(cat)
                 .with_current_project(Arc::new(plain(&self.root)))
@@ -1740,6 +1740,16 @@ mod tests {
         fn metric(&self) -> crate::librarian::derived_vectors::DistanceMetric {
             self.inner.metric()
         }
+    }
+
+    /// The progress rows in the old catalog's `catalog_meta`.
+    fn catalog_progress_rows(conn: &rusqlite::Connection) -> usize {
+        conn.query_row(
+            "SELECT count(*) FROM catalog_meta WHERE substr(key, 1, length(?1)) = ?1",
+            [reindex_progress::KEY_PREFIX],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap() as usize
     }
 
     #[tokio::test]
@@ -1806,12 +1816,7 @@ mod tests {
             after["running"].as_array().unwrap().is_empty(),
             "the sidecar row is cleared when the phase ends: {after}"
         );
-        assert!(
-            reindex_progress::read_all(&Catalog::open(&db).unwrap().conn)
-                .unwrap()
-                .runs
-                .is_empty()
-        );
+        assert_eq!(catalog_progress_rows(&Catalog::open(&db).unwrap().conn), 0);
     }
 
     /// A phase over a checkout of `entries` ledger entries, embedding at `dim`, into `store`.

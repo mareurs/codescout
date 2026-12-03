@@ -285,11 +285,17 @@ mod tests {
         assert_eq!(v["running"].as_array().unwrap()[0]["percent"], 0.0);
     }
 
-    /// A context whose session project is the checkout at `root` and that reads derived.
+    /// A context whose session project is the checkout at `root` and that reads derived; `rows` go
+    /// into the old catalog's `catalog_meta`, where `status` must not read them.
     fn derived_ctx(root: &std::path::Path, rows: &[ReindexProgress]) -> ToolContext {
         let cat = Catalog::open_in_memory().unwrap();
         for r in rows {
-            reindex_progress::publish(&cat.conn, r).unwrap();
+            crate::librarian::catalog::gc::set_meta(
+                &cat.conn,
+                &reindex_progress::key_for(r.pid),
+                &serde_json::to_string(r).unwrap(),
+            )
+            .unwrap();
         }
         TestToolContextBuilder::new(cat)
             .with_current_project(std::sync::Arc::new(
@@ -300,7 +306,7 @@ mod tests {
 
     fn publish_derived(root: &std::path::Path, p: &ReindexProgress) -> rusqlite::Connection {
         let sidecar = crate::librarian::derived::vectors::open_in(root).unwrap();
-        reindex_progress::publish_in(&sidecar, reindex_progress::Table::Sidecar, p).unwrap();
+        reindex_progress::publish(&sidecar, p).unwrap();
         sidecar
     }
 
@@ -344,12 +350,7 @@ mod tests {
             &crate::librarian::derived::vectors::vectors_in(&root),
         )
         .unwrap();
-        reindex_progress::publish_in(
-            &sidecar,
-            reindex_progress::Table::Sidecar,
-            &row(std::process::id(), 1, 2),
-        )
-        .unwrap();
+        reindex_progress::publish(&sidecar, &row(std::process::id(), 1, 2)).unwrap();
         let rows = [
             row(std::process::id(), 25, 100),
             row(a_reaped_pid(), 60, 100),
