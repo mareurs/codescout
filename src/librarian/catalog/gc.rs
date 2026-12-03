@@ -121,12 +121,10 @@ pub fn reconcile_if_due(
     Ok(Some(stats))
 }
 
-/// Best-effort, non-blocking, throttled reconcile for the librarian
-/// tool-call path (`LibrarianAdapter::call`). Uses a non-blocking
-/// `try_lock` — a busy catalog is skipped rather than waited on, so this
-/// can never stall a call. Any error from the reconcile itself (e.g. a
-/// broken catalog) is logged and swallowed: this must never break the
-/// librarian call it's piggybacking on.
+/// Best-effort, non-blocking, throttled reconcile. No live path calls it (E8-2 took it off the
+/// librarian call path); it leaves with the catalog. Uses a non-blocking `try_lock` — a busy
+/// catalog is skipped rather than waited on. Any error from the reconcile itself (e.g. a broken
+/// catalog) is logged and swallowed.
 pub fn maybe_reconcile(
     catalog: &std::sync::Arc<parking_lot::Mutex<crate::librarian::catalog::Catalog>>,
     now_ms: i64,

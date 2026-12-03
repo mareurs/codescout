@@ -367,17 +367,6 @@ impl crate::tools::Tool for LibrarianAdapter {
             call_tool_timeout_secs(ctx).await,
             call_write_lock_timeout_secs(ctx).await,
         );
-        // Best-effort, throttled (24h) catalog GC reconcile — piggybacks on the
-        // first librarian call per session/interval rather than the literal
-        // `workspace(activate)` call, since the shared catalog handle only
-        // exists here (inside the librarian adapter), not on the core
-        // `ToolContext` that `ActivateProject`/`Workspace` receive. Uses a
-        // non-blocking try_lock and swallows all errors — see
-        // `gc::maybe_reconcile` for the full contract.
-        crate::librarian::catalog::gc::maybe_reconcile(
-            &lib_ctx.catalog,
-            chrono::Utc::now().timestamp_millis(),
-        );
         self.inner
             .call(&lib_ctx, input)
             .await
@@ -2940,6 +2929,37 @@ mod tests {
             )),
             workspace_override: None,
         }
+    }
+
+    /// A librarian call runs no old-catalog upkeep: the adapter writes no `last_reconcile_at` stamp
+    /// (the throttled GC reconcile is gone from the call path).
+    // mutation: call `gc::maybe_reconcile` before the inner call again.
+    #[tokio::test]
+    async fn a_librarian_call_runs_no_catalog_reconcile() {
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("docs/a.md", "# A\n")]);
+        let core = core_ctx_for_guard(&root).await;
+        let lib_ctx = Arc::new(crate::librarian::tools::testfixture::derived_ctx(
+            crate::librarian::tools::testfixture::plain(&root),
+            &[],
+        ));
+        let adapter = LibrarianAdapter {
+            inner: lib_all_tools()
+                .into_iter()
+                .find(|t| t.name() == "doc")
+                .expect("the `doc` tool must be registered"),
+            ctx: Arc::clone(&lib_ctx),
+        };
+
+        crate::tools::Tool::call(&adapter, json!({ "action": "find" }), &core)
+            .await
+            .unwrap();
+
+        let stamp = crate::librarian::catalog::gc::get_meta(
+            &lib_ctx.catalog.lock().conn,
+            "last_reconcile_at",
+        )
+        .unwrap();
+        assert_eq!(stamp, None, "the call ran the catalog reconcile");
     }
 
     /// E4b2-R10: a librarian call carries the `tool_timeout_secs` of the project it resolves to,
