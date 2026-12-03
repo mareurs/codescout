@@ -1356,6 +1356,19 @@ mod containing_root_tests {
         let roots = vec![nested.clone(), ancestor];
         assert_eq!(containing_root(&roots, &stored), Some(&nested));
     }
+
+    /// The Windows rule of `comparable_path`, checked on every host through the function
+    /// production runs there: one location in its native verbatim spelling (`\\?\C:\x`) and in
+    /// its forward-slash spelling (`//?/C:/x`) compares equal, a trailing separator included, and
+    /// a sibling sharing its prefix does not.
+    // mutation: drop the `\` to `/` rewrite, or the trailing-separator trim.
+    #[test]
+    fn the_windows_rule_reads_one_location_in_either_spelling() {
+        let w = |p: &str| super::windows_comparable_bytes(std::path::Path::new(p));
+        assert_eq!(w(r"\\?\C:\x"), w("//?/C:/x"));
+        assert_eq!(w(r"\\?\C:\x\"), w("//?/C:/x"));
+        assert_ne!(w(r"\\?\C:\x"), w("//?/C:/x2"));
+    }
 }
 
 #[cfg(test)]

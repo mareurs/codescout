@@ -154,7 +154,7 @@ At `umbrella` and `all` scope `find`, `context` and `workspace_state_at` read th
 | `workspace_state_at` | Every artifact as of a commit or timestamp. |
 | `audit_doc_refs` | Lints markdown for stale code refs (paths, symbols, links, line refs) into an `audit_issues` tracker. |
 | `legibility_scan` | Ranks refactor candidates from tool-call friction and the symbol index. `write=true` is refused. |
-| `doctor` | Read-only checks: catalog drift, statement validity, bug records, augmentation drift and, on a derived-index checkout, keys. `fix=` repairs. |
+| `doctor` | Read-only checks over each checkout's derived index: keys, augmentation sidecars, statement validity, bug records. `fix=` repairs. |
 | `audit_log` | Who changed which catalog row, and when (`unknown` is an unidentified writer). It also reads other hosts' committed shards in `.codescout/audit/`; `export=true` writes this host's shard, which you commit. |
 
 ### doctor repairs — what each `fix=` mode does
@@ -165,17 +165,19 @@ What the `fix` schema does not say:
 - `export_augmentations` writes a sidecar only from an augmentation this catalog still holds: run
   it on the machine that has one.
 
-The report is project-scoped too; a foreign finding appears only when a local artifact
-cites it. On a derived-index checkout, file checks read each scope checkout (`project` adds a
-worktree's main checkout, `repo` every checkout, `umbrella` every member) from its own store.
+The report is project-scoped too; a foreign finding appears only when a local document
+cites it. File checks read each scope checkout (`project` adds a worktree's main checkout, `repo`
+every checkout, `umbrella` every member) from its own derived index; no other checkout is read.
 `summary.served` names each checkout's source (`derived`,
 `not_opted_in`, `pending`, `failed`); `pending` and `failed` are checked by nothing: no row of
-their checkout is read. A `not_opted_in` checkout contributes no old-catalog row to any check, and
+their checkout is read. A `not_opted_in` checkout gets no check, and
 `summary.not_opted_in_remedy` names the line to commit. Rows
-name documents by `key`, relative `path` (+ `checkout`). `duplicate_key` (one row per holder:
-`by_check` counts holders) and `invalid_key` run per `derived` checkout and are `by_check` keys
+name documents by `key`, relative `path` (+ `checkout`). The key checks `duplicate_key` (one row
+per holder: `by_check` counts holders) and `invalid_key`, and the augmentation checks
+`augmentation_declaration_unparseable`, `augmentation_declared_but_absent` and
+`sidecar_unparseable`, run per `derived` checkout and are `by_check` keys
 once they ran on at least one checkout; `summary.not_run` lists the `pending` and `failed`
-checkouts, not `not_opted_in`, under the key checks.
+checkouts, not `not_opted_in`, under these checks.
 
 ## doc — Event Log
 <!-- serves: doc.event_create, doc.event_list -->

@@ -41,7 +41,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
-use crate::librarian::tools::link_scan::diff::CITES_REL;
 use crate::librarian::tools::scope as shared_scope;
 use crate::librarian::tools::{containing_root, ToolContext};
 
@@ -104,42 +103,20 @@ pub(super) struct DoctorScope {
     below_floor_in_scope: BTreeMap<String, usize>,
     /// See [`Self::below_floor_in_scope`]: the candidates `would_admit` refused.
     below_floor_out_of_scope: BTreeMap<String, usize>,
-    /// Task 7 (relevance exemption): artifact ids living OUTSIDE `roots` that are
-    /// cited, `rel="cites"`, by an artifact INSIDE `roots` — computed once in
-    /// [`Self::new`] from BOTH cites tables (`artifact_link`, artifact grain, and
-    /// `entry_cite`, entry grain; see `cited_from_here` below for why both). `admit`
-    /// treats membership here as an admission ticket for a row-grain check whose `id`
-    /// is a real artifact id: a foreign row a local artifact actively cites is not
-    /// noise the active developer can ignore, so it should surface even though it
-    /// physically lives outside `roots`. Empty whenever `roots` is empty (`Scope::All`
-    /// already admits everything, so the exemption has nothing to add) — [`Self::new`]
-    /// skips the query entirely in that case rather than computing an exemption set
-    /// nothing will ever consult.
+    /// Task 7 (relevance exemption): the old ids of the documents OUTSIDE `roots` that a document
+    /// INSIDE `roots` cites (E4d Task 3c), read from the derived `cross_repo` edges by
+    /// [`Self::serve`] ([`super::DocSource::cross_root_cites`]). `admit` treats membership here as
+    /// an admission ticket for a row-grain check whose `id` is a document's old id: a foreign row
+    /// a local document actively cites is not noise the active developer can ignore. Empty until
+    /// served, and at `Scope::All`, which already admits everything.
     cited_from_here: BTreeSet<String>,
-    /// Count of `cites` edges (both tables, summed) whose citing side is inside
-    /// `roots` and whose cited side is outside — the denominator this exemption ships
-    /// with. Measured 2026-09-09 at 0 on today's catalog (no `entry_cite` or
-    /// `artifact_link` row crosses a scope boundary), so the exemption itself is inert
-    /// until an operator creates one; publishing this count alongside it is what keeps
-    /// that inertness visible instead of decorative. See `catalog_health.
-    /// cross_root_cites_edges` and the zero-case hint on `admit`'s doc comment.
+    /// The number of those citations: the exemption's own denominator, published as
+    /// `catalog_health.cross_root_cites_edges` so an inert exemption stays visible.
     ///
-    /// `None`, not `Some(0)`, at `Scope::All` (2026-09-09 review round 1, Important 1)
-    /// — `roots.is_empty()` short-circuits [`Self::new`] before `cross_root_cites`
-    /// ever runs, so `Scope::All` is not "measured zero crossings," it is "never
-    /// asked the question." Collapsing that into a bare `0` fed the zero-case hint's
-    /// own remedy sentence to an operator who cannot act on it: `doc(action=
-    /// "append_entry", cites=[...])` creates a LOCAL-to-foreign edge, which needs an
-    /// active project to be the local side of — re-running with no project active
-    /// still has no `roots`, still short-circuits, still publishes the same reading,
-    /// forever. `Some(n)` (including `Some(0)`, a real measurement) keeps the
-    /// existing remedy; `None` is instead reported as "not computed" and the remedy
-    /// is suppressed outright.
+    /// `None`, not `Some(0)`, at `Scope::All` (2026-09-09 review round 1, Important 1): with no
+    /// `roots` the question is never asked, so "not computed" must not read as "measured zero
+    /// crossings", whose zero-case hint names a remedy the caller cannot act on there.
     cross_root_cites_edges: Option<usize>,
-    /// The old ids the derived `cross_repo` edges cite from inside `roots`, at the same bar as
-    /// `cited_from_here` (E4d Task 3c, set by [`Self::serve`]). Read only by the exemption of a row
-    /// about a document ([`Self::admit_doc`]), so the catalog checks keep the catalog's set (R9).
-    cited_from_derived: BTreeSet<String>,
     /// Declared-umbrella member roots (`umbrella_member_roots(ctx)`), computed
     /// UNCONDITIONALLY here regardless of `scope` — 2026-09-09 review round 1,
     /// Important 5 (a coordinator finding, not the reviewer's). Before this field
@@ -161,28 +138,16 @@ pub(super) struct DoctorScope {
     /// `below_floor_in_scope` does: the scope is the one carrier every scan already receives,
     /// and the door remembers each file's deny-list answer for the whole run.
     door: crate::librarian::read_door::ReadDoor,
-    /// Where scans 25-44 take their documents from ([`super::DocSource`]): the member checkouts,
-    /// each from its own derived index (E4d Tasks 3b, 3c); the old catalog's rows alone until
-    /// [`Self::serve`] gives it its members. Lives
-    /// here for the reason `door` does: the scope is the one carrier every scan already receives,
-    /// so a scan asks it for its population ([`Self::documents`]) and gates each row with
-    /// [`Self::admit_doc`], and none of the fifteen scans or their direct-call tests gains a
-    /// parameter.
+    /// Where the file-grain scans take their documents from ([`super::DocSource`]): the member
+    /// checkouts, each from its own derived index (E4d Tasks 3b, 3c); no document until
+    /// [`Self::serve`] gives it its members. Lives here for the reason `door` does: the scope is
+    /// the one carrier every scan already receives, so a scan asks it for its population
+    /// ([`Self::documents`]) and gates each row with [`Self::admit_doc`].
     docs: super::DocSource,
-    /// The roots of the checkouts nothing serves from their derived index (not opted in, pending,
-    /// failed; E7e-1, set by
-    /// [`Self::serve_nothing_under`]): nothing serves them, so no row of the old catalog under one
-    /// reaches any check: not a population ([`Self::documents`]), not a finding ([`Self::admit`]),
-    /// never tallied. Empty until set.
-    unserved: Vec<PathBuf>,
 }
 
 impl DoctorScope {
-    pub(super) fn new(
-        scope: Scope,
-        ctx: &ToolContext,
-        conn: &rusqlite::Connection,
-    ) -> Result<Self> {
+    pub(super) fn new(scope: Scope, ctx: &ToolContext) -> Result<Self> {
         // `apply_scope` owns the umbrella lookup: only its refusals are wanted here (an
         // unconfigured umbrella must still error, and a project, repo or umbrella scope with
         // no active project must still error); the roots are built below.
@@ -225,66 +190,37 @@ impl DoctorScope {
             }
         }
 
-        // Task 7: the relevance exemption's own denominator, computed once here so
-        // `admit` stays a pure lookup with no query of its own. Skipped entirely when
-        // `roots` is empty — that state is `Scope::All` exclusively (see the field
-        // doc), which already admits everything, so a cited-from-here set would be
-        // computed only to be consulted by nothing. `None`, not `Some(0)`, is what
-        // that skip publishes (2026-09-09 review round 1, Important 1) — see the
-        // field doc for why collapsing "never asked" into "measured zero" fed a
-        // dead-end remedy to an operator who could never satisfy it.
-        let (cited_from_here, cross_root_cites_edges) = if roots.is_empty() {
-            (BTreeSet::new(), None)
-        } else {
-            let (cited_from_here, edges) = cross_root_cites(conn, &roots)?;
-            (cited_from_here, Some(edges))
-        };
-
         Ok(Self {
             roots,
             scoped_out: BTreeMap::new(),
             below_floor_in_scope: BTreeMap::new(),
             below_floor_out_of_scope: BTreeMap::new(),
-            cited_from_here,
-            cross_root_cites_edges,
-            cited_from_derived: BTreeSet::new(),
+            cited_from_here: BTreeSet::new(),
+            cross_root_cites_edges: None,
             umbrella_roots,
             door: crate::librarian::read_door::ReadDoor::new(
                 crate::librarian::tools::managed_roots(ctx),
             ),
             docs: super::DocSource::default(),
-            unserved: Vec::new(),
         })
     }
 
-    /// Serve scans 25-44 their documents from `docs` from here on (see the field doc). At a scope
-    /// with roots, the relevance exemption of a row about a document (`admit_doc`) also reads the
-    /// derived `cross_repo` edges ([`super::DocSource::cross_root_cites`]), and
-    /// `cross_root_cites_edges` counts them (E4d Task 3c). The catalog's `cited_from_here` stays
-    /// as [`Self::new`] computed it, for the catalog checks (E4d-R9).
+    /// Serve the file-grain scans their documents from `docs` from here on (see the field doc). At a
+    /// scope with roots, the relevance exemption reads the derived `cross_repo` edges
+    /// ([`super::DocSource::cross_root_cites`]), and `cross_root_cites_edges` counts them (E4d
+    /// Task 3c).
     pub(super) fn serve(&mut self, docs: super::DocSource) {
         if !self.roots.is_empty() {
             let roots = &self.roots;
             let (cited, edges) =
                 docs.cross_root_cites(|path| containing_root(roots, path).is_some());
-            self.cited_from_derived = cited;
+            self.cited_from_here = cited;
             self.cross_root_cites_edges = Some(edges);
         }
         self.docs = docs;
     }
 
-    /// Read no old-catalog row under `roots` from here on (the checkouts that no derived index
-    /// serves: not opted in, pending, failed or unreadable).
-    pub(super) fn serve_nothing_under(&mut self, roots: Vec<PathBuf>) {
-        self.unserved = roots;
-    }
-
-    /// Whether `abs_path` lies under a checkout that nothing serves ([`Self::serve_nothing_under`]).
-    pub(super) fn serves_nothing(&self, abs_path: &str) -> bool {
-        !self.unserved.is_empty() && containing_root(&self.unserved, Path::new(abs_path)).is_some()
-    }
-
-    /// Where scans 25-44 take their documents from (see the field doc).
+    /// Where the file-grain scans take their documents from (see the field doc).
     pub(super) fn doc_source(&self) -> &super::DocSource {
         &self.docs
     }
@@ -292,49 +228,43 @@ impl DoctorScope {
     /// A scan's population: [`super::DocSource::documents`] over the source this scope serves.
     pub(super) fn documents(
         &self,
-        conn: &rusqlite::Connection,
-        sql: &str,
         keep: impl Fn(&super::DerivedDoc) -> bool,
-    ) -> Result<Vec<super::ScanDoc>> {
-        self.docs.documents(conn, sql, keep).map(|mut docs| {
-            docs.retain(|d| !self.serves_nothing(&d.abs_path));
-            docs
-        })
+    ) -> Vec<super::ScanDoc> {
+        self.docs.documents(keep)
     }
 
     /// Whether `doc` belongs to a member checkout the report takes whole (a checkout of the
-    /// repository at `scope=repo`, E4d-R4), whatever `roots` say. Never for a catalog row.
+    /// repository at `scope=repo`, E4d-R4), whatever `roots` say.
     fn whole(&self, doc: &super::ScanDoc) -> bool {
-        doc.member
-            .and_then(|index| self.docs.member(index))
+        self.docs
+            .member(doc.member)
             .is_some_and(|member| member.whole)
     }
 
     /// The id [`Self::admit`] is given for `doc`: its old id, which the relevance exemption looks
-    /// up, except for a derived document of the session's own checkout, which gets none (E4d
-    /// Task 3b: the exemption is for a row of ANOTHER checkout, and the session's own document is
-    /// outside `roots` only when the project is a subdirectory of its repository). A derived
-    /// document of another member (an umbrella sibling) keeps its old id, as its catalog row did.
+    /// up, except for a document of the session's own checkout, which gets none (E4d Task 3b: the
+    /// exemption is for a row of ANOTHER checkout, and the session's own document is outside
+    /// `roots` only when the project is a subdirectory of its repository).
     fn admit_id<'d>(&self, doc: &'d super::ScanDoc) -> &'d str {
-        let session = doc
-            .member
-            .and_then(|index| self.docs.member(index))
+        let session = self
+            .docs
+            .member(doc.member)
             .is_some_and(|member| member.session);
-        match &doc.names {
-            Some(_) if session => "",
-            _ => &doc.id,
+        if session {
+            ""
+        } else {
+            &doc.id
         }
     }
 
-    /// The gate for a row about `doc`: [`Self::admit`] with its file and [`Self::admit_id`], the
-    /// relevance exemption reading the derived citations too, or `true` for a document of a
-    /// member the report takes whole.
+    /// The gate for a row about `doc`: [`Self::admit`] with its file and [`Self::admit_id`], or
+    /// `true` for a document of a member the report takes whole.
     pub(super) fn admit_doc(&mut self, check: &str, doc: &super::ScanDoc) -> bool {
         if self.whole(doc) {
             return true;
         }
         let id = self.admit_id(doc).to_string();
-        self.admit_with(check, &id, &doc.abs_path, true)
+        self.admit(check, &id, &doc.abs_path)
     }
 
     /// Whether the report covers `doc`, without a tally: [`Self::contains`] of its file, or a
@@ -351,7 +281,7 @@ impl DoctorScope {
             return;
         }
         let id = self.admit_id(doc).to_string();
-        self.note_below_floor(check, &id, &doc.abs_path, true);
+        self.note_below_floor(check, &id, &doc.abs_path);
     }
 
     /// The run's read door (see the field doc).
@@ -401,12 +331,6 @@ impl DoctorScope {
     /// Important 4 — the reviewer's own planning error, not the implementer's: Ruling C
     /// assumed the uniform shape before this site existed).
     pub(super) fn admit(&mut self, check: &str, id: &str, abs_path: &str) -> bool {
-        self.admit_with(check, id, abs_path, false)
-    }
-
-    /// [`Self::admit`], whose relevance exemption also reads the derived citations when
-    /// `derived` (a row about a document, [`Self::admit_doc`]).
-    fn admit_with(&mut self, check: &str, id: &str, abs_path: &str, derived: bool) -> bool {
         // 2026-09-09 review, round 2, PROMOTED: `Violation::new` (`src/librarian/tools/
         // doctor.rs`) validates its own `check` argument this same way, on the
         // reasoning that an undeclared name is a programming error, not data — a
@@ -418,12 +342,7 @@ impl DoctorScope {
             "undeclared doctor check name {check:?} — add it to declare_checks! or \
              scoped_out() will hold a bucket no fold ever reads"
         );
-        // A row under a checkout nothing serves is skipped before any tally, so it reaches no
-        // `scoped_out` map.
-        if self.serves_nothing(abs_path) {
-            return false;
-        }
-        if self.would_admit(check, id, abs_path, derived) {
+        if self.would_admit(check, id, abs_path) {
             return true;
         }
         // The relevance exemption is applied by `would_admit` (above), which used to be
@@ -504,14 +423,7 @@ impl DoctorScope {
     /// or undeclared) but is cited fewer than `EXPOSURE_THRESHOLD` times. Called by the
     /// scan itself at the point it `continue`s past the entry, BEFORE [`Self::admit`]; the
     /// candidate lands in the in-scope or out-of-scope tally by [`Self::would_admit`].
-    /// `derived` is [`Self::would_admit`]'s.
-    pub(super) fn note_below_floor(
-        &mut self,
-        check: &str,
-        id: &str,
-        abs_path: &str,
-        derived: bool,
-    ) {
+    pub(super) fn note_below_floor(&mut self, check: &str, id: &str, abs_path: &str) {
         debug_assert!(
             super::Check::from_wire(check).is_some(),
             "undeclared doctor check name {check:?} — add it to declare_checks! or \
@@ -520,7 +432,7 @@ impl DoctorScope {
         // Asked WITHOUT `admit`, so a withheld candidate that is also out of scope is not
         // double-tallied into `scoped_out` (whose sub-maps feed `entry_validity_scoped_by_
         // project` and the worklist-narrowing hint, and mean "rows refused by scope").
-        let in_scope = self.would_admit(check, id, abs_path, derived);
+        let in_scope = self.would_admit(check, id, abs_path);
         self.tally_below_floor(check, in_scope);
     }
 
@@ -553,27 +465,20 @@ impl DoctorScope {
     /// inside `roots`, or exempted by the relevance rule (a cited row under a declared
     /// umbrella member, for a check on the allow-list). Pure, so a caller can classify a
     /// row's scope without tallying a refusal into `scoped_out`.
-    ///
-    /// With `derived` (a row about a document, E4d Task 3c), the relevance exemption also counts
-    /// `id` as cited from here when a derived `cross_repo` edge cites it.
-    pub(super) fn would_admit(&self, check: &str, id: &str, abs_path: &str, derived: bool) -> bool {
+    pub(super) fn would_admit(&self, check: &str, id: &str, abs_path: &str) -> bool {
         let abs_path = Path::new(abs_path);
         self.contains(abs_path)
             || (super::Check::from_wire(check)
                 .is_some_and(super::Check::admits_relevance_exemption)
-                && (self.known_elsewhere_row_is_relevant(id, abs_path)
-                    || (derived
-                        && self.cited_from_derived.contains(id)
-                        && containing_root(&self.umbrella_roots, abs_path).is_some())))
+                && self.known_elsewhere_row_is_relevant(id, abs_path))
     }
 
-    /// Task 7 (relevance exemption): how many `cites` edges — summed across
-    /// `artifact_link` and `entry_cite` — have a citing side inside `roots` and a
-    /// cited side outside it. This is the exemption's own denominator: `admit`
-    /// silently widening the worklist on a rule that never fires would be
+    /// Task 7 (relevance exemption): how many derived `cross_repo` citations have a citing
+    /// document inside `roots` and a cited document outside it. This is the exemption's own
+    /// denominator: `admit` silently widening the worklist on a rule that never fires would be
     /// indistinguishable from no rule at all, so this count ships alongside it.
-    /// `catalog_health.cross_root_cites_edges` publishes it unconditionally, at
-    /// every scope, including `Some(0)` — the value measured on today's catalog.
+    /// `catalog_health.cross_root_cites_edges` publishes it unconditionally, at every scope,
+    /// including `Some(0)`.
     ///
     /// `None` at `Scope::All` (2026-09-09 review round 1, Important 1) — see the
     /// field doc. Do not collapse this to `0` at the call site; that is exactly the
@@ -610,107 +515,14 @@ pub(super) fn umbrella_member_roots(ctx: &ToolContext) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-/// Task 7's own denominator computation: for each `cites` edge (both grains) whose
-/// citing side resolves to an artifact inside `roots` and whose cited side resolves
-/// to an artifact outside `roots`, collect the cited artifact's id into the returned
-/// set and count the edge. Returns `(cited_from_here, cross_root_cites_edges)` —
-/// see [`DoctorScope`]'s field docs for what each half is for.
-///
-/// Queries BOTH cites tables, deliberately — they are different grains
-/// (`artifact_link` is artifact-to-artifact; `entry_cite` is entry-to-entry/file) and
-/// a scanner can write to either depending on what the citation text names. Querying
-/// only one would silently miss whichever grain the operator's citations happen to
-/// use.
-///
-/// `entry_cite.dst_ref` has no foreign key (see `src/librarian/catalog/gc.rs`'s
-/// rehome comment) and 13 rows on today's catalog do not resolve to any known
-/// artifact or slug. Unresolvable rows are skipped — fail CLOSED: an unresolvable
-/// `dst_ref` cannot be proven to name a real foreign artifact a local row cites, so
-/// admitting it would be an ungrounded relaxation of scope isolation rather than a
-/// grounded exemption.
-fn cross_root_cites(
-    conn: &rusqlite::Connection,
-    roots: &[PathBuf],
-) -> Result<(BTreeSet<String>, usize)> {
-    // Single pass over `artifact`: id -> abs_path for both tables' direct lookups,
-    // and slug -> (id, abs_path) for `entry_cite.dst_ref`'s `<slug>:<local>` form.
-    let mut by_id: BTreeMap<String, PathBuf> = BTreeMap::new();
-    let mut by_slug: BTreeMap<String, (String, PathBuf)> = BTreeMap::new();
-    {
-        let mut stmt = conn.prepare("SELECT id, abs_path, slug FROM artifact")?;
-        let mut rows = stmt.query([])?;
-        while let Some(r) = rows.next()? {
-            let id: String = r.get(0)?;
-            let abs_path: String = r.get(1)?;
-            let slug: Option<String> = r.get(2)?;
-            let path = PathBuf::from(abs_path);
-            if let Some(s) = slug {
-                by_slug.insert(s, (id.clone(), path.clone()));
-            }
-            by_id.insert(id, path);
-        }
-    }
-
-    let mut cited_from_here: BTreeSet<String> = BTreeSet::new();
-    let mut cross_root_cites_edges = 0usize;
-
-    // Grain 1: artifact_link (artifact-to-artifact).
-    {
-        let mut stmt = conn.prepare("SELECT src_id, dst_id FROM artifact_link WHERE rel = ?1")?;
-        let mut rows = stmt.query(rusqlite::params![CITES_REL])?;
-        while let Some(r) = rows.next()? {
-            let src_id: String = r.get(0)?;
-            let dst_id: String = r.get(1)?;
-            let (Some(src_path), Some(dst_path)) = (by_id.get(&src_id), by_id.get(&dst_id)) else {
-                continue;
-            };
-            if containing_root(roots, src_path).is_some()
-                && containing_root(roots, dst_path).is_none()
-            {
-                cited_from_here.insert(dst_id);
-                cross_root_cites_edges += 1;
-            }
-        }
-    }
-
-    // Grain 2: entry_cite (entry-to-entry/file). `src_slug` has an FK and always
-    // resolves for a live row; `dst_ref` does not (see the doc comment above).
-    {
-        let mut stmt = conn.prepare("SELECT src_slug, dst_ref FROM entry_cite WHERE rel = ?1")?;
-        let mut rows = stmt.query(rusqlite::params![CITES_REL])?;
-        while let Some(r) = rows.next()? {
-            let src_slug: String = r.get(0)?;
-            let dst_ref: String = r.get(1)?;
-            let Some((_, src_path)) = by_slug.get(&src_slug) else {
-                continue;
-            };
-            let resolved: Option<(String, PathBuf)> = match dst_ref.split_once(':') {
-                Some((dst_slug, _local)) => by_slug.get(dst_slug).cloned(),
-                None => by_id.get(&dst_ref).map(|p| (dst_ref.clone(), p.clone())),
-            };
-            let Some((dst_id, dst_path)) = resolved else {
-                // Unresolvable dst_ref (no FK — see doc comment). Fail closed: skip.
-                continue;
-            };
-            if containing_root(roots, src_path).is_some()
-                && containing_root(roots, &dst_path).is_none()
-            {
-                cited_from_here.insert(dst_id);
-                cross_root_cites_edges += 1;
-            }
-        }
-    }
-
-    Ok((cited_from_here, cross_root_cites_edges))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::librarian::catalog::Catalog;
-    use crate::librarian::catalog::{artifact, entry_cite, links};
     use crate::librarian::current_project::CurrentProject;
-    use crate::librarian::preview::row::TestArtifactRowBuilder;
+    use crate::librarian::derived::query::CrossRepoCite;
+    use crate::librarian::tools::derived_read::DocNames;
+    use crate::librarian::tools::doctor::population::{DerivedDoc, DocSource, Member, Source};
     use crate::librarian::tools::TestToolContextBuilder;
     use crate::librarian::workspace::Umbrella;
     use std::sync::Arc;
@@ -777,8 +589,7 @@ mod tests {
     #[test]
     fn scope_all_admits_every_path_and_tallies_nothing() {
         let ctx = unscoped_ctx();
-        let cat = ctx.catalog.lock();
-        let mut s = DoctorScope::new(Scope::All, &ctx, &cat.conn).unwrap();
+        let mut s = DoctorScope::new(Scope::All, &ctx).unwrap();
         assert!(s.admit("unterminated_fence", "a1", "/anywhere/at/all/docs/x.md"));
         assert!(s.scoped_out().is_empty());
     }
@@ -809,8 +620,7 @@ mod tests {
             ctx.current_project.is_none(),
             "this test's whole point is the no-active-project arm"
         );
-        let cat = ctx.catalog.lock();
-        let err = DoctorScope::new(Scope::Project, &ctx, &cat.conn)
+        let err = DoctorScope::new(Scope::Project, &ctx)
             .expect_err("Scope::Project with no active project must be refused, not degraded");
         assert!(
             err.to_string().contains("requires an active project"),
@@ -827,9 +637,7 @@ mod tests {
         let root = tmp.path().join("mine");
         std::fs::create_dir_all(root.join("docs")).unwrap();
         let ctx = ctx_at(&root);
-
-        let cat = ctx.catalog.lock();
-        let mut s = DoctorScope::new(Scope::Project, &ctx, &cat.conn).unwrap();
+        let mut s = DoctorScope::new(Scope::Project, &ctx).unwrap();
         assert!(s.admit(
             "unterminated_fence",
             "mine",
@@ -862,8 +670,7 @@ mod tests {
         let root = tmp.path().join("proj");
         std::fs::create_dir_all(&root).unwrap();
         let ctx = ctx_at(&root);
-        let cat = ctx.catalog.lock();
-        let mut s = DoctorScope::new(Scope::Project, &ctx, &cat.conn).unwrap();
+        let mut s = DoctorScope::new(Scope::Project, &ctx).unwrap();
         let sibling = format!("{}terfuge/docs/x.md", root.to_string_lossy());
         assert!(!s.admit("unterminated_fence", "sib", &sibling));
     }
@@ -891,15 +698,13 @@ mod tests {
         let ctx = TestToolContextBuilder::new(cat)
             .with_current_project(cp)
             .build();
-
-        let cat = ctx.catalog.lock();
-        let mut project_scope = DoctorScope::new(Scope::Project, &ctx, &cat.conn).unwrap();
+        let mut project_scope = DoctorScope::new(Scope::Project, &ctx).unwrap();
         assert!(
             !project_scope.admit("unterminated_fence", "sib", &sibling_pkg_file.to_string_lossy()),
             "a sibling package under git_root but outside abs_path must be refused at Project scope"
         );
 
-        let mut repo_scope = DoctorScope::new(Scope::Repo, &ctx, &cat.conn).unwrap();
+        let mut repo_scope = DoctorScope::new(Scope::Repo, &ctx).unwrap();
         assert!(
             repo_scope.admit(
                 "unterminated_fence",
@@ -931,9 +736,7 @@ mod tests {
         let ctx = TestToolContextBuilder::new(cat)
             .with_current_project(cp)
             .build();
-
-        let cat = ctx.catalog.lock();
-        let mut s = DoctorScope::new(Scope::Project, &ctx, &cat.conn).unwrap();
+        let mut s = DoctorScope::new(Scope::Project, &ctx).unwrap();
         assert!(
             s.admit(
                 "unterminated_fence",
@@ -974,9 +777,7 @@ mod tests {
                 members: vec![sibling.clone()], // deliberately omits `mine`
             }])
             .build();
-
-        let cat = ctx.catalog.lock();
-        let mut s = DoctorScope::new(Scope::Umbrella, &ctx, &cat.conn).unwrap();
+        let mut s = DoctorScope::new(Scope::Umbrella, &ctx).unwrap();
         assert!(
             s.admit(
                 "unterminated_fence",
@@ -1013,8 +814,7 @@ mod tests {
     #[test]
     fn umbrella_scope_without_an_active_project_is_refused() {
         let ctx = unscoped_ctx();
-        let cat = ctx.catalog.lock();
-        let err = DoctorScope::new(Scope::Umbrella, &ctx, &cat.conn).unwrap_err();
+        let err = DoctorScope::new(Scope::Umbrella, &ctx).unwrap_err();
         assert!(
             err.to_string().contains("active project"),
             "refusal must name the missing project: {err}"
@@ -1029,8 +829,7 @@ mod tests {
         let root = tmp.path().join("mine");
         std::fs::create_dir_all(&root).unwrap();
         let ctx = ctx_at(&root); // umbrella: None
-        let cat = ctx.catalog.lock();
-        let err = DoctorScope::new(Scope::Umbrella, &ctx, &cat.conn).unwrap_err();
+        let err = DoctorScope::new(Scope::Umbrella, &ctx).unwrap_err();
         // 2026-09-09 review, round 2, TAKE 1: `.contains("umbrella")` alone cannot
         // discriminate this error from the SIBLING test's ("scope=umbrella requires an
         // active project", which also contains the literal substring "umbrella" via
@@ -1045,134 +844,100 @@ mod tests {
         );
     }
 
-    /// Task 7 (relevance exemption), R4: fires for a foreign id cited from inside
-    /// scope via EITHER cites table — `artifact_link` (artifact grain) or `entry_cite`
-    /// (entry grain) — in one fixture, so a fix wiring only one grain cannot pass by
-    /// construction. Non-monotone per this repo's testing discipline: each exempted id
-    /// asserts BOTH that `admit()` returns true AND that `scoped_out()` stayed empty —
-    /// an implementation that widened `contains`/`roots` instead of adding a real,
-    /// targeted exemption would satisfy the first half and fail the second. A final
-    /// control row (cited from nowhere) confirms the exemption is targeted, not a
-    /// blanket admit of every foreign row.
+    /// A member checkout at `root`, named `repo`, served from its index, holding `docs` (each a
+    /// key, which is also the document's old id, at `docs/<key>.md`) and citing `cites` (each
+    /// `(citing key, cited repo, cited key)`).
+    fn member(
+        index: usize,
+        root: &Path,
+        repo: &str,
+        docs: &[&str],
+        cites: &[(&str, &str, &str)],
+    ) -> Member {
+        Member {
+            root: root.to_path_buf(),
+            name: repo.to_string(),
+            repo: repo.to_string(),
+            session: index == 0,
+            session_repository: index == 0,
+            whole: false,
+            source: Source::Derived,
+            docs: docs
+                .iter()
+                .map(|key| {
+                    let rel_path = format!("docs/{key}.md");
+                    DerivedDoc {
+                        names: DocNames::new(rel_path.clone(), Some(key.to_string())),
+                        rel_path,
+                        key: Some(key.to_string()),
+                        kind: "spec".to_string(),
+                        status: "active".to_string(),
+                        old_id: key.to_string(),
+                        member: index,
+                        checkout: (index != 0).then(|| repo.to_string()),
+                    }
+                })
+                .collect(),
+            cross_repo: cites
+                .iter()
+                .map(|(src, repo, key)| CrossRepoCite {
+                    src_rel_path: format!("docs/{src}.md"),
+                    repo: repo.to_string(),
+                    key: key.to_string(),
+                })
+                .collect(),
+        }
+    }
+
+    /// The session's checkout `mine` at `root`, whose `local-citer` cites `[[foreign/foreign-cited]]`,
+    /// and the checkout `foreign` at `foreign_root`, holding `foreign-cited` and `not-cited`.
+    fn one_cross_root_cite(root: &Path, foreign_root: &Path) -> DocSource {
+        DocSource::of_members(vec![
+            member(
+                0,
+                root,
+                "mine",
+                &["local-citer"],
+                &[("local-citer", "foreign", "foreign-cited")],
+            ),
+            member(
+                1,
+                foreign_root,
+                "foreign",
+                &["foreign-cited", "not-cited"],
+                &[],
+            ),
+        ])
+    }
+
+    /// Task 7 (relevance exemption), R4: fires for a foreign document cited from inside scope
+    /// by a derived `cross_repo` edge (`[[repo/key]]`). Non-monotone per this repo's testing
+    /// discipline: the exempted id asserts BOTH that `admit()` returns true AND that
+    /// `scoped_out()` stayed empty — an implementation that widened `contains`/`roots` instead
+    /// of adding a real, targeted exemption would satisfy the first half and fail the second. A
+    /// final control row (cited from nowhere) confirms the exemption is targeted, not a blanket
+    /// admit of every foreign row.
     ///
-    /// 2026-09-09 whole-branch review round 2, C2: `foreign_root` is now seeded as an
-    /// UMBRELLA MEMBER via `ctx_at_umbrella`, not a bare `ctx_at`. Before this round,
-    /// this fixture had no umbrella at all, so it asserted only "cited from here" and
-    /// could not have caught `admit` missing the umbrella bound — an empty
-    /// `umbrella_roots` makes `known_elsewhere_row_is_relevant` always false, which
-    /// would have reported this test as a false failure under the CORRECT
-    /// implementation just as easily as it silently passed under the broken one. This
-    /// is the case the requirement actually describes: a foreign row IS an umbrella
-    /// member AND IS cited from here.
+    /// 2026-09-09 whole-branch review round 2, C2: `foreign_root` is an UMBRELLA MEMBER
+    /// (`ctx_at_umbrella`): the case the requirement describes is a foreign row that IS an
+    /// umbrella member AND IS cited from here.
     #[test]
-    fn admit_exempts_a_foreign_id_cited_from_either_cites_table() {
+    fn admit_exempts_a_foreign_document_cited_from_here() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("mine");
         let foreign_root = tmp.path().join("foreign");
-        std::fs::create_dir_all(root.join("docs")).unwrap();
-        std::fs::create_dir_all(foreign_root.join("docs")).unwrap();
         let ctx = ctx_at_umbrella(&root, "test-umbrella", &foreign_root);
-
-        {
-            let cat = ctx.catalog.lock();
-
-            // Grain 1: artifact_link. A local citer and a foreign cited artifact, no
-            // slugs needed — this grain is artifact-id-to-artifact-id.
-            artifact::upsert(
-                &cat,
-                &TestArtifactRowBuilder::new("local-link")
-                    .with_abs_path(root.join("docs/local-link.md"))
-                    .build(),
-            )
-            .unwrap();
-            artifact::upsert(
-                &cat,
-                &TestArtifactRowBuilder::new("foreign-link")
-                    .with_abs_path(foreign_root.join("docs/foreign-link.md"))
-                    .build(),
-            )
-            .unwrap();
-            links::insert(
-                &cat,
-                &links::LinkRow {
-                    src_id: "local-link".to_string(),
-                    dst_id: "foreign-link".to_string(),
-                    rel: CITES_REL.to_string(),
-                    created_at: 0,
-                },
-            )
-            .unwrap();
-
-            // Grain 2: entry_cite. `src_slug` FKs `artifact(slug)`, so the citing
-            // artifact needs a minted slug; `dst_ref` here is the bare foreign id (no
-            // colon), the other of the two forms `dst_ref` can take.
-            artifact::upsert(
-                &cat,
-                &TestArtifactRowBuilder::new("local-entry")
-                    .with_abs_path(root.join("docs/local-entry.md"))
-                    .build(),
-            )
-            .unwrap();
-            let local_slug = artifact::ensure_slug(&cat.conn, "local-entry").unwrap();
-            artifact::upsert(
-                &cat,
-                &TestArtifactRowBuilder::new("foreign-entry")
-                    .with_abs_path(foreign_root.join("docs/foreign-entry.md"))
-                    .build(),
-            )
-            .unwrap();
-            entry_cite::insert_with(
-                &cat.conn,
-                &entry_cite::EntryCiteRow {
-                    src_slug: local_slug,
-                    src_local: "E-1".to_string(),
-                    dst_ref: "foreign-entry".to_string(),
-                    rel: CITES_REL.to_string(),
-                    origin: entry_cite::ORIGIN_SCAN.to_string(),
-                    created_at: 0,
-                },
-            )
-            .unwrap();
-
-            // Control: a third foreign artifact cited by nothing.
-            artifact::upsert(
-                &cat,
-                &TestArtifactRowBuilder::new("not-cited")
-                    .with_abs_path(foreign_root.join("docs/not-cited.md"))
-                    .build(),
-            )
-            .unwrap();
-        }
-
-        let cat = ctx.catalog.lock();
-        let mut s = DoctorScope::new(Scope::Project, &ctx, &cat.conn).unwrap();
-        assert_eq!(
-            s.cross_root_cites_edges(),
-            Some(2),
-            "one crossing edge per grain, both counted"
-        );
+        let mut s = DoctorScope::new(Scope::Project, &ctx).unwrap();
+        s.serve(one_cross_root_cite(&root, &foreign_root));
+        assert_eq!(s.cross_root_cites_edges(), Some(1), "one crossing edge");
 
         assert!(
             s.admit(
                 "unterminated_fence",
-                "foreign-link",
-                &foreign_root.join("docs/foreign-link.md").to_string_lossy(),
+                "foreign-cited",
+                &foreign_root.join("docs/foreign-cited.md").to_string_lossy(),
             ),
-            "artifact_link-cited foreign id must be admitted"
-        );
-        assert!(
-            s.scoped_out().is_empty(),
-            "an exempted row must not tally into scoped_out: {:?}",
-            s.scoped_out()
-        );
-
-        assert!(
-            s.admit(
-                "unterminated_fence",
-                "foreign-entry",
-                &foreign_root.join("docs/foreign-entry.md").to_string_lossy(),
-            ),
-            "entry_cite-cited foreign id must be admitted"
+            "a cited foreign id must be admitted"
         );
         assert!(
             s.scoped_out().is_empty(),
@@ -1199,189 +964,30 @@ mod tests {
         );
     }
 
-    /// Task 7 (relevance exemption), 2026-09-09 review round 1, Important 2: the
-    /// `<dst_slug>:<local>` branch of `cross_root_cites`'s `dst_ref` resolution
-    /// (`Some((dst_slug, _local)) => by_slug.get(dst_slug).cloned()`) had no test of
-    /// its own — every existing fixture seeded only the bare-id form. This is not a
-    /// theoretical gap: `resolve_cite_ref` (`src/librarian/catalog/augmentation.rs`,
-    /// arm 2) stores a `<slug>:<local>` ref VERBATIM, and `append_entry(cites=[...])`
-    /// — the exact remedy `catalog_health`'s zero-case hint recommends — is the only
-    /// cross-root-capable writer that produces this form. A hint recommending a
-    /// remedy this code cannot actually admit would be exactly the "loudness without
-    /// a working path" defect CLAUDE.md's Testing Discipline names.
-    ///
-    /// Confirmed by mutation, not merely by this test passing: changing
-    /// `Some((dst_slug, _local)) => by_slug.get(dst_slug).cloned()` to
-    /// `Some(_) => None` left the rest of this file's suite green and turned only
-    /// this test red (reported alongside this fix, not asserted here — a self-test
-    /// of a mutation cannot outlive the mutation it names).
-    ///
-    /// 2026-09-09 whole-branch review round 2, C2: `foreign_root` is now seeded as
-    /// an UMBRELLA MEMBER via `ctx_at_umbrella` — see that fixture's doc comment for
-    /// why the prior `ctx_at`-only form could not have caught `admit` missing the
-    /// umbrella bound.
-    #[test]
-    fn admit_exempts_a_foreign_id_cited_via_the_slug_colon_local_dst_ref_form() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("mine");
-        let foreign_root = tmp.path().join("foreign");
-        std::fs::create_dir_all(root.join("docs")).unwrap();
-        std::fs::create_dir_all(foreign_root.join("docs")).unwrap();
-        let ctx = ctx_at_umbrella(&root, "test-umbrella", &foreign_root);
-
-        {
-            let cat = ctx.catalog.lock();
-
-            artifact::upsert(
-                &cat,
-                &TestArtifactRowBuilder::new("local-citer")
-                    .with_abs_path(root.join("docs/local-citer.md"))
-                    .build(),
-            )
-            .unwrap();
-            let local_slug = artifact::ensure_slug(&cat.conn, "local-citer").unwrap();
-
-            artifact::upsert(
-                &cat,
-                &TestArtifactRowBuilder::new("foreign-slugged")
-                    .with_abs_path(foreign_root.join("docs/foreign-slugged.md"))
-                    .build(),
-            )
-            .unwrap();
-            let foreign_slug = artifact::ensure_slug(&cat.conn, "foreign-slugged").unwrap();
-
-            // The production shape `resolve_cite_ref` writes verbatim for arm 2
-            // (`<slug>:<local>`) — the local half (`E-9`) is never consulted by
-            // `cross_root_cites`, which discards it via `_local`, so any token proves
-            // the branch.
-            entry_cite::insert_with(
-                &cat.conn,
-                &entry_cite::EntryCiteRow {
-                    src_slug: local_slug,
-                    src_local: "E-1".to_string(),
-                    dst_ref: format!("{foreign_slug}:E-9"),
-                    rel: CITES_REL.to_string(),
-                    origin: entry_cite::ORIGIN_SCAN.to_string(),
-                    created_at: 0,
-                },
-            )
-            .unwrap();
-
-            // Control: a foreign artifact cited by nothing, to confirm this is a
-            // targeted exemption rather than a widened one.
-            artifact::upsert(
-                &cat,
-                &TestArtifactRowBuilder::new("not-cited-via-slug")
-                    .with_abs_path(foreign_root.join("docs/not-cited-via-slug.md"))
-                    .build(),
-            )
-            .unwrap();
-        }
-
-        let cat = ctx.catalog.lock();
-        let mut s = DoctorScope::new(Scope::Project, &ctx, &cat.conn).unwrap();
-        assert_eq!(
-            s.cross_root_cites_edges(),
-            Some(1),
-            "the slug:local dst_ref must resolve and count as one crossing edge"
-        );
-
-        assert!(
-            s.admit(
-                "unterminated_fence",
-                "foreign-slugged",
-                &foreign_root
-                    .join("docs/foreign-slugged.md")
-                    .to_string_lossy(),
-            ),
-            "a foreign id cited via the slug:local dst_ref form must be admitted"
-        );
-        assert!(
-            s.scoped_out().is_empty(),
-            "an exempted row must not tally into scoped_out: {:?}",
-            s.scoped_out()
-        );
-
-        assert!(
-            !s.admit(
-                "unterminated_fence",
-                "not-cited-via-slug",
-                &foreign_root
-                    .join("docs/not-cited-via-slug.md")
-                    .to_string_lossy(),
-            ),
-            "an uncited foreign id must still be refused"
-        );
-    }
     /// Task 7 (relevance exemption), 2026-09-09 review round 1, Important 3: the
     /// `Check::admits_relevance_exemption` allow-list gate inside `admit` — the clause
     /// that keeps `cited_prefix_with_no_definer` OUT of the exemption, per that
-    /// method's own doc comment (a namespace prefix is not an artifact id, so looking
+    /// method's own doc comment (a namespace prefix is not a document id, so looking
     /// it up in `cited_from_here` would be a category error even when it happens to
-    /// string-match) — had no test of its own gating EFFECT. Every other test either
-    /// never calls `admit` with that check name, or never seeds a `cited_from_here` id
-    /// that could collide with it, so deleting the gate clause (or widening the
-    /// allow-list to include `CitedPrefixWithNoDefiner`) left the whole suite green.
-    /// This test seeds exactly one `cited_from_here` id and calls `admit` twice with
-    /// that SAME id — once under `cited_prefix_with_no_definer` (must stay refused)
+    /// string-match). This test seeds exactly one `cited_from_here` id and calls `admit` twice
+    /// with that SAME id — once under `cited_prefix_with_no_definer` (must stay refused)
     /// and once under an allow-listed check (must be admitted) — so the refusal is
     /// pinned to the check gate specifically, not to a missing `cited_from_here`
     /// membership the first assertion alone could not rule out.
-    ///
-    /// 2026-09-09 whole-branch review round 2, C2: `foreign_root` is now seeded as an
-    /// UMBRELLA MEMBER via `ctx_at_umbrella` — see that fixture's doc comment for why
-    /// the prior `ctx_at`-only form could not have caught `admit` missing the umbrella
-    /// bound. The second `admit()` call below (under an allow-listed check) now
-    /// exercises exactly the fixed path: cited from here AND an umbrella member.
     #[test]
     fn admit_refuses_cited_prefix_with_no_definer_even_when_its_id_is_cited_from_here() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("mine");
         let foreign_root = tmp.path().join("foreign");
-        std::fs::create_dir_all(root.join("docs")).unwrap();
-        std::fs::create_dir_all(foreign_root.join("docs")).unwrap();
         let ctx = ctx_at_umbrella(&root, "test-umbrella", &foreign_root);
-
-        {
-            let cat = ctx.catalog.lock();
-            artifact::upsert(
-                &cat,
-                &TestArtifactRowBuilder::new("local-citer")
-                    .with_abs_path(root.join("docs/local-citer.md"))
-                    .build(),
-            )
-            .unwrap();
-            artifact::upsert(
-                &cat,
-                &TestArtifactRowBuilder::new("foreign-cited")
-                    .with_abs_path(foreign_root.join("docs/foreign-cited.md"))
-                    .build(),
-            )
-            .unwrap();
-            links::insert(
-                &cat,
-                &links::LinkRow {
-                    src_id: "local-citer".to_string(),
-                    dst_id: "foreign-cited".to_string(),
-                    rel: CITES_REL.to_string(),
-                    created_at: 0,
-                },
-            )
-            .unwrap();
-        }
-
-        let cat = ctx.catalog.lock();
-        let mut s = DoctorScope::new(Scope::Project, &ctx, &cat.conn).unwrap();
+        let mut s = DoctorScope::new(Scope::Project, &ctx).unwrap();
+        s.serve(one_cross_root_cite(&root, &foreign_root));
         assert_eq!(
             s.cross_root_cites_edges(),
             Some(1),
             "sanity check on the fixture: exactly one crossing edge"
         );
 
-        // Same `id`, used as `cited_prefix_with_no_definer`'s "prefix" argument (a
-        // category error per that check's own contract, but exactly the string the
-        // gate exists to keep from being read as a real cited-from-here membership)
-        // must NOT be exempted.
         assert!(
             !s.admit(
                 "cited_prefix_with_no_definer",
@@ -1400,9 +1006,6 @@ mod tests {
             "the refused cited_prefix_with_no_definer call must tally into scoped_out"
         );
 
-        // Same id, an allow-listed check this time: must be admitted — proving the
-        // refusal above traces to the check gate, not to a missing cited_from_here
-        // entry for "foreign-cited".
         assert!(
             s.admit(
                 "unterminated_fence",
@@ -1412,56 +1015,21 @@ mod tests {
             "the same cited-from-here id must be admitted under an allow-listed check"
         );
     }
-    /// 2026-09-09 whole-branch review round 2, C2 (Critical): the negative case the
-    /// three tests above never covered. `admit`'s relevance exemption used to read
-    /// `self.cited_from_here.contains(id)` alone — "cited from here," with no umbrella
-    /// bound — so a foreign row cited from a local artifact was exempted regardless of
-    /// which repo it lived in, breaching the user's own requirement ("at most show
-    /// problems in connections to other projects in an umbrella, and only if it
-    /// affects the current project"). This test is the one that would have caught
-    /// that breach directly: `foreign_root` is cited from here (same fixture shape as
-    /// the tests above) but is deliberately built with plain `ctx_at` — no umbrella,
-    /// no `workspace.umbrellas` entry — so `known_elsewhere_row_is_relevant`'s second
-    /// half can never be satisfied. `admit` must still refuse and tally the row.
+
+    /// 2026-09-09 whole-branch review round 2, C2 (Critical): a foreign row cited from a local
+    /// document is exempted only when it lies under a declared UMBRELLA member ("at most show
+    /// problems in connections to other projects in an umbrella, and only if it affects the
+    /// current project"). `foreign_root` is cited from here, but the context declares no
+    /// umbrella, so `known_elsewhere_row_is_relevant`'s second half can never be satisfied:
+    /// `admit` must still refuse and tally the row.
     #[test]
     fn admit_refuses_a_cited_foreign_id_outside_any_umbrella() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("mine");
         let foreign_root = tmp.path().join("foreign");
-        std::fs::create_dir_all(root.join("docs")).unwrap();
-        std::fs::create_dir_all(foreign_root.join("docs")).unwrap();
         let ctx = ctx_at(&root);
-
-        {
-            let cat = ctx.catalog.lock();
-            artifact::upsert(
-                &cat,
-                &TestArtifactRowBuilder::new("local-citer")
-                    .with_abs_path(root.join("docs/local-citer.md"))
-                    .build(),
-            )
-            .unwrap();
-            artifact::upsert(
-                &cat,
-                &TestArtifactRowBuilder::new("foreign-cited")
-                    .with_abs_path(foreign_root.join("docs/foreign-cited.md"))
-                    .build(),
-            )
-            .unwrap();
-            links::insert(
-                &cat,
-                &links::LinkRow {
-                    src_id: "local-citer".to_string(),
-                    dst_id: "foreign-cited".to_string(),
-                    rel: CITES_REL.to_string(),
-                    created_at: 0,
-                },
-            )
-            .unwrap();
-        }
-
-        let cat = ctx.catalog.lock();
-        let mut s = DoctorScope::new(Scope::Project, &ctx, &cat.conn).unwrap();
+        let mut s = DoctorScope::new(Scope::Project, &ctx).unwrap();
+        s.serve(one_cross_root_cite(&root, &foreign_root));
         assert_eq!(
             s.cross_root_cites_edges(),
             Some(1),
@@ -1473,8 +1041,6 @@ mod tests {
             "sanity check: this ctx declares no umbrella at all"
         );
 
-        // Cited from here, but NOT an umbrella member: must be refused, even under an
-        // allow-listed check, even though `cited_from_here.contains(id)` alone is true.
         assert!(
             !s.admit(
                 "unterminated_fence",

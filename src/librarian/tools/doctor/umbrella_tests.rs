@@ -208,7 +208,7 @@ async fn doctor_scope_repo_corpus_is_every_checkout_of_the_repository() {
 }
 
 /// E4d-R4, `scope=umbrella`: the fan-out over every member, each member's rows named by its
-/// checkout and keeping the old id (a key of another repository does not address the document).
+/// checkout, its `path` and its key (K3: no old id).
 // mutation: drop the sibling's rows at `scope=umbrella`; name them without `checkout`.
 #[tokio::test]
 async fn doctor_scope_umbrella_corpus_is_every_member() {
@@ -233,12 +233,7 @@ async fn doctor_scope_umbrella_corpus_is_every_member() {
         .find(|v| v["checkout"] == "sib")
         .unwrap();
     assert_eq!(sib_row["key"], "sib-fence");
-    assert_eq!(
-        sib_row["artifact_id"],
-        OldIds::for_root(&sib)
-            .id_for("docs/notes/sib-fence.md")
-            .as_str()
-    );
+    assert!(sib_row.get("artifact_id").is_none(), "K3: {sib_row}");
     assert_eq!(
         served_of(&report),
         pairs(&[("alpha", "derived"), ("sib", "derived")])
@@ -358,9 +353,7 @@ async fn doctor_umbrella_serves_each_member_from_its_own_store_and_says_so() {
     );
     let fences = rows(&report, "unterminated_fence");
     assert!(
-        fences
-            .iter()
-            .all(|v| v["path"] != o_fence.as_str() && v["artifact_id"] != "00000000000000c1"),
+        fences.iter().all(|v| v["path"] != o_fence.as_str()),
         "no finding is read from the old row of a member that has not opted in: {fences:?}"
     );
     assert!(
@@ -368,10 +361,8 @@ async fn doctor_umbrella_serves_each_member_from_its_own_store_and_says_so() {
         "{report:#}"
     );
     assert!(
-        fences
-            .iter()
-            .all(|v| v["artifact_id"] != "00000000000000d1"),
-        "the opted-in member's catalog row is replaced by its document: {fences:?}"
+        !report.to_string().contains("00000000000000d1"),
+        "the opted-in member's catalog row is replaced by its document: {report:#}"
     );
 }
 
@@ -433,24 +424,28 @@ async fn doctor_umbrella_reports_a_pending_and_a_failed_member() {
         .iter()
         .map(|(c, s, _)| (c.as_str(), s.as_str()))
         .collect();
-    assert_eq!(
-        scopes,
-        [
-            ("duplicate_key", "broken"),
-            ("invalid_key", "broken"),
-            ("duplicate_key", "badgit"),
-            ("invalid_key", "badgit"),
-            ("duplicate_key", "slow"),
-            ("invalid_key", "slow"),
-        ]
-    );
+    let derived = [
+        "augmentation_declaration_unparseable",
+        "augmentation_declared_but_absent",
+        "duplicate_key",
+        "invalid_key",
+        "sidecar_unparseable",
+    ];
+    let expected: Vec<(&str, &str)> = ["broken", "badgit", "slow"]
+        .iter()
+        .flat_map(|member| derived.iter().map(move |check| (*check, *member)))
+        .collect();
+    assert_eq!(scopes, expected);
     let base_text = base.to_string_lossy().into_owned();
     for (_, scope, reason) in &not_run {
         assert!(!reason.is_empty(), "{scope}: a reason");
         assert!(!reason.contains(&base_text), "{scope}: no path: {reason}");
     }
     assert!(not_run[0].2.contains(BROKEN_INDEX_REFUSAL), "{not_run:?}");
-    assert!(not_run[4].2.contains("fan-out deadline"), "{not_run:?}");
+    assert!(
+        not_run[2 * derived.len()].2.contains("fan-out deadline"),
+        "{not_run:?}"
+    );
     let by_check = report["summary"]["by_check"].as_object().unwrap();
     assert_eq!(by_check["duplicate_key"], 0, "ran on alpha: {by_check:?}");
     assert_eq!(
@@ -466,8 +461,7 @@ async fn doctor_umbrella_reports_a_pending_and_a_failed_member() {
 /// two: each has a row of a file that is gone and a row of a file with an unclosed fence
 /// (`unterminated_fence` if its documents were read from the old catalog). Neither may reach the
 /// report; `alpha`'s derived fence document does.
-// mutation: serve a pending or failed member from the old catalog again (leave its root out of
-// `unserved`); drop it from `served`.
+// mutation: read a pending or failed member's documents again; drop it from `served`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn doctor_names_a_pending_and_a_failed_member_and_reads_none_of_their_rows() {
     use crate::librarian::catalog::artifact::upsert;
@@ -635,16 +629,12 @@ async fn doctor_umbrella_runs_the_key_checks_per_checkout() {
         "{report:#}"
     );
     assert_eq!(report["summary"]["by_check"]["duplicate_key"], 4);
-    let ids = OldIds::for_root(&sib);
     for row in rows(&report, "duplicate_key")
         .into_iter()
         .filter(|v| v["checkout"] == "sib")
     {
         assert_eq!(row["key"], "twin");
-        assert_eq!(
-            row["artifact_id"],
-            ids.id_for(row["path"].as_str().unwrap()).as_str()
-        );
+        assert!(row.get("artifact_id").is_none(), "K3: {row}");
     }
 
     let project = call(&ctx, json!({"scope": "project"})).await.unwrap();
@@ -846,6 +836,67 @@ async fn served_names_an_opted_in_checkout_and_one_that_has_not_opted_in() {
         pairs(&[("old", "not_opted_in")]),
         "{}",
         not_opted_in["summary"]
+    );
+}
+
+/// R3 (E8-2 T4): doctor checks only the checkouts the derived index serves. A member that has not
+/// opted in is named in `served` and gets no check; a checkout that is no member (a checkout
+/// nested below the session's, another repository) is read from nothing, so a row the old catalog
+/// holds under it reaches no check, no row and no scoped-out tally.
+// mutation: keep the old catalog's rows of a checkout no member serves (the SQL half of
+// `DocSource::documents`).
+#[tokio::test]
+async fn a_checkout_the_index_does_not_serve_is_named_and_not_checked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = base.join("alpha");
+    let ignore = format!("{IGNORE_LINE}\nnested/\n");
+    committed_checkout(
+        &alpha,
+        &[
+            (".gitignore", ignore.as_str()),
+            (".codescout/repo.toml", "name = \"alpha\"\n"),
+            ("docs/notes/ok.md", KEY_DOC),
+        ],
+    );
+    let cold = member_not_opted_in(&base, "cold", "cold");
+    std::fs::write(cold.join("docs/cold-fence.md"), FENCE).unwrap();
+    let nested = alpha.join("nested");
+    committed_checkout(&nested, &[("docs/nested-fence.md", FENCE)]);
+    let other = base.join("other");
+    committed_checkout(&other, &[("docs/other-fence.md", FENCE)]);
+    let old_rows: Vec<_> = [
+        ("00000000000000e1", nested.join("docs/nested-fence.md")),
+        ("00000000000000e2", other.join("docs/other-fence.md")),
+        ("00000000000000e3", cold.join("docs/cold-fence.md")),
+    ]
+    .iter()
+    .map(|(id, path)| {
+        TestArtifactRowBuilder::new(id)
+            .with_abs_path(path)
+            .with_kind("spec")
+            .with_status("active")
+            .build()
+    })
+    .collect();
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &cold], &old_rows);
+
+    let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
+
+    assert_eq!(
+        served_of(&report),
+        pairs(&[("alpha", "derived"), ("cold", "not_opted_in")])
+    );
+    assert!(rows(&report, "unterminated_fence").is_empty(), "{report:#}");
+    assert_eq!(
+        report["summary"]["by_check"]["unterminated_fence"], 0,
+        "{report:#}"
+    );
+    assert!(
+        report["catalog_health"]
+            .get("row_checks_scoped_by_project")
+            .is_none(),
+        "{report:#}"
     );
 }
 
@@ -1148,11 +1199,12 @@ async fn a_tracked_home_resolved_on_the_derived_path_is_named_by_its_key() {
     );
 }
 
-/// E7e-1 (re-review R1): a `TRACKED` home whose old row lies in a member that has not opted in is
-/// read from nothing: no "home closed" and no "resolves to no artifact" finding about it. The
-/// control: the same caveat naming a closed home whose row lies outside any not-opted-in member
-/// is reported.
-// mutation: drop the `serves_nothing` filter of the home lookup in `scan_terminal_status_with_caveat`.
+/// E7e-1 (re-review R1), R3: a `TRACKED` home no served member holds, while a member of the
+/// report has not opted in, may lie in that member, which is read from nothing: no "resolves to
+/// no artifact" finding about it. The control: with every member served, the same caveat is
+/// reported as naming no artifact.
+// mutation: drop the `serves_every_member` guard of the home lookup in
+// `scan_terminal_status_with_caveat`.
 #[tokio::test]
 async fn a_tracked_home_in_a_member_that_has_not_opted_in_yields_no_finding() {
     const HOME: &str = "00000000000000c9";
@@ -1172,11 +1224,7 @@ async fn a_tracked_home_in_a_member_that_has_not_opted_in_yields_no_finding() {
         &[("docs/issues/2026-01-07-b.md", bug.as_str())],
     );
     let osib = member_not_opted_in(&base, "osib", "osib");
-    let in_osib = TestArtifactRowBuilder::new(HOME)
-        .with_abs_path(osib.join("docs/plan.md"))
-        .with_status("fixed")
-        .build();
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &osib], &[in_osib]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &osib], &[]);
 
     let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
 
@@ -1185,52 +1233,16 @@ async fn a_tracked_home_in_a_member_that_has_not_opted_in_yields_no_finding() {
         "no finding about a home read from a member that has not opted in: {report:#}"
     );
 
-    let elsewhere = TestArtifactRowBuilder::new(HOME)
-        .with_abs_path(base.join("elsewhere/plan.md"))
-        .with_status("fixed")
-        .build();
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &osib], &[elsewhere]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha], &[]);
     let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
-    assert_eq!(
-        rows(&report, "terminal_status_with_caveat").len(),
-        1,
-        "control: the closed home elsewhere is reported: {report:#}"
-    );
-}
-
-/// E7e-1 (re-review R2): an admit-only check reads no old row of a member that has not opted in:
-/// a `commits` row whose `git_root` lies under it and holds a backslash gives no
-/// `backslash_in_git_root`. The control: the same row under an opted-in member is reported.
-// mutation: remove only `|| self.serves_nothing(abs_path)` from `DoctorScope::admit_with`.
-#[tokio::test]
-async fn an_admit_only_old_row_of_a_member_that_has_not_opted_in_is_not_reported() {
-    let tmp = tempfile::tempdir().unwrap();
-    let base = base_of(&tmp);
-    let alpha = member(&base, "alpha", "alpha", &[("docs/notes/a.md", KEY_DOC)]);
-    let osib = member_not_opted_in(&base, "osib", "osib");
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &osib], &[]);
-    let commit = |hash: &str, root: &std::path::Path| {
-        ctx.catalog
-            .lock()
-            .conn
-            .execute(
-                "INSERT INTO commits(hash, git_root) VALUES (?1, ?2)",
-                rusqlite::params![hash, format!("{}/sub\\x", root.display())],
-            )
-            .unwrap();
-    };
-
-    commit("h-osib", &osib);
-    let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
-    assert_eq!(
-        report["summary"]["by_check"]["backslash_in_git_root"], 0,
-        "{report:#}"
-    );
-
-    commit("h-alpha", &alpha);
-    let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
-    assert_eq!(
-        report["summary"]["by_check"]["backslash_in_git_root"], 1,
-        "control: the opted-in member's row is reported: {report:#}"
+    let caveats = rows(&report, "terminal_status_with_caveat");
+    assert_eq!(caveats.len(), 1, "control: every member served: {report:#}");
+    assert!(
+        caveats[0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("resolves to no artifact"),
+        "{}",
+        caveats[0]
     );
 }
