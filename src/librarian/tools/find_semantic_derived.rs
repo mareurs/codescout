@@ -17,7 +17,7 @@ use anyhow::Result;
 use super::doc_ref::old_ids;
 use super::find::PageItem;
 use super::find_derived::{
-    key_holders, match_checkout, page_item, subdirectory_prefix, FanoutNotes,
+    key_holders, match_checkout, page_item, subdirectory_prefix, Augmented, FanoutNotes,
 };
 use super::get_derived::read_fresh;
 use super::scope::{Members, Scope};
@@ -25,7 +25,7 @@ use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::chunk::{ChunkHit, K_CAP};
 use crate::librarian::derived::fanout::{checkout_name, failure_text, fanout_budget};
-use crate::librarian::derived::query::{self, DocumentRow};
+use crate::librarian::derived::query::{self, AugmentationShape, DocumentRow};
 use crate::librarian::derived::reader::Fresh;
 use crate::librarian::derived::vectors;
 use crate::librarian::derived_vectors::{is_dimension_error, is_store_unreachable, DistanceMetric};
@@ -63,11 +63,15 @@ pub(super) struct DerivedSemanticPage {
     /// The page merges members whose stores answer different metrics: it is ordered by rank within
     /// each member, interleaved, never by distance (E5c-R1).
     pub mixed_metrics: bool,
+    /// How many documents of the checkouts read are augmented, whatever the scope and the filter.
+    pub augmented_total: usize,
 }
 
-/// What the first read of the index gives the loop: the documents, the coverage counts.
+/// What the first read of the index gives the loop: the documents, their sidecar shapes, the
+/// coverage counts.
 struct FirstRead {
     documents: Vec<DocumentRow>,
+    shapes: HashMap<String, AugmentationShape>,
     embedded: usize,
     chunks: usize,
 }
@@ -76,6 +80,7 @@ struct FirstRead {
 struct Matched {
     by_path: HashMap<String, (DocumentRow, String)>,
     holders: HashMap<String, usize>,
+    shapes: HashMap<String, AugmentationShape>,
     embedded: usize,
     chunks: usize,
 }
@@ -90,6 +95,7 @@ pub(super) async fn semantic_page(
     scope: Scope,
     query: &[f32],
     filter: Option<&FilterNode>,
+    augmented: Option<bool>,
     max_per_doc: usize,
     limit: usize,
     offset: usize,
@@ -110,6 +116,7 @@ pub(super) async fn semantic_page(
         &prefixes,
         query,
         filter,
+        augmented,
         max_per_doc,
         limit,
         offset,
@@ -168,11 +175,13 @@ pub(super) struct MemberCoverage {
 /// sums over the answering members.
 ///
 /// No catalog lock is held across any read or store call ([`semantic_page_under`]).
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn semantic_page_scoped(
     ctx: &ToolContext,
     members: &Members,
     query: &[f32],
     filter: Option<&FilterNode>,
+    augmented: Option<bool>,
     max_per_doc: usize,
     limit: usize,
     offset: usize,
@@ -203,6 +212,7 @@ pub(super) async fn semantic_page_scoped(
                 &member.prefixes,
                 query,
                 filter,
+                augmented,
                 max_per_doc,
                 want,
                 0,
@@ -269,6 +279,7 @@ pub(super) async fn semantic_page_scoped(
     let embedded = coverage.iter().map(|c| c.embedded).sum();
     let chunks = coverage.iter().map(|c| c.chunks).sum();
     let store_empty = !answered.is_empty() && answered.iter().all(|(_, p)| p.store_empty);
+    let augmented_total = answered.iter().map(|(_, p)| p.augmented_total).sum();
 
     let names: Vec<String> = answered.iter().map(|(name, _)| name.clone()).collect();
     let per_member: Vec<Vec<PageItem>> = answered.into_iter().map(|(_, p)| p.items).collect();
@@ -294,6 +305,7 @@ pub(super) async fn semantic_page_scoped(
             store_empty,
             metric,
             mixed_metrics,
+            augmented_total,
         },
         notes,
         coverage,
@@ -342,7 +354,8 @@ fn interleave_by_rank(per_member: Vec<Vec<PageItem>>) -> Vec<PageItem> {
 /// A semantic page of `project`'s checkout, restricted to the documents under `prefixes` (E5a-R6):
 /// the KNN of the checkout's [`DerivedVectorStore`] for `query`, hydrated from its derived
 /// index and filtered as the structured derived page filters ([`match_checkout`] over `filter`,
-/// `find`'s `base`, refused as [`filter::check_allowed`] refuses it with `key` accepted). `""` among
+/// `find`'s `base`, refused as [`filter::check_allowed`] refuses it with `key` accepted, and over
+/// `augmented`, against the checkout's sidecars). `""` among
 /// `prefixes` takes the whole checkout; a member of an umbrella gives its [`Member::prefixes`].
 /// `scope` only words a refusal ([`dimension_refusal`]). The items name no `repo` and are the
 /// session's own: [`semantic_page_scoped`] names them for a member.
@@ -380,6 +393,7 @@ pub(super) async fn semantic_page_under(
     prefixes: &[String],
     query: &[f32],
     filter: Option<&FilterNode>,
+    augmented: Option<bool>,
     max_per_doc: usize,
     limit: usize,
     offset: usize,
@@ -445,6 +459,10 @@ pub(super) async fn semantic_page_under(
                 },
                 filter,
                 None,
+                Augmented {
+                    want: augmented,
+                    shapes: &read.shapes,
+                },
             )?;
             matched = Some(Matched {
                 by_path: found
@@ -453,6 +471,7 @@ pub(super) async fn semantic_page_under(
                     .map(|(document, id)| (document.rel_path.clone(), (document, id)))
                     .collect(),
                 holders,
+                shapes: read.shapes,
                 embedded: read.embedded,
                 chunks: read.chunks,
             });
@@ -473,6 +492,7 @@ pub(super) async fn semantic_page_under(
                 store_empty: false,
                 metric,
                 mixed_metrics: false,
+                augmented_total: m.shapes.len(),
             };
         // An empty store says nothing about the corpus, as the old path's empty KNN does not: the
         // coverage beside the page says why it is empty.
@@ -521,9 +541,17 @@ pub(super) async fn semantic_page_under(
                 .take(limit)
                 .map(|(rel_path, hit, distance)| {
                     let (document, id) = m.by_path[&rel_path].clone();
+                    let shape = m.shapes.get(&rel_path);
                     // The session's own checkout: never foreign (E4c2-R3 (c)).
-                    let mut item =
-                        page_item(&project.git_root, document, id, None, &m.holders, false);
+                    let mut item = page_item(
+                        &project.git_root,
+                        document,
+                        id,
+                        None,
+                        &m.holders,
+                        false,
+                        shape,
+                    );
                     item.distance = Some(distance);
                     item.chunk = Some(hit);
                     item
@@ -542,9 +570,11 @@ pub(super) async fn semantic_page_under(
     }
 }
 
-/// The documents of the index and the coverage of the store `store_id` under `model_key`.
+/// The documents of the index, their sidecar shapes, and the coverage of the store `store_id`
+/// under `model_key`.
 fn first_read(fresh: &Fresh, store_id: &str, model_key: &str) -> Result<FirstRead> {
     let documents = query::documents(&fresh.conn)?;
+    let shapes = query::augmentation_shapes(&fresh.conn)?;
     let live = query::embeddable_chunk_ids(&fresh.conn)?;
     // `first_read` itself never creates the sidecar: one that does not exist holds no marker. It
     // may exist by now all the same: with the sqlite-vec store the KNN before this read opened it
@@ -563,6 +593,7 @@ fn first_read(fresh: &Fresh, store_id: &str, model_key: &str) -> Result<FirstRea
         .count();
     Ok(FirstRead {
         documents,
+        shapes,
         embedded,
         chunks: live.len(),
     })

@@ -291,6 +291,7 @@ async fn substring_topic(
         ctx,
         members,
         Some(&topic_filter(topic, include_archived)),
+        None,
         ArchivedCount::NotHidden,
         51,
         0,
@@ -314,6 +315,7 @@ async fn discover_members(
                 ctx,
                 members,
                 Some(&goal_filter(a.include_archived)),
+                None,
                 ArchivedCount::NotHidden,
                 11,
                 0,
@@ -330,7 +332,9 @@ async fn discover_members(
             let archived = (!a.include_archived).then(hidden_clause);
             if let (Some(svc), Some(_)) = (&ctx.embedding, &ctx.derived_vectors) {
                 let vec = svc.embedder.embed_query(topic).await?;
-                match semantic_page_scoped(ctx, members, &vec, archived.as_ref(), 1, 51, 0).await {
+                match semantic_page_scoped(ctx, members, &vec, archived.as_ref(), None, 1, 51, 0)
+                    .await
+                {
                     Ok((page, notes, _)) => {
                         let capped = page.items.len() > 50 || page.candidates_capped;
                         (page.items.into_iter().take(50).collect(), capped, notes)
@@ -379,6 +383,7 @@ async fn discover(
             project,
             scope,
             Some(&goal_filter(a.include_archived)),
+            None,
             ArchivedCount::NotHidden,
             11,
             0,
@@ -399,7 +404,7 @@ async fn discover(
         let vec = svc.embedder.embed_query(topic).await?;
         // One chunk per document and 51 to see whether the 50 are capped: `context` packs a
         // neighbourhood, and several chunks of one document would crowd the others out.
-        match semantic_page(ctx, project, scope, &vec, archived.as_ref(), 1, 51, 0).await {
+        match semantic_page(ctx, project, scope, &vec, archived.as_ref(), None, 1, 51, 0).await {
             Ok(page) => {
                 let capped = page.items.len() > 50 || page.candidates_capped;
                 let docs = page
@@ -422,6 +427,7 @@ async fn discover(
         project,
         scope,
         Some(&topic_filter(topic, a.include_archived)),
+        None,
         ArchivedCount::NotHidden,
         51,
         0,

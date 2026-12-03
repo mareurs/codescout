@@ -4,7 +4,6 @@ use serde_json::{json, Value};
 
 use super::scope::{apply_scope, resolve_scope, Scope, ScopeApplied, UmbrellaPolicy};
 use super::{LibrarianRecoverableError, ToolContext};
-use crate::librarian::catalog::augmentation;
 use crate::librarian::filter::FilterNode;
 
 // cap-class: RESULT_CAP artifact.find_limit — probed
@@ -74,9 +73,10 @@ fn default_limit() -> usize {
 /// read-door `retain` below by construction; a parallel `Vec` would desync
 /// there, which is the same defect one refactor later.
 ///
-/// `augmentation_by_id` stays artifact-keyed on purpose: two chunks of one
-/// ledger genuinely share its augmentation, so a lookup by id is correct there
-/// and a per-hit copy would only duplicate it.
+/// The augmentation (its sidecar's `entry_collection`) rides on [`DerivedFacts`], per document:
+/// two chunks of one ledger genuinely share it.
+///
+/// [`DerivedFacts`]: super::find_derived::DerivedFacts
 pub(super) struct PageItem {
     pub(super) row: crate::librarian::preview::row::ArtifactRow,
     /// `None` on a structured page, which has no distance to report.
@@ -477,69 +477,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         None
     };
 
-    // Merge kind/status shortcut params into the base filter.
+    // Merge kind/status shortcut params into the caller's filter. `augmented` is no filter node:
+    // the derived page matches it against each checkout's committed sidecars (`Augmented`).
     let status_shortcut_set = a.status.is_some();
-    let base_filter = merge_kind_status(a.filter, a.kind.as_deref(), a.status.as_deref());
-
-    // Build augmented pre-filter if requested, then merge with user filter.
-    //
-    // `augmented=true` with nothing augmented ANYWHERE cannot be expressed as a
-    // filter — `compile()` and `eval()` both reject an empty `in` list
-    // (filter.rs::eval_and_compile_both_reject_empty_in) — so the rows are forced
-    // empty further down instead. Deliberately NOT an early return: a bare
-    // `{count: 0, scope: null, hints: {}}` reads identically whether nothing is
-    // augmented, the scope resolved to another project, or this session opened a
-    // different catalog file. Augmentation lives only in the catalog DB — no on-disk
-    // form, not rebuildable by reindex — so that ambiguity is the difference between
-    // "nothing to see" and "data loss". Falling through preserves the scope block,
-    // the hints, and the catalog counts that tell those apart.
-    // docs/issues/archive/2026-08-23-research-index-tracker-has-no-augmentation.md
-    let mut no_augmentations_anywhere = false;
-    let mut augmented_in_catalog: Option<usize> = None;
-    let user_filter: Option<FilterNode> = if let Some(want_augmented) = a.augmented {
-        let ids = {
-            let cat = ctx.catalog.lock();
-            augmentation::list_all_ids(&cat)?
-        };
-        if want_augmented {
-            augmented_in_catalog = Some(ids.len());
-            if ids.is_empty() {
-                no_augmentations_anywhere = true;
-                base_filter
-            } else {
-                let id_values: Vec<Value> = ids.into_iter().map(|id| json!(id)).collect();
-                let in_node = FilterNode::Leaf(
-                    [("id".to_string(), json!({"in": id_values}))]
-                        .into_iter()
-                        .collect(),
-                );
-                Some(match base_filter {
-                    Some(f) => FilterNode::And {
-                        and: vec![f, in_node],
-                    },
-                    None => in_node,
-                })
-            }
-        } else if ids.is_empty() {
-            // Nothing is augmented → "non-augmented" = everything; base filter unchanged.
-            base_filter
-        } else {
-            let id_values: Vec<Value> = ids.into_iter().map(|id| json!(id)).collect();
-            let nin_node = FilterNode::Leaf(
-                [("id".to_string(), json!({"nin": id_values}))]
-                    .into_iter()
-                    .collect(),
-            );
-            Some(match base_filter {
-                Some(f) => FilterNode::And {
-                    and: vec![f, nin_node],
-                },
-                None => nin_node,
-            })
-        }
-    } else {
-        base_filter
-    };
+    let user_filter = merge_kind_status(a.filter, a.kind.as_deref(), a.status.as_deref());
 
     let user_constrains_status = status_shortcut_set
         || user_filter
@@ -589,6 +530,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 project,
                 effective_scope,
                 base.as_ref(),
+                a.augmented,
                 archived,
                 limit,
                 offset,
@@ -600,6 +542,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 ctx,
                 members,
                 base.as_ref(),
+                a.augmented,
                 archived,
                 limit,
                 offset,
@@ -623,6 +566,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 effective_scope,
                 vec,
                 base.as_ref(),
+                a.augmented,
                 2,
                 limit,
                 offset,
@@ -636,6 +580,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 members,
                 vec,
                 base.as_ref(),
+                a.augmented,
                 2,
                 limit,
                 offset,
@@ -658,19 +603,20 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let derived_store_empty = derived_semantic_page
         .as_ref()
         .is_some_and(|page| page.store_empty);
-
-    let (items, hints, catalog_value) = {
-        let cat = ctx.catalog.lock();
-
-        // Also on the empty-augmentation path: `total` is what distinguishes a
-        // populated catalog that genuinely holds no augmentations from an empty or
-        // unexpected one, and it is the reader's cheapest substrate check.
-        let catalog_value: Option<serde_json::Value> = if is_cold_call || no_augmentations_anywhere
-        {
-            derived_page
+    // How many documents of the checkouts read are augmented, whatever the scope and the filter.
+    let augmented_total = derived_page
+        .as_ref()
+        .map(|page| page.augmented_total)
+        .or_else(|| {
+            derived_semantic_page
                 .as_ref()
-                .map(|page| page.catalog_summary(&cat))
-                .transpose()?
+                .map(|page| page.augmented_total)
+        });
+
+    let (items, hints, index_value) = {
+        // The cold-call summary.
+        let index_value: Option<serde_json::Value> = if is_cold_call {
+            derived_page.as_ref().map(|page| page.index_summary())
         } else {
             None
         };
@@ -698,11 +644,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             None => (None, None, 0usize, 0usize),
         };
 
-        let mut rows: Vec<PageItem> = if no_augmentations_anywhere {
-            // The "match nothing" filter the engine refuses to compile, applied here
-            // instead. Everything downstream — scope, hints, catalog — still runs.
-            Vec::new()
-        } else if let Some(page) = derived_page.take() {
+        let mut rows: Vec<PageItem> = if let Some(page) = derived_page.take() {
             page.items
         } else {
             semantic_items.unwrap_or_default()
@@ -722,12 +664,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         rows.retain(|it| crate::librarian::read_door::listing_refusal(&door, &it.row).is_none());
         let dropped_after_page = page_len - rows.len();
 
-        // Batched, not per-row: a caller deciding "append_entry(entry_collection=…)
-        // (rows) or append_entry(anchor_heading=…) (body sections)" needs this fact
-        // without a separate `get` probe per candidate tracker.
-        // docs/issues/archive/2026-08-16-adding-one-tracker-entry-makes-the-agent-resolve-identity-and-rendering-by-hand.md
-        let row_ids: Vec<String> = rows.iter().map(|it| it.row.id.clone()).collect();
-        let augmentation_by_id = augmentation::get_batch(&cat, &row_ids)?;
+        // Each item carries its sidecar's `entry_collection`: a caller deciding
+        // "append_entry(entry_collection=…) (rows) or append_entry(anchor_heading=…) (body
+        // sections)" needs this fact without a separate `get` probe per candidate tracker.
         // A refused row that is left (a cleared one) still withholds its snippet and title:
         // asked of the file as it is now, without opening it.
 
@@ -769,10 +708,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 if let Some(e) = &refusal {
                     crate::librarian::read_door::withhold_row_fields(&mut item, e);
                 }
-                // Artifact-level, so an id lookup is the RIGHT shape here: two chunks of one
-                // ledger share its augmentation.
-                if let Some(aug) = augmentation_by_id.get(&r.id) {
-                    item["entry_collection"] = json!(aug.entry_collection);
+                // The document's augmentation, from its committed sidecar: two chunks of one
+                // ledger share it.
+                if let Some(collection) = derived.entry_collection {
+                    item["entry_collection"] = json!(collection);
                 }
                 // Lower is closer, backend-scaled. Present only on the semantic
                 // path, and only as a WITHIN-response comparison: it is what lets a
@@ -942,7 +881,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             ));
         }
 
-        (items, hints, catalog_value)
+        (items, hints, index_value)
     };
 
     let mut response = serde_json::json!({
@@ -951,8 +890,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         "scope": applied.to_json(),
         "hints": hints,
     });
-    if let Some(cat_val) = catalog_value {
-        response["catalog"] = cat_val;
+    if let Some(index) = index_value {
+        response["index"] = index;
     }
     // E5a-R6: a derived semantic page carries the coverage of the checkout's store, and names the
     // remedy when the store lacks vectors for some chunks under the current model: those chunks
@@ -1032,37 +971,31 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     }) {
         super::find_derived::mark_partial(&mut response, partial);
     }
-    // `augmented=true` matched nothing, but the catalog DOES hold augmentations —
-    // they are simply outside the filter or the scope. Say the count out loud: it is
-    // the single fact that separates "these were destroyed" from "you are not looking
-    // where they live", and without it a zero here is indistinguishable from loss.
-    // On 2026-08-23 this exact shape — count 0 with a populated scope block — was read
-    // as repo-wide augmentation loss and filed high-severity; the rows had been present
-    // since 2026-07-05 throughout.
+    // `augmented=true` matched nothing: say how many augmented documents the checkouts read hold,
+    // the fact that separates "none where you looked" from "none at all". A document is augmented
+    // when its committed sidecar gives a prompt, so a zero is the files' own state.
     // docs/issues/archive/2026-08-23-research-index-tracker-has-no-augmentation.md
-    if let Some(total) = augmented_in_catalog {
-        if total > 0 && response["count"] == 0 {
-            response["hints"]["augmented_present_but_out_of_scope"] = serde_json::json!({
-                "augmented_in_catalog": total,
-                "note": format!(
-                    "This catalog holds {total} augmented artifact(s) — none matched this \
-                     query. That is a filter/scope result, NOT evidence that augmentations \
-                     were lost. Reconcile the `scope` block above against the project you \
-                     meant, and widen with scope=\"repo\"/\"umbrella\" before concluding loss."
-                ),
-            });
+    if a.augmented == Some(true) && response["count"] == 0 {
+        match augmented_total {
+            Some(0) => {
+                response["hints"]["augmented_zero_is_checkout_wide"] = json!({
+                    "note": "No document of the checkouts this call read declares an augmentation \
+                             sidecar that gives a prompt, at any scope: this zero is not a limit \
+                             of the scope you queried.",
+                });
+            }
+            Some(total) => {
+                response["hints"]["augmented_present_but_out_of_scope"] = json!({
+                    "augmented_in_checkout": total,
+                    "note": format!(
+                        "The checkouts this call read hold {total} augmented document(s); none \
+                         matched this query. Widen the filter, or the scope with \
+                         scope=\"repo\" or \"umbrella\"."
+                    ),
+                });
+            }
+            None => {}
         }
-    }
-    if no_augmentations_anywhere {
-        response["hints"]["augmented_zero_is_catalog_wide"] = serde_json::json!({
-            "note": "No artifact in this catalog carries an augmentation, at any scope — \
-                     so this zero is catalog-wide, not a limit of the scope you queried.",
-            "before_concluding_loss": "Augmentation lives only in the catalog DB and has no \
-                     on-disk form, so reindex cannot rebuild it — and a zero here looks the \
-                     same whether augmentations were destroyed or this session simply opened \
-                     a different catalog file. Read `catalog.total` and the `scope` block \
-                     above to tell those apart before reporting data loss.",
-        });
     }
     // Two independent repairs can fire, and each needs its own explanation — a lift
     // reported under the inverted-leaf hint would tell the caller to fix a shape they

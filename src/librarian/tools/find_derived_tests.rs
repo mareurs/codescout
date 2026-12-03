@@ -998,49 +998,82 @@ async fn a_structured_find_reads_the_index_and_scope_repo_reads_the_whole_checko
     );
 }
 
+/// `augmented` selects on the checkout's committed sidecars, by `rel_path`: a document whose sidecar
+/// gives a prompt is augmented, one with only an old augmentation row is not. Each augmented item
+/// carries its sidecar's `entry_collection`; the cold summary is `index`, counting the sidecars, and
+/// a zero names the checkout's sidecar count.
+// mutation: build the selection from the old catalog's augmentation ids; keep the `catalog` key.
 #[tokio::test]
-async fn augmented_true_keeps_documents_with_an_old_augmentation_row() {
-    let (_tmp, root) = opted_in(&[("docs/a.md", PLAN), ("docs/b.md", PLAN)]);
-    let ctx = derived_ctx(plain(&root), &[old_row(&root, "docs/a.md", "A")]);
-    augment(&ctx, &id_at(&root, "docs/a.md"));
+async fn find_augmented_true_filters_on_the_sidecar() {
+    let z = md(
+        "tracker",
+        "active",
+        "Z",
+        "expects_augmentation: docs/augmentations/z.yaml\n",
+    );
+    let (_tmp, root) = opted_in(&[
+        ("docs/z.md", &z),
+        (
+            "docs/augmentations/z.yaml",
+            "prompt: P\nentry_collection: rows\n",
+        ),
+        ("docs/b.md", PLAN),
+    ]);
+    let ctx = derived_ctx(plain(&root), &[old_row(&root, "docs/b.md", "B")]);
+    augment(&ctx, &id_at(&root, "docs/b.md"));
 
     let v = found(&ctx, json!({"augmented": true})).await;
-    assert_eq!(rels(&v, &root), ["docs/a.md"], "{v}");
-    assert_eq!(v["items"][0]["key"], "a");
+    assert_eq!(rels(&v, &root), ["docs/z.md"], "{v}");
+    assert_eq!(v["items"][0]["entry_collection"], "rows", "{v}");
     let v = found(&ctx, json!({"augmented": false})).await;
+    assert_eq!(rels(&v, &root), ["docs/b.md"], "{v}");
+    assert!(v["items"][0].get("entry_collection").is_none(), "{v}");
+
+    let cold = found(&ctx, json!({})).await;
     assert_eq!(
-        rels(&v, &root),
-        ["docs/b.md"],
-        "a document the old catalog lacks is not augmented: {v}"
+        cold["index"],
+        json!({"total": 2, "by_kind": {"spec": 1, "tracker": 1}, "augmented": 1}),
+        "{cold}"
     );
+    assert!(cold.get("catalog").is_none(), "{cold}");
+
+    let zero = found(&ctx, json!({"augmented": true, "kind": "note"})).await;
+    assert_eq!(zero["count"], 0, "{zero}");
+    let hint = &zero["hints"]["augmented_present_but_out_of_scope"];
+    assert_eq!(hint["augmented_in_checkout"], 1, "{zero}");
+    assert!(!zero["hints"].to_string().contains("catalog"), "{zero}");
 }
 
 #[tokio::test]
 async fn a_cold_call_summary_counts_the_derived_documents() {
     let spec = md("spec", "active", "S", "");
+    let augmented = md(
+        "spec",
+        "active",
+        "S",
+        "expects_augmentation: docs/augmentations/s1.yaml\n",
+    );
     let note = md("note", "active", "N", "");
-    let archived = md("spec", "archived", "Old", "");
+    let archived = md(
+        "spec",
+        "archived",
+        "Old",
+        "expects_augmentation: docs/augmentations/old.yaml\n",
+    );
+    // An augmented match, and an augmented document the archived-hide keeps off the page.
     let (_tmp, root) = opted_in(&[
-        ("docs/s1.md", &spec),
+        ("docs/s1.md", &augmented),
+        ("docs/augmentations/s1.yaml", "prompt: P\n"),
         ("docs/s2.md", &spec),
         ("docs/n.md", &note),
         ("docs/old.md", &archived),
+        ("docs/augmentations/old.yaml", "prompt: P\n"),
     ]);
-    // The old catalog: an augmented row of a derived document, and an augmented row of a file
-    // that is gone (no document of the checkout).
-    let ctx = derived_ctx(
-        plain(&root),
-        &[
-            old_row(&root, "docs/s1.md", "S"),
-            old_row(&root, "docs/gone.md", "Gone"),
-        ],
-    );
-    augment(&ctx, &id_at(&root, "docs/s1.md"));
-    augment(&ctx, &id_at(&root, "docs/gone.md"));
+    let ctx = derived_ctx(plain(&root), &[]);
 
     let v = found(&ctx, json!({})).await;
     assert_eq!(
-        v["catalog"],
+        v["index"],
         json!({"total": 3, "by_kind": {"note": 1, "spec": 2}, "augmented": 1}),
         "{v}"
     );
@@ -1397,6 +1430,7 @@ async fn filters_agree_with_the_sql_path_where_parity_is_intended() {
                 project,
                 crate::librarian::tools::scope::Scope::Project,
                 Some(&parse(filter.clone())),
+                None,
                 ArchivedCount::NotHidden,
                 500,
                 0,
@@ -2877,23 +2911,23 @@ async fn a_plain_filter_query_carries_no_distance() {
     assert!(items[0].get("distance").is_none(), "{}", items[0]);
 }
 
-/// A filtered `find` has no `catalog` summary: only a cold call carries it.
-// mutation: add the catalog summary to every page.
+/// A filtered `find` has no `index` summary: only a cold call carries it.
+// mutation: add the index summary to every page.
 #[tokio::test]
-async fn find_with_kind_filter_omits_catalog_field() {
+async fn find_with_kind_filter_omits_the_index_summary() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
     let ctx = derived_ctx(plain(&root), &[]);
 
     let v = found(&ctx, json!({"kind": "spec"})).await;
 
-    assert!(v.get("catalog").is_none() || v["catalog"].is_null(), "{v}");
+    assert!(v.get("index").is_none(), "{v}");
 }
 
-/// `augmented=true` with nothing augmented keeps the scope block and the catalog counts and
-/// declares the zero catalog-wide: a bare zero was once read as data loss.
+/// `augmented=true` over a checkout with no augmented document keeps the scope block and says the
+/// zero is the checkout's: a bare zero was once read as data loss.
 // mutation: short-circuit the empty-augmentation path to a bare zero.
 #[tokio::test]
-async fn augmented_true_with_no_augmentations_still_reports_scope_and_catalog() {
+async fn augmented_true_with_no_augmentations_still_reports_scope_and_says_so() {
     let (_tmp, root) = opted_in(&[("docs/a.md", PLAN), ("docs/b.md", PLAN)]);
     let ctx = derived_ctx(plain(&root), &[]);
 
@@ -2901,29 +2935,9 @@ async fn augmented_true_with_no_augmentations_still_reports_scope_and_catalog() 
 
     assert_eq!(v["count"], 0, "nothing is augmented: {v}");
     assert!(!v["scope"].is_null(), "the scope block survives: {v}");
-    assert_eq!(v["catalog"]["total"], 2, "{v}");
     assert!(
-        !v["hints"]["augmented_zero_is_catalog_wide"].is_null(),
-        "the zero declares itself catalog-wide: {v}"
-    );
-}
-
-/// `augmented=true` that matches nothing while the catalog holds augmentations says how many: the
-/// count separates "excluded by this query" from "destroyed".
-// mutation: drop `augmented_present_but_out_of_scope`.
-#[tokio::test]
-async fn augmented_zero_says_how_many_augmentations_the_catalog_holds() {
-    let (_tmp, root) = opted_in(&[("docs/a.md", PLAN)]);
-    let ctx = derived_ctx(plain(&root), &[old_row(&root, "docs/a.md", "A")]);
-    augment(&ctx, &id_at(&root, "docs/a.md"));
-
-    // Augmented, but excluded by the kind filter: the "not where you looked" case.
-    let v = found(&ctx, json!({"augmented": true, "kind": "tracker"})).await;
-
-    assert_eq!(v["count"], 0, "{v}");
-    assert_eq!(
-        v["hints"]["augmented_present_but_out_of_scope"]["augmented_in_catalog"], 1,
-        "{v}"
+        !v["hints"]["augmented_zero_is_checkout_wide"].is_null(),
+        "the zero declares itself checkout-wide: {v}"
     );
 }
 
@@ -2932,33 +2946,26 @@ async fn augmented_zero_says_how_many_augmentations_the_catalog_holds() {
 // mutation: drop the key; emit it on a plain row; render a missing collection as absent.
 #[tokio::test]
 async fn result_rows_surface_entry_collection_for_augmented_artifacts() {
+    let declaring = |key: &str| {
+        md(
+            "tracker",
+            "active",
+            key,
+            &format!("expects_augmentation: docs/augmentations/{key}.yaml\n"),
+        )
+    };
+    let (rows, prose) = (declaring("rows"), declaring("prose"));
     let (_tmp, root) = opted_in(&[
         ("docs/plain.md", PLAN),
-        ("docs/rows.md", PLAN),
-        ("docs/prose.md", PLAN),
+        ("docs/rows.md", &rows),
+        (
+            "docs/augmentations/rows.yaml",
+            "prompt: p\nentry_collection: findings\n",
+        ),
+        ("docs/prose.md", &prose),
+        ("docs/augmentations/prose.yaml", "prompt: p\n"),
     ]);
-    let rows = ["plain", "rows", "prose"].map(|k| old_row(&root, &format!("docs/{k}.md"), k));
-    let ctx = derived_ctx(plain(&root), &rows);
-    {
-        let cat = ctx.catalog.lock();
-        for (key, collection) in [("rows", Some("findings")), ("prose", None)] {
-            augmentation::upsert(
-                &cat,
-                &AugmentationRow {
-                    artifact_id: id_at(&root, &format!("docs/{key}.md")),
-                    prompt: "p".to_string(),
-                    params: "{}".to_string(),
-                    created_at: "2026-01-01T00:00:00.000Z".to_string(),
-                    updated_at: "2026-01-01T00:00:00.000Z".to_string(),
-                    params_schema: None,
-                    append_mode: false,
-                    history_cap: None,
-                    entry_collection: collection.map(str::to_string),
-                },
-            )
-            .unwrap();
-        }
-    }
+    let ctx = derived_ctx(plain(&root), &[]);
 
     let v = found(&ctx, json!({})).await;
 
