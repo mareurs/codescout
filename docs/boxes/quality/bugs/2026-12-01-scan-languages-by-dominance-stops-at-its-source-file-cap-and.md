@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: scan_languages_by_dominance stops at its source-file cap and its visit cap and says nothing, so a bitten scan answers like a complete one
+closed: 2026-12-03
 created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 open created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
+- '2026-12-03 open -> fixed codescout:af8b5f36-00af-4fbe-a91b-9d57902ffc79'
 severity: medium
-status_since: 2026-12-01
+status_since: 2026-12-03
 ---
 
 ## Summary
@@ -28,3 +30,7 @@ The test `language_scan_stops_after_the_visit_cap_on_a_tree_of_unrecognised_file
 
 - Return the walk's end reason with the languages (a small struct, or a `truncated` flag) and have `probe_project_hints` and `detected_languages` pass it on, so the activation response can say "language counts are from a partial scan".
 - Then drive each cap with a test that asserts the disclosure, and move both probe rows from `NoMarker` to `Probed`.
+
+## Closed
+
+Fixed in 4d828fbc7: scan_languages_by_dominance returns LanguageScan { languages, truncated }; project_hints.language_scan_partial reaches the activation response. Both cap rows are Probed and the mutation (delete `truncated = true`) turns both cited tests red. Not covered: MAX_DEPTH (workspace.scan_depth) still cuts silently; project_summary ignores the flag.
