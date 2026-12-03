@@ -1,16 +1,18 @@
 ---
 kind: entry
-status: landed
+status: superseded
 title: reindex at scope=project backfills no commit history from a sub-project that is not a git root, so get freshness loses its commit distance
 anchors:
 - src/librarian/tools/reindex.rs#backfill_commits sha256:272e21647b38f03f246ee4560cc1d290eb33d65c1c82f5e5cfce170f37fea5fe
+closed: 2026-12-03
 created: 2026-12-02
 entry_kind: bug
 log:
 - '2026-12-02 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
 - '2026-12-02 open -> landed codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
+- '2026-12-03 landed -> superseded codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
 severity: low
-status_since: 2026-12-02
+status_since: 2026-12-03
 ---
 
 ## Summary
@@ -34,3 +36,7 @@ Read from the code on `HEAD` (reindex.rs, `Scope::Project => vec![cp.abs_path.cl
 
 - **SHA:** `0ce931401b7c22e6f5f61f1279a4ae5da91b2dcc` (`experiments`)
 - **patch-id:** `37c120ff1eb0897eb34f6a856425cafc40466885`
+
+## Closed
+
+Superseded by E8-2 T5 (K4), commit 68147066f on branch e8-2-readers: `reindex` no longer backfills the `commits` table at any scope (`backfill_commits` is deleted), and nothing reads that table any more (`get` dropped the commit distance in E8-2 T2; `state_at` never read it). The sub-project case this bug describes has no backfill left to miss.
