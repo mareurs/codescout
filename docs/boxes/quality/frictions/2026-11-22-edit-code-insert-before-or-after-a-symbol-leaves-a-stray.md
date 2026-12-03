@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: 'edit_code insert before or after a symbol leaves a stray blank line that rustfmt then removes (second sighting: two inserts into current_project.rs)'
+closed: 2026-12-03
 created: 2026-11-22
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-11-22 inbox created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-12-03 inbox -> fixed-verified codescout:af8b5f36-00af-4fbe-a91b-9d57902ffc79'
 session: 5443bcbc-7b96-44df-a06c-1956269648bb
 severity: low
-status_since: 2026-11-22
+status_since: 2026-12-03
 tool: edit_code
 ---
 
@@ -31,3 +33,7 @@ tool: edit_code
 - row 406144 · call:doc · - · 2026-11-22 11:11:56.173 · no collection "bugs" has a readme in docs/trackers/ledgers, streams or temp; pass the key of an existing collection, or the folder of an archived one
 - row 406116 · call:py close_bug.py · - · 2026-11-22 11:11:29.021 · exit code 1: File "<path>", line 11, in <module> | r = codescout.doc.upd
 - row 406104 · call:doc · unknown_enum_value · 2026-11-22 11:11:20.888 · unknown action 'help' — expected one of: find, get, create, update, move, delete, graft, link, graph, state_at, append_entry, update_entry, rekey_prefix, event_create, event_list, augment, gather, lis
+
+## Closed
+
+Fixed in 3059cc555: a body that ends in a blank line no longer gets a second one. Verified by the gate (test a_body_that_ends_with_a_blank_line_has_its_separator_already).
