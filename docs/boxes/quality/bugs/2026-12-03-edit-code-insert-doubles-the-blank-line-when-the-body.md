@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: edit_code insert doubles the blank line when the body already ends with one; blank_follows_insert never reads the last line of the body
+closed: 2026-12-03
 created: 2026-12-03
 entry_kind: bug
 log:
 - '2026-12-03 open created codescout:af8b5f36-00af-4fbe-a91b-9d57902ffc79'
+- '2026-12-03 open -> fixed codescout:af8b5f36-00af-4fbe-a91b-9d57902ffc79'
 severity: low
 status_since: 2026-12-03
 ---
@@ -55,3 +57,7 @@ End the `body` without a blank line.
 ## Resume
 
 Write the failing test, make the one-line change in `blank_follows_insert`, run `./scripts/gate.sh`. Then close the friction above as superseded by this bug, or fixed with it.
+
+## Closed
+
+Fixed in 3059cc555: blank_follows_insert returns false for a body with text that ends in a blank line. Test: a_body_that_ends_with_a_blank_line_has_its_separator_already.
