@@ -1136,11 +1136,6 @@ pub(crate) mod worktree;
 // Not a registered `Tool`: the write-key resolver of the derived write arm (E6a-R2, R3), called by
 // each verb that writes once `derived_checkout_for_write` has passed.
 pub(crate) mod write_target;
-// Not a registered `Tool`, and test-only: the old-catalog row of a document, which tests seed for
-// a subject that still reads it.
-#[cfg(test)]
-pub(crate) mod old_row;
-
 // Not a registered `Tool` — an internal prevention guard (refuse
 // temp-workspace writes into the real catalog) consumed by `create`/`reindex`.
 pub(crate) mod temp_write_guard;
@@ -1153,6 +1148,11 @@ pub use temp_write_guard::TempGuardEnv;
 pub fn all_tools() -> Vec<Arc<dyn Tool>> {
     vec![Arc::new(artifact::Artifact), Arc::new(librarian::Librarian)]
 }
+
+/// Test-only: the old-catalog row of a document, which tests seed for a subject that still reads
+/// it.
+#[cfg(test)]
+pub(crate) mod old_row;
 
 /// A catalogued path that is a symbolic link is never written through (see the module doc).
 #[cfg(test)]
