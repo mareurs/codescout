@@ -1,6 +1,7 @@
 # A subagent has a workspace of its own
 
-Status: built on branch `subagent-workspace` (here and in `claude-plugins`), 2026-12-02; waiting for the merge. Idea: `knowledge/horizon`
+Status: merged 2026-12-02: `experiments` `eef170f04`, `claude-plugins` `main` `05c24c3e`; checked 2026-12-03 in a live
+interactive session. A session open before the merge needs `/reload-plugins` and `/mcp`. Not pushed. Idea: `knowledge/horizon`
 `2026-12-01-a-subagent-has-a-workspace-of-its-own-and-its-activate-does`.
 
 ## Intent

@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: adopted
 title: A subagent has a workspace of its own, and its activate does not change the main agent's active project
+closed: 2026-12-03
 created: 2026-12-01
 entry_kind: idea
 log:
 - '2026-12-01 open created codescout:648b7f33-a105-4903-aafc-63966f8241ed'
+- '2026-12-03 open -> adopted codescout:648b7f33-a105-4903-aafc-63966f8241ed'
 source: operator, 2026-12-01
-status_since: 2026-12-01
+status_since: 2026-12-03
 when: next
 ---
 
@@ -29,3 +31,7 @@ when: next
 **Would show it wrong:** an agent that still names `workspace=` when it has a default of its own, or the memory of a second language server per subagent.
 
 **Related:** [[2026-11-25-a-background-claude-code-session-runs-a-plan-in-a-named]] (a separate session bound to a folder, the same limit).
+
+## Closed
+
+**Promoted to:** `docs/superpowers/specs/2026-12-02-subagent-workspace-design.md`. Built and merged: codescout `eef170f04`, claude-plugins `05c24c3e`. A live session on 2026-12-03 gave `moved: this subagent`; the main project did not move.
