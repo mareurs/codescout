@@ -174,8 +174,7 @@ async fn link_scan_report_on_the_derived_path_counts_dangling_from_edge_kinds() 
         "{out:#}"
     );
     let legacy = |form: &str, raw: &str| json!({"key": "a", "rel_path": "docs/a.md", "line": 12, "form": form, "raw": raw});
-    // The old catalog is empty (CI's case), so no 16-hex id is dead: it is a legacy form with no
-    // known document to name (E4d-R7, Fix round 1).
+    // A 16-hex id is a legacy form; this one names no document of the checkout (K7).
     let mut hex = legacy("hex_id", "0123456789abcdef");
     hex["cite_as"] = Value::Null;
     // Final review I2: a path link and a `<stem>:TOKEN` name their grammar form too.
@@ -186,7 +185,7 @@ async fn link_scan_report_on_the_derived_path_counts_dangling_from_edge_kinds() 
     assert_eq!(
         out["legacy_forms"],
         json!({
-            "hex_id": 1, "dead_id": 0, "path_link": 1, "stem_token": 1, "double_qualified": 0,
+            "hex_id": 1, "path_link": 1, "stem_token": 1, "double_qualified": 0,
             "items": [
                 hex,
                 link,
@@ -195,7 +194,7 @@ async fn link_scan_report_on_the_derived_path_counts_dangling_from_edge_kinds() 
         }),
         "{out:#}"
     );
-    assert_eq!(counts["dangling_dead_ids"], json!(0), "{out:#}");
+    assert!(counts.get("dangling_dead_ids").is_none(), "{out:#}");
     assert_eq!(out["write"], json!(false));
     for gone in ["edges_missing", "edges_stale", "prefix_conflicts"] {
         assert!(out.get(gone).is_none(), "{gone} is old-path only: {out:#}");
@@ -206,8 +205,8 @@ async fn link_scan_report_on_the_derived_path_counts_dangling_from_edge_kinds() 
     }
 }
 
-/// A document quoting a live 16-hex id (the old catalog's row of `docs/target.md`), two dead ones
-/// (one on a `**Rests on:**` line), its own id, and an unknown key. `{T}` and `{A}` are filled
+/// A document quoting the 16-hex id of `docs/target.md`, two ids no path gives (one on a
+/// `**Rests on:**` line), its own id, and an unknown key. `{T}` and `{A}` are filled
 /// with the ids of `docs/target.md` and `docs/a.md`.
 const HEX_CITING: &str = "# A\n\nLive {T} and dead 0123456789abcdef, own {A}.\n\
      Unknown [[nokey]].\n\n**Rests on:** fedcba9876543210\n";
@@ -226,100 +225,62 @@ fn hex_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
     (tmp, root)
 }
 
-/// E4d-R5 with Task 1's verdict (P1, Fix round 1): a 16-hex id is judged as `audit_doc_refs`
-/// judges it. One the old catalog holds is a legacy form whose item names the grammar form to use
-/// (`cite_as`, the `[[key]]` of the document the id stands for); one a non-empty catalog does not
-/// hold is dead: counted apart (`legacy_forms.dead_id`) and in `counts.dangling`, as the old
-/// scanner counted it (`Outcome::Dangling`), with `counts.dangling_dead_ids` naming the share, and
-/// in `rests_on_unresolvable` when it is a `**Rests on:**` basis. A document's own id is neither
-/// (the self-citation carve-out). With an empty catalog no id is dead.
-// mutation: fold dead ids back into live ones; omit `cite_as`; drop the own-id carve-out; leave
-// dead ids out of `counts.dangling`.
+/// K7: every 16-hex id but the document's own is a `hex_id`, whatever the old catalog holds; none
+/// is dead, dangling or a `**Rests on:**` failure. `cite_as` is the `[[key]]` of the document of
+/// this checkout whose path the id is the hash of, `null` for an id no such document gives.
+// mutation: split ids by an old catalog's id set; name the key from catalog rows.
 #[tokio::test]
-async fn link_scan_reports_hex_ids_by_the_lint_verdict_live_with_their_key_dead_as_dangling() {
+async fn link_scan_reports_every_hex_id_as_a_legacy_form_named_by_its_path() {
     let (_tmp, root) = hex_fixture();
-    let ctx = derived_ctx(
-        plain(&root),
-        &[row(&root, "docs/a.md"), row(&root, "docs/target.md")],
-    );
-
-    let out = super::call(&ctx, json!({})).await.unwrap();
-
-    let at = |line: u32, form: &str, raw: &str| json!({"key": "a", "rel_path": "docs/a.md", "line": line, "form": form, "raw": raw});
-    let mut live = at(3, "hex_id", &id_at(&root, "docs/target.md"));
-    live["cite_as"] = json!("[[target]]");
-    assert_eq!(
-        out["legacy_forms"],
-        json!({
-            "hex_id": 1, "dead_id": 2, "path_link": 0, "stem_token": 0, "double_qualified": 0,
-            "items": [
-                at(3, "dead_id", "0123456789abcdef"),
-                live,
-                at(6, "dead_id", "fedcba9876543210"),
-            ],
-        }),
-        "{out:#}"
-    );
-    let counts = &out["counts"];
-    assert_eq!(
-        (
-            &counts["dangling"],
-            &counts["dangling_dead_ids"],
-            &counts["rests_on_unresolvable"],
-            &counts["legacy_forms"],
-        ),
-        (&json!(3), &json!(2), &json!(1), &json!(3)),
-        "{out:#}"
-    );
-    let dead = |line: u32, raw: &str, rel: &str| {
-        json!({"key": "a", "rel_path": "docs/a.md", "line": line, "kind": "dead_id",
-               "cited": raw, "rel": rel})
-    };
-    assert_eq!(
-        out["dangling"],
-        json!([
-            dead(3, "0123456789abcdef", "cites"),
-            finding(4, "unknown_key", "[[nokey]]"),
-            dead(6, "fedcba9876543210", "rests_on"),
-        ]),
-        "{out:#}"
-    );
-    let hint = out["hint"].as_str().unwrap_or_default();
-    assert!(
-        hint.contains("cite_as") && hint.contains("dead"),
-        "the hint names the split: {hint}"
-    );
-    // E4d Task 5 (t4m12): only a NON-EMPTY catalog calls an id dead; an empty one calls none.
-    // mutation: say "one it does not hold is a dead_id" again.
-    assert!(hint.contains("a non-empty old catalog"), "{hint}");
-
-    // An empty old catalog (CI's case) calls no id dead, as `audit_doc_refs` does not.
-    let empty = derived_ctx(plain(&root), &[]);
-    let out = super::call(&empty, json!({})).await.unwrap();
-    assert_eq!(
-        (
-            &out["legacy_forms"]["hex_id"],
-            &out["legacy_forms"]["dead_id"],
-            &out["counts"]["dangling"],
-            &out["counts"]["dangling_dead_ids"],
-        ),
-        (&json!(3), &json!(0), &json!(1), &json!(0)),
-        "{out:#}"
-    );
+    let at = |line: u32, raw: &str, cite_as: Value| json!({"key": "a", "rel_path": "docs/a.md", "line": line, "form": "hex_id", "raw": raw, "cite_as": cite_as});
+    let want = json!({
+        "hex_id": 3, "path_link": 0, "stem_token": 0, "double_qualified": 0,
+        "items": [
+            at(3, "0123456789abcdef", Value::Null),
+            at(3, &id_at(&root, "docs/target.md"), json!("[[target]]")),
+            at(6, "fedcba9876543210", Value::Null),
+        ],
+    });
+    for rows in [
+        vec![],
+        vec![row(&root, "docs/a.md"), row(&root, "docs/other.md")],
+    ] {
+        let out = super::call(&derived_ctx(plain(&root), &rows), json!({}))
+            .await
+            .unwrap();
+        assert_eq!(out["legacy_forms"], want, "{out:#}");
+        let counts = &out["counts"];
+        assert_eq!(
+            (
+                &counts["dangling"],
+                &counts["rests_on_unresolvable"],
+                &counts["legacy_forms"],
+            ),
+            (&json!(1), &json!(0), &json!(3)),
+            "{out:#}"
+        );
+        assert!(counts.get("dangling_dead_ids").is_none(), "{out:#}");
+        assert_eq!(
+            out["dangling"],
+            json!([finding(4, "unknown_key", "[[nokey]]")]),
+            "{out:#}"
+        );
+        assert!(!out["hint"].to_string().contains("catalog"), "{out:#}");
+    }
 }
 
-/// In a linked-worktree session, a document's prose carries the ids the old catalog gave the MAIN
-/// checkout's files (an id is a hash of the absolute path), so a live id is named from the main
-/// checkout's row as well as from the worktree's: `cite_as` is the `[[key]]` the index gives the
-/// document at that path (E4d Task 4 fix 1).
-// mutation: read the catalog's rows against the session's git root alone.
+/// In a linked-worktree session, a document's prose carries the ids of the MAIN checkout's files (an
+/// id is a hash of the absolute path), so an id is named from the main checkout's paths as well as
+/// from the worktree's: `cite_as` is the `[[key]]` the index gives the document at that path
+/// (E4d Task 4 fix 1), with no old catalog row.
+// mutation: hash the paths against the session's git root alone.
 #[tokio::test]
 async fn link_scan_in_a_linked_worktree_names_the_key_of_a_main_checkout_id() {
     let (_tmp, main, wt, project) =
         crate::librarian::derived::testkit::linked_worktree(&[("docs/target.md", "# Target\n")]);
     let id = id_at(&main, "docs/target.md");
     std::fs::write(wt.join("docs/a.md"), format!("# A\n\nSee {id}.\n")).unwrap();
-    let ctx = derived_ctx(project, &[row(&main, "docs/target.md")]);
+    let ctx = derived_ctx(project, &[]);
 
     let out = super::call(&ctx, json!({})).await.unwrap();
 
@@ -520,10 +481,7 @@ async fn link_scan_gives_no_cite_as_for_the_hex_id_of_a_document_whose_key_is_sh
         format!("# A\n\nShared {same}.\nUnique {plan}.\n"),
     )
     .unwrap();
-    let ctx = derived_ctx(
-        plain(&root),
-        &[row(&root, "docs/plan.md"), row(&root, "docs/dup/same.md")],
-    );
+    let ctx = derived_ctx(plain(&root), &[]);
 
     let out = super::call(&ctx, json!({})).await.unwrap();
 
@@ -577,7 +535,7 @@ async fn link_scan_gives_path_links_and_stem_tokens_the_grammar_form_to_use() {
 
 /// Final review I3 (t4m6): with a derived index all code is literal (the grammar parses no code,
 /// spec § grammar "Escape"), so a legacy form in inline code or in a fenced block is no lint item,
-/// and a dead id there is not dangling. The same forms in prose are.
+/// The same forms in prose are.
 // mutation: keep the inline-code hits (drop the `in_code` skip in `legacy_forms`).
 #[tokio::test]
 async fn link_scan_counts_no_legacy_form_written_in_code() {
@@ -594,54 +552,19 @@ async fn link_scan_counts_no_legacy_form_written_in_code() {
     assert_eq!(
         out["legacy_forms"]["items"],
         json!([
-            item_of_a(9, "dead_id", "fedcba9876543210", None),
+            item_of_a(9, "hex_id", "fedcba9876543210", Some(Value::Null)),
             item_of_a(9, "stem_token", "target:F-1", Some(json!("[[target:F-1]]"))),
         ]),
         "{out:#}"
     );
     let counts = &out["counts"];
     assert_eq!(
-        (
-            &counts["dangling"],
-            &counts["dangling_dead_ids"],
-            &counts["legacy_forms"],
-        ),
-        (&json!(1), &json!(1), &json!(2)),
+        (&counts["dangling"], &counts["legacy_forms"]),
+        (&json!(0), &json!(2)),
         "{out:#}"
     );
 }
 
-/// t4m11: a dead id counts in `rests_on_unresolvable` by the rule the index gives an edge its
-/// `rests_on` rel (`relation_labels` and `rel_of_label`, through `derived::build::line_rels`): a
-/// continuation line of a wrapped `**Rests on:**` paragraph is part of it; a list item, a quote and
-/// a prose line that only contain the text are not.
-// mutation: judge the line by `contains("**Rests on:**")` again.
-#[tokio::test]
-async fn a_dead_id_rests_on_by_the_rule_the_index_builds_rests_on_edges_with() {
-    let text = "# A\n\n**Rests on:** [[target]] and\nfedcba9876543210\n\n\
-                - **Rests on:** 0123456789abcdef\n\n> **Rests on:** 1111111111111111\n\n\
-                Prose **Rests on:** 2222222222222222\n";
-    let (_tmp, root) = opted_in(&[("docs/a.md", text), ("docs/target.md", "# Target\n")]);
-    let ctx = derived_ctx(plain(&root), &[row(&root, "docs/target.md")]);
-
-    let out = super::call(&ctx, json!({})).await.unwrap();
-
-    let dead = |line: u32, raw: &str, rel: &str| {
-        json!({"key": "a", "rel_path": "docs/a.md", "line": line, "kind": "dead_id",
-               "cited": raw, "rel": rel})
-    };
-    assert_eq!(
-        out["dangling"],
-        json!([
-            dead(4, "fedcba9876543210", "rests_on"),
-            dead(6, "0123456789abcdef", "cites"),
-            dead(8, "1111111111111111", "cites"),
-            dead(10, "2222222222222222", "cites"),
-        ]),
-        "{out:#}"
-    );
-    assert_eq!(out["counts"]["rests_on_unresolvable"], json!(1), "{out:#}");
-}
 /// t5m11 and O3: on a derived-index checkout a `<stem>:TOKEN` naming a file that lacks the entry
 /// is a `stem_token` lint item and never dangling, and an undefined bare token is no finding; only
 /// an undefined `[[key:TOKEN]]` is dangling.

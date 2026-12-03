@@ -17,16 +17,8 @@ pub enum RefKind {
     /// A 16-hex librarian artifact id, as written in prose: `` `eb537287b378caf9` ``.
     ///
     /// Unlike every sibling, this one does not resolve against the filesystem —
-    /// `id = sha256(abs_path)`, so the id IS the path, hashed, and the only thing
-    /// that can answer whether it still names something is the catalog. That is why
-    /// [`resolver::ResolveCtx`] carries a set of live ids rather than the resolver
-    /// reaching for a file.
-    ///
-    /// It exists because archiving re-keys an artifact, orphaning every citation of
-    /// the old id **silently**: the token stays well-formed, so nothing looks wrong
-    /// until someone dereferences it. `link_scan` already classifies these
-    /// (`link_scan::extract::CitationKind::ArtifactId`) and gates nothing; this
-    /// linter gates CI and could not express the reference at all.
+    /// `id = sha256(abs_path)`, so the id IS the path, hashed. It is a legacy form to
+    /// migrate to `[[key]]` ([`Verdict::LegacyId`]), never a gate (K7).
     ArtifactId,
 }
 
@@ -80,28 +72,21 @@ pub enum Verdict {
     /// Basename fallback matched more than one file. The reference is not
     /// broken per se, but it's ambiguous — the doc should specify the path.
     AmbiguousBasename,
-    /// A 16-hex artifact id that the catalog no longer resolves.
-    ///
-    /// Almost always an archive move: `id = sha256(abs_path)`, so
-    /// `doc(action="move")` re-keys the artifact and every citation of the old id
-    /// goes dead without changing shape.
+    /// A 16-hex artifact id that no document resolves. No resolver produces it: every 16-hex
+    /// citation is [`Self::LegacyId`] (K7); its severity arms stay until the verdict goes.
     ///
     /// Lands in the **`High`** band in [`severity::default_severity`], beside `Missing`
-    /// and `FileMissing`, so a dead id gates at `--fail-on high`. It shipped in the `Med`
-    /// band, because the live corpus held 110 of these in 41 files the day it shipped and
-    /// the job it runs in gates at `--fail-on high`; the arm moved to `High` on 2026-09-14,
-    /// once that set was reconciled to zero gating instances. The location drops
-    /// (archive, issues, memory, code block, gitignored) still lower a given finding.
+    /// and `FileMissing`. The location drops (archive, issues, memory, code block,
+    /// gitignored) lower a given finding.
     ArtifactMissing,
-    /// A 16-hex artifact id cited on the derived path (E4d-R7). The id is the old
-    /// identity, `sha256(abs_path)`, and the derived index addresses a document by its
-    /// `key`, so the citation is a form to migrate and not a defect to gate.
+    /// A 16-hex artifact id (E4d-R7, K7). The id is the old identity, `sha256(abs_path)`, and
+    /// the derived index addresses a document by its `key`, so the citation is a form to
+    /// migrate and not a defect to gate.
     ///
     /// `Low`, in the `Resolved` bucket: `--fail-on` never counts it and the tracker merger
-    /// never opens an issue for it. Produced only where the old catalog cannot call the
-    /// id dead: an empty or unreadable catalog (CI's case), or a catalog that resolves
-    /// it. A non-empty catalog that does not resolve the id keeps [`Self::ArtifactMissing`].
-    /// `notes` holds the remedy, with the `[[key]]` form when the document has a key.
+    /// never opens an issue for it. Every 16-hex citation but the document's own id takes it.
+    /// `notes` holds the remedy, with the `[[key]]` form when the id names a keyed document of
+    /// this checkout.
     LegacyId,
     Unknown,
     External,
@@ -544,73 +529,41 @@ pub const MAX_FILES_DEFAULT: usize = 10_000;
 // cap-class: RESULT_CAP audit_doc_refs.basename_index — probed
 pub const MAX_INDEXED_FILES_DEFAULT: usize = 50_000;
 
-/// Live artifact ids for this run, or `None` when the catalog cannot answer the question.
-///
-/// **An empty artifact table is `None`, not an empty set**, and that distinction is the whole
-/// function. The catalog is machine-local and gitignored, so a checkout never indexed on this
-/// host holds zero artifacts — indistinguishable, from here, from a catalog that could not be
-/// read at all. The caller already refuses to let an unreadable catalog red CI; this is that
-/// same rule for the case where the read succeeds and returns nothing.
-///
-/// **Measured, not hypothetical.** 2026-09-14: `Audit Doc Refs` reported 50 `artifact_missing`
-/// findings at `high` against a CI catalog holding 0 artifacts — CI seeds an empty workspace
-/// and no CLI surface populates the catalog. All 37 distinct ids resolved on a developer
-/// machine with their files on disk: 100% false positives. Reconciling the corpus could never
-/// have cleared it, because the count only reaches zero if every artifact-id citation leaves
-/// live prose.
-///
-/// **The cost, stated because it is real:** where the catalog is empty this check is VACUOUS,
-/// not passing. It reports nothing and gates nothing. A CI job that needs it to bite must
-/// populate the catalog first — which today needs a reindex surface the CLI does not expose.
-///
-/// Deliberately NOT placed in `resolver::resolve_artifact_id`: that function answers "is this
-/// id live", where an empty set honestly means "none are", and three of its tests use exactly
-/// that as their fixture. The claim here is about the catalog, so it lives at the catalog read.
-fn live_ids_or_disabled(
-    ids: std::collections::HashSet<String>,
-) -> Option<std::collections::HashSet<String>> {
-    (!ids.is_empty()).then_some(ids)
-}
-
-/// Every id the old catalog keys, machine-wide, or `None` when the catalog is empty or cannot be
-/// read ([`live_ids_or_disabled`]; fails open, see the call site in `call_with_index_cap`). The
-/// catalog lock is held for this one read. The derived `link_scan` report reads the same set to
-/// split its 16-hex hits by [`resolver::legacy_id_verdict`] (E4d-P1).
-pub(crate) fn live_artifact_ids(ctx: &ToolContext) -> Option<std::collections::HashSet<String>> {
-    let cat = ctx.catalog.lock();
-    cat.conn
-        .prepare("SELECT id FROM artifact")
-        .and_then(|mut st| {
-            st.query_map([], |r| r.get::<_, String>(0))?
-                .collect::<std::result::Result<std::collections::HashSet<_>, _>>()
-        })
-        .ok()
-        .and_then(live_ids_or_disabled)
-}
-
-/// For each of `ids` that the catalog `cat` holds a row for under one of `roots`, the row's path
-/// below the first root that holds it (forward slashes): the document a resolved 16-hex id stands
-/// for in this checkout. An id with no row, or with a row outside every root, is left out.
-/// `name_legacy_ids` passes the session's git root; the derived `link_scan` report also passes
-/// the main checkout of a linked-worktree session, whose rows the prose's ids name.
+/// For each of `ids`, the path among `rels` (forward slashes, relative to a checkout root) whose
+/// legacy artifact id it is: `artifact_id_from_abs(<root>/<rel>)` for one of `roots`. An id no
+/// path of `rels` gives under any root is left out. A 16-hex id is a hash of an absolute path, so
+/// this is the one way to name the document it stands for (K7). `name_legacy_ids` passes the
+/// tracked Markdown paths of the session's checkout; the derived `link_scan` report passes the
+/// index's documents. Both pass the session's git root and, in a linked worktree, its main
+/// checkout, whose paths the prose's ids were minted at.
 pub(crate) fn rel_paths_of_ids<'a>(
-    cat: &crate::librarian::catalog::Catalog,
     roots: &[&std::path::Path],
-    ids: impl IntoIterator<Item = &'a str>,
+    rels: impl IntoIterator<Item = &'a str>,
+    ids: &std::collections::BTreeSet<&str>,
 ) -> std::collections::HashMap<String, String> {
-    ids.into_iter()
-        .filter_map(|id| {
-            let row = crate::librarian::catalog::artifact::get(cat, id)
-                .ok()
-                .flatten()?;
-            let rel = roots
-                .iter()
-                .find_map(|root| row.abs_path.strip_prefix(root).ok())?;
-            Some((
-                id.to_string(),
-                crate::util::fs::RepoPath::from(rel).as_str().to_owned(),
-            ))
-        })
+    let mut out = std::collections::HashMap::new();
+    for rel in rels {
+        for root in roots {
+            let id = crate::librarian::ids::artifact_id_from_abs(&root.join(rel));
+            if ids.contains(id.as_str()) {
+                out.entry(id).or_insert_with(|| rel.to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// The tracked Markdown paths of the checkout at `git_root` (its git index, forward slashes):
+/// the documents a legacy id can name, read without opening the derived index. Empty when the
+/// index cannot be read.
+fn tracked_markdown(git_root: &std::path::Path) -> Vec<String> {
+    let Ok(index) = git2::Repository::open(git_root).and_then(|repo| repo.index()) else {
+        return Vec::new();
+    };
+    index
+        .iter()
+        .filter_map(|entry| String::from_utf8(entry.path).ok())
+        .filter(|path| path.ends_with(".md"))
         .collect()
 }
 
@@ -645,9 +598,8 @@ async fn call_with_index_cap(
         }
     }
 
-    // A 16-hex citation is linted as a legacy form of the derived index (E4d-R7), not judged by
-    // the old catalog alone. A context with no checkout that has opted in is refused here, before
-    // the old catalog is read.
+    // A 16-hex citation is linted as a legacy form of the derived index (E4d-R7, K7). A context
+    // with no checkout that has opted in is refused here.
     let project = super::derived_checkout_for_read(ctx)?;
     let repo_root = project.abs_path.clone();
 
@@ -689,18 +641,6 @@ async fn call_with_index_cap(
         matcher,
     });
 
-    // Every id the catalog currently keys, for `RefKind::ArtifactId`.
-    //
-    // FAILS OPEN, and that is the load-bearing property: `None` disables the check,
-    // whereas an empty set would mark every cited id dead and turn one unreadable
-    // catalog into hundreds of confident, wrong findings on a gated job. A catalog
-    // read that did not happen must not be able to red CI.
-    //
-    // Deliberately unscoped. The catalog is machine-wide, and an id minted in a
-    // sibling repo is a LIVE id — narrowing this to the current project would invent
-    // dangling citations out of cross-repo references that resolve perfectly well.
-    let live_artifact_ids = live_artifact_ids(ctx);
-
     let resolve_ctx = resolver::ResolveCtx {
         repo_root: &repo_root,
         memory_globs: &memory_globs,
@@ -709,7 +649,6 @@ async fn call_with_index_cap(
         basename_index,
         basename_index_truncated,
         gitignore,
-        live_artifact_ids,
     };
 
     let mut all_findings: Vec<Finding> = Vec::new();
@@ -772,13 +711,7 @@ async fn call_with_index_cap(
     // Free the memo here, on the thread that filled it, not at the end of the function.
     drop(_doc_symbols);
 
-    name_legacy_ids(
-        ctx,
-        project,
-        resolve_ctx.live_artifact_ids.as_ref(),
-        &mut all_findings,
-    )
-    .await;
+    name_legacy_ids(project, &mut all_findings).await;
 
     // Split the (language, cause) pairs into the two shapes the surfaces want: the flat
     // language list the tracker template renders, and the per-language cause map that
@@ -886,44 +819,40 @@ async fn call_with_index_cap(
     }
     Ok(response)
 }
-/// Give each `LegacyId` finding whose id the old catalog resolves the `[[key]]` form of its
-/// document, in `notes` (E4d-R7).
+/// Give each `LegacyId` finding whose id names a document of this checkout the `[[key]]` form of
+/// that document, in `notes` (E4d-R7, K7).
 ///
-/// The old catalog names the document an id stands for (`artifact.abs_path`); the derived index
-/// names its key. Both reads are skipped unless some finding needs them: a `LegacyId` finding
-/// whose id the catalog does not hold (an empty or unreadable catalog, CI's case) has no document
-/// to name, so a run with none of the other kind opens neither the catalog's row nor the index.
-/// A document outside this checkout, one the index gives no key, or one whose key another document
-/// also holds keeps the plain remedy.
+/// The id is the hash of a path ([`rel_paths_of_ids`] over the checkout's tracked Markdown, at
+/// the git root and, in a linked worktree, at its main checkout); the derived index names its
+/// key. The index is opened only when some finding's id names a tracked path: an id minted at
+/// another path (CI's case, or a file since moved) has no document to name, so a run with none
+/// of the other kind opens no index. A document outside this checkout, one the index gives no
+/// key, or one whose key another document also holds keeps the plain remedy.
 ///
 /// Best effort, and that is the contract: the finding is already `LegacyId`, `Low`, and resolved,
 /// and a failed index read must not fail the audit over a hint. The cause is logged at `warn`.
-/// The catalog lock is released before the index is opened (E4a-R20).
 async fn name_legacy_ids(
-    ctx: &ToolContext,
     project: &crate::librarian::current_project::CurrentProject,
-    live: Option<&std::collections::HashSet<String>>,
     findings: &mut [Finding],
 ) {
     use std::collections::{BTreeSet, HashMap};
 
-    let Some(live) = live else { return };
     let ids: BTreeSet<&str> = findings
         .iter()
         .filter(|f| f.resolution.verdict == Verdict::LegacyId)
         .map(|f| f.candidate.raw_ref.as_str())
-        .filter(|id| live.contains(*id))
         .collect();
     if ids.is_empty() {
         return;
     }
 
     // id -> the document's path below the git root, for the ids that name one in this checkout.
-    let rel_of: HashMap<String, String> = rel_paths_of_ids(
-        &ctx.catalog.lock(),
-        &[&project.git_root],
-        ids.iter().copied(),
-    );
+    let tracked = tracked_markdown(&project.git_root);
+    let roots: Vec<&std::path::Path> = std::iter::once(project.git_root.as_path())
+        .chain(project.main_root.as_deref())
+        .collect();
+    let rel_of: HashMap<String, String> =
+        rel_paths_of_ids(&roots, tracked.iter().map(String::as_str), &ids);
     if rel_of.is_empty() {
         return;
     }
@@ -2097,35 +2026,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result["exit_code"], 1);
-    }
-
-    /// An empty artifact table disables the id check rather than dooming every citation.
-    ///
-    /// The failure this guards is not theoretical and not small: 2026-09-14, `Audit Doc Refs`
-    /// reported 50 `artifact_missing` findings at `high` against a CI catalog holding 0
-    /// artifacts. All 37 distinct ids resolved on a developer machine with their files on
-    /// disk. The gate was unpassable by any corpus change — a citation can only stop being
-    /// "missing" against an empty table by ceasing to exist.
-    ///
-    /// Mutation that must kill this: drop the `!ids.is_empty()` in [`live_ids_or_disabled`],
-    /// or stop calling it from `call()`.
-    #[test]
-    fn an_empty_artifact_table_disables_the_id_check_rather_than_dooming_every_citation() {
-        assert!(
-            live_ids_or_disabled(std::collections::HashSet::new()).is_none(),
-            "a catalog with zero artifacts cannot tell a live id from a dead one, so it must \
-             disable the check — an empty SET would mark every cited id dead instead"
-        );
-
-        // The control, and it is what makes the assertion above evidence rather than a
-        // function that always returns None: one real id must still switch the check ON.
-        let one: std::collections::HashSet<String> =
-            std::iter::once("3df245c295e3833d".to_string()).collect();
-        assert_eq!(
-            live_ids_or_disabled(one.clone()),
-            Some(one),
-            "a populated catalog must enable the check and pass its ids through untouched"
-        );
     }
 
     #[test]

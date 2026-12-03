@@ -9,8 +9,9 @@
 # when it cannot ask at all — without pretending to test the resolver, which has its own
 # tests in src/librarian/tools/audit_doc_refs/.
 #
-# The end-to-end path on an opted-in repository (a real binary, a real catalog row, a real
-# dead id) is `the_dead_id_hook_refuses_a_dead_id_on_an_opted_in_fixture` in tests/cli_doc.rs.
+# The end-to-end path on an opted-in repository (a real binary) is
+# `the_dead_id_hook_cannot_call_an_id_dead_over_a_stopped_checkouts_empty_catalog` in
+# tests/cli_doc.rs: the audit calls no 16-hex id dead (K7), so the hook refuses none.
 # It is a Rust test because `CARGO_BIN_EXE_codescout` makes Cargo build the binary first, so it
 # has no skip branch. It is deliberately NOT here, because a case that silently skips itself
 # for a missing toolchain is a case that reports success while testing nothing.

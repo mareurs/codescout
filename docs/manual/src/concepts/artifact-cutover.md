@@ -646,18 +646,17 @@ parameter of `link_scan`.
 
 The report reads the edges of the index:
 
-- `dangling`: `unknown_key` and `undefined_token` edges, and 16-hex ids that a
-  non-empty old catalog does not hold (`counts.dangling_dead_ids` gives their share);
+- `dangling`: `unknown_key` and `undefined_token` edges;
 - `ambiguous`: `ambiguous_token` and `key_collision` edges;
 - `cross_repo`: `[[repo/key]]` citations;
 - `malformed`: citations the grammar refuses.
 
 Each finding names its citing document by `key` and `rel_path`. `legacy_forms` counts
-the citation forms the grammar does not take: `hex_id` (a 16-hex id the old catalog
-holds; `cite_as` gives its `[[key]]` where one document holds that key), `dead_id`,
-`path_link` (a Markdown link to a document of the index), `stem_token`
-(`<stem>:TOKEN`) and `double_qualified` (`<a>:<b>:TOKEN`). An empty or unreadable old
-catalog calls no id dead.
+the citation forms the grammar does not take: `hex_id` (any 16-hex id but the document's
+own; `cite_as` gives the `[[key]]` of the document of this checkout whose path the id is
+the hash of, where one document holds that key), `path_link` (a Markdown link to a
+document of the index), `stem_token` (`<stem>:TOKEN`) and `double_qualified`
+(`<a>:<b>:TOKEN`). No 16-hex id is called dead.
 
 The old report's fields for writing are not given: `edges_missing`, `edges_stale`,
 `edges_added`, `edges_pruned` and `prefix_conflicts`. Do not compare `counts.dangling`
