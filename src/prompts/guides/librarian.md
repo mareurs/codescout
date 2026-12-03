@@ -152,7 +152,7 @@ At `umbrella` and `all` scope `find`, `context` and `workspace_state_at` read th
 | `link_scan` | Reports the citations that do not resolve (dangling, ambiguous, cross-repo), `malformed` and `legacy_forms`, with edge counts by kind. On a derived-index checkout every edge is derived from the files, so `write=true` is refused. |
 | `tracker_design` | Archetypes for a new tracker; call it before you create one. |
 | `workspace_state_at` | Every artifact as of a commit or timestamp. |
-| `audit_doc_refs` | Lints markdown for stale code refs (paths, symbols, links, line refs); writes nothing by default. |
+| `audit_doc_refs` | Lints markdown for stale code refs (paths, symbols, links, line refs); writes no tracker. |
 | `legibility_scan` | Ranks refactor candidates from tool-call friction and the symbol index. `write=true` is refused. |
 | `doctor` | Read-only checks over each checkout's derived index: keys, augmentation sidecars, statement validity, bug records. `fix=export_augmentations` writes sidecars. |
 | `audit_log` | Who changed which catalog row, and when (`unknown` is an unidentified writer). It also reads other hosts' committed shards in `.codescout/audit/`; `export=true` writes this host's shard, which you commit. |

@@ -284,13 +284,12 @@ pub(crate) fn librarian_call_is_write(tool_name: &str, input: &Value) -> bool {
             // instrument reproducing the exact non-discrimination the bug it
             // fixes is about. Pinned by
             // `librarian_status_is_a_read_or_it_cannot_observe_a_running_reindex`.
-            Some("context" | "tracker_design" | "workspace_state_at" | "status") => false,
+            Some(
+                "context" | "tracker_design" | "workspace_state_at" | "status" | "audit_doc_refs",
+            ) => false,
             // Conditional arms, and the polarities are NOT uniform — do not
-            // copy one onto another. audit_doc_refs, link_scan, doctor and audit_log read by
+            // copy one onto another. link_scan, doctor and audit_log read by
             // default and opt IN; legibility_scan never writes.
-            Some("audit_doc_refs") => {
-                input.get("emit_tracker").and_then(Value::as_bool) == Some(true)
-            }
             Some("legibility_scan") => false,
             Some("link_scan") => input.get("write").and_then(Value::as_bool) == Some(true),
             // Read-default because both are long full-catalog scans — see the

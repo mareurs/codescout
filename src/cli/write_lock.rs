@@ -240,13 +240,12 @@ mod tests {
         ])));
     }
 
-    // mutation: make `audit_doc_refs::takes_the_write_lock` return `true` (or `false`) always.
+    /// `audit-doc-refs` writes no tracker, so it has no lock to take: `--no-emit-tracker` is
+    /// accepted and ignored (CI passes it), and `--tracker-id` is no flag.
+    // mutation: drop the hidden `--no-emit-tracker` arg; add `--tracker-id` back.
     #[test]
-    fn audit_doc_refs_takes_the_lock_only_when_it_tries_a_tracker() {
-        let lock = |a: &[&str]| crate::cli::audit_doc_refs::takes_the_write_lock(&audit(a));
-        assert!(!lock(&[]), "a default audit is a read");
-        assert!(!lock(&["--no-emit-tracker"]));
-        assert!(lock(&["--tracker-id", "t"]));
-        assert!(!lock(&["--tracker-id", "t", "--no-emit-tracker"]));
+    fn audit_doc_refs_accepts_no_emit_tracker_and_has_no_tracker_id() {
+        let _ = audit(&["--no-emit-tracker"]);
+        assert!(AuditCli::try_parse_from(["audit-doc-refs", "--tracker-id", "t"]).is_err());
     }
 }

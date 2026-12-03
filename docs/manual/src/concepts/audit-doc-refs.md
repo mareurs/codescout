@@ -1,9 +1,7 @@
 # Audit Doc Refs
 
 `librarian(action="audit_doc_refs", …)` scans markdown files for stale code
-references and returns the findings. It writes nothing by default: `emit_tracker=true` tries the
-`audit_issues` tracker, whose state is augmentation params, which codescout does not write, so the
-answer carries `tracker_error`.
+references and returns the findings. It writes no tracker.
 
 ## When to use
 

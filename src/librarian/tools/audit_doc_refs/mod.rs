@@ -366,9 +366,12 @@ use serde_json::{json, Value};
 pub struct AuditArgs {
     #[serde(default)]
     pub paths: Option<Vec<String>>,
-    #[serde(default)]
+    /// Not a parameter: the tracker write it would try is refused (codescout writes no
+    /// augmentation params), so input never sets it. The emission code leaves in E8-3.
+    #[serde(skip)]
     pub emit_tracker: bool,
-    #[serde(default)]
+    /// Not a parameter (see `emit_tracker`).
+    #[serde(skip)]
     pub tracker_id: Option<String>,
     #[serde(default = "default_fail_on")]
     pub fail_on: String,
@@ -2277,56 +2280,6 @@ mod tests {
         assert_eq!(result["exit_code"], 0);
     }
 
-    #[tokio::test]
-    async fn smoke_tracker_is_refused_because_it_is_params_and_writes_nothing() {
-        // An opted-in checkout: `ensure_default_tracker` looks for the tracker through `find`,
-        // which reads the derived index.
-        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[
-            ("foo.py", "x = 1\n"),
-            ("docs/spec.md", "See `foo.py`.\n"),
-        ]);
-
-        let ctx = crate::librarian::tools::testfixture::derived_ctx(
-            crate::librarian::tools::testfixture::plain(&root),
-            &[],
-        );
-        let result = call(
-            &ctx,
-            serde_json::json!({
-                "emit_tracker": true,
-                "paths": ["docs/**/*.md"],
-            }),
-        )
-        .await
-        .unwrap();
-
-        assert!(result["tracker_id"].is_null(), "{result}");
-        let error = result["tracker_error"]
-            .as_str()
-            .expect("the refusal is the answer");
-        assert!(
-            error.contains(
-                "docs/trackers/doc-ref-audit.md: codescout does not write augmentation params"
-            ),
-            "{error}"
-        );
-        assert!(
-            !root.join("docs/trackers").exists(),
-            "no tracker file and no directory is written"
-        );
-        let rows: i64 = ctx
-            .catalog
-            .lock()
-            .conn
-            .query_row(
-                "SELECT count(*) FROM artifact WHERE kind = 'tracker'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(rows, 0, "no tracker row");
-    }
-
     /// A default call (no `emit_tracker`) is a read: the adapter takes no write lock for it and
     /// the answer carries no `tracker_error`, because no tracker is attempted.
     // mutation: default `emit_tracker` to `true` again, or let `is_write` treat an absent key as a
@@ -2352,6 +2305,47 @@ mod tests {
             .unwrap();
 
         assert!(result.get("tracker_error").is_none(), "{result}");
+        assert!(!root.join("docs/trackers").exists());
+    }
+
+    /// `emit_tracker` and `tracker_id` are no parameters: through the `librarian` dispatcher a call
+    /// that passes them is a read, attempts no tracker (no `tracker_error`, no file), and its
+    /// `ignored_params` names both keys.
+    // mutation: let `AuditArgs` read `emit_tracker` again; let `is_write` treat
+    // `emit_tracker: true` as a write.
+    #[tokio::test]
+    async fn emit_tracker_and_tracker_id_are_ignored_and_no_tracker_is_attempted() {
+        use crate::librarian::tools::Tool as _;
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[
+            ("foo.py", "x = 1\n"),
+            ("docs/spec.md", "See `foo.py`.\n"),
+        ]);
+        let ctx = crate::librarian::tools::testfixture::derived_ctx(
+            crate::librarian::tools::testfixture::plain(&root),
+            &[],
+        );
+        let input = serde_json::json!({
+            "action": "audit_doc_refs",
+            "emit_tracker": true,
+            "tracker_id": "doc-ref-audit",
+            "paths": ["docs/**/*.md"],
+        });
+        assert!(
+            !crate::librarian::adapter::librarian_call_is_write("librarian", &input),
+            "emit_tracker makes no write"
+        );
+
+        let result = crate::librarian::tools::librarian::Librarian
+            .call(&ctx, input)
+            .await
+            .unwrap();
+
+        assert!(result.get("tracker_error").is_none(), "{result}");
+        assert_eq!(
+            result["ignored_params"]["keys"],
+            serde_json::json!(["emit_tracker", "tracker_id"]),
+            "{result}"
+        );
         assert!(!root.join("docs/trackers").exists());
     }
 

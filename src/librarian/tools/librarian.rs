@@ -111,8 +111,6 @@ impl Tool for Librarian {
                     "items": { "type": "string" },
                     "description": "audit_doc_refs: glob patterns to restrict scan (default: docs/**/*.md, CLAUDE.md, **/README.md). Default scan excludes docs/agents/** — pass an explicit list to include those files."
                 },
-                "emit_tracker": { "type": "boolean", "default": false, "description": "audit_doc_refs: true tries the audit_issues tracker, which is refused" },
-                "tracker_id": { "type": "string", "description": "audit_doc_refs: existing tracker id to update (creates new if omitted)" },
                 "fail_on": { "type": "string", "default": "never", "description": "audit_doc_refs: exit_code 1 when findings reach this severity (high | med | low | never)" },
                 "write": { "type": "boolean", "description": "legibility_scan/link_scan: both refuse true; false = report only." },
                 "findings_offset": { "type": "integer", "description": "link_scan: skip N findings per array (default 0); page with findings_limit until counts.truncated is false." },
@@ -445,9 +443,10 @@ mod tests {
             "librarian",
             &Librarian.input_schema(),
             &spec,
-            // Floor is **action/key pairs**, not keys, and measured not chosen: 30 pairs, read
+            // Floor is **action/key pairs**, not keys, and measured not chosen: 28 pairs, read
             // 2026-12-03 from the sweep's own coverage line (with the floor raised past it the
-            // assertion reports `covered 30`). Was 32 before `offset` and the `limit` label left `doctor`; 34 before `old_root` and `new_root` left `doctor`; 35 before `force` left `reindex`; 36 before `limit` left `link_scan` (its
+            // assertion reports `covered 28`). Was 30 before `emit_tracker` and `tracker_id` left
+            // `audit_doc_refs`; 32 before `offset` and the `limit` label left `doctor`; 34 before `old_root` and `new_root` left `doctor`; 35 before `force` left `reindex`; 36 before `limit` left `link_scan` (its
             // label is `legibility_scan/audit_log` now); 39 before `merge_worktree` left the
             // schema; 30 before five prose-labelled keys were re-labelled (`write`, `root`,
             // `old_root`, `new_root`, `confirm`) and `limit` was labelled for all four actions that
@@ -455,7 +454,7 @@ mod tests {
             // only a shared key's first action — see
             // `crate::tools::param_probe::assert_all_honored` for why the margin between floor and
             // count is the number of labels that can go missing in silence.
-            30,
+            28,
             // Pinned from `sweep`'s own `unlabelled`, read 2026-10-10: EIGHT keys are not probed,
             // all labelled `audit_log:` while `audit_log` is NOT in `spec.actions`, on purpose.
             // This generic sweep decides "honored" by whether a call's outcome changes when the
@@ -694,11 +693,11 @@ mod tests {
             "these actions read a key their description does not name, so the key is wrongly \
              reported as ignored — add the action to the key's label: {read:?}"
         );
-        // Floor measured, not chosen: 185 action/key pairs, read 2026-12-03 from this sweep's
-        // own count (192 before `offset` and the `limit` label left `doctor`; 208 on 2026-12-01,
+        // Floor measured, not chosen: 169 action/key pairs, read 2026-12-03 from this sweep's
+        // own count (185 before `emit_tracker` and `tracker_id` left `audit_doc_refs`; 192 before `offset` and the `limit` label left `doctor`; 208 on 2026-12-01,
         // before `old_root` and `new_root` left `doctor`; 215 on
         // 2026-11-27, before `force` left `reindex`). A key that loses its label drops out of the sweep and the count with it.
-        assert!(checked >= 185, "the sweep covered only {checked} pairs");
+        assert!(checked >= 169, "the sweep covered only {checked} pairs");
     }
 
     /// `tracker_design`'s response tells the caller, twice (`archetype_detail`

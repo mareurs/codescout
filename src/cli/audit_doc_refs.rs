@@ -39,15 +39,10 @@ pub struct AuditArgs {
     )]
     pub fail_on: String,
 
-    /// Attempt no `audit_issues` tracker, which is also the default: a tracker is tried only with
-    /// `--tracker-id`.
-    #[arg(long = "no-emit-tracker")]
+    /// Accepted and ignored: the audit writes no tracker. Kept because the CI `audit-doc-refs`
+    /// job passes it.
+    #[arg(long = "no-emit-tracker", hide = true)]
     pub no_emit_tracker: bool,
-
-    /// Try to update this `audit_issues` tracker (codescout writes no augmentation params, so the
-    /// answer carries `tracker_error`).
-    #[arg(long = "tracker-id")]
-    pub tracker_id: Option<String>,
 
     /// File of accepted findings: `--fail-on` then trips on a finding that the file does not
     /// list. Lines are `<md file><TAB><reference>`; the line number is not part of the key.
@@ -64,28 +59,11 @@ pub struct AuditArgs {
     pub common: CommonOpts,
 }
 
-/// Whether this invocation writes, and so takes the project write lock. Mirrors the MCP
-/// `librarian(audit_doc_refs)` arm of `LibrarianAdapter::is_write`: the audit writes only when it
-/// tries a tracker, which the CLI asks for with `--tracker-id` (and not `--no-emit-tracker`).
-pub(crate) fn takes_the_write_lock(args: &AuditArgs) -> bool {
-    emits_tracker(args)
-}
-
-/// The CLI's `emit_tracker`: a tracker is tried only for an explicit `--tracker-id`.
-fn emits_tracker(args: &AuditArgs) -> bool {
-    args.tracker_id.is_some() && !args.no_emit_tracker
-}
-
 pub async fn run(args: AuditArgs) -> Result<()> {
     let common = args.common.clone();
     let output = common.output();
+    // A read, like the MCP `librarian(audit_doc_refs)`: it takes no write lock.
     let ctx = open_ctx(&common).await?;
-
-    let _lock = if takes_the_write_lock(&args) {
-        Some(crate::cli::write_lock::take(&ctx, "audit-doc-refs").await?)
-    } else {
-        None
-    };
     let v = run_with_ctx(&ctx, &args).await?;
 
     let exit_code = v.get("exit_code").and_then(|x| x.as_i64()).unwrap_or(0) as i32;
@@ -113,10 +91,6 @@ async fn run_with_ctx(
             .collect();
         tool_args.insert("paths".into(), Value::Array(list));
     }
-    tool_args.insert("emit_tracker".into(), Value::Bool(emits_tracker(args)));
-    if let Some(id) = &args.tracker_id {
-        tool_args.insert("tracker_id".into(), Value::String(id.clone()));
-    }
     tool_args.insert("fail_on".into(), Value::String(args.fail_on.clone()));
     if let Some(b) = &args.baseline {
         tool_args.insert("baseline".into(), Value::String(b.clone()));
@@ -138,7 +112,6 @@ mod tests {
             paths: Vec::new(),
             fail_on: "never".into(),
             no_emit_tracker: true,
-            tracker_id: None,
             baseline: None,
             write_baseline: false,
             common: CommonOpts::default(),

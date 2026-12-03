@@ -6580,7 +6580,7 @@ mod tests {
     /// measured audit keeps has its own guard: `augment_schema_does_not_restate_the_merge_rule_per_field`
     /// and `injected_workspace_description_keeps_the_routing_clause`.
     // cap-class: NOT_A_CAP — test-only ratchet on the advertised tool surface; it bounds no runtime path
-    const TOOL_SURFACE_CHAR_BUDGET: usize = 43_204;
+    const TOOL_SURFACE_CHAR_BUDGET: usize = 42_950;
 
     #[tokio::test]
     async fn tool_surface_under_budget() {
@@ -13068,17 +13068,16 @@ mod tests {
         // structurally cannot reach, and the half that stops the read sets above
         // from reading as "these actions never write".
         //
-        // The polarities are not all the same: audit_doc_refs, link_scan, doctor and
-        // audit_log READ unless a flag says otherwise, and legibility_scan
-        // never writes (an explicit write=true is refused). Copying one
+        // The polarities are not all the same: link_scan, doctor and audit_log READ unless a
+        // flag says otherwise, and legibility_scan and audit_doc_refs never write (an explicit
+        // write=true or emit_tracker=true is no write). Copying one
         // arm's polarity onto another inverts a guard silently, so each is pinned
         // in both directions rather than by family.
         if server.tools.iter().any(|t| t.name() == "librarian") {
             let w = |v: Value| server.is_write_call("librarian", &v);
             assert!(!w(json!({"action": "audit_doc_refs"})));
-            assert!(w(json!({"action": "audit_doc_refs", "emit_tracker": true})));
             assert!(!w(
-                json!({"action": "audit_doc_refs", "emit_tracker": false})
+                json!({"action": "audit_doc_refs", "emit_tracker": true})
             ));
             assert!(!w(json!({"action": "legibility_scan"})));
             assert!(!w(json!({"action": "legibility_scan", "write": true})));
@@ -15588,16 +15587,12 @@ mod guide_hint_tests {
         // doc(action="augment") is classed a write (it has no read form), though the call is
         // refused with the line that names the sidecar file.
         assert!(server.is_write_call("doc", &json!({"action": "augment", "id": "x"})));
-        // librarian: reindex and audit_doc_refs with emit_tracker=true write; the rest read.
+        // librarian: reindex writes; the rest read, audit_doc_refs whatever its arguments.
         assert!(server.is_write_call("librarian", &json!({"action": "reindex"})));
         assert!(!server.is_write_call("librarian", &json!({"action": "audit_doc_refs"})));
-        assert!(server.is_write_call(
-            "librarian",
-            &json!({"action": "audit_doc_refs", "emit_tracker": true})
-        ));
         assert!(!server.is_write_call(
             "librarian",
-            &json!({"action": "audit_doc_refs", "emit_tracker": false})
+            &json!({"action": "audit_doc_refs", "emit_tracker": true})
         ));
         assert!(!server.is_write_call("librarian", &json!({"action": "context"})));
         assert!(!server.is_write_call("librarian", &json!({"action": "doctor"})));
