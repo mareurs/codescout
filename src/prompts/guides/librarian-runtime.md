@@ -20,8 +20,7 @@ On a derived-index checkout, `doc(action="find", semantic=…)` at `project` or 
 reads the checkout's own vectors, and the page carries `semantic_coverage: {embedded,
 chunks}`: while `embedded < chunks`, run `librarian(action="reindex")`. At `umbrella` and
 `all` it reads the store of each member that has opted in (`semantic_coverage_members` names
-each one's coverage). `status` shows derived progress as rows with
-`"store": "derived"`.
+each one's coverage). `status` shows the progress rows of the checkout's vectors sidecar.
 
 ## Writes round-trip
 

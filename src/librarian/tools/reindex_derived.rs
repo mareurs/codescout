@@ -1782,7 +1782,6 @@ mod tests {
             .collect();
         assert!(
             rows.iter().any(|r| r["scope"] == "derived"
-                && r["store"] == "derived"
                 && r["pid"] == std::process::id()
                 && n(r, "total") == chunks),
             "status shows the derived phase while it writes: {seen:?}"

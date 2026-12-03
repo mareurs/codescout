@@ -85,13 +85,9 @@ fn derived_rows(ctx: &ToolContext) -> Option<DerivedRows> {
 
 /// [`call`] at a given clock reading.
 async fn call_at(ctx: &ToolContext, now: i64) -> Result<Value> {
-    let snap = {
-        let cat = ctx.catalog.lock();
-        reindex_progress::read_all(&cat.conn)?
-    };
-    let mut out = assemble(snap, derived_rows(ctx), now);
+    let mut out = assemble(derived_rows(ctx), now);
     // A checkout that has not opted in is named, with what to commit (E7e-1): `status` reports it
-    // where a read verb refuses, and the progress rows above are the only thing it can show there.
+    // where a read verb refuses.
     if let Some((name, no_git)) = super::unopted_session(ctx) {
         let no_git: Vec<String> = no_git.then(|| name.clone()).into_iter().collect();
         out["not_opted_in_remedy"] = json!(super::not_opted_in_line(&[name], &no_git));
@@ -99,34 +95,22 @@ async fn call_at(ctx: &ToolContext, now: i64) -> Result<Value> {
     Ok(out)
 }
 
-fn assemble(snap: reindex_progress::Snapshot, derived: Option<DerivedRows>, now: i64) -> Value {
+/// The answer over the progress rows of the session's vectors sidecar (`derived`; `None` when the
+/// session has no checkout that has opted in, which has no sidecar to read).
+fn assemble(derived: Option<DerivedRows>, now: i64) -> Value {
+    let opted_in = derived.is_some();
+    let (snap, derived_error) = match derived {
+        Some(d) => (d.snap, d.error),
+        None => (reindex_progress::Snapshot::default(), None),
+    };
     let (live, dead): (Vec<_>, Vec<_>) = snap
         .runs
         .iter()
         .partition(|p| reindex_progress::is_alive(p));
 
-    let mut running: Vec<Value> = live.iter().map(|p| render(p, now)).collect();
-    let mut stale: Vec<Value> = dead.iter().map(|p| render(p, now)).collect();
-    let mut unparseable = snap.unparseable.clone();
-    let opted_in = derived.is_some();
-    let mut derived_error = None;
-    if let Some(d) = derived {
-        // The sidecar's rows carry `"store": "derived"`; the old rows keep their shape.
-        let with_store = |p: &&ReindexProgress| {
-            let mut v = render(p, now);
-            v["store"] = json!("derived");
-            v
-        };
-        let (dlive, ddead): (Vec<_>, Vec<_>) = d
-            .snap
-            .runs
-            .iter()
-            .partition(|p| reindex_progress::is_alive(p));
-        running.extend(dlive.iter().map(with_store));
-        stale.extend(ddead.iter().map(with_store));
-        unparseable.extend(d.snap.unparseable);
-        derived_error = d.error;
-    }
+    let running: Vec<Value> = live.iter().map(|p| render(p, now)).collect();
+    let stale: Vec<Value> = dead.iter().map(|p| render(p, now)).collect();
+    let unparseable = snap.unparseable;
 
     // Negative results name their scope. An empty `running` is the answer a
     // reader is most likely to over-trust, and there are two ways it is true
@@ -138,21 +122,20 @@ fn assemble(snap: reindex_progress::Snapshot, derived: Option<DerivedRows>, now:
              a moving counter is the only positive evidence of progress; elapsed time is not.",
             running.len()
         )
+    } else if !opted_in {
+        "No reindex progress to read: a reindex publishes its progress into the vectors \
+         sidecar of a checkout that has opted in to derived reads, and this session has none."
+            .to_string()
+    } else if derived_error.is_some() {
+        "No reindex progress could be read: `derived_progress_error` says why. That does NOT \
+         establish that no reindex is running."
+            .to_string()
     } else {
-        let mut note =
-            "No reindex is publishing progress in this catalog. Two things that does NOT \
-             establish: a reindex running on a codescout binary built before this row \
-             existed publishes nothing at all, and this call only sees the catalog it is \
-             connected to. If a run is expected, ask the session that started it."
-                .to_string();
-        if opted_in && derived_error.is_none() {
-            note.push_str(
-                " This checkout has opted in to derived reads, so its derived embed publishes \
-                 into the vectors sidecar, which this call also read; the sidecar of another \
-                 checkout is not visible from here.",
-            );
-        }
-        note
+        "No reindex is publishing progress in this checkout's vectors sidecar. Two things that \
+         does NOT establish: a reindex running on a codescout binary built before this row \
+         existed publishes nothing at all, and this call reads only this checkout's sidecar, \
+         not another checkout's. If a run is expected, ask the session that started it."
+            .to_string()
     };
 
     let mut out = json!({
@@ -174,7 +157,7 @@ fn assemble(snap: reindex_progress::Snapshot, derived: Option<DerivedRows>, now:
         out["unparseable"] = json!(unparseable);
         out["unparseable_note"] = json!(
             "Progress rows this build could not decode. Reported rather than dropped: \
-             silently skipping them would make a corrupt catalog read as an idle one."
+             silently skipping them would make a corrupt sidecar read as an idle one."
         );
     }
     if let Some(e) = derived_error {
@@ -200,12 +183,14 @@ mod tests {
         }
     }
 
-    fn ctx_with(rows: &[ReindexProgress]) -> ToolContext {
-        let cat = Catalog::open_in_memory().unwrap();
+    /// A context over an opted-in checkout whose vectors sidecar holds `rows`. The temp directory
+    /// lives as long as the first element.
+    fn ctx_with(rows: &[ReindexProgress]) -> (tempfile::TempDir, ToolContext) {
+        let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[("a.md", "x\n")]);
         for r in rows {
-            reindex_progress::publish(&cat.conn, r).unwrap();
+            publish_derived(&root, r);
         }
-        TestToolContextBuilder::new(cat).build()
+        (tmp, derived_ctx(&root, &[]))
     }
 
     /// A pid that is definitely not running — spawned, then reaped.
@@ -228,8 +213,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_idle_catalog_reports_no_running_run_and_names_what_that_misses() {
-        let v = call(&ctx_with(&[]), json!({})).await.unwrap();
+    async fn an_idle_checkout_reports_no_running_run_and_names_what_that_misses() {
+        let (_tmp, ctx) = ctx_with(&[]);
+        let v = call(&ctx, json!({})).await.unwrap();
         assert_eq!(v["running"].as_array().unwrap().len(), 0);
         // The note is the deliverable here, not decoration: an unqualified
         // "nothing running" is the answer that sent a previous session hunting
@@ -244,9 +230,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_live_run_is_reported_with_its_counter() {
-        let v = call(&ctx_with(&[row(std::process::id(), 25, 100)]), json!({}))
-            .await
-            .unwrap();
+        let (_tmp, ctx) = ctx_with(&[row(std::process::id(), 25, 100)]);
+        let v = call(&ctx, json!({})).await.unwrap();
         let runs = v["running"].as_array().unwrap();
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0]["done"], 25);
@@ -260,12 +245,8 @@ mod tests {
         // The discriminating case. Both rows carry a plausible `done`; only
         // liveness tells them apart, which is why the row holds a pid at all.
         let dead = a_reaped_pid();
-        let v = call(
-            &ctx_with(&[row(std::process::id(), 25, 100), row(dead, 60, 100)]),
-            json!({}),
-        )
-        .await
-        .unwrap();
+        let (_tmp, ctx) = ctx_with(&[row(std::process::id(), 25, 100), row(dead, 60, 100)]);
+        let v = call(&ctx, json!({})).await.unwrap();
 
         let running = v["running"].as_array().unwrap();
         assert_eq!(running.len(), 1, "{v:#}");
@@ -279,14 +260,15 @@ mod tests {
 
     #[tokio::test]
     async fn a_corrupt_row_is_surfaced_rather_than_read_as_idle() {
-        let cat = Catalog::open_in_memory().unwrap();
-        crate::librarian::catalog::gc::set_meta(
-            &cat.conn,
-            &reindex_progress::key_for(4242),
-            "{{ not json",
-        )
-        .unwrap();
-        let ctx = TestToolContextBuilder::new(cat).build();
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("a.md", "x\n")]);
+        crate::librarian::derived::vectors::open_in(&root)
+            .unwrap()
+            .execute(
+                "INSERT INTO progress(key, value) VALUES (?1, ?2)",
+                rusqlite::params![reindex_progress::key_for(4242), "{ not json"],
+            )
+            .unwrap();
+        let ctx = derived_ctx(&root, &[]);
 
         let v = call(&ctx, json!({})).await.unwrap();
         assert_eq!(v["running"].as_array().unwrap().len(), 0);
@@ -298,9 +280,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_zero_total_run_does_not_divide_by_zero() {
-        let v = call(&ctx_with(&[row(std::process::id(), 0, 0)]), json!({}))
-            .await
-            .unwrap();
+        let (_tmp, ctx) = ctx_with(&[row(std::process::id(), 0, 0)]);
+        let v = call(&ctx, json!({})).await.unwrap();
         assert_eq!(v["running"].as_array().unwrap()[0]["percent"], 0.0);
     }
 
@@ -323,38 +304,37 @@ mod tests {
         sidecar
     }
 
+    /// `status` reads the progress rows of the checkout's vectors sidecar only: an old catalog row is
+    /// not shown, a sidecar row needs no `store` mark, and no text names the catalog.
+    // mutation: read the old catalog's progress rows too.
     #[tokio::test]
-    async fn status_shows_a_derived_row_with_its_store() {
+    async fn status_reads_the_sidecar_progress_row() {
         let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("a.md", "x\n")]);
-        let mut derived = row(std::process::id(), 40, 80);
-        derived.scope = "derived".into();
-        let _sidecar = publish_derived(&root, &derived);
-        let old = row(std::process::id(), 5, 10);
-        let ctx = derived_ctx(&root, &[old]);
+        let _sidecar = publish_derived(&root, &row(std::process::id(), 40, 80));
+        let ctx = derived_ctx(&root, &[row(std::process::id(), 5, 10)]);
 
         let v = call(&ctx, json!({})).await.unwrap();
         let running = v["running"].as_array().unwrap();
-        assert_eq!(running.len(), 2, "{v:#}");
-        let d: Vec<&Value> = running.iter().filter(|r| r["store"] == "derived").collect();
-        assert_eq!(d.len(), 1, "{v:#}");
-        assert_eq!(d[0]["done"], 40);
-        assert_eq!(d[0]["scope"], "derived");
-        assert!(
-            running
-                .iter()
-                .any(|r| r.get("store").is_none() && r["done"] == 5),
-            "an old row keeps its shape: {v:#}"
-        );
-        assert!(v.get("derived_progress_error").is_none(), "{v:#}");
-        assert!(
-            !v.to_string().contains(root.to_str().unwrap()),
-            "no path: {v:#}"
-        );
+        assert_eq!(running.len(), 1, "{v:#}");
+        assert_eq!(running[0]["done"], 40, "{v:#}");
+        assert!(running[0].get("store").is_none(), "{v:#}");
+        assert!(!v.to_string().contains("catalog"), "{v:#}");
+
+        let empty = crate::librarian::derived::testkit::opted_in(&[("a.md", "x\n")]);
+        let idle = call(
+            &derived_ctx(&empty.1, &[row(std::process::id(), 5, 10)]),
+            json!({}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(idle["running"], json!([]), "{idle:#}");
     }
 
-    // mutation: read the sidecar when the checkout has not opted in, or add a field to old rows.
+    /// A checkout that has not opted in has no sidecar `status` reads: neither its sidecar's rows
+    /// nor the old catalog's are shown, and the note says why the list is empty.
+    // mutation: read the sidecar when the checkout has not opted in; read the old catalog's rows.
     #[tokio::test]
-    async fn status_on_a_checkout_that_has_not_opted_in_is_unchanged() {
+    async fn status_on_a_checkout_that_has_not_opted_in_reads_no_progress_row() {
         let tmp = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
         crate::librarian::derived::testkit::committed_checkout(&root, &[("a.md", "x\n")]);
@@ -364,31 +344,29 @@ mod tests {
             &crate::librarian::derived::vectors::vectors_in(&root),
         )
         .unwrap();
-        let mut hidden = row(std::process::id(), 1, 2);
-        hidden.scope = "derived".into();
-        reindex_progress::publish_in(&sidecar, reindex_progress::Table::Sidecar, &hidden).unwrap();
-
+        reindex_progress::publish_in(
+            &sidecar,
+            reindex_progress::Table::Sidecar,
+            &row(std::process::id(), 1, 2),
+        )
+        .unwrap();
         let rows = [
             row(std::process::id(), 25, 100),
             row(a_reaped_pid(), 60, 100),
         ];
-        let now = reindex_progress::now_ms();
-        let mut got = call_at(&derived_ctx(&root, &rows), now).await.unwrap();
-        // The one addition (E7e-1): the checkout is named with its remedy.
+
+        let got = call(&derived_ctx(&root, &rows), json!({})).await.unwrap();
+        assert_eq!(got["running"], json!([]), "{got:#}");
+        assert!(got.get("stale").is_none(), "{got:#}");
         assert!(got["not_opted_in_remedy"].is_string(), "{got:#}");
-        got.as_object_mut().unwrap().remove("not_opted_in_remedy");
-        // The answer over the old catalog's rows alone, which `assemble` gives with no derived
-        // rows.
-        let want = {
-            let ctx = ctx_with(&rows);
-            let snap = reindex_progress::read_all(&ctx.catalog.lock().conn).unwrap();
-            assemble(snap, None, now)
-        };
-        assert_eq!(
-            serde_json::to_string(&got).unwrap(),
-            serde_json::to_string(&want).unwrap()
+        assert!(
+            got["note"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("opted in"),
+            "{got:#}"
         );
-        assert!(got.get("derived_progress_error").is_none());
+        assert!(got.get("derived_progress_error").is_none(), "{got:#}");
     }
 
     /// E7e-1 Task 3: `status` on a checkout that has not opted in names it, with the one remedy
@@ -437,7 +415,6 @@ mod tests {
         assert!(started.elapsed() < std::time::Duration::from_secs(1));
         let running = v["running"].as_array().unwrap();
         assert_eq!(running.len(), 1, "{v:#}");
-        assert_eq!(running[0]["store"], "derived");
         assert_eq!(running[0]["done"], 7);
         writer.execute_batch("ROLLBACK").unwrap();
     }
