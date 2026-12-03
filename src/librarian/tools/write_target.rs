@@ -160,8 +160,7 @@ pub(crate) enum DeleteResolution {
     /// What [`resolve_for_write`] answers.
     Write(WriteTarget),
     /// A document of the session's checkout whose file is not on disk: a committed document the
-    /// working tree deleted, named by its key. `delete` drops the row at `<git root>/<rel_path>`,
-    /// the stale-row repair (E6b-R25).
+    /// working tree deleted, named by its key. `delete` answers that nothing is left to delete.
     Gone {
         rel_path: String,
         key: Option<String>,
@@ -170,11 +169,11 @@ pub(crate) enum DeleteResolution {
 
 /// Resolve the text of the key field `field` for a `delete` of the session's checkout: what
 /// [`resolve_for_write`] answers, except that a refusal for a document whose working-tree file is
-/// gone is [`DeleteResolution::Gone`] (E6b-R25), so `delete` can drop its stale row. Gone means the
-/// file at `<git root>/<rel_path>` is not on disk and an unqualified key names exactly one document
-/// (a committed document the working tree deleted, or the one holder the index saw before its file
-/// went). Every other refusal is [`resolve_for_write`]'s, unchanged. A key is never resolved from
-/// an old row.
+/// gone is [`DeleteResolution::Gone`], so `delete` can answer that nothing is left to delete. Gone
+/// means the file at `<git root>/<rel_path>` is not on disk and an unqualified key names exactly
+/// one document (a committed document the working tree deleted, or the one holder the index saw
+/// before its file went). Every other refusal is [`resolve_for_write`]'s, unchanged. A key is never
+/// resolved from an old row.
 pub(crate) async fn resolve_for_delete(
     project: &CurrentProject,
     field: &str,

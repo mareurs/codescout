@@ -246,11 +246,9 @@ so is a 16-hex id in any field (an `id`, a link end, an event target, a cite): n
 document by its key (a cite by its key, `<key>:<TOKEN>` or path); a file the key space keeps out
 has no key. A `create` writes the session's own
 checkout.
-No `doc` write makes an old-catalog row (`create`, `update`, `link`, `append_entry`
+No `doc` write makes or drops an old-catalog row (`create`, `update`, `link`, `append_entry`
 with or without `cites`, `event_create`, `delete`), in a worktree or the main checkout. `update`
-checks an entry-prefix claim against the documents of the checkout, in a worktree too. `delete` of a
-document whose file is gone drops its old-catalog row at that path, and is refused when there is no
-row there.
+checks an entry-prefix claim against the documents of the checkout, in a worktree too.
 
 Box writes run from a linked worktree of an opted-in checkout too, in its own folder, whatever
 the box's `commit` mode, but not `add` or `edit` with `--attach --hidden` or a `promote` of an
@@ -284,9 +282,9 @@ Two consequences:
 - Do not cache a key across a move that changes it (`key_changed`): the old key stops
   resolving at once.
 
-`doc(action="delete", id=…)` needs a checkout that has opted in and names a document of it
-(a key, or the id of a document the index holds). When the file is already gone it drops only
-the row at that path. Prefer `move`: a delete of a file git never held destroys its only copy.
+`doc(action="delete", id=…)` needs a checkout that has opted in and names a document of it by its
+key. When the file is already gone it answers that nothing is left to delete. Prefer `move`: a
+delete of a file git never held destroys its only copy.
 
 ## Common Mistakes
 

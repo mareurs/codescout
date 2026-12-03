@@ -1,25 +1,19 @@
-//! The old catalog's row of a document.
+//! The old catalog's row of a document, for tests only.
 //!
-//! No live writer reads or writes it: a write edits the file and leaves the old catalog alone.
-//! [`row_id_at`] serves `delete` of a document whose file is gone; [`ensure_old_row`] and
-//! [`OldRowFacts`] exist for tests, which seed the row of a document the subject under test
-//! still reads.
+//! No live code reads or writes it: a write edits the file and leaves the old catalog alone.
+//! [`ensure_old_row`] and [`OldRowFacts`] seed the row of a document the subject under test still
+//! reads.
 
 use std::path::Path;
-#[cfg(test)]
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use rusqlite::{params, OptionalExtension};
 
-#[cfg(test)]
 use super::{LibrarianRecoverableError, ToolContext};
-#[cfg(test)]
 use crate::librarian::catalog::artifact::{self, InsertError};
 use crate::librarian::catalog::Catalog;
-#[cfg(test)]
 use crate::librarian::derived::build::DocMetadata;
-#[cfg(test)]
 use crate::librarian::preview::row::ArtifactRow;
 
 /// The id of the old catalog's row whose `abs_path` is `abs_path`, if the catalog has one. Takes
@@ -38,7 +32,6 @@ pub(crate) fn row_id_at(cat: &Catalog, abs_path: &Path) -> Result<Option<String>
 /// What the old catalog's row of the file at `abs_path` holds, read from the file as it is on disk
 /// with no lock held ([`OldRowFacts::read`]); [`ensure_old_row`] and [`refresh_old_row_at`] write
 /// it under the lock.
-#[cfg(test)]
 #[derive(Debug, Clone)]
 pub(crate) struct OldRowFacts {
     /// The file, in the session's own checkout.
@@ -55,7 +48,6 @@ pub(crate) struct OldRowFacts {
     pub source: &'static str,
 }
 
-#[cfg(test)]
 impl OldRowFacts {
     /// Read the facts of the file at `abs_path` (`rel_path` below its git root) through the read
     /// door, with no catalog lock: its bytes, `derive_metadata`, hash and mtime.
@@ -120,7 +112,6 @@ impl OldRowFacts {
 /// The `UPDATE` on the catalog the caller holds: the row whose
 /// `abs_path` is `facts.abs_path` takes the facts' `status`, `title`, `owners`, `tags`, hash and
 /// mtime, `updated_at` now. `true` when a row was there and was updated; nothing is inserted.
-#[cfg(test)]
 pub(crate) fn refresh_old_row_at(cat: &Catalog, facts: &OldRowFacts) -> Result<bool> {
     let Some(id) = row_id_at(cat, &facts.abs_path)? else {
         return Ok(false);
@@ -144,7 +135,6 @@ pub(crate) fn refresh_old_row_at(cat: &Catalog, facts: &OldRowFacts) -> Result<b
 }
 
 /// How [`ensure_old_row`] came by the row it names.
-#[cfg(test)]
 // One value lives per call and is matched at once, so the size of the variant costs nothing worth
 // a `Box` in every caller's pattern (as `DeleteResolution`).
 #[allow(clippy::large_enum_variant)]
@@ -157,7 +147,6 @@ pub(crate) enum RowMade {
 }
 
 /// The row [`ensure_old_row`] names: its id and how it came by it.
-#[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct EnsuredRow {
     pub id: String,
@@ -175,7 +164,6 @@ pub(crate) struct EnsuredRow {
 ///    hash of that path, so it never meets the main checkout's row, which is not changed. An id another
 ///    path's row holds is refused naming both paths below the session's checkout, and nothing is
 ///    written.
-#[cfg(test)]
 pub(crate) fn ensure_old_row(
     cat: &mut Catalog,
     ctx: &ToolContext,
@@ -217,7 +205,6 @@ pub(crate) fn ensure_old_row(
 
 /// The refusal of an insert whose id (the hash of the session's path) a row at another path holds:
 /// both paths named below the session's checkout, or the other as outside it.
-#[cfg(test)]
 fn id_held_elsewhere(
     cat: &Catalog,
     project: &crate::librarian::current_project::CurrentProject,
