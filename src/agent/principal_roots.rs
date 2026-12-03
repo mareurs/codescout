@@ -8,28 +8,41 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use super::Agent;
+use crate::tools::agent_records::AgentRecords;
 
 /// Longest chain of parent links a lookup follows.
 // cap-class: NOT_A_CAP — bounds a walk over session links; no returned content is cut
 const MAX_LINK_STEPS: usize = 8;
 
 impl Agent {
-    /// Give `principal` a root of its own. Held until the server exits.
+    /// Save every root given from now on in `records`, and read there the ones an
+    /// earlier server process saved. The first call wins.
+    pub(crate) fn keep_roots_in(&self, records: AgentRecords) {
+        let _ = self.root_records.set(records);
+    }
+
+    /// Give `principal` a root of its own.
     pub async fn set_principal_root(&self, principal: &str, root: PathBuf) {
         let root = std::fs::canonicalize(&root).unwrap_or(root);
+        if let Some(records) = self.root_records.get() {
+            records.save_root(principal, &root);
+        }
         self.principal_roots
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(principal.to_string(), root);
     }
 
-    /// The root `principal` itself was given, if any.
+    /// The root `principal` itself was given, if any: by this process, else saved
+    /// by an earlier one.
     pub async fn principal_root(&self, principal: &str) -> Option<PathBuf> {
-        self.principal_roots
+        let held = self
+            .principal_roots
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(principal)
-            .cloned()
+            .cloned();
+        held.or_else(|| self.root_records.get()?.saved_root(principal))
     }
 
     /// The root of `key`, else of the nearest ancestor `parent_of` names that has one.
@@ -55,6 +68,7 @@ impl Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::agent_records::AgentRecords;
 
     #[tokio::test]
     async fn a_lookup_follows_at_most_eight_links() {
@@ -75,5 +89,62 @@ mod tests {
             .set_principal_root("s9", root.path().to_path_buf())
             .await;
         assert_eq!(agent.inherited_principal_root("s0", parent).await, None);
+    }
+
+    /// A second `Agent` over the same state directory is the server after a restart.
+    async fn agent_over(state: &std::path::Path) -> Agent {
+        let agent = Agent::new(None).await.unwrap();
+        agent.keep_roots_in(AgentRecords::new(Some(state.to_path_buf())));
+        agent
+    }
+
+    #[tokio::test]
+    async fn a_root_survives_a_restart() {
+        let state = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(project.path()).unwrap();
+        agent_over(state.path())
+            .await
+            .set_principal_root("sess-1/agent-a", root.clone())
+            .await;
+
+        let after = agent_over(state.path()).await;
+
+        assert_eq!(after.principal_root("sess-1/agent-a").await, Some(root));
+        assert_eq!(after.principal_root("sess-1/agent-b").await, None);
+        assert_eq!(after.principal_root("sess-1").await, None);
+    }
+
+    /// A root whose directory is gone is still the caller's root: the call must fail there, not
+    /// land in the default project.
+    #[tokio::test]
+    async fn a_saved_root_whose_directory_is_gone_is_still_restored() {
+        let state = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(project.path()).unwrap();
+        agent_over(state.path())
+            .await
+            .set_principal_root("ses_child", root.clone())
+            .await;
+        drop(project);
+
+        let after = agent_over(state.path()).await;
+
+        assert_eq!(after.principal_root("ses_child").await, Some(root));
+    }
+
+    #[tokio::test]
+    async fn a_principal_that_is_not_a_safe_file_name_is_not_saved() {
+        let state = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        for principal in ["../escape", "a/b/c", "a.b", "sess/", ""] {
+            agent_over(state.path())
+                .await
+                .set_principal_root(principal, project.path().to_path_buf())
+                .await;
+            let after = agent_over(state.path()).await;
+            assert_eq!(after.principal_root(principal).await, None, "{principal:?}");
+        }
+        assert!(!state.path().join("escape").exists());
     }
 }

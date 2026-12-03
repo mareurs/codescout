@@ -38,8 +38,8 @@ Path fields resolve against the active or pinned root; root-valued fields
   that subagent, and its later calls need no `workspace=`. The response says `moved: this
   subagent`. A subagent that reads `moved: every caller` was not identified: the move affected
   everyone.
-- A server restart drops subagent roots, and unpinned calls then resolve to the main agent's
-  project: activate again.
+- A subagent's root survives a server restart. If its directory is gone, its unpinned calls
+  fail: activate again.
 - A subagent cannot move focus to a member of the current workspace; pass `project_id=` or
   `workspace=`.
 - A subagent that never activates follows the main agent (in OpenCode, its parent).

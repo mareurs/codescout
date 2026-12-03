@@ -556,6 +556,7 @@ impl CodeScoutServer {
             .clone()
             .or_else(|| crate::util::fs::per_user_state_dir().map(|d| d.join("codescout")));
         let agent_records = crate::tools::agent_records::AgentRecords::new(agent_records_dir);
+        agent.keep_roots_in(agent_records.clone());
         let idle_ttl = env.guide_idle_ttl.unwrap_or(std::time::Duration::from_secs(
             crate::tools::guide_ledger::DEFAULT_IDLE_TTL_SECS,
         ));

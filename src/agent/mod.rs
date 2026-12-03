@@ -71,6 +71,8 @@ pub struct Agent {
     /// caller key -> the project root that caller's unpinned calls resolve to. See
     /// [`principal_roots`][crate::agent::principal_roots].
     principal_roots: Arc<std::sync::Mutex<HashMap<String, PathBuf>>>,
+    /// Where those roots are saved across server restarts. Unset: memory only.
+    root_records: Arc<std::sync::OnceLock<crate::tools::agent_records::AgentRecords>>,
     /// Limits concurrent embedding API calls to avoid overwhelming the embedding server.
     pub embedding_semaphore: Arc<tokio::sync::Semaphore>,
     /// Per-library indexing state (Idle / FetchingSources / Indexing / Done / Failed).
@@ -1179,6 +1181,7 @@ impl Agent {
             indexing: Arc::new(std::sync::Mutex::new(IndexingState::Idle)),
             nudged_libraries: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
             principal_roots: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            root_records: Arc::default(),
             embedding_semaphore: Arc::new(tokio::sync::Semaphore::new(2)),
             library_index_states: Arc::new(std::sync::Mutex::new(HashMap::new())),
             active_sync_abort: Arc::new(std::sync::Mutex::new(None)),

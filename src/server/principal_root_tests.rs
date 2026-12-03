@@ -129,6 +129,17 @@ async fn the_parent_keeps_the_default() {
     }
 }
 
+/// The server hands the agent its state directory, so a root outlives the process.
+#[tokio::test]
+async fn a_callers_root_is_saved_under_the_state_directory() {
+    let (dir, _other, server, root) = rooted_server().await;
+    server.agent.set_principal_root(AGENT_A, root.clone()).await;
+
+    let saved =
+        std::fs::read_to_string(dir.path().join("state/agent_roots/sess-1.agent-a")).unwrap();
+    assert_eq!(saved, root.to_str().unwrap());
+}
+
 #[tokio::test]
 async fn a_root_survives_the_parents_activate() {
     let (_dir, _other, server, root) = rooted_server().await;

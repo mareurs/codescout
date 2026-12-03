@@ -107,7 +107,11 @@ call, which auto mode refuses.
 
 ## Limit found by the review
 
-The roots live in the server's memory. After a restart a subagent's unpinned call resolves to the
-main agent's project, and the companion still holds the old root, so its worktree guard allows the
-write. Not fixed in this version.
+The roots lived only in the server's memory. After a restart a subagent's unpinned call resolved to
+the main agent's project, while the companion still held the old root, so its worktree guard allowed
+the write.
 
+Closed 2026-12-03: the server saves each root as `agent_roots/<session>.<agent>` under its state
+directory and reads it after a restart. Records live for a week. A saved root whose directory is
+gone is still restored, so the call fails and does not land in the default project. The companion is
+unchanged.
