@@ -662,6 +662,12 @@ pub fn find_ast_name_path(
 /// and starts another item. A line that starts with a closing delimiter (`}`, `)` or `]`) ends the
 /// container the new code sits in, so no blank line goes before it (rustfmt would remove it).
 pub fn blank_follows_insert(position: &str, code: &[&str], next: Option<&str>) -> bool {
+    // A body with text that ends with a blank line carries its own separator (the mirror of a body
+    // that opens with one, see [`blank_precedes_insert`]). A body with no text keeps the rule.
+    let blank = |l: &&str| l.trim().is_empty();
+    if code.last().is_some_and(blank) && !code.iter().all(blank) {
+        return false;
+    }
     if position != "before" {
         return next.is_some_and(|l| {
             let l = l.trim();

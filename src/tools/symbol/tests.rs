@@ -3492,6 +3492,20 @@ fn a_body_with_code_or_nothing_still_gets_a_blank_line_before_the_symbol() {
     }
 }
 
+// mutation: drop the trailing-blank check, so a body that ends in a blank line gets a second one.
+#[test]
+fn a_body_that_ends_with_a_blank_line_has_its_separator_already() {
+    let body = ["fn extra() {}", ""];
+    assert!(!blank_follows_insert("before", &body, Some("fn foo() {}")));
+    assert!(!blank_follows_insert("after", &body, Some("fn next() {}")));
+    // Without the trailing blank line the rule is unchanged.
+    assert!(blank_follows_insert(
+        "before",
+        &["fn extra() {}"],
+        Some("fn foo() {}")
+    ));
+}
+
 #[test]
 fn after_gets_a_blank_line_only_when_the_next_line_holds_text() {
     let body = ["fn extra() {}"];
