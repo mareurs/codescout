@@ -29,14 +29,15 @@
 //! exists to catch.
 //!
 //! The census is a floor on the cap population, not a census of caps.
-//! `LATEST_OBSERVATIONS: usize = 3` (`src/librarian/preview/memory.rs:9`) is
-//! a live result cap — `memory.rs:18` truncates the observation list to it,
-//! so a preview shows three of however many exist — and [`is_cap_shaped`]
-//! cannot see it, because its name carries no `MAX`/`CAP`/`LIMIT`/`BUDGET`
-//! token. It sits ONE LINE above `OBSERVATION_TEXT_MAX`, which this census
-//! does count. A miss that close to a hit is the plainest statement of why
-//! instrument B ([`truncation_sites`]) exists: it reads the truncating
-//! OPERATION, which no name regex can be widened into.
+//! On the census date `LATEST_OBSERVATIONS: usize = 3` in the memory preview
+//! was a live result cap — the preview truncated the observation list to it
+//! — and [`is_cap_shaped`] could not see it, because its name carries no
+//! `MAX`/`CAP`/`LIMIT`/`BUDGET` token. It sat ONE LINE above
+//! `OBSERVATION_TEXT_MAX`, which the census did count. (Both constants went
+//! with the memory preview's observations in E8-2.) A miss that close to a
+//! hit is the plainest statement of why instrument B ([`truncation_sites`])
+//! exists: it reads the truncating OPERATION, which no name regex can be
+//! widened into.
 //!
 //! ## Reachability of every gate red — 2026-09-03
 //!
@@ -298,9 +299,10 @@ fn cap_constants_ignores_a_const_whose_name_is_not_cap_shaped() {
 /// An explicit `cap-class:` annotation is authoritative and must be honoured even when the
 /// const's own name is not cap-shaped — the defect in
 /// `docs/issues/2026-09-03-a-cap-class-annotation-on-a-non-cap-shaped-const-is-silently-
-/// ignored.md`. `LATEST_OBSERVATIONS` is the bug's own real instance
-/// (`src/librarian/preview/memory.rs:9`): a genuine result cap whose name contains none of
-/// `is_cap_shaped`'s tokens, so the old ordering (name-shape filter before annotation lookup)
+/// ignored.md`. `LATEST_OBSERVATIONS` was the bug's own real instance (the memory preview's
+/// observation cap, deleted with the observations in E8-2): a genuine result cap whose name
+/// contains none of `is_cap_shaped`'s tokens, so the old ordering (name-shape filter before
+/// annotation lookup)
 /// discarded the const before ever reading the annotation above it.
 #[test]
 fn cap_constants_honors_an_explicit_annotation_on_a_non_cap_shaped_const() {
@@ -808,7 +810,7 @@ fn cap_constants(src: &str, file: &str) -> Vec<CapDecl> {
         }
 
         // An explicit `cap-class:` annotation is authoritative: it must be picked up even
-        // when the const's own name is not cap-shaped (LATEST_OBSERVATIONS is the real
+        // when the const's own name is not cap-shaped (LATEST_OBSERVATIONS was the real
         // instance — see `cap_constants_honors_an_explicit_annotation_on_a_non_cap_shaped_
         // const`). The name-shape heuristic is only a fallback for the unannotated case.
         let annotation = annotation_above(&lines, idx);

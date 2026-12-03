@@ -661,18 +661,18 @@ document of the index), `stem_token` (`<stem>:TOKEN`) and `double_qualified`
 The old report's fields for writing are not given: `edges_missing`, `edges_stale`,
 `edges_added`, `edges_pruned` and `prefix_conflicts`. Do not compare `counts.dangling`
 across a run before and a run after the repository opted in: the two count different
-things. Both count a dead 16-hex id; the old scanner also counts a bare token whose prefix
-is known but that no document defines, and with an empty catalog every 16-hex id, while
-here a bare token is never dangling and an empty catalog calls no id dead.
+things. The old scanner counts a bare token whose prefix is known but that no document
+defines, and every 16-hex id its catalog does not hold; here a bare token is never
+dangling and no 16-hex id is.
 
 ### Hex ids in `audit_doc_refs`
 
-On a repository that has opted in, a 16-hex id is the old identity of a document. When
-the old catalog holds it, or the old catalog is empty or cannot be read, the finding is
+On a repository that has opted in, a 16-hex id is the old identity of a document: a hash
+of its absolute path. Every 16-hex citation but the citing document's own id is
 `legacy_id` at `Low`: `--fail-on` does not count it, and the tracker opens no issue for
-it. Its `notes` give the `[[key]]` to cite where the document has a key. An id that a
-non-empty old catalog does not hold stays `artifact_missing` at `High`. A document that
-quotes its own id is not a finding.
+it. Its `notes` give the `[[key]]` to cite where the id is the hash of the path of a
+document of this checkout that holds its key alone. No 16-hex id is called dead. A
+document that quotes its own id is not a finding.
 
 ### Links in `doc(get)`
 
