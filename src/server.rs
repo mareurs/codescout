@@ -6580,7 +6580,7 @@ mod tests {
     /// measured audit keeps has its own guard: `augment_schema_does_not_restate_the_merge_rule_per_field`
     /// and `injected_workspace_description_keeps_the_routing_clause`.
     // cap-class: NOT_A_CAP — test-only ratchet on the advertised tool surface; it bounds no runtime path
-    const TOOL_SURFACE_CHAR_BUDGET: usize = 43_243;
+    const TOOL_SURFACE_CHAR_BUDGET: usize = 43_204;
 
     #[tokio::test]
     async fn tool_surface_under_budget() {
@@ -12981,7 +12981,7 @@ mod tests {
         let (_dir, server) = make_server().await;
 
         // Each tool's CLOSED read set — the only actions permitted to classify as
-        // reads WHEN CALLED BARE. `link_scan`, `doctor` and `audit_log` are here
+        // reads WHEN CALLED BARE. `link_scan`, `doctor`, `audit_log` and `audit_doc_refs` are here
         // because their flagless forms read; each also has a write form, and both
         // polarities are asserted below. An entry here is therefore not a claim
         // that the action never writes — only that its no-argument call does not.
@@ -12993,7 +12993,8 @@ mod tests {
                     "context",
                     "tracker_design",
                     "workspace_state_at",
-                    // Reads one `catalog_meta` row and resolves each holder's
+                    // Reads the progress rows of the checkout's vectors sidecar and resolves
+                    // each holder's
                     // liveness. Writing nothing is necessary but not the reason
                     // it is here: `status` answers "is a reindex running?", and a
                     // running reindex HOLDS the cross-process write lock — so
@@ -13005,6 +13006,7 @@ mod tests {
                     "link_scan",
                     "doctor",
                     "audit_log",
+                    "audit_doc_refs",
                 ],
             ),
         ];
@@ -13066,15 +13068,15 @@ mod tests {
         // structurally cannot reach, and the half that stops the read sets above
         // from reading as "these actions never write".
         //
-        // The defaults are NOT uniform, and that is the trap: audit_doc_refs
-        // WRITES unless a flag says otherwise, while link_scan, doctor and
+        // The polarities are not all the same: audit_doc_refs, link_scan, doctor and
         // audit_log READ unless a flag says otherwise, and legibility_scan
         // never writes (an explicit write=true is refused). Copying one
         // arm's polarity onto another inverts a guard silently, so each is pinned
         // in both directions rather than by family.
         if server.tools.iter().any(|t| t.name() == "librarian") {
             let w = |v: Value| server.is_write_call("librarian", &v);
-            assert!(w(json!({"action": "audit_doc_refs"})));
+            assert!(!w(json!({"action": "audit_doc_refs"})));
+            assert!(w(json!({"action": "audit_doc_refs", "emit_tracker": true})));
             assert!(!w(
                 json!({"action": "audit_doc_refs", "emit_tracker": false})
             ));
@@ -15586,9 +15588,13 @@ mod guide_hint_tests {
         // doc(action="augment") is classed a write (it has no read form), though the call is
         // refused with the line that names the sidecar file.
         assert!(server.is_write_call("doc", &json!({"action": "augment", "id": "x"})));
-        // librarian: reindex + (default) audit_doc_refs write; the rest read.
+        // librarian: reindex and audit_doc_refs with emit_tracker=true write; the rest read.
         assert!(server.is_write_call("librarian", &json!({"action": "reindex"})));
-        assert!(server.is_write_call("librarian", &json!({"action": "audit_doc_refs"})));
+        assert!(!server.is_write_call("librarian", &json!({"action": "audit_doc_refs"})));
+        assert!(server.is_write_call(
+            "librarian",
+            &json!({"action": "audit_doc_refs", "emit_tracker": true})
+        ));
         assert!(!server.is_write_call(
             "librarian",
             &json!({"action": "audit_doc_refs", "emit_tracker": false})

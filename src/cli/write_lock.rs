@@ -240,14 +240,13 @@ mod tests {
         ])));
     }
 
-    // mutation: make `audit_doc_refs::takes_the_write_lock` return `false` always.
+    // mutation: make `audit_doc_refs::takes_the_write_lock` return `true` (or `false`) always.
     #[test]
-    fn audit_doc_refs_takes_the_lock_unless_it_emits_no_tracker() {
-        assert!(crate::cli::audit_doc_refs::takes_the_write_lock(
-            &audit(&[])
-        ));
-        assert!(!crate::cli::audit_doc_refs::takes_the_write_lock(&audit(
-            &["--no-emit-tracker"]
-        )));
+    fn audit_doc_refs_takes_the_lock_only_when_it_tries_a_tracker() {
+        let lock = |a: &[&str]| crate::cli::audit_doc_refs::takes_the_write_lock(&audit(a));
+        assert!(!lock(&[]), "a default audit is a read");
+        assert!(!lock(&["--no-emit-tracker"]));
+        assert!(lock(&["--tracker-id", "t"]));
+        assert!(!lock(&["--tracker-id", "t", "--no-emit-tracker"]));
     }
 }

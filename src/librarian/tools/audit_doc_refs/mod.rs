@@ -366,7 +366,7 @@ use serde_json::{json, Value};
 pub struct AuditArgs {
     #[serde(default)]
     pub paths: Option<Vec<String>>,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub emit_tracker: bool,
     #[serde(default)]
     pub tracker_id: Option<String>,
@@ -382,9 +382,6 @@ pub struct AuditArgs {
     pub write_baseline: bool,
 }
 
-fn default_true() -> bool {
-    true
-}
 fn default_fail_on() -> String {
     "never".to_string()
 }
@@ -2328,6 +2325,34 @@ mod tests {
             )
             .unwrap();
         assert_eq!(rows, 0, "no tracker row");
+    }
+
+    /// A default call (no `emit_tracker`) is a read: the adapter takes no write lock for it and
+    /// the answer carries no `tracker_error`, because no tracker is attempted.
+    // mutation: default `emit_tracker` to `true` again, or let `is_write` treat an absent key as a
+    // write.
+    #[tokio::test]
+    async fn a_default_audit_takes_no_write_lock_and_attempts_no_tracker() {
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[
+            ("foo.py", "x = 1\n"),
+            ("docs/spec.md", "See `foo.py`.\n"),
+        ]);
+        let ctx = crate::librarian::tools::testfixture::derived_ctx(
+            crate::librarian::tools::testfixture::plain(&root),
+            &[],
+        );
+        let input = serde_json::json!({"action": "audit_doc_refs"});
+        assert!(
+            !crate::librarian::adapter::librarian_call_is_write("librarian", &input),
+            "a default audit takes the write lock"
+        );
+
+        let result = call(&ctx, serde_json::json!({"paths": ["docs/**/*.md"]}))
+            .await
+            .unwrap();
+
+        assert!(result.get("tracker_error").is_none(), "{result}");
+        assert!(!root.join("docs/trackers").exists());
     }
 
     #[tokio::test]

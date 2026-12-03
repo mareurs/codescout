@@ -50,8 +50,7 @@ impl Tool for Librarian {
          reindex: embed the derived index of an opted-in checkout. status: progress of a running reindex. \
          tracker_design: archetypes and the teaching prompt; call before doc(create) for a tracker. \
          workspace_state_at: every artifact at a commit or timestamp. \
-         audit_doc_refs: stale code refs in markdown (paths, symbols, line refs, links); writes an \
-         `audit_issues` tracker. \
+         audit_doc_refs: stale code refs in markdown (paths, symbols, line refs, links). \
          legibility_scan: rank refactor candidates from tool-call friction and the symbol index; \
          write=true is refused. \
          link_scan: citation report (dangling, ambiguous, cross-repo, malformed; legacy forms); \
@@ -112,7 +111,7 @@ impl Tool for Librarian {
                     "items": { "type": "string" },
                     "description": "audit_doc_refs: glob patterns to restrict scan (default: docs/**/*.md, CLAUDE.md, **/README.md). Default scan excludes docs/agents/** — pass an explicit list to include those files."
                 },
-                "emit_tracker": { "type": "boolean", "default": true, "description": "audit_doc_refs: create/update an audit_issues tracker artifact with results" },
+                "emit_tracker": { "type": "boolean", "default": false, "description": "audit_doc_refs: true tries the audit_issues tracker, which is refused" },
                 "tracker_id": { "type": "string", "description": "audit_doc_refs: existing tracker id to update (creates new if omitted)" },
                 "fail_on": { "type": "string", "default": "never", "description": "audit_doc_refs: exit_code 1 when findings reach this severity (high | med | low | never)" },
                 "write": { "type": "boolean", "description": "legibility_scan/link_scan: both refuse true; false = report only." },

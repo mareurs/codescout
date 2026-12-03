@@ -39,13 +39,13 @@ pub struct AuditArgs {
     )]
     pub fail_on: String,
 
-    /// Skip writing the `audit_issues` tracker artifact. By default a tracker
-    /// is upserted at `docs/trackers/audit-issues.md`.
+    /// Attempt no `audit_issues` tracker, which is also the default: a tracker is tried only with
+    /// `--tracker-id`.
     #[arg(long = "no-emit-tracker")]
     pub no_emit_tracker: bool,
 
-    /// Existing tracker id to update (creates new if omitted and
-    /// `--no-emit-tracker` is unset).
+    /// Try to update this `audit_issues` tracker (codescout writes no augmentation params, so the
+    /// answer carries `tracker_error`).
     #[arg(long = "tracker-id")]
     pub tracker_id: Option<String>,
 
@@ -65,10 +65,15 @@ pub struct AuditArgs {
 }
 
 /// Whether this invocation writes, and so takes the project write lock. Mirrors the MCP
-/// `librarian(audit_doc_refs)` arm of `LibrarianAdapter::is_write`: the audit writes unless it is
-/// told to emit no tracker, and the CLI sends `emit_tracker` as `!no_emit_tracker`.
+/// `librarian(audit_doc_refs)` arm of `LibrarianAdapter::is_write`: the audit writes only when it
+/// tries a tracker, which the CLI asks for with `--tracker-id` (and not `--no-emit-tracker`).
 pub(crate) fn takes_the_write_lock(args: &AuditArgs) -> bool {
-    !args.no_emit_tracker
+    emits_tracker(args)
+}
+
+/// The CLI's `emit_tracker`: a tracker is tried only for an explicit `--tracker-id`.
+fn emits_tracker(args: &AuditArgs) -> bool {
+    args.tracker_id.is_some() && !args.no_emit_tracker
 }
 
 pub async fn run(args: AuditArgs) -> Result<()> {
@@ -108,7 +113,7 @@ async fn run_with_ctx(
             .collect();
         tool_args.insert("paths".into(), Value::Array(list));
     }
-    tool_args.insert("emit_tracker".into(), Value::Bool(!args.no_emit_tracker));
+    tool_args.insert("emit_tracker".into(), Value::Bool(emits_tracker(args)));
     if let Some(id) = &args.tracker_id {
         tool_args.insert("tracker_id".into(), Value::String(id.clone()));
     }
