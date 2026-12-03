@@ -3,7 +3,7 @@ anchors:
 - src/librarian/tools/create.rs#call sha256:730651dd074b7a22666281ba11cdb350a101aecb59a66f93e1aecee34bc83759
 - src/librarian/tools/find.rs#call sha256:376b2f73eba351a8a0e9466130b5e3f2306dc8fdaad52910ce6fc1285b3db251
 - src/librarian/tools/find_derived.rs#DerivedPage/index_summary sha256:44fe7618ff373bc8185441ed026c988af463d5679b19523bf114c41f641fef34
-- src/librarian/tools/artifact.rs#impl Tool for Artifact/description sha256:3c72adf27493f9065ba80ce1921cea67d36052cb0dc00fdd62f8b6db024e63e0
+- src/librarian/tools/artifact.rs#impl Tool for Artifact/description sha256:bf4e704901c293f98c08ceb3692213e54c9f9da5c758de4f3b036cb30d746a36
 ---
 
 # Librarian Progressive Disclosure & Tracker Terminology

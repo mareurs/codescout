@@ -4,12 +4,17 @@ anchors:
 - src/librarian/catalog/mod.rs#catalog_db_path sha256:ce0ae80c7601e9fe515f37691aa9801d9f11be1cd9c4580a1ac1ab294bc451d9
 - src/librarian/tools/doctor.rs#prune_dead_root sha256:755402ad83d1a69baa995232e498a5714c3ec424dfcd9979acca47ff0dc39f8b
 - src/librarian/tools/doctor.rs#derive_dead_roots sha256:81f42ecbee9c3ee7641db53fd06ef0c7cb8e942d2fd76db1cf4779ea79a17358
+status: superseded
 ---
 
 # Design — Catalog hygiene: temp-write prevention + batch dead-root cleanup
 
 - **Date:** 2026-07-17
 - **Status:** approved (design)
+- **Superseded (2026-12-03, artifact-identity E8-2):** both halves are deleted. The dead-root repair
+  (`derive_dead_roots`, `prune_dead_root`) left with `doctor`'s catalog fix modes (E8-2 T3), and the
+  temp-write guard (`guard_temp_workspace_write`, `catalog_db_path`) with the last live writer of
+  catalog rows (E8-2 T5). No code path writes the old catalog's artifact rows.
 - **Branch:** experiments
 - **Fixes / relates to:**
   - `docs/issues/archive/2026-07-17-tmp-probe-artifacts-pollute-global-catalog.md` (bug #3)
