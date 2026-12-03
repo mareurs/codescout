@@ -141,7 +141,7 @@ fn build(
     window: FindingWindow,
 ) -> Result<Value> {
     let ids = old.ids;
-    let mut names = NodeNames::new(conn, ids)?;
+    let mut names = NodeNames::new(conn)?;
     let by_kind = query::edge_kind_counts(conn)?;
     let all_kinds: Vec<&str> = [&DANGLING[..], &AMBIGUOUS, &CROSS_REPO, &MALFORMED].concat();
     let citations = query::citations_of_kinds(conn, &all_kinds)?;

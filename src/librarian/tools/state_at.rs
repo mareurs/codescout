@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use super::derived_read::{with_subject, DocNames};
-use super::doc_ref::{OldIds, ReadTarget};
+use super::doc_ref::ReadTarget;
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::derived::at_commit::{self, AtCommit, Cutoff, CutoffSpec};
 use crate::librarian::derived::build::{ParsedDocument, NAME_COMMITTED};
@@ -60,13 +60,13 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     // E4b2-R3: the state is read from the document's blob at the cutoff commit (E4b2-R6 to R8).
     let (given, commit, timestamp) = (a.artifact_id.clone(), a.commit.clone(), a.timestamp);
-    with_subject(ctx, &a.artifact_id, move |fresh, target, ids| {
+    with_subject(ctx, &a.artifact_id, move |fresh, target, _| {
         let spec = match (commit.as_deref(), timestamp) {
             (Some(prefix), _) => CutoffSpec::Commit(prefix),
             (None, Some(ms)) => CutoffSpec::TimestampMs(ms),
             (None, None) => anyhow::bail!("state_at reached the derived read with no cutoff"),
         };
-        derived_state_at(fresh, target, ids, &given, spec)
+        derived_state_at(fresh, target, &given, spec)
     })
     .await
 }
@@ -90,7 +90,6 @@ const NO_ROW_NOTE: &str = "no history row at or before the cutoff";
 fn derived_state_at(
     fresh: &Fresh,
     target: &ReadTarget,
-    ids: &OldIds,
     given: &str,
     spec: CutoffSpec<'_>,
 ) -> Result<Value> {
@@ -151,16 +150,9 @@ fn derived_state_at(
     let history = history_at(&rows, bounded, cutoff_pos, &cutoff);
 
     let keys = SupersedesKeys::new(&fresh.conn)?;
-    let derived = state_from_parsed(
-        &parsed,
-        entry_log.as_deref(),
-        &cutoff,
-        &history,
-        ids,
-        &|form| keys.resolve(form),
-        // `with_subject` resolves the subject in the session's own checkout.
-        false,
-    );
+    let derived = state_from_parsed(&parsed, entry_log.as_deref(), &cutoff, &history, &|form| {
+        keys.resolve(form)
+    });
     keys.finish()?;
     let state = &derived.state;
 
@@ -360,11 +352,10 @@ pub(crate) struct DerivedState {
 /// The state of a document at `cutoff`, from its text at the cutoff commit (E4b2-R6): `parsed`,
 /// and `entry_log`, the current log of an entry document ([`at_commit::entry_log_at`], read at
 /// `HEAD`). No catalog event is replayed. `history` is [`history_at`]'s; `keys` gives the path of
-/// the document a supersedes citation's key names (`None`: unresolved), whose old id `old_ids`
-/// gives; `foreign` says the document's checkout is another repository than the session's.
+/// the document a supersedes citation's key names (`None`: unresolved).
 ///
 /// - The chain names each superseded document that resolves by its reference
-///   ([`DocNames::reference`], E4c2-R7): its key, or its old id when `foreign`.
+///   ([`DocNames::reference`], E4c2-R7, K3): its key, in the terms of its own checkout.
 /// - The status is that of the newest `log` item dated on or before the cutoff's UTC date (a
 ///   later item of one date wins), else the frontmatter status in the cutoff commit; an entry's
 ///   `status_note` says which.
@@ -379,9 +370,7 @@ pub(crate) fn state_from_parsed(
     entry_log: Option<&[LogItem]>,
     cutoff: &Cutoff,
     history: &HistoryAt,
-    old_ids: &OldIds,
     keys: &dyn Fn(&str) -> Option<String>,
-    foreign: bool,
 ) -> DerivedState {
     let meta = &parsed.metadata;
     let cutoff_date =
@@ -482,18 +471,12 @@ pub(crate) fn state_from_parsed(
         }
     }
     // A form resolves only through a key exactly one document holds (`keys`), so its document
-    // has one holder; it keeps its old id only when it belongs to another repository (E4c2-R3).
+    // has one holder and is named by its key (E4c2-R3, K3), in the terms of its own checkout.
     let supersession_chain = supersession_keys
         .iter()
         .zip(bare_keys)
         .filter_map(|(form, key)| keys(form).map(|rel_path| (rel_path, key)))
-        .map(|(rel_path, key)| {
-            let old_id = old_ids.id_for(&rel_path);
-            DocNames::new(rel_path, Some(key))
-                .shared(1)
-                .foreign(foreign)
-                .reference(&old_id)
-        })
+        .map(|(rel_path, key)| DocNames::new(rel_path, Some(key)).shared(1).reference())
         .collect();
 
     DerivedState {
@@ -980,16 +963,14 @@ mod derived_tests {
             query::documents_with_key(&fresh.conn, "plan").is_err(),
             "precondition: the lookup fails"
         );
-        let project = plain(&h.root);
-        let ids = super::super::doc_ref::old_ids(&ctx, &project).unwrap();
         let target = ReadTarget {
             rel_path: NOTES.to_owned(),
             old_id: id_at(&h.root, NOTES),
         };
         let commit = prefix(v1);
 
-        let err = derived_state_at(&fresh, &target, &ids, "notes", CutoffSpec::Commit(&commit))
-            .unwrap_err();
+        let err =
+            derived_state_at(&fresh, &target, "notes", CutoffSpec::Commit(&commit)).unwrap_err();
 
         let refused = super::super::get_derived::refuse_unless_recoverable(err);
         let msg = refusal(refused);

@@ -650,10 +650,34 @@ mod tests {
         assert_eq!(row_count(&ctx), 0, "no write made a row");
     }
 
-    /// K1: in a main checkout (no linked worktree) whose old catalog holds no row for the entries,
-    /// every box write that names an entry reaches it by its key: `edit`, `now`, `set` and `close`
-    /// on a finding, `reaffirm` and `supersede` on a decision. The old catalog stays empty.
-    // mutation: `entry_handle` returns the hex id of the file.
+    /// A door that records the `id` of every `doc` call and anchor write it passes on.
+    struct Recording<'a> {
+        inner: LibrarianDoor<'a>,
+        ids: std::sync::Mutex<Vec<String>>,
+    }
+
+    #[async_trait::async_trait]
+    impl DocDoor for Recording<'_> {
+        async fn call(&self, input: Value) -> Result<Value> {
+            if let Some(id) = input.get("id").and_then(Value::as_str) {
+                self.ids.lock().unwrap().push(id.to_owned());
+            }
+            self.inner.call(input).await
+        }
+        fn root(&self) -> &Path {
+            self.inner.root()
+        }
+        async fn set_anchors(&self, id: &str, anchors: &[Anchor]) -> Result<Value> {
+            self.ids.lock().unwrap().push(id.to_owned());
+            self.inner.set_anchors(id, anchors).await
+        }
+    }
+
+    /// K1: in a main checkout (no linked worktree) with no catalog file (the context's catalog is in
+    /// memory and holds no row for the entries), every box write that names an entry hands `doc`
+    /// its key, never a 16-hex id, and lands: `edit`, `now`, `set` and `close` on a finding,
+    /// `reaffirm` and `supersede` on a decision. The old catalog stays empty.
+    // mutation: `entry_handle` returns the hex id of the file (the recorded ids name it).
     #[tokio::test]
     async fn box_edit_on_an_entry_with_no_catalog_row_works_in_a_main_checkout() {
         use crate::memory::intent::boxes::{
@@ -681,7 +705,14 @@ mod tests {
             linked_worktree(&root).is_none(),
             "precondition: a main checkout"
         );
-        let door = LibrarianDoor::new(&ctx).unwrap();
+        assert!(
+            !root.join(".codescout/catalog.db").exists(),
+            "precondition: no catalog file"
+        );
+        let door = Recording {
+            inner: LibrarianDoor::new(&ctx).unwrap(),
+            ids: std::sync::Mutex::new(Vec::new()),
+        };
 
         let added = box_add(&door, "log", "finding", "Saw Y", "## Now\n\nold\n", None)
             .await
@@ -691,6 +722,11 @@ mod tests {
         box_edit(&door, "log", "Saw Y", "old", "edited")
             .await
             .unwrap_or_else(|e| panic!("edit: {e:#}"));
+        let edited = std::fs::read_to_string(&finding).unwrap();
+        assert!(
+            edited.contains("## Now\n\nedited") && !edited.contains("\nold\n"),
+            "{edited}"
+        );
         box_now(&door, "log", "Saw Y", "measuring")
             .await
             .unwrap_or_else(|e| panic!("now: {e:#}"));
@@ -746,6 +782,14 @@ mod tests {
             "{old}"
         );
         assert_eq!(row_count(&ctx), 0, "no write made a row");
+        let ids = door.ids.lock().unwrap().clone();
+        assert!(!ids.is_empty(), "the verbs called `doc` by id");
+        for id in &ids {
+            assert!(
+                !crate::librarian::identity::repo_name::is_hex16(id),
+                "an entry is named by its key, not a hex id: {ids:?}"
+            );
+        }
     }
 
     /// The anchor seam on the command-line door: a decision of a box takes the list, and an entry of

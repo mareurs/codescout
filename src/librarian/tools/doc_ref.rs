@@ -21,7 +21,7 @@ use crate::librarian::derived::build::NAME_COMMITTED;
 use crate::librarian::derived::query;
 use crate::librarian::derived::reader::Fresh;
 use crate::librarian::identity::grammar::{parse_target, Reference};
-use crate::librarian::identity::key::Key;
+use crate::librarian::identity::key::{key_of, Key};
 use crate::librarian::identity::key_space::KEY_SPACE_FILE_REL;
 use crate::librarian::identity::repo_name::{is_hex16, RepoName};
 use crate::librarian::ids::artifact_id_from_abs;
@@ -173,17 +173,35 @@ pub(crate) fn classify(field: &str, text: &str) -> Result<Reference> {
              doc(action=\"update_entry\") pass the entry in entry_id=\"{token}\"."
         ))),
         Reference::Bare { .. } | Reference::Malformed { .. } => {
-            let did_you_mean = match Key::parse(&lowercase) {
-                Ok(key) if lowercase != inner.trim() => {
-                    format!(" A key is lowercase: did you mean `{key}`?")
+            let text = inner.trim();
+            let is_path = text.contains('/') || text.to_ascii_lowercase().ends_with(".md");
+            let why = if is_path {
+                // K2: a path whose file name gives no key names a file no input reaches.
+                let named = match key_of(text.trim_start_matches('/')) {
+                    Ok(key) => format!(" Its file name gives the key `{key}`."),
+                    Err(_) => format!(
+                        " The file name of `{text}` gives no key: rename the file to give it one."
+                    ),
+                };
+                format!(
+                    "Paths are not accepted: doc(action=\"find\", rel_path=\"...\") returns the \
+                     key of the document at a path.{named}"
+                )
+            } else {
+                match Key::parse(&lowercase) {
+                    Ok(key) if lowercase != text => {
+                        format!("A key is lowercase: did you mean `{key}`?")
+                    }
+                    Ok(_) => "doc(action=\"find\") lists the keys.".to_string(),
+                    // K2: a stem that is no key is the name of a file no input reaches.
+                    Err(_) => format!(
+                        "doc(action=\"find\") lists the keys; a file named `{text}.md` has no \
+                         key until it is renamed."
+                    ),
                 }
-                _ => String::new(),
             };
             Err(refused(format!(
-                "`{field}` is {trimmed:?}, which is not a document key. Paths are not accepted: \
-                 doc(action=\"find\", rel_path=\"...\") returns the key of the document at a \
-                 path; a file whose name gives no key has none, so rename the file to give it \
-                 one.{did_you_mean}"
+                "`{field}` is {trimmed:?}, which is not a document key. {why}"
             )))
         }
     }
@@ -519,13 +537,41 @@ mod tests {
                 msg.contains("`id`") && msg.contains("which is not a document key"),
                 "{text}: {msg}"
             );
-            assert!(
-                msg.contains("Paths are not accepted")
-                    && msg.contains("doc(action=\"find\", rel_path=")
-                    && msg.contains("returns the key of the document at a path")
-                    && msg.contains("rename the file"),
-                "{text}: {msg}"
-            );
+            if text.ends_with(".md") {
+                assert!(
+                    msg.contains("Paths are not accepted")
+                        && msg.contains("doc(action=\"find\", rel_path=")
+                        && msg.contains("returns the key of the document at a path")
+                        && msg.contains("gives the key `conventions`"),
+                    "{text}: {msg}"
+                );
+                assert!(!msg.contains("rename"), "a keyed name: {text}: {msg}");
+            } else {
+                assert!(
+                    msg.contains("doc(action=\"find\")") || msg.contains("did you mean"),
+                    "{text}: {msg}"
+                );
+            }
+        }
+    }
+
+    /// K2: a path or a stem whose file name gives no key is refused naming the file, with the one
+    /// remedy: rename it. One line.
+    // mutation: drop the keyless arm of the path or of the stem refusal.
+    #[test]
+    fn a_name_that_gives_no_key_is_refused_naming_the_file_and_the_rename() {
+        let by_path = classify_refusal("id", "docs/Bad_Name.md");
+        assert!(
+            by_path.contains("`docs/Bad_Name.md` gives no key: rename the file"),
+            "{by_path}"
+        );
+        let by_stem = classify_refusal("id", "Bad_Name");
+        assert!(
+            by_stem.contains("a file named `Bad_Name.md` has no key until it is renamed"),
+            "{by_stem}"
+        );
+        for msg in [by_path, by_stem] {
+            assert!(!msg.contains('\n'), "{msg}");
         }
     }
 

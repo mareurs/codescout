@@ -167,7 +167,11 @@ pub(crate) fn changed_markdown(
             continue;
         };
         // The pathspec is a glob, and a case-insensitive file system matches `.MD` with it too.
-        if !rel_path.ends_with(".md") {
+        // A box's `files/` and hidden folders hold no document, committed or not (as the committed
+        // layer reads them, `scan::scanned`).
+        if !rel_path.ends_with(".md")
+            || crate::librarian::lifecycle::layout::is_box_support_path(rel_path)
+        {
             continue;
         }
         let state = if entry.status().contains(git2::Status::CONFLICTED) {

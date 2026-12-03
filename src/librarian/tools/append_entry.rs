@@ -576,27 +576,6 @@ mod tests {
         );
     }
 
-    /// The prose branch of the tool gives no key note to a ledger named by its key. A ledger whose
-    /// name gives no key has no input that names it (K2), so `id` never reaches one.
-    #[tokio::test]
-    async fn a_ledger_named_by_its_key_gets_no_key_note() {
-        let (_tmp, _root, ctx) = checkout(&[(
-            "docs/trackers/ledger-one.md",
-            "---\nkind: tracker\nentry_prefix: R\n---\n\n# Ledger\n\n## Template\n",
-        )]);
-
-        let out = call(
-            &ctx,
-            json!({"id": "ledger-one", "id_prefix": "R", "anchor_heading": "## Template",
-                   "title": "t", "body": "b"}),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(out["id"], "R-1", "{out}");
-        assert!(out.get("key_note").is_none(), "{out}");
-    }
-
     /// An opted-in checkout holding the ledger `text` whose branch tracks a bare origin, and which
     /// then commits `text` in a commit that origin has not got.
     fn ledger_with_an_unpushed_commit(text: &str) -> (tempfile::TempDir, PathBuf, ToolContext) {

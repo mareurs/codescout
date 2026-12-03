@@ -15,7 +15,6 @@ use super::{artifact::Artifact, create, update, Tool, ToolContext};
 use crate::librarian::catalog::augmentation::{self, AugmentationRow};
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::testkit::{linked_worktree, opted_in};
-use crate::librarian::lifecycle::scan::key_listings_of;
 use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::tools::testfixture::{derived_ctx, id_at, mixed_umbrella, plain};
 
@@ -84,7 +83,7 @@ fn ledger_checkout(extra: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolC
 }
 
 /// E8-1a: on a checkout whose old-catalog rows are kept (an umbrella with a member that has not
-/// opted in) the answers are the same as on a stopped one, `{key, rel_path}` after one listing, with
+/// opted in) the answers are the same as on a stopped one, `{key, rel_path}`, with
 /// a null key where the name gives none (K3: never an `id`), and no row is written.
 #[tokio::test]
 async fn create_on_the_derived_path_returns_key_and_rel_path_and_writes_no_row() {
@@ -93,7 +92,6 @@ async fn create_on_the_derived_path_returns_key_and_rel_path_and_writes_no_row()
         crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &root),
         "precondition: the checkout's rows are kept"
     );
-    let listed = key_listings_of(&root);
 
     let v = create::call(&ctx, spec("docs/specs/my-spec.md"))
         .await
@@ -101,16 +99,13 @@ async fn create_on_the_derived_path_returns_key_and_rel_path_and_writes_no_row()
     assert_eq!(sorted_keys(&v), ["key", "rel_path"], "{v}");
     assert_eq!(v["key"], json!("my-spec"));
     assert_eq!(v["rel_path"], json!("docs/specs/my-spec.md"));
-    assert_eq!(key_listings_of(&root) - listed, 1, "one listing per write");
     assert!(root.join("docs/specs/my-spec.md").is_file());
 
-    let listed = key_listings_of(&root);
     let v = create::call(&ctx, spec("docs/Spec Notes.md"))
         .await
         .unwrap();
     assert_eq!(sorted_keys(&v), ["key", "rel_path"], "{v}");
     assert_eq!(v["key"], Value::Null, "{v}");
-    assert_eq!(key_listings_of(&root), listed);
     let rows: i64 = ctx
         .catalog
         .lock()
@@ -121,8 +116,8 @@ async fn create_on_the_derived_path_returns_key_and_rel_path_and_writes_no_row()
 }
 
 /// The stopped twin of [`create_on_the_derived_path_returns_key_and_rel_path_without_id_or_abs_path`]
-/// (E6b Task 12): on a solo opted-in checkout the answers are the same, `{key, rel_path}` after one
-/// listing, with a null key where the name gives none, and no row is written.
+/// (E6b Task 12): on a solo opted-in checkout the answers are the same, `{key, rel_path}`, with a
+/// null key where the name gives none, and no row is written.
 #[tokio::test]
 async fn create_on_a_stopped_checkout_answers_alike_and_writes_no_row() {
     let (_tmp, root) = opted_in(&[]);
@@ -131,7 +126,6 @@ async fn create_on_a_stopped_checkout_answers_alike_and_writes_no_row() {
         !crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &root),
         "precondition: the checkout's rows are not kept"
     );
-    let listed = key_listings_of(&root);
 
     let v = create::call(&ctx, spec("docs/specs/my-spec.md"))
         .await
@@ -139,16 +133,13 @@ async fn create_on_a_stopped_checkout_answers_alike_and_writes_no_row() {
     assert_eq!(sorted_keys(&v), ["key", "rel_path"], "{v}");
     assert_eq!(v["key"], json!("my-spec"));
     assert_eq!(v["rel_path"], json!("docs/specs/my-spec.md"));
-    assert_eq!(key_listings_of(&root) - listed, 1, "one listing per write");
     assert!(root.join("docs/specs/my-spec.md").is_file());
 
-    let listed = key_listings_of(&root);
     let v = create::call(&ctx, spec("docs/Spec Notes.md"))
         .await
         .unwrap();
     assert_eq!(sorted_keys(&v), ["key", "rel_path"], "{v}");
     assert_eq!(v["key"], Value::Null, "{v}");
-    assert_eq!(key_listings_of(&root), listed);
     let rows: i64 = ctx
         .catalog
         .lock()
@@ -158,11 +149,10 @@ async fn create_on_a_stopped_checkout_answers_alike_and_writes_no_row() {
     assert_eq!(rows, 0, "no row");
 }
 
-/// A sub-project's create resolves `rel_path` below the project, names the file relative to the
-/// git root, and counts the key's holders over the git root, the top level git can list; the
-/// project folder, which git would refuse, is never listed.
+/// A sub-project's create resolves `rel_path` below the project and names the file relative to the
+/// git root.
 #[tokio::test]
-async fn create_in_a_sub_project_lists_the_git_root_and_reports_a_git_root_relative_path() {
+async fn create_in_a_sub_project_reports_a_git_root_relative_path() {
     let (_tmp, root) = opted_in(&[]);
     let sub = root.join("sub");
     std::fs::create_dir_all(&sub).unwrap();
@@ -175,20 +165,59 @@ async fn create_in_a_sub_project_lists_the_git_root_and_reports_a_git_root_relat
         },
         &[],
     );
-    let (at_root, at_sub) = (key_listings_of(&root), key_listings_of(&sub));
 
     let v = create::call(&ctx, spec("docs/guide.md")).await.unwrap();
     assert_eq!(sorted_keys(&v), ["key", "rel_path"], "{v}");
     assert_eq!(v["rel_path"], json!("sub/docs/guide.md"), "{v}");
     assert_eq!(v["key"], json!("guide"), "{v}");
-    assert_eq!(
-        (
-            key_listings_of(&root) - at_root,
-            key_listings_of(&sub) - at_sub
-        ),
-        (1, 0),
-        "the git root is listed once, the project folder never"
+}
+
+/// A create is not refused when git cannot list the checkout (its index is not an index): the
+/// result names the file by its key and path (K3: no listing runs, so none can fail).
+// mutation: make `written_names` run a git listing and refuse on its error.
+#[tokio::test]
+async fn a_create_in_a_checkout_git_cannot_list_succeeds_and_names_the_key() {
+    let (_tmp, root) = opted_in(&[]);
+    let ctx = derived_ctx(plain(&root), &[]);
+    std::fs::write(root.join(".git/index"), b"not an index").unwrap();
+    assert!(
+        crate::librarian::lifecycle::scan::list_checkout_paths(&root).is_err(),
+        "precondition: git cannot list the checkout"
     );
+
+    let v = create::call(&ctx, spec("docs/x.md")).await.unwrap();
+    assert_eq!(v, json!({"key": "x", "rel_path": "docs/x.md"}), "{v}");
+    assert!(root.join("docs/x.md").is_file());
+}
+
+/// A plain create lands, and is named by its key and path, where git does not list it: a path git
+/// ignores (while one listed file holds the key, and while none does) and a path inside a nested
+/// repository (while one listed file holds the key).
+#[tokio::test]
+async fn a_create_git_does_not_list_succeeds_and_names_the_key() {
+    let (_tmp, root) = opted_in(&[("docs/x.md", "# x\n"), ("ignored/.gitignore", "*.md\n")]);
+    let nested = root.join("nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    crate::librarian::derived::testkit::git(&nested, &["init", "--quiet"]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    for (rel, key) in [
+        ("ignored/x.md", "x"),
+        ("ignored/lonely.md", "lonely"),
+        ("nested/x.md", "x"),
+    ] {
+        let v = create::call(&ctx, spec(rel))
+            .await
+            .unwrap_or_else(|e| panic!("{rel}: {e:#}"));
+        assert!(
+            !crate::librarian::lifecycle::scan::list_checkout_paths(&root)
+                .unwrap()
+                .contains(&rel.to_owned()),
+            "precondition: git does not list {rel}"
+        );
+        assert_eq!(v, json!({"key": key, "rel_path": rel}), "{rel}: {v}");
+        assert!(root.join(rel).is_file(), "{rel}");
+    }
 }
 
 /// `update` names no path (so the guide router keeps it on `librarian`): `{key, updated}` (K3: no

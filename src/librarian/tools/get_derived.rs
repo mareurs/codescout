@@ -14,7 +14,7 @@ use anyhow::Result;
 use serde_json::{json, Value};
 
 use super::derived_read::{DocNames, NodeNames};
-use super::doc_ref::{old_ids, resolve_for_read, OldIds, ReadResolution};
+use super::doc_ref::{resolve_for_read, ReadResolution};
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::query::{self, EdgeRecord, EventRecord};
@@ -75,7 +75,7 @@ pub(super) const LINKS_NOTE: &str = "links come from this checkout's derived ind
 /// The links of the document at `rel_path`, whose key is `key`, over the index `conn`: outgoing
 /// from [`query::edges_from`], incoming from [`query::edges_to`] (none for a keyless document,
 /// which no citation can name). Each item names the document at the edge's other end by `key` and
-/// `rel_path`, its old `id` only where the key cannot address it ([`NodeNames`], E4c2-R3), with
+/// `rel_path`, never a 16-hex `id` ([`NodeNames`], E4c2-R3, K3), with
 /// the edge's `rel`, `kind` and `line`; `entry_links` keeps the `entry` edges and adds `token`.
 /// `links_direction` and `links_rel` narrow both. A direction other than `out`, `in` and `both` is
 /// refused as the old path refuses it.
@@ -84,7 +84,6 @@ fn links_of(
     rel_path: &str,
     key: Option<&str>,
     q: &LinkQuery,
-    ids: &OldIds,
 ) -> Result<DerivedLinks> {
     let direction = super::get::checked_links_direction(q.direction.as_deref())?;
     let keep = |e: &EdgeRecord| q.rel.as_deref().is_none_or(|r| e.rel == r);
@@ -104,7 +103,7 @@ fn links_of(
             .filter(keep)
             .collect(),
     };
-    let mut names = NodeNames::new(conn, ids)?;
+    let mut names = NodeNames::new(conn)?;
     let mut item = |other: &str, e: &EdgeRecord, with_token: bool| -> Result<Value> {
         let mut obj = names.object(other)?;
         obj.insert("rel".into(), json!(e.rel));
@@ -226,16 +225,12 @@ pub(super) async fn subject(
         .is_empty();
     let augmentation = query::augmentation_of(&fresh.conn, &target.rel_path)?;
     let links = match links {
-        Some(q) => {
-            let ids = old_ids(ctx, project)?;
-            Some(links_of(
-                &fresh.conn,
-                &target.rel_path,
-                document.key.as_deref(),
-                q,
-                &ids,
-            )?)
-        }
+        Some(q) => Some(links_of(
+            &fresh.conn,
+            &target.rel_path,
+            document.key.as_deref(),
+            q,
+        )?),
         None => None,
     };
     let row = ArtifactRow {

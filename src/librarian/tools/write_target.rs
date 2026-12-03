@@ -53,14 +53,10 @@ pub(crate) struct WriteTarget {
 
 impl WriteTarget {
     /// The names a derived write's answer gives this document (E4c2-R3, R6, E6b-R26): its `key`
-    /// and `rel_path` ([`super::written_names`], asked with no catalog lock held: it may run git);
-    /// the index's names when no managed root holds the file.
-    pub(crate) fn names(
-        &self,
-        ctx: &ToolContext,
-        project: &CurrentProject,
-    ) -> super::derived_read::DocNames {
-        super::written_names(ctx, project, &self.abs_path, false).unwrap_or_else(|| {
+    /// and `rel_path` ([`super::written_names`]); the index's names when no managed root holds the
+    /// file.
+    pub(crate) fn names(&self, ctx: &ToolContext) -> super::derived_read::DocNames {
+        super::written_names(ctx, &self.abs_path).unwrap_or_else(|| {
             super::derived_read::DocNames::new(self.rel_path.clone(), self.key.clone())
         })
     }
@@ -383,6 +379,11 @@ mod tests {
         );
         assert!(by_path.contains("rename the file"), "{by_path}");
         assert!(!by_path.contains('\n'), "one line: {by_path}");
+        let by_stem = refusal(&ctx, "Bad_Name").await;
+        assert!(
+            by_stem.contains("`Bad_Name.md` has no key until it is renamed"),
+            "{by_stem}"
+        );
         let by_hex = refusal(&ctx, &id_at(&root, "docs/Bad_Name.md")).await;
         assert_eq!(
             by_hex,

@@ -597,7 +597,7 @@ async fn call_derived(
 
     // K3: the answer names the document by its key, never by a 16-hex id.
     let mut out = json!({"updated": true});
-    out["key"] = match super::written_names(ctx, project, &target.abs_path, false) {
+    out["key"] = match super::written_names(ctx, &target.abs_path) {
         Some(names) => json!(names.key),
         None => json!(target.key),
     };

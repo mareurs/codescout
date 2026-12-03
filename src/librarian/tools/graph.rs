@@ -67,7 +67,7 @@ fn derived_graph(
     rels: Option<&[String]>,
     include_events: bool,
 ) -> Result<Value> {
-    let mut names = NodeNames::new(conn, ids)?;
+    let mut names = NodeNames::new(conn)?;
     let mut visited: HashSet<String> = HashSet::from([subject.to_owned()]);
     let mut order: Vec<String> = vec![subject.to_owned()];
     let mut queue: VecDeque<(String, usize)> = VecDeque::from([(subject.to_owned(), 0)]);
@@ -109,12 +109,7 @@ fn derived_graph(
     let mut nodes: Vec<Value> = Vec::with_capacity(order.len());
     for rel_path in &order {
         let doc = names.names(rel_path)?;
-        let mut node = json!({"node_type": "artifact", "key": doc.key});
-        // K3: where the key cannot name the document, its path does.
-        if doc.needs_id {
-            node["rel_path"] = json!(rel_path);
-        }
-        nodes.push(node);
+        nodes.push(json!({"node_type": "artifact", "key": doc.key}));
     }
 
     if include_events {

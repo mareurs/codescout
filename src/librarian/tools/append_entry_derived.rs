@@ -245,15 +245,7 @@ fn append_prose(
     if !forms.is_empty() {
         out["cites"] = json!(forms);
     }
-    if section_written {
-        if let Some(note) = entry_section::ledger_key_note(
-            &crate::util::fs::to_forward_slash(&target.abs_path),
-            &token,
-        ) {
-            out["key_note"] = json!(note);
-        }
-    }
-    name_ledger(ctx, project, target, &mut out);
+    name_ledger(ctx, target, &mut out);
     Ok(out)
 }
 
@@ -318,15 +310,10 @@ fn write_ledger(ctx: &ToolContext, path: &std::path::Path, label: &str, text: &s
         .map_err(|e| entry_write_failed(e, path, label, true, ALLOCATOR))
 }
 
-/// Name the ledger in `out` by `key` and `rel_path` ([`WriteTarget::names`]; asked with no catalog
-/// lock held, it may run git). K3: never by a 16-hex id.
-pub(super) fn name_ledger(
-    ctx: &ToolContext,
-    project: &CurrentProject,
-    target: &WriteTarget,
-    out: &mut Value,
-) {
-    let names = target.names(ctx, project);
+/// Name the ledger in `out` by `key` and `rel_path` ([`WriteTarget::names`]). K3: never by a
+/// 16-hex id.
+pub(super) fn name_ledger(ctx: &ToolContext, target: &WriteTarget, out: &mut Value) {
+    let names = target.names(ctx);
     out["key"] = json!(names.key);
     out["rel_path"] = json!(names.rel_path);
 }

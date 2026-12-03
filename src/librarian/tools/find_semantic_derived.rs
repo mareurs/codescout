@@ -1571,6 +1571,55 @@ mod tests {
         }
     }
 
+    /// A semantic umbrella find gives a `retrieve` hint only for a hit a call in the session's
+    /// checkout reaches by its key: a hit in member `beta` keyed `plan`, while the session's own
+    /// repository `alpha` also holds `plan`, gets none (`doc(get, id="plan")` would read alpha's);
+    /// alpha's own `plan` gets one.
+    // mutation: give the hint by the bare key whatever `foreign`.
+    #[tokio::test]
+    async fn an_umbrella_hit_of_another_repository_gets_no_retrieve_hint() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = base_of(&tmp);
+        let text = |word: &str| {
+            md(
+                "plan",
+                "active",
+                "A",
+                &format!("## W-1 — one\n\n{word} one\n"),
+            )
+        };
+        let (ta, tb) = (text("alpha"), text("beta"));
+        let roots = vec![
+            member(&base, "alpha", "alpha", &[("docs/plan.md", ta.as_str())]),
+            member(&base, "beta", "beta", &[("docs/plan.md", tb.as_str())]),
+        ];
+        let (a, b) = (Double::l2(), Double::l2());
+        stage_at(&a, &roots[0], "docs/plan.md", 0.2).await;
+        stage_at(&b, &roots[1], "docs/plan.md", 0.1).await;
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), None);
+
+        let v = semantic(&ctx, json!({"scope": "umbrella"})).await;
+        let by_repo = |repo: &str| {
+            items(&v)
+                .iter()
+                .find(|i| i["repo"] == repo && i["matched"]["entry_token"] == "W-1")
+                .unwrap_or_else(|| panic!("an entry hit of {repo}: {v}"))
+                .clone()
+        };
+        let beta = by_repo("beta");
+        assert_eq!(beta["key"], "plan", "{beta}");
+        assert!(
+            beta["matched"].get("retrieve").is_none(),
+            "another repository's `plan` is not the session's: {beta}"
+        );
+        let alpha = by_repo("alpha");
+        assert_eq!(
+            alpha["matched"]["retrieve"],
+            json!("doc(action=\"get\", id=\"plan\", heading=\"W-1\")"),
+            "{alpha}"
+        );
+    }
+
     /// E7e-1 R5: a member that has not opted in is skipped by a semantic umbrella call, named in
     /// `hints.not_opted_in`; the opted-in members' stores answer, the skipped member's is not asked,
     /// and the page is not `partial`.

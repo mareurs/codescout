@@ -63,8 +63,7 @@ pub trait DocDoor: Send + Sync {
     fn root(&self) -> &Path;
 
     /// Writes the `anchors` of the decision `id` names, replacing the list the file holds, and
-    /// answers `{"id" | "key", "rel_path", "anchors": <count>}`. `id` is the entry's key (or the
-    /// hex id the `create` answer gives a document no key addresses). The one seam that writes
+    /// answers `{"key", "rel_path", "anchors": <count>}`. `id` is the entry's key. The one seam that writes
     /// the reserved frontmatter key `anchors`: the JSON of [`DocDoor::call`] refuses it as a
     /// field, and no public parameter is added for it. The default refuses, so a route that does
     /// not implement it (the memory route) cannot write anchors; only the command-line door does,

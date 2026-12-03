@@ -124,14 +124,15 @@ fn opted_in_session(ctx: &ToolContext, root: &std::path::Path) -> ToolContext {
 /// Helper: create an artifact through `writer` (an opted-in session of the checkout at `root`) and
 /// return its id: the hash of its path, which its old-catalog row carries. A derived create names
 /// the document by its key.
+/// Creates the document and returns its key, the name every later call takes (H1).
 async fn create_artifact(
     writer: &ToolContext,
-    root: &std::path::Path,
+    _root: &std::path::Path,
     rel_path: &str,
     kind: &str,
     title: &str,
 ) -> String {
-    create::call(
+    let created = create::call(
         writer,
         json!({
             "repo": "r",
@@ -143,7 +144,10 @@ async fn create_artifact(
     )
     .await
     .expect("artifact_create should succeed");
-    codescout::librarian::ids::artifact_id_from_abs(&root.join(rel_path))
+    created["key"]
+        .as_str()
+        .expect("a created document has a key")
+        .to_string()
 }
 
 // PARKED until E8: the reads below go through `ctx`, which has no project and reads the old

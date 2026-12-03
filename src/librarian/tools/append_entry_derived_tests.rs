@@ -676,9 +676,8 @@ async fn an_unresolvable_path_cite_is_refused_with_the_cite_by_path_hint() {
 }
 
 /// An opted-in checkout whose old catalog holds the row the indexer makes for each file, the params
-/// ledger augmented. Returns the temp dir, the root, the context, the slug of `tasks` and its
-/// `entry_cite` source.
-fn cite_checkout() -> (tempfile::TempDir, PathBuf, ToolContext, String) {
+/// ledger augmented. Returns the temp dir, the root and the context.
+fn cite_checkout() -> (tempfile::TempDir, PathBuf, ToolContext) {
     let tasks = tasks_text(false);
     let files = [
         (LEDGER, plain_ledger()),
@@ -689,12 +688,8 @@ fn cite_checkout() -> (tempfile::TempDir, PathBuf, ToolContext, String) {
     let borrowed: Vec<(&str, &str)> = files.iter().map(|(r, t)| (*r, t.as_str())).collect();
     let (tmp, root) = opted_in(&borrowed);
     let cat = Catalog::open_in_memory().unwrap();
-    let mut slug = String::new();
     for (rel, _) in &files {
-        let s = index_row(&cat, &root, rel);
-        if *rel == TASKS {
-            slug = s;
-        }
+        index_row(&cat, &root, rel);
     }
     augmentation::upsert(
         &cat,
@@ -712,14 +707,14 @@ fn cite_checkout() -> (tempfile::TempDir, PathBuf, ToolContext, String) {
         super::derived_checkout_for_write(&ctx).is_ok(),
         "precondition: the checkout has opted in"
     );
-    (tmp, root, ctx, slug)
+    (tmp, root, ctx)
 }
 
 /// R23: on a checkout whose old rows are all there, each accepted cite form (a key, a path suffix)
 /// gives its grammar text in the `**Cites:**` line and the call leaves the old catalog as it was.
 #[tokio::test]
 async fn each_accepted_cite_form_gives_its_grammar_text_and_writes_no_row() {
-    let (_tmp, root, ctx, _slug) = cite_checkout();
+    let (_tmp, root, ctx) = cite_checkout();
     let snapshot = catalog_snapshot(&ctx, &root);
 
     let out = append(

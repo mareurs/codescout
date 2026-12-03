@@ -174,9 +174,10 @@ struct KeyRewrite {
 /// rewritten.
 ///
 /// **A key is not unique** (`rel_path_for` is not injective). The rewrite is withheld, with the
-/// reason, when another document still holds the old key (its citers name THAT document and are
-/// right as they stand) or already holds the new one (every converted citation would become
-/// ambiguous). The two paths of the move itself are not "another document".
+/// reason, when another document already holds the new key (every converted citation would become
+/// ambiguous). The old key cannot be held by another document: the move resolved it to one (K2);
+/// another listed file with it is a link or a file that is not UTF-8, which no citation reaches.
+/// The two paths of the move itself are not "another document".
 ///
 /// **Candidates are every markdown file of the checkout that lies in the key space**, whatever its
 /// name: a file whose name is no valid key holds no key but can still cite one. A committed entry
@@ -282,14 +283,10 @@ fn rewrite_key_citations(
         {
             continue;
         }
+        // Another listed file with the old key is no document of the index: the move resolved the
+        // old key to one document (K2), so it is a link or a file that is not UTF-8, which no
+        // citation resolves to. It withholds nothing.
         match key_of(path) {
-            Ok(k) if k.as_str() == old => {
-                out.skipped = Some(format!(
-                    "the old key `{old}` still names `{path}`, so `[[{old}]]` citations resolve \
-                     there and none was rewritten"
-                ));
-                return out;
-            }
             Ok(k) if k.as_str() == new => {
                 out.skipped = Some(format!(
                     "the new key `{new}` already names `{path}`, so a citation re-pointed to it \
@@ -1377,8 +1374,8 @@ mod tests {
     }
 
     /// A committed entry file of a box (`files/<key>/*.md`) cites like any other markdown, so a move
-    /// that changes the key rewrites it; the move answer already names it among the citing files. A
-    /// local entry file
+    /// that changes the key rewrites it; the move answer already names it among the citing files. It
+    /// holds no key: an attachment whose name is the old key withholds nothing. A local entry file
     /// (`.hidden/`) is never rewritten, because the rewritten files are staged and a local file is
     /// never committed.
     #[tokio::test]
@@ -1389,6 +1386,13 @@ mod tests {
         let local = format!("{box_dir}/.hidden/2026-01-01-k/local.md");
         write_citer(&tmp, &notes, "See [[2026-09-13-example-bug]].\n");
         write_citer(&tmp, &local, "See [[2026-09-13-example-bug]].\n");
+        // A capture of the box named like the key: no document of the index (a box support path),
+        // so it neither blocks the move by key nor withholds the rewrite.
+        write_citer(
+            &tmp,
+            &format!("{box_dir}/files/2026-01-01-k/2026-09-13-example-bug.md"),
+            "A capture named like the key.\n",
+        );
 
         let result = move_to(
             &ctx,

@@ -444,7 +444,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         time_scope: a.time_scope,
         extra: &a.extra,
         body_for_checks: &body,
-        key_is_unique: false,
     };
     let mut result = write_new(ctx, project, art).await?;
     if kind == "tracker" {
@@ -552,11 +551,6 @@ pub(super) struct NewArtifact<'a> {
     /// The body the content checks (`reject_body_leading_frontmatter`, the project requirements)
     /// read.
     pub body_for_checks: &'a str,
-    /// The caller has already refused every other holder of the document's key (`check_key`: the
-    /// lifecycle entry and collection creates), so the derived-path result counts no holders. A
-    /// parallel create can pass the same check (the check comes before the write):
-    /// docs/issues/2026-11-14-lifecycle-create-checks-key-uniqueness-then-writes-so-parallel-creates-can-share-a-key.md
-    pub key_is_unique: bool,
 }
 
 /// Write one new document into `project`'s checkout: the one write path of `doc(action="create")`,
@@ -566,8 +560,7 @@ pub(super) struct NewArtifact<'a> {
 /// The file is written alone ([`write_new_derived`], E6b-R24, E8-1a). Returns `{"key", "rel_path"}`:
 /// `rel_path` is relative to the first managed root that holds the file (the git root in an
 /// ordinary session; see `written_location`) and `key` is the file's key, `null` when its name and
-/// the key space give none; `id` is there only where the key cannot address the file
-/// (`written_names`, E4c2-R6).
+/// the key space give none (`written_names`, E4c2-R6); never a 16-hex `id` (K3).
 pub(super) async fn write_new(
     ctx: &ToolContext,
     project: &crate::librarian::current_project::CurrentProject,
@@ -579,7 +572,6 @@ pub(super) async fn write_new(
     // passed it and became `a/../../escaped.md` one line later.
     let rel_path = crate::librarian::util::normalize_rel_path(&art.rel_path);
     validate_rel_path(&rel_path)?;
-    let key_is_unique = art.key_is_unique;
     let full = base_dir.join(&rel_path);
     if full.exists() {
         // No refusal names an absolute path (E4a-R10).
@@ -664,7 +656,7 @@ pub(super) async fn write_new(
     // row exists. Measured: `rel_path = ".codescout/project.toml"` was written.
     crate::config::protected_files::check_write_shown(&full, &content, &rel_path)
         .map_err(|msg| anyhow::anyhow!(msg))?;
-    write_new_derived(ctx, project, &full, &rel_path, &content, key_is_unique)
+    write_new_derived(ctx, project, &full, &rel_path, &content)
 }
 
 /// The write of [`write_new`] (E6b-R24, E8-1a), once every refusal that needs no row has run: the
@@ -678,7 +670,6 @@ fn write_new_derived(
     full: &std::path::Path,
     rel_path: &str,
     content: &str,
-    key_is_unique: bool,
 ) -> Result<Value> {
     let below_git_root = full
         .strip_prefix(&project.git_root)
@@ -700,9 +691,9 @@ fn write_new_derived(
         ));
     }
 
-    // Asked after the write (the names may run git): neither answer can refuse it.
-    let names = super::written_names(ctx, project, full, key_is_unique)
-        .unwrap_or_else(|| super::derived_read::DocNames::new(below_git_root, None).unsure());
+    // Asked after the write: neither answer can refuse it.
+    let names = super::written_names(ctx, full)
+        .unwrap_or_else(|| super::derived_read::DocNames::new(below_git_root, None));
     let mut out = serde_json::Map::new();
     names.put(&mut out);
     Ok(Value::Object(out))
@@ -2042,7 +2033,6 @@ mod tests {
             time_scope: None,
             extra,
             body_for_checks: "the body",
-            key_is_unique: false,
         }
     }
 

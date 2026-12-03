@@ -487,7 +487,7 @@ impl Violation {
     /// [`DocNames`] and the old id (`OldIds::id_for`) to the three naming fields (E4d-R3).
     /// `path` is the repo-relative `rel_path`, `key` the document's key (`None` when the file
     /// name gives none), and `artifact_id` the old id exactly where
-    /// [`DocNames::needs_id`] says the key cannot address the document: a key `None`, shared
+    /// [`DocNames::session_key`] says the key cannot address the document: a key `None`, shared
     /// ([`DocNames::shared`]), of another repository ([`DocNames::foreign`]) or unconfirmed
     /// ([`DocNames::unsure`]).
     ///
@@ -501,7 +501,7 @@ impl Violation {
     ) -> Self {
         let mut row = Self::new(
             check,
-            names.needs_id.then(|| old_id.to_owned()),
+            names.session_key().is_none().then(|| old_id.to_owned()),
             names.rel_path.clone(),
             detail,
         );

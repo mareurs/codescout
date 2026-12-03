@@ -752,13 +752,13 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 });
                 // `key` (`null` when the file name gives none) and the `rel_path` relative to
                 // the item's own checkout (E4c1-R4); no `abs_path` and no 16-hex `id` (K3).
+                // `shared`: another document holds the key, so at least two do.
+                let holders = if derived.shared { 2 } else { 1 };
+                let names = super::derived_read::DocNames::new(derived.rel_path, derived.key)
+                    .shared(holders)
+                    .foreign(derived.foreign);
                 if let Some(obj) = item.as_object_mut() {
-                    // `shared`: another document holds the key, so at least two do.
-                    let holders = if derived.shared { 2 } else { 1 };
-                    super::derived_read::DocNames::new(derived.rel_path, derived.key)
-                        .shared(holders)
-                        .foreign(derived.foreign)
-                        .put(obj);
+                    names.put(obj);
                 }
                 if derived.uncommitted {
                     item["uncommitted"] = json!(true);
@@ -835,11 +835,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                     // it survives every edit above it — which is exactly the class
                     // of change that breaks a line number. Cheap, too: no title
                     // text, so this is ~55 chars whatever the entry is called.
-                    // Named by the item's key (K3); a document with no key has no input that
-                    // names it, so it gets no recovery action.
-                    if let (Some(tok), Some(name)) =
-                        (&chunk.entry_token, super::derived_read::reference_of(&item))
-                    {
+                    // Named by the item's key (K3), and only where a call in the session's checkout
+                    // reaches this one document by it: a keyless or shared-key document, and one
+                    // of another repository, gets no recovery action.
+                    if let (Some(tok), Some(name)) = (&chunk.entry_token, names.session_key()) {
                         item["matched"]["retrieve"] = json!(format!(
                             "doc(action=\"get\", id=\"{name}\", heading=\"{tok}\")"
                         ));

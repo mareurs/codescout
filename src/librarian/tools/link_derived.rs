@@ -120,7 +120,7 @@ pub(super) async fn call(ctx: &ToolContext, project: &CurrentProject, a: &Args) 
     // catalog lock is held.
     Ok(match superseded {
         Some(dst) => {
-            let names = dst.names(ctx, project);
+            let names = dst.names(ctx);
             let mut superseded = serde_json::Map::new();
             superseded.insert("status".into(), json!("superseded"));
             superseded.insert("previous_status".into(), json!(dst.row.status));
@@ -138,7 +138,7 @@ pub(super) async fn call(ctx: &ToolContext, project: &CurrentProject, a: &Args) 
             } else {
                 json!({"ok": true, "text_twin": text_twin})
             };
-            name_answer(&src.names(ctx, project), out)
+            name_answer(&src.names(ctx), out)
         }
     })
 }

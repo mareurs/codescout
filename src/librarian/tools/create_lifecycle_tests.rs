@@ -183,17 +183,14 @@ async fn collection_takes_an_address_and_refuses_a_bare_name_two_boxes_hold() {
 }
 
 /// The entry's result names it by `{collection, key, rel_path}` (E4c2-R6), with no `abs_path` and,
-/// the key being unique by construction (`check_key` refused any holder), no `id`, and the call
-/// asks `key_holders_in_checkout` nothing. The checkout is stopped, so no old-catalog row is
+/// no `id` (K3). The checkout is stopped, so no old-catalog row is
 /// written ([`creates_an_entry_from_the_schema_and_template`] has the row).
 #[tokio::test]
-async fn a_lifecycle_entry_create_on_the_derived_path_lists_nothing_and_drops_id() {
+async fn a_lifecycle_entry_create_on_the_derived_path_names_no_id() {
     use crate::librarian::derived::testkit::opted_in;
-    use crate::librarian::lifecycle::scan::key_listings_of;
     let readme = ledger();
     let (_tmp, root) = opted_in(&[(README, readme.as_str())]);
     let ctx = derived_ctx(plain(&root), &[]);
-    let listed = key_listings_of(&root);
 
     let v = call(&ctx, pick_x(json!({}))).await.unwrap();
 
@@ -204,11 +201,6 @@ async fn a_lifecycle_entry_create_on_the_derived_path_lists_nothing_and_drops_id
     assert_eq!(v["collection"], json!("d"));
     assert_eq!(v["key"], json!(pick_x_key()));
     assert_eq!(v["rel_path"], json!(rel));
-    assert_eq!(
-        key_listings_of(&root),
-        listed,
-        "an entry create lists nothing"
-    );
     let text = std::fs::read_to_string(root.join(&rel)).unwrap();
     let (fm, body) = frontmatter::parse(&text).unwrap();
     let fm = fm.unwrap();
@@ -221,13 +213,12 @@ async fn a_lifecycle_entry_create_on_the_derived_path_lists_nothing_and_drops_id
 /// A lifecycle create into a folder git ignores: nothing refuses it (`load_collection` walks the
 /// folder, `check_key` compares listed paths only), and the new file is not listed, so its key
 /// addresses nothing; the result names it by `key` and `rel_path` all the same, never by a 16-hex
-/// `id` (K3). The ignore rules are asked in process, so the
-/// create still lists nothing. Entries are ignored by a name pattern here (the readme is listed),
-/// the collection by its folder.
+/// `id` (K3). Entries are ignored by a name pattern here (the readme is listed), the collection by
+/// its folder.
 #[tokio::test]
-async fn a_lifecycle_create_into_a_folder_git_ignores_names_no_id_and_lists_nothing() {
+async fn a_lifecycle_create_into_a_folder_git_ignores_succeeds_and_names_no_id() {
     use crate::librarian::derived::testkit::opted_in;
-    use crate::librarian::lifecycle::scan::{key_listings_of, list_checkout_paths};
+    use crate::librarian::lifecycle::scan::list_checkout_paths;
     let sorted_keys = |v: &Value| {
         let mut keys: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
         keys.sort_unstable();
@@ -240,22 +231,15 @@ async fn a_lifecycle_create_into_a_folder_git_ignores_names_no_id_and_lists_noth
         ("docs/boxes/d/d/.gitignore", "2*.md\n"),
     ]);
     let ctx = derived_ctx(plain(&root), &[]);
-    let listed = key_listings_of(&root);
     let v = call(&ctx, pick_x(json!({}))).await.unwrap();
     assert!(
         !list_checkout_paths(&root).unwrap().contains(&pick_x_rel()),
         "precondition: git does not list the entry"
     );
     assert_eq!(sorted_keys(&v), ["collection", "key", "rel_path"], "{v}");
-    assert_eq!(
-        key_listings_of(&root),
-        listed,
-        "an entry create lists nothing"
-    );
 
     let (_tmp, root) = opted_in(&[("docs/boxes/.gitignore", "work/frictions/\n")]);
     let ctx = derived_ctx(plain(&root), &[]);
-    let listed = key_listings_of(&root);
     let v = call(&ctx, new_ledger(ledger_schema())).await.unwrap();
     assert!(
         !list_checkout_paths(&root)
@@ -263,13 +247,8 @@ async fn a_lifecycle_create_into_a_folder_git_ignores_names_no_id_and_lists_noth
             .contains(&NEW_README.to_owned()),
         "precondition: git does not list the readme"
     );
-    // The readme names its own collection (as the entry above does), whatever `id` says.
+    // The readme names its own collection (as the entry above does).
     assert_eq!(sorted_keys(&v), ["collection", "key", "rel_path"], "{v}");
-    assert_eq!(
-        key_listings_of(&root),
-        listed,
-        "a collection create lists nothing"
-    );
 }
 
 #[tokio::test]
@@ -721,17 +700,15 @@ async fn a_collection_is_made_beside_its_scripts_folder_and_refused_beside_any_o
 }
 
 /// The readme's result is `{key, rel_path, collection}` (E4c2-R6), the entry made in it at once
-/// names its path by `rel_path` and not `abs_path`, and neither call asks
-/// `key_holders_in_checkout`. The checkout is stopped, so neither call writes a row
+/// names its path by `rel_path` and not `abs_path`. The checkout is stopped, so neither call writes
+/// a row
 /// ([`creates_a_ledger_collection_that_load_collection_reads`] has the row).
 #[tokio::test]
 async fn creates_a_ledger_collection_that_load_collection_reads_on_the_derived_path() {
     use crate::librarian::derived::testkit::opted_in;
     use crate::librarian::lifecycle::collection::load_collection_dir;
-    use crate::librarian::lifecycle::scan::key_listings_of;
     let (_tmp, root) = opted_in(&[]);
     let ctx = derived_ctx(plain(&root), &[]);
-    let listed = key_listings_of(&root);
 
     let v = call(&ctx, new_ledger(ledger_schema())).await.unwrap();
 
@@ -764,11 +741,6 @@ async fn creates_a_ledger_collection_that_load_collection_reads_on_the_derived_p
     assert!(
         entry["rel_path"].as_str().unwrap().contains(NEW_DIR),
         "{entry}"
-    );
-    assert_eq!(
-        key_listings_of(&root),
-        listed,
-        "lifecycle creates list nothing"
     );
 }
 
