@@ -120,17 +120,9 @@ fn opted_in_session(ctx: &ToolContext, root: &std::path::Path) -> ToolContext {
     )
 }
 
-/// Helper: create an artifact through `writer` (an opted-in session of the checkout at `root`) and
-/// return its id: the hash of its path, which its old-catalog row carries. A derived create names
-/// the document by its key.
-/// Creates the document and returns its key, the name every later call takes (H1).
-async fn create_artifact(
-    writer: &ToolContext,
-    _root: &std::path::Path,
-    rel_path: &str,
-    kind: &str,
-    title: &str,
-) -> String {
+/// Create a document through `writer` (an opted-in session) and return its key, the name every
+/// later call takes (H1).
+async fn create_artifact(writer: &ToolContext, rel_path: &str, kind: &str, title: &str) -> String {
     let created = create::call(
         writer,
         json!({
@@ -174,8 +166,8 @@ async fn timemachine_full_chain() {
     // newer than the `reviewed` event written with it and the document read `stale`. The test
     // `a_plain_document_reads_stale_after_its_review_known_wrong` below pins that answer.
     let writer = opted_in_session(&ctx, &root);
-    let tracker_id = create_artifact(&writer, &root, "CLAUDE.md", "tracker", "Pivot Tracker").await;
-    let spec_id = create_artifact(&writer, &root, "spec.md", "spec", "Design Spec").await;
+    let tracker_id = create_artifact(&writer, "CLAUDE.md", "tracker", "Pivot Tracker").await;
+    let spec_id = create_artifact(&writer, "spec.md", "spec", "Design Spec").await;
 
     // -----------------------------------------------------------------------
     // 1. note event on tracker → assert event_id returned
@@ -643,7 +635,7 @@ async fn timemachine_full_chain() {
     //     → ALSO creates artifact_link rel=supersedes from foo→spec.
     //     Verify by querying artifact_links tool.
     // -----------------------------------------------------------------------
-    let foo_id = create_artifact(&writer, &root, "foo.md", "tracker", "Foo Tracker").await;
+    let foo_id = create_artifact(&writer, "foo.md", "tracker", "Foo Tracker").await;
 
     event_create::call(
         &writer,
@@ -702,7 +694,7 @@ async fn a_plain_document_reads_stale_after_its_review_known_wrong() {
     let root = std::fs::canonicalize(tmp.path()).unwrap();
     let ctx = mk_ctx(root.clone());
     let writer = opted_in_session(&ctx, &root);
-    let id = create_artifact(&writer, &root, "plain.md", "spec", "Plain Spec").await;
+    let id = create_artifact(&writer, "plain.md", "spec", "Plain Spec").await;
 
     event_create::call(
         &writer,

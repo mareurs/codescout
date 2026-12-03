@@ -16,16 +16,9 @@
 //! (2026-09-09)** — see the struct doc comment below for why a scoped-out tally and a
 //! query that narrows its own fetch are mutually exclusive at one call site.
 //!
-//! **2026-09-09 review, round 2 (Critical 1 / Important 1):** the first cut of
-//! `admit` tallied by root only, with no record of WHICH check refused the row.
-//! That was silently wrong the moment a second call site existed: this module's
-//! only consumer at the time (`abs_path_outside_managed_roots`, inside
-//! `scan_artifact_paths`) got its scoped-out rows folded into
-//! `row_checks_scoped_by_project` — a map whose hint text names seven entirely
-//! different checks — instead of into `outside_roots_by_project` /
-//! `outside_roots_scoped_by_project`, the pair that check actually belongs to.
-//! `scoped_out` is now keyed by check name first, so each caller folds only its
-//! own check's contribution into its own destination map.
+//! `admit` tallies each refusal by the check that refused the row, then by root: `scoped_out` is
+//! keyed by check name first, so each caller folds only its own check's contribution into its own
+//! destination map (2026-09-09 review, round 2).
 //!
 //! Two modules share the name `scope` in this tool. `src/librarian/tools/scope.rs`
 //! (imported here as `shared_scope`) is the tool-wide `Scope` enum plus
@@ -78,11 +71,10 @@ pub(super) struct DoctorScope {
     /// `unwrap()`.
     roots: Vec<PathBuf>,
     /// Rows refused by [`Self::admit`], tallied first by CHECK NAME then by
-    /// [`super::project_group`] root. Keyed by check because Ruling
-    /// 17's per-check aggregates (`outside_roots_by_project`,
-    /// `entry_validity_scoped_by_project`, `cited_prefix_scoped_by_project`,
-    /// ...) are each one check's own map — a flat root->count total cannot
-    /// feed more than one of them without silently attributing one check's
+    /// [`super::project_group`] root. Keyed by check because Ruling 17's per-check aggregates
+    /// (`row_checks_scoped_by_project`, `entry_validity_scoped_by_project`,
+    /// `cited_prefix_scoped_by_project`) are each a map of their own checks: a flat root->count
+    /// total cannot feed more than one of them without silently attributing one check's
     /// drop to another (2026-09-09 review, Important 1). A caller reads its
     /// own check's sub-map via `scoped_out().get(check)` and folds it into
     /// that check's own destination — never into a shared map built for a

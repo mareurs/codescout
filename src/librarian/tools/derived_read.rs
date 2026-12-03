@@ -69,12 +69,10 @@ fn sole_holder(conn: &Connection, form: &str) -> Result<Option<String>> {
 /// stands for, in the one string a follow-up call takes as `id` (E4c2-R3): the item's `id` when it
 /// is a non-empty string, else its `key` when that is a non-empty string, else `None`.
 ///
-/// An object a derived read emits carries `id` only where the key cannot address the document
-/// ([`DocNames`]), and one of the old path carries `id` always, so this gives the key wherever a
-/// derived read let the key address the document, and the id elsewhere. A consumer that names a
-/// document reads this and keeps no `["id"]` of its own. It applies to an object that names a
-/// document, not to an `id` that is an entry token, an event id or an observation id (E4c2 Global
-/// Constraints).
+/// A derived read carries no 16-hex `id` (K3), so for its objects this gives the key. A consumer
+/// that names a document reads this and keeps no `["id"]` of its own. It applies to an object that
+/// names a document, not to an `id` that is an entry token, an event id or an observation id (E4c2
+/// Global Constraints).
 pub(crate) fn reference_of(item: &serde_json::Value) -> Option<String> {
     ["id", "key"]
         .iter()
@@ -88,9 +86,8 @@ pub(crate) fn reference_of(item: &serde_json::Value) -> Option<String> {
 /// document at its `rel_path` ([`old_id_for`], E4c2-R4). `None` when it has neither an `id` nor a
 /// `rel_path`, or the session has no project.
 ///
-/// For a caller that reads or writes the old catalog (`audit_doc_refs`: a
-/// tracker's augmentation lives there) and so needs the hex id even when the item names the
-/// document by its key. [`reference_of`] is for a caller that only passes the name on.
+/// For `audit_doc_refs`, whose tracker handle is that id even when the item names the document by
+/// its key. [`reference_of`] is for a caller that only passes the name on.
 pub(crate) fn old_id_of_item(
     ctx: &ToolContext,
     item: &serde_json::Value,
@@ -116,9 +113,10 @@ pub(crate) fn old_id_of_item(
 /// 16-hex `id` (K3).
 ///
 /// Whether the key names the document alone in its own checkout: not when (a) the key is `None`
-/// ([`DocNames::new`]) or (b) another document of that checkout holds it ([`DocNames::shared`]). A key that names it alone addresses it from
-/// the session only when the document is the session's own repository's ([`DocNames::foreign`]).
-/// "Addressable" is judged against the derived index, which the reads resolve over.
+/// ([`DocNames::new`]) or (b) another document of that checkout holds it ([`DocNames::shared`]).
+/// A key that names it alone addresses it from the session only when the document is the
+/// session's own repository's ([`DocNames::foreign`]). "Addressable" is judged against the
+/// derived index, which the reads resolve over.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DocNames {
     pub key: Option<String>,
@@ -342,7 +340,7 @@ mod tests {
 
     /// `put` inserts `key` and `rel_path` and removes `abs_path` and `id` (K3), shared or keyless
     /// alike; every other field stays.
-    // mutation: `put` keeps `abs_path`; `put` keeps `id` where `needs_id`.
+    // mutation: `put` keeps `abs_path`; `put` keeps `id` for a shared or keyless document.
     #[test]
     fn put_drops_abs_path_and_id_whatever_the_key() {
         use serde_json::json;

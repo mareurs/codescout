@@ -5379,8 +5379,8 @@ mod tests {
         );
         // Task 6: `unexported_count` is now scoped to the current project's
         // repo root — without one, the seeded row's own insert audit row has
-        // nothing to be counted against (no scope means no pending count,
-        // same degradation as `move_candidates` just above it). Root the
+        // nothing to be counted against (no scope means no pending count).
+        // Root the
         // fixture at the seeded artifact's own parent directory so it
         // resolves as this repo's row, same as `ctx_rooted_at` elsewhere in
         // this module.
@@ -5920,17 +5920,12 @@ mod tests {
 
     /// A context whose session is the opted-in checkout at `root`
     /// ([`opt_in_in_place`](crate::librarian::tools::testfixture::opt_in_in_place)), reading
-    /// derived, in an umbrella that keeps the checkout's old-catalog rows (E6b-R18), so the
-    /// row-upkeep checks run on it; its old catalog is `cat`. The doctor tests that seed catalog
-    /// rows run on this (E7e-5): `doctor` reads no catalog row of a context with no checkout.
+    /// derived; its old catalog is `cat`, the fixture store the direct-scan tests seed.
     pub(super) fn checkout_ctx(cat: Catalog, root: &std::path::Path) -> ToolContext {
         opt_in_in_place(root);
         TestToolContextBuilder::new(cat)
             .with_current_project(std::sync::Arc::new(
                 crate::librarian::tools::testfixture::plain(root),
-            ))
-            .with_umbrellas(crate::librarian::tools::testfixture::rows_kept_umbrella(
-                root,
             ))
             .build()
     }
@@ -12972,7 +12967,7 @@ root = "work/elsewhere/ghost"
             v.len(),
             1,
             "no active project must mean NO scoping — report everything, not an empty \
-         worklist, matching how call() degrades detect_move_candidates: {v:#?}"
+         worklist: {v:#?}"
         );
         let scoped_out = ds
             .scoped_out()
@@ -13066,10 +13061,8 @@ root = "work/elsewhere/ghost"
     /// what the caller actually asked. There is no error, no refusal, and no mention of
     /// the artifact.
     ///
-    /// That silence is what turns a wrong remedy into an invisible one:
-    /// `sidecar_shape_drift` prescribes this very fix for a case whose sidecar exists by
-    /// the check's own precondition, and the reader gets a clean exit and no repair.
-    /// Making the skip legible is the mechanism half of that bug — it reports the
+    /// That silence is what turns a wrong remedy into an invisible one: a reader whose sidecar
+    /// already exists gets a clean exit and no repair. Making the skip legible is the mechanism half of that bug — it reports the
     /// no-op whether or not anyone suspected one.
     #[tokio::test]
     async fn an_already_exported_artifact_is_reported_as_skipped_not_silently_omitted() {

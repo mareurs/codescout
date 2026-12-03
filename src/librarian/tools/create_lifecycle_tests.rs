@@ -233,6 +233,9 @@ async fn a_lifecycle_create_into_a_folder_git_ignores_succeeds_and_names_no_id()
         "precondition: git does not list the entry"
     );
     assert_eq!(sorted_keys(&v), ["collection", "key", "rel_path"], "{v}");
+    assert_eq!(v["collection"], json!("d"), "{v}");
+    assert_eq!(v["key"], json!(pick_x_key()), "{v}");
+    assert_eq!(v["rel_path"], json!(pick_x_rel()), "{v}");
 
     let (_tmp, root) = opted_in(&[("docs/boxes/.gitignore", "work/frictions/\n")]);
     let ctx = derived_ctx(plain(&root), &[]);
@@ -245,6 +248,9 @@ async fn a_lifecycle_create_into_a_folder_git_ignores_succeeds_and_names_no_id()
     );
     // The readme names its own collection (as the entry above does).
     assert_eq!(sorted_keys(&v), ["collection", "key", "rel_path"], "{v}");
+    assert_eq!(v["collection"], json!("work/frictions"), "{v}");
+    assert_eq!(v["key"], json!("work-frictions"), "{v}");
+    assert_eq!(v["rel_path"], json!(NEW_README), "{v}");
 }
 
 #[tokio::test]

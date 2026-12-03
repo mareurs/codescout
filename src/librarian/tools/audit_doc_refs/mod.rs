@@ -1015,9 +1015,9 @@ fn build_tracked_dirs(repo_root: &std::path::Path) -> std::collections::HashSet<
 async fn ensure_default_tracker(ctx: &ToolContext) -> Result<(String, String)> {
     let tracker_rel_path = "docs/trackers/doc-ref-audit.md";
 
-    // Check if tracker already exists in catalog — search by path suffix. A failed find fails the
-    // upsert: read as "no tracker", `create` would refuse the existing file, or a missing row
-    // would start the issues' history from nothing.
+    // Look the tracker up by path suffix. A failed find fails the upsert: read as "no tracker",
+    // `create` would refuse the existing file, or a missing row would start the issues' history
+    // from nothing.
     let find_args = json!({
         "action": "find",
         "filter": { "rel_path": { "contains": tracker_rel_path } },
@@ -1057,8 +1057,7 @@ async fn ensure_default_tracker(ctx: &ToolContext) -> Result<(String, String)> {
     // refusal is the answer and nothing, not even the directory, has been written.
     let created = crate::librarian::tools::create::call(ctx, create_args).await?;
     std::fs::create_dir_all(&trackers_dir)?;
-    // The tracker's augmentation lives in the old catalog, so the scan needs the old id, which the
-    // result names (or the path it gives yields, once the derived path leaves `id` out).
+    // The handle the caller passes on: the result's `id`, or the one its `rel_path` gives.
     let id =
         crate::librarian::tools::derived_read::old_id_of_item(ctx, &created)?.ok_or_else(|| {
             anyhow::anyhow!(

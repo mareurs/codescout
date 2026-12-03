@@ -48,12 +48,12 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 /// The graph of the document at `subject` over the derived index `conn` (E4b2-R12): breadth-first
 /// along its resolved edges to `depth`, outgoing only, a document visited once whatever the cycle.
 ///
-/// A node is a document, `{node_type, key, id?}`: its `key` (`null` when it has none), and its old
-/// id only where the key cannot address it (E4c2-R3: no key, or a key another document of the
-/// checkout holds). An edge's `src` and `dst` name each end by the reference that end's node shows
-/// ([`DocNames::reference`], E4c2-R7), and its `rel` is the stored one (`cites` for an unlabelled
-/// citation), which `rels` filters; the same (src, dst, rel) is listed once, however often the
-/// document cites it. The walk joins on the old ids; only what is emitted is a reference.
+/// A node is a document, `{node_type, key}`: its `key` (`null` when it has none), never a 16-hex id
+/// (K3). An edge's `src` and `dst` name each end by [`DocNames::reference`] (E4c2-R7: the key where
+/// it names the document alone in its checkout, else the `rel_path`), and its `rel` is the stored
+/// one (`cites` for an unlabelled citation), which `rels` filters; the same (src, dst, rel) is
+/// listed once, however often the document cites it. The walk joins on the old ids; only what is
+/// emitted is a reference.
 /// `unresolved` totals the citations that did not resolve in the documents whose edges the walk
 /// read, so a document at the frontier (a node whose edges were not followed) adds nothing.
 /// With `include_events` each visited document adds its event sections as nodes, whose

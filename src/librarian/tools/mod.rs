@@ -386,9 +386,8 @@ pub(crate) fn entry_status_refusal(remedy: &str) -> anyhow::Error {
 /// A path reduced to a form that can be compared across the two spellings
 /// Windows hands us for the same location.
 ///
-/// The catalog stores `abs_path` forward-slash-normalized and verbatim-prefixed
-/// (`//?/C:/Users/...`) — `doctor`'s `check_backslash` actively enforces the
-/// forward slashes. `current_project`, canonicalized at the adapter boundary,
+/// A stored path can be forward-slash-normalized and verbatim-prefixed (`//?/C:/Users/...`,
+/// [`crate::util::fs::RepoPath`]), while `current_project`, canonicalized at the adapter boundary,
 /// holds the native spelling (`\\?\C:\Users\...`). Rust's Windows prefix parser
 /// only recognizes the backslash form, so the first path has no prefix
 /// component at all while the second parses as `VerbatimDisk('C')` — and
