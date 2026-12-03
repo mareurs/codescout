@@ -66,17 +66,11 @@
 //! deletion, but a defensive check would catch FK-constraint disabled
 //! corruption).
 //!
-//! The default scan is read-only. An opt-in `fix=prune_missing` mode (with a
-//! required `root=` argument) prunes every `artifact` + `commits` row anchored
-//! under a dead/renamed repo root — cascade-safe through codescout's own
-//! (vec0-linked) connection, which a bare `sqlite3` CLI cannot do (7ca71bf7).
+//! The default scan is read-only. The one opt-in `fix`, `export_augmentations`, writes a
+//! committed sidecar for each augmentation in scope; it is a dry run until `confirm=true`.
 //! Output is a JSON report with `violations` + `summary` (per-check counts,
 //! plus `total` / `defects` / `informational` — `defects` is the one a gate
-//! acts on); a
-//! fix run returns `pruned` counts instead.
-//!
-//! `fix=prune_missing` prunes a dead root like any other: a dry run first,
-//! `confirm=true` to write. A `worktree_registration` row of the root stays.
+//! acts on); a fix run returns its own counts instead.
 
 use std::path::{Path, PathBuf};
 
@@ -535,8 +529,6 @@ struct Args {
     fix: Option<String>,
     confirm: bool,
     root: Option<String>,
-    old_root: Option<String>,
-    new_root: Option<String>,
     limit: Option<usize>,
     offset: Option<usize>,
 }
@@ -750,22 +742,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         )
     })?;
 
-    // Opt-in mutation: prune catalog rows under a dead/renamed repo root.
-    // Default (no `fix`) stays read-only.
+    // Opt-in mutation: export augmentation sidecars. Default (no `fix`) stays read-only.
     if let Some(fix) = args.fix.as_deref() {
-        // `old_root` is the self-documenting name the move-candidate hint
-        // and validate_rehome_request's own error text both surface;
-        // `root` is accepted as a fallback for back-compat and remains
-        // the only name prune_missing callers use.
-        let old_root_arg = args.old_root.as_deref().or(args.root.as_deref());
-        return run_fix(
-            ctx,
-            fix,
-            old_root_arg,
-            args.new_root.as_deref(),
-            args.confirm,
-        )
-        .await;
+        return run_fix(ctx, fix, args.root.as_deref(), args.confirm).await;
     }
 
     // A report reads the checkout's derived index, so a call with no current project is refused
@@ -1109,7 +1088,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let now_ms = chrono::Utc::now().timestamp_millis();
     let cutoff = crate::librarian::catalog::gc::visibility_cutoff_ms(&cat.conn, now_ms)?;
     let hidden_rows = crate::librarian::catalog::gc::hidden_count(&cat.conn, cutoff)?;
-    let grace = crate::librarian::catalog::gc::grace_days(&cat.conn)?;
     let (slugs_with, slugs_without) =
         crate::librarian::catalog::artifact::slug_coverage(&cat.conn)?;
 
@@ -1486,19 +1464,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 .to_string(),
         );
     }
-    if hidden_rows > 0 {
-        hint_parts.push(format!(
-            "{hidden_rows} row(s) hidden as missing (>{grace}d). Run librarian(action=\"doctor\", fix=\"prune_missing\") to remove, or doctor(fix=\"rehome\", old_root, new_root) to migrate a moved repo."
-        ));
-    }
-    if let Some(c) = candidates.first() {
-        hint_parts.push(format!(
-            "possible repo move detected ({} -> {}). Run {} to migrate.",
-            c.old_root,
-            c.new_root,
-            rehome_call(&c.old_root, &c.new_root)
-        ));
-    }
     if let Some(n) = declared_roots_health
         .get("missing")
         .and_then(Value::as_u64)
@@ -1713,86 +1678,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     Ok(report)
 }
 
-/// `doctor(fix="rehome", old_root=<old>, new_root=<new>)`, the call a move-candidate hint tells the
-/// caller to run. Both roots are paths the catalog holds, so each is written as a JSON string
-/// literal ([`crate::util::text::json_quote`]): a `"` or `\` in a directory name written between
-/// two raw quotes ends the literal early or starts an escape.
-fn rehome_call(old_root: &str, new_root: &str) -> String {
-    format!(
-        "doctor(fix=\"rehome\", old_root={}, new_root={})",
-        crate::util::text::json_quote(old_root),
-        crate::util::text::json_quote(new_root)
-    )
-}
-
-/// Validate a `prune_missing` request without touching the catalog. Returns the
-/// validated dead-root path, or a `RecoverableError` for an unsupported fix, a
-/// missing/relative root, or a root that still exists (a live root's rows are
-/// not orphans — per-file deletions belong to reindex's walk, not a bulk prune).
-fn validate_prune_request<'a>(fix: &str, root: Option<&'a str>) -> Result<&'a std::path::Path> {
-    if fix != "prune_missing" {
-        return Err(LibrarianRecoverableError::new(format!(
-            "unknown fix '{fix}' — supported: prune_missing (requires root=<absolute path of the dead/renamed repo root>)"
-        )));
-    }
-    let root = root.ok_or_else(|| {
-        LibrarianRecoverableError::new(
-            "fix=prune_missing requires root=<absolute path of the dead/renamed repo root to prune>",
-        )
-    })?;
-    let root_path = std::path::Path::new(root);
-    if !root_path.is_absolute() {
-        return Err(LibrarianRecoverableError::new(format!(
-            "root must be an absolute path, got '{root}'"
-        )));
-    }
-    if root_path.exists() {
-        return Err(LibrarianRecoverableError::new(format!(
-            "root '{root}' still exists on disk — prune_missing only removes rows under a dead/renamed root; nothing pruned"
-        )));
-    }
-    Ok(root_path)
-}
-
-/// Validate a `rehome` request without touching the catalog. Returns the
-/// validated `(old_root, new_root)` path pair, or a `RecoverableError` for a
-/// missing/relative `old_root`/`new_root`, an `old_root` that still exists
-/// on disk (rehome only migrates rows from a path that is gone — a live
-/// root's rows are not orphans), or a `new_root` that does not exist (rehoming
-/// onto a missing directory would leave the catalog pointing at nothing).
-fn validate_rehome_request<'a>(
-    old_root: Option<&'a str>,
-    new_root: Option<&'a str>,
-) -> Result<(std::path::PathBuf, std::path::PathBuf)> {
-    let old = old_root.ok_or_else(|| {
-        LibrarianRecoverableError::new(
-            "fix=rehome requires old_root=<absolute path of the repo's previous location>",
-        )
-    })?;
-    let new = new_root.ok_or_else(|| {
-        LibrarianRecoverableError::new(
-            "fix=rehome requires new_root=<absolute path the repo now lives at>",
-        )
-    })?;
-    let (op, np) = (std::path::Path::new(old), std::path::Path::new(new));
-    if !op.is_absolute() || !np.is_absolute() {
-        return Err(LibrarianRecoverableError::new(
-            "old_root and new_root must both be absolute paths",
-        ));
-    }
-    if op.exists() {
-        return Err(LibrarianRecoverableError::new(format!(
-            "old_root '{old}' still exists — rehome only migrates rows from a path that is gone"
-        )));
-    }
-    if !np.exists() {
-        return Err(LibrarianRecoverableError::new(format!(
-            "new_root '{new}' does not exist — cannot rehome onto a missing directory"
-        )));
-    }
-    Ok((op.to_path_buf(), np.to_path_buf()))
-}
-
 /// Write a committed sidecar for every augmented artifact under `scope_root` that has none,
 /// and stamp the artifact's `expects_augmentation:` to name it.
 ///
@@ -1941,9 +1826,8 @@ fn export_augmentation_sidecars(
             continue;
         }
         if let Err(e) = sidecar::write(&sidecar_abs, &doc) {
-            // One unwritable file must not abandon the rest of the sweep — the same
-            // reasoning as `repair_frontmatter_id`, and it matters more here because the
-            // rows this is rescuing may exist nowhere else.
+            // One unwritable file must not abandon the rest of the sweep, and it matters
+            // here because the rows this is rescuing may exist nowhere else.
             failed.push(json!({ "path": abs_path, "error": format!("{e:#}") }));
             continue;
         }
@@ -1982,404 +1866,66 @@ fn stamp_augmentation_declaration(
     Ok(())
 }
 
-/// Opt-in catalog repair: `prune_missing` removes every row anchored under a
-/// dead/renamed repo `root`; `rehome`, `repair_frontmatter_id`, `mint_slugs` and
-/// `export_augmentations` are the other four. Each is a dry run until `confirm=true`.
-async fn run_fix(
-    ctx: &ToolContext,
-    fix: &str,
-    root: Option<&str>,
-    new_root: Option<&str>,
-    confirm: bool,
-) -> Result<Value> {
-    match fix {
-        "prune_missing" => {
-            let cat = ctx.catalog.lock();
-            match root {
-                Some(_) => {
-                    // Single-root path. Like every other fix it is a dry run until
-                    // `confirm=true`; the batch arm below has always honoured that.
-                    let root_path = validate_prune_request(fix, root)?;
-                    let root_str = root_path.to_string_lossy();
-                    if !confirm {
-                        let (artifact_rows, commit_rows) = count_dead_root(&cat.conn, root_path)?;
-                        let out = json!({
-                            "fix": "prune_missing", "mode": "dry_run",
-                            "root": root_str,
-                            "would_prune": { "artifact_rows": artifact_rows, "commit_rows": commit_rows },
-                            "hint": "re-run with confirm=true to prune these rows",
-                        });
-                        drop(cat);
-                        return Ok(out);
-                    }
-                    let (artifact_rows, commit_rows) = prune_dead_root(&cat.conn, root_path)?;
-                    let out = json!({
-                        "fix": "prune_missing", "mode": "applied",
-                        "root": root_str,
-                        "pruned": { "artifact_rows": artifact_rows, "commit_rows": commit_rows },
-                    });
-                    drop(cat);
-                    Ok(out)
-                }
-                None => {
-                    // Batch mode over all doctor-identified dead roots.
-                    let dead_roots = derive_dead_roots(&cat.conn)?;
-                    if !confirm {
-                        let mut rows = Vec::new();
-                        let (mut ta, mut tc) = (0usize, 0usize);
-                        for r in &dead_roots {
-                            let (a, c) = count_dead_root(&cat.conn, r)?;
-                            ta += a;
-                            tc += c;
-                            rows.push(json!({
-                                "root": r.to_string_lossy(),
-                                "artifact_rows": a, "commit_rows": c,
-                            }));
-                        }
-                        return Ok(json!({
-                            "fix": "prune_missing", "mode": "dry_run",
-                            "dead_roots": rows,
-                            "totals": { "roots": dead_roots.len(), "artifact_rows": ta, "commit_rows": tc },
-                            "hint": "re-run with confirm=true to prune these rows",
-                        }));
-                    }
-                    let mut results = Vec::new();
-                    let (mut ta, mut tc) = (0usize, 0usize);
-                    for r in &dead_roots {
-                        let (a, c) = prune_dead_root(&cat.conn, r)?;
-                        ta += a;
-                        tc += c;
-                        results.push(json!({
-                            "root": r.to_string_lossy(),
-                            "artifact_rows": a, "commit_rows": c,
-                        }));
-                    }
-                    Ok(json!({
-                        "fix": "prune_missing", "mode": "applied",
-                        "pruned": results,
-                        "totals": { "artifact_rows": ta, "commit_rows": tc },
-                    }))
-                }
-            }
-        }
-        // Sweep-all WITHIN ONE ROOT, dry-run by default. Reuses `mv`'s repair so the
-        // invariant has exactly one implementation: a move writes the new id going
-        // forward, this rewrites the ones written before that shipped. BL-23.
-        //
-        // The scope is mandatory because this fix WRITES and the catalog is
-        // machine-global. Measured on a live dry-run before this guard existed: 207
-        // files across FIVE unrelated repositories (backend-kotlin, eduplanner-ui,
-        // two southpole projects, claude-plugins), only ~90 of them the active
-        // project's. `prune_missing` and `rehome` are root-scoped for the same
-        // reason. "Sweep-all" means don't make me name each artifact — not cross
-        // into another repository.
-        "repair_frontmatter_id" => {
-            let scope_root = match root {
-                Some(r) => std::path::PathBuf::from(r),
-                None => match ctx.current_project.as_deref() {
-                    Some(cp) => cp.git_root.clone(),
-                    None => {
-                        return Err(LibrarianRecoverableError::new(
-                            "fix=repair_frontmatter_id needs a scope — activate a project, \
-                             or pass root=<repo root>. The catalog spans every repo indexed \
-                             on this machine, and this fix rewrites files.",
-                        ))
-                    }
-                },
-            };
-            let roots = [scope_root.clone()];
-            let stale: Vec<Violation> = {
-                let cat = ctx.catalog.lock();
-                scan_frontmatter_id_mismatches(
-                    &crate::librarian::read_door::ReadDoor::new(super::managed_roots(ctx)),
-                    &cat.conn,
-                )?
-            }
-            .into_iter()
-            // Component-boundary containment, the same predicate
-            // `abs_path_outside_managed_roots` uses — a prefix match would let
-            // `/repo-backup` pass as `/repo`.
-            .filter(|v| super::containing_root(&roots, std::path::Path::new(&v.path)).is_some())
-            .collect();
-            if !confirm {
-                return Ok(json!({
-                    "fix": "repair_frontmatter_id", "mode": "dry_run",
-                    "root": scope_root.to_string_lossy(),
-                    "files": stale.iter()
-                        .map(|v| json!({ "path": v.path, "detail": v.detail }))
-                        .collect::<Vec<_>>(),
-                    "totals": { "files": stale.len() },
-                    "hint": "re-run with confirm=true to rewrite these frontmatter ids. \
-                             Only files under `root` are touched; pass root=<other repo> to sweep another.",
-                }));
-            }
-            let mut repaired = Vec::new();
-            let mut failed = Vec::new();
-            for v in &stale {
-                // `artifact_id` is always Some for this check — it is built from the
-                // catalog row — but a default beats an unwrap in a repair loop.
-                let id = v.artifact_id.clone().unwrap_or_default();
-                // `repair_frontmatter_id` SKIPS a link rather than failing (a move's rename has
-                // already happened, so it cannot abort), which this loop would read as a repair.
-                // Refuse here so a link is reported under `failed`, not `repaired`.
-                if let Err(err) = crate::librarian::util::refuse_write_through_symlink(
-                    std::path::Path::new(&v.path),
-                ) {
-                    failed.push(json!({ "path": v.path, "error": format!("{err:#}") }));
-                    continue;
-                }
-                match super::mv::repair_frontmatter_id(
-                    std::slice::from_ref(&scope_root),
-                    std::path::Path::new(&v.path),
-                    &id,
-                    None,
-                ) {
-                    Ok(_) => repaired.push(json!({ "path": v.path, "id": id })),
-                    // One unwritable file must not abandon the rest of the sweep.
-                    Err(err) => failed.push(json!({ "path": v.path, "error": format!("{err:#}") })),
-                }
-            }
-            Ok(json!({
-                "fix": "repair_frontmatter_id", "mode": "applied",
-                "root": scope_root.to_string_lossy(),
-                "repaired": repaired,
-                "failed": failed,
-                "totals": { "files": repaired.len(), "failed": failed.len() },
-            }))
-        }
-        "rehome" => {
-            let cat = ctx.catalog.lock();
-            let (old, new) = validate_rehome_request(root, new_root)?;
-            let plan = crate::librarian::catalog::gc::plan_rehome(&cat.conn, &old, &new)?;
-            if plan.rows.is_empty() && plan.collisions.is_empty() {
-                return Err(LibrarianRecoverableError::new(format!(
-                    "no catalog rows found under old_root '{}'",
-                    old.display()
-                )));
-            }
-            if !confirm {
-                return Ok(json!({
-                    "fix": "rehome", "mode": "dry_run",
-                    "old_root": old.to_string_lossy(), "new_root": new.to_string_lossy(),
-                    "artifact_rows": plan.rows.len(),
-                    "commit_rows": plan.commit_rows,
-                    "collisions": plan.collisions,
-                    "hint": "re-run with confirm=true to migrate these rows (ids + history preserved)",
-                }));
-            }
-            let stats = crate::librarian::catalog::gc::apply_rehome(&cat.conn, &plan)?;
-            let commit_rows = crate::librarian::catalog::gc::rehome_commits(&cat.conn, &old, &new)?;
-            Ok(json!({
-                "fix": "rehome", "mode": "applied",
-                "old_root": old.to_string_lossy(), "new_root": new.to_string_lossy(),
-                "migrated": { "artifact_rows": stats.artifact_rows, "commit_rows": commit_rows,
-                              "skipped_collisions": stats.skipped_collisions },
-            }))
-        }
-        "mint_slugs" => {
-            // Layer 3a of the Statement spec: `entry_cite.src_slug` FKs
-            // `artifact(slug)`, so an entry-grain edge can only exist for a source
-            // that has a slug — and slugs are minted lazily on first
-            // `append_entry(cites=…)`. Measured 2026-08-20: 2 of 4106 rows had one.
-            //
-            // NOT scoped to a root, unlike `repair_frontmatter_id`: that one writes
-            // FILES in whatever repo it sweeps, while this writes only machine-local
-            // catalog rows. One deterministic corpus-wide pass also makes assignment a
-            // pure function of (corpus, already-minted slugs) rather than of which
-            // repo happened to run it first — and a slug is immutable once set, so
-            // that ordering is permanent.
-            let cat = ctx.catalog.lock();
-            let minted =
-                crate::librarian::catalog::artifact::mint_missing_slugs(&cat.conn, confirm)?;
-            let (with, without) = crate::librarian::catalog::artifact::slug_coverage(&cat.conn)?;
-            drop(cat);
-
-            // Sampled like `abs_path_outside_managed_roots`: the full list is ~4000
-            // rows and would bury the response. `totals` counts every one, and the
-            // elision is announced rather than applied silently.
-            const SAMPLE: usize = 10;
-            let sample: Vec<Value> = minted
-                .iter()
-                .take(SAMPLE)
-                .map(|m| json!({ "path": m.abs_path, "slug": m.slug }))
-                .collect();
-            let elided = minted.len().saturating_sub(sample.len());
-            Ok(json!({
-                "fix": "mint_slugs",
-                "mode": if confirm { "applied" } else { "dry_run" },
-                "minted": minted.len(),
-                "sample": sample,
-                "elided": elided,
-                "slug_coverage": { "with_slug": with, "without_slug": without },
-                "hint": if confirm {
-                    "slugs are immutable once minted — a re-run mints only rows still missing one."
-                } else {
-                    "dry run: the mint ran and was rolled back, so these are the exact slugs \
-                     confirm=true would assign. Re-run with confirm=true to keep them."
-                },
-            }))
-        }
-        // Scope is mandatory for the same reason `repair_frontmatter_id`'s is: this WRITES
-        // and the catalog is machine-global. "Sweep-all" means don't make me name each
-        // artifact — not cross into another repository.
-        "export_augmentations" => {
-            let scope_root = match root {
-                Some(r) => std::path::PathBuf::from(r),
-                None => match ctx.current_project.as_deref() {
-                    Some(cp) => cp.git_root.clone(),
-                    None => {
-                        return Err(LibrarianRecoverableError::new(
-                            "fix=export_augmentations needs a scope — activate a project, \
-                             or pass root=<repo root>. The catalog spans every repo indexed \
-                             on this machine, and this fix writes files.",
-                        ))
-                    }
-                },
-            };
-            let (exported, failed, skipped) = {
-                let cat = ctx.catalog.lock();
-                export_augmentation_sidecars(&cat, &scope_root, confirm)?
-            };
-            Ok(json!({
-                "fix": "export_augmentations",
-                "mode": if confirm { "applied" } else { "dry_run" },
-                "root": scope_root.to_string_lossy(),
-                "exported": exported,
-                "failed": failed,
-                "skipped": skipped,
-                "totals": {
-                    "exported": exported.len(),
-                    "failed": failed.len(),
-                    "skipped": skipped.len(),
-                },
-                // The all-skipped arm comes FIRST because it is the one a misled reader
-                // actually lands on: `sidecar_shape_drift` used to send them here, and
-                // every one of its findings has a sidecar on disk by that check's own
-                // precondition. Explaining the no-op where it happens beats explaining it
-                // in a finding they may never re-read.
-                "hint": if exported.is_empty() && !skipped.is_empty() {
-                    "Nothing written: every augmented artifact in scope already has a \
-                     declared sidecar, and this fix CREATES sidecars rather than refreshing \
-                     them. If you arrived here from sidecar_shape_drift, note that all of \
-                     its findings have a sidecar on disk — so this call could not have \
-                     repaired one. Establish which side is correct first; if it is the \
-                     catalog, delete the sidecar and re-run to republish its shape."
-                } else if confirm {
-                    "Commit docs/augmentations/ and the stamped frontmatter together — the \
-                     sidecar is only a recovery path once it is in git."
-                } else {
-                    "dry run: nothing written. Re-run with confirm=true. Run this on a \
-                     machine whose catalog still HOLDS the augmentations — it can only \
-                     export rows this catalog has."
-                },
-            }))
-        }
-        other => Err(LibrarianRecoverableError::new(format!(
-            "unknown fix '{other}' — expected 'prune_missing', 'rehome', \
-             'repair_frontmatter_id', 'mint_slugs', or 'export_augmentations'"
-        ))),
+/// Opt-in repair: `export_augmentations`, the one `fix`. A dry run until `confirm=true`. Any
+/// other value is refused in one line that names the value and the one accepted.
+async fn run_fix(ctx: &ToolContext, fix: &str, root: Option<&str>, confirm: bool) -> Result<Value> {
+    if fix != "export_augmentations" {
+        return Err(LibrarianRecoverableError::new(format!(
+            "unknown fix '{fix}': the one fix is 'export_augmentations'"
+        )));
     }
-}
-
-/// Delete every catalog row anchored under a dead repo `root`: `artifact` rows
-/// whose `abs_path` is `root` or under `root/`, and `commits` rows whose
-/// `git_root` is `root` or under `root/`. Runs through codescout's own
-/// (vec0-linked, trusted-schema) connection, so the FK `ON DELETE CASCADE`s
-/// (augmentation / links / events / chunks) and the `artifact_vec_v2` cascade
-/// trigger they reach all fire — a bare `sqlite3` CLI cannot (7ca71bf7). Returns (artifact_rows,
-/// commit_rows) removed.
-///
-/// The match is EXACT ([`crate::librarian::util::path_at_or_under_sql`]), not `LIKE`: `LIKE`
-/// without `ESCAPE` read `_` and `%` in the dead root as wildcards and ignored ASCII case, so
-/// pruning `/gone/my_app` deleted the rows (with their cascaded history) of the LIVE
-/// `/gone/myXapp` and `/gone/MY_APP`.
-fn prune_dead_root(conn: &rusqlite::Connection, root: &std::path::Path) -> Result<(usize, usize)> {
-    let (root_fwd, under) = crate::librarian::util::root_and_prefix(
-        crate::util::fs::RepoPath::from_path(root).as_str(),
-    );
-    let artifact_rows = conn.execute(
-        &format!(
-            "DELETE FROM artifact WHERE {}",
-            crate::librarian::util::path_at_or_under_sql("abs_path", "?1", "?2")
-        ),
-        rusqlite::params![root_fwd, under],
-    )?;
-    let commit_rows = conn.execute(
-        &format!(
-            "DELETE FROM commits WHERE {}",
-            crate::librarian::util::path_at_or_under_sql("git_root", "?1", "?2")
-        ),
-        rusqlite::params![root_fwd, under],
-    )?;
-    Ok((artifact_rows, commit_rows))
-}
-
-/// Distinct DEAD ROOTS to prune, derived from the catalog's missing rows. A
-/// missing artifact is included ONLY if its parent directory is ALSO missing (a
-/// whole subtree is gone, not a single file under a live dir — single-file
-/// deletions under a live repo are reindex's job). The dead root is the highest
-/// nonexistent ancestor whose parent still exists. Returns a sorted, de-duped list.
-fn derive_dead_roots(conn: &rusqlite::Connection) -> anyhow::Result<Vec<std::path::PathBuf>> {
-    let mut stmt = conn.prepare("SELECT abs_path FROM artifact")?;
-    let paths: Vec<String> = stmt
-        .query_map([], |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut roots = std::collections::BTreeSet::new();
-    for p in &paths {
-        let path = std::path::Path::new(p);
-        // Malformed (non-absolute) abs_path rows are abs_path_must_be_absolute's
-        // eviction job, not a dead-root: skip them so the climb never bottoms out
-        // at an empty PathBuf (whose prune WHERE would match every absolute row).
-        if !path.is_absolute() {
-            continue;
-        }
-        if path.exists() {
-            continue; // not a missing row
-        }
-        match path.parent() {
-            Some(parent) if parent.exists() => continue, // single file under a live dir
-            None => continue,
-            _ => {}
-        }
-        // Walk up to the highest nonexistent ancestor whose parent exists.
-        let mut dead = path.to_path_buf();
-        while let Some(parent) = dead.parent() {
-            if parent.exists() {
-                break;
+    // The scope is mandatory because this WRITES and the catalog is machine-global. "Sweep-all"
+    // means don't make me name each artifact, not cross into another repository.
+    let scope_root = match root {
+        Some(r) => std::path::PathBuf::from(r),
+        None => match ctx.current_project.as_deref() {
+            Some(cp) => cp.git_root.clone(),
+            None => {
+                return Err(LibrarianRecoverableError::new(
+                    "fix=export_augmentations needs a scope — activate a project, \
+                     or pass root=<repo root>. The catalog spans every repo indexed \
+                     on this machine, and this fix writes files.",
+                ))
             }
-            dead = parent.to_path_buf();
-        }
-        roots.insert(dead);
-    }
-    Ok(roots.into_iter().collect())
-}
-
-/// Read-only count of `(artifact_rows, commit_rows)` under `root`, mirroring the
-/// WHERE clauses `prune_dead_root` deletes with (the same exact predicate).
-fn count_dead_root(
-    conn: &rusqlite::Connection,
-    root: &std::path::Path,
-) -> anyhow::Result<(usize, usize)> {
-    let (root_fwd, under) = crate::librarian::util::root_and_prefix(
-        crate::util::fs::RepoPath::from_path(root).as_str(),
-    );
-    let arts: i64 = conn.query_row(
-        &format!(
-            "SELECT COUNT(*) FROM artifact WHERE {}",
-            crate::librarian::util::path_at_or_under_sql("abs_path", "?1", "?2")
-        ),
-        rusqlite::params![root_fwd, under],
-        |r| r.get(0),
-    )?;
-    let commits: i64 = conn.query_row(
-        &format!(
-            "SELECT COUNT(*) FROM commits WHERE {}",
-            crate::librarian::util::path_at_or_under_sql("git_root", "?1", "?2")
-        ),
-        rusqlite::params![root_fwd, under],
-        |r| r.get(0),
-    )?;
-    Ok((arts.max(0) as usize, commits.max(0) as usize))
+        },
+    };
+    let (exported, failed, skipped) = {
+        let cat = ctx.catalog.lock();
+        export_augmentation_sidecars(&cat, &scope_root, confirm)?
+    };
+    Ok(json!({
+        "fix": "export_augmentations",
+        "mode": if confirm { "applied" } else { "dry_run" },
+        "root": scope_root.to_string_lossy(),
+        "exported": exported,
+        "failed": failed,
+        "skipped": skipped,
+        "totals": {
+            "exported": exported.len(),
+            "failed": failed.len(),
+            "skipped": skipped.len(),
+        },
+        // The all-skipped arm comes FIRST because it is the one a misled reader
+        // actually lands on: `sidecar_shape_drift` used to send them here, and
+        // every one of its findings has a sidecar on disk by that check's own
+        // precondition. Explaining the no-op where it happens beats explaining it
+        // in a finding they may never re-read.
+        "hint": if exported.is_empty() && !skipped.is_empty() {
+            "Nothing written: every augmented artifact in scope already has a \
+             declared sidecar, and this fix CREATES sidecars rather than refreshing \
+             them. If you arrived here from sidecar_shape_drift, note that all of \
+             its findings have a sidecar on disk — so this call could not have \
+             repaired one. Establish which side is correct first; if it is the \
+             catalog, delete the sidecar and re-run to republish its shape."
+        } else if confirm {
+            "Commit docs/augmentations/ and the stamped frontmatter together — the \
+             sidecar is only a recovery path once it is in git."
+        } else {
+            "dry run: nothing written. Re-run with confirm=true. Run this on a \
+             machine whose catalog still HOLDS the augmentations — it can only \
+             export rows this catalog has."
+        },
+    }))
 }
 
 /// Group key for the `outside_roots_by_project` aggregate: the project root a
@@ -5246,38 +4792,6 @@ fn scan_premature_archive_citation(
     Ok(out)
 }
 
-/// The `frontmatter_id_mismatch` rows on their own, for `fix=repair_frontmatter_id`.
-/// Ordered by `abs_path` for the same reason [`scan_artifact_paths`] is — a stable
-/// order is what makes a reported sweep reproducible.
-///
-/// **The check-name filter is the write guard, not tidiness.** The scan's own name has
-/// always promised only the mismatch rows, but the check emitted exactly one kind, so
-/// nothing enforced it. Now that a declared non-catalog id yields
-/// `frontmatter_id_is_not_a_catalog_id`, this filter is what keeps `confirm=true` from
-/// splicing a template's `id: ADR-{NUMBER}` to a 16-hex id. Pinned by
-/// `repair_frontmatter_id_never_rewrites_a_value_that_was_never_a_catalog_id`, which
-/// reproduced that rewrite before the guard existed.
-///
-/// The second write guard lives one level up, in
-/// [`check_frontmatter_id_matches_catalog`]'s worktree-twin abstention: a shadow file whose
-/// frontmatter names its main twin never becomes a violation, so it never reaches this
-/// function or the sweep it feeds. Pinned by
-/// `repair_frontmatter_id_leaves_a_worktree_shadow_alone_and_still_sweeps_the_stale_row`.
-fn scan_frontmatter_id_mismatches(
-    door: &crate::librarian::read_door::ReadDoor,
-    conn: &rusqlite::Connection,
-) -> Result<Vec<Violation>> {
-    let mut stmt = conn.prepare("SELECT id, abs_path FROM artifact ORDER BY abs_path")?;
-    let rows: Vec<(String, String)> = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(rows
-        .iter()
-        .filter_map(|(id, abs_path)| check_frontmatter_id_matches_catalog(door, id, abs_path))
-        .filter(|v| v.check == "frontmatter_id_mismatch")
-        .collect())
-}
-
 /// Whether an `unverified:` caveat DECLARES ITSELF DISCHARGED, and is therefore not a
 /// finding.
 ///
@@ -6349,7 +5863,7 @@ pub(crate) fn refuse_unanchored_archive(
 /// measurement used the same predicate: "objects absent from the object DB, not merely
 /// unreferenced".
 ///
-/// Scoped to the active project's git root, like `fix=repair_frontmatter_id`: the catalog
+/// Scoped to the active project's git root, like `fix=export_augmentations`: the catalog
 /// spans every repo on the machine, and a SHA only means anything inside the repo that
 /// minted it. Resolving a codescout SHA against a sibling repo would report every one of
 /// them dead.
@@ -7669,8 +7183,7 @@ mod umbrella_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::{self, upsert as art_upsert};
-    use crate::librarian::catalog::worktree as reg;
+    use crate::librarian::catalog::artifact::upsert as art_upsert;
     use crate::librarian::catalog::Catalog;
     use crate::librarian::preview::row::TestArtifactRowBuilder;
     use crate::librarian::tools::testfixture::opt_in_in_place;
@@ -7901,36 +7414,6 @@ mod tests {
             err.to_string().contains("umbrella"),
             "refusal must name the umbrella requirement: {err}"
         );
-    }
-
-    /// An absolute, forward-slash-normalised root that does not exist, on any
-    /// platform.
-    ///
-    /// A literal like `"/nonexistent-root/repo"` is **not absolute on Windows** —
-    /// `Path::is_absolute` there wants a drive or UNC prefix — so a POSIX-shaped
-    /// fixture silently changes what the test exercises:
-    ///
-    /// - `validate_rehome_request` rejects it at the absolute-path gate before the
-    ///   test's actual subject runs, and
-    /// - `derive_dead_roots` skips such rows outright, by design and on purpose
-    ///   (see `derive_dead_roots_skips_non_absolute_paths` — the guard stops the
-    ///   ancestor climb bottoming out at an empty `PathBuf` whose prune `WHERE`
-    ///   would match every absolute row).
-    ///
-    /// Both are correct product behaviour, so the fixture is what has to change.
-    /// `temp_dir()` supplies a real absolute prefix everywhere; the unique suffix
-    /// keeps the path missing. Its PARENT exists, which is what makes the derived
-    /// dead root land on the suffix directory rather than climbing further.
-    /// Normalised with `RepoPath` so it concatenates cleanly with the forward-slash
-    /// `abs_path` shape the catalog stores.
-    fn dead_root(tag: &str) -> String {
-        let p = std::env::temp_dir().join(format!("codescout-nonexistent-{tag}"));
-        assert!(
-            !p.exists(),
-            "fixture root must not exist on disk: {}",
-            p.display()
-        );
-        crate::util::fs::RepoPath::from_path(&p).into_string()
     }
 
     fn seed_commit(cat: &Catalog, hash: &str, git_root: &str) {
@@ -8688,265 +8171,6 @@ mod tests {
         );
     }
 
-    /// The sweep, end to end through `call`: default scan reports, dry-run previews
-    /// without touching disk, `confirm=true` repairs every stale file in one pass.
-    ///
-    /// The `c.md` and `d.md` rows are the ones that make this test able to fail for
-    /// the right reason — a sweep that rewrote every file would repair the two stale
-    /// ones and pass a weaker assertion while silently stamping an id onto `d.md`.
-    #[tokio::test]
-    async fn repair_frontmatter_id_sweeps_the_stale_and_leaves_everything_else() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = crate::util::fs::RepoPath::from_path(tmp.path()).into_string();
-        std::fs::create_dir_all(tmp.path().join("docs")).unwrap();
-
-        let seed_file = |name: &str, fm_id: Option<&str>| -> String {
-            let body = match fm_id {
-                Some(f) => format!("---\nid: {f}\nkind: bug\nstatus: fixed\n---\n\n# {name}\n"),
-                None => format!("---\nkind: tracker\nstatus: active\n---\n\n# {name}\n"),
-            };
-            std::fs::write(tmp.path().join("docs").join(name), body).unwrap();
-            format!("{root}/docs/{name}")
-        };
-        let read =
-            |name: &str| std::fs::read_to_string(tmp.path().join("docs").join(name)).unwrap();
-
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_artifact(
-            &cat,
-            "1111111111111111",
-            &seed_file("a.md", Some("dead111111111111")),
-        );
-        seed_artifact(
-            &cat,
-            "2222222222222222",
-            &seed_file("b.md", Some("dead222222222222")),
-        );
-        seed_artifact(
-            &cat,
-            "3333333333333333",
-            &seed_file("c.md", Some("3333333333333333")),
-        );
-        seed_artifact(&cat, "4444444444444444", &seed_file("d.md", None));
-        let ctx = checkout_ctx(cat, tmp.path());
-
-        // Default scan: reports, mutates nothing.
-        let scan = call(&ctx, json!({})).await.unwrap();
-        assert_eq!(
-            scan["summary"]["by_check"]["frontmatter_id_mismatch"], 2,
-            "the check must run in the DEFAULT scan, not only under fix=. Got: {}",
-            scan["summary"]["by_check"]
-        );
-
-        // Dry run: previews, still mutates nothing. `root` scopes the sweep — the
-        // catalog is machine-global, so an unscoped write would reach other repos.
-        let scope = tmp.path().to_str().unwrap();
-        let dry = call(
-            &ctx,
-            json!({ "fix": "repair_frontmatter_id", "root": scope }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(dry["mode"], "dry_run");
-        assert_eq!(dry["totals"]["files"], 2);
-        assert!(
-            read("a.md").contains("dead111111111111"),
-            "a dry run must not write"
-        );
-
-        // Confirm: repairs both, in one sweep.
-        let applied = call(
-            &ctx,
-            json!({ "fix": "repair_frontmatter_id", "root": scope, "confirm": true }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(applied["mode"], "applied");
-        assert_eq!(applied["totals"]["files"], 2);
-
-        // Assert through the parser, not on a substring: `frontmatter::write`
-        // conservatively quotes any scalar YAML 1.1 could reinterpret, and these
-        // all-digit fixture ids come back as `id: '1111111111111111'`. A substring
-        // assertion would fail on correct output — as it did on the first run.
-        let declared = |name: &str| -> Option<String> {
-            let text = read(name);
-            crate::librarian::frontmatter::parse(&text)
-                .unwrap()
-                .0
-                .and_then(|fm| fm.id)
-        };
-        assert_eq!(declared("a.md").as_deref(), Some("1111111111111111"));
-        assert_eq!(declared("b.md").as_deref(), Some("2222222222222222"));
-        assert!(
-            read("a.md").contains("# a.md"),
-            "the body must survive the repair"
-        );
-        assert_eq!(
-            declared("c.md").as_deref(),
-            Some("3333333333333333"),
-            "an already-correct file must be left alone"
-        );
-
-        let d = read("d.md");
-        let (fm, _) = crate::librarian::frontmatter::parse(&d).unwrap();
-        assert!(
-            fm.expect("frontmatter preserved").id.is_none(),
-            "a file with no id must not gain one — stamping it would newly subject a \
-             prose tracker to the librarian guard. Got: {d:?}"
-        );
-
-        // Idempotent: a second sweep finds nothing left to do.
-        let again = call(
-            &ctx,
-            json!({ "fix": "repair_frontmatter_id", "root": scope, "confirm": true }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(again["totals"]["files"], 0);
-    }
-
-    /// The sweep WRITES, and the catalog is machine-global.
-    ///
-    /// Caught by running the dry-run for real before confirming it: on this machine
-    /// it listed **207 files across five unrelated repositories** — backend-kotlin,
-    /// eduplanner-ui, two southpole projects, claude-plugins — of which only ~90
-    /// were codescout's. An unscoped `confirm=true` would have rewritten tracked
-    /// files in repos the caller does not have open, in one call, silently.
-    ///
-    /// `prune_missing` and `rehome` are both root-scoped for exactly this reason.
-    /// "Sweep-all" means *don't make me name each artifact*, not *cross into other
-    /// repositories*.
-    #[tokio::test]
-    async fn repair_frontmatter_id_never_writes_outside_the_scoped_root() {
-        let inside = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        let mk = |dir: &std::path::Path, name: &str| -> String {
-            let p = dir.join(name);
-            std::fs::write(&p, "---\nid: deaddeaddeaddead\nkind: bug\n---\n\n# x\n").unwrap();
-            crate::util::fs::RepoPath::from_path(&p).into_string()
-        };
-        let in_path = mk(inside.path(), "in.md");
-        let out_path = mk(outside.path(), "out.md");
-
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_artifact(&cat, "1111111111111111", &in_path);
-        seed_artifact(&cat, "2222222222222222", &out_path);
-        let ctx = TestToolContextBuilder::new(cat).build();
-
-        let applied = call(
-            &ctx,
-            json!({
-                "fix": "repair_frontmatter_id",
-                "root": inside.path().to_str().unwrap(),
-                "confirm": true
-            }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            applied["totals"]["files"], 1,
-            "only the in-scope file may be rewritten, got: {applied}"
-        );
-
-        let declared = |p: std::path::PathBuf| -> Option<String> {
-            let t = std::fs::read_to_string(p).unwrap();
-            crate::librarian::frontmatter::parse(&t)
-                .unwrap()
-                .0
-                .and_then(|fm| fm.id)
-        };
-        assert_eq!(
-            declared(inside.path().join("in.md")).as_deref(),
-            Some("1111111111111111")
-        );
-        assert_eq!(
-            declared(outside.path().join("out.md")).as_deref(),
-            Some("deaddeaddeaddead"),
-            "a file in another repository must be left exactly as it was"
-        );
-    }
-
-    /// The destructive half, and the one with teeth.
-    ///
-    /// `fix=repair_frontmatter_id` filtered its rows by PATH containment and nothing
-    /// else, so `confirm=true` would splice a template's `id: ADR-{NUMBER}` to a 16-hex
-    /// id — destroying the placeholder that makes it a template, and (because a 16-hex
-    /// `id:` is one of the three things `librarian_guard` keys on) making every copy of
-    /// it guard-refused for `edit_file`.
-    ///
-    /// That is the **same harm** the existing no-`id:` abstention prevents, and its
-    /// stated reason covers this case verbatim: stamping an id newly subjects the file to
-    /// the guard. The old code simply tested the wrong predicate — "is there an `id:`
-    /// value?" rather than "is there a CATALOG id?". Note a placeholder-bearing template
-    /// is **unguarded today**, since `is_librarian_id("ADR-{NUMBER}")` is false, so this
-    /// write would have created the very condition the abstention exists to avoid.
-    ///
-    /// Isolated from `repair_frontmatter_id_sweeps_the_stale_and_leaves_everything_else`
-    /// on purpose: this rejects one class, so its fixture must be the only reason
-    /// anything is left alone. And the stale row is a **positive control** — without it
-    /// a repair that silently did nothing would pass.
-    #[tokio::test]
-    async fn repair_frontmatter_id_never_rewrites_a_value_that_was_never_a_catalog_id() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = crate::util::fs::RepoPath::from_path(tmp.path()).into_string();
-        let seed = |name: &str, fm_id: &str| -> String {
-            std::fs::write(
-                tmp.path().join(name),
-                format!("---\nid: {fm_id}\nkind: adr\n---\n\n# {name}\n"),
-            )
-            .unwrap();
-            format!("{root}/{name}")
-        };
-        let read = |name: &str| std::fs::read_to_string(tmp.path().join(name)).unwrap();
-
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_artifact(
-            &cat,
-            "1111111111111111",
-            &seed("stale.md", "dead111111111111"),
-        );
-        seed_artifact(
-            &cat,
-            "2222222222222222",
-            &seed("adr-template.md", "ADR-{NUMBER}"),
-        );
-        let ctx = TestToolContextBuilder::new(cat).build();
-
-        let applied = call(
-            &ctx,
-            json!({ "fix": "repair_frontmatter_id", "root": root, "confirm": true }),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(
-            applied["totals"]["files"], 1,
-            "only the genuinely stale catalog id may be rewritten, got: {applied}"
-        );
-        // Read through the parser, never by string match: it is authoritative about
-        // what YAML actually sees, including whatever quoting the splice emitted.
-        // Asserting a spelling the writer does not produce is its own defect.
-        let declared = |name: &str| -> Option<String> {
-            crate::librarian::frontmatter::parse(&read(name))
-                .unwrap()
-                .0
-                .and_then(|fm| fm.id)
-        };
-        assert_eq!(
-            declared("stale.md").as_deref(),
-            Some("1111111111111111"),
-            "positive control: the stale one MUST still be repaired, or this test passes \
-                 by the sweep doing nothing at all. File: {}",
-            read("stale.md")
-        );
-        assert_eq!(
-            declared("adr-template.md").as_deref(),
-            Some("ADR-{NUMBER}"),
-            "the placeholder must survive untouched. File: {}",
-            read("adr-template.md")
-        );
-    }
-
     /// A worktree shadow declares its MAIN twin's id, and that is the overlay working.
     ///
     /// The fixture asserts up front that the two ids actually differ — otherwise the
@@ -9032,85 +8256,6 @@ mod tests {
             "detail must name BOTH candidate causes (a move, and a foreign checkout/worktree), \
              not assert only one: {}",
             v.detail
-        );
-    }
-
-    /// The destructive half, end to end.
-    ///
-    /// `make_worktree_fixture` puts the worktree UNDER the main root, which is the real
-    /// layout and the whole reason the old code reached it: `containing_root` is a path
-    /// test, and a worktree passes it. So the scope filter cannot be what keeps the shadow
-    /// out here — only the abstention can.
-    ///
-    /// The stale row in the main checkout is a positive control. Without it a sweep that
-    /// silently repaired nothing would pass.
-    #[tokio::test]
-    async fn repair_frontmatter_id_leaves_a_worktree_shadow_alone_and_still_sweeps_the_stale_row() {
-        let (_tmp, main_root, worktree_root) = make_worktree_fixture();
-        std::fs::create_dir_all(main_root.join("docs")).unwrap();
-        std::fs::create_dir_all(worktree_root.join("docs")).unwrap();
-
-        let stale = main_root.join("docs/stale.md");
-        std::fs::write(
-            &stale,
-            "---\nid: dead111111111111\nkind: adr\n---\n\n# stale\n",
-        )
-        .unwrap();
-
-        let shadow = worktree_root.join("docs/plan.md");
-        let twin_id = crate::librarian::ids::artifact_id_from_abs(&main_root.join("docs/plan.md"));
-        std::fs::write(
-            &shadow,
-            format!("---\nid: {twin_id}\nkind: plan\n---\n\n# plan\n"),
-        )
-        .unwrap();
-
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_artifact(
-            &cat,
-            "1111111111111111",
-            &crate::util::fs::RepoPath::from_path(&stale).into_string(),
-        );
-        seed_artifact(
-            &cat,
-            &crate::librarian::ids::artifact_id_from_abs(&shadow),
-            &crate::util::fs::RepoPath::from_path(&shadow).into_string(),
-        );
-        let ctx = TestToolContextBuilder::new(cat).build();
-
-        let applied = call(
-            &ctx,
-            json!({
-                "fix": "repair_frontmatter_id",
-                "root": crate::util::fs::RepoPath::from_path(&main_root).into_string(),
-                "confirm": true,
-            }),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(
-            applied["totals"]["files"], 1,
-            "the shadow is inside the scope root by path, so only the abstention excludes \
-             it: {applied}"
-        );
-
-        let declared = |p: &std::path::Path| -> Option<String> {
-            crate::librarian::frontmatter::parse(&std::fs::read_to_string(p).unwrap())
-                .unwrap()
-                .0
-                .and_then(|fm| fm.id)
-        };
-        assert_eq!(
-            declared(&stale).as_deref(),
-            Some("1111111111111111"),
-            "positive control: without this the test passes on a sweep that did nothing"
-        );
-        assert_eq!(
-            declared(&shadow).as_deref(),
-            Some(twin_id.as_str()),
-            "the shadow must be untouched — a write here lands in another session's live \
-             working tree, and ships a worktree-derived id if that session commits"
         );
     }
 
@@ -12484,24 +11629,6 @@ mod tests {
         assert_eq!(health["scanned"], 1, "scanned counts files, not pointers");
     }
 
-    /// With no `root=` and no active project there is no scope to infer, and the
-    /// catalog spans every indexed repo on the machine. Refusing beats guessing:
-    /// the wrong guess here edits files in someone else's repository.
-    #[tokio::test]
-    async fn repair_frontmatter_id_refuses_when_it_cannot_tell_what_to_sweep() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let ctx = TestToolContextBuilder::new(cat).build();
-
-        let err = call(&ctx, json!({ "fix": "repair_frontmatter_id" }))
-            .await
-            .expect_err("an unscoped write sweep must be refused");
-        let msg = err.to_string();
-        assert!(
-            msg.contains("root="),
-            "the refusal must name the parameter that supplies a scope, got: {msg}"
-        );
-    }
-
     /// The check exists because `containing_root` silently failed for every
     /// catalog row on Windows (WIN-30) while every other doctor check stayed
     /// green. So this asserts the exact spellings involved, not a synthetic pair:
@@ -15169,647 +14296,6 @@ mod tests {
             .unwrap();
         assert_eq!(detail[0]["old_root"], "/gone/oldrepo");
         assert_eq!(detail[0]["new_root"], new_root);
-        assert!(
-            out["catalog_health"]["hint"]
-                .as_str()
-                .unwrap()
-                .contains("rehome"),
-            "hint must mention doctor(fix=\"rehome\", ...) when a candidate is found"
-        );
-    }
-    /// Directory names a raw `root="…"` cannot carry: `"`, `\`, `'`, a space, a tab, non-ASCII.
-    #[cfg(unix)]
-    const ROUTE_ROOT_NAMES: [&str; 6] = [
-        "q\"uote",
-        "back\\slash",
-        "sp ace it's",
-        "tab\there",
-        "e\\\"\\\\\"",
-        "a\"b\\c 'd' ünï 日本",
-    ];
-
-    /// The builder takes a `&str` that is not a directory, so this runs on every platform: the
-    /// roots read back from their JSON string literals, in every place a root is written.
-    #[test]
-    fn the_rehome_call_reads_back_to_its_roots() {
-        for (old, new) in [
-            ("/gone/plain", "/here/plain"),
-            ("/gone/q\"uote", "/here/back\\slash"),
-            ("/gone/it's a dir", "/here/tab\there"),
-            ("C:\\gone\\\"x\"", "/here/ünï€😀 日本"),
-        ] {
-            let call = rehome_call(old, new);
-            let (got_old, rest) = crate::util::text::json_string_after(&call, "old_root=");
-            assert_eq!(got_old, old, "{call}");
-            let (got_new, rest) = crate::util::text::json_string_after(rest, ", new_root=");
-            assert_eq!(got_new, new, "{call}");
-            assert_eq!(rest, ")", "{call}");
-        }
-    }
-
-    /// The move-candidate hint of the catalog health block names `doctor(fix="rehome", old_root=…,
-    /// new_root=…)`. Both roots read back to the roots the same block reports as structured
-    /// fields. The active project is a real git repo in a directory with an awkward name.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn the_move_candidate_hint_reads_back_to_the_roots_it_reports() {
-        // No backslash: the catalog holds git roots in forward-slash form (`to_forward_slash`), so
-        // `Repository::open` is handed `back/slash` for a repo in `back\slash` and finds no repo, so
-        // no candidate is offered whatever the hint's quoting. The backslash is covered above.
-        for name in ROUTE_ROOT_NAMES.iter().filter(|n| !n.contains('\\')) {
-            let dir = tempfile::tempdir().unwrap();
-            let new_root_path = dir.path().join(name);
-            std::fs::create_dir_all(&new_root_path).unwrap();
-            let repo = git2::Repository::init(&new_root_path).unwrap();
-            let mut config = repo.config().unwrap();
-            config.set_str("user.name", "Test").unwrap();
-            config.set_str("user.email", "test@test.com").unwrap();
-            std::fs::write(new_root_path.join("a.txt"), "hello").unwrap();
-            let mut index = repo.index().unwrap();
-            index.add_path(std::path::Path::new("a.txt")).unwrap();
-            index.write().unwrap();
-            let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-            let sig = repo.signature().unwrap();
-            let h1 = repo
-                .commit(Some("HEAD"), &sig, &sig, "init", &tree, &[])
-                .unwrap()
-                .to_string();
-
-            let cat = Catalog::open_in_memory().unwrap();
-            let old_root = format!("/gone/{name}");
-            seed_commit(&cat, &h1, &old_root);
-            let current_project =
-                std::sync::Arc::new(crate::librarian::current_project::CurrentProject {
-                    abs_path: new_root_path.clone(),
-                    git_root: new_root_path.clone(),
-                    main_root: None,
-                    umbrella: None,
-                });
-            opt_in_in_place(&new_root_path);
-            let ctx = TestToolContextBuilder::new(cat)
-                .with_current_project(current_project)
-                .build();
-
-            let out = call(&ctx, json!({})).await.unwrap();
-            let detail = &out["catalog_health"]["move_candidates_detail"][0];
-            let hint = out["catalog_health"]["hint"].as_str().unwrap();
-            let (old, rest) =
-                crate::util::text::json_string_after(hint, "Run doctor(fix=\"rehome\", old_root=");
-            let (new, rest) = crate::util::text::json_string_after(rest, ", new_root=");
-            assert_eq!(
-                &old,
-                detail["old_root"].as_str().unwrap(),
-                "{name:?}: {hint}"
-            );
-            assert_eq!(
-                &new,
-                detail["new_root"].as_str().unwrap(),
-                "{name:?}: {hint}"
-            );
-            assert!(rest.starts_with(") to migrate."), "{name:?}: {hint}");
-            assert!(
-                old.contains(&name.replace('\\', "/")) || old.contains(name),
-                "{name:?}: {old:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn validate_prune_request_gates() {
-        // unknown fix → refused (rejected before any path check)
-        assert!(validate_prune_request("zap", Some("/gone")).is_err());
-        // missing root → refused
-        assert!(validate_prune_request("prune_missing", None).is_err());
-        // relative root → refused (relative on every platform)
-        assert!(validate_prune_request("prune_missing", Some("relative/path")).is_err());
-
-        // live root refused — an existing absolute dir is not an orphan. Derive it from
-        // the OS temp dir so the path is absolute AND present on every platform (Unix
-        // /tmp, Windows C:\…\Temp); a hard-coded "/tmp" is not absolute on Windows and
-        // broke this test under wine / windows (BUG 36d475f3).
-        let live = std::env::temp_dir();
-        let live = live.to_str().expect("temp_dir path is valid UTF-8");
-        assert!(validate_prune_request("prune_missing", Some(live)).is_err());
-
-        // dead absolute root → accepted. Build a temp-dir-rooted path that does not
-        // exist, so it is absolute on every platform.
-        let dead = std::env::temp_dir().join("codescout-nonexistent-root-6f3a1c9e");
-        assert!(!dead.exists(), "test fixture path must not exist");
-        let dead = dead.to_str().expect("temp path is valid UTF-8");
-        assert!(validate_prune_request("prune_missing", Some(dead)).is_ok());
-    }
-
-    #[test]
-    fn validate_rehome_gates() {
-        let dir = tempfile::tempdir().unwrap();
-        let live = dir.path().join("live");
-        std::fs::create_dir_all(&live).unwrap();
-        // Absolute-but-missing on every platform; see `dead_root`.
-        let gone_old = dead_root("rehome-gates-old");
-        let gone_new = dead_root("rehome-gates-new");
-        // new_root must exist
-        assert!(validate_rehome_request(Some(&gone_old), Some(&gone_new)).is_err());
-        // old_root must NOT exist
-        assert!(validate_rehome_request(
-            Some(live.to_str().unwrap()),
-            Some(live.to_str().unwrap())
-        )
-        .is_err());
-        // both required + absolute
-        assert!(validate_rehome_request(None, Some(live.to_str().unwrap())).is_err());
-        assert!(
-            validate_rehome_request(Some("relative/old"), Some(live.to_str().unwrap())).is_err()
-        );
-        // new_root is required
-        assert!(validate_rehome_request(Some(&gone_old), None).is_err());
-        // new_root must be absolute
-        assert!(validate_rehome_request(Some(&gone_old), Some("relative/new")).is_err());
-        // happy path: old gone, new exists
-        assert!(validate_rehome_request(Some(&gone_old), Some(live.to_str().unwrap())).is_ok());
-    }
-
-    #[tokio::test]
-    async fn run_fix_rehome_dry_run_then_confirm_migrates_rows() {
-        let new_dir = tempfile::tempdir().unwrap();
-        let new_root = new_dir.path().to_str().unwrap();
-        let new_root_str = crate::util::fs::RepoPath::from_path(new_dir.path()).into_string();
-        let old_root_buf = dead_root("rehome-repo");
-        let old_root = old_root_buf.as_str();
-        let expected_new_abs = format!("{new_root_str}/docs/x.md");
-
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_artifact(&cat, "a1", &format!("{old_root}/docs/x.md"));
-        seed_commit(&cat, "c1", old_root);
-        let ctx = TestToolContextBuilder::new(cat).build();
-
-        // Dry run: reports the plan, must NOT mutate anything.
-        let dry = call(
-            &ctx,
-            json!({ "fix": "rehome", "root": old_root, "new_root": new_root }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(dry["mode"], "dry_run");
-        assert_eq!(dry["artifact_rows"], 1);
-        assert_eq!(dry["commit_rows"], 1);
-        assert_eq!(dry["collisions"].as_array().unwrap().len(), 0);
-
-        assert!(
-            artifact::get(&ctx.catalog.lock(), "a1").unwrap().is_some(),
-            "dry-run must not mutate the artifact row"
-        );
-        {
-            let cat = ctx.catalog.lock();
-            let commit_root: String = cat
-                .conn
-                .query_row("SELECT git_root FROM commits WHERE hash = 'c1'", [], |r| {
-                    r.get(0)
-                })
-                .unwrap();
-            assert_eq!(
-                commit_root, old_root,
-                "dry-run must not mutate commits.git_root"
-            );
-        }
-
-        // Confirm: actually migrates.
-        let applied = call(
-            &ctx,
-            json!({ "fix": "rehome", "root": old_root, "new_root": new_root, "confirm": true }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(applied["mode"], "applied");
-        assert_eq!(applied["migrated"]["artifact_rows"], 1);
-        assert_eq!(applied["migrated"]["commit_rows"], 1);
-        assert_eq!(applied["migrated"]["skipped_collisions"], 0);
-
-        assert!(
-            artifact::get(&ctx.catalog.lock(), "a1").unwrap().is_none(),
-            "old id must no longer exist after rehome"
-        );
-        let cat = ctx.catalog.lock();
-        let new_abs: String = cat
-            .conn
-            .query_row(
-                "SELECT abs_path FROM artifact WHERE abs_path = ?1",
-                params![expected_new_abs],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(new_abs, expected_new_abs);
-        let commit_root: String = cat
-            .conn
-            .query_row("SELECT git_root FROM commits WHERE hash = 'c1'", [], |r| {
-                r.get(0)
-            })
-            .unwrap();
-        assert_eq!(commit_root, new_root_str);
-    }
-
-    #[tokio::test]
-    async fn run_fix_rehome_via_surfaced_old_root_arg_dry_runs() {
-        // Regression test: the move-candidate hint (call()) and
-        // validate_rehome_request's own error text both instruct
-        // `doctor(fix="rehome", old_root=..., new_root=...)`. Invoke with
-        // that EXACT surfaced wording and assert a dry-run result — not a
-        // RecoverableError re-asserting a missing `old_root` param.
-        let new_dir = tempfile::tempdir().unwrap();
-        let new_root = new_dir.path().to_str().unwrap();
-        let old_root_buf = dead_root("rehome-old-root-arg-repo");
-        let old_root = old_root_buf.as_str();
-
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_artifact(&cat, "a1", &format!("{old_root}/docs/x.md"));
-        seed_commit(&cat, "c1", old_root);
-        let ctx = TestToolContextBuilder::new(cat).build();
-
-        let dry = call(
-            &ctx,
-            json!({
-                "fix": "rehome",
-                "old_root": old_root,
-                "new_root": new_root,
-                "confirm": false,
-            }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(dry["mode"], "dry_run");
-        assert_eq!(dry["artifact_rows"], 1);
-        assert_eq!(dry["commit_rows"], 1);
-    }
-
-    #[tokio::test]
-    async fn run_fix_rehome_errors_when_no_rows_under_old_root() {
-        let new_dir = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
-        let ctx = TestToolContextBuilder::new(cat).build();
-        // Must be absolute-but-missing on every platform, or the call fails at
-        // the absolute-path gate and this asserts on the wrong error string.
-        let empty_root = dead_root("rehome-empty");
-        let err = call(
-            &ctx,
-            json!({
-                "fix": "rehome",
-                "root": empty_root,
-                "new_root": new_dir.path().to_str().unwrap(),
-            }),
-        )
-        .await
-        .unwrap_err();
-        assert!(
-            err.to_string().contains("no catalog rows found"),
-            "got: {err}"
-        );
-    }
-
-    #[test]
-    fn prune_dead_root_removes_rows_under_root_only() {
-        let cat = Catalog::open_in_memory().unwrap();
-        // Rows under a dead root /gone/repo (exact + nested).
-        seed_artifact(&cat, "g1", "/gone/repo");
-        seed_artifact(&cat, "g2", "/gone/repo/a.md");
-        seed_artifact(&cat, "g3", "/gone/repo/docs/b.md");
-        // A sibling row that merely shares a path PREFIX string but is a
-        // different repo — must NOT be pruned (no false LIKE match).
-        seed_artifact(&cat, "sib", "/gone/repo-other/c.md");
-        // An unrelated live row.
-        seed_artifact(&cat, "keep", "/tmp/keep.md");
-        seed_commit(&cat, "deadc0de", "/gone/repo");
-        seed_commit(&cat, "livecdef", "/tmp");
-
-        let (arts, commits) =
-            prune_dead_root(&cat.conn, std::path::Path::new("/gone/repo")).unwrap();
-        assert_eq!(arts, 3, "the 3 rows at/under /gone/repo are removed");
-        assert_eq!(commits, 1, "the /gone/repo commit is removed");
-
-        // Survivors: the prefix-sibling and the unrelated row remain.
-        let exists = |id: &str| -> i64 {
-            cat.conn
-                .query_row("SELECT COUNT(*) FROM artifact WHERE id = ?1", [id], |r| {
-                    r.get(0)
-                })
-                .unwrap()
-        };
-        assert_eq!(
-            exists("sib"),
-            1,
-            "/gone/repo-other not matched by the prefix"
-        );
-        assert_eq!(exists("keep"), 1);
-        let n_com: i64 = cat
-            .conn
-            .query_row("SELECT COUNT(*) FROM commits", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(n_com, 1, "only the /tmp commit remains");
-    }
-
-    /// H-2: `prune_dead_root` and `count_dead_root` matched `abs_path LIKE '<root>/%'` with NO
-    /// `ESCAPE`, so `_` and `%` in the dead root were wildcards and SQLite's ASCII case-insensitive
-    /// `LIKE` reached other repositories: pruning the dead `/gone/my_app` deleted the rows of the LIVE
-    /// `/gone/myXapp` and `/gone/MY_APP` (and their cascaded augmentation, events and chunks), and
-    /// the dry run counted them too, so it could not warn. A root with an apostrophe must still match
-    /// its own rows.
-    #[test]
-    fn prune_and_count_dead_root_spare_siblings_that_match_a_like_pattern() {
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_artifact(&cat, "own", "/gone/my_app/docs/a.md");
-        seed_artifact(&cat, "own-root", "/gone/my_app");
-        seed_artifact(&cat, "wild", "/gone/myXapp/docs/a.md");
-        seed_artifact(&cat, "case", "/gone/MY_APP/docs/a.md");
-        seed_artifact(&cat, "pct", "/gone/myAB/docs/a.md");
-        seed_commit(&cat, "ownc", "/gone/my_app");
-        seed_commit(&cat, "wildc", "/gone/myXapp");
-        seed_commit(&cat, "casec", "/gone/MY_APP");
-        let root = std::path::Path::new("/gone/my_app");
-
-        let counted = count_dead_root(&cat.conn, root).unwrap();
-        let pruned = prune_dead_root(&cat.conn, root).unwrap();
-
-        assert_eq!(
-            counted,
-            (2, 1),
-            "the dry run counts only the root's own rows"
-        );
-        assert_eq!(pruned, (2, 1));
-        let left: i64 = cat
-            .conn
-            .query_row("SELECT COUNT(*) FROM artifact", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(left, 3, "the three siblings' rows survive");
-        let left_commits: i64 = cat
-            .conn
-            .query_row("SELECT COUNT(*) FROM commits", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(left_commits, 2);
-    }
-
-    /// The apostrophe half of H-2: a bound parameter is never SQL-quoted, and `%`/`_` in the root are
-    /// literal.
-    #[test]
-    fn prune_dead_root_matches_a_root_with_an_apostrophe_and_wildcards_literally() {
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_artifact(&cat, "own", "/gone/x%_'y/docs/a.md");
-        seed_artifact(&cat, "sib", "/gone/xAB'y/docs/a.md");
-        seed_artifact(&cat, "case", "/gone/X%_'Y/docs/a.md");
-
-        let pruned = prune_dead_root(&cat.conn, std::path::Path::new("/gone/x%_'y")).unwrap();
-
-        assert_eq!(pruned.0, 1);
-        let left: i64 = cat
-            .conn
-            .query_row("SELECT COUNT(*) FROM artifact", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(left, 2);
-    }
-
-    /// L-5: a trailing separator on the dead root (`doctor(fix=prune_missing, root="/gone/x/")`)
-    /// bound the prefix `/gone/x//`, so the prune and its dry run reported zero rows without saying
-    /// why. Both normalize it.
-    #[test]
-    fn prune_and_count_dead_root_accept_a_trailing_separator() {
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_artifact(&cat, "own", "/gone/x/docs/a.md");
-        seed_artifact(&cat, "sib", "/gone/xy/docs/a.md");
-        seed_commit(&cat, "ownc", "/gone/x");
-        let root = std::path::Path::new("/gone/x/");
-
-        let counted = count_dead_root(&cat.conn, root).unwrap();
-        let pruned = prune_dead_root(&cat.conn, root).unwrap();
-
-        assert_eq!(counted, (1, 1), "the dry run counts the root's rows");
-        assert_eq!(pruned, (1, 1));
-        let left: i64 = cat
-            .conn
-            .query_row("SELECT COUNT(*) FROM artifact", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(left, 1, "the sibling survives");
-    }
-
-    #[test]
-    fn derive_dead_roots_groups_gone_subtrees_and_skips_live_dir_files() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let live = tempfile::tempdir().unwrap(); // exists on disk
-
-        // Boundary that "still exists" (e.g. a real ~/work/ parent dir); the
-        // deleted repo lives one level below it and is never created.
-        let dead_parent = tempfile::tempdir().unwrap();
-        let dead_root = dead_parent.path().join("repo");
-
-        // (a) whole subtree gone: parent dir does not exist -> included.
-        seed_artifact(&cat, "a1", &dead_root.join("docs/x.md").to_string_lossy());
-        seed_artifact(&cat, "a2", &dead_root.join("docs/y.md").to_string_lossy());
-        // (b) single missing file under a LIVE dir -> excluded (reindex's job).
-        let missing_under_live = live.path().join("gone.md");
-        seed_artifact(&cat, "b1", &missing_under_live.to_string_lossy());
-        // (c) a live file -> not missing, excluded.
-        let live_file = live.path().join("here.md");
-        std::fs::write(&live_file, "x").unwrap();
-        seed_artifact(&cat, "c1", &live_file.to_string_lossy());
-
-        let roots = derive_dead_roots(&cat.conn).unwrap();
-        assert_eq!(
-            roots,
-            vec![dead_root],
-            "only the gone subtree's highest-nonexistent-ancestor is a dead root"
-        );
-    }
-
-    #[test]
-    fn derive_dead_roots_skips_non_absolute_paths() {
-        // A malformed relative abs_path row must NOT yield a dead root — otherwise
-        // the climb bottoms out at an empty PathBuf whose prune matches everything.
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_artifact(&cat, "rel", "relative/does/not/exist.md");
-        let roots = derive_dead_roots(&cat.conn).unwrap();
-        assert!(
-            roots.is_empty(),
-            "non-absolute row must not yield a dead root, got: {roots:?}"
-        );
-    }
-
-    #[test]
-    fn count_dead_root_counts_rows_under_root() {
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_artifact(&cat, "a1", "/nonexistent-root/repo/docs/x.md");
-        seed_artifact(&cat, "a2", "/nonexistent-root/repo/y.md");
-        seed_artifact(&cat, "z1", "/nonexistent-root/other/z.md");
-        // Prefix sibling: /nonexistent-root/repo-other must NOT match the
-        // LIKE '/nonexistent-root/repo/%' clause scoped to .../repo.
-        seed_artifact(&cat, "sibling", "/nonexistent-root/repo-other/z.md");
-        seed_commit(&cat, "deadbeef", "/nonexistent-root/repo");
-        seed_commit(&cat, "cafef00d", "/nonexistent-root/repo-other");
-        let (arts, commits) =
-            count_dead_root(&cat.conn, std::path::Path::new("/nonexistent-root/repo")).unwrap();
-        assert_eq!(
-            arts, 2,
-            "prefix-sibling repo-other rows must not be counted under repo"
-        );
-        assert_eq!(
-            commits, 1,
-            "prefix-sibling commit git_root must not be counted under repo"
-        );
-    }
-
-    #[tokio::test]
-    async fn prune_missing_batch_dry_run_lists_dead_roots_without_deleting() {
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_artifact(
-            &cat,
-            "a1",
-            &format!("{}/docs/x.md", dead_root("prune-dry-run")),
-        );
-        let ctx = TestToolContextBuilder::new(cat).build();
-
-        let v = call(&ctx, json!({ "fix": "prune_missing" })).await.unwrap(); // no root, no confirm
-        assert_eq!(v["mode"], "dry_run");
-        assert_eq!(v["totals"]["artifact_rows"].as_u64().unwrap(), 1);
-        // Nothing deleted.
-        assert!(artifact::get(&ctx.catalog.lock(), "a1").unwrap().is_some());
-    }
-    /// Bug 2026-11-22: with `root` set, `fix=prune_missing` skipped the `confirm` gate and
-    /// deleted at once, although every `--fix` is a dry run until `confirm=true`. The
-    /// single-root arm must preview, count the rows the apply would delete, and delete none.
-    #[tokio::test]
-    async fn prune_missing_with_root_is_a_dry_run_without_confirm() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let root = dead_root("prune-single-dry-run");
-        seed_artifact(&cat, "s1", &format!("{root}/docs/x.md"));
-        seed_artifact(&cat, "s2", &format!("{root}/docs/y.md"));
-        seed_commit(&cat, "sc1", &root);
-        let ctx = TestToolContextBuilder::new(cat).build();
-
-        let v = call(&ctx, json!({ "fix": "prune_missing", "root": root }))
-            .await
-            .unwrap(); // root set, no confirm
-        assert_eq!(v["mode"], "dry_run");
-        assert_eq!(v["would_prune"]["artifact_rows"].as_u64().unwrap(), 2);
-        assert_eq!(v["would_prune"]["commit_rows"].as_u64().unwrap(), 1);
-        assert!(
-            v["hint"].as_str().unwrap().contains("confirm=true"),
-            "the preview names the way to apply it"
-        );
-        // Nothing deleted.
-        assert!(artifact::get(&ctx.catalog.lock(), "s1").unwrap().is_some());
-        assert!(artifact::get(&ctx.catalog.lock(), "s2").unwrap().is_some());
-    }
-
-    /// The other half of the contract: `confirm=true` with `root` still applies and reports
-    /// what it deleted.
-    #[tokio::test]
-    async fn prune_missing_with_root_and_confirm_deletes_and_reports() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let root = dead_root("prune-single-apply");
-        seed_artifact(&cat, "t1", &format!("{root}/docs/x.md"));
-        seed_commit(&cat, "tc1", &root);
-        let ctx = TestToolContextBuilder::new(cat).build();
-
-        let v = call(
-            &ctx,
-            json!({ "fix": "prune_missing", "root": root, "confirm": true }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(v["mode"], "applied");
-        assert_eq!(v["pruned"]["artifact_rows"].as_u64().unwrap(), 1);
-        assert_eq!(v["pruned"]["commit_rows"].as_u64().unwrap(), 1);
-        assert!(artifact::get(&ctx.catalog.lock(), "t1").unwrap().is_none());
-    }
-
-    /// A dead root an ACTIVE `worktree_registration` covers is pruned like any dead root: the dry
-    /// run lists its rows (single-root and batch), and without `confirm` nothing changes.
-    #[tokio::test]
-    async fn a_registered_dead_root_is_listed_by_prune_missing_without_confirm() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let live_parent = tempfile::tempdir().unwrap();
-        let dead = live_parent.path().join("repo");
-        let dead_str = crate::util::fs::RepoPath::from_path(&dead).to_string();
-        seed_artifact(&cat, "wt", &format!("{dead_str}/x.md"));
-        reg::upsert_active(&cat, &dead_str, &dead_str, None, 1000).unwrap();
-        let ctx = TestToolContextBuilder::new(cat).build();
-
-        let single = call(&ctx, json!({ "fix": "prune_missing", "root": dead_str }))
-            .await
-            .expect("a registered dead root is a valid prune_missing root");
-        assert_eq!(single["mode"], "dry_run");
-        assert_eq!(single["would_prune"]["artifact_rows"].as_u64().unwrap(), 1);
-
-        let batch = call(&ctx, json!({ "fix": "prune_missing" })).await.unwrap();
-        assert_eq!(batch["mode"], "dry_run");
-        let listed = batch["dead_roots"].as_array().unwrap();
-        assert_eq!(listed.len(), 1, "{batch}");
-        assert!(listed[0].get("would_skip").is_none(), "{batch}");
-        assert_eq!(batch["totals"]["artifact_rows"].as_u64().unwrap(), 1);
-
-        let cat = ctx.catalog.lock();
-        assert!(artifact::get(&cat, "wt").unwrap().is_some());
-        let regs: i64 = cat
-            .conn
-            .query_row("SELECT COUNT(*) FROM worktree_registration", [], |r| {
-                r.get(0)
-            })
-            .unwrap();
-        assert_eq!(regs, 1, "a dry run changes no row");
-    }
-
-    /// Measured (E7d Task 2, step 2): `prune_missing confirm=true` deletes the `artifact` and
-    /// `commits` rows under the root and nothing else; the root's `worktree_registration` row
-    /// stays (the table has no foreign key to `artifact`, and `prune_dead_root` names two
-    /// tables).
-    #[tokio::test]
-    async fn prune_missing_confirm_leaves_the_registration_row_of_the_root_it_prunes() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let live_parent = tempfile::tempdir().unwrap();
-        let dead = live_parent.path().join("repo");
-        let dead_str = crate::util::fs::RepoPath::from_path(&dead).to_string();
-        seed_artifact(&cat, "wt", &format!("{dead_str}/x.md"));
-        reg::upsert_active(&cat, &dead_str, &dead_str, None, 1000).unwrap();
-        let ctx = TestToolContextBuilder::new(cat).build();
-
-        let v = call(
-            &ctx,
-            json!({ "fix": "prune_missing", "root": dead_str, "confirm": true }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(v["mode"], "applied");
-        assert_eq!(v["pruned"]["artifact_rows"].as_u64().unwrap(), 1);
-
-        let cat = ctx.catalog.lock();
-        assert!(artifact::get(&cat, "wt").unwrap().is_none());
-        let regs: i64 = cat
-            .conn
-            .query_row("SELECT COUNT(*) FROM worktree_registration", [], |r| {
-                r.get(0)
-            })
-            .unwrap();
-        assert_eq!(regs, 1, "the registration row is not deleted");
-    }
-
-    #[tokio::test]
-    async fn reseat_worktree_is_an_unknown_fix() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let ctx = TestToolContextBuilder::new(cat).build();
-        let err = call(&ctx, json!({ "fix": "reseat_worktree" }))
-            .await
-            .expect_err("reseat_worktree is not a fix");
-        let msg = err.to_string();
-        assert!(msg.contains("unknown fix 'reseat_worktree'"), "{msg}");
-        let expected = msg
-            .split("expected")
-            .nth(1)
-            .expect("the refusal lists the fixes");
-        for fix in [
-            "prune_missing",
-            "rehome",
-            "repair_frontmatter_id",
-            "mint_slugs",
-            "export_augmentations",
-        ] {
-            assert!(expected.contains(fix), "{fix} is listed: {msg}");
-        }
-        assert!(!expected.contains("reseat_worktree"), "{msg}");
     }
 
     #[tokio::test]
@@ -15832,39 +14318,6 @@ mod tests {
         assert!(
             by_check.contains_key("unregistered_worktree_dir"),
             "{by_check:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn prune_missing_batch_confirm_prunes_dead_roots_only() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let live = tempfile::tempdir().unwrap();
-        let live_file = live.path().join("here.md");
-        std::fs::write(&live_file, "x").unwrap();
-        seed_artifact(
-            &cat,
-            "dead",
-            &format!("{}/x.md", dead_root("prune-confirm")),
-        ); // gone subtree
-        seed_artifact(&cat, "live", &live_file.to_string_lossy()); // live file
-        let ctx = TestToolContextBuilder::new(cat).build();
-
-        let v = call(&ctx, json!({ "fix": "prune_missing", "confirm": true }))
-            .await
-            .unwrap();
-        assert_eq!(v["mode"], "applied");
-        assert_eq!(v["totals"]["artifact_rows"].as_u64().unwrap(), 1);
-        assert!(
-            artifact::get(&ctx.catalog.lock(), "dead")
-                .unwrap()
-                .is_none(),
-            "dead row pruned"
-        );
-        assert!(
-            artifact::get(&ctx.catalog.lock(), "live")
-                .unwrap()
-                .is_some(),
-            "live row kept"
         );
     }
 
@@ -19013,43 +17466,6 @@ root = "work/elsewhere/ghost"
     }
 
     #[tokio::test]
-    async fn mint_slugs_dry_run_reports_without_writing_then_confirm_applies() {
-        let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
-        for name in ["alpha", "beta"] {
-            let p = tmp.path().join(format!("{name}.md"));
-            seed_ledger(&cat, name, &p, "## R-1 — a\n\nbody\n");
-        }
-        let ctx = TestToolContextBuilder::new(cat).build();
-
-        let dry = call(&ctx, json!({ "fix": "mint_slugs" })).await.unwrap();
-        assert_eq!(dry["mode"], json!("dry_run"));
-        assert_eq!(dry["minted"], json!(2));
-        assert_eq!(
-            dry["slug_coverage"]["without_slug"],
-            json!(2),
-            "a dry run must leave every slug NULL: {dry:#?}"
-        );
-
-        let applied = call(&ctx, json!({ "fix": "mint_slugs", "confirm": true }))
-            .await
-            .unwrap();
-        assert_eq!(applied["mode"], json!("applied"));
-        assert_eq!(applied["minted"], json!(2));
-        assert_eq!(applied["slug_coverage"]["without_slug"], json!(0));
-
-        // Idempotent through the tool surface, not just the catalog function.
-        let again = call(&ctx, json!({ "fix": "mint_slugs", "confirm": true }))
-            .await
-            .unwrap();
-        assert_eq!(
-            again["minted"],
-            json!(0),
-            "slugs are immutable; a second apply must mint nothing: {again:#?}"
-        );
-    }
-
-    #[tokio::test]
     async fn export_augmentations_writes_a_sidecar_stamps_the_declaration_and_is_idempotent() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
@@ -19286,8 +17702,8 @@ root = "work/elsewhere/ghost"
         assert!(written.contains("owner: docs/note.md"), "{written}");
     }
 
-    /// This fix WRITES and the catalog is machine-global — 207 files across five unrelated
-    /// repos, when the same guard was missing from `repair_frontmatter_id`.
+    /// This fix WRITES and the catalog is machine-global (a sweep with no scope once
+    /// touched 207 files across five unrelated repos).
     #[tokio::test]
     async fn export_augmentations_refuses_without_a_scope() {
         let cat = Catalog::open_in_memory().unwrap();
@@ -19598,17 +18014,55 @@ root = "work/elsewhere/ghost"
         assert!(d.contains("outside the repository root"), "{d}");
     }
 
+    /// `fix` has one value, `export_augmentations`. Every other value is refused in one error that
+    /// names the value given and the one accepted (the error is where a caller learns the
+    /// vocabulary), and names no other repair; the schema's `fix` enum lists it alone; and
+    /// `export_augmentations` itself still runs.
+    // mutation: accept `prune_missing` again (its dry run answers), or list a second value in the
+    // schema enum.
     #[tokio::test]
-    async fn unknown_fix_names_mint_slugs_among_the_valid_ones() {
-        // The error text is the only place a caller learns the fix vocabulary, so a
-        // new fix that is not listed there is undiscoverable.
-        let cat = Catalog::open_in_memory().unwrap();
-        let ctx = TestToolContextBuilder::new(cat).build();
-        let err = call(&ctx, json!({ "fix": "nonsense" })).await.unwrap_err();
-        let text = format!("{err:#}");
-        assert!(
-            text.contains("mint_slugs"),
-            "unknown-fix error must name every valid fix: {text}"
+    async fn doctor_fix_accepts_only_export_augmentations() {
+        use crate::librarian::tools::Tool as _;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_string_lossy().to_string();
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+        let refused = [
+            "prune_missing",
+            "rehome",
+            "repair_frontmatter_id",
+            "mint_slugs",
+            "nonsense",
+        ];
+        for fix in refused {
+            let err = call(
+                &ctx,
+                json!({ "fix": fix, "root": "/gone/repo", "old_root": "/gone/repo", "new_root": root }),
+            )
+            .await
+            .expect_err(fix);
+            let text = format!("{err:#}");
+            assert!(
+                text.contains(&format!("'{fix}'")) && text.contains("export_augmentations"),
+                "{fix}: the refusal names the value and the one accepted: {text}"
+            );
+            for other in refused.iter().filter(|other| **other != fix) {
+                assert!(!text.contains(other), "{fix}: names `{other}`: {text}");
+            }
+        }
+
+        let out = call(&ctx, json!({ "fix": "export_augmentations", "root": root }))
+            .await
+            .expect("export_augmentations runs");
+        assert_eq!(out["fix"], "export_augmentations", "{out}");
+        assert_eq!(out["mode"], "dry_run", "{out}");
+
+        let schema = crate::librarian::tools::librarian::Librarian.input_schema();
+        assert_eq!(
+            schema["properties"]["fix"]["enum"],
+            json!(["export_augmentations"]),
+            "{}",
+            schema["properties"]["fix"]
         );
     }
 

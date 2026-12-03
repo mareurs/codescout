@@ -289,28 +289,6 @@ async fn doc_move_of_a_catalogued_outward_link_is_refused_and_leaves_the_link_an
     assert!(!root.join("docs/moved.md").exists());
 }
 
-/// `doctor fix=repair_frontmatter_id` is the other caller of the same repair writer. Since
-/// 2026-10-18 the sweep reads every row through the read door, so the file behind an outward link
-/// is never read: its `id:` cannot be compared, the row is not a mismatch candidate, and nothing is
-/// repaired or written (it used to be listed, and its repair refused as "symbolic link").
-#[tokio::test]
-async fn doctor_repair_frontmatter_id_does_not_rewrite_the_file_behind_a_catalogued_link() {
-    let victim_text = "---\nid: 0123456789abcdef\nkind: spec\nstatus: draft\n---\n\nbody\n";
-    let (_outside, root, ctx, victim, _id) = catalogued_outward_link(victim_text);
-    let root_s = crate::util::fs::RepoPath::from_path(root.path()).into_string();
-
-    let applied = doctor::call(
-        &ctx,
-        json!({"fix": "repair_frontmatter_id", "root": root_s, "confirm": true}),
-    )
-    .await
-    .unwrap();
-
-    assert_eq!(std::fs::read_to_string(&victim).unwrap(), victim_text);
-    assert_eq!(applied["totals"]["files"], 0, "{applied}");
-    assert_eq!(applied["repaired"], json!([]), "{applied}");
-}
-
 /// `doctor fix=export_augmentations` writes a sidecar and then stamps `expects_augmentation:`
 /// into the ARTIFACT in place. For a link artifact that stamp would land in the outside file, so
 /// the sweep must refuse BEFORE writing the sidecar (else a sidecar nothing declares is left).

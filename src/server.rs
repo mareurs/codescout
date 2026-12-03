@@ -5524,8 +5524,7 @@ mod tests {
     /// because it would have red against `symbols` — code that batch did not touch —
     /// rather than against a regression. `read_file`'s `offset`/`limit` say
     /// "Native-Read-style alias" and are still deliberately not matched: they are a
-    /// second calling convention, not a rename, and remain advertised on purpose. So is
-    /// `librarian.old_root`'s "Preferred alias of root", which carries no open paren.
+    /// second calling convention, not a rename, and remain advertised on purpose.
     ///
     /// **Uncovered residue, named rather than silently left:** a schema-only alias
     /// resolved inside `call()` and never declared via `param_aliases()` reds nothing
@@ -5566,7 +5565,7 @@ mod tests {
     /// `read_file.output_id` description (`git log -p -S '"output_id"' --
     /// src/tools/read_file.rs`) for the `"Alias for "` arm, and the exact deleted
     /// `symbols.name` description for the parenthetical arm. Negatives: `read_file`'s
-    /// LIVE `limit` description and `librarian`'s LIVE `old_root` description — both
+    /// LIVE `limit` description and a former `librarian.old_root` description — both
     /// contain the word "alias" and neither is this prose form, which is the
     /// discriminating case a blind `contains("alias")` would get wrong.
     #[test]
@@ -6581,7 +6580,7 @@ mod tests {
     /// measured audit keeps has its own guard: `augment_schema_does_not_restate_the_merge_rule_per_field`
     /// and `injected_workspace_description_keeps_the_routing_clause`.
     // cap-class: NOT_A_CAP — test-only ratchet on the advertised tool surface; it bounds no runtime path
-    const TOOL_SURFACE_CHAR_BUDGET: usize = 44_235;
+    const TOOL_SURFACE_CHAR_BUDGET: usize = 43_535;
 
     #[tokio::test]
     async fn tool_surface_under_budget() {
@@ -13089,9 +13088,11 @@ mod tests {
             // the other: `export` appends to the committed shard, `confirm` (with
             // prune_before_ms) runs DELETE FROM catalog_audit.
             assert!(!w(json!({"action": "doctor"})));
-            assert!(w(json!({"action": "doctor", "fix": "prune_missing"})));
             assert!(w(
-                json!({"action": "doctor", "fix": "prune_missing", "confirm": true})
+                json!({"action": "doctor", "fix": "export_augmentations"})
+            ));
+            assert!(w(
+                json!({"action": "doctor", "fix": "export_augmentations", "confirm": true})
             ));
             assert!(!w(json!({"action": "audit_log"})));
             assert!(w(json!({"action": "audit_log", "export": true})));

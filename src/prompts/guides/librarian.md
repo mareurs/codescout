@@ -162,11 +162,6 @@ At `umbrella` and `all` scope `find`, `context` and `workspace_state_at` read th
 
 What the `fix` schema does not say:
 
-- `repair_frontmatter_id` stamps no id into a file that has none, because that would put
-  the file under the librarian guard.
-- `mint_slugs` is the one mode `scope` and `root` do not narrow. It writes only
-  machine-local catalog rows, so its dry run names other repositories' artifacts. A slug
-  cannot change once minted.
 - `export_augmentations` writes a sidecar only from an augmentation this catalog still holds: run
   it on the machine that has one.
 

@@ -3348,20 +3348,12 @@ mod tests {
         let desc = schema["properties"]["fix"]["description"]
             .as_str()
             .expect("fix must carry a description");
-        for mode in [
-            "prune_missing",
-            "rehome",
-            "repair_frontmatter_id",
-            "mint_slugs",
-            "export_augmentations",
-        ] {
-            assert!(
-                desc.contains(mode),
-                "`{mode}` must be explained in the fix description, not only listed in \
-                 the enum — the enum names the modes, the description is what says what \
-                 each DOES, and a doctor caller reaches no guide that carries it"
-            );
-        }
+        assert!(
+            desc.contains("export_augmentations") && desc.contains("sidecar"),
+            "`export_augmentations` must be explained in the fix description, not only \
+             listed in the enum — the enum names the mode, the description is what says what \
+             it DOES, and a doctor caller reaches no guide that carries it: {desc}"
+        );
     }
 
     /// The two free functions the door (`codescout call`) uses are the adapter's own
