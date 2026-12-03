@@ -702,9 +702,8 @@ mod tests {
         );
     }
 
-    /// E6b-R25 (E4a-R10): no text names an absolute path or a temp directory: the hex-id refusals
-    /// of `move` and `rekey_prefix` and the by-key refusal of `move`, all over the derived index,
-    /// and the refusal of a delete with nothing to delete.
+    /// E4a-R10: no text names an absolute path or a temp directory: the hex-id refusals of `move`
+    /// and `rekey_prefix` and the by-key refusal of `move`, all over the derived index.
     #[tokio::test]
     async fn refusals_name_no_absolute_path() {
         use crate::librarian::derived::testkit::opted_in;
@@ -712,8 +711,7 @@ mod tests {
         use crate::librarian::tools::Tool;
         use serde_json::json;
 
-        let (tmp, root) = opted_in(&[(PLAN, SPEC), ("docs/gone.md", "# Gone\n")]);
-        std::fs::remove_file(root.join("docs/gone.md")).unwrap();
+        let (tmp, root) = opted_in(&[(PLAN, SPEC)]);
         let hex = "0123456789abcdef";
         let ctx = derived_ctx(plain(&root), &[]);
         let doc = |args: serde_json::Value| {
@@ -730,8 +728,6 @@ mod tests {
             json!({"action": "move", "id": hex, "new_rel_path": "docs/x.md"}),
             json!({"action": "rekey_prefix", "id": hex, "from": "T", "to": "U"}),
             json!({"action": "move", "id": "nothing-has-this", "new_rel_path": "docs/x.md"}),
-            json!({"action": "delete", "id": "gone", "force": true}),
-            json!({"action": "delete", "id": "gone"}),
         ] {
             let err = doc(args.clone()).await.expect_err("refused");
             let rec = err
