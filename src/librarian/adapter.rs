@@ -2284,17 +2284,10 @@ mod tests {
         );
     }
 
-    /// `doctor` elides rows too, by a different mechanism and under a different key:
-    /// `summary.shown` against `summary.total`, with no `counts.truncated` map. Two
-    /// `retain` passes can cut rows — scoped rows belonging to another project, and the
-    /// `abs_path_outside_managed_roots` window (default 10) — and both are deliberate.
-    ///
-    /// It is **latent rather than live** on this corpus: a real run measured
-    /// `total: 136, shown: 136`, because only 5 outside-root rows existed and the window
-    /// is 10. That is precisely why it needs the guard now. When the window does bite the
-    /// envelope will read `violations[N]` exactly as it does today, so there is no moment
-    /// at which anyone is prompted to look — the bug file records `417 of 1314` on another
-    /// machine.
+    /// `doctor` reports its row count under a different key: `summary.shown` against
+    /// `summary.total`, with no `counts.truncated` map. A result whose `shown` is below its
+    /// `total` must say so in the envelope, or `violations[N]` reads as the whole set (the bug
+    /// file records `417 of 1314` on another machine).
     #[test]
     fn compact_summary_names_the_real_total_when_rows_were_elided() {
         let result = json!({

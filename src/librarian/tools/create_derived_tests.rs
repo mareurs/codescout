@@ -381,7 +381,7 @@ async fn refusals_through_links_and_modes_name_no_absolute_path() {
 /// catalog is as it was. Each answer names the file by key and `rel_path`, and keeps `id` (the hash
 /// of the file's path) only where the key cannot address it. A create in a linked worktree of such a
 /// checkout writes no row either.
-// mutation: call `ensure_old_row` whatever `old_rows_maintained` answers; answer a rowless create
+// mutation: call `ensure_old_row` on every create; answer a rowless create
 // with an `id` the key can address.
 #[tokio::test]
 async fn a_derived_create_on_a_stopped_checkout_writes_no_row() {

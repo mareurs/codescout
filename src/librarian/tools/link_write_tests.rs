@@ -157,7 +157,7 @@ async fn doc_update_still_writes_a_regular_file_in_the_root() {
 /// The in-root-target case, decided in the issue: a link whose target is INSIDE the root is
 /// refused too, and the target file is updated directly. The row for the link can only exist
 /// from before the indexer's duplicate-skip (or after a link was re-pointed), and writing through
-/// it would leave the TARGET's own catalog row behind its file (`row_behind_file`).
+/// it would leave the TARGET's own catalog row behind its file.
 ///
 /// Reached the way reality reaches it: index a real file as `alias.md`, then replace it with a
 /// link to `real.md`.

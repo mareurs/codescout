@@ -8,39 +8,10 @@
 //!
 //! Checks (MVP):
 //!
-//! 1. `abs_path_must_be_absolute` — the schema declares
-//!    `abs_path TEXT NOT NULL UNIQUE` but does not enforce absoluteness.
-//!    Pre-#66 code paths stored relative strings in some rows; the doctor
-//!    surfaces them so they can be migrated (or evicted via `reindex`)
-//!    rather than masquerading as `missing_file` false positives.
-//!    Discovered in the live-catalog smoke test after the #69 commit.
-//! 2. `backslash_in_abs_path` — `artifact.abs_path` must contain only `/`
-//!    separators. After the [`crate::util::fs::RepoPath`] newtype migration,
-//!    every write goes through `to_forward_slash` — any backslash row is
-//!    pre-migration drift.
-//! 3. `ads_colon_in_abs_path` — no colon outside the optional Windows
-//!    drive-letter prefix (`[a-zA-Z]:/`). Defends against the NTFS alternate
-//!    data stream `foo.txt:hidden` shape (Ibex S-2 in rounds 3–8 review).
-//! 4. `dotdot_segment_in_abs_path` — no segment is exactly `..`. Catches
-//!    path-escape strings, whatever wrote the row.
-//! 5. `missing_file` — every `artifact.abs_path` must exist on disk
-//!    (`Path::exists()`). Catches rows orphaned by `git rm` /
-//!    out-of-band file moves that bypassed `reindex`.
-//! 6. `backslash_in_git_root` — `commits.git_root` carries paths too;
-//!    the same forward-slash invariant applies (commits.rs writes via
-//!    `RepoPath::from_path(...).into_string()` post-#66).
-//! 7. `abs_path_outside_managed_roots` — every `artifact.abs_path` must
-//!    resolve under some managed root, i.e. the precondition
-//!    `doc(move)` / `doc(delete)` enforce via `containing_root`.
-//!    Added after WIN-30, where that resolution silently failed for every
-//!    row on Windows and no existing check could see it: the catalog stores
-//!    `//?/C:/...` while `current_project` holds `\\?\C:\...`, and
-//!    `check_backslash` was enforcing the very forward-slash form that broke
-//!    the comparison. A firing row may simply belong to another workspace,
-//!    so the detail names the roots tried. Skipped when no roots are
-//!    configured, and for rows already flagged by
-//!    `abs_path_must_be_absolute`.
-//! 8. `declared_root_missing` — every `[[project]]` in `.codescout/workspace.toml`
+//! 1. `backslash_in_git_root` — `commits.git_root` must contain only `/`
+//!    separators (commits.rs writes via `RepoPath::from_path(...).into_string()`
+//!    post-#66).
+//! 2. `declared_root_missing` — every `[[project]]` in `.codescout/workspace.toml`
 //!    must declare a `root` that resolves to a directory under the root owning
 //!    that file. The only check here that reads config rather than catalog, and
 //!    the only defect class that is unreviewable by construction: the file is
@@ -48,18 +19,18 @@
 //!    config declared eight sibling repos as sub-projects for a month while
 //!    `activate` kept reporting the real tree. Skipped, loudly, in a linked
 //!    worktree — see `scan_declared_project_roots`.
-//! 9. `terminal_status_with_caveat` — a bug file whose `status` is terminal and
+//! 3. `terminal_status_with_caveat` — a bug file whose `status` is terminal and
 //!    whose `unverified:` field is non-empty. The reader half of the `unverified:`
 //!    convention: authors write the caveat, the canonical triage query filters on
 //!    `status`, and every caveated record has a terminal one by construction — so
 //!    without this the field only moved the problem from prose into frontmatter.
 //!    Archived files are included on purpose; see `scan_terminal_status_with_caveat`.
-//! 10. `archived_fix_sha_unresolvable` — a bug file whose DECLARED fix SHA no
-//!     longer names an object in this repo. Scans only the structured
-//!     `## Fix provenance` triple (54 of 350 archived files); freeform prose is
-//!     skipped rather than swept, because sampled prose names reproduction
-//!     commits and an explicitly exonerated suspect. Coverage is reported so a
-//!     clean result cannot be read as "all archived fixes resolve".
+//! 4. `archived_fix_sha_unresolvable` — a bug file whose DECLARED fix SHA no
+//!    longer names an object in this repo. Scans only the structured
+//!    `## Fix provenance` triple (54 of 350 archived files); freeform prose is
+//!    skipped rather than swept, because sampled prose names reproduction
+//!    commits and an explicitly exonerated suspect. Coverage is reported so a
+//!    clean result cannot be read as "all archived fixes resolve".
 //!
 //! Deferred to a follow-up: NFC unicode normalization, orphan
 //! `artifact_augmentation` rows (the FK already cascades on artifact
@@ -78,8 +49,6 @@ use anyhow::Result;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-
-use crate::librarian::{current_project, ids};
 
 use super::derived_read::DocNames;
 use super::{LibrarianRecoverableError, ToolContext};
@@ -168,30 +137,6 @@ impl Check {
     /// one.
     pub(super) fn is_derived_path_only(self) -> bool {
         matches!(self, Check::DuplicateKey | Check::InvalidKey)
-    }
-
-    /// Whether this check reads the old catalog's document rows (`abs_path`, `file_sha256`,
-    /// `status`, the frontmatter id against the row's id), so it is `not_run` on a checkout
-    /// whose rows are no longer kept (E6b-R20, `row_upkeep::old_rows_maintained`): its rows
-    /// there are stale, and a stale row is not a defect of the checkout. The scans skip the rows
-    /// under such a checkout for these checks only ([`scope::DoctorScope::skip_row_upkeep_under`]);
-    /// the params, augmentation, registration, commit and vector checks keep running, because
-    /// their state still lives in the catalog. Such a check is a `by_check` key when it ran on at
-    /// least one checkout.
-    pub(super) fn is_row_upkeep(self) -> bool {
-        matches!(
-            self,
-            Check::AbsPathMustBeAbsolute
-                | Check::BackslashInAbsPath
-                | Check::AdsColonInAbsPath
-                | Check::DotdotSegmentInAbsPath
-                | Check::AbsPathOutsideManagedRoots
-                | Check::MissingFile
-                | Check::RowBehindFile
-                | Check::FrontmatterIdMismatch
-                | Check::FrontmatterIdIsNotACatalogId
-                | Check::FrontmatterStatusMismatch
-        )
     }
 
     /// Whether this check reports something that is **not a defect**.
@@ -291,36 +236,11 @@ impl Check {
     /// `id`/`abs_path` pair is a perfectly genuine artifact reference, because
     /// genuineness was never the risk; the write was.
     ///
-    /// **`RowBehindFile` is INCLUDED, added 2026-09-16 with the check, and the guard is
-    /// what forced the decision rather than letting it default.** It gates through
-    /// `scan_artifact_paths`'s dynamic `scope.admit(&v.check, ...)` site on its own
-    /// finding's real `(id, abs_path)` — the same site as `MissingFile` — so the
-    /// precondition this list is about holds for it. It clears the mutation-authority
-    /// ruling trivially: it has no `fix=` mode and writes nothing, so surfacing it can
-    /// authorize nothing.
+    /// `BackslashInGitRoot`, `PrematureArchiveCitation` and `SidecarShapeDrift` each gate at
+    /// their own literal call site on their own finding's real `(id, abs_path)`, so this list's
+    /// exemption applies to a verified claim for them.
     ///
-    /// Every other declared check is assumed to pass its own finding's artifact id
-    /// as `id` — that claim was **unverified** as of Task 8 for 10 of the 37
-    /// members here: `AbsPathMustBeAbsolute`, `AdsColonInAbsPath`,
-    /// `BackslashInAbsPath`, `BackslashInGitRoot`, `DeclaredRootMissing`,
-    /// `DotdotSegmentInAbsPath`, `MissingFile`, `PrematureArchiveCitation`,
-    /// `SidecarShapeDrift`, and `SidecarUnparseable` called `.admit(...)` nowhere
-    /// in this file at the time, so there was no call site to read for any of
-    /// them (Task 8 re-verification of a Task 7 claim that had said every member
-    /// was "confirmed by reading each of this file's `.admit(...)` call sites,
-    /// not assumed").
-    ///
-    /// **C3 (2026-09-09 whole-branch review round 2) closed that gap for 8 of the
-    /// 10 — membership on THIS list is now LIVE, not inert, for them.**
-    /// `AbsPathMustBeAbsolute`, `AdsColonInAbsPath`, `BackslashInAbsPath`,
-    /// `DotdotSegmentInAbsPath` and `MissingFile` gate through
-    /// `scan_artifact_paths`'s dynamic `scope.admit(&v.check, ...)` site;
-    /// `BackslashInGitRoot`, `PrematureArchiveCitation` and `SidecarShapeDrift`
-    /// each gate at their own literal call site. All eight now call `.admit(...)`
-    /// on their own finding's real `(id, abs_path)`, so this list's exemption
-    /// applies to a verified claim for them.
-    ///
-    /// **The remaining two stay genuinely inert, for different structural
+    /// **Two members stay genuinely inert, for different structural
     /// reasons.** `DeclaredRootMissing` never calls `.admit(...)` at all —
     /// `scan_declared_project_roots` takes no `DoctorScope` — so it needs no
     /// exemption from THIS list to begin with; see its own EXEMPT entry in
@@ -334,35 +254,25 @@ impl Check {
     pub(super) fn admits_relevance_exemption(self) -> bool {
         matches!(
             self,
-            Check::AbsPathMustBeAbsolute
-                | Check::AbsPathOutsideManagedRoots
-                | Check::AdsColonInAbsPath
-                | Check::ArchivedFixShaUnresolvable
+            Check::ArchivedFixShaUnresolvable
                 | Check::AugmentationDeclarationUnparseable
                 | Check::AugmentationDeclaredButAbsent
-                | Check::BackslashInAbsPath
                 | Check::BackslashInGitRoot
                 | Check::ClaimHeldByDeadSession
                 | Check::ClaimHeldByLiveSession
                 | Check::ClaimUnresolvableHere
                 | Check::ClaimWithoutClaimant
                 | Check::DeclaredRootMissing
-                | Check::DotdotSegmentInAbsPath
                 | Check::EntryCitedFromOutsideButUndeclared
                 | Check::EntryConditionalPastDue
                 | Check::EntryDatedStale
                 | Check::EntryDefinedTwice
                 | Check::EntryPrefixDeclaredTwice
                 | Check::FixAnchorMissingPatchId
-                | Check::FrontmatterIdIsNotACatalogId
-                | Check::FrontmatterIdMismatch
-                | Check::FrontmatterStatusMismatch
-                | Check::MissingFile
                 | Check::NonTerminalStatusWithFixAnchor
                 | Check::OpenBugCitedFromSource
                 | Check::OpenBugUnderLiveEdit
                 | Check::PrematureArchiveCitation
-                | Check::RowBehindFile
                 | Check::SidecarShapeDrift
                 | Check::SidecarUnparseable
                 | Check::TerminalStatusWithCaveat
@@ -374,13 +284,9 @@ impl Check {
 }
 
 declare_checks! {
-    AbsPathMustBeAbsolute => "abs_path_must_be_absolute",
-    AbsPathOutsideManagedRoots => "abs_path_outside_managed_roots",
-    AdsColonInAbsPath => "ads_colon_in_abs_path",
     ArchivedFixShaUnresolvable => "archived_fix_sha_unresolvable",
     AugmentationDeclarationUnparseable => "augmentation_declaration_unparseable",
     AugmentationDeclaredButAbsent => "augmentation_declared_but_absent",
-    BackslashInAbsPath => "backslash_in_abs_path",
     BackslashInGitRoot => "backslash_in_git_root",
     CitedPrefixWithNoDefiner => "cited_prefix_with_no_definer",
     ClaimHeldByDeadSession => "claim_held_by_dead_session",
@@ -388,7 +294,6 @@ declare_checks! {
     ClaimUnresolvableHere => "claim_unresolvable_here",
     ClaimWithoutClaimant => "claim_without_claimant",
     DeclaredRootMissing => "declared_root_missing",
-    DotdotSegmentInAbsPath => "dotdot_segment_in_abs_path",
     DuplicateKey => "duplicate_key",
     EntryCitedFromOutsideButUndeclared => "entry_cited_from_outside_but_undeclared",
     EntryConditionalPastDue => "entry_conditional_past_due",
@@ -396,17 +301,12 @@ declare_checks! {
     EntryDefinedTwice => "entry_defined_twice",
     EntryPrefixDeclaredTwice => "entry_prefix_declared_twice",
     FixAnchorMissingPatchId => "fix_anchor_missing_patch_id",
-    FrontmatterIdIsNotACatalogId => "frontmatter_id_is_not_a_catalog_id",
-    FrontmatterIdMismatch => "frontmatter_id_mismatch",
-    FrontmatterStatusMismatch => "frontmatter_status_mismatch",
     InvalidKey => "invalid_key",
-    MissingFile => "missing_file",
     NonTerminalStatusWithFixAnchor => "non_terminal_status_with_fix_anchor",
     OpenBugCitedFromSource => "open_bug_cited_from_source",
     OpenBugUnderLiveEdit => "open_bug_under_live_edit",
     PrematureArchiveCitation => "premature_archive_citation",
     RetiredObjectStillPresent => "retired_object_still_present",
-    RowBehindFile => "row_behind_file",
     SidecarShapeDrift => "sidecar_shape_drift",
     SidecarUnparseable => "sidecar_unparseable",
     TerminalStatusWithCaveat => "terminal_status_with_caveat",
@@ -515,7 +415,7 @@ impl Violation {
 ///
 /// Typed rather than read through `args.get(...)`: the untyped form is what let a
 /// declared `scope` be discarded in silence (`33e740960f758b6d`), and it is what
-/// exempted `fix`/`offset` from the `librarian.rs` param probe — an exemption whose
+/// exempted `fix` from the `librarian.rs` param probe — an exemption whose
 /// own comment predicted this bug in writing.
 ///
 /// `#[serde(default)]` on every field, and NO `deny_unknown_fields`: the librarian
@@ -529,17 +429,12 @@ struct Args {
     fix: Option<String>,
     confirm: bool,
     root: Option<String>,
-    limit: Option<usize>,
-    offset: Option<usize>,
 }
 
 /// The row-grain checks whose `scan_*` function calls `DoctorScope::admit` in its own row
 /// loop (Task 4) and folds its scoped-out sub-map into `catalog_health.row_checks_scoped_by_project`
 /// — the single source of truth for both the fold loop and the hint legend below, so the two
-/// can never name a different set (2026-09-09 review, Important 2 / Minor 7). One row-grain
-/// check is deliberately absent: `abs_path_outside_managed_roots` folds into its own
-/// dedicated `outside_scope_refused_by_project` map instead (see the comment at the fold
-/// site).
+/// can never name a different set (2026-09-09 review, Important 2 / Minor 7).
 /// `row_checks_scoped_by_project_covers_every_admitting_check` below guards
 /// this array against falling behind a new `scope.admit(...)` call site.
 ///
@@ -558,11 +453,8 @@ struct Args {
 /// `ClaimHeldByDeadSession`, `ClaimUnresolvableHere`) — see the comment at that
 /// scan's first admit site for why a single shared gate was rejected.
 ///
-/// **Membership is by CHECK NAME rather than by scan, and that is load-bearing rather
-/// than incidental.** `frontmatter_id_mismatch` and `frontmatter_id_is_not_a_catalog_id`
-/// are emitted from inside [`scan_artifact_paths`]' row loop, a scan that must NOT be
-/// scoped wholesale — it owns `outside_roots_by_project`. A per-scan gate cannot express "these
-/// two names from that scan, and nothing else it emits".
+/// **Membership is by CHECK NAME rather than by scan.** A per-scan gate cannot express
+/// "these names from that scan, and nothing else it emits".
 ///
 /// Typed as [`Check`] rather than `&[&str]` so a renamed variant is a compile error here
 /// instead of a string that silently stops matching and un-scopes its check.
@@ -574,9 +466,6 @@ struct Args {
 /// of these members; it was removed in the merge, and this is the surviving copy of
 /// everything it knew.
 const ROW_GRAIN_SCOPED_CHECKS: &[Check] = &[
-    Check::FrontmatterIdMismatch,
-    Check::FrontmatterIdIsNotACatalogId,
-    Check::FrontmatterStatusMismatch,
     Check::EntryDefinedTwice,
     // Row grain: one finding per declaring artifact, admitted by that artifact's own id.
     Check::EntryPrefixDeclaredTwice,
@@ -602,30 +491,13 @@ const ROW_GRAIN_SCOPED_CHECKS: &[Check] = &[
     Check::ClaimHeldByLiveSession,
     Check::ClaimHeldByDeadSession,
     Check::ClaimUnresolvableHere,
-    // 2026-09-09 whole-branch review round 2, C3 (Critical): these eight were the
-    // unconditionally-pushed checks the review named — five from `scan_artifact_paths`
-    // (dynamic `scope.admit(&v.check, ...)` call site, so `row_checks_scoped_by_project_
-    // covers_every_admitting_check`'s literal-string regex cannot see them; they are
-    // added here by hand, same as the two pre-existing `frontmatter_id_*` names that
-    // share that same dynamic site) plus `backslash_in_git_root`, `premature_archive_
-    // citation` and `sidecar_shape_drift` (each its own literal call site, so that test
-    // does catch a future regression on those three specifically). Omitting any of the
-    // eight from this array would not fail to compile or fail any prior test — the row
-    // would scope out silently and vanish from both the fold loop and the hint legend,
-    // exactly the false negative this array exists to prevent. See
-    // `every_declared_check_is_scope_gated_or_a_named_exemption` for the broader,
-    // `Check::ALL`-keyed guard that covers these five dynamic-site names too.
-    Check::AbsPathMustBeAbsolute,
-    Check::BackslashInAbsPath,
-    Check::AdsColonInAbsPath,
-    Check::DotdotSegmentInAbsPath,
-    Check::MissingFile,
-    // Added 2026-09-16 with the check itself, on a SIGHTING rather than on structure.
-    // Measured against the live catalog that day: 124 of 4,944 rows diverge, and 118 of
-    // those 124 belong to other repos this catalog has indexed. Inside codescout the
-    // figure is 6 of 1,712. Unscoped, the check publishes a worklist that is 95% another
-    // developer's — the exact failure the 2026-08-27 bug left its instruction about.
-    Check::RowBehindFile,
+    // 2026-09-09 whole-branch review round 2, C3 (Critical): three unconditionally-pushed
+    // checks, each gated at its own literal call site, so `row_checks_scoped_by_project_
+    // covers_every_admitting_check` does catch a regression on them. Omitting one from this
+    // array would not fail to compile — the row would scope out silently and vanish from both
+    // the fold loop and the hint legend, exactly the false negative this array exists to
+    // prevent. See `every_declared_check_is_scope_gated_or_a_named_exemption` for the
+    // broader, `Check::ALL`-keyed guard.
     Check::BackslashInGitRoot,
     Check::PrematureArchiveCitation,
     Check::SidecarShapeDrift,
@@ -768,14 +640,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         super::scope::Scope::Project,
     )?;
 
-    // Managed roots are derived before taking the catalog lock — `managed_roots`
-    // only reads `ctx`, and holding the lock across it would widen the critical
-    // section for nothing.
-    let roots = super::managed_roots(ctx);
-
     // Config state rather than catalog state: this reads `.codescout/workspace.toml` off
-    // disk and touches no connection, so it runs outside the lock alongside
-    // `managed_roots` rather than widening the critical section.
+    // disk and touches no connection, so it runs outside the lock rather than widening the
+    // critical section.
     let (declared_root_violations, declared_roots_health) = scan_declared_project_roots(ctx);
     // Filesystem state too, and for the same reason: it reads the active project's
     // `.worktrees/` against `.git/worktrees/`, touches no connection, and so runs outside the
@@ -811,45 +678,21 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         not_run,
         docs,
         served,
-        stopped,
         unserved,
         remedy: not_opted_in_remedy,
     } = derived_checks;
     // Scans 25-44 read each member checkout from its own derived index (E4d-R16); no member is
     // read from the old catalog.
     doctor_scope.serve(docs);
-    // The row scans below skip the rows of a checkout whose rows are no longer kept, for the
-    // row-upkeep checks only (E6b-R20).
-    doctor_scope.skip_row_upkeep_under(stopped);
     // A checkout that nothing serves from its index (not opted in, pending, failed) contributes
     // no old-catalog row to any check.
     doctor_scope.serve_nothing_under(unserved);
     all_violations.extend(derived_rows);
-    // Roots that belong to a workspace this machine knows about but is not
-    // managing this session — the discriminator that lets the outside-roots check
-    // separate "another workspace's row" from "orphan". Needs the connection, so
-    // it runs inside the lock.
-    let known_elsewhere = known_workspace_roots(ctx, &cat.conn);
-    let (artifact_path_violations, mut outside_scoped_by_project) =
-        scan_artifact_paths(&cat.conn, &roots, &known_elsewhere, &mut doctor_scope)?;
-    all_violations.extend(artifact_path_violations);
     // `doctor_scope`'s scoped-out rows are folded in LATER, after every scan_* call in
     // this function has had the chance to call `admit()` — see the fold site below,
     // near the end of this function, well after the row-grain checks' own `admit()`
-    // call sites. (2026-09-09 review, round 2: an earlier revision folded here,
-    // immediately after this one call site, which was an ordering hazard for Tasks
-    // 3-5's ~13 further `admit()` call sites among the scans below — any one
-    // introduced between this line and the old fold site would have tallied into
-    // `scoped_out` but reached no published map.)
+    // call sites, so no call site can tally into `scoped_out` and reach no published map.
     all_violations.extend(scan_commits_git_root(&cat.conn, &mut doctor_scope)?);
-    // The CONTENT half of the file/catalog pair, and the direction that had no instrument
-    // until 2026-09-07. Its id sibling runs inside `scan_artifact_paths`' row loop above;
-    // this one needs the row's `status` column as well, so it takes its own query rather
-    // than widening that loop's tuple for every other check sharing it.
-    all_violations.extend(scan_frontmatter_status_mismatches(
-        &mut doctor_scope,
-        &cat.conn,
-    )?);
     // One ledger defining a token twice — what a cross-host merge produces. See
     // `scan_entry_defined_twice`.
     all_violations.extend(scan_entry_defined_twice(&mut doctor_scope, &cat.conn)?);
@@ -994,50 +837,22 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // post-filtering the finished `all_violations` list against a hardcoded name list.
     // `SCOPED_ROW_CHECKS` and its `retain()` (both removed here) tested
     // `super::containing_root(&[cp.git_root], ...)`; `DoctorScope::admit` tests
-    // `cp.abs_path` for `Scope::Project`. Retiring the retain therefore moves these
-    // eleven checks' scoping unit from `git_root` to `abs_path` — a deliberate, real
-    // narrowing (a monorepo subdirectory outside the active project's `abs_path` but
-    // still under its `git_root` is now scoped out at `Scope::Project`, same as every
-    // other row-grain check), not a bug. See
+    // `cp.abs_path` for `Scope::Project`: a monorepo subdirectory outside the active
+    // project's `abs_path` but still under its `git_root` is scoped out at
+    // `Scope::Project`, same as every other row-grain check. See
     // `params_behind_body_scopes_by_abs_path_not_by_git_root` below for the
     // discriminating test, and `scope_repo_admits_a_path_under_git_root_that_project_
     // scope_refuses` in `scope.rs` for the scope-layer precedent this mirrors.
     let mut row_checks_scoped_by_project: std::collections::BTreeMap<String, usize> =
         Default::default();
-    // Ruling 17, Critical 1 (2026-09-09 review, round 2 — PROMOTED this round to fix
-    // an ordering hazard): fold `doctor_scope`'s scoped-out rows into their own
-    // check's destination map HERE, after every scan_* call above — including this
-    // file's own `scan_artifact_paths` — has had the chance to call `admit()`. The
-    // original fix folded `abs_path_outside_managed_roots` immediately after
-    // `scan_artifact_paths` returned, which was safe only because nothing else called
-    // `admit()` yet; Tasks 3-5 add roughly 13 more call sites among the scans above,
-    // and any one introduced between that old fold site and this comment would have
-    // tallied into `scoped_out` but reached no published map — the false negative
-    // Ruling 17 forbids, reintroduced by ordering rather than by omission. Moving the
-    // fold to run LAST, after every admit()-capable scan, removes the hazard instead
-    // of documenting around it: there is no longer an earlier fold site to miss.
-    //
-    // `outside_scope_refused_by_project` is kept as its own map, not merged in place,
-    // so the hint text below can name "claimed elsewhere" (`known_elsewhere`, already
-    // folded into `outside_scoped_by_project` by `scan_artifact_paths`'s own return
-    // value) and "outside the active scope" (`doctor_scope`'s refusals, this map) as
-    // the two different reasons they are — see the `hint_parts` block below.
-    let outside_scope_refused_by_project: std::collections::BTreeMap<String, usize> = doctor_scope
-        .scoped_out()
-        .get("abs_path_outside_managed_roots")
-        .cloned()
-        .unwrap_or_default();
-    let outside_known_elsewhere_by_project = outside_scoped_by_project.clone();
-    for (group, n) in &outside_scope_refused_by_project {
-        *outside_scoped_by_project.entry(group.clone()).or_insert(0) += n;
-    }
-    // The row-grain checks converted onto `DoctorScope::admit` (Task 4) fold their own
-    // scoped-out sub-maps into `row_checks_scoped_by_project` HERE, in this same fold site —
-    // after every scan_* call above has had the chance to call `admit()`, same ordering
-    // reasoning as `outside_scope_refused_by_project` above. `ROW_GRAIN_SCOPED_CHECKS` is the
-    // shared source of truth for this loop and for the hint legend below (2026-09-09 review,
-    // Important 2) — a check that calls `admit()` into this map but is missing from that array
-    // silently vanishes from both.
+    // Ruling 17, Critical 1 (2026-09-09 review, round 2): fold `doctor_scope`'s scoped-out
+    // rows into their own check's destination map HERE, after every scan_* call above has
+    // had the chance to call `admit()`. A fold site earlier than the last admit()-capable
+    // scan would let a call site tally into `scoped_out` and reach no published map — the
+    // false negative Ruling 17 forbids. `ROW_GRAIN_SCOPED_CHECKS` is the shared source of
+    // truth for this loop and for the hint legend below (2026-09-09 review, Important 2) — a
+    // check that calls `admit()` into this map but is missing from that array silently
+    // vanishes from both.
     for check in ROW_GRAIN_SCOPED_CHECKS.iter().map(|c| c.as_str()) {
         if let Some(sub) = doctor_scope.scoped_out().get(check) {
             for (group, n) in sub {
@@ -1049,11 +864,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     }
 
     // Entry-validity rows scoped OUT of the report because they belong to a project
-    // root other than the active one (Fix 2 for MF-1; Task 3 moved this from an
-    // inline accumulation right after the four scans to this shared fold site, same
-    // reasoning as `outside_scope_refused_by_project` above). A scoped-out row never
-    // becomes a `Violation`, so `summary.total` cannot count it the way the
-    // `abs_path_outside_managed_roots` sampler's elided rows are counted — this map is
+    // root other than the active one (Fix 2 for MF-1), folded at this shared fold site
+    // for the same reason as the row-grain checks above. A scoped-out row never
+    // becomes a `Violation`, so `summary.total` cannot count it — this map is
     // how the drop stays visible instead of silent. Combined across all four checks
     // rather than kept per-check: the reader-facing question is "how much of my
     // worklist is actually mine", not which check it came from.
@@ -1201,7 +1014,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // Drop the lock before computing the summary — keeps lock scope minimal.
     drop(cat);
 
-    // BOTH summary numbers are taken here, above the truncation below, so they
+    // BOTH summary numbers are taken from the same list, so they
     // describe the same set and `total == by_check.values().sum()` holds by
     // construction — asserted by `summary_total_partitions_by_check`.
     //
@@ -1221,10 +1034,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // which `summary_total_partitions_by_check` asserts.
     // E4d-R10, R14: a derived check is a key only when it ran; one that tried and could not is in
     // `summary.not_run` instead.
-    // E6b-R20: a row-upkeep check likewise is a key when it ran on at least one checkout.
     let mut by_check: std::collections::BTreeMap<String, usize> = Check::ALL
         .iter()
-        .filter(|c| !(c.is_derived_path_only() || c.is_row_upkeep()) || ran.contains(c))
+        .filter(|c| !c.is_derived_path_only() || ran.contains(c))
         .map(|c| (c.as_str().to_string(), 0usize))
         .collect();
     for v in &all_violations {
@@ -1245,65 +1057,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // one. Neither is derivable from the other without this pair, so both ship.
     let informational_violations = total_violations - defect_count(&all_violations);
     let defect_violations = total_violations - informational_violations;
-
-    // Cap the emitted `abs_path_outside_managed_roots` rows. On a catalog
-    // spanning several projects this check legitimately fires for every row
-    // belonging to another workspace (417 of 1314 on the authoring machine),
-    // and an unbounded list buries every other finding in the report.
-    //
-    // `by_check` and `total` are both computed ABOVE this truncation, so the
-    // summary keeps the true count, and the elision is announced in the hint
-    // rather than applied silently — a report that quietly drops findings is
-    // the same failure mode this check was added to close. `shown` carries the
-    // post-truncation length so the two can never be confused for each other.
-    // The window is caller-controlled, because a sample nobody can look past is
-    // a report that names findings it cannot produce. `limit` widens or narrows
-    // it; `offset` pages through the rest. Both rely on the `ORDER BY abs_path`
-    // in `scan_artifact_paths` for stability — without it `offset` would page
-    // through a set that reshuffles between calls.
-    const OUTSIDE_ROOTS_SAMPLE_DEFAULT: usize = 10;
-    let sample_limit = args.limit.unwrap_or(OUTSIDE_ROOTS_SAMPLE_DEFAULT);
-    let sample_offset = args.offset.unwrap_or(0);
-
-    // Grouped BEFORE the truncation, so every row is accounted for even when
-    // most are dropped. This is what keeps an alphabetically-ordered window
-    // honest: the first `limit` rows all belong to whichever project sorts
-    // first, and the aggregate is how a reader still sees the whole shape and
-    // knows which project to page into.
-    let mut outside_by_project: std::collections::BTreeMap<String, usize> = Default::default();
-    for v in all_violations
-        .iter()
-        .filter(|v| v.check == "abs_path_outside_managed_roots")
-    {
-        *outside_by_project
-            .entry(outside_roots_group(&v.path))
-            .or_insert(0) += 1;
-    }
-    // Ruling 17: fold the SCOPED-OUT rows back into the metric. They never became
-    // `Violation`s, so the loop above cannot see them — and a metric that shrank
-    // when the worklist did would understate real cross-repo exposure, which is
-    // precisely the false negative this aggregate exists to prevent.
-    for (group, n) in &outside_scoped_by_project {
-        *outside_by_project.entry(group.clone()).or_insert(0) += n;
-    }
-
-    let mut seen_outside = 0usize;
-    let mut shown_outside = 0usize;
-    let mut elided_outside = 0usize;
-    all_violations.retain(|v| {
-        if v.check != "abs_path_outside_managed_roots" {
-            return true;
-        }
-        let idx = seen_outside;
-        seen_outside += 1;
-        if idx >= sample_offset && shown_outside < sample_limit {
-            shown_outside += 1;
-            true
-        } else {
-            elided_outside += 1;
-            false
-        }
-    });
 
     // What the exposure floor withheld from the three floor-gated worklists, by check, split
     // by whether the active scope would have shown the candidate. Every check is listed,
@@ -1326,58 +1079,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let below_floor_in_scope = below_floor_by_check(doctor_scope.below_floor_in_scope());
     let below_floor_out_of_scope = below_floor_by_check(doctor_scope.below_floor_out_of_scope());
     let mut hint_parts: Vec<String> = Vec::new();
-    if elided_outside > 0 {
-        let total_outside = shown_outside + elided_outside;
-        let next_offset = sample_offset + shown_outside;
-        // Naming a parameter WITH a real value is the
-        // docs/PROGRESSIVE_DISCOVERABILITY.md § Pattern 1 contract. The previous
-        // wording told the reader to inspect the elided rows and named nothing
-        // that could reach them, because nothing could.
-        hint_parts.push(format!(
-            "abs_path_outside_managed_roots fired {total_outside} time(s); showing {shown_outside} from offset {sample_offset}, {elided_outside} elided. \
-             Rows are ordered by abs_path, so the window is stable across calls: \
-             librarian(action=\"doctor\", limit={total_outside}) returns all of them, \
-             or limit={sample_limit}, offset={next_offset} for the next page. \
-             catalog_health.outside_roots_total counts every row, elided AND scoped-out ones included \
-             (outside_roots_by_project itself may show only the top roots by count below scope=all). \
-             A row here is under NO managed root, NO umbrella sibling, and NO repo the catalog has commits for — \
-             so nothing on this machine claims it and doc(move)/doc(delete) have nothing to resolve it against."
-        ));
-    }
-    if !outside_known_elsewhere_by_project.is_empty() {
-        let total: usize = outside_known_elsewhere_by_project.values().sum();
-        let n_projects = outside_known_elsewhere_by_project.len();
-        hint_parts.push(format!(
-            "{total} outside-managed-roots row(s) across {n_projects} project root(s) were scoped OUT of this \
-             report because they belong to a workspace this machine knows about — an umbrella sibling of the \
-             active project, or a repo the catalog holds commits for. See \
-             catalog_health.outside_roots_scoped_by_project. The metric is unscoped: \
-             catalog_health.outside_roots_total still counts them, so cross-repo exposure is not understated."
-        ));
-    }
-    if !outside_scope_refused_by_project.is_empty() {
-        let total: usize = outside_scope_refused_by_project.values().sum();
-        let n_projects = outside_scope_refused_by_project.len();
-        // 2026-09-09 review, Important (round 2): a prior single hint described every
-        // row in `outside_scoped_by_project` as "belongs to a workspace this machine
-        // knows about", which is false for these — they reach `DoctorScope::admit`
-        // ONLY when `known_elsewhere` did NOT already claim them (`scan_artifact_paths`'s
-        // `else if`), so by construction nothing on this machine claims them either.
-        // They are scoped out for a different reason: they fall outside the ACTIVE
-        // SCOPE's own roots (reachable only from a worktree session, for a row that
-        // belongs to the main checkout). The old hint's closing clause — "only the
-        // worklist is limited to rows nothing on this machine claims" — inverted this:
-        // an unclaimed row was DROPPED from the worklist here, not kept in it.
-        hint_parts.push(format!(
-            "{total} further outside-managed-roots row(s) across {n_projects} project root(s) were scoped OUT \
-             of this report for a DIFFERENT reason: nothing on this machine claims them — not an umbrella \
-             sibling, not a repo the catalog holds commits for — but they fall outside the active scope's own \
-             roots. See catalog_health.outside_roots_scoped_by_project, the SAME published map (both reasons \
-             are folded into one map there). The metric is unscoped: catalog_health.outside_roots_total still \
-             counts them, so cross-repo exposure is not understated — only the worklist is limited to the \
-             active scope."
-        ));
-    }
     if !entry_validity_scoped_by_project.is_empty() {
         let total_scoped: usize = entry_validity_scoped_by_project.values().sum();
         let n_projects = entry_validity_scoped_by_project.len();
@@ -1515,75 +1216,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             .collect();
         catalog_health.insert("move_candidates_detail".to_string(), json!(detail));
     }
-    // Ruling 17 requires the METRIC to stay global at every scope; it does not
-    // require the DISPLAY to. `outside_roots_total` is that metric: emitted
-    // unconditionally, including at `Scope::All` and including when the map below
-    // is empty, so a reader never has to sum a (possibly truncated) map to learn
-    // the real exposure.
-    let outside_roots_total: usize = outside_by_project.values().sum();
-    catalog_health.insert(
-        "outside_roots_total".to_string(),
-        json!(outside_roots_total),
-    );
-    if !outside_by_project.is_empty() {
-        // `outside_roots_by_project` collapses to the top
-        // `OUTSIDE_ROOTS_DISPLAY_LIMIT` roots by row count — on the live catalog this
-        // map held 112 entries, ~114 lines of a 316-line health block. The tail is
-        // reported in SIBLING fields (outside_roots_shown/_elided, outside_rows_elided),
-        // never as pseudo-keys inside the map itself: every other value here is
-        // rows-under-one-root, and a `_other_roots`/`_other_rows` pair would break
-        // `sum(values())` for `outside_roots_by_project_counts_elided_rows_too` (below)
-        // and hand a key-iterating caller two fake roots. When the map is not collapsed both
-        // elided fields report 0 — Ruling 17 governs the metric, not the point at which the
-        // display is allowed to widen.
-        // cap-class: RESULT_CAP doctor.outside_roots_display — probed
-        const OUTSIDE_ROOTS_DISPLAY_LIMIT: usize = 10;
-        let total_roots = outside_by_project.len();
-        // A call with no current project is refused, so `Scope::All` is never reached:
-        // `resolve_scope` under `UmbrellaPolicy::Require` aliases an explicit `all` to
-        // `Scope::Umbrella` when the active project has an umbrella, and ERRORS when it does
-        // not. That is deliberate — it IS the user's ceiling (at most umbrella siblings, never
-        // the whole machine) — so do not "fix" it by loosening the policy. A caller who wants
-        // the full inventory regardless of scope already has a route: the response's own
-        // `limit`/`offset` paging, or reading `outside_roots_total`, which stays exact and
-        // unconditional at every scope.
-        let collapse = total_roots > OUTSIDE_ROOTS_DISPLAY_LIMIT;
-        if collapse {
-            let mut by_count: Vec<(String, usize)> = outside_by_project.into_iter().collect();
-            // Highest row count first; tie-break lexically so the displayed set is
-            // deterministic rather than riding on BTreeMap's incidental key order.
-            by_count.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-            let displayed: std::collections::BTreeMap<String, usize> = by_count
-                .into_iter()
-                .take(OUTSIDE_ROOTS_DISPLAY_LIMIT)
-                .collect();
-            let shown_rows: usize = displayed.values().sum();
-            catalog_health.insert("outside_roots_shown".to_string(), json!(displayed.len()));
-            catalog_health.insert(
-                "outside_roots_elided".to_string(),
-                json!(total_roots - displayed.len()),
-            );
-            catalog_health.insert(
-                "outside_rows_elided".to_string(),
-                json!(outside_roots_total - shown_rows),
-            );
-            catalog_health.insert("outside_roots_by_project".to_string(), json!(displayed));
-        } else {
-            catalog_health.insert("outside_roots_shown".to_string(), json!(total_roots));
-            catalog_health.insert("outside_roots_elided".to_string(), json!(0usize));
-            catalog_health.insert("outside_rows_elided".to_string(), json!(0usize));
-            catalog_health.insert(
-                "outside_roots_by_project".to_string(),
-                json!(outside_by_project),
-            );
-        }
-    }
-    if !outside_scoped_by_project.is_empty() {
-        catalog_health.insert(
-            "outside_roots_scoped_by_project".to_string(),
-            json!(outside_scoped_by_project),
-        );
-    }
     if !entry_validity_scoped_by_project.is_empty() {
         catalog_health.insert(
             "entry_validity_scoped_by_project".to_string(),
@@ -1671,7 +1303,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // for the checkouts it covers.
     report["summary"]["served"] = json!(served);
     // One line, only when a checkout of the report has not opted in (E7e-1): which, and what to
-    // commit. The row-upkeep checks do not run on it, so its old rows are in no row of the report.
+    // commit. Nothing serves it, so its old rows are in no row of the report.
     if let Some(remedy) = not_opted_in_remedy {
         report["summary"]["not_opted_in_remedy"] = json!(remedy);
     }
@@ -1928,7 +1560,7 @@ async fn run_fix(ctx: &ToolContext, fix: &str, root: Option<&str>, confirm: bool
     }))
 }
 
-/// Group key for the `outside_roots_by_project` aggregate: the project root a
+/// Group key for the per-project scope tallies (`*_scoped_by_project`): the project root a
 /// row's path implies.
 ///
 /// Artifact paths are `<project>/docs/...` by convention, so the prefix before
@@ -1937,14 +1569,12 @@ async fn run_fix(ctx: &ToolContext, fix: &str, root: Option<&str>, confirm: bool
 /// directory is the honest answer there, since nothing in the path identifies a
 /// project to attribute it to.
 ///
-/// This is deliberately a *reporting* key, not a managed-root lookup. It exists
-/// so a truncated sample can still account for every row it dropped, and it
-/// never decides whether a row is a violation.
-fn outside_roots_group(path: &str) -> String {
-    // Split the string, not a `PathBuf`. `input` is a catalog `abs_path`, forward-slash
-    // by invariant (check #1) — but `PathBuf::push` re-joins with the NATIVE separator,
-    // so the round-trip emitted `\home\u\work\proj` on Windows and this function was
-    // producing the very spelling `check_backslash` exists to forbid.
+/// This is deliberately a *reporting* key, not a managed-root lookup: it accounts for
+/// every row a scope refused, and it never decides whether a row is a violation.
+fn project_group(path: &str) -> String {
+    // Split the string, not a `PathBuf`. `path` is forward-slash by invariant, but
+    // `PathBuf::push` re-joins with the NATIVE separator, so the round-trip emitted
+    // `\home\u\work\proj` on Windows.
     let mut end = None;
     let mut cursor = 0usize;
     for part in path.split('/') {
@@ -1964,332 +1594,10 @@ fn outside_roots_group(path: &str) -> String {
     }
 }
 
-/// Pulls every `(id, abs_path)` row once and runs seven per-row checks
-/// (abs_path_must_be_absolute / backslash / ads_colon / dotdot /
-/// missing_file / frontmatter_id_mismatch / outside_managed_roots). Single SQL
-/// fetch + in-memory passes is cheaper than seven separate queries.
-/// `abs_path_must_be_absolute` runs first because it is the gating shape check — a
-/// relative-path row should be evicted, not further analyzed, so the managed-root
-/// check is skipped for it (a relative path resolves under nothing, and reporting
-/// both would be one defect wearing two names).
-///
-/// `roots` is the managed-root list from [`super::managed_roots`]. Empty means
-/// the caller had no active project and no `[[roots]]`, in which case the
-/// managed-root check is skipped entirely rather than flagging every row —
-/// "no roots configured" is not evidence that any row is misplaced.
-///
-/// `known_elsewhere` is [`known_workspace_roots`]. An outside-roots row under
-/// one of those is SCOPED OUT of the returned violations and counted into the
-/// returned map instead — Ruling 17: the metric stays global, the worklist is
-/// the active developer's. The caller owes folding that map into
-/// `catalog_health.outside_roots_by_project` so the global count is unchanged —
-/// still true of the fold itself, but a reader should not READ the count from that
-/// map: below `Scope::All` it may show only the top roots by row count, and
-/// `catalog_health.outside_roots_total` is the field that stays exact and
-/// unconditional at every scope.
-/// Pass an empty slice to get the pre-2026-08-27 behaviour of reporting every
-/// firing row.
-///
-/// `scope` is a second, independent narrowing of the SAME finding
-/// (`abs_path_outside_managed_roots`) applied only to a row `known_elsewhere`
-/// did not already claim — a row can be scoped out by "another workspace knows
-/// it" or by "it's outside the active scope", two different reasons the caller
-/// is careful to keep nameable separately even though both retire the same
-/// finding. **The two tallies are PRODUCED separately: this function's own
-/// `scoped` return value is populated ONLY from the `known_elsewhere` match
-/// above, and `scope.scoped_out()` is populated ONLY from `scope.admit`'s own
-/// refusals — this function never writes to the other's map.** The caller
-/// folds `scope.scoped_out().get("abs_path_outside_managed_roots")` into
-/// `outside_scoped_by_project` (which starts as a clone of `scoped`, kept
-/// under `outside_known_elsewhere_by_project` before the fold) for
-/// `catalog_health.outside_roots_scoped_by_project` — one published map, both
-/// reasons counted — while keeping the un-folded `scope.scoped_out()` value
-/// around too, under `outside_scope_refused_by_project`, so the report's hint
-/// text can still name each reason on its own (2026-09-09 review, round 2,
-/// Important: an earlier revision folded the two together before the hint
-/// text was built, so the
-/// hint kept telling the reader every scoped-out row here "belongs to a
-/// workspace this machine knows about" — false for the `scope.admit`-refused
-/// half, which is unclaimed by construction and excluded for an unrelated
-/// reason). The `check_frontmatter_id_matches_catalog` call below is a member of
-/// the row-grain check family that feeds `row_checks_scoped_by_project` — its
-/// `scope.admit` refusals land in `scope.scoped_out()` under that check's own
-/// wire name (`frontmatter_id_mismatch` / `frontmatter_id_is_not_a_catalog_id`)
-/// exactly like every other row-grain scan, and the caller folds them into the
-/// same map. It is the outside-managed-roots finding above, not this one, that
-/// stays out of that map.
-/// (2026-09-09 review, Critical 1: an earlier revision of this comment claimed
-/// the opposite, and the caller's code agreed with the comment, not with
-/// Ruling 17 — the scope-refused count silently vanished from every
-/// catalog_health aggregate.)
-///
-/// **This check is structurally vacuous by construction at the default
-/// (`Project`/`Repo`) scope, EXCEPT for the relevance exemption.** `managed_roots`
-/// always contains `cp.git_root` and `cp.abs_path`, so a row outside every managed
-/// root is necessarily outside `scope`'s roots too — absent an exemption, every
-/// firing row is claimed by either `known_elsewhere` or `scope.admit`'s refusal,
-/// and `violations` gets none of them. That is intended: a row outside every
-/// managed root is by definition not the active project's, and hiding it from the
-/// default-scope report is the whole point of scoping. Two DIFFERENT routes now
-/// reach `scope.admit` with a chance of `true` even at the default scope, from a
-/// non-worktree session (2026-09-09 review round 1, Important 5 amended this
-/// paragraph — it previously named only the first): (1) the `else if
-/// scope.admit(...)` branch below is reachable for a MAIN-checkout row in a
-/// worktree session (`scope`'s roots include `main_root`, `known_elsewhere` does
-/// not claim it); (2) a `known_elsewhere` row that
-/// `scope.known_elsewhere_row_is_relevant` accepts (cited from here AND a
-/// declared umbrella member) now skips the `known_elsewhere` short-circuit
-/// entirely and falls through to the same `scope.admit(...)` call — see that
-/// branch's own inline comment. In either case, when `admit` returns `true`,
-/// that row becomes a real Violation of this check like any other, so it DOES
-/// reach the sample window below. A consequence, not fixed here (2026-09-09
-/// review, round 2: softened — the prior wording claimed no exception): outside
-/// those two routes, `limit`/`offset` on the outside-roots sample are inert at
-/// the default scope — nothing reaches the window they page, because every
-/// other firing row is claimed by `known_elsewhere` or refused by `scope.admit`,
-/// never admitted — tracked as bug `a06de4dfc30c2e8d` (CLI half; this doc
-/// comment is the source-level half of the same note).
-fn scan_artifact_paths(
-    conn: &rusqlite::Connection,
-    roots: &[PathBuf],
-    known_elsewhere: &[PathBuf],
-    scope: &mut scope::DoctorScope,
-) -> Result<(Vec<Violation>, std::collections::BTreeMap<String, usize>)> {
-    // `ORDER BY abs_path` is load-bearing, not tidiness. The outside-roots
-    // findings are sampled downstream, and without an ORDER BY the kept rows
-    // are whatever prefix the planner happened to return — a set that can
-    // change when an index is added or the DB is VACUUMed, with no content
-    // change at all. A stable order is also what makes the `offset` parameter
-    // mean anything. See
-    // docs/issues/archive/2026-08-08-doctor-outside-roots-sample-is-unranked-and-unreachable.md
-    //
-    // `file_sha256` joins the projection for `check_row_behind_file`. It rides THIS
-    // fetch rather than a second query for the reason the doc comment gives: one SQL
-    // round trip plus in-memory passes is cheaper than a query per check.
-    let mut stmt =
-        conn.prepare("SELECT id, abs_path, file_sha256 FROM artifact ORDER BY abs_path")?;
-    let rows: Vec<(String, String, String)> = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-
-    let mut violations = Vec::new();
-    let mut scoped: std::collections::BTreeMap<String, usize> = Default::default();
-    for (id, abs_path, stored_sha) in &rows {
-        let not_absolute = check_abs_path_must_be_absolute(id, abs_path);
-        let is_absolute = not_absolute.is_none();
-        // 2026-09-09 whole-branch review round 2, C3 (Critical): the five checks
-        // below used to push unconditionally, with no `scope.admit` call at all —
-        // so every one of them reported rows from EVERY repo the catalog has ever
-        // indexed regardless of `scope`, contradicting `abs_path_outside_managed_
-        // roots`'s own correct refusal of the very same rows a few lines down.
-        // Confirmed at `scope="project"`: four of five reported findings named a
-        // path belonging to another repo. Each is now routed through the same
-        // `scope.admit` gate every other row-grain check in this file uses.
-        if let Some(v) = not_absolute {
-            if scope.admit(&v.check, id, abs_path) {
-                violations.push(v);
-            }
-        }
-        if let Some(v) = check_backslash(id, abs_path, "backslash_in_abs_path") {
-            if scope.admit(&v.check, id, abs_path) {
-                violations.push(v);
-            }
-        }
-        if let Some(v) = check_ads_colon(id, abs_path) {
-            if scope.admit(&v.check, id, abs_path) {
-                violations.push(v);
-            }
-        }
-        if let Some(v) = check_dotdot_segment(id, abs_path) {
-            if scope.admit(&v.check, id, abs_path) {
-                violations.push(v);
-            }
-        }
-        if let Some(v) = check_missing_file(id, abs_path) {
-            if scope.admit(&v.check, id, abs_path) {
-                violations.push(v);
-            }
-        }
-        // Reads the file, so it runs after the cheap string checks. A missing or
-        // unreadable file yields None here — `check_missing_file` above already
-        // owns that finding. Measured 115 ms to hash this whole catalog (4,943
-        // files, 83.2 MB), which is why there is no mtime pre-filter in front of it.
-        if let Some(v) = check_row_behind_file(scope.door(), id, abs_path, stored_sha) {
-            if scope.admit(&v.check, id, abs_path) {
-                violations.push(v);
-            }
-        }
-        // Reads the file, so it runs after the cheap string checks. A missing or
-        // unreadable file yields None here — `check_missing_file` above already
-        // owns that finding.
-        if let Some(v) = check_frontmatter_id_matches_catalog(scope.door(), id, abs_path) {
-            if scope.admit(&v.check, id, abs_path) {
-                violations.push(v);
-            }
-        }
-        if is_absolute && !roots.is_empty() {
-            if let Some(v) = check_outside_managed_roots(id, abs_path, roots) {
-                // Belongs to a workspace this machine knows about (umbrella
-                // sibling, or a repo the catalog has commits for)? Then it is
-                // real, it is someone's, and it is not this developer's work.
-                // Counted, not reported — UNLESS the row is BOTH cited from the
-                // active project AND specifically an umbrella member (2026-09-09
-                // review round 1, Important 5, a coordinator finding: this branch
-                // used to short-circuit before `scope.admit` ever ran, so Task
-                // 7's relevance exemption had no way to reach a `known_elsewhere`
-                // row no matter how relevant it was). Naively swapping branch
-                // order would be wrong instead — `known_elsewhere` is strictly
-                // wider than "declared umbrella member" (it also includes every
-                // `commits.git_root` the catalog has ever indexed), so
-                // `known_elsewhere_row_is_relevant` checks umbrella membership
-                // specifically, not `known_elsewhere` membership again.
-                // E6b-R20: a row under a checkout whose rows are no longer kept is not counted
-                // elsewhere either; `admit` below skips it without a tally.
-                if !scope.skips_row_upkeep("abs_path_outside_managed_roots", abs_path)
-                    && super::containing_root(known_elsewhere, Path::new(abs_path)).is_some()
-                    && !scope.known_elsewhere_row_is_relevant(id, Path::new(abs_path))
-                {
-                    *scoped.entry(outside_roots_group(abs_path)).or_insert(0) += 1;
-                } else if scope.admit("abs_path_outside_managed_roots", id, abs_path) {
-                    violations.push(v);
-                }
-                // Outside the active scope too — tallied inside `scope` itself
-                // under this check's own name, folded by the caller into
-                // `outside_scoped_by_project` (not into `scoped` above: a
-                // different question from "another workspace knows it").
-            }
-        }
-    }
-    Ok((violations, scoped))
-}
-
-/// Roots that belong to a workspace this machine KNOWS about, but which are not
-/// managed roots of the active session.
-///
-/// This is the discriminator [`check_outside_managed_roots`]'s doc comment has
-/// always described in prose — *"expected if it belongs to another workspace; a
-/// defect if it should be under one of ..."* — and never computed. Without it the
-/// check cannot separate the two, so it reported both and told the reader to sort
-/// it out; measured 2026-08-27 on this machine, that was **401 of 516** findings,
-/// 78% of the report.
-///
-/// Two sources, unioned, both already on hand:
-///
-/// - **Umbrella members.** If the active project declares an umbrella, its sibling
-///   members are workspaces the user has explicitly grouped with this one. They are
-///   the single largest bucket — 359 of 402 firing rows.
-/// - **`commits.git_root`.** Every repo the librarian has ever indexed left rows
-///   here (29 distinct roots at measurement). A path under one of them belongs to a
-///   real, known checkout — 33 further rows.
-///
-/// What is left over is the finding worth a reader's attention: 10 rows under no
-/// umbrella member and no repo the catalog has ever seen. Those are the ones
-/// `doc(move)` / `doc(delete)` will refuse with nothing to point at.
-///
-/// Deliberately does NOT consult the filesystem. A row is scoped out for belonging
-/// somewhere known, not for existing — `check_missing_file` already owns
-/// disappearance, and conflating them would make one defect wear two names, which
-/// is the same rule [`scan_artifact_paths`] applies to the relative-path case.
-fn known_workspace_roots(ctx: &ToolContext, conn: &rusqlite::Connection) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = Vec::new();
-
-    if let Some(name) = ctx
-        .current_project
-        .as_deref()
-        .and_then(|c| c.umbrella.as_deref())
-    {
-        if let Some(u) = ctx.workspace.umbrellas.iter().find(|u| u.name == name) {
-            for m in &u.members {
-                let p = PathBuf::from(m);
-                if !out.contains(&p) {
-                    out.push(p);
-                }
-            }
-        }
-    }
-
-    // Best-effort: a catalog without a `commits` table (or an unreadable one) just
-    // contributes no roots. This check is advisory, and failing the whole doctor
-    // run over a missing aggregate would be worse than reporting a few extra rows.
-    if let Ok(mut stmt) = conn.prepare(
-        "SELECT DISTINCT git_root FROM commits WHERE git_root IS NOT NULL AND git_root <> ''",
-    ) {
-        if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
-            for gr in rows.flatten() {
-                let p = PathBuf::from(gr);
-                if !out.contains(&p) {
-                    out.push(p);
-                }
-            }
-        }
-    }
-
-    out
-}
-
-/// Every `artifact.abs_path` must resolve under some managed root.
-///
-/// This is exactly the precondition [`super::containing_root`] enforces for
-/// `doc(move)` and `doc(delete)`, restated as an invariant so it is
-/// observable *before* someone tries to move a file. It exists because it was
-/// missing: `containing_root` could not match any catalog path on Windows
-/// (WIN-30) — the catalog stores `//?/C:/...` while `current_project` holds
-/// `\\?\C:\...` — and every other doctor check stayed green throughout,
-/// because `check_backslash` was busy enforcing the very forward-slash form
-/// that broke the comparison.
-///
-/// A firing row is not necessarily corrupt: a catalog spanning several
-/// workspaces legitimately holds rows outside the active project's roots. The
-/// detail therefore names the roots that were tried, so "belongs to another
-/// workspace" is distinguishable from "drifted spelling" at a glance rather
-/// than by re-deriving it.
-fn check_outside_managed_roots(id: &str, abs_path: &str, roots: &[PathBuf]) -> Option<Violation> {
-    if super::containing_root(roots, Path::new(abs_path)).is_some() {
-        return None;
-    }
-
-    // Cap the root list: a large workspace registry would otherwise dominate
-    // the report, and the first few are the ones a reader actually checks.
-    // cap-class: RESULT_CAP doctor.listed_roots — probed
-    const MAX_LISTED: usize = 5;
-    let listed: Vec<String> = roots
-        .iter()
-        .take(MAX_LISTED)
-        .map(|r| r.display().to_string())
-        .collect();
-    let elided = roots.len().saturating_sub(listed.len());
-    let suffix = if elided > 0 {
-        format!(" (+{elided} more)")
-    } else {
-        String::new()
-    };
-
-    Some(Violation::new(
-        "abs_path_outside_managed_roots",
-        Some(id.to_string()),
-        abs_path,
-        format!(
-            "resolves under none of the {} managed root(s), so doc(move) and \
-             doc(delete) will refuse this row. Expected if it belongs to another \
-             workspace; a defect if it should be under one of: {}{}",
-            roots.len(),
-            listed.join(", "),
-            suffix
-        ),
-    ))
-}
-
 /// `declared_root_missing`: a `[[project]]` in `.codescout/workspace.toml` declares a
 /// `root` that does not resolve to a directory under the root that owns the file.
 ///
-/// Sited beside [`check_outside_managed_roots`] because it is the same class of defect —
-/// config state that no compile step, no test and no review ever sees. It is worse in one
+/// Config state that no compile step, no test and no review ever sees. It is worse in one
 /// respect: the file is gitignored, so it is per-machine and never appears in a diff.
 ///
 /// **The failure it exists to catch, measured.**
@@ -2702,391 +2010,6 @@ fn scan_commits_git_root(
         }
     }
     Ok(violations)
-}
-
-/// Computes the would-be path of a worktree-scoped row in the MAIN repo:
-/// `abs_path` re-rooted from `worktree_root` onto `main_root`. `None` if
-/// `abs_path` is not actually under `worktree_root` — defensive; the only
-/// caller invokes this after confirming ancestry via `is_linked_worktree`.
-fn main_path_for(abs_path: &Path, worktree_root: &Path, main_root: &Path) -> Option<PathBuf> {
-    let rel = abs_path.strip_prefix(worktree_root).ok()?;
-    Some(main_root.join(rel))
-}
-
-/// The id a linked worktree's shadow file legitimately declares in its frontmatter: its
-/// MAIN twin's. `None` when `abs_path` is not inside a linked worktree, or the main root
-/// cannot be resolved.
-///
-/// Filesystem-only: an ancestor
-/// walk for a `.git` *file*, then a re-root. That is what lets
-/// [`check_frontmatter_id_matches_catalog`] use it without a connection, which it does not
-/// have.
-fn worktree_twin_id(abs_path: &Path) -> Option<String> {
-    let worktree_root = abs_path
-        .ancestors()
-        .find(|a| current_project::is_linked_worktree(a))?;
-    let main_root = current_project::worktree_main_root(worktree_root)?;
-    let main_path = main_path_for(abs_path, worktree_root, &main_root)?;
-    Some(ids::artifact_id_from_abs(&main_path))
-}
-
-fn check_backslash(id: &str, abs_path: &str, check_name: &str) -> Option<Violation> {
-    abs_path.find('\\').map(|pos| {
-        Violation::new(
-            check_name,
-            Some(id.to_string()),
-            abs_path,
-            format!("backslash at byte position {pos}"),
-        )
-    })
-}
-
-fn check_ads_colon(id: &str, abs_path: &str) -> Option<Violation> {
-    // Exempt the Windows drive-letter slot (`C:`) from being flagged as an
-    // NTFS alternate-data-stream selector. `drive_letter_prefix_len` already
-    // accounts for the `//?/` verbatim marker `fs::canonicalize` prepends on
-    // Windows, so the drive-letter colon isn't mistaken for a real ADS colon
-    // (false positive on every Windows-indexed row otherwise).
-    let prefix_len = crate::util::fs::drive_letter_prefix_len(abs_path).unwrap_or(0);
-    let tail = &abs_path[prefix_len..];
-    tail.find(':').map(|pos_in_tail| {
-        let absolute_pos = pos_in_tail + prefix_len;
-        Violation::new(
-            "ads_colon_in_abs_path",
-            Some(id.to_string()),
-            abs_path,
-            format!("colon at byte position {absolute_pos} (outside drive prefix)"),
-        )
-    })
-}
-
-fn check_dotdot_segment(id: &str, abs_path: &str) -> Option<Violation> {
-    if abs_path.split('/').any(|seg| seg == "..") {
-        Some(Violation::new(
-            "dotdot_segment_in_abs_path",
-            Some(id.to_string()),
-            abs_path,
-            "path contains a '..' segment",
-        ))
-    } else {
-        None
-    }
-}
-
-fn check_missing_file(id: &str, abs_path: &str) -> Option<Violation> {
-    if std::path::Path::new(abs_path).exists() {
-        None
-    } else {
-        Some(Violation::new(
-            "missing_file",
-            Some(id.to_string()),
-            abs_path,
-            "file does not exist on disk",
-        ))
-    }
-}
-
-/// The catalog's stored content hash must still describe the bytes on disk.
-///
-/// `doc(action="update")` writes the file at `:688` and upserts the row at `:725`.
-/// When the catalog half fails, the row keeps the pre-edit `file_sha256` while the
-/// file carries the edit. That state is reachable (a second connection holding
-/// `BEGIN IMMEDIATE` past the 5 s `busy_timeout` produces it), and — until this
-/// check — reported by nothing. `missing_file` is
-/// adjacent and does not cover it: a changed file is present.
-/// (`docs/issues/archive/2026-09-16-a-catalog-row-behind-its-file-is-repairable-but-invisible.md`)
-///
-/// **Named for what it OBSERVES, not for the bug that prompted it.** A failed
-/// `update` and a write that never reaches the catalog at all — `edit_file`, native
-/// `Edit`, `git checkout` — produce the identical row, and measured 2026-09-16 the
-/// corpus is dominated by the second. The finding is useful for both (no reindex
-/// rewrites an old-catalog row now); calling it `failed_update_divergence` would publish a
-/// value correct in one frame under a name asserting another (`IC-24`).
-///
-/// **No `file_mtime` pre-filter, deliberately, and the bug file proposed one.**
-/// Measured against the live catalog: hashing all 4,943 files (83.2 MB) costs
-/// **115 ms**, against 25 ms for the filtered arm — a 90 ms saving for a selector
-/// that `git checkout`, `touch -r`, `rsync --times` and any restore-from-backup can
-/// defeat, because each preserves mtime across a content change. The filter's
-/// false-negative count in that sample was 0 and that zero is *not* the argument:
-/// a selector narrower than its population is this bug's own cluster
-/// (`cluster/selector-narrower-than-its-population`), and 90 ms does not buy it.
-/// Re-derive both arms before reintroducing one;
-/// `knowledge-architecture-boundary-session-log:F-3` holds the method.
-///
-/// Three deliberate abstentions:
-/// - **An unreadable or absent file** is [`check_missing_file`]'s finding. Reporting
-///   it here too would inflate the count on rows a reindex cannot help.
-/// - **An empty stored hash** is not a claim about content, so nothing is behind
-///   anything — the row was written by a path that never hashed it. Measured: 0 such
-///   rows live, and every one of doctor's own 70 `seed_artifact` fixtures is one, so
-///   firing here would report the test corpus rather than the real one.
-/// - **Equality** is silence, not a reported pass.
-///
-/// **The DETAIL asserts no direction and the NAME does — deliberately, and the split is
-/// the point.** The predicate is `on_disk != stored_sha`, which is symmetric: it fires
-/// when the row is behind its file AND when it is ahead of one. Both are reachable,
-/// because the two writers order oppositely on purpose — `update` writes disk first, so
-/// a failed upsert leaves the row BEHIND, while `create` writes the catalog first and
-/// the file last (`create.rs:420` then `:459`, BUG-058: a failed upsert must leave no
-/// orphan file), so a partially-written file there leaves the row describing content
-/// that never fully landed — AHEAD, not behind. The detail line used to read *"the row
-/// describes a previous version of this file"*, a per-row claim this predicate cannot
-/// establish and which is false in exactly the `create` case. It now says the two
-/// disagree and names the repair — true in both directions, and all the check knows.
-///
-/// **The name stays `row_behind_file`, and that is a judgement rather than an
-/// oversight.** It is right for the dominant case — all 11 rows it fires on in
-/// codescout today are non-librarian writes that left the row behind — and a check's
-/// wire string is public vocabulary that `docs/issues/`, the guides and readers
-/// matching on `doctor`'s JSON all quote, so a rename costs every citation to buy
-/// precision about a case nobody has observed. An observed AHEAD instance is the
-/// trigger to rename; until then the detail carries the honesty and the name carries
-/// the convention.
-///
-/// **Classified as a DEFECT, not informational, and the call is deliberate.** The four
-/// informational checks all report states that are normal and self-clearing — a claim
-/// held by a live session, a bug under live edit. This one is neither: measured
-/// 2026-09-16, codescout's own 6 diverged rows include `CLAUDE.md` and
-/// `docs/conventions/what-green-is-evidence-for.md`, which had been behind their files
-/// for an unbounded time because nothing reported them. Demoting it to informational
-/// would re-create the exact complaint the bug is about — a repair that exists and is
-/// never triggered.
-fn check_row_behind_file(
-    door: &crate::librarian::read_door::ReadDoor,
-    id: &str,
-    abs_path: &str,
-    stored_sha: &str,
-) -> Option<Violation> {
-    if stored_sha.is_empty() {
-        return None;
-    }
-    let bytes = door.bytes(std::path::Path::new(abs_path)).ok()?;
-    let on_disk = crate::librarian::util::sha_of_bytes(&bytes);
-    if on_disk == stored_sha {
-        return None;
-    }
-    Some(Violation::new(
-        "row_behind_file",
-        Some(id.to_string()),
-        abs_path,
-        format!(
-            "catalog holds {} but the file hashes to {} — the row and the file describe \
-             different content. No reindex rewrites an old-catalog row; a checkout that has opted in \
-             reads the file, so the stale row matters only to a reader of the old catalog",
-            &stored_sha[..stored_sha.len().min(12)],
-            &on_disk[..on_disk.len().min(12)]
-        ),
-    ))
-}
-
-/// Every artifact file's frontmatter `id:` must name the row that owns it.
-///
-/// Catalog identity is `id == artifact_id_from_abs(abs_path)`, so a move re-keys
-/// the row — and before `ec9e63d0` the file kept asserting the id it was moved
-/// away from, which resolves to nothing. Measured 2026-08-16: **all 78** unique
-/// `^id:` values in `docs/issues/archive/` were stale, and none could be repaired
-/// through any write tool (each carries a 16-hex id, so `edit_file`'s markdown and raw
-/// routes both refuse it, and `doc(update)`'s `extra` cannot write `id`).
-/// That is why the repair lives here.
-///
-/// **Two findings, not one, because the causes differ and so do the remedies.**
-/// A declared value that is not a 16-hex catalog id was never minted by the catalog,
-/// so no move produced it — `frontmatter_id_is_not_a_catalog_id`. Reporting those as
-/// `frontmatter_id_mismatch` told the reader to look for a move that never happened,
-/// and measured 2026-08-18 that was **3 of 6** live instances: two ADR/FDR template
-/// placeholders and a `meetings-reranker` slug. The split is also what keeps the
-/// repair safe, since `scan_frontmatter_id_mismatches` feeds `fix=repair_frontmatter_id`
-/// and now sees only the stale-move rows.
-///
-/// Shape is tested with [`crate::util::librarian_guard::is_librarian_id`] rather than a
-/// local regex, deliberately: it strips matching quotes, because a quoted id is 18
-/// characters and once failed a raw length test — leaving 15 files in `docs/trackers/`
-/// unguarded (BL-33). Re-deriving the predicate here would reintroduce that defect in a
-/// second place.
-///
-/// Only a **present and differing** id is a violation. The four abstentions are
-/// deliberate:
-/// - **No `id:` at all** is not a false assertion, and stamping one would newly
-///   subject the file to the librarian guard — `docs/trackers/archive/skill-frictions.md`
-///   would stop accepting the `edit_file` workflow CLAUDE.md documents.
-/// - **A missing file** is [`check_missing_file`]'s finding. Reporting it here too
-///   would inflate the count on precisely the rows a repair cannot help.
-/// - **Unparseable frontmatter** is left alone rather than guessed at.
-/// - **A linked worktree's shadow declaring its MAIN twin's id** is correct, not drift —
-///   see the block comment at the abstention itself.
-fn check_frontmatter_id_matches_catalog(
-    door: &crate::librarian::read_door::ReadDoor,
-    id: &str,
-    abs_path: &str,
-) -> Option<Violation> {
-    let content = door.text(std::path::Path::new(abs_path)).ok()?;
-    let (fm, _) = crate::librarian::frontmatter::parse(&content).ok()?;
-    let declared = fm?.id?;
-    if declared == id {
-        return None;
-    }
-    if !crate::util::librarian_guard::is_librarian_id(&declared) {
-        return Some(Violation::new(
-            "frontmatter_id_is_not_a_catalog_id",
-            Some(id.to_string()),
-            abs_path,
-            format!(
-                "frontmatter declares id '{declared}', which is not a 16-hex catalog id, so it \
-                 was never minted by the catalog and no move produced it — the row's id is \
-                 '{id}'. Common causes: a template placeholder, or a hand-written slug. \
-                 `fix=repair_frontmatter_id` deliberately SKIPS this row: overwriting the value \
-                 would destroy a placeholder, and stamping a 16-hex id newly subjects the file \
-                 to the librarian guard. Decide by hand whether the file belongs in the catalog \
-                 at all."
-            ),
-        ));
-    }
-    // A linked worktree's row legitimately declares its MAIN twin's id. `ensure_old_row` makes a
-    // worktree session's row at the worktree path, so its id is the hash of that path, while the
-    // file on disk is a checkout of the same commit and its frontmatter carries the main file's id.
-    // Nothing moved. Reporting it as `frontmatter_id_mismatch` asserted a move that never
-    // happened, and the detail text said so in as many words.
-    //
-    // The write half is why this is an abstention rather than a reworded finding. This
-    // function feeds `scan_frontmatter_id_mismatches`, which feeds
-    // `fix=repair_frontmatter_id`, whose only filter is path containment — and a worktree
-    // sits UNDER its main checkout's root. `confirm=true` would therefore rewrite a tracked
-    // file inside another session's live working tree; if that session then commits (the
-    // entire point of a worktree), the worktree-path-derived id ships and becomes a
-    // GENUINE mismatch once merged back. The repair would manufacture the defect it exists
-    // to remove.
-    //
-    // Abstaining HERE is the whole guard, deliberately. A row that never becomes a
-    // violation cannot reach the writer, so a second check inside `run_fix` would be
-    // unreachable code — and an unreachable guard is one no planted violation can
-    // exercise, which is the failure recorded as `knowledge-prompt-surface-compaction-session-log:F-5`.
-    // The two sibling fixes each carry their own registration guard because each has a
-    // reachable path that needs one; this one does not.
-    //
-    // Only the twin id is excused. A worktree file declaring some OTHER id still fires —
-    // but that id is not necessarily post-move drift either: `id = sha256(abs_path)`, so
-    // an id minted while the file's path was inside a *different* worktree or a second
-    // clone is shaped identically to a genuinely stale post-move id, and this function has
-    // no evidence (no git history, no roster of removed worktree roots) to tell them apart.
-    // The message below states the disjunction rather than picking one — see
-    // docs/issues/archive/2026-09-05-frontmatter-id-mismatch-asserts-a-move-for-worktree-minted-ids.md,
-    // measured 8 of 8 live instances as the foreign-checkout cause, zero as an actual move.
-    // docs/issues/archive/2026-08-19-repair-frontmatter-id-rewrites-files-in-registered-worktrees.md
-    if worktree_twin_id(Path::new(abs_path)).as_deref() == Some(declared.as_str()) {
-        return None;
-    }
-
-    Some(Violation::new(
-        "frontmatter_id_mismatch",
-        Some(id.to_string()),
-        abs_path,
-        format!(
-            "frontmatter declares id '{declared}' but the catalog row is '{id}' — this id was \
-             minted against a different absolute path, which happens two ways this check cannot \
-             tell apart from shape alone: the row was MOVED and this file kept the id it was \
-             moved away from (check `git log --follow --diff-filter=R -- <path>` to confirm), or \
-             the file was authored in ANOTHER CHECKOUT — a worktree or second clone, possibly \
-             since removed or merged — whose absolute path hashed to this id. \
-             `fix=repair_frontmatter_id` rewrites `id:` to the catalog's value either way; only \
-             the cause is uncertain, not the repair."
-        ),
-    ))
-}
-
-/// Every artifact file's frontmatter `status:` must agree with the row that owns it.
-///
-/// The **content** sibling of [`check_frontmatter_id_matches_catalog`]: same file/catalog
-/// pair, different field. Until 2026-09-07 only the id half had an instrument, and the
-/// asymmetry was less a coverage gap than a *measurability* one — a divergent status could
-/// be stumbled over but never counted, so each fix to a write path shipped with nobody able
-/// to say how much existing drift it left behind.
-///
-/// Two write paths produced exactly this, in opposite directions, and each was fixed alone:
-/// `doc(action="link", rel="supersedes")` moved the row and never wrote the file (`05da2db7`),
-/// and `edit_markdown` wrote the file and never moved the row
-/// (`docs/issues/archive/2026-08-29-edit-markdown-frontmatter-desyncs-catalog-status.md`).
-/// Neither fix reaches the other direction, and neither could report a population.
-///
-/// **Reports, never repairs — a judgement, not caution.** Which side is authoritative is not
-/// decidable here. The project declares the file the source of truth, but at this layer a
-/// hand-edited file and a stale row are indistinguishable, and the id sibling only earns its
-/// repair because a move re-keys deterministically. So this names both values and leaves the
-/// choice to the reader.
-///
-/// The abstentions mirror the id check's, for the same reasons:
-/// - **No `status:` at all** asserts nothing false, and stamping one is a taxonomy decision.
-/// - **A missing file** is [`check_missing_file`]'s finding — repeating it here would inflate
-///   the count on precisely the rows nothing can repair.
-/// - **Unparseable frontmatter** is left alone rather than guessed at.
-fn check_frontmatter_status_matches_catalog(
-    door: &crate::librarian::read_door::ReadDoor,
-    id: &str,
-    abs_path: &str,
-    row_status: &str,
-) -> Option<Violation> {
-    let content = door.text(std::path::Path::new(abs_path)).ok()?;
-    let (fm, _) = crate::librarian::frontmatter::parse(&content).ok()?;
-    let declared = fm?.status?;
-    if declared == row_status {
-        return None;
-    }
-    Some(Violation::new(
-        "frontmatter_status_mismatch",
-        Some(id.to_string()),
-        abs_path,
-        format!(
-            "frontmatter says status '{declared}' but the catalog row says '{row_status}' — the \
-             file and the index disagree and neither reader sees a conflict, so a triage query \
-             and the file itself answer differently with no error anywhere. REPORTED, NOT \
-             REPAIRED: which side is right is not decidable from here — a write path that moved \
-             the row without writing the file leaves the FILE correct, while a hand-edit the \
-             catalog never saw leaves the ROW correct. Establish which changed last, then \
-             edit the frontmatter `status:` of the file to the right value (`doc(action=\"update\")` \
-             is refused on a checkout that has not opted in)."
-        ),
-    ))
-}
-
-/// The `frontmatter_status_mismatch` rows. Ordered by `abs_path` for the same reason
-/// [`scan_artifact_paths`] is: a stable order is what makes a reported sweep reproducible,
-/// and what lets two runs be diffed against each other.
-///
-/// A row whose `status` is NULL is skipped rather than compared against the empty string —
-/// there is no declared value to disagree with, and reporting one would be a finding about
-/// the schema rather than about drift.
-///
-/// Unlike [`scan_frontmatter_id_mismatches`] no `fix=` consumes this, so it carries no
-/// check-name write guard: there is no repair for the filter to keep honest.
-fn scan_frontmatter_status_mismatches(
-    scope: &mut scope::DoctorScope,
-    conn: &rusqlite::Connection,
-) -> Result<Vec<Violation>> {
-    let mut stmt = conn.prepare("SELECT id, abs_path, status FROM artifact ORDER BY abs_path")?;
-    let rows: Vec<(String, String, Option<String>)> = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, Option<String>>(2)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut out = Vec::new();
-    for (id, abs_path, status) in &rows {
-        let Some(status) = status.as_deref() else {
-            continue;
-        };
-        let Some(v) = check_frontmatter_status_matches_catalog(scope.door(), id, abs_path, status)
-        else {
-            continue;
-        };
-        if !scope.admit("frontmatter_status_mismatch", id, abs_path) {
-            continue;
-        }
-        out.push(v);
-    }
-    Ok(out)
 }
 
 /// Whether this row counts as "archived" for exposure purposes.
@@ -4943,10 +3866,8 @@ fn scan_terminal_status_with_caveat(
     let mut out = Vec::new();
     for doc in &rows {
         let (abs_path, status) = (&doc.abs_path, &doc.status);
-        // Best-effort per file: an unreadable or unparseable bug file is `missing_file`'s
-        // finding or nobody's, never a silent caveat.
-        // `content` is bound to a local first because `parse` borrows it — the same shape
-        // `check_frontmatter_id_matches_catalog` uses, for the same reason.
+        // Best-effort per file: an unreadable or unparseable bug file is no finding, never
+        // a silent caveat. `content` is bound to a local first because `parse` borrows it.
         let Some(content) = scope.read_text(abs_path) else {
             continue;
         };
@@ -5153,7 +4074,7 @@ fn scan_augmentation_declared_but_absent(
     let mut out = Vec::new();
     for (id, abs_path) in &rows {
         // Best-effort per file, as in `scan_terminal_status_with_caveat`: an unreadable or
-        // unparseable artifact is `missing_file`'s finding or nobody's, never a silent
+        // unparseable artifact is no finding, never a silent
         // declaration. `content` is bound first because `parse` borrows it.
         let Some(content) = scope.read_text(abs_path) else {
             continue;
@@ -5851,8 +4772,7 @@ pub(crate) fn refuse_unanchored_archive(
 /// sampled prose includes `` `a45f1bd7` `` naming a *reproduction* commit, and `12707fe`
 /// appearing as "suspected the recent refactor" and then "**Refactor 12707fe is
 /// INNOCENT**". Reporting either as a dead fix SHA would be a confident wrong answer about
-/// a commit the file itself exonerates — the exact failure mode
-/// [`check_outside_managed_roots`] takes pains to avoid. Coverage is reported in
+/// a commit the file itself exonerates. Coverage is reported in
 /// `catalog_health.archived_fix_shas` so a clean result cannot be read as "all 350 archived
 /// fixes resolve".
 ///
@@ -6901,7 +5821,7 @@ fn scan_unterminated_fence(
         if path.extension().and_then(|e| e.to_str()) != Some("md") {
             continue;
         }
-        // An unreadable file is `missing_file`'s finding or nobody's, never a silent
+        // An unreadable file is no finding, never a silent
         // fence report — same best-effort shape as the sibling scans.
         let Some(content) = scope.read_text(path) else {
             continue;
@@ -7146,34 +6066,6 @@ fn scan_claim_liveness(
     Ok(out)
 }
 
-fn check_abs_path_must_be_absolute(id: &str, abs_path: &str) -> Option<Violation> {
-    // Schema declares `abs_path TEXT NOT NULL UNIQUE` but does not enforce
-    // absoluteness. Pre-#66 code paths stored relative strings here in some
-    // cases; the doctor catches the wrong-shape rows so they can be migrated
-    // (or evicted via reindex) rather than masquerading as `missing_file`
-    // false positives (Path::exists resolves them against the caller's cwd).
-    //
-    // Absolute on the platforms we care about:
-    //   - POSIX: leading `/` (also covers the Windows verbatim-prefix form
-    //     `//?/C:/...`, which starts with `/`).
-    //   - Windows: leading `<drive>:` (`C:`, `D:`, …), bare or verbatim-prefixed
-    //     — see `drive_letter_prefix_len`.
-    //   - Windows UNC `\\server\share` is allowed in theory but extremely
-    //     unusual in our content corpus; if it ever appears the
-    //     `backslash_in_abs_path` check catches it first.
-    let starts_with_posix_root = abs_path.as_bytes().first() == Some(&b'/');
-    let starts_with_drive = crate::util::fs::drive_letter_prefix_len(abs_path).is_some();
-    if starts_with_posix_root || starts_with_drive {
-        return None;
-    }
-    Some(Violation::new(
-        "abs_path_must_be_absolute",
-        Some(id.to_string()),
-        abs_path,
-        "abs_path is relative — schema requires absolute form (leading '/' or '<drive>:')",
-    ))
-}
-
 #[cfg(test)]
 mod derived_tests;
 
@@ -7269,128 +6161,6 @@ mod tests {
             "an unexported delta a reader cannot act on is decoration: {audit}"
         );
     }
-    /// Ruling B (2026-09-09): replaces `scope_all_reports_strictly_more_than_scope_project`,
-    /// whose `assert!(a > p)` verified a POPULATION-level property (`summary.total`
-    /// under two different scopes) to stand in for a PER-MEMBER claim (this one
-    /// foreign row is dropped, and its drop is announced) — vacuous per this repo's
-    /// testing law: a population count can move for reasons unrelated to the one row
-    /// under test. Per-member on both halves: the foreign row's violation is absent
-    /// from `violations`, AND `outside_roots_by_project` names the specific root
-    /// that owns it (2026-09-09 review, Critical 1: the original draft of this test
-    /// named `row_checks_scoped_by_project` here, which is a different check's map —
-    /// this row's only firing check is `abs_path_outside_managed_roots`).
-    #[tokio::test]
-    async fn project_scope_drops_a_foreign_row_and_announces_the_drop() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("mine");
-        // A REAL sibling root under the same tempdir, not a literal
-        // `/home/other/...` path — `seed_ledger` writes an actual file to disk,
-        // and a bare `seed_artifact` row (no file) would instead trip
-        // `missing_file` for the foreign row, which isn't scoped by project at
-        // all, masking the one property this test exists to check
-        // (`abs_path_outside_managed_roots` being scoped out cleanly).
-        let sibling_root = tmp.path().join("sibling-project");
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_ledger(&cat, "mine", &root.join("docs/mine.md"), "# mine\n");
-        seed_ledger(
-            &cat,
-            "theirs",
-            &sibling_root.join("docs/theirs.md"),
-            "# theirs\n",
-        );
-        let ctx = checkout_ctx(cat, &root);
-
-        let out = call(&ctx, json!({})).await.unwrap();
-
-        let foreign_present = out["violations"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|v| v["path"].as_str().unwrap_or_default().contains("theirs"));
-        assert!(
-            !foreign_present,
-            "the foreign row must not appear as a violation at the default (project) scope: {out:#?}"
-        );
-
-        // The foreign row's only firing check is `abs_path_outside_managed_roots` (no
-        // frontmatter id declared, so none of the row-grain checks feeding
-        // `row_checks_scoped_by_project` fire), and
-        // `DoctorScope::admit` refuses it (not `known_elsewhere`, not in scope) — so its
-        // drop is announced in `outside_roots_by_project`, that check's own destination,
-        // not `row_checks_scoped_by_project` (2026-09-09 review, Critical 1: this
-        // per-member assertion is what Ruling B's deletion of the population-level
-        // `scope_all_reports_strictly_more_than_scope_project` took with it, and the
-        // first fix draft folded the drop into the wrong map instead of restoring it
-        // here).
-        let outside = out["catalog_health"]["outside_roots_by_project"]
-            .as_object()
-            .expect("the drop must be announced, not silent");
-        let key = outside
-            .keys()
-            .find(|k| k.contains("sibling-project"))
-            .unwrap_or_else(|| panic!("scoped-out root must name the foreign root: {outside:#?}"));
-        assert_eq!(outside[key], json!(1));
-    }
-
-    /// 2026-09-09 review, round 2, Important: the hint keyed on
-    /// `outside_roots_scoped_by_project` used to describe every row in that map as
-    /// "belongs to a workspace this machine knows about" — true only for rows
-    /// `known_elsewhere` claims, and false for rows `DoctorScope::admit` refuses (which
-    /// are, by construction via `scan_artifact_paths`'s `else if`, rows nothing on this
-    /// machine claims at all). This fixture fires BOTH reasons in one call: `known`
-    /// carries a `commits.git_root` row (claimed elsewhere), `unknown` carries neither
-    /// an umbrella membership nor a commits row (scope-refused). Asserts the SHAPE per
-    /// this repo's testing law — that two independent hint sentences fire, one per
-    /// reason — not the prose of either sentence.
-    #[tokio::test]
-    async fn outside_roots_hint_names_both_scoped_out_reasons_when_both_fire() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("mine");
-        let known_root = tmp.path().join("known-sibling");
-        let unknown_root = tmp.path().join("unknown-sibling");
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_ledger(&cat, "mine", &root.join("docs/mine.md"), "# mine\n");
-        seed_ledger(
-            &cat,
-            "known",
-            &known_root.join("docs/known.md"),
-            "# known\n",
-        );
-        seed_ledger(
-            &cat,
-            "unknown",
-            &unknown_root.join("docs/unknown.md"),
-            "# unknown\n",
-        );
-        seed_commit(&cat, "deadbeef", &known_root.to_string_lossy());
-        let ctx = checkout_ctx(cat, &root);
-
-        let out = call(&ctx, json!({})).await.unwrap();
-
-        let hint = out["catalog_health"]["hint"]
-            .as_str()
-            .expect("hint must be a string");
-        let mentions = hint.matches("outside-managed-roots row(s)").count();
-        assert_eq!(
-            mentions, 2,
-            "both reasons a row can be scoped out of the outside-roots report — \
-             claimed by a known workspace, and outside the active scope — must each get \
-             their own hint sentence when both fire in the same report; got {mentions} \
-             in: {hint}"
-        );
-
-        let outside = out["catalog_health"]["outside_roots_scoped_by_project"]
-            .as_object()
-            .expect("both drops must still land in the one published map");
-        assert!(
-            outside.keys().any(|k| k.contains("known-sibling")),
-            "the known-elsewhere root must still be named: {outside:#?}"
-        );
-        assert!(
-            outside.keys().any(|k| k.contains("unknown-sibling")),
-            "the scope-refused root must still be named: {outside:#?}"
-        );
-    }
 
     /// The umbrella guard `resolve_scope` applies to an explicit `all` — confirmed
     /// correct behavior, not something this task changes. Same fixture as the sibling
@@ -7423,238 +6193,6 @@ mod tests {
                 params![hash, git_root],
             )
             .unwrap();
-    }
-
-    #[test]
-    fn check_backslash_finds_byte_position() {
-        let v = check_backslash("a1", "C:/foo\\bar.md", "backslash_in_abs_path").unwrap();
-        assert_eq!(v.check, "backslash_in_abs_path");
-        assert_eq!(v.artifact_id.as_deref(), Some("a1"));
-        assert_eq!(v.path, "C:/foo\\bar.md");
-        assert!(v.detail.contains("position 6"));
-    }
-
-    #[test]
-    fn check_backslash_skips_clean_path() {
-        assert!(check_backslash("a1", "/home/x/foo.md", "backslash_in_abs_path").is_none());
-        assert!(check_backslash("a1", "C:/users/x/foo.md", "backslash_in_abs_path").is_none());
-    }
-
-    #[test]
-    fn check_ads_colon_exempts_drive_prefix() {
-        assert!(check_ads_colon("a1", "C:/Users/marius/foo.md").is_none());
-        assert!(check_ads_colon("a1", "/home/marius/foo.md").is_none());
-    }
-
-    #[test]
-    fn check_ads_colon_exempts_verbatim_prefix_drive_colon() {
-        // Windows extended-length ("\\?\") path marker, forward-slash form.
-        // std::fs::canonicalize on Windows returns paths in this shape; the
-        // drive-letter colon here is legitimate, not an ADS selector, even
-        // though it sits at byte 5 rather than byte 1.
-        assert!(check_ads_colon("a1", "//?/C:/Users/marius/foo.md").is_none());
-    }
-
-    #[test]
-    fn check_ads_colon_flags_ads_colon_after_verbatim_prefix() {
-        let v = check_ads_colon("a1", "//?/C:/Users/marius/foo.txt:stream").unwrap();
-        assert_eq!(v.check, "ads_colon_in_abs_path");
-        assert!(v.detail.contains("position"));
-    }
-
-    #[test]
-    fn check_ads_colon_flags_post_drive_colon() {
-        let v = check_ads_colon("a1", "C:/foo.txt:stream").unwrap();
-        assert_eq!(v.check, "ads_colon_in_abs_path");
-        assert!(v.detail.contains("position"));
-    }
-
-    #[test]
-    fn check_ads_colon_flags_colon_without_drive_prefix() {
-        // POSIX path with a literal colon would be exotic but legal; treat
-        // as suspicious because on a cross-platform catalog it almost
-        // always means corruption.
-        let v = check_ads_colon("a1", "/home/foo:bar").unwrap();
-        assert_eq!(v.check, "ads_colon_in_abs_path");
-    }
-
-    #[test]
-    fn check_dotdot_segment_flags_only_segment_dotdot() {
-        assert!(check_dotdot_segment("a1", "/home/x/../etc").is_some());
-        assert!(check_dotdot_segment("a1", "/home/x/..").is_some());
-        assert!(check_dotdot_segment("a1", "..").is_some());
-        // Filename with two dots is NOT a path escape — must not flag.
-        assert!(check_dotdot_segment("a1", "/home/x/foo..bar.md").is_none());
-        assert!(check_dotdot_segment("a1", "/home/x/.hidden").is_none());
-    }
-
-    #[test]
-    fn check_missing_file_for_obviously_absent_path() {
-        let v = check_missing_file("a1", "/nonexistent/path/that/will/never/exist.md").unwrap();
-        assert_eq!(v.check, "missing_file");
-    }
-
-    /// **The control runs FIRST, and it is the half that makes the positive reading
-    /// mean anything** — a check that always fires produces the same second assertion
-    /// as one that discriminates.
-    #[test]
-    fn check_row_behind_file_is_silent_on_agreement_and_fires_on_divergence() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let path = tmp.path().join("doc.md");
-        std::fs::write(&path, "# original\n").unwrap();
-        let abs = path.to_str().unwrap();
-        let sha = crate::librarian::util::sha_of_bytes(b"# original\n");
-
-        assert!(
-            check_row_behind_file(
-                &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-                "a1",
-                abs,
-                &sha
-            )
-            .is_none(),
-            "a row whose stored hash describes the bytes on disk must not be reported"
-        );
-
-        // The file moves on; the row does not. This is what a failed catalog upsert
-        // leaves behind — and equally what `edit_file`, native `Edit` or a
-        // `git checkout` leaves behind, which is why the check is named for the state
-        // rather than for either cause.
-        std::fs::write(&path, "# edited\n").unwrap();
-        let v = check_row_behind_file(
-            &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-            "a1",
-            abs,
-            &sha,
-        )
-        .expect("divergence must be reported");
-        assert_eq!(v.check, "row_behind_file");
-        assert_eq!(v.artifact_id.as_deref(), Some("a1"));
-        assert!(
-            !v.detail.contains("run librarian(action=\"reindex\")"),
-            "no reindex rewrites an old-catalog row, so the finding must not send the reader \
-             to one. Got: {}",
-            v.detail
-        );
-    }
-
-    /// An empty stored hash is not a claim about content, so nothing is behind anything.
-    ///
-    /// **The companion assertion is what stops this passing for the wrong reason:** the
-    /// same file at the same path DOES fire once a real stale hash is supplied, so the
-    /// abstention is the empty hash's doing rather than the fixture's inability to fire.
-    #[test]
-    fn check_row_behind_file_abstains_on_an_empty_stored_hash() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let path = tmp.path().join("doc.md");
-        std::fs::write(&path, "# content\n").unwrap();
-        let abs = path.to_str().unwrap();
-
-        assert!(
-            check_row_behind_file(
-                &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-                "a1",
-                abs,
-                ""
-            )
-            .is_none(),
-            "a row written by a path that never hashed the file is not BEHIND it"
-        );
-        assert!(
-            check_row_behind_file(
-                &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-                "a1",
-                abs,
-                &crate::librarian::util::sha_of_bytes(b"other")
-            )
-            .is_some(),
-            "non-vacuity: this same fixture must be able to fire, or the abstention above \
-             is the fixture's doing rather than the empty hash's"
-        );
-    }
-
-    /// A row whose file is gone belongs to `missing_file`. Reporting it here too would
-    /// inflate the count on precisely the rows a reindex cannot help.
-    #[test]
-    fn check_row_behind_file_leaves_an_absent_file_to_missing_file() {
-        let absent = "/nonexistent/path/that/will/never/exist.md";
-        assert!(
-            check_row_behind_file(
-                &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-                "a1",
-                absent,
-                "deadbeefdeadbeef"
-            )
-            .is_none(),
-            "an absent file is not this check's finding"
-        );
-        // The control: the sibling check DOES own that row, so the silence above is a
-        // division of labour rather than a gap nobody covers.
-        assert_eq!(
-            check_missing_file("a1", absent).unwrap().check,
-            "missing_file"
-        );
-    }
-
-    /// The check must run in the DEFAULT scan and name the diverged row SPECIFICALLY.
-    ///
-    /// The clean sibling is the control, and the per-member assertion is the one that
-    /// discriminates: `by_check == 1` is satisfied both by "reported the right row" and
-    /// by "reported some row", so the aggregate alone would stay green on a check that
-    /// picked whichever sorted first.
-    #[tokio::test]
-    async fn doctor_names_the_row_whose_catalog_hash_has_fallen_behind_its_file() {
-        fn seed_hashed(
-            cat: &Catalog,
-            dir: &std::path::Path,
-            name: &str,
-            written: &str,
-            hashed_as: &[u8],
-        ) -> String {
-            let p = dir.join(name);
-            std::fs::write(&p, written).unwrap();
-            let abs = p.to_str().unwrap().to_string();
-            cat.conn
-                .execute(
-                    "INSERT INTO artifact \
-                     (id, abs_path, kind, status, created_at, updated_at, file_mtime, file_sha256) \
-                     VALUES (?1, ?2, 'spec', 'active', 0, 0, 0, ?3)",
-                    params![name, &abs, crate::librarian::util::sha_of_bytes(hashed_as)],
-                )
-                .unwrap();
-            abs
-        }
-
-        let tmp = tempfile::TempDir::new().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
-        // Hashed as "old", now holds "new" — the diverged row.
-        let stale_abs = seed_hashed(&cat, tmp.path(), "stale.md", "new\n", b"old\n");
-        // Stored hash describes exactly what is on disk.
-        seed_hashed(&cat, tmp.path(), "clean.md", "same\n", b"same\n");
-
-        let ctx = checkout_ctx(cat, tmp.path());
-        let report = call(&ctx, json!({})).await.unwrap();
-
-        assert_eq!(
-            report["summary"]["by_check"]["row_behind_file"],
-            json!(1),
-            "exactly the diverged row, and the check must run in the DEFAULT scan rather \
-             than only under fix=. Got: {}",
-            report["summary"]["by_check"]
-        );
-
-        let fired: Vec<&serde_json::Value> = report["violations"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|v| v["check"] == "row_behind_file")
-            .collect();
-        assert_eq!(fired.len(), 1);
-        assert_eq!(
-            fired[0]["path"].as_str().unwrap(),
-            stale_abs,
-            "the finding must name the DIVERGED row, not whichever sorted first: {fired:#?}"
-        );
     }
 
     /// The check fires on a resurrected retired object and stays silent on a clean catalog.
@@ -7866,396 +6404,6 @@ mod tests {
          re-created is a RETIREMENT and belongs in the list with the schema version that \
          dropped it; anything in the list the ladder no longer drops should come out. Do \
          not silence this by widening the list — read which side moved."
-        );
-    }
-
-    #[test]
-    fn check_abs_path_must_be_absolute_accepts_posix_and_drive() {
-        assert!(check_abs_path_must_be_absolute("a1", "/home/x/foo.md").is_none());
-        assert!(check_abs_path_must_be_absolute("a1", "/").is_none());
-        assert!(check_abs_path_must_be_absolute("a1", "C:/Users/x/foo.md").is_none());
-        assert!(check_abs_path_must_be_absolute("a1", "z:/").is_none());
-    }
-
-    #[test]
-    fn check_abs_path_must_be_absolute_flags_relative() {
-        let v = check_abs_path_must_be_absolute("a1", "docs/foo.md").unwrap();
-        assert_eq!(v.check, "abs_path_must_be_absolute");
-        assert_eq!(v.path, "docs/foo.md");
-        assert!(v.detail.contains("relative"));
-
-        // Relative with drive-shape but missing colon at pos 1 — still wrong
-        assert!(check_abs_path_must_be_absolute("a1", "Cusers/foo.md").is_some());
-        // Empty string is not absolute (no leading slash)
-        assert!(check_abs_path_must_be_absolute("a1", "").is_some());
-    }
-
-    /// BL-23 / `docs/issues/archive/2026-08-16-a-moved-artifacts-frontmatter-asserts-its-pre-move-id.md`.
-    ///
-    /// `ec9e63d0` stopped `doc(move)` creating this drift. The population it
-    /// left behind was total: all 78 unique `^id:` values in `docs/issues/archive/`
-    /// resolved to nothing.
-    ///
-    /// The three `None` rows are each load-bearing, not padding — they are the ways
-    /// a naive implementation over-reports:
-    /// a file with **no** `id:` asserts nothing false (and stamping one would newly
-    /// subject a prose tracker to the librarian guard); a file with no frontmatter
-    /// at all is not an artifact's business; and a **missing** file already has its
-    /// own finding in `check_missing_file`, so reporting it twice would inflate the
-    /// count on exactly the rows a repair cannot help.
-    #[test]
-    fn check_frontmatter_id_flags_only_an_id_that_is_present_and_wrong() {
-        let tmp = tempfile::tempdir().unwrap();
-        let write = |name: &str, body: &str| -> String {
-            let p = tmp.path().join(name);
-            std::fs::write(&p, body).unwrap();
-            crate::util::fs::RepoPath::from_path(&p).into_string()
-        };
-
-        let stale = write(
-            "stale.md",
-            "---\nid: aaaaaaaaaaaaaaaa\nkind: bug\n---\n# x\n",
-        );
-        let v = check_frontmatter_id_matches_catalog(
-            &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-            "bbbbbbbbbbbbbbbb",
-            &stale,
-        )
-        .expect("a present-but-wrong id must be flagged");
-        assert_eq!(v.check, "frontmatter_id_mismatch");
-        assert!(
-            v.detail.contains("aaaaaaaaaaaaaaaa") && v.detail.contains("bbbbbbbbbbbbbbbb"),
-            "the detail must name both ids so the finding is actionable, got: {}",
-            v.detail
-        );
-
-        for (label, path) in [
-            (
-                "id already correct",
-                write("ok.md", "---\nid: bbbbbbbbbbbbbbbb\nkind: bug\n---\n# x\n"),
-            ),
-            (
-                "no id — asserts nothing false",
-                write("noid.md", "---\nkind: tracker\n---\n# x\n"),
-            ),
-            ("no frontmatter at all", write("plain.md", "# just a doc\n")),
-            (
-                "missing file — check_missing_file owns that finding",
-                crate::util::fs::RepoPath::from_path(&tmp.path().join("gone.md")).into_string(),
-            ),
-        ] {
-            assert!(
-                check_frontmatter_id_matches_catalog(
-                    &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-                    "bbbbbbbbbbbbbbbb",
-                    &path
-                )
-                .is_none(),
-                "{label}: must not be flagged"
-            );
-        }
-    }
-
-    /// The measurement this check exists to make possible.
-    ///
-    /// Before it, a file saying `active` while its row said `superseded` was invisible to
-    /// every query — not merely unfixed but **uncountable**, so no fix to a write path could
-    /// report the drift it left behind. Two such fixes shipped that way.
-    ///
-    /// The three abstentions are asserted rather than trusted, because each is a case where
-    /// the naive implementation emits a finding nothing can act on.
-    #[test]
-    fn check_frontmatter_status_flags_only_a_status_that_is_present_and_differs() {
-        let tmp = tempfile::tempdir().unwrap();
-        let write = |name: &str, body: &str| -> String {
-            let p = tmp.path().join(name);
-            std::fs::write(&p, body).unwrap();
-            p.to_string_lossy().into_owned()
-        };
-
-        // Present and differing — the finding.
-        let diverged = write("a.md", "---\nid: aaaa\nstatus: active\n---\nbody\n");
-        let v = check_frontmatter_status_matches_catalog(
-            &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-            "row1",
-            &diverged,
-            "superseded",
-        )
-        .expect("a present, differing status must be reported");
-        assert_eq!(v.check, "frontmatter_status_mismatch");
-
-        // Agreement is not a finding.
-        let agreeing = write("b.md", "---\nid: bbbb\nstatus: superseded\n---\nbody\n");
-        assert!(
-            check_frontmatter_status_matches_catalog(
-                &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-                "row2",
-                &agreeing,
-                "superseded"
-            )
-            .is_none(),
-            "agreement must be silent"
-        );
-
-        // No `status:` at all asserts nothing false, and stamping one is a taxonomy
-        // decision this check has no standing to make.
-        let absent = write("c.md", "---\nid: cccc\nkind: spec\n---\nbody\n");
-        assert!(
-            check_frontmatter_status_matches_catalog(
-                &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-                "row3",
-                &absent,
-                "superseded"
-            )
-            .is_none(),
-            "an absent status declares nothing and must not read as disagreement"
-        );
-
-        // A missing file is `check_missing_file`'s finding. Repeating it here would inflate
-        // the count on precisely the rows nothing can repair.
-        let gone = tmp.path().join("nope.md").to_string_lossy().into_owned();
-        assert!(
-            check_frontmatter_status_matches_catalog(
-                &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-                "row4",
-                &gone,
-                "superseded"
-            )
-            .is_none(),
-            "a missing file belongs to check_missing_file, not to this check"
-        );
-    }
-
-    /// The detail must name BOTH values, and this is deliberately a separate assertion from
-    /// the predicate above.
-    ///
-    /// A message reading *"the file and the index disagree"* is true, satisfies every
-    /// assertion on `v.check`, and still sends the reader to open two surfaces to learn what
-    /// each one says. Because this check **reports and never repairs**, its message is the
-    /// entire deliverable — a predicate-only suite would leave the half that does the work
-    /// untested by construction, which is how a guard comes to fire correctly and help
-    /// nobody.
-    #[test]
-    fn frontmatter_status_mismatch_detail_names_both_sides() {
-        let tmp = tempfile::tempdir().unwrap();
-        let p = tmp.path().join("d.md");
-        std::fs::write(&p, "---\nid: dddd\nstatus: open\n---\nbody\n").unwrap();
-        let v = check_frontmatter_status_matches_catalog(
-            &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-            "row5",
-            &p.to_string_lossy(),
-            "superseded",
-        )
-        .expect("present and differing");
-        assert!(
-            v.detail.contains("'open'"),
-            "detail must quote the FILE's value; got: {}",
-            v.detail
-        );
-        assert!(
-            v.detail.contains("'superseded'"),
-            "detail must quote the ROW's value; got: {}",
-            v.detail
-        );
-    }
-
-    /// The check must be **reached** by the default scan, not merely exist.
-    ///
-    /// The two tests above prove the predicate. Neither says anything about whether
-    /// `doctor`'s entry point ever calls it — and a `0` from a check nothing reaches is
-    /// byte-identical to a clean corpus, which is the shape of every un-wired guard in this
-    /// repo's history.
-    ///
-    /// Not hypothetical: this check's first live run reported **0** across the whole
-    /// catalog, and the only thing separating *"the corpus is clean"* from *"I wired it into
-    /// nothing"* was a planted positive. `frontmatter_id_mismatch` read 0 on that same run
-    /// too, so the sibling could not serve as the control either.
-    ///
-    /// The agreeing row is the discriminator: a scan that reported every artifact rather
-    /// than only diverged ones would answer 2 here and still look like it worked.
-    #[tokio::test]
-    async fn frontmatter_status_mismatch_is_reached_by_the_default_scan() {
-        let tmp = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(tmp.path().join("docs")).unwrap();
-        let root = tmp.path().to_string_lossy().into_owned();
-
-        // `seed_artifact` writes rows with status 'active'; the file is what varies.
-        let seed_file = |name: &str, status: &str| -> String {
-            std::fs::write(
-                tmp.path().join("docs").join(name),
-                format!("---\nkind: spec\nstatus: {status}\n---\n\n# {name}\n"),
-            )
-            .unwrap();
-            format!("{root}/docs/{name}")
-        };
-
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_artifact(
-            &cat,
-            "1111111111111111",
-            &seed_file("diverged.md", "superseded"),
-        );
-        seed_artifact(
-            &cat,
-            "2222222222222222",
-            &seed_file("agreeing.md", "active"),
-        );
-        let ctx = checkout_ctx(cat, tmp.path());
-
-        let scan = call(&ctx, json!({})).await.unwrap();
-        assert_eq!(
-            scan["summary"]["by_check"]["frontmatter_status_mismatch"], 1,
-            "the check must run in the DEFAULT scan and count ONLY the diverged row. Got: {}",
-            scan["summary"]["by_check"]
-        );
-    }
-
-    /// The discriminating pair the check could not tell apart. Both files declare an
-    /// `id:` differing from the catalog row, so both were filed as
-    /// `frontmatter_id_mismatch` and both readers were told the same story — *"a move
-    /// re-keys the row and this file kept the id it was moved away from"*. True of the
-    /// first. **False of the second:** `ADR-{NUMBER}` was never a catalog id, so no move
-    /// ever produced it, and a reader following that detail goes hunting for a commit
-    /// that does not exist.
-    ///
-    /// Measured 2026-08-18 on the live catalog: **3 of 6** instances were the second
-    /// kind — two ADR/FDR template placeholders and a `meetings-reranker` slug.
-    ///
-    /// The **quoted** fixture is deliberate, not decoration. `is_librarian_id` strips
-    /// matching quotes because a quoted id is 18 characters and once failed a raw length
-    /// test, leaving 15 of `docs/trackers/` unguarded (BL-33). Re-deriving the shape test
-    /// here with a hand-rolled 16-hex regex would have reintroduced exactly that defect,
-    /// so this pins that a quoted-but-stale id still reads as a catalog id.
-    #[test]
-    fn a_declared_value_that_was_never_a_catalog_id_is_a_different_finding() {
-        let tmp = tempfile::tempdir().unwrap();
-        let write = |name: &str, body: &str| -> String {
-            let p = tmp.path().join(name);
-            std::fs::write(&p, body).unwrap();
-            crate::util::fs::RepoPath::from_path(&p).into_string()
-        };
-
-        let quoted_stale = write(
-            "quoted.md",
-            "---\nid: 'aaaaaaaaaaaaaaaa'\nkind: bug\n---\n# x\n",
-        );
-        let v = check_frontmatter_id_matches_catalog(
-            &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-            "bbbbbbbbbbbbbbbb",
-            &quoted_stale,
-        )
-        .expect("a quoted-but-stale catalog id is still a stale move");
-        assert_eq!(
-            v.check, "frontmatter_id_mismatch",
-            "quoting is a property of the last writer, never of the artifact"
-        );
-
-        let placeholder = write(
-            "adr-template.md",
-            "---\nid: ADR-{NUMBER}\nkind: adr\n---\n# x\n",
-        );
-        let v = check_frontmatter_id_matches_catalog(
-            &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-            "bbbbbbbbbbbbbbbb",
-            &placeholder,
-        )
-        .expect("a non-id value still differs from the row and is worth reporting");
-        assert_eq!(
-            v.check, "frontmatter_id_is_not_a_catalog_id",
-            "a template placeholder is not a stale move and must not be filed as one"
-        );
-        assert!(
-            !v.detail.contains("moved away from"),
-            "the detail must not assert a move that never happened: {}",
-            v.detail
-        );
-    }
-
-    /// A worktree shadow declares its MAIN twin's id, and that is the overlay working.
-    ///
-    /// The fixture asserts up front that the two ids actually differ — otherwise the
-    /// plain `declared == id` early return would abstain and this test would prove
-    /// nothing about the worktree branch at all.
-    #[test]
-    fn frontmatter_id_mismatch_abstains_for_a_worktree_shadow_declaring_its_main_twin() {
-        let (_tmp, main_root, worktree_root) = make_worktree_fixture();
-        std::fs::create_dir_all(worktree_root.join("docs")).unwrap();
-        let shadow = worktree_root.join("docs/plan.md");
-        let twin_id = crate::librarian::ids::artifact_id_from_abs(&main_root.join("docs/plan.md"));
-        std::fs::write(
-            &shadow,
-            format!("---\nid: {twin_id}\nkind: plan\n---\n\n# plan\n"),
-        )
-        .unwrap();
-
-        let shadow_str = crate::util::fs::RepoPath::from_path(&shadow).into_string();
-        let row_id = crate::librarian::ids::artifact_id_from_abs(&shadow);
-        assert_ne!(
-            row_id, twin_id,
-            "fixture guard: if these matched, the plain equality return would abstain and \
-             the worktree branch would never execute"
-        );
-
-        assert!(
-            check_frontmatter_id_matches_catalog(
-                &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-                &row_id,
-                &shadow_str
-            )
-            .is_none(),
-            "a shadow naming its main twin is fork-on-first-write, not a move"
-        );
-    }
-
-    /// The discriminator. Without it, "abstain for anything inside a worktree" passes the
-    /// test above — and would silence genuine post-move drift in every worktree.
-    #[test]
-    fn frontmatter_id_mismatch_still_fires_for_a_worktree_file_declaring_an_unrelated_id() {
-        let (_tmp, _main_root, worktree_root) = make_worktree_fixture();
-        std::fs::create_dir_all(worktree_root.join("docs")).unwrap();
-        let f = worktree_root.join("docs/plan.md");
-        std::fs::write(&f, "---\nid: dead111111111111\nkind: plan\n---\n\n# plan\n").unwrap();
-        let f_str = crate::util::fs::RepoPath::from_path(&f).into_string();
-        let row_id = crate::librarian::ids::artifact_id_from_abs(&f);
-
-        let v = check_frontmatter_id_matches_catalog(
-            &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-            &row_id,
-            &f_str,
-        )
-        .expect("being inside a worktree does not excuse an unrelated stale id");
-        assert_eq!(v.check, "frontmatter_id_mismatch");
-    }
-
-    /// The remedy-text law (CLAUDE.md § Testing Discipline): a suite tests a guard's
-    /// PREDICATE and almost never its REMEDY TEXT. `check_frontmatter_id_matches_catalog`'s
-    /// `detail` used to assert ONE cause as fact — "a move re-keys the row" — which is false
-    /// for a worktree-minted id (bug e4cccc7c8d339988, measured 8 of 8 live instances as
-    /// foreign-checkout, zero as an actual move). This does not pin the sentence (reds on
-    /// every rewording) — it asserts the SHAPE: the message must still name BOTH candidate
-    /// causes, a move and a foreign checkout. That reds exactly on the deletion of either
-    /// branch and survives a rewording of both.
-    #[test]
-    fn frontmatter_id_mismatch_names_both_candidate_causes_not_only_a_move() {
-        let (_tmp, _main_root, worktree_root) = make_worktree_fixture();
-        std::fs::create_dir_all(worktree_root.join("docs")).unwrap();
-        let f = worktree_root.join("docs/plan.md");
-        std::fs::write(&f, "---\nid: dead111111111111\nkind: plan\n---\n\n# plan\n").unwrap();
-        let f_str = crate::util::fs::RepoPath::from_path(&f).into_string();
-        let row_id = crate::librarian::ids::artifact_id_from_abs(&f);
-
-        let v = check_frontmatter_id_matches_catalog(
-            &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-            &row_id,
-            &f_str,
-        )
-        .expect("a present-but-wrong id must still be flagged");
-        let lower = v.detail.to_lowercase();
-        assert!(
-            lower.contains("move") && lower.contains("checkout"),
-            "detail must name BOTH candidate causes (a move, and a foreign checkout/worktree), \
-             not assert only one: {}",
-            v.detail
         );
     }
 
@@ -11629,708 +9777,24 @@ mod tests {
         assert_eq!(health["scanned"], 1, "scanned counts files, not pointers");
     }
 
-    /// The check exists because `containing_root` silently failed for every
-    /// catalog row on Windows (WIN-30) while every other doctor check stayed
-    /// green. So this asserts the exact spellings involved, not a synthetic pair:
-    /// catalog rows are stored forward-slash + `//?/`-prefixed, while
-    /// `current_project` supplies the native `\\?\` form.
-    ///
-    /// Before the `containing_root` fix this test fails — which is the point of
-    /// having it. A version that only asserted the genuinely-outside case would
-    /// have passed against the broken build.
-    #[cfg(windows)]
     #[test]
-    fn outside_managed_roots_accepts_catalog_spelling_of_a_contained_path() {
-        let roots = vec![PathBuf::from(r"\\?\C:\Users\dev\work\codescout")];
-        let contained = "//?/C:/Users/dev/work/codescout/docs/issues/a.md";
-
-        assert!(
-            check_outside_managed_roots("a1", contained, &roots).is_none(),
-            "a row inside the active project must not be flagged merely because \
-         the catalog and current_project spell the path differently"
-        );
-    }
-
-    #[test]
-    fn outside_managed_roots_flags_a_row_under_no_root() {
-        #[cfg(windows)]
-        let (roots, outside) = (
-            vec![PathBuf::from(r"\\?\C:\Users\dev\work\codescout")],
-            "//?/C:/Users/dev/work/other-repo/docs/a.md",
-        );
-        #[cfg(not(windows))]
-        let (roots, outside) = (
-            vec![PathBuf::from("/home/dev/work/codescout")],
-            "/home/dev/work/other-repo/docs/a.md",
-        );
-
-        let v = check_outside_managed_roots("a1", outside, &roots).unwrap();
-        assert_eq!(v.check, "abs_path_outside_managed_roots");
-        assert_eq!(v.artifact_id.as_deref(), Some("a1"));
-        // The detail must name the roots tried: a firing row is often just a
-        // foreign workspace, and the reader needs to tell that from real drift
-        // without re-deriving the root list.
-        assert!(v.detail.contains("codescout"), "got: {}", v.detail);
-        assert!(v.detail.contains("doc(move)"), "got: {}", v.detail);
-    }
-
-    /// A sibling sharing a name prefix is outside the root. Same boundary
-    /// `containing_root` guards for `delete`; asserted here too so a regression
-    /// in either place is caught where a reader would look for it.
-    #[test]
-    fn outside_managed_roots_respects_the_component_boundary() {
-        #[cfg(windows)]
-        let (roots, sibling) = (
-            vec![PathBuf::from(r"\\?\C:\work\sub")],
-            "//?/C:/work/subterfuge/docs/a.md",
-        );
-        #[cfg(not(windows))]
-        let (roots, sibling) = (
-            vec![PathBuf::from("/work/sub")],
-            "/work/subterfuge/docs/a.md",
-        );
-
-        assert!(check_outside_managed_roots("a1", sibling, &roots).is_some());
-    }
-
-    /// No configured roots means no conclusion is available. Flagging every row
-    /// would turn an unconfigured caller into a catalog-wide false alarm.
-    #[test]
-    fn outside_managed_roots_is_skipped_when_no_roots_are_configured() {
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_artifact(&cat, "anywhere", "/somewhere/entirely/else/a.md");
-
-        let mut ds = scope::DoctorScope::new(
-            super::super::scope::Scope::All,
-            &unscoped_ctx(),
-            &unscoped_conn(),
-        )
-        .unwrap();
-        let (v, _) = scan_artifact_paths(&cat.conn, &[], &[], &mut ds).unwrap();
-        assert!(
-            !v.iter()
-                .any(|x| x.check == "abs_path_outside_managed_roots"),
-            "empty root list must skip the check, not flag every row"
-        );
-    }
-
-    /// A relative `abs_path` is already reported by `abs_path_must_be_absolute`.
-    /// It resolves under nothing, so without the gate it would also trip this
-    /// check — one defect wearing two names, and a misleading violation count.
-    #[test]
-    fn outside_managed_roots_defers_to_the_absoluteness_check() {
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_artifact(&cat, "bad-relative", "docs/issues/foo.md");
-
-        #[cfg(windows)]
-        let roots = vec![PathBuf::from(r"\\?\C:\Users\dev\work\codescout")];
-        #[cfg(not(windows))]
-        let roots = vec![PathBuf::from("/home/dev/work/codescout")];
-
-        let mut ds = scope::DoctorScope::new(
-            super::super::scope::Scope::All,
-            &unscoped_ctx(),
-            &unscoped_conn(),
-        )
-        .unwrap();
-        let (v, _) = scan_artifact_paths(&cat.conn, &roots, &[], &mut ds).unwrap();
-        assert!(
-            v.iter().any(|x| x.check == "abs_path_must_be_absolute"),
-            "the gating check must still fire"
-        );
-        assert!(
-            !v.iter()
-                .any(|x| x.check == "abs_path_outside_managed_roots"),
-            "a relative row must be reported once, by the absoluteness check only"
-        );
-    }
-
-    /// Ruling 17, at the outside-roots check: the WORKLIST is the active
-    /// developer's, the METRIC stays global.
-    ///
-    /// The discriminating pair — two rows, both outside every managed root, and
-    /// only one of them is anyone's work. Before this split, `doctor` reported
-    /// both: measured 2026-08-27 on a real machine, 401 of 516 findings were rows
-    /// belonging to other workspaces, and the check's own hint called them
-    /// EXPECTED while still emitting them.
-    ///
-    /// Paths are built from `temp_dir()` so they are platform-native on both
-    /// Windows and unix — the point under test is the partition, not the path-form
-    /// normalisation that `containing_root` owns (WIN-30).
-    #[test]
-    fn a_row_under_a_known_workspace_root_is_scoped_out_but_still_counted() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let base = std::env::temp_dir();
-        let active = base.join("cs-active");
-        let sibling = base.join("cs-sibling");
-        let orphan = base.join("cs-orphan");
-
-        let p = |root: &std::path::Path, name: &str| {
-            root.join("docs").join(name).to_string_lossy().into_owned()
-        };
-        seed_artifact(&cat, "mine", &p(&active, "a.md"));
-        seed_artifact(&cat, "sib", &p(&sibling, "b.md"));
-        seed_artifact(&cat, "orph", &p(&orphan, "c.md"));
-
-        let roots = vec![active.clone()];
-        let known = vec![sibling.clone()];
-        let mut ds = scope::DoctorScope::new(
-            super::super::scope::Scope::All,
-            &unscoped_ctx(),
-            &unscoped_conn(),
-        )
-        .unwrap();
-        let (violations, scoped) = scan_artifact_paths(&cat.conn, &roots, &known, &mut ds).unwrap();
-
-        let outside: Vec<&str> = violations
-            .iter()
-            .filter(|v| v.check == "abs_path_outside_managed_roots")
-            .map(|v| v.path.as_str())
-            .collect();
-
-        // The row under a KNOWN workspace root leaves the worklist...
+    fn project_group_uses_the_project_prefix_before_docs() {
         assert_eq!(
-            outside.len(),
-            1,
-            "only the orphan is anyone's work here; got {outside:?}"
-        );
-        assert!(
-            outside[0].contains("cs-orphan"),
-            "the surviving finding must be the orphan, not the sibling; got {outside:?}"
-        );
-
-        // ...and is NOT silently dropped. A metric that shrank with the worklist
-        // would understate real cross-repo exposure, which is the false negative
-        // the aggregate exists to prevent.
-        assert_eq!(
-            scoped.values().sum::<usize>(),
-            1,
-            "the scoped-out row must still be counted; got {scoped:?}"
-        );
-        assert!(
-            scoped.keys().any(|k| k.contains("cs-sibling")),
-            "counted under its own project root; got {scoped:?}"
-        );
-    }
-    /// Task 7 (relevance exemption), 2026-09-09 review round 1, Important 5 (a
-    /// coordinator finding, not the reviewer's): before this fix,
-    /// `scan_artifact_paths`'s `known_elsewhere` branch counted a foreign row and
-    /// `continue`d WITHOUT ever calling `scope.admit`, so a `known_elsewhere` row
-    /// could never receive Task 7's relevance exemption no matter how relevant it
-    /// was to the active project — pre-empting Task 7's whole premise for every
-    /// row that reached this branch. `known_elsewhere_row_is_relevant` closes that
-    /// gap, gated on BOTH halves of the user's own requirement (*"at most show
-    /// problems in connections to other projects in an umbrella, and only if it
-    /// affects the current project"*): cited from here, AND specifically an
-    /// umbrella member (not `known_elsewhere` membership in general, which is
-    /// strictly wider).
-    ///
-    /// Four rows probe all four quadrants of that 2x2, so a mutation collapsing
-    /// either half of the AND to a no-op (or dropping the gate entirely) is
-    /// caught: `relevant` (cited + umbrella member) must surface as a real
-    /// violation; `member_not_cited` (umbrella member, not cited) and
-    /// `cited_not_member` (cited, but its root is only `known_elsewhere` via the
-    /// git_root union, not a declared umbrella member) must each stay silently
-    /// counted; `neither` is the same fixture's control from the sibling test
-    /// above, re-asserted here so this test does not depend on that one running
-    /// first.
-    #[test]
-    fn known_elsewhere_row_relevant_to_active_project_via_umbrella_and_citation_surfaces_instead_of_being_scoped_out(
-    ) {
-        let cat = Catalog::open_in_memory().unwrap();
-        let base = std::env::temp_dir();
-        let active = base.join("cs-a5-active");
-        let umbrella_member = base.join("cs-a5-umbrella-member");
-        let other_known_root = base.join("cs-a5-other-known-root");
-
-        let p = |root: &std::path::Path, name: &str| {
-            root.join("docs").join(name).to_string_lossy().into_owned()
-        };
-
-        seed_artifact(&cat, "citer", &p(&active, "citer.md"));
-        seed_artifact(&cat, "relevant", &p(&umbrella_member, "relevant.md"));
-        seed_artifact(&cat, "member-not-cited", &p(&umbrella_member, "quiet.md"));
-        seed_artifact(&cat, "cited-not-member", &p(&other_known_root, "quiet.md"));
-
-        crate::librarian::catalog::links::insert(
-            &cat,
-            &crate::librarian::catalog::links::LinkRow {
-                src_id: "citer".to_string(),
-                dst_id: "relevant".to_string(),
-                rel: crate::librarian::tools::link_scan::diff::CITES_REL.to_string(),
-                created_at: 0,
-            },
-        )
-        .unwrap();
-        crate::librarian::catalog::links::insert(
-            &cat,
-            &crate::librarian::catalog::links::LinkRow {
-                src_id: "citer".to_string(),
-                dst_id: "cited-not-member".to_string(),
-                rel: crate::librarian::tools::link_scan::diff::CITES_REL.to_string(),
-                created_at: 0,
-            },
-        )
-        .unwrap();
-
-        let cp = std::sync::Arc::new(crate::librarian::current_project::CurrentProject {
-            abs_path: active.clone(),
-            git_root: active.clone(),
-            main_root: None,
-            umbrella: Some("team".to_string()),
-        });
-        let ctx = TestToolContextBuilder::new(cat)
-            .with_current_project(cp)
-            .with_umbrellas(vec![crate::librarian::workspace::Umbrella {
-                name: "team".to_string(),
-                members: vec![umbrella_member.clone()],
-            }])
-            .build();
-
-        let roots = vec![active.clone()];
-        let known = vec![umbrella_member.clone(), other_known_root.clone()];
-        let mut ds = {
-            let cat = ctx.catalog.lock();
-            scope::DoctorScope::new(super::super::scope::Scope::Project, &ctx, &cat.conn).unwrap()
-        };
-        let cat = ctx.catalog.lock();
-        let (violations, scoped) = scan_artifact_paths(&cat.conn, &roots, &known, &mut ds).unwrap();
-
-        let outside: std::collections::BTreeSet<&str> = violations
-            .iter()
-            .filter(|v| v.check == "abs_path_outside_managed_roots")
-            .map(|v| v.path.as_str())
-            .collect();
-
-        assert!(
-            outside.iter().any(|p| p.contains("relevant.md")),
-            "cited-from-here AND umbrella-member row must surface as a real violation, not be silently counted; got {outside:?}"
-        );
-        assert!(
-            !outside.iter().any(|p| p.contains("quiet.md")),
-            "neither half-satisfying row may surface; got {outside:?}"
-        );
-
-        let scoped_total: usize = scoped.values().sum();
-        assert_eq!(
-            scoped_total, 2,
-            "only the two half-satisfying rows (member-not-cited, cited-not-member) stay counted, not the relevant one; got {scoped:?}"
-        );
-    }
-
-    /// The escape hatch stays open: an empty `known_elsewhere` reproduces the
-    /// pre-split behaviour exactly. Without this, a caller that cannot compute the
-    /// known-roots set (no umbrella, no commits rows) would silently lose the
-    /// check rather than fall back to reporting everything.
-    #[test]
-    fn empty_known_elsewhere_reports_every_outside_row_as_before() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let base = std::env::temp_dir();
-        let active = base.join("cs-active2");
-        let sibling = base.join("cs-sibling2");
-        seed_artifact(
-            &cat,
-            "sib",
-            &sibling.join("docs").join("b.md").to_string_lossy(),
-        );
-
-        let mut ds = scope::DoctorScope::new(
-            super::super::scope::Scope::All,
-            &unscoped_ctx(),
-            &unscoped_conn(),
-        )
-        .unwrap();
-        let (violations, scoped) = scan_artifact_paths(&cat.conn, &[active], &[], &mut ds).unwrap();
-        assert_eq!(
-            violations
-                .iter()
-                .filter(|v| v.check == "abs_path_outside_managed_roots")
-                .count(),
-            1,
-            "with no known-elsewhere roots the row is reported, not scoped"
-        );
-        assert!(scoped.is_empty(), "nothing to scope out; got {scoped:?}");
-    }
-
-    /// The emitted violation list is capped for this check, but `summary.by_check`
-    /// must still report the true total and the hint must say what was dropped.
-    /// A report that silently truncates findings reads as "only 10 rows affected",
-    /// which is the same class of misleading-green this check exists to prevent.
-    #[tokio::test]
-    async fn outside_managed_roots_caps_the_list_but_not_the_count() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let (_tmp, outside, project) = worktree_session();
-        // 25 rows under no managed root — comfortably past the 10-row sample.
-        for i in 0..25 {
-            seed_artifact(
-                &cat,
-                &format!("far-{i}"),
-                &format!("{outside}/repo/doc-{i}.md"),
-            );
-        }
-        let ctx = worktree_ctx(cat, project);
-
-        let report = call(&ctx, json!({})).await.unwrap();
-
-        let emitted = report["violations"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|v| v["check"] == "abs_path_outside_managed_roots")
-            .count();
-        assert_eq!(
-            emitted, 10,
-            "emitted list must be capped at the sample size"
-        );
-
-        assert_eq!(
-            report["summary"]["by_check"]["abs_path_outside_managed_roots"],
-            json!(25),
-            "summary must report every violation, not just the emitted sample"
-        );
-
-        let hint = report["catalog_health"]["hint"]
-            .as_str()
-            .unwrap_or_default();
-        assert!(
-            hint.contains("15 elided"),
-            "the hint must name what was dropped; got: {hint}"
-        );
-    }
-
-    /// Collect the emitted outside-roots paths from a report, in report order.
-    fn outside_paths(report: &Value) -> Vec<String> {
-        report["violations"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|v| v["check"] == "abs_path_outside_managed_roots")
-            .map(|v| v["path"].as_str().unwrap().to_string())
-            .collect()
-    }
-
-    /// A session in a linked worktree of an opted-in repository: the session's project spans the
-    /// worktree and its main checkout (`Scope::Project`), and the main checkout is no managed
-    /// root, so a row under it lies inside the scope and outside every managed root. Returns the
-    /// temp dir, the main checkout's path (for the catalog's rows) and the session's project.
-    fn worktree_session() -> (
-        tempfile::TempDir,
-        String,
-        crate::librarian::current_project::CurrentProject,
-    ) {
-        let (tmp, main, _worktree, project) =
-            crate::librarian::derived::testkit::linked_worktree(&[]);
-        (tmp, main.to_string_lossy().into_owned(), project)
-    }
-
-    /// The context of [`worktree_session`]'s `project`, reading derived, in an umbrella that keeps
-    /// the main checkout's old rows (E6b-R18): `abs_path_outside_managed_roots` reports a row
-    /// under the main checkout.
-    fn worktree_ctx(
-        cat: Catalog,
-        project: crate::librarian::current_project::CurrentProject,
-    ) -> ToolContext {
-        let main = project.main_root.clone().unwrap();
-        TestToolContextBuilder::new(cat)
-            .with_umbrellas(crate::librarian::tools::testfixture::rows_kept_umbrella(
-                &main,
-            ))
-            .with_current_project(std::sync::Arc::new(project))
-            .build()
-    }
-
-    /// Seed `n` outside-roots rows spread over two projects of the main checkout of
-    /// [`worktree_session`] and return the temp dir, the ctx, and the main checkout's path.
-    fn ctx_with_outside_rows(n: usize) -> (tempfile::TempDir, ToolContext, String) {
-        let cat = Catalog::open_in_memory().unwrap();
-        let (tmp, outside, project) = worktree_session();
-        for i in 0..n {
-            let project = if i % 2 == 0 { "alpha" } else { "beta" };
-            seed_artifact(
-                &cat,
-                &format!("far-{i}"),
-                // Zero-padded so lexical order is also numeric order, which keeps
-                // the paging assertions readable.
-                &format!("{outside}/{project}/docs/doc-{i:03}.md"),
-            );
-        }
-        let ctx = worktree_ctx(cat, project);
-        (tmp, ctx, outside)
-    }
-
-    /// The elided rows must be reachable. Before this, `doctor` announced N
-    /// elided violations and exposed no parameter that could return any of them,
-    /// while the hint instructed the reader to inspect exactly those rows.
-    /// docs/issues/archive/2026-08-08-doctor-outside-roots-sample-is-unranked-and-unreachable.md
-    #[tokio::test]
-    async fn outside_managed_roots_limit_reaches_every_elided_row() {
-        let (_tmp, ctx, _outside) = ctx_with_outside_rows(25);
-
-        let capped = call(&ctx, json!({})).await.unwrap();
-        assert_eq!(outside_paths(&capped).len(), 10, "default sample");
-
-        let full = call(&ctx, json!({"limit": 25})).await.unwrap();
-        assert_eq!(
-            outside_paths(&full).len(),
-            25,
-            "limit must reach every row the summary counts"
-        );
-        // Task 7 added an unrelated hint source (`cross_root_cites_edges`'s zero-case
-        // remedy) that fires unconditionally whenever no cites edge crosses this scope's
-        // root boundary — true of this fixture, which seeds no cites edges at all. So
-        // `catalog_health.hint` is no longer empty in the nothing-elided case; asserting
-        // total emptiness would be a per-member claim (elision reachability) checked
-        // against an aggregate (every hint source combined) — exactly the anti-pattern
-        // this repo's own testing discipline warns against. What this test is actually
-        // about is that the ELISION hint specifically does not fire once `limit` reaches
-        // every row — so assert its absence by content, the same way
-        // `outside_roots_by_project_counts_elided_rows_too` asserts its PRESENCE by
-        // content below.
-        let hint = full["catalog_health"]["hint"].as_str().unwrap_or_default();
-        assert!(
-            !hint.contains("elided"),
-            "nothing elided means no elision hint: {hint}"
-        );
-    }
-
-    /// `offset` pages through the remainder, and the pages partition the set:
-    /// no row appears twice, none is skipped. This is only meaningful because
-    /// `scan_artifact_paths` orders by `abs_path` — paging an unordered set
-    /// would silently repeat and drop rows.
-    #[tokio::test]
-    async fn outside_managed_roots_offset_pages_without_gaps_or_repeats() {
-        let (_tmp, ctx, _outside) = ctx_with_outside_rows(25);
-
-        let mut paged: Vec<String> = Vec::new();
-        for page in 0..3 {
-            let report = call(&ctx, json!({"limit": 10, "offset": page * 10}))
-                .await
-                .unwrap();
-            paged.extend(outside_paths(&report));
-        }
-
-        let all = outside_paths(&call(&ctx, json!({"limit": 25})).await.unwrap());
-        assert_eq!(
-            paged, all,
-            "three pages must reconstruct the full set in order"
-        );
-
-        let unique: std::collections::BTreeSet<&String> = paged.iter().collect();
-        assert_eq!(unique.len(), 25, "no row may appear on two pages");
-    }
-
-    /// The window must be the same window on every call. An unordered SELECT
-    /// returns a planner-dependent prefix, so which rows appeared could change
-    /// after a VACUUM or a new index with no content change at all.
-    #[tokio::test]
-    async fn outside_managed_roots_sample_is_ordered_and_repeatable() {
-        let (_tmp, ctx, _outside) = ctx_with_outside_rows(25);
-
-        let first = outside_paths(&call(&ctx, json!({})).await.unwrap());
-        let second = outside_paths(&call(&ctx, json!({})).await.unwrap());
-        assert_eq!(first, second, "repeated calls must return the same window");
-
-        let mut sorted = first.clone();
-        sorted.sort();
-        assert_eq!(first, sorted, "rows must be emitted in abs_path order");
-    }
-
-    /// Every row is accounted for by project even when most are elided, so an
-    /// alphabetically-ordered window (which clusters in whichever project sorts
-    /// first) still tells the reader the whole shape.
-    #[tokio::test]
-    async fn outside_roots_by_project_counts_elided_rows_too() {
-        let (_tmp, ctx, outside) = ctx_with_outside_rows(25);
-        let report = call(&ctx, json!({})).await.unwrap();
-
-        let by_project = &report["catalog_health"]["outside_roots_by_project"];
-        assert_eq!(
-            by_project[format!("{outside}/alpha")],
-            json!(13),
-            "even indices"
-        );
-        assert_eq!(
-            by_project[format!("{outside}/beta")],
-            json!(12),
-            "odd indices"
-        );
-
-        let counted: u64 = by_project
-            .as_object()
-            .unwrap()
-            .values()
-            .map(|v| v.as_u64().unwrap())
-            .sum();
-        assert_eq!(
-            counted, 25,
-            "the aggregate must partition the true total, not the shown sample"
-        );
-
-        // The emitted sample really is clustered — which is exactly why the
-        // aggregate has to exist.
-        let shown = outside_paths(&report);
-        assert!(!shown.is_empty(), "the window has rows: {report:#}");
-        assert!(
-            shown
-                .iter()
-                .all(|p| p.starts_with(&format!("{outside}/alpha"))),
-            "alphabetical order clusters the window: {shown:?}"
-        );
-    }
-    /// Fourteen distinct outside-managed-roots project roots, each with a DISTINCT
-    /// row count (root `k` gets `k + 1` rows, total 105), under an ACTIVE current
-    /// project at the default scope, `Scope::Project`: every row lies outside the project, so
-    /// the display collapses. `ctx_with_outside_rows` cannot exercise this: it spreads every
-    /// row over exactly two projects regardless of `n`, so `outside_roots_by_project` never
-    /// exceeds the display limit there.
-    fn ctx_with_many_outside_roots() -> (tempfile::TempDir, ToolContext) {
-        let tmp = tempfile::tempdir().unwrap();
-        let ctx =
-            seed_many_outside_roots(checkout_ctx(Catalog::open_in_memory().unwrap(), tmp.path()));
-        (tmp, ctx)
-    }
-
-    fn seed_many_outside_roots(ctx: ToolContext) -> ToolContext {
-        for root_idx in 0..14usize {
-            let count = root_idx + 1;
-            for row in 0..count {
-                seed_artifact(
-                    &ctx.catalog.lock(),
-                    &format!("outside-{root_idx:02}-{row:02}"),
-                    &format!("/elsewhere/root{root_idx:02}/docs/doc-{row:02}.md"),
-                );
-            }
-        }
-        ctx
-    }
-
-    /// R3 (Task 8): a collapse must pick the top N BY ROW COUNT, not merely
-    /// truncate to N entries — `shown.len() <= 10` alone would pass a collapse
-    /// that keeps the lexically-first ten instead of the highest-count ten.
-    /// Every root here has a distinct count, so a mis-ordered collapse is
-    /// visible: it would either include `/elsewhere/root00` (count 1, the
-    /// lowest) or omit one of the genuinely-highest roots. **The per-root loop
-    /// below is what catches a collapse that loses rows rather than merely
-    /// reordering them** — it asserts each of the ten expected keys is present
-    /// with its exact expected value, which alone fully pins `by_project` (its
-    /// length is separately asserted to be exactly 10, so ten verified
-    /// key/value pairs leave no room for a substituted or dropped row). A
-    /// trailing `shown_rows + elided_rows == outside_roots_total` arithmetic
-    /// check used to close this test (2026-09-09 whole-branch review round 2,
-    /// Minor 2) but was deleted as tautological: with every summand already
-    /// pinned to a literal by the assertions above it (`outside_roots_total`
-    /// to 105, `outside_rows_elided` to 10, and each of the ten displayed
-    /// roots' value individually), the sum identity holds as pure arithmetic
-    /// and cannot fail as a consequence of anything this test does not already
-    /// check — it read as a production-behavior guard while actually
-    /// re-deriving a fact already proven above it.
-    #[tokio::test]
-    async fn outside_roots_by_project_collapses_to_the_top_ten_by_count() {
-        let (_tmp, ctx) = ctx_with_many_outside_roots();
-        let report = call(&ctx, json!({})).await.unwrap();
-        let health = &report["catalog_health"];
-
-        assert_eq!(
-            health["outside_roots_total"],
-            json!(105),
-            "outside_roots_total is the exact global sum — 1+2+...+14"
-        );
-
-        let by_project = health["outside_roots_by_project"].as_object().unwrap();
-        assert_eq!(
-            by_project.len(),
-            10,
-            "the display collapses to the top 10 roots below scope=all: {by_project:#?}"
-        );
-        assert_eq!(health["outside_roots_shown"], json!(10));
-        // Indexed from `report` rather than the `health` binding so this one condition
-        // names BOTH segments of the path the caller reads. `cap_probe.rs`'s row
-        // `doctor.outside_roots_display` cites this test for marker
-        // `JsonPath("$.catalog_health.outside_roots_elided")`, and
-        // `probed_rows_cite_a_real_test` requires every dot-separated segment to appear
-        // together on ONE assertion's condition line — deliberately, so a marker cannot
-        // be certified by two assertions that each mention half of it. Re-binding this to
-        // `health[...]` would leave the row green here and red in that gate.
-        assert_eq!(
-            report["catalog_health"]["outside_roots_elided"],
-            json!(4),
-            "14 roots seeded, 10 shown, 4 elided"
-        );
-        assert_eq!(
-            health["outside_rows_elided"],
-            json!(10),
-            "the 4 lowest-count roots (1+2+3+4 rows) are the ones elided"
-        );
-
-        // Exactly the top ten BY COUNT — roots with counts 5..=14 (root04..root13) —
-        // never the first ten found by some other order.
-        for root_idx in 4..14usize {
-            let key = format!("/elsewhere/root{root_idx:02}");
-            assert_eq!(
-                by_project.get(&key).and_then(Value::as_u64),
-                Some((root_idx + 1) as u64),
-                "root{root_idx:02} (count {}) must be displayed: {by_project:#?}",
-                root_idx + 1
-            );
-        }
-        // The lowest-count root must be the one omitted, not merely SOME root —
-        // this is what a lexical (rather than by-count) collapse would get wrong,
-        // since "/elsewhere/root00" sorts FIRST.
-        assert!(
-            !by_project.contains_key("/elsewhere/root00"),
-            "the lowest-count root (count 1) must be elided, not displayed: {by_project:#?}"
-        );
-    }
-
-    /// docs/PROGRESSIVE_DISCOVERABILITY.md § Pattern 1: an overflow hint must
-    /// name at least one parameter WITH a usable value. The old hint named none,
-    /// because none existed.
-    #[tokio::test]
-    async fn outside_managed_roots_hint_names_a_parameter_that_reaches_the_rest() {
-        let (_tmp, ctx, _outside) = ctx_with_outside_rows(25);
-        let report = call(&ctx, json!({})).await.unwrap();
-        let hint = report["catalog_health"]["hint"]
-            .as_str()
-            .unwrap_or_default();
-
-        assert!(
-            hint.contains("limit=25"),
-            "hint must name limit with the value that returns everything; got: {hint}"
-        );
-        assert!(
-            hint.contains("offset=10"),
-            "hint must name the next page's offset; got: {hint}"
-        );
-        assert!(
-            hint.contains("outside_roots_by_project"),
-            "hint must still name outside_roots_by_project as the caveat that it may not \
-             show every root below scope=all — outside_roots_total is the field that \
-             actually accounts for the elided rows; got: {hint}"
-        );
-        assert!(
-            hint.contains("15 elided"),
-            "the elision must still be announced; got: {hint}"
-        );
-    }
-
-    #[test]
-    fn outside_roots_group_uses_the_project_prefix_before_docs() {
-        assert_eq!(
-            outside_roots_group("/home/u/work/proj/docs/trackers/x.md"),
+            project_group("/home/u/work/proj/docs/trackers/x.md"),
             "/home/u/work/proj"
         );
         // Only the FIRST docs component splits, so a nested docs/ dir does not
         // re-split and fragment one project into many groups.
         assert_eq!(
-            outside_roots_group("/home/u/work/proj/docs/manual/docs/y.md"),
+            project_group("/home/u/work/proj/docs/manual/docs/y.md"),
             "/home/u/work/proj"
         );
     }
 
     #[test]
-    fn outside_roots_group_falls_back_to_the_parent_without_a_docs_component() {
+    fn project_group_falls_back_to_the_parent_without_a_docs_component() {
         assert_eq!(
-            outside_roots_group("/home/u/agents/system/crash/root_cause.md"),
+            project_group("/home/u/agents/system/crash/root_cause.md"),
             "/home/u/agents/system/crash"
         );
     }
@@ -12350,13 +9814,13 @@ mod tests {
     ///
     /// BUG docs/issues/archive/2026-08-19-doctor-outside-roots-group-rewrites-posix-paths-with-backslashes.md
     #[test]
-    fn outside_roots_group_keeps_the_forward_slash_form_the_catalog_stores() {
+    fn project_group_keeps_the_forward_slash_form_the_catalog_stores() {
         for row in [
             "C:/work/proj/docs/trackers/x.md",
             "C:/work/proj/notes/x.md",
             "/home/u/work/proj/docs/trackers/x.md",
         ] {
-            let group = outside_roots_group(row);
+            let group = project_group(row);
             assert!(
                 !group.contains('\\'),
                 "group key must stay forward-slash on every host: {row} -> {group}"
@@ -12370,38 +9834,30 @@ mod tests {
         // A drive-lettered row splits on its first `docs` component exactly like a
         // POSIX one, and falls back to the parent when there is none.
         assert_eq!(
-            outside_roots_group("C:/work/proj/docs/trackers/x.md"),
+            project_group("C:/work/proj/docs/trackers/x.md"),
             "C:/work/proj"
         );
         assert_eq!(
-            outside_roots_group("C:/work/proj/notes/x.md"),
+            project_group("C:/work/proj/notes/x.md"),
             "C:/work/proj/notes"
         );
     }
 
     /// `summary.total` must partition `summary.by_check`. Both sit in the same
-    /// object and `total` is the headline number a reader takes first.
-    ///
-    /// This is the INVARIANT half of the pair;
-    /// `outside_managed_roots_caps_the_list_but_not_the_count` above is the
-    /// member half, and neither substitutes for the other. A member assertion
-    /// on `by_check` stays green while `total` alone is read from the truncated
-    /// vector — which is exactly how that regression shipped here, and before
-    /// it in the audit-doc-refs counters
+    /// object and `total` is the headline number a reader takes first, and a member
+    /// assertion on `by_check` stays green while `total` is read from another vector — how
+    /// that regression shipped here once, and before it in the audit-doc-refs counters
     /// (`docs/issues/archive/2026-08-06-audit-doc-refs-gate-is-nondeterministic.md`).
     #[tokio::test]
     async fn summary_total_partitions_by_check() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let (_tmp, outside, project) = worktree_session();
-        // Past the 10-row sample, so the truncation branch actually runs.
-        for i in 0..25 {
-            seed_artifact(
-                &cat,
-                &format!("far-{i}"),
-                &format!("{outside}/repo/doc-{i}.md"),
-            );
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        for i in 0..3 {
+            let path = root.join(format!("docs/fence-{i}.md"));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "# x\n\n```\nnever closed\n").unwrap();
         }
-        let ctx = worktree_ctx(cat, project);
+        let ctx = checkout_ctx(Catalog::open_in_memory().unwrap(), &root);
 
         let report = call(&ctx, json!({})).await.unwrap();
 
@@ -12424,14 +9880,8 @@ mod tests {
             report["violations"].as_array().unwrap().len() as u64,
             "summary.shown must equal the emitted violation count"
         );
-
-        // Guard the guard: if the fixture ever stops tripping the cap, the
-        // assertions above hold trivially and prove nothing about truncation.
-        assert!(
-            total > shown,
-            "fixture must exceed the emitted cap or this test cannot fail; \
-             total={total}, shown={shown}"
-        );
+        // Guard the guard: with no row the assertions above hold trivially.
+        assert!(total >= 3, "the fixture's fences must fire: {report:#}");
     }
 
     /// A remedy states its rule inline; it never points at a section of a guide.
@@ -13591,43 +11041,27 @@ mod tests {
     /// `ROW_GRAIN_SCOPED_CHECKS` is the single source of truth for the fold loop AND the
     /// hint legend (2026-09-09 review, Important 2 / Minor 7) — this test guards against it
     /// silently falling behind a new `scope.admit("<check>", ...)` call site. It scans this
-    /// file's own source for every LITERAL check-name argument to `scope.admit(`, adds by
-    /// hand the six call sites that admit dynamically — all six live in
-    /// `scan_artifact_paths` and share the identical `scope.admit(&v.check, id, abs_path)`
-    /// shape, so a single `contains` check below guards the shape for all of them at once —
-    /// excludes the checks that fold into a DIFFERENT destination map on purpose
-    /// (`abs_path_outside_managed_roots` → `outside_scope_refused_by_project`; the four
-    /// entry-validity checks → `entry_validity_scoped_by_project`; `cited_prefix_with_
-    /// no_definer` is admitted only via `Check::CitedPrefixWithNoDefiner.as_str()`, never a
-    /// literal, so the regex below never sees it and it needs no exemption), and asserts
-    /// what remains is exactly `ROW_GRAIN_SCOPED_CHECKS`'s own check set.
+    /// file's own source for every LITERAL check-name argument to `scope.admit(`, refuses a
+    /// dynamic one (`scope.admit(&v.check, ...)`, which the regex cannot read), excludes the
+    /// checks that fold into a DIFFERENT destination map on purpose (the four entry-validity
+    /// checks → `entry_validity_scoped_by_project`; `cited_prefix_with_no_definer` is admitted
+    /// only via `Check::CitedPrefixWithNoDefiner.as_str()`, never a literal, so the regex below
+    /// never sees it and it needs no exemption), and asserts what remains is exactly
+    /// `ROW_GRAIN_SCOPED_CHECKS`'s own check set.
     ///
     /// **Limitation (2026-09-09 review round 2, Also/Minor):** this test checks set
-    /// MEMBERSHIP over literal source text, not per-site correctness, and has two blind
-    /// spots as a result. First, it cannot catch a COORDINATED two-site name swap — if
-    /// two admit call sites traded their literal check-name strings with each other, the
-    /// set of distinct names extracted from the source is unchanged and this test stays
-    /// green (this sentence has to describe that shape without writing the call
-    /// literally, or the regex below would count the example itself as a real site —
-    /// the same no-escape-for-mention trap CLAUDE.md's "Parsers Over a Namespace"
-    /// section names). Second, for the six DYNAMIC sites
-    /// (`scan_artifact_paths`'s `scope.admit(&v.check, ...)`) it hardcodes every name each
-    /// site can possibly produce unconditionally — it confirms the call sites' shape, never
-    /// which branch the underlying `check_*` function actually took, so swapping two
-    /// `Violation::new(...)` sites within one `check_*` function (there is only one such
-    /// function today, `check_frontmatter_id_matches_catalog`, with its two possible
-    /// outcomes) would leave this test green too. Neither gap is closed here;
-    /// `row_checks_scoped_by_project_table_driven`'s per-check rows are what close them, by
-    /// seeding a fixture that forces one specific branch and asserting the scoped-out drop
-    /// lands under that check's own name. `every_declared_check_is_scope_gated_or_a_named_
-    /// exemption` below is a THIRD, complementary guard — it does not scan call sites at
-    /// all, so it cannot tell whether a literal matches an admit() site; what it catches
-    /// instead is a brand-new `Check` variant landing in `declare_checks!` with no admit()
-    /// call site anywhere and no named exemption, which this source-scanning test cannot
-    /// see (it only ever asks "does the scraped set equal `ROW_GRAIN_SCOPED_CHECKS`", so a
-    /// check absent from BOTH is invisible to it by construction). Keep both: this one
-    /// still catches a literal call-site name drifting out of step with the array (a
-    /// failure mode `Check::ALL` set membership cannot see either).
+    /// MEMBERSHIP over literal source text, not per-site correctness: it cannot catch a
+    /// COORDINATED two-site name swap — if two admit call sites traded their literal
+    /// check-name strings with each other, the set of distinct names extracted from the
+    /// source is unchanged and this test stays green (this sentence has to describe that
+    /// shape without writing the call literally, or the regex below would count the example
+    /// itself as a real site — the same no-escape-for-mention trap CLAUDE.md's "Parsers Over
+    /// a Namespace" section names). `row_checks_scoped_by_project_table_driven`'s per-check
+    /// rows close it, by seeding a fixture that forces one specific check and asserting the
+    /// scoped-out drop lands under that check's own name.
+    /// `every_declared_check_is_scope_gated_or_a_named_exemption` below is a complementary
+    /// guard: it catches a brand-new `Check` variant with no admit() call site anywhere and
+    /// no named exemption, which this source-scanning test cannot see.
     #[test]
     fn row_checks_scoped_by_project_covers_every_admitting_check() {
         let src = std::fs::read_to_string(concat!(
@@ -13655,39 +11089,19 @@ mod tests {
             .map(|c| c[1].to_string())
             .collect();
 
-        // The seven dynamic call sites in `scan_artifact_paths` — each `check_*` function
-        // wraps its `Option<Violation>` in this identical shape, so counting occurrences
-        // (rather than a bare `contains`) catches a site being added or removed without a
-        // matching update to the hand-inserted names below.
-        let dynamic_site_count = production_src
-            .matches("if scope.admit(&v.check, id, abs_path) {")
-            .count();
+        // No call site may name its check dynamically (`scope.admit(&v.check, ...)`): the
+        // literal regex above cannot read one, so its check would be invisible to this guard.
+        let dynamic_site_count = production_src.matches("scope.admit(&v.check").count();
         assert_eq!(
-            dynamic_site_count, 7,
-            "scan_artifact_paths is expected to have exactly seven `scope.admit(&v.check, ...)` \
-             call sites (abs_path_must_be_absolute, backslash_in_abs_path, ads_colon_in_abs_path, \
-             dotdot_segment_in_abs_path, missing_file, row_behind_file, and \
-             check_frontmatter_id_matches_catalog's shared site) — a site was added or removed \
-             without updating this test's hand-added names below, or this guard stops covering them"
+            dynamic_site_count, 0,
+            "a `scope.admit(&v.check, ...)` call site names its check dynamically; this guard \
+             reads only literal names, so give the site a literal or extend the guard"
         );
-        // check_frontmatter_id_matches_catalog is the one dynamic site with TWO possible
-        // outcomes; the other five each produce exactly one fixed check name.
-        admitting.insert("frontmatter_id_mismatch".to_string());
-        admitting.insert("frontmatter_id_is_not_a_catalog_id".to_string());
-        admitting.insert("abs_path_must_be_absolute".to_string());
-        admitting.insert("backslash_in_abs_path".to_string());
-        admitting.insert("ads_colon_in_abs_path".to_string());
-        admitting.insert("dotdot_segment_in_abs_path".to_string());
-        admitting.insert("missing_file".to_string());
-        admitting.insert("row_behind_file".to_string());
 
         // Each entry names the map it actually scopes into instead — one comment per
         // entry, so this list stays self-auditing (2026-09-09 review round 2, deferred
         // minor) rather than requiring a reader to cross-reference the doc comment above.
         let exempt: std::collections::BTreeSet<&str> = [
-            // -> catalog_health.outside_scope_refused_by_project (dedicated map, not
-            // ROW_GRAIN_SCOPED_CHECKS's fold loop — see that map's own fold-site comment).
-            "abs_path_outside_managed_roots",
             // -> catalog_health.entry_validity_scoped_by_project (one of the four
             // entry-validity checks folded there, not into the row-grain map).
             "entry_conditional_past_due",
@@ -13730,9 +11144,8 @@ mod tests {
     /// because they used the dynamic `&v.check` call form, and invisible to a
     /// `Check::ALL`-shaped guard until one existed to ask the question.
     ///
-    /// Every one of `Check::ALL`'s variants must fall into EXACTLY one of five buckets:
-    /// `ROW_GRAIN_SCOPED_CHECKS` (the general row-grain fold); `AbsPathOutsideManagedRoots`
-    /// (its own dedicated `outside_scope_refused_by_project` fold); the four entry-validity
+    /// Every one of `Check::ALL`'s variants must fall into EXACTLY one of four buckets:
+    /// `ROW_GRAIN_SCOPED_CHECKS` (the general row-grain fold); the four entry-validity
     /// checks (`entry_validity_scoped_by_project`); `CitedPrefixWithNoDefiner` (its own
     /// dedicated `cited_prefix_scoped` fold, admitted only via `.as_str()`, never a
     /// literal); or a named, commented `EXEMPT` entry. `EXEMPT` holds exactly four
@@ -13774,11 +11187,6 @@ mod tests {
              a set, and a duplicate would silently double the fold loop's tally for whichever \
              check repeats"
         );
-
-        let outside_managed_roots: std::collections::BTreeSet<&str> =
-            [Check::AbsPathOutsideManagedRoots.as_str()]
-                .into_iter()
-                .collect();
 
         let entry_validity: std::collections::BTreeSet<&str> = [
             Check::EntryConditionalPastDue.as_str(),
@@ -13833,14 +11241,10 @@ mod tests {
         .into_iter()
         .collect();
 
-        let bucket_lens = row_grain.len()
-            + outside_managed_roots.len()
-            + entry_validity.len()
-            + cited_prefix.len()
-            + exempt.len();
+        let bucket_lens =
+            row_grain.len() + entry_validity.len() + cited_prefix.len() + exempt.len();
 
         let mut accounted: std::collections::BTreeSet<&str> = row_grain;
-        accounted.extend(&outside_managed_roots);
         accounted.extend(&entry_validity);
         accounted.extend(&cited_prefix);
         accounted.extend(&exempt);
@@ -13848,7 +11252,7 @@ mod tests {
         assert_eq!(
             accounted.len(),
             bucket_lens,
-            "two of the five buckets above name the same check — that check is being \
+            "two of the four buckets above name the same check — that check is being \
              classified twice, which hides a check that names NEITHER bucket just as \
              effectively as a leftover would"
         );
@@ -13858,7 +11262,7 @@ mod tests {
         assert_eq!(
             accounted, all,
             "a Check::ALL variant is not accounted for by any of: ROW_GRAIN_SCOPED_CHECKS, \
-             AbsPathOutsideManagedRoots's dedicated fold, the four entry-validity checks, \
+             the four entry-validity checks, \
              CitedPrefixWithNoDefiner's dedicated fold, or a named EXEMPT entry above — a \
              newly declared check with no scoping story at all is invisible to every other \
              guard in this file until this one names it"
@@ -13952,32 +11356,18 @@ mod tests {
     /// `params_behind_body`, whose only prior scope test asserts silence but never inspects
     /// `scoped_out()`.
     ///
-    /// **Twelve rows for twelve checks (2026-09-09 review round 2, Open 2)** — a function that
-    /// emits two checks (`scan_undefined_entries`, `scan_augmentation_declared_but_absent`,
-    /// `scan_artifact_paths`) now gets TWO rows, one per check, rather than one row standing in
-    /// for both. The round-1 version left three checks (`entry_without_definition`,
-    /// `augmentation_declaration_unparseable`, `frontmatter_id_is_not_a_catalog_id`) uncovered
-    /// here on the theory that `row_checks_scoped_by_project_covers_every_admitting_check`
-    /// above substituted for them — the reviewer read how that guard works and found the
-    /// substitution does not hold: it is a source-text membership scan, so a *coordinated*
-    /// two-site name swap leaves its set unchanged, and its one dynamic site
-    /// (`frontmatter_id_mismatch` / `frontmatter_id_is_not_a_catalog_id`, both from
-    /// `check_frontmatter_id_matches_catalog`) has both names hardcoded unconditionally —
-    /// the guard confirms the call site's *shape* and then asserts coverage without ever
-    /// reading which branch that function actually took. The three rows added here are the
-    /// only coverage in this file that exercises `check_frontmatter_id_matches_catalog`'s own
-    /// branch selection and each of the other two sites' real gate, rather than a regex over
-    /// the source that names them.
+    /// **One row per check (2026-09-09 review round 2, Open 2)** — a function that emits two
+    /// checks (`scan_augmentation_declared_but_absent`) gets TWO rows, one per check, rather
+    /// than one row standing in for both: `row_checks_scoped_by_project_covers_every_admitting_check`
+    /// above is a source-text membership scan, so a *coordinated* two-site name swap leaves
+    /// its set unchanged, and only a seeded row exercises each site's real gate.
     #[test]
     fn row_checks_scoped_by_project_table_driven() {
         // Named aliases rather than the bare `Box<dyn Fn(...)>` spelled out on the struct
         // fields — clippy::type_complexity flags the inline form, and the alias is also just
         // more readable at each of the twelve call sites below.
         type RowSetup = Box<dyn Fn(&Catalog, &std::path::Path)>;
-        // Runs the owning scan_* function; wraps `scan_artifact_paths`'s extra
-        // `roots`/`known_elsewhere` params (both `&[]` in its rows below — irrelevant to
-        // either frontmatter-id check, neither of which gates on them) and its `(violations,
-        // scoped)` tuple return down to the shared `Vec<Violation>` shape.
+        // Runs the owning scan_* function.
         type RowRun =
             Box<dyn Fn(&mut scope::DoctorScope, &rusqlite::Connection) -> Result<Vec<Violation>>>;
 
@@ -13990,28 +11380,6 @@ mod tests {
         }
 
         let rows: Vec<Row> = vec![
-            Row {
-                name: "scan_frontmatter_status_mismatches",
-                expected_check: "frontmatter_status_mismatch",
-                setup: Box::new(|cat, dir| {
-                    let path = dir.join("status-mismatch.md");
-                    std::fs::write(&path, "---\nstatus: open\n---\nbody\n").unwrap();
-                    let abs = crate::util::fs::RepoPath::from(path.as_path()).into_string();
-                    // Direct INSERT rather than `seed_artifact`: that helper pins
-                    // `status: 'active'`, and this row needs a catalog status that DIFFERS
-                    // from the file's frontmatter `status: open` to trigger the mismatch.
-                    cat.conn
-                        .execute(
-                            "INSERT INTO artifact \
-                             (id, abs_path, kind, status, created_at, updated_at, file_mtime, \
-                              file_sha256) \
-                             VALUES ('status-mismatch', ?1, 'spec', 'superseded', 0, 0, 0, '')",
-                            rusqlite::params![abs],
-                        )
-                        .unwrap();
-                }),
-                run: Box::new(scan_frontmatter_status_mismatches),
-            },
             Row {
                 name: "scan_entry_defined_twice",
                 expected_check: "entry_defined_twice",
@@ -14076,45 +11444,6 @@ mod tests {
                 }),
                 run: Box::new(scan_augmentation_declared_but_absent),
             },
-            Row {
-                name: "scan_artifact_paths (frontmatter_id_mismatch)",
-                expected_check: "frontmatter_id_mismatch",
-                setup: Box::new(|cat, dir| {
-                    // A well-formed 16-hex id that is simply not THIS row's id — clears
-                    // `is_librarian_id` so it routes to `frontmatter_id_mismatch`, not
-                    // `frontmatter_id_is_not_a_catalog_id`.
-                    let path = dir.join("idmismatch.md");
-                    std::fs::write(&path, "---\nid: 0123456789abcdef\n---\nbody\n").unwrap();
-                    let abs = crate::util::fs::RepoPath::from(path.as_path()).into_string();
-                    seed_artifact(cat, "idmismatch", &abs);
-                }),
-                run: Box::new(|scope, conn| {
-                    let (v, _scoped) = scan_artifact_paths(conn, &[], &[], scope)?;
-                    Ok(v)
-                }),
-            },
-            Row {
-                name: "scan_artifact_paths (frontmatter_id_is_not_a_catalog_id)",
-                expected_check: "frontmatter_id_is_not_a_catalog_id",
-                setup: Box::new(|cat, dir| {
-                    // "template-placeholder" is not 16-hex — `is_librarian_id` fails, so
-                    // `check_frontmatter_id_matches_catalog` takes its OTHER branch and
-                    // names `frontmatter_id_is_not_a_catalog_id` instead of
-                    // `frontmatter_id_mismatch`. This is the only coverage in this file of
-                    // that branch selection: `row_checks_scoped_by_project_covers_every_
-                    // admitting_check` hardcodes both names for this dynamic site
-                    // unconditionally and so cannot tell them apart (2026-09-09 review
-                    // round 2, Open 2).
-                    let path = dir.join("notcatalogid.md");
-                    std::fs::write(&path, "---\nid: template-placeholder\n---\nbody\n").unwrap();
-                    let abs = crate::util::fs::RepoPath::from(path.as_path()).into_string();
-                    seed_artifact(cat, "notcatalogid", &abs);
-                }),
-                run: Box::new(|scope, conn| {
-                    let (v, _scoped) = scan_artifact_paths(conn, &[], &[], scope)?;
-                    Ok(v)
-                }),
-            },
         ];
 
         for row in rows {
@@ -14171,52 +11500,14 @@ mod tests {
     #[tokio::test]
     async fn doctor_call_surfaces_seeded_drift() {
         let cat = Catalog::open_in_memory().unwrap();
-        // 6 seeded artifact rows + 1 commit row. Each fault triggers ALL
-        // applicable checks (e.g. a backslash path also fails `missing_file`
-        // because no host file lives at the bogus path) — so we assert
-        // by per-check counts, not by total.
-        seed_artifact(&cat, "bad-backslash", "C:/users\\marius\\foo.md");
-        seed_artifact(&cat, "bad-ads", "C:/users/foo.txt:stream");
-        seed_artifact(&cat, "bad-dotdot", "/home/marius/../etc/passwd");
-        seed_artifact(&cat, "bad-missing", "/definitely/not/a/real/path.md");
-        // Wrong-shape row — relative string stored where abs is required.
-        // Found in the wild during the post-#69 live-catalog smoke test.
-        seed_artifact(&cat, "bad-relative", "docs/issues/foo.md");
-        // Clean path: absolute, exists, forward-slash form, no backslash / ADS
-        // colon / `..` — so it trips none of the checks (notably not missing_file).
-        // Must exist on the host running the suite, so it is platform-specific:
-        // `/tmp` on unix, `C:/Windows` on Windows (the drive colon is not an ADS
-        // colon — same reason the `C:/` seeds above fire only their other checks).
-        #[cfg(unix)]
-        let clean_path = "/tmp";
-        #[cfg(windows)]
-        let clean_path = "C:/Windows";
-        seed_artifact(&cat, "clean", clean_path);
         seed_commit(&cat, "abc123", "C:/users\\marius");
 
-        // No managed roots: the outside-roots check is skipped entirely, so
-        // this existing assertion set is unchanged by its addition.
         let mut ds = scope::DoctorScope::new(
             super::super::scope::Scope::All,
             &unscoped_ctx(),
             &unscoped_conn(),
         )
         .unwrap();
-        let (v, _) = scan_artifact_paths(&cat.conn, &[], &[], &mut ds).unwrap();
-        let mut by_check: std::collections::BTreeMap<&str, usize> = Default::default();
-        for x in &v {
-            *by_check.entry(x.check.as_str()).or_insert(0) += 1;
-        }
-        assert_eq!(by_check.get("backslash_in_abs_path").copied(), Some(1));
-        assert_eq!(by_check.get("ads_colon_in_abs_path").copied(), Some(1));
-        assert_eq!(by_check.get("dotdot_segment_in_abs_path").copied(), Some(1));
-        assert_eq!(by_check.get("abs_path_must_be_absolute").copied(), Some(1));
-        // 5 missing-file hits: bad-backslash, bad-ads, bad-dotdot, bad-missing,
-        // and bad-relative (Path::exists on "docs/issues/foo.md" resolves
-        // against the test runner's cwd and finds nothing). clean_path exists, so
-        // it does not fire.
-        assert_eq!(by_check.get("missing_file").copied(), Some(5));
-
         let r = scan_commits_git_root(&cat.conn, &mut ds).unwrap();
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].check, "backslash_in_git_root");
@@ -14321,123 +11612,71 @@ mod tests {
         );
     }
 
-    /// Builds a real `<tmp>/main` + linked-worktree-under-main layout on disk
-    /// (a `.git` FILE at the worktree root pointing `gitdir:` back at the
-    /// main repo's `.git/worktrees/<name>`), matching exactly what
-    /// `is_linked_worktree` / `worktree_main_root` read. Returns
-    /// `(tmp, main_root, worktree_root)`; `tmp` must stay alive for the
-    /// duration of the test (dropping it deletes the directory).
-    fn make_worktree_fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let main_root = tmp.path().join("main");
-        std::fs::create_dir_all(main_root.join(".git")).unwrap();
-        let worktree_root = main_root.join(".worktrees/feat");
-        std::fs::create_dir_all(&worktree_root).unwrap();
-        std::fs::write(
-            worktree_root.join(".git"),
-            format!(
-                "gitdir: {}/main/.git/worktrees/feat\n",
-                tmp.path().display()
-            ),
-        )
-        .unwrap();
-        (tmp, main_root, worktree_root)
-    }
-
-    /// Ruling 17 for the row-grain checks: a finding on a row outside the active project is
-    /// scoped OUT of the report and the drop is announced. `frontmatter_id_mismatch` stands for
-    /// the row-grain checks: its sibling-root row is dropped, the in-project one kept, and both
-    /// the row-grain and the outside-roots tallies name the sibling root.
+    /// Ruling 17 for the row-grain checks: a finding on a document outside the active project is
+    /// scoped OUT of the report and the drop is announced. `unterminated_fence` stands for the
+    /// row-grain checks: the sibling project's row is dropped, the in-project one kept, and
+    /// `row_checks_scoped_by_project` names the sibling root. Both projects are directories of
+    /// one opted-in repository, so the derived index serves both.
     ///
     /// Regression for
     /// docs/issues/archive/2026-08-27-doctor-still-reports-52pct-foreign-rows-via-six-other-checks.md.
     #[tokio::test]
-    async fn frontmatter_id_mismatch_scopes_out_a_sibling_projects_row() {
+    async fn a_row_grain_finding_in_a_sibling_project_is_scoped_out_and_announced() {
         let tmp = tempfile::tempdir().unwrap();
-        let active_root = tmp.path().join("active-project");
-        let sibling_root = tmp.path().join("sibling-project");
-        let cat = Catalog::open_in_memory().unwrap();
+        let repo = std::fs::canonicalize(tmp.path()).unwrap().join("repo");
+        let active_root = repo.join("active-project");
+        let sibling_root = repo.join("sibling-project");
+        let open_fence = "# x\n\n```\nnever closed\n";
+        for path in [
+            active_root.join("docs/in.md"),
+            sibling_root.join("docs/out.md"),
+        ] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, open_fence).unwrap();
+        }
+        opt_in_in_place(&repo);
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_current_project(std::sync::Arc::new(
+                crate::librarian::current_project::CurrentProject {
+                    abs_path: active_root.clone(),
+                    git_root: repo.clone(),
+                    main_root: None,
+                    umbrella: None,
+                },
+            ))
+            .build();
 
-        // A stale frontmatter id (declared 16-hex, differs from the catalog row) is the
-        // cheapest of the four scoped checks to seed, and the one whose repair is
-        // root-scoped — so it is the check the scoping is supposed to bring into line.
-        let stale = "---\nid: aaaaaaaaaaaaaaaa\nkind: bug\n---\n\n# x\n";
-        seed_ledger(
-            &cat,
-            "bbbbbbbbbbbbbbbb",
-            &active_root.join("docs/in.md"),
-            stale,
-        );
-        // Outside the active project, so scoped out.
-        seed_ledger(
-            &cat,
-            "cccccccccccccccc",
-            &sibling_root.join("docs/out.md"),
-            stale,
-        );
-
-        let ctx = checkout_ctx(cat, &active_root);
         let out = call(&ctx, json!({})).await.unwrap();
 
         assert_eq!(
-            out["summary"]["by_check"]["frontmatter_id_mismatch"],
+            out["summary"]["by_check"]["unterminated_fence"],
             json!(1),
-            "the sibling-root row must be scoped out and the in-project one kept: {out:#?}"
+            "the sibling project's row must be scoped out and the in-project one kept: {out:#?}"
         );
         let kept: Vec<&serde_json::Value> = out["violations"]
             .as_array()
             .unwrap()
             .iter()
-            .filter(|v| v["check"] == "frontmatter_id_mismatch")
+            .filter(|v| v["check"] == "unterminated_fence")
             .collect();
-        assert!(
-            kept[0]["path"].as_str().unwrap().contains("active-project"),
+        assert_eq!(
+            kept[0]["path"], "active-project/docs/in.md",
             "the survivor is the ACTIVE project's row, not whichever sorted first: {:#?}",
             kept[0]
         );
-
-        // `frontmatter_id_mismatch`'s scoped-out sibling-root row lands in
-        // `row_checks_scoped_by_project`.
-        // `abs_path_outside_managed_roots` is a DIFFERENT check that also fires for
-        // the sibling row (it is not inside `active_root`'s managed roots), but
-        // `DoctorScope::admit`'s refusal for that check folds into
-        // `outside_roots_by_project` instead — asserted separately below.
-        let scoped = &out["catalog_health"]["row_checks_scoped_by_project"];
-        let scoped_obj = scoped
+        let scoped = out["catalog_health"]["row_checks_scoped_by_project"]
             .as_object()
             .expect("the drop must be announced, not silent");
-        let sibling_count: u64 = scoped_obj
+        let sibling_count: u64 = scoped
             .iter()
             .filter(|(k, _)| k.contains("sibling-project"))
             .map(|(_, v)| v.as_u64().unwrap())
             .sum();
-        assert_eq!(
-            sibling_count, 1,
-            "sibling-project contributes only frontmatter_id_mismatch here — \
-     abs_path_outside_managed_roots now lands in outside_roots_by_project: {scoped:#?}"
-        );
-        let total: u64 = scoped_obj.values().map(|n| n.as_u64().unwrap()).sum();
+        assert_eq!(sibling_count, 1, "{scoped:#?}");
+        let total: u64 = scoped.values().map(|n| n.as_u64().unwrap()).sum();
         assert_eq!(
             total, 1,
-            "sibling-project's frontmatter_id_mismatch is the only row-grain drop in this map: {scoped:#?}"
-        );
-
-        // `abs_path_outside_managed_roots`'s own scope-refused row: the sibling
-        // row is outside `active_root`'s managed roots (this ctx has no `main_root`
-        // linking it to it), and not `known_elsewhere` — so it folds into
-        // `outside_roots_by_project`.
-        let outside = out["catalog_health"]["outside_roots_by_project"]
-            .as_object()
-            .expect("the drop must be announced, not silent");
-        let outside_sibling: u64 = outside
-            .iter()
-            .filter(|(k, _)| k.contains("sibling-project"))
-            .map(|(_, v)| v.as_u64().unwrap())
-            .sum();
-        assert_eq!(
-            outside_sibling, 1,
-            "sibling-project's row is outside managed roots too — a second, independent \
-     check dropping the same row: {outside:#?}"
+            "the sibling's fence is the only drop: {scoped:#?}"
         );
     }
 
@@ -14457,20 +11696,25 @@ mod tests {
     #[tokio::test]
     async fn the_scoped_row_check_hint_names_every_check_it_scoped() {
         let tmp = tempfile::tempdir().unwrap();
-        let active_root = tmp.path().join("active-project");
-        let sibling_root = tmp.path().join("sibling-project");
-        let cat = Catalog::open_in_memory().unwrap();
+        let repo = std::fs::canonicalize(tmp.path()).unwrap().join("repo");
+        let active_root = repo.join("active-project");
+        let sibling = repo.join("sibling-project/docs/out.md");
         // Any one foreign row of any scoped check arms the hint; the assertion below is
         // about the SENTENCE, not about which check happened to fire.
-        let stale = "---\nid: aaaaaaaaaaaaaaaa\nkind: bug\n---\n\n# x\n";
-        seed_ledger(
-            &cat,
-            "cccccccccccccccc",
-            &sibling_root.join("docs/out.md"),
-            stale,
-        );
-
-        let ctx = checkout_ctx(cat, &active_root);
+        std::fs::create_dir_all(sibling.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&active_root).unwrap();
+        std::fs::write(&sibling, "# x\n\n```\nnever closed\n").unwrap();
+        opt_in_in_place(&repo);
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_current_project(std::sync::Arc::new(
+                crate::librarian::current_project::CurrentProject {
+                    abs_path: active_root,
+                    git_root: repo,
+                    main_root: None,
+                    umbrella: None,
+                },
+            ))
+            .build();
         let out = call(&ctx, json!({})).await.unwrap();
         let hint = out["catalog_health"]["hint"].as_str().unwrap_or_default();
         assert!(
@@ -18104,7 +15348,7 @@ root = "work/elsewhere/ghost"
                 .as_object()
                 .is_some_and(|m| !m.is_empty()),
             "the drop must be ANNOUNCED, not silent — same discipline as \
-             outside_roots_by_project: {out:#?}"
+             row_checks_scoped_by_project: {out:#?}"
         );
         assert!(
             out["catalog_health"]["hint"]
@@ -18176,7 +15420,7 @@ root = "work/elsewhere/ghost"
         let scoped = out["catalog_health"]["entry_validity_scoped_by_project"]
             .as_object()
             .unwrap_or_else(|| panic!("scoped-out rows must be announced: {out:#?}"));
-        // Forward-slash, like `deg_key` and for the same reason: `outside_roots_group`
+        // Forward-slash, like `deg_key` and for the same reason: `project_group`
         // keys this map on the catalog's `abs_path` spelling, so a native lookup key
         // misses on Windows.
         let root_a_key = crate::util::fs::RepoPath::from_path(&sibling_a).into_string();

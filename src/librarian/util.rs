@@ -36,8 +36,7 @@ pub fn normalize_rel_path(rel: &str) -> String {
 /// * Writing through "only when the target is inside the root" supports a case the indexer never
 ///   produces: a link that resolves inside the root is skipped as a duplicate name and gets no
 ///   row, so such a row exists only from before that skip or after a link was re-pointed. Through
-///   it, the write would also leave the TARGET's own catalog row behind its file
-///   (`row_behind_file`). The target is addressable under its own id, and that is the route.
+///   it, the write would also leave the TARGET's own catalog row behind its file. The target is addressable under its own id, and that is the route.
 ///
 /// So any path that is a link is refused, naming the link and where it points. A missing path is
 /// `Ok` (a create has nothing to refuse until it exists), and so is an `lstat` that fails for any

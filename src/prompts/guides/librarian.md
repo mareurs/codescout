@@ -167,16 +167,15 @@ What the `fix` schema does not say:
 
 The report is project-scoped too; a foreign finding appears only when a local artifact
 cites it. On a derived-index checkout, file checks read each scope checkout (`project` adds a
-worktree's main checkout, `repo` every checkout, `umbrella` every member) from its own store;
-catalog-row checks read old rows. `summary.served` names each checkout's source (`derived`,
+worktree's main checkout, `repo` every checkout, `umbrella` every member) from its own store.
+`summary.served` names each checkout's source (`derived`,
 `not_opted_in`, `pending`, `failed`); `pending` and `failed` are checked by nothing: no row of
 their checkout is read. A `not_opted_in` checkout contributes no old-catalog row to any check, and
 `summary.not_opted_in_remedy` names the line to commit. Rows
 name documents by `key`, relative `path` (+ `checkout`). `duplicate_key` (one row per holder:
 `by_check` counts holders) and `invalid_key` run per `derived` checkout and are `by_check` keys
 once they ran on at least one checkout; `summary.not_run` lists the `pending` and `failed`
-checkouts, not `not_opted_in`, under the key checks, and a checkout whose rows are not kept under
-the catalog-row checks.
+checkouts, not `not_opted_in`, under the key checks.
 
 ## doc — Event Log
 <!-- serves: doc.event_create, doc.event_list -->

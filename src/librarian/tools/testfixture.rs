@@ -293,8 +293,8 @@ pub(crate) fn mixed_umbrella(files: &[(&str, &str)]) -> (TempDir, PathBuf, super
 }
 
 /// An umbrella `u` of the checkout at `root` and a second member that has no git repository (a path
-/// that does not exist), so the checkout's old-catalog rows are kept (`old_rows_maintained`: a
-/// member with no repository keeps them, E6b-R18), with no directory to hold. For a test that has
+/// that does not exist): the shape that kept a checkout's old-catalog rows under E6b-R18, with
+/// no directory to hold. For a test that has
 /// no temp dir to give a sibling member.
 pub(crate) fn rows_kept_umbrella(
     root: &std::path::Path,

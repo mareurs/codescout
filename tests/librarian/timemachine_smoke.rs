@@ -71,7 +71,7 @@ fn ctx_over(
 /// session of that checkout over `ctx`'s catalog, as production builds one
 /// (a current project): what `create`, `event_create` and `link`
 /// need to write (E7c-1). Its workspace holds an umbrella with a member that has no git
-/// repository, so the checkout's old-catalog rows are kept (`old_rows_maintained`) and a
+/// repository, so the checkout's old-catalog rows are kept and a
 /// `create` rows its document, which the reads below find. They stay on `ctx`, which has no
 /// project and whose old catalog this test asserts on.
 fn opted_in_session(ctx: &ToolContext, root: &std::path::Path) -> ToolContext {

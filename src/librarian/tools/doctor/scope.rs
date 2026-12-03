@@ -79,7 +79,7 @@ pub(super) struct DoctorScope {
     /// `unwrap()`.
     roots: Vec<PathBuf>,
     /// Rows refused by [`Self::admit`], tallied first by CHECK NAME then by
-    /// [`super::outside_roots_group`] root. Keyed by check because Ruling
+    /// [`super::project_group`] root. Keyed by check because Ruling
     /// 17's per-check aggregates (`outside_roots_by_project`,
     /// `entry_validity_scoped_by_project`, `cited_prefix_scoped_by_project`,
     /// ...) are each one check's own map — a flat root->count total cannot
@@ -169,10 +169,6 @@ pub(super) struct DoctorScope {
     /// [`Self::admit_doc`], and none of the fifteen scans or their direct-call tests gains a
     /// parameter.
     docs: super::DocSource,
-    /// The roots of the members whose old-catalog rows are not kept (E6b-R20, T13-I1,
-    /// set by [`Self::skip_row_upkeep_under`]): a row of a [`super::Check::is_row_upkeep`] check
-    /// under one is skipped, never admitted and never tallied. Empty until set.
-    stopped: Vec<PathBuf>,
     /// The roots of the checkouts nothing serves from their derived index (not opted in, pending,
     /// failed; E7e-1, set by
     /// [`Self::serve_nothing_under`]): nothing serves them, so no row of the old catalog under one
@@ -257,7 +253,6 @@ impl DoctorScope {
                 crate::librarian::tools::managed_roots(ctx),
             ),
             docs: super::DocSource::default(),
-            stopped: Vec::new(),
             unserved: Vec::new(),
         })
     }
@@ -278,15 +273,6 @@ impl DoctorScope {
         self.docs = docs;
     }
 
-    /// Skip, from here on, the rows of the [`super::Check::is_row_upkeep`] checks under `roots`:
-    /// the members whose old-catalog rows are not kept (E6b-R20, T13-I1). Those checks do not run
-    /// on such a member (`not_run` when it is a checkout of the report), so [`Self::admit`]
-    /// answers `false` for such a row before any scope tally: a skipped row is not a row the
-    /// scope refused.
-    pub(super) fn skip_row_upkeep_under(&mut self, roots: Vec<PathBuf>) {
-        self.stopped = roots;
-    }
-
     /// Read no old-catalog row under `roots` from here on (the checkouts that no derived index
     /// serves: not opted in, pending, failed or unreadable).
     pub(super) fn serve_nothing_under(&mut self, roots: Vec<PathBuf>) {
@@ -296,14 +282,6 @@ impl DoctorScope {
     /// Whether `abs_path` lies under a checkout that nothing serves ([`Self::serve_nothing_under`]).
     pub(super) fn serves_nothing(&self, abs_path: &str) -> bool {
         !self.unserved.is_empty() && containing_root(&self.unserved, Path::new(abs_path)).is_some()
-    }
-
-    /// Whether a row of `check` at `abs_path` is skipped: `check` is a row-upkeep check and the
-    /// row lies under a root of [`Self::skip_row_upkeep_under`].
-    pub(super) fn skips_row_upkeep(&self, check: &str, abs_path: &str) -> bool {
-        !self.stopped.is_empty()
-            && super::Check::from_wire(check).is_some_and(super::Check::is_row_upkeep)
-            && containing_root(&self.stopped, Path::new(abs_path)).is_some()
     }
 
     /// Where scans 25-44 take their documents from (see the field doc).
@@ -401,7 +379,7 @@ impl DoctorScope {
     /// project group so Ruling 17's per-check global metric still sees it.
     ///
     /// `check` names which finding this refusal is for (e.g.
-    /// `"abs_path_outside_managed_roots"`) — every caller's own destination
+    /// `"unterminated_fence"`) — every caller's own destination
     /// map is keyed by check, and a flat count could not tell two checks'
     /// drops apart (2026-09-09 review, Important 1).
     ///
@@ -440,9 +418,9 @@ impl DoctorScope {
             "undeclared doctor check name {check:?} — add it to declare_checks! or \
              scoped_out() will hold a bucket no fold ever reads"
         );
-        // E6b-R20: a row-upkeep check's row under a checkout whose rows are no longer kept is
-        // skipped before any tally, so it reaches no `scoped_out` map.
-        if self.skips_row_upkeep(check, abs_path) || self.serves_nothing(abs_path) {
+        // A row under a checkout nothing serves is skipped before any tally, so it reaches no
+        // `scoped_out` map.
+        if self.serves_nothing(abs_path) {
             return false;
         }
         if self.would_admit(check, id, abs_path, derived) {
@@ -480,12 +458,9 @@ impl DoctorScope {
         // umbrella bound. That let a cited row from ANY unrelated, non-umbrella repo
         // through, breaching the user's own requirement ("at most show problems in
         // connections to other projects in an UMBRELLA, and only if it affects the
-        // current project") in exactly the arm `known_elsewhere_row_is_relevant`
-        // exists to enforce for the *other* call path (`scan_artifact_paths`'s
-        // `known_elsewhere` branch, `doctor.rs`). Reusing that same two-part predicate
-        // here — rather than writing a second, divergent umbrella check — means both
-        // arms of `scan_artifact_paths`'s one `if`/`else if` now share one ceiling,
-        // which is the whole point of `DoctorScope` existing. Confirmed by mutation:
+        // current project"). Reusing `known_elsewhere_row_is_relevant`'s two-part
+        // predicate here, rather than writing a second, divergent umbrella check, keeps
+        // one ceiling. Confirmed by mutation:
         // reverting this arm to `self.cited_from_here.contains(id)` alone reds exactly
         // one test, `admit_refuses_a_cited_foreign_id_outside_any_umbrella` — the other
         // three `admit_exempts_*`/`admit_refuses_cited_prefix_*` tests stay green under
@@ -495,17 +470,12 @@ impl DoctorScope {
             .scoped_out
             .entry(check.to_string())
             .or_default()
-            .entry(super::outside_roots_group(abs_path))
+            .entry(super::project_group(abs_path))
             .or_insert(0) += 1;
         false
     }
-    /// Task 7 (relevance exemption), 2026-09-09 review round 1, Important 5 (a
-    /// coordinator finding, not the reviewer's). `scan_artifact_paths`'s
-    /// `known_elsewhere` branch (`src/librarian/tools/doctor.rs`) counts a foreign
-    /// row into its own `scoped` map — silently, "counted, not reported" — WITHOUT
-    /// ever calling [`Self::admit`], so Task 7's relevance exemption never had a
-    /// chance to reach it, no matter how relevant that row is to the active
-    /// project. This is the predicate that gives it that chance, gated on BOTH
+    /// Task 7 (relevance exemption), 2026-09-09 review round 1, Important 5: the
+    /// predicate that admits a foreign row relevant to the active project, gated on BOTH
     /// halves of the user's own requirement — *"at most show problems in
     /// connections to other projects in an umbrella, and only if it affects the
     /// current project"* — never either alone:
@@ -515,17 +485,8 @@ impl DoctorScope {
     ///   exemption reads.
     /// - **"connections to other projects in an umbrella"**: `abs_path` resolves
     ///   under a declared UMBRELLA member specifically (`self.umbrella_roots`), not
-    ///   under `known_elsewhere` in general. `known_elsewhere` is strictly WIDER —
-    ///   umbrella members UNION every `commits.git_root` the catalog has ever
-    ///   indexed — so naively reordering `scan_artifact_paths`'s two branches (call
-    ///   `admit` before the `known_elsewhere` check) would also surface a cited row
-    ///   under any unrelated indexed repo, which the requirement does not ask for.
-    ///
-    /// A row satisfying both should NOT be silently counted — the caller is
-    /// expected to skip its own `known_elsewhere` short-circuit for exactly this
-    /// row and fall through to `admit` instead, so the row gets the same
-    /// tally-or-surface treatment as any other `admit` call (Ruling 17's per-check
-    /// global metric still sees it either way).
+    ///   under any repository the machine has indexed, which the requirement does not
+    ///   ask for.
     pub(super) fn known_elsewhere_row_is_relevant(&self, id: &str, abs_path: &Path) -> bool {
         self.cited_from_here.contains(id)
             && containing_root(&self.umbrella_roots, abs_path).is_some()
@@ -818,11 +779,7 @@ mod tests {
         let ctx = unscoped_ctx();
         let cat = ctx.catalog.lock();
         let mut s = DoctorScope::new(Scope::All, &ctx, &cat.conn).unwrap();
-        assert!(s.admit(
-            "abs_path_outside_managed_roots",
-            "a1",
-            "/anywhere/at/all/docs/x.md"
-        ));
+        assert!(s.admit("unterminated_fence", "a1", "/anywhere/at/all/docs/x.md"));
         assert!(s.scoped_out().is_empty());
     }
 
@@ -874,12 +831,12 @@ mod tests {
         let cat = ctx.catalog.lock();
         let mut s = DoctorScope::new(Scope::Project, &ctx, &cat.conn).unwrap();
         assert!(s.admit(
-            "abs_path_outside_managed_roots",
+            "unterminated_fence",
             "mine",
             &root.join("docs/mine.md").to_string_lossy()
         ));
         assert!(!s.admit(
-            "abs_path_outside_managed_roots",
+            "unterminated_fence",
             "theirs",
             "/home/other/repo/docs/theirs.md"
         ));
@@ -908,7 +865,7 @@ mod tests {
         let cat = ctx.catalog.lock();
         let mut s = DoctorScope::new(Scope::Project, &ctx, &cat.conn).unwrap();
         let sibling = format!("{}terfuge/docs/x.md", root.to_string_lossy());
-        assert!(!s.admit("abs_path_outside_managed_roots", "sib", &sibling));
+        assert!(!s.admit("unterminated_fence", "sib", &sibling));
     }
 
     /// `Scope::Repo => &cp.git_root` — no other test in this file constructs
@@ -938,14 +895,14 @@ mod tests {
         let cat = ctx.catalog.lock();
         let mut project_scope = DoctorScope::new(Scope::Project, &ctx, &cat.conn).unwrap();
         assert!(
-            !project_scope.admit("abs_path_outside_managed_roots", "sib", &sibling_pkg_file.to_string_lossy()),
+            !project_scope.admit("unterminated_fence", "sib", &sibling_pkg_file.to_string_lossy()),
             "a sibling package under git_root but outside abs_path must be refused at Project scope"
         );
 
         let mut repo_scope = DoctorScope::new(Scope::Repo, &ctx, &cat.conn).unwrap();
         assert!(
             repo_scope.admit(
-                "abs_path_outside_managed_roots",
+                "unterminated_fence",
                 "sib",
                 &sibling_pkg_file.to_string_lossy()
             ),
@@ -979,7 +936,7 @@ mod tests {
         let mut s = DoctorScope::new(Scope::Project, &ctx, &cat.conn).unwrap();
         assert!(
             s.admit(
-                "abs_path_outside_managed_roots",
+                "unterminated_fence",
                 "main-row",
                 &main_only_file.to_string_lossy()
             ),
@@ -1022,7 +979,7 @@ mod tests {
         let mut s = DoctorScope::new(Scope::Umbrella, &ctx, &cat.conn).unwrap();
         assert!(
             s.admit(
-                "abs_path_outside_managed_roots",
+                "unterminated_fence",
                 "mine-row",
                 &mine.join("docs/x.md").to_string_lossy()
             ),
@@ -1032,7 +989,7 @@ mod tests {
         );
         assert!(
             s.admit(
-                "abs_path_outside_managed_roots",
+                "unterminated_fence",
                 "sib-row",
                 &sibling.join("docs/x.md").to_string_lossy()
             ),
@@ -1040,7 +997,7 @@ mod tests {
         );
         assert!(
             !s.admit(
-                "abs_path_outside_managed_roots",
+                "unterminated_fence",
                 "far-row",
                 "/nowhere/near/either/docs/x.md"
             ),
@@ -1197,7 +1154,7 @@ mod tests {
 
         assert!(
             s.admit(
-                "abs_path_outside_managed_roots",
+                "unterminated_fence",
                 "foreign-link",
                 &foreign_root.join("docs/foreign-link.md").to_string_lossy(),
             ),
@@ -1211,7 +1168,7 @@ mod tests {
 
         assert!(
             s.admit(
-                "abs_path_outside_managed_roots",
+                "unterminated_fence",
                 "foreign-entry",
                 &foreign_root.join("docs/foreign-entry.md").to_string_lossy(),
             ),
@@ -1225,7 +1182,7 @@ mod tests {
 
         assert!(
             !s.admit(
-                "abs_path_outside_managed_roots",
+                "unterminated_fence",
                 "not-cited",
                 &foreign_root.join("docs/not-cited.md").to_string_lossy(),
             ),
@@ -1331,7 +1288,7 @@ mod tests {
 
         assert!(
             s.admit(
-                "abs_path_outside_managed_roots",
+                "unterminated_fence",
                 "foreign-slugged",
                 &foreign_root
                     .join("docs/foreign-slugged.md")
@@ -1347,7 +1304,7 @@ mod tests {
 
         assert!(
             !s.admit(
-                "abs_path_outside_managed_roots",
+                "unterminated_fence",
                 "not-cited-via-slug",
                 &foreign_root
                     .join("docs/not-cited-via-slug.md")
@@ -1448,7 +1405,7 @@ mod tests {
         // entry for "foreign-cited".
         assert!(
             s.admit(
-                "abs_path_outside_managed_roots",
+                "unterminated_fence",
                 "foreign-cited",
                 &foreign_root.join("docs/foreign-cited.md").to_string_lossy(),
             ),
@@ -1520,7 +1477,7 @@ mod tests {
         // allow-listed check, even though `cited_from_here.contains(id)` alone is true.
         assert!(
             !s.admit(
-                "abs_path_outside_managed_roots",
+                "unterminated_fence",
                 "foreign-cited",
                 &foreign_root.join("docs/foreign-cited.md").to_string_lossy(),
             ),

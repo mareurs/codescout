@@ -116,7 +116,6 @@ impl Tool for Librarian {
                 "tracker_id": { "type": "string", "description": "audit_doc_refs: existing tracker id to update (creates new if omitted)" },
                 "fail_on": { "type": "string", "default": "never", "description": "audit_doc_refs: exit_code 1 when findings reach this severity (high | med | low | never)" },
                 "write": { "type": "boolean", "description": "legibility_scan/link_scan: both refuse true; false = report only." },
-                "offset": { "type": "integer", "description": "doctor: skip this many abs_path_outside_managed_roots rows before the window (default 0); ordered by abs_path, so pages are stable and disjoint." },
                 "findings_offset": { "type": "integer", "description": "link_scan: skip N findings per array (default 0); page with findings_limit until counts.truncated is false." },
                 "findings_limit": { "type": "integer", "description": "link_scan: findings per array (default 50)." },
                 "fix": { "type": "string", "enum": ["export_augmentations"], "description": "doctor: repair; omit for a read-only scan. export_augmentations writes each augmentation's shape (not its params) to a committed sidecar and stamps `expects_augmentation:`; scoped to root= or the active project; a dry run until confirm=true." },
@@ -127,7 +126,7 @@ impl Tool for Librarian {
                 "op": { "type": "string", "enum": ["insert", "update", "delete"], "description": "audit_log: filter to one operation kind." },
                 "since": { "type": "integer", "format": "int64", "description": "audit_log: only rows at_ms >= this epoch-ms UTC timestamp." },
                 "until": { "type": "integer", "format": "int64", "description": "audit_log: only rows at_ms <= this epoch-ms UTC timestamp." },
-                "limit": { "type": "integer", "description": "legibility_scan/doctor/audit_log: legibility_scan: max candidates. doctor: rows per window (default 10; page with offset). audit_log: max rows, newest first (default 50, max 500)." },
+                "limit": { "type": "integer", "description": "legibility_scan/audit_log: legibility_scan: max candidates. audit_log: max rows, newest first (default 50, max 500)." },
                 "prune_before_ms": { "type": "integer", "format": "int64", "description": "audit_log: delete audit rows with at_ms strictly less than this epoch-ms UTC cutoff. Dry-run by default (returns would_delete); pass confirm=true to apply — the apply always leaves one self-describing marker row explaining the resulting seq gap." },
                 "confirm": { "type": "boolean", "description": "doctor/audit_log: with fix / prune_before_ms, pass true to apply; omitted/false = dry-run." },
                 "export": { "type": "boolean", "description": "audit_log: export unexported rows to this host's shard." }
@@ -447,17 +446,17 @@ mod tests {
             "librarian",
             &Librarian.input_schema(),
             &spec,
-            // Floor is **action/key pairs**, not keys, and measured not chosen: 32 pairs, read
+            // Floor is **action/key pairs**, not keys, and measured not chosen: 30 pairs, read
             // 2026-12-03 from the sweep's own coverage line (with the floor raised past it the
-            // assertion reports `covered 32`). Was 34 before `old_root` and `new_root` left `doctor`; 35 before `force` left `reindex`; 36 before `limit` left `link_scan` (its
-            // label is `legibility_scan/doctor/audit_log` now); 39 before `merge_worktree` left the
+            // assertion reports `covered 30`). Was 32 before `offset` and the `limit` label left `doctor`; 34 before `old_root` and `new_root` left `doctor`; 35 before `force` left `reindex`; 36 before `limit` left `link_scan` (its
+            // label is `legibility_scan/audit_log` now); 39 before `merge_worktree` left the
             // schema; 30 before five prose-labelled keys were re-labelled (`write`, `root`,
             // `old_root`, `new_root`, `confirm`) and `limit` was labelled for all four actions that
             // read it; 28 on 2026-09-09, and 15 before that, a figure derived when `sweep` probed
             // only a shared key's first action — see
             // `crate::tools::param_probe::assert_all_honored` for why the margin between floor and
             // count is the number of labels that can go missing in silence.
-            32,
+            30,
             // Pinned from `sweep`'s own `unlabelled`, read 2026-10-10: EIGHT keys are not probed,
             // all labelled `audit_log:` while `audit_log` is NOT in `spec.actions`, on purpose.
             // This generic sweep decides "honored" by whether a call's outcome changes when the
@@ -696,10 +695,11 @@ mod tests {
             "these actions read a key their description does not name, so the key is wrongly \
              reported as ignored — add the action to the key's label: {read:?}"
         );
-        // Floor measured, not chosen: 192 action/key pairs, read 2026-12-03 from this sweep's
-        // own count (208 on 2026-12-01, before `old_root` and `new_root` left `doctor`; 215 on
+        // Floor measured, not chosen: 185 action/key pairs, read 2026-12-03 from this sweep's
+        // own count (192 before `offset` and the `limit` label left `doctor`; 208 on 2026-12-01,
+        // before `old_root` and `new_root` left `doctor`; 215 on
         // 2026-11-27, before `force` left `reindex`). A key that loses its label drops out of the sweep and the count with it.
-        assert!(checked >= 192, "the sweep covered only {checked} pairs");
+        assert!(checked >= 185, "the sweep covered only {checked} pairs");
     }
 
     /// `tracker_design`'s response tells the caller, twice (`archetype_detail`

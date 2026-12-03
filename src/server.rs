@@ -6580,7 +6580,7 @@ mod tests {
     /// measured audit keeps has its own guard: `augment_schema_does_not_restate_the_merge_rule_per_field`
     /// and `injected_workspace_description_keeps_the_routing_clause`.
     // cap-class: NOT_A_CAP — test-only ratchet on the advertised tool surface; it bounds no runtime path
-    const TOOL_SURFACE_CHAR_BUDGET: usize = 43_535;
+    const TOOL_SURFACE_CHAR_BUDGET: usize = 43_283;
 
     #[tokio::test]
     async fn tool_surface_under_budget() {
@@ -13640,8 +13640,8 @@ pub(crate) mod test_support {
     }
 
     /// The workspace file of an umbrella `u` over the checkout at `root` and a second member that
-    /// has no git repository (a path that does not exist), so the checkout's old-catalog rows are
-    /// kept (`old_rows_maintained`: a member with no repository keeps them, E6b-R18).
+    /// has no git repository (a path that does not exist): the shape that kept a checkout's
+    /// old-catalog rows under E6b-R18.
     pub(crate) fn rows_kept_workspace(root: &std::path::Path) -> String {
         format!(
             "[[umbrella]]\nname = \"u\"\nmembers = [{:?}, \"/no-such-member-of-an-umbrella\"]\n",

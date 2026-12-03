@@ -23,7 +23,6 @@ use crate::librarian::derived::query::{self, CrossRepoCite, DocumentRow, Problem
 use crate::librarian::derived::reader::Fresh;
 use crate::librarian::tools::derived_read::DocNames;
 use crate::librarian::tools::doc_ref::OldIds;
-use crate::librarian::tools::row_upkeep::{old_rows_maintained, ROWS_NOT_MAINTAINED};
 use crate::librarian::tools::scope::Scope;
 use crate::librarian::tools::{comparable_path, ToolContext};
 
@@ -412,8 +411,7 @@ pub(super) struct NotRun {
 /// What the derived half of a report gathered before the catalog lock (E4d-R14, R16, R17): the
 /// rows of the derived checks that ran, the checks that ran on at least one checkout, the checks
 /// that did not run on a checkout of the scope, each with its reason, where scans 25-44 take their
-/// documents from, how each member was served, and the roots of the members whose old-catalog rows
-/// are not kept (E6b-R20, T13-I1), whose rows the row-upkeep checks skip.
+/// documents from, and how each member was served.
 #[derive(Debug)]
 pub(super) struct DerivedChecks {
     pub(super) rows: Vec<Violation>,
@@ -421,7 +419,6 @@ pub(super) struct DerivedChecks {
     pub(super) not_run: Vec<NotRun>,
     pub(super) docs: DocSource,
     pub(super) served: Vec<Served>,
-    pub(super) stopped: Vec<PathBuf>,
     /// The roots of the members that nothing serves from their derived index (not opted in,
     /// pending, failed): no old-catalog row under one reaches any check.
     pub(super) unserved: Vec<PathBuf>,
@@ -641,23 +638,11 @@ fn member_docs(
 /// the scope served otherwise because its read did not finish or failed gets a `not_run` entry per
 /// key check, named by the member. A key check is a `by_check` key when it ran on at least one
 /// checkout (E4d-R10).
-///
-/// A member that has opted in and whose old-catalog rows are not kept (`old_rows_maintained`,
-/// E6b-R18) is stopped (E6b-R20): its root is in `stopped`, whose rows the row-upkeep checks
-/// ([`Check::is_row_upkeep`]) skip, and a checkout of the report among them gets a `not_run` entry
-/// per row-upkeep check with [`ROWS_NOT_MAINTAINED`]. Those checks ran when a member of the plan
-/// keeps its rows: a checkout of the report, or a member read for the exposure corpus whose rows
-/// the scope admits through the relevance exemption.
 pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Result<DerivedChecks> {
     let derived: Vec<Check> = Check::ALL
         .iter()
         .copied()
         .filter(|c| c.is_derived_path_only())
-        .collect();
-    let row_upkeep: Vec<Check> = Check::ALL
-        .iter()
-        .copied()
-        .filter(|c| c.is_row_upkeep())
         .collect();
     crate::librarian::tools::refuse_no_project(ctx)?;
     // Past the refusal a project is current: the `else` is the let-else's own, never taken.
@@ -703,11 +688,9 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Resu
     let mut rows = Vec::new();
     let mut not_run = Vec::new();
     let mut ran = false;
-    let mut stopped = Vec::new();
     let mut unserved = Vec::new();
     let mut unopted = Vec::new();
     let mut unopted_no_git = Vec::new();
-    let mut rows_ran = false;
     for (index, p) in planned.into_iter().enumerate() {
         let not_opted_in = match p.state {
             OptIn::NotOptedIn { no_git } => Some(no_git),
@@ -735,21 +718,11 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Resu
             };
             (index_read, ids)
         });
-        // A member served from its index is the one whose rows are asked about (E6b-R20,
-        // T13-I1), here, before the report's catalog lock: a member whose rows are not kept has
-        // them skipped by the row-upkeep checks, and a checkout of the report also lists those
-        // checks in `not_run`. A member nothing serves (not opted in, pending, failed) has its
-        // rows skipped too, and no old-catalog row under it reaches any check (E7e-1); a member
-        // that has not opted in is named by `not_opted_in_remedy` and one that is pending or
-        // failed by `served` and its key checks' `not_run` entries.
-        let served_from_index = read.is_ok();
-        let rows_kept = served_from_index && old_rows_maintained(ctx, &p.root);
-        if rows_kept {
-            rows_ran = true;
-        } else {
-            stopped.push(p.root.clone());
-        }
-        if !served_from_index {
+        // A member nothing serves (not opted in, pending, failed): no old-catalog row under it
+        // reaches any check (E7e-1); a member that has not opted in is named by
+        // `not_opted_in_remedy` and one that is pending or failed by `served` and its key
+        // checks' `not_run` entries.
+        if read.is_err() {
             unserved.push(p.root.clone());
         }
         if let Some(no_git) = not_opted_in {
@@ -786,13 +759,6 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Resu
                 (source, Vec::new(), Vec::new())
             }
         };
-        if p.report && served_from_index && !rows_kept {
-            not_run.extend(row_upkeep.iter().map(|c| NotRun {
-                check: c.as_str().to_string(),
-                reason: ROWS_NOT_MAINTAINED.to_string(),
-                scope: p.name.clone(),
-            }));
-        }
         members.push(Member {
             root: p.root,
             name: p.name,
@@ -812,17 +778,13 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Resu
             source: m.source,
         })
         .collect();
-    let mut ran = if ran { derived } else { Vec::new() };
-    if rows_ran {
-        ran.extend(row_upkeep);
-    }
+    let ran = if ran { derived } else { Vec::new() };
     Ok(DerivedChecks {
         rows,
         ran,
         not_run,
         docs: DocSource::of_members(members),
         served,
-        stopped,
         unserved,
         remedy: crate::librarian::tools::not_opted_in_line(&unopted, &unopted_no_git),
     })

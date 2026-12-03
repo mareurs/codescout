@@ -269,7 +269,7 @@ impl TestToolContextBuilder {
     /// Run the test as a checkout that reads its derived index and keeps its old-catalog rows:
     /// every root and the session's git root (the ones already set, so call this after them)
     /// becomes a git checkout that has opted in (`opt_in_in_place`), in an umbrella whose other
-    /// member has no git repository (`rows_kept_umbrella`, so `old_rows_maintained` holds), and the
+    /// member has no git repository (`rows_kept_umbrella`, the old E6b-R18 rows-kept shape), and the
     /// context reads derived. For a test of the old catalog's writers, which a checkout whose rows
     /// are not kept does not run.
     ///
@@ -1139,8 +1139,6 @@ pub(crate) mod write_target;
 // Not a registered `Tool`: the old-catalog row of a document a derived write touches: refreshed
 // in step with the file (E6a-R4), or made on demand for typed state (E6b-R19).
 pub(crate) mod old_row;
-// Not a registered `Tool`: whether a checkout's old-catalog rows are still kept (E6b-R18).
-pub(crate) mod row_upkeep;
 
 // Not a registered `Tool` — an internal prevention guard (refuse
 // temp-workspace writes into the real catalog) consumed by `create`/`reindex`.
