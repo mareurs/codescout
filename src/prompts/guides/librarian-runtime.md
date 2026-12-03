@@ -38,7 +38,7 @@ Each opted-in checkout's derived index and vectors sidecar sit under its `.codes
 gitignored, and are rebuilt from the committed files. The old machine-local catalog,
 `librarian/catalog.db` under the platform data directory or wherever `LIBRARIAN_DB` points, holds
 the audit trail (`librarian(action="audit_log")`, the `audit` block of a `doctor` report, the
-shard `reindex` exports) and is read by `doctor(fix="export_augmentations")`.
+shard `reindex` exports) and is read by `librarian(action="doctor", fix="export_augmentations")`.
 
 | State | Source of truth | Rebuilt from disk? |
 |---|---|---|
