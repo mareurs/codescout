@@ -4,15 +4,8 @@ use std::path::Path;
 /// Base severity per verdict, before any path-based drop or cap.
 ///
 /// `high` gates CI, so it is reserved for verdicts that are **deterministic facts
-/// about a store we can interrogate**: the path is not on disk, or the id is not in
-/// the catalog. Those answers do not change between two runs on the same tree.
-///
-/// `ArtifactMissing` joined that arm on 2026-09-14, once the live corpus was
-/// reconciled to zero gating instances. It is a catalog fact rather than a
-/// filesystem one and deterministic for the same reason: `resolve_artifact_id`
-/// never touches the filesystem, and a `None` id set disables the check outright
-/// rather than marking every id dead — so a catalog that could not be read fails
-/// OPEN, and cannot turn an unreadable store into a corpus-wide red.
+/// about a store we can interrogate**: the path is not on disk. That answer does not
+/// change between two runs on the same tree.
 ///
 /// `SymbolMissing` is deliberately **not** among them, despite being a real drift
 /// signal. It is computed from an LSP `document_symbols` response, and
@@ -28,7 +21,7 @@ pub fn default_severity(verdict: Verdict) -> Severity {
     use Severity::*;
     use Verdict::*;
     match verdict {
-        Missing | FileMissing | ArtifactMissing => High,
+        Missing | FileMissing => High,
         SymbolMissing | AnchorMissing | LineOob | AmbiguousBasename => Med,
         Unknown | ResolvedBasename => Low,
         // A form to migrate on the derived path, never a defect to gate (E4d-R7).
@@ -122,7 +115,7 @@ pub fn cap_code_block(
 ) -> (Severity, SeverityReason) {
     if matches!(
         verdict,
-        Verdict::Missing | Verdict::FileMissing | Verdict::SymbolMissing | Verdict::ArtifactMissing
+        Verdict::Missing | Verdict::FileMissing | Verdict::SymbolMissing
     ) && position == super::RefPosition::FencedBlock
         && sev == Severity::High
     {
@@ -245,7 +238,6 @@ pub fn cap_released_history(
 
 /// Apply path-based drop rules. Returns `(severity, reason)`.
 pub fn apply_drops(
-    verdict: Verdict,
     md_file: &Path,
     base: Severity,
     memory_globs: &[globset::Glob],
@@ -259,25 +251,7 @@ pub fn apply_drops(
     if matches_issues(md_file) {
         return (drop_one(base), SeverityReason::IssuesDrop);
     }
-    // `ArtifactMissing` is deliberately exempt from the HISTORICAL drop alone.
-    //
-    // The other three drops survive because they are about the citing document being
-    // retired: an archived file, a bug record, a machine-local memory. `historical` is
-    // about the document being a *dated, point-in-time record* — true of `docs/plans/`
-    // and `docs/superpowers/`, and false of the live ledgers that share the directory
-    // list. `docs/trackers/open-issue-work-queue.md` is an index whose artifact ids are
-    // working pointers, not a snapshot of what was once true.
-    //
-    // The distinction only bites for this verdict, which is why the exemption is scoped
-    // to it rather than fixing `DEFAULT_HISTORICAL_DIRS`: for a PATH citation the drop is
-    // right even in a live tracker, because a path that moved is exactly the history the
-    // drop exists to tolerate. For an ID it is wrong, because the whole failure mode is
-    // that the file still exists and the key changed.
-    //
-    // Measured 2026-09-14: without this, 132 of the 506 extracted id citations — and
-    // every one of the work queue's 22, the defect that motivated the check — drop below
-    // the gate and can never red it.
-    if !matches!(verdict, Verdict::ArtifactMissing) && matches_historical(md_file) {
+    if matches_historical(md_file) {
         return (drop_one(base), SeverityReason::HistoricalDrop);
     }
     (base, SeverityReason::PolicyDefault)
@@ -405,16 +379,10 @@ mod stale_citation_severity_tests {
             "docs/issues/b.md",
             "docs/notes/archive/x.md",
         ] {
-            let (sev, _) =
-                apply_drops(Verdict::FileMissing, Path::new(citing), Severity::High, &[]);
+            let (sev, _) = apply_drops(Path::new(citing), Severity::High, &[]);
             assert_eq!(sev, Severity::Med, "{citing}");
         }
-        let (live, _) = apply_drops(
-            Verdict::FileMissing,
-            Path::new("docs/manual/x.md"),
-            Severity::High,
-            &[],
-        );
+        let (live, _) = apply_drops(Path::new("docs/manual/x.md"), Severity::High, &[]);
         assert_eq!(live, Severity::High, "control: a live page keeps High");
     }
 }

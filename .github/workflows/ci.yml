@@ -212,21 +212,12 @@ jobs:
           git config --global init.defaultBranch master
       - run: bash tests/rb-guard.sh
 
-  # ITS OWN JOB, and the reason is the reverse of the two above: this suite is the ONLY
-  # automated evidence for a guard CI structurally cannot run. `id = sha256(ABSOLUTE
-  # path)` and the librarian catalog is machine-wide, so a runner mints different ids
-  # from every id the docs cite and can never resolve them — measured 2026-09-14, a
-  # clone at a second path reported 50+ dead where the authors' path reported 9
-  # (docs/boxes/knowledge/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md).
-  # The check therefore lives in pre-commit, on a developer machine.
-  #
-  # What THIS job can still verify is the half that is not about resolution: which
-  # findings refuse, which are exempt, and every degrade-open path. It drives the check
-  # through a stub binary, so it needs no Rust toolchain and no catalog — and that is
-  # deliberate rather than a shortcut, because a case that skips itself for a missing
-  # toolchain reports success while testing nothing.
-  dead-artifact-id-tests:
-    name: dead-artifact-id and key-space check discriminators
+  # ITS OWN JOB: the pre-commit hooks' discriminators, driven through stub binaries and
+  # throwaway git repos, so it needs no Rust toolchain -- deliberate rather than a shortcut,
+  # because a case that skips itself for a missing toolchain reports success while testing
+  # nothing.
+  pre-commit-hook-tests:
+    name: pre-commit hook discriminators
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -235,9 +226,8 @@ jobs:
           git config --global user.email ci@example.com
           git config --global user.name  CI
           git config --global init.defaultBranch master
-      - run: bash tests/pre-commit-dead-artifact-ids.sh
-      # The key-space hook's discriminators, same job and same reason: stub binary, throwaway
-      # git repos, no Rust toolchain. It asks `codescout key-gate`, which has its own Rust tests.
+      # The key-space hook's discriminators: stub binary, throwaway git repos, no Rust
+      # toolchain. It asks `codescout key-gate`, which has its own Rust tests.
       - run: bash tests/pre-commit-key-space.sh
       # Same job, deliberately: this suite also builds throwaway git repos and needs the
       # committer identity configured above. It guards the worktree/index divergence note
@@ -1109,9 +1099,7 @@ jobs:
   # binary directly over stdio with no network, and the check does not depend on
   # `usage.db` (gitignored, absent on a clean checkout -- the probe already treats a
   # missing one as "unmeasured, not zero") or on any machine-local librarian catalog
-  # (`id = sha256(abs_path)` would mint different ids per runner anyway, per
-  # docs/boxes/knowledge/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md,
-  # but this check never reads the catalog). Verified directly: with LIBRARIAN_WORKSPACE
+  # (this check never reads the catalog). Verified directly: with LIBRARIAN_WORKSPACE
   # and LIBRARIAN_DB both unset and HOME pointed at a fresh empty directory, the probe
   # still lists tools and reports zero unmodelled fields. The seed step below matches
   # the `test`/`test-server-stack`/`audit-doc-refs` jobs' convention for determinism

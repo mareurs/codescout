@@ -18,9 +18,6 @@
 #
 # WHY NOTHING ELSE CATCHES IT, verified rather than assumed
 # --------------------------------------------------------
-#   * `scripts/pre-commit-dead-artifact-ids.sh` scans `git diff --cached --name-only`, i.e.
-#     the COMMIT, never its complement — and filters to `ref_kind == "artifact_id"`, so a
-#     dead PATH citation is outside it twice over.
 #   * CI's `audit-doc-refs` does see the whole tree, but `DEFAULT_HISTORICAL_DIRS` includes
 #     `trackers`, so a dead path citation living in a tracker is dropped High->Med and
 #     cannot red the job. The measured population above was a tracker.
@@ -121,8 +118,7 @@ EOF
         echo "citations pointing at a file that is no longer there, and \`id = sha256(abs_path)\`"
         echo "means the artifact id moved too. Both resolve to nothing until someone repoints"
         echo "them. Neither CI nor the other pre-commit checks will say so — audit-doc-refs"
-        echo "drops a dead path citation in docs/trackers/** to med, and the dead-id check"
-        echo "reads only files you ARE committing."
+        echo "drops a dead path citation in docs/trackers/** to med."
         echo
         echo "Repoint them in THIS commit, or say in the message who is repointing them next."
         echo

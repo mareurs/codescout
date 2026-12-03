@@ -104,8 +104,8 @@ new_repo() {
     git -C "$p" add -A >/dev/null
     git -C "$p" commit -qm corpus
     # The three guards that judge a commit's INDEX, in scripts/pre-commit-run.sh's order, and
-    # like it they all run and any refusal fails the commit. rustfmt, dead-artifact-ids and
-    # orphaned-citations are left out: none reads ownership, and each needs a repo this is not.
+    # like it they all run and any refusal fails the commit. rustfmt and orphaned-citations
+    # are left out: none reads ownership, and each needs a repo this is not.
     cat > "$p/.git/hooks/pre-commit" <<'HOOK'
 #!/usr/bin/env bash
 rc=0

@@ -283,8 +283,8 @@ pub(super) fn say_not_recorded(
 /// `scripts/post-index-change-stage-log.sh` compares the paths of the `git add` command line with the
 /// staged path as strings, so a `:(literal)` prefix leaves the staged path with no owner, and the
 /// guard then refuses the commit; and `GIT_LITERAL_PATHSPECS=1` in front of `git commit` reaches the
-/// hooks, where `pre-commit-dead-artifact-ids.sh` and `pre-commit-orphaned-citations.sh` list the
-/// staged files with the glob `-- '*.md'` and find none.
+/// hooks, where `pre-commit-orphaned-citations.sh` greps files with the glob `-- '*.md'` and
+/// finds none.
 pub(super) fn commit_line(
     key: &str,
     verb: &str,

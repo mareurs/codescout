@@ -80,8 +80,8 @@ async fn a_hex_id_of_a_document_of_the_checkout_is_lint_with_the_grammar_form() 
     assert_eq!(answer["n_refs_resolved"], 1, "{answer}");
 }
 
-// mutation: an id no path gives returns `ArtifactMissing` (the CI case: no gate) or `Resolved`;
-// open the derived index for an id that names no document.
+// mutation: an id no path gives returns `Resolved` or a gating verdict; open the derived index for
+// an id that names no document.
 #[tokio::test]
 async fn a_hex_id_no_document_holds_is_lint_low_and_opens_no_index() {
     let (_tmp, root) = checkout();
@@ -165,7 +165,7 @@ async fn a_document_quoting_its_own_id_stays_resolved_on_the_derived_path() {
 }
 
 // mutation: drop `labelled_as_patch_id` from the inline arm of `parse_refs`; classify the control
-// token as `ArtifactMissing` or `Resolved`.
+// token as `Resolved`.
 #[tokio::test]
 async fn a_patch_id_span_is_skipped_while_an_unlabelled_control_token_is_reported() {
     let (_tmp, root) = checkout();

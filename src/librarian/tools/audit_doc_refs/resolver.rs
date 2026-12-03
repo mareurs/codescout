@@ -829,7 +829,7 @@ fn verdict_with_drops(
     memory_globs: &[globset::Glob],
 ) -> Resolution {
     let base = severity::default_severity(verdict);
-    let (sev, reason) = severity::apply_drops(verdict, md_file, base, memory_globs);
+    let (sev, reason) = severity::apply_drops(md_file, base, memory_globs);
     Resolution {
         verdict,
         severity: sev,
@@ -882,7 +882,7 @@ fn verdict_with_drops_for_ref(
     ctx: &ResolveCtx<'_>,
 ) -> Resolution {
     let base = severity::default_severity(verdict);
-    let (sev, reason) = severity::apply_drops(verdict, md_file, base, ctx.memory_globs);
+    let (sev, reason) = severity::apply_drops(md_file, base, ctx.memory_globs);
     let (sev, reason) =
         severity::cap_inferred_path(verdict, path_evidence(raw_ref, ctx), sev, reason);
     let (sev, reason) = severity::cap_code_block(verdict, position, sev, reason);
@@ -1550,14 +1550,8 @@ mod tests {
     fn default_severity_gates_only_on_deterministic_filesystem_verdicts() {
         use crate::librarian::tools::audit_doc_refs::severity::default_severity;
 
-        // Deterministic facts about a store we can interrogate: same answer on every
-        // run. `ArtifactMissing` is the catalog's half of that — see the note on
-        // `default_severity` for why a catalog fact is as stable as a filesystem one.
-        for v in [
-            Verdict::Missing,
-            Verdict::FileMissing,
-            Verdict::ArtifactMissing,
-        ] {
+        // Deterministic facts about a store we can interrogate: same answer on every run.
+        for v in [Verdict::Missing, Verdict::FileMissing] {
             assert_eq!(default_severity(v), Severity::High, "{v:?} should gate");
         }
 
@@ -3185,63 +3179,5 @@ mod tests {
             &id_ctx(tmp.path(), &[]),
         );
         assert_eq!(elsewhere.verdict, Verdict::LegacyId);
-    }
-
-    /// The tightening step's regression guard, written now while the reasoning is live.
-    ///
-    /// Calls `cap_code_block` directly with `High` — the band `ArtifactMissing` will carry
-    /// once `default_severity` is moved — so the escape hatch is proven to work BEFORE the
-    /// change that makes it load-bearing, rather than discovered broken afterwards.
-    /// The plan for this feature asserted the cap applied "for free"; it did not, because
-    /// the cap is verdict-guarded and did not name this verdict.
-    #[test]
-    fn cap_code_block_bites_artifact_missing() {
-        let (sev, reason) = severity::cap_code_block(
-            Verdict::ArtifactMissing,
-            super::super::RefPosition::FencedBlock,
-            Severity::High,
-            SeverityReason::PolicyDefault,
-        );
-        assert_eq!(sev, Severity::Med);
-        assert_eq!(reason, SeverityReason::CodeBlock);
-
-        // Discriminator: an inline id at the same band is untouched.
-        let (sev_inline, _) = severity::cap_code_block(
-            Verdict::ArtifactMissing,
-            super::super::RefPosition::InlineSpan,
-            Severity::High,
-            SeverityReason::PolicyDefault,
-        );
-        assert_eq!(sev_inline, Severity::High);
-    }
-
-    /// The historical exemption is scoped to `ArtifactMissing` and must not leak.
-    ///
-    /// This is the test that makes the exemption honest. Asserting only that an id keeps
-    /// its band in a tracker would pass equally if `historical_drop` had been deleted
-    /// outright — which would silently re-band every path, line and symbol citation in
-    /// `docs/plans/`, `docs/superpowers/` and `docs/trackers/` at once. A missing PATH in
-    /// the same file must still drop, and for a reason that does not apply to ids: a path
-    /// that moved is precisely the history this drop exists to tolerate, whereas a dead
-    /// id means the file is still there and its key changed.
-    #[test]
-    fn the_historical_exemption_does_not_leak_to_other_ref_kinds() {
-        let tracker = Path::new("docs/trackers/t.md");
-        let (_, id_reason) =
-            severity::apply_drops(Verdict::ArtifactMissing, tracker, Severity::High, &[]);
-        let (_, path_reason) =
-            severity::apply_drops(Verdict::Missing, tracker, Severity::High, &[]);
-        assert_eq!(id_reason, SeverityReason::PolicyDefault);
-        assert_eq!(path_reason, SeverityReason::HistoricalDrop);
-
-        // And the exemption is historical-only: an id in an ARCHIVED file still drops,
-        // because there the citing document really is retired.
-        let (_, archived) = severity::apply_drops(
-            Verdict::ArtifactMissing,
-            Path::new("docs/issues/archive/2026-01-01-x.md"),
-            Severity::High,
-            &[],
-        );
-        assert_eq!(archived, SeverityReason::ArchiveDrop);
     }
 }

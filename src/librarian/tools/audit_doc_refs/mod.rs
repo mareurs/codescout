@@ -72,13 +72,6 @@ pub enum Verdict {
     /// Basename fallback matched more than one file. The reference is not
     /// broken per se, but it's ambiguous — the doc should specify the path.
     AmbiguousBasename,
-    /// A 16-hex artifact id that no document resolves. No resolver produces it: every 16-hex
-    /// citation is [`Self::LegacyId`] (K7); its severity arms stay until the verdict goes.
-    ///
-    /// Lands in the **`High`** band in [`severity::default_severity`], beside `Missing`
-    /// and `FileMissing`. The location drops (archive, issues, memory, code block,
-    /// gitignored) lower a given finding.
-    ArtifactMissing,
     /// A 16-hex artifact id (E4d-R7, K7). The id is the old identity, `sha256(abs_path)`, and
     /// the derived index addresses a document by its `key`, so the citation is a form to
     /// migrate and not a defect to gate.
@@ -1364,11 +1357,7 @@ fn bucket(verdict: Verdict) -> Bucket {
         | Verdict::SymbolMissing
         | Verdict::LineOob
         | Verdict::AnchorMissing
-        | Verdict::AmbiguousBasename
-        // Broken, not Unknown: the catalog is authoritative about its own keyspace, so a
-        // miss here is a fact rather than an absence of information. This is what makes
-        // the finding count toward `--fail-on`, which reads the bucket and not the band.
-        | Verdict::ArtifactMissing => Bucket::Broken,
+        | Verdict::AmbiguousBasename => Bucket::Broken,
         Verdict::Unknown => Bucket::Unknown,
     }
 }

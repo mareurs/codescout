@@ -1672,66 +1672,6 @@ fn cli_first_read_of_an_opted_in_repository_builds_the_index_and_logs_only_the_r
     assert!(derived_db(&root).is_file());
 }
 
-/// `scripts/pre-commit-dead-artifact-ids.sh` on an opted-in repository, with the real binary
-/// (E6b Task 12, K7): `create` writes the file and no old-catalog row, and a staged citation of a
-/// 16-hex id that no path gives is a legacy form (`legacy_id`, `low`), which the hook's filter
-/// never matches: the hook does not refuse the citation and the commit passes.
-#[test]
-fn the_dead_id_hook_cannot_call_an_id_dead_over_a_stopped_checkouts_empty_catalog() {
-    let tmp = TempDir::new().unwrap();
-    let root = opted_in_repo(&tmp, &[("docs/plan.md", PLAN)]);
-    let created = doc_json(
-        &tmp,
-        &root,
-        &[
-            "create",
-            "--kind",
-            "note",
-            "--title",
-            "evt",
-            "--rel-path",
-            "docs/evt.md",
-            "--body",
-            "body",
-        ],
-    );
-    assert_eq!(created["key"], "evt", "{created}");
-    assert!(root.join("docs/evt.md").is_file());
-    let dead = "0123456789abcdef";
-
-    std::fs::write(
-        root.join("docs/cite.md"),
-        format!("# Cite\n\nSee `{dead}`.\n"),
-    )
-    .unwrap();
-    git(&root, &["add", "docs/cite.md"]);
-    let mut cmd = std::process::Command::new("bash");
-    cmd.arg(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/scripts/pre-commit-dead-artifact-ids.sh"
-    ))
-    .current_dir(&root)
-    .env("CODESCOUT_BIN", pinned_binary())
-    .env("LIBRARIAN_DB", tmp.path().join("cat.db"))
-    .env("LIBRARIAN_WORKSPACE", tmp.path().join("workspace.toml"))
-    .env("CODESCOUT_ENV_FILE", tmp.path().join("no-startup.env"))
-    .env("CODESCOUT_QDRANT_URL", "http://127.0.0.1:1")
-    .env_remove("CLAUDE_CODE_SESSION_ID")
-    .env_remove("GIT_DIR")
-    .env_remove("GIT_WORK_TREE")
-    .env_remove("GIT_INDEX_FILE")
-    .env_remove("LIBRARIAN_EMBED_MODEL")
-    .env_remove("LIBRARIAN_EMBED_URL")
-    .env_remove("LIBRARIAN_EMBED_API_KEY");
-    for name in codescout::config::embedding_env::all_names() {
-        cmd.env_remove(name);
-    }
-    let out = cmd.output().expect("bash runs the hook");
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    assert_eq!(out.status.code(), Some(0), "{stderr}");
-    assert!(!stderr.contains("REFUSED"), "{stderr}");
-}
-
 #[test]
 fn cli_event_list_on_an_opted_in_repository_lists_dual_written_notes() {
     let tmp = TempDir::new().unwrap();

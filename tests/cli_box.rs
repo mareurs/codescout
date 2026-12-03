@@ -10123,7 +10123,7 @@ fn regression_box_receipt_keeps_a_failing_commit_hook_past_passing_checks() {
             "printf '%s\\n' 'Unrelated check {check}............................................Passed'\n"
         ));
     }
-    script.push_str("printf '%s\\n' 'artifact ids resolve...............................................Failed' '- hook id: dead-artifact-ids' 'dead-artifact-ids: REFUSED — fix reference missing-id-123'\nexit 1\n");
+    script.push_str("printf '%s\\n' 'example check......................................................Failed' '- hook id: example-check' 'example-check: REFUSED — fix reference missing-id-123'\nexit 1\n");
     std::fs::write(&hook, script).unwrap();
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();

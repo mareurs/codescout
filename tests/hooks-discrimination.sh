@@ -2564,7 +2564,7 @@ echo "== orphaned citations (move vs complement)"
 
 # Exit code and output must be captured SEPARATELY here. The warning path exits 0, so an
 # `EXIT=` marker cannot discriminate "warned" from "did nothing" -- the two differ only in
-# bytes printed. Same reasoning as tests/pre-commit-dead-artifact-ids.sh:160-161.
+# bytes printed.
 orph() { OUT="$(bash "$SRC/pre-commit-orphaned-citations.sh" 2>&1)"; RC=$?; }
 
 new_repo
