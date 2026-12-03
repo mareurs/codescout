@@ -10,7 +10,7 @@ whenever the user asks to create a tracker.
   "design_version": "1",
   "system_prompt": "...",   // 7-step design guide
   "archetypes": [...],       // 6 archetype definitions
-  "existing_trackers": [...],// current trackers in catalog (cap 30)
+  "existing_trackers": [...],// the checkout's tracker documents, each {key, rel_path, title} (cap 5)
   "next_step": "..."
 }
 ```
@@ -51,5 +51,5 @@ echoed back in the response).
 
 ## Known limitations
 
-- `existing_trackers` is capped at 30 entries (scope=repo).
+- `existing_trackers` is capped at 5 entries; `existing_trackers_total` counts them all.
 - `intent` field is reserved; no tailoring is applied yet.

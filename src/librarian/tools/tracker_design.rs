@@ -6,7 +6,8 @@
 //! synthesis cost, transparent to the agent. Intent-driven tailoring is
 //! deferred until archetype selection proves frustrating in practice.
 
-use crate::librarian::catalog::{artifact, augmentation};
+use super::derived_read::DocNames;
+use crate::librarian::derived::query;
 use crate::librarian::tools::{LibrarianRecoverableError, ToolContext};
 use anyhow::Result;
 use serde::Deserialize;
@@ -33,7 +34,7 @@ struct Args {
 const DESIGN_VERSION: &str = "1";
 
 /// Cap for the inline existing-trackers sample. Above this, the agent should call
-/// `artifact_find {kind:"tracker"}` directly.
+/// `doc(action="find", kind="tracker", scope="repo")` directly.
 ///
 /// Deliberately small, and tied to the inline budget rather than to usefulness:
 /// at 30 this list alone was ~7 KB of a response that must fit in 10 KB — and it
@@ -476,7 +477,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     })?;
 
     // Named fetch: one archetype in full. Returns early — a caller who has already
-    // chosen needs neither the teaching prompt again nor the catalog walk.
+    // chosen needs neither the teaching prompt again nor the tracker list.
     if let Some(want) = a.archetype.as_deref() {
         let found = archetypes()
             .as_array()
@@ -493,32 +494,27 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         }));
     }
 
-    // The walk below lists the old catalog's trackers: a call with no checkout that has opted in
-    // is refused before it (`derived_checkout_for_read`). The named fetch above reads no catalog.
-    super::derived_checkout_for_read(ctx)?;
-    let cat = ctx.catalog.lock();
-
-    let tracker_ids = augmentation::list_all_ids(&cat)?;
-    let mut existing: Vec<Value> = Vec::new();
-    let mut total_trackers = 0usize;
-    for id in tracker_ids.iter() {
-        let Some(art) = artifact::get(&cat, id)? else {
-            continue;
-        };
-        if art.kind != "tracker" {
-            continue;
-        }
-        total_trackers += 1;
-        if existing.len() >= EXISTING_TRACKERS_CAP {
-            continue;
-        }
-        // Only what Step 6 reads: the collision check needs the id, title and kind.
-        existing.push(json!({
-            "id": id,
-            "title": art.title,
-            "kind": art.kind,
-        }));
-    }
+    // The existing trackers: the checkout's documents of kind `tracker`, from its derived index
+    // (K8). A call with no checkout that has opted in is refused (`derived_checkout_for_read`).
+    let project = super::derived_checkout_for_read(ctx)?;
+    let trackers: Vec<query::DocumentRow> =
+        super::get_derived::read_fresh(project, |fresh| Ok(query::documents(&fresh.conn)?))
+            .await?
+            .into_iter()
+            .filter(|document| document.kind == "tracker")
+            .collect();
+    let total_trackers = trackers.len();
+    // Only what Step 6 reads: the collision check needs the name and the title.
+    let existing: Vec<Value> = trackers
+        .iter()
+        .take(EXISTING_TRACKERS_CAP)
+        .map(|document| {
+            let mut entry = serde_json::Map::new();
+            DocNames::from_row(document).put(&mut entry);
+            entry.insert("title".into(), json!(document.title));
+            Value::Object(entry)
+        })
+        .collect();
 
     let mut response = json!({
         "design_version": DESIGN_VERSION,
@@ -535,7 +531,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     if total_trackers > EXISTING_TRACKERS_CAP {
         response["existing_trackers_overflow_hint"] = json!(format!(
-            "Showing {EXISTING_TRACKERS_CAP} of {total_trackers}. For full list use artifact_find {{\"kind\":\"tracker\"}}."
+            "Showing {EXISTING_TRACKERS_CAP} of {total_trackers}. For the full list use doc(action=\"find\", kind=\"tracker\", scope=\"repo\")."
         ));
     }
 
@@ -548,11 +544,39 @@ mod tests {
     use crate::librarian::catalog::augmentation;
     use jsonschema::validator_for;
 
-    /// A context that reads the derived index of a temp checkout that has opted in: the walk of
-    /// the old catalog's trackers refuses any other. The temp directory lives as long as the
-    /// first element.
+    /// A context that reads the derived index of a temp checkout that has opted in: the tracker
+    /// list refuses any other. The temp directory lives as long as the first element.
     fn mk_ctx() -> (tempfile::TempDir, ToolContext) {
         let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
+        let ctx = crate::librarian::tools::testfixture::derived_ctx(
+            crate::librarian::tools::testfixture::plain(&root),
+            &[],
+        );
+        (tmp, ctx)
+    }
+
+    /// A context over an opted-in checkout holding `n` tracker documents
+    /// `docs/trackers/a-fairly-long-tracker-slug-<i>.md`, each titled `title(i)`.
+    fn ctx_with_trackers(
+        n: usize,
+        title: impl Fn(usize) -> String,
+    ) -> (tempfile::TempDir, ToolContext) {
+        let files: Vec<(String, String)> = (0..n)
+            .map(|i| {
+                (
+                    format!("docs/trackers/a-fairly-long-tracker-slug-{i}.md"),
+                    format!(
+                        "---\nkind: tracker\nstatus: active\ntitle: {}\n---\n# T\n",
+                        title(i)
+                    ),
+                )
+            })
+            .collect();
+        let refs: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(p, t)| (p.as_str(), t.as_str()))
+            .collect();
+        let (tmp, root) = crate::librarian::derived::testkit::opted_in(&refs);
         let ctx = crate::librarian::tools::testfixture::derived_ctx(
             crate::librarian::tools::testfixture::plain(&root),
             &[],
@@ -590,67 +614,29 @@ mod tests {
     /// response restores the permanent overflow.
     #[tokio::test]
     async fn default_response_fits_inline() {
-        let (_tmp, ctx) = mk_ctx();
-        // Seed a FULL catalog. An empty one understates the payload by several
+        // Seed a FULL tracker list. An empty one understates the payload by several
         // KB, because `existing_trackers` is populated in production and not in
         // a bare fixture — a test that passes at 9.9KB against zero trackers
         // would still overflow on every real call. Titles and paths are sized
         // from this repo's actual trackers, which run ~90 chars.
-        {
-            let cat = ctx.catalog.lock();
-            let now = chrono::Utc::now().timestamp_millis();
-            for i in 0..EXISTING_TRACKERS_CAP {
-                let id = format!("seed{i:04}");
-                artifact::upsert(
-                    &cat,
-                    &crate::librarian::preview::row::ArtifactRow {
-                        id: id.clone(),
-                        abs_path: std::path::PathBuf::from(format!(
-                            "/repo/docs/trackers/a-fairly-long-tracker-slug-{i}.md"
-                        )),
-                        kind: "tracker".into(),
-                        status: "active".into(),
-                        title: Some(format!(
-                            "Tracker {i} — a representative title of the length this repo actually uses (N-N)"
-                        )),
-                        owners: vec![],
-                        tags: vec![],
-                        topic: None,
-                        time_scope: None,
-                        source: None,
-                        created_at: now,
-                        updated_at: now,
-                        file_mtime: now,
-                        file_sha256: "x".into(),
-                        confidence: 1.0,
-                    },
-                )
-                .unwrap();
-                augmentation::upsert(
-                    &cat,
-                    &augmentation::AugmentationRow {
-                        artifact_id: id,
-                        prompt: "p".into(),
-                        params: "{}".into(),
-                        created_at: "2026-01-01T00:00:00.000Z".into(),
-                        updated_at: "2026-01-01T00:00:00.000Z".into(),
-                        params_schema: None,
-                        append_mode: false,
-                        history_cap: None,
-                        entry_collection: None,
-                    },
-                )
-                .unwrap();
-            }
-        }
+        let (_tmp, ctx) = ctx_with_trackers(EXISTING_TRACKERS_CAP, |i| {
+            format!(
+                "Tracker {i} — a representative title of the length this repo actually uses (N-N)"
+            )
+        });
 
         let v = call(&ctx, json!({})).await.unwrap();
+        assert_eq!(
+            v["existing_trackers"].as_array().map(Vec::len),
+            Some(EXISTING_TRACKERS_CAP),
+            "precondition: a full list"
+        );
         let bytes = serde_json::to_string(&v).unwrap().len();
         // TOOL_OUTPUT_BUFFER_THRESHOLD is the actual buffering trigger
         // (`exceeds_inline_limit`); INLINE_BYTE_BUDGET's 9 KB is the slice budget
         // for content that has ALREADY overflowed, so it is not the bar here.
         //
-        // Measured 2026-08-16: 9,358 bytes with a full catalog — ~640 bytes of
+        // Measured 2026-08-16: 9,358 bytes with a full list — ~640 bytes of
         // headroom, down from ~41,000 pre-split. That margin is thin: growing the
         // system prompt or raising EXISTING_TRACKERS_CAP will re-break this, and
         // this assertion is what will say so.
@@ -668,7 +654,7 @@ mod tests {
         // reading the panic — the number is not printed on success.
         assert!(
             bytes < crate::tools::TOOL_OUTPUT_BUFFER_THRESHOLD,
-            "tracker_design must arrive inline with a full catalog: {bytes} bytes \
+            "tracker_design must arrive inline with a full tracker list: {bytes} bytes \
                  against a {} byte threshold",
             crate::tools::TOOL_OUTPUT_BUFFER_THRESHOLD
         );
@@ -728,105 +714,58 @@ mod tests {
         );
     }
 
+    /// K8: the existing trackers are the checkout's documents of kind `tracker`, from its derived
+    /// index, each named by `key` and `rel_path`, never by a 16-hex `id`; an old catalog row is not
+    /// read.
+    // mutation: list the old catalog's augmented rows; keep `id` in an entry.
     #[tokio::test]
-    async fn lists_existing_trackers_only() {
-        let (_tmp, ctx) = mk_ctx();
-        {
-            let cat = ctx.catalog.lock();
-            let now = chrono::Utc::now().timestamp_millis();
-            for (id, kind) in [("t1", "tracker"), ("d1", "decision")] {
-                artifact::upsert(
-                    &cat,
-                    &crate::librarian::preview::row::ArtifactRow {
-                        id: id.to_string(),
-                        abs_path: std::path::PathBuf::from(format!("/test/r/{id}.md")),
-                        kind: kind.into(),
-                        status: "active".into(),
-                        title: Some(format!("Title {id}")),
-                        owners: vec![],
-                        tags: vec![],
-                        topic: None,
-                        time_scope: None,
-                        source: None,
-                        created_at: now,
-                        updated_at: now,
-                        file_mtime: now,
-                        file_sha256: "x".into(),
-                        confidence: 1.0,
-                    },
-                )
-                .unwrap();
-                augmentation::upsert(
-                    &cat,
-                    &augmentation::AugmentationRow {
-                        artifact_id: id.into(),
-                        prompt: "p".into(),
-                        params: "{}".into(),
-                        created_at: "2026-01-01T00:00:00.000Z".into(),
-                        updated_at: "2026-01-01T00:00:00.000Z".into(),
-                        params_schema: None,
-                        append_mode: false,
-                        history_cap: None,
-                        entry_collection: None,
-                    },
-                )
-                .unwrap();
-            }
-        }
+    async fn tracker_design_lists_trackers_from_the_index() {
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[
+            (
+                "docs/trackers/t.md",
+                "---\nkind: tracker\nstatus: active\ntitle: T\n---\n# T\n",
+            ),
+            (
+                "docs/d.md",
+                "---\nkind: decision\nstatus: active\ntitle: D\n---\n# D\n",
+            ),
+        ]);
+        let old = crate::librarian::preview::row::TestArtifactRowBuilder::new("00000000000000aa")
+            .with_abs_path(root.join("docs/old-tracker.md"))
+            .with_kind("tracker")
+            .build();
+        let ctx = crate::librarian::tools::testfixture::derived_ctx(
+            crate::librarian::tools::testfixture::plain(&root),
+            &[old],
+        );
+        augmentation::upsert(
+            &ctx.catalog.lock(),
+            &augmentation::AugmentationRow {
+                artifact_id: "00000000000000aa".into(),
+                prompt: "p".into(),
+                params: "{}".into(),
+                created_at: "2026-01-01T00:00:00.000Z".into(),
+                updated_at: "2026-01-01T00:00:00.000Z".into(),
+                params_schema: None,
+                append_mode: false,
+                history_cap: None,
+                entry_collection: None,
+            },
+        )
+        .unwrap();
 
         let v = call(&ctx, json!({})).await.unwrap();
-        let listed = v["existing_trackers"].as_array().unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0]["id"], "t1");
-        assert_eq!(listed[0]["kind"], "tracker");
+        assert_eq!(
+            v["existing_trackers"],
+            json!([{"key": "t", "rel_path": "docs/trackers/t.md", "title": "T"}]),
+            "{v}"
+        );
+        assert_eq!(v["existing_trackers_total"], 1, "{v}");
     }
 
     #[tokio::test]
     async fn overflow_hint_when_above_cap() {
-        let (_tmp, ctx) = mk_ctx();
-        {
-            let cat = ctx.catalog.lock();
-            let now = chrono::Utc::now().timestamp_millis();
-            for i in 0..(EXISTING_TRACKERS_CAP + 5) {
-                let id = format!("t{i}");
-                artifact::upsert(
-                    &cat,
-                    &crate::librarian::preview::row::ArtifactRow {
-                        id: id.clone(),
-                        abs_path: std::path::PathBuf::from(format!("/test/r/{id}.md")),
-                        kind: "tracker".into(),
-                        status: "active".into(),
-                        title: None,
-                        owners: vec![],
-                        tags: vec![],
-                        topic: None,
-                        time_scope: None,
-                        source: None,
-                        created_at: now,
-                        updated_at: now,
-                        file_mtime: now,
-                        file_sha256: "x".into(),
-                        confidence: 1.0,
-                    },
-                )
-                .unwrap();
-                augmentation::upsert(
-                    &cat,
-                    &augmentation::AugmentationRow {
-                        artifact_id: id,
-                        prompt: "p".into(),
-                        params: "{}".into(),
-                        created_at: "2026-01-01T00:00:00.000Z".into(),
-                        updated_at: "2026-01-01T00:00:00.000Z".into(),
-                        params_schema: None,
-                        append_mode: false,
-                        history_cap: None,
-                        entry_collection: None,
-                    },
-                )
-                .unwrap();
-            }
-        }
+        let (_tmp, ctx) = ctx_with_trackers(EXISTING_TRACKERS_CAP + 5, |i| format!("T{i}"));
 
         let v = call(&ctx, json!({})).await.unwrap();
         let listed = v["existing_trackers"].as_array().unwrap();
@@ -835,10 +774,12 @@ mod tests {
             v["existing_trackers_total"].as_u64().unwrap() as usize,
             EXISTING_TRACKERS_CAP + 5
         );
-        assert!(v["existing_trackers_overflow_hint"]
+        let hint = v["existing_trackers_overflow_hint"]
             .as_str()
-            .unwrap()
-            .contains("artifact_find"));
+            .unwrap_or_default();
+        assert!(v["existing_trackers_overflow_hint"].is_string(), "{v}");
+        assert!(hint.contains("kind=\"tracker\""), "{hint}");
+        assert!(!hint.contains("artifact_find"), "{hint}");
     }
 
     #[tokio::test]
