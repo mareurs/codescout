@@ -19195,17 +19195,14 @@ mod guide_hint_tests {
 
     #[tokio::test]
     async fn an_unmatched_shape_receives_the_preamble_not_the_whole_topic() {
-        // Rows are kept: `state_at` reads the old catalog's history of a row.
         let (_dir, server) = make_keyed_rowed_server().await;
         // `state_at` is a real, low-volume action that genuinely succeeds
-        // against a real artifact id; Task 6 declares nothing for it (`state_at` is an
-        // undeclared action on `artifact`, and needs only one artifact plus a bare
-        // timestamp, since a missing `commit`/`timestamp` short-circuits before the
+        // against a real document; Task 6 declares nothing for it (`state_at` is an
+        // undeclared action on `artifact`, and needs only one document, named by its key, plus a
+        // bare timestamp, since a missing `commit`/`timestamp` short-circuits before the
         // guide logic runs).
         create_tracker(&server, "docs/trackers/fixture-c.md").await;
-        let id = crate::librarian::ids::artifact_id_from_abs(
-            &_dir.path().join("docs/trackers/fixture-c.md"),
-        );
+        let id = "fixture-c";
         // The checkout is a git repository, and `state_at` reads the document's history: commit it.
         let root = _dir.path();
         crate::librarian::derived::testkit::git(root, &["add", "-A"]);

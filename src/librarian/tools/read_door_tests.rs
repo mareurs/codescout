@@ -139,6 +139,15 @@ const LINK_SPELLING: (&str, &str) = (
      no document of it and the report cannot name it; the target is reported as its own file",
 );
 
+/// `doctor` reads each checkout's derived index, which lists a file by its real path (E8-2 T4): a
+/// link spelling is no document of it, so what the report shows is the target's own file, judged
+/// by where that file lies, not the spelling.
+const DOCTOR_REAL_PATH: (&str, &str) = (
+    "doctor",
+    "the derived index lists a file by its real path, so a link spelling is no document of it; the \
+     target is reported (or scoped out) as its own file",
+);
+
 /// With no active project `link_scan` and `doctor` refuse the call (E7e-5), so they read nothing.
 const NO_PROJECT: &[(&str, &str)] = &[
     ("link_scan", "no active project: link_scan refuses the call"),
@@ -221,7 +230,7 @@ pub(super) fn layouts() -> Vec<Layout> {
             verdict: Verdict::Admit,
             comparable: true,
             why_not_comparable: "",
-            skip: &[LINK_SPELLING],
+            skip: &[LINK_SPELLING, DOCTOR_REAL_PATH],
             build: |b| {
                 let p = project(b);
                 target(&p.join("real"));
@@ -234,7 +243,7 @@ pub(super) fn layouts() -> Vec<Layout> {
             verdict: Verdict::Admit,
             comparable: true,
             why_not_comparable: "",
-            skip: &[LINK_SPELLING],
+            skip: &[LINK_SPELLING, DOCTOR_REAL_PATH],
             build: |b| {
                 let p = project(b);
                 target(&p.join("real"));
@@ -247,7 +256,7 @@ pub(super) fn layouts() -> Vec<Layout> {
             verdict: Verdict::Admit,
             comparable: true,
             why_not_comparable: "",
-            skip: &[LINK_SPELLING],
+            skip: &[LINK_SPELLING, DOCTOR_REAL_PATH],
             build: |b| {
                 let g = b.join("g");
                 git(&g);
@@ -266,7 +275,7 @@ pub(super) fn layouts() -> Vec<Layout> {
             verdict: Verdict::Refuse,
             comparable: true,
             why_not_comparable: "",
-            skip: &[],
+            skip: &[DOCTOR_REAL_PATH],
             build: |b| {
                 let p = project(b);
                 let n = p.join("nested");
@@ -477,13 +486,38 @@ pub(super) fn read_sites() -> Vec<(&'static str, &'static str, SiteFn)> {
 async fn site_doctor(fx: &Fx) -> bool {
     // `doctor` reads a checkout's derived index and refuses a context with no checkout: the
     // layout's project becomes a real opted-in repository (its empty `.git` marker directory
-    // makes way for one), in an umbrella that keeps its old rows, so the row scans run.
+    // makes way for one).
     let (p, g) = fx
         .project
         .clone()
         .expect("a layout with no project skips the doctor site");
     let _ = std::fs::remove_dir_all(g.join(".git"));
     super::testfixture::opt_in_in_place(&g);
+    // The derived index classifies by the committed rules: every markdown file is a fixed bug, so
+    // `terminal_status_with_caveat` (a scan that reads through the scope's door,
+    // `DoctorScope::read_text`) echoes the target's `unverified:` caveat. It must stay silent for a
+    // refused layout.
+    std::fs::create_dir_all(g.join(".codescout")).unwrap();
+    std::fs::write(
+        g.join(".codescout/librarian.toml"),
+        "[[rule]]\nglob = \"**/*.md\"\nkind = \"bug\"\nstatus = \"fixed\"\n",
+    )
+    .unwrap();
+    let git = crate::librarian::derived::testkit::git;
+    git(&g, &["add", "--", ".codescout/librarian.toml"]);
+    git(
+        &g,
+        &[
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "--quiet",
+            "-m",
+            "rules",
+        ],
+    );
     let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
         .with_rules(rules())
         .with_current_project(Arc::new(
@@ -494,22 +528,7 @@ async fn site_doctor(fx: &Fx) -> bool {
                 umbrella: None,
             },
         ))
-        .with_umbrellas(super::testfixture::rows_kept_umbrella(&g))
         .build();
-    seed(&ctx, &fx.md, None);
-    // A terminal bug row, so `terminal_status_with_caveat` (a scan that reads through the scope's
-    // door, `DoctorScope::read_text`) echoes the target's `unverified:` caveat; the frontmatter
-    // `id:` is echoed by `check_frontmatter_id_matches_catalog` (a door passed in). Both must stay
-    // silent for a refused layout.
-    let id = crate::librarian::ids::artifact_id_from_abs(&fx.md);
-    ctx.catalog
-        .lock()
-        .conn
-        .execute(
-            "UPDATE artifact SET kind = 'bug', status = 'fixed' WHERE id = ?1",
-            rusqlite::params![id],
-        )
-        .unwrap();
     out_anyhow(doctor::call(&ctx, json!({})).await)
 }
 
