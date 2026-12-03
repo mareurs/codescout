@@ -266,6 +266,9 @@ impl SearchOutcome {
         } else if self.more_unseen {
             s.push_str("; more candidates exist, raise --limit");
         }
+        if self.candidates == 0 {
+            s.push_str("; the store returned no chunk at all: the index may be empty or stale, run `codescout transcripts sync`");
+        }
         if self.unreadable_files > 0 {
             s.push_str(&format!("; {} unreadable files", self.unreadable_files));
         }
@@ -708,6 +711,19 @@ mod tests {
             candidates: 50,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_result_with_no_candidate_at_all_says_the_index_may_be_empty() {
+        let mut a = args();
+        a.limit = 3;
+        let n = SearchOutcome::default().note(&a).unwrap();
+        assert!(n.contains("0 of 3 hits in the nearest 0 chunks"), "{n}");
+        assert!(n.contains("no chunk at all"), "{n}");
+        assert!(n.contains("codescout transcripts sync"), "{n}");
+        // A short result with candidates does not carry the empty-index line.
+        let m = outcome(1).note(&a).unwrap();
+        assert!(!m.contains("no chunk at all"), "{m}");
     }
 
     #[test]
