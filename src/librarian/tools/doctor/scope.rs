@@ -125,10 +125,8 @@ pub(super) struct DoctorScope {
     /// to ask "is this specific foreign row an umbrella member" without re-deriving
     /// the umbrella lookup a second, divergent way. [`Self::known_elsewhere_row_is_relevant`]
     /// is the sole reader — see its doc comment for why umbrella membership,
-    /// specifically, is the second half of that predicate rather than
-    /// `known_elsewhere` membership in general (`known_elsewhere` also includes every
-    /// `commits.git_root` the catalog has ever indexed, which is not what "problems
-    /// in connections to other projects in an umbrella" asked for). Empty whenever
+    /// specifically, is the second half of that predicate ("problems in connections to
+    /// other projects in an umbrella"). Empty whenever
     /// the active project declares no umbrella, exactly like `umbrella_member_roots`
     /// itself.
     umbrella_roots: Vec<PathBuf>,

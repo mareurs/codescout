@@ -56,7 +56,7 @@ impl Tool for Librarian {
          write=true is refused. \
          link_scan: citation report (dangling, ambiguous, cross-repo, malformed; legacy forms); \
          write=true is refused. \
-         doctor: catalog health report, read-only; `fix` repairs. \
+         doctor: health checks, read-only; `fix` repairs. \
          audit_log: the catalog audit trail, newest first; prune_before_ms + confirm prunes."
     }
     fn description_cap(&self) -> usize {

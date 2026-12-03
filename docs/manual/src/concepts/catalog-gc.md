@@ -42,15 +42,18 @@ drifted heals without anyone remembering to run a repair.
 librarian(action="doctor")
 ```
 
-The report carries a `catalog_health` block:
+The report carries a `catalog_health` block. It holds no row count of the old
+catalog: doctor reads each checkout's derived index. Its keys:
 
-- `hidden_rows` — how many rows are currently suppressed from `find`;
-- `move_candidates` — dead rows that look like moves rather than deletions;
-- `move_candidates_detail` — the evidence, per candidate;
+- `declared_roots`, `unregistered_worktree_dirs` — the configuration checks, with
+  what each examined;
+- `archived_fix_shas`, `open_bug_source_citations` — the coverage of two bug-record
+  checks;
+- `row_checks_scoped_by_project`, `entry_validity_scoped_by_project`,
+  `cited_prefix_scoped_by_project` — findings scoped out of the report, by project;
+- `cross_root_cites_edges` — citations that cross the scope's boundary;
+- `audit` — the health of the audit trail;
 - `hint` — one sentence per condition a reader can act on.
-
-A move candidate is detected by **commit-hash overlap**: if a dead row and a
-live row share git history, the file was moved.
 
 ## Repair
 

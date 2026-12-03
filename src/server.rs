@@ -6580,7 +6580,7 @@ mod tests {
     /// measured audit keeps has its own guard: `augment_schema_does_not_restate_the_merge_rule_per_field`
     /// and `injected_workspace_description_keeps_the_routing_clause`.
     // cap-class: NOT_A_CAP — test-only ratchet on the advertised tool surface; it bounds no runtime path
-    const TOOL_SURFACE_CHAR_BUDGET: usize = 43_283;
+    const TOOL_SURFACE_CHAR_BUDGET: usize = 43_275;
 
     #[tokio::test]
     async fn tool_surface_under_budget() {
