@@ -446,7 +446,7 @@ pub(super) async fn semantic_page_under(
         })
         .await?;
         if let Some(read) = read {
-            let ids = old_ids(ctx, project)?;
+            let ids = old_ids(project);
             let holders = key_holders(&read.documents);
             let found = match_checkout(
                 read.documents,

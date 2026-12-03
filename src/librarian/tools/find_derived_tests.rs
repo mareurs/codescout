@@ -1422,28 +1422,24 @@ async fn filters_agree_with_the_sql_path_where_parity_is_intended() {
             .collect::<BTreeSet<String>>()
         }
     };
-    let index = |filter: Value| {
-        let derived = &derived;
-        async move {
-            let page = derived_page(
-                derived,
-                project,
-                crate::librarian::tools::scope::Scope::Project,
-                Some(&parse(filter.clone())),
-                None,
-                ArchivedCount::NotHidden,
-                500,
-                0,
-            )
-            .await
-            .unwrap_or_else(|e| panic!("derived {filter}: {e:#}"));
-            assert_eq!(page.counts.total, page.items.len(), "{filter}");
-            assert_eq!(page.counts.hidden_archived, None, "{filter}");
-            page.items
-                .into_iter()
-                .map(|i| i.row.id)
-                .collect::<BTreeSet<String>>()
-        }
+    let index = |filter: Value| async move {
+        let page = derived_page(
+            project,
+            crate::librarian::tools::scope::Scope::Project,
+            Some(&parse(filter.clone())),
+            None,
+            ArchivedCount::NotHidden,
+            500,
+            0,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("derived {filter}: {e:#}"));
+        assert_eq!(page.counts.total, page.items.len(), "{filter}");
+        assert_eq!(page.counts.hidden_archived, None, "{filter}");
+        page.items
+            .into_iter()
+            .map(|i| i.row.id)
+            .collect::<BTreeSet<String>>()
     };
 
     // Parity.

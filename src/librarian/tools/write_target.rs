@@ -43,9 +43,8 @@ pub(crate) struct WriteTarget {
     pub key: Option<String>,
     /// The index's row of the document, as of the refresh the resolver ran.
     pub row: query::DocumentRow,
-    /// The id by which the old catalog's facts about the document are read ([`old_id_for`]
-    /// semantics, E4a-R8): in a worktree session the id of the path under the main checkout, unless
-    /// the old catalog holds a row under the worktree.
+    /// The old id of the document ([`old_id_for`], E4a-R8): the hash of its path, under the main
+    /// checkout in a worktree session.
     ///
     /// [`old_id_for`]: super::doc_ref::old_id_for
     pub old_id: String,
@@ -94,14 +93,13 @@ pub(crate) fn name_answer(
 /// A derived index that cannot be opened or refreshed is a refusal (E6a-R1): a fallback would mix
 /// stores.
 pub(crate) async fn resolve_for_write(
-    ctx: &ToolContext,
     project: &CurrentProject,
     field: &str,
     text: &str,
 ) -> Result<WriteTarget> {
     classify(field, text)?;
     let fresh = read_fresh(project, Ok).await?;
-    resolve_in(ctx, project, &fresh, field, text)
+    resolve_in(project, &fresh, field, text)
 }
 
 /// Resolve each `(field, text)` of `refs` as [`resolve_in`] does, over one index read, and hand that
@@ -109,7 +107,6 @@ pub(crate) async fn resolve_for_write(
 /// a refusal is the first refused ref's, led by its field (a refusal of the classification comes
 /// before one of the index).
 pub(crate) async fn resolve_many(
-    ctx: &ToolContext,
     project: &CurrentProject,
     refs: &[(&str, &str)],
 ) -> Result<(Fresh, Vec<WriteTarget>)> {
@@ -119,7 +116,7 @@ pub(crate) async fn resolve_many(
     let fresh = read_fresh(project, Ok).await?;
     let resolutions = refs
         .iter()
-        .map(|(field, text)| resolve_in(ctx, project, &fresh, field, text))
+        .map(|(field, text)| resolve_in(project, &fresh, field, text))
         .collect::<Result<Vec<_>>>()?;
     Ok((fresh, resolutions))
 }
@@ -127,14 +124,13 @@ pub(crate) async fn resolve_many(
 /// [`resolve_for_write`] over the index read `fresh` the caller holds: the text of `field` is
 /// classified and resolved by [`resolve_for_read`], plus the checks a write needs.
 pub(crate) fn resolve_in(
-    ctx: &ToolContext,
     project: &CurrentProject,
     fresh: &Fresh,
     field: &str,
     text: &str,
 ) -> Result<WriteTarget> {
     let reference = classify(field, text)?;
-    let resolution = resolve_for_read(ctx, project, fresh, field, text)
+    let resolution = resolve_for_read(project, fresh, field, text)
         .map_err(|e| name_a_deleted_document(field, &reference, fresh, e))?;
     let ReadResolution::Checkout(target) = resolution;
     let Some(row) = query::document_at(&fresh.conn, &target.rel_path)? else {
@@ -180,14 +176,13 @@ pub(crate) enum DeleteResolution {
 /// went). Every other refusal is [`resolve_for_write`]'s, unchanged. A key is never resolved from
 /// an old row.
 pub(crate) async fn resolve_for_delete(
-    ctx: &ToolContext,
     project: &CurrentProject,
     field: &str,
     text: &str,
 ) -> Result<DeleteResolution> {
     let reference = classify(field, text)?;
     let fresh = read_fresh(project, Ok).await?;
-    let refusal = match resolve_in(ctx, project, &fresh, field, text) {
+    let refusal = match resolve_in(project, &fresh, field, text) {
         Ok(resolution) => return Ok(DeleteResolution::Write(resolution)),
         Err(e) if e.downcast_ref::<LibrarianRecoverableError>().is_some() => e,
         Err(e) => return Err(e),
@@ -298,7 +293,7 @@ mod tests {
 
     async fn resolve(ctx: &ToolContext, text: &str) -> Result<WriteTarget> {
         let project = ctx.current_project.as_deref().unwrap();
-        resolve_for_write(ctx, project, "id", text).await
+        resolve_for_write(project, "id", text).await
     }
 
     async fn target_of(ctx: &ToolContext, text: &str) -> WriteTarget {
@@ -487,11 +482,11 @@ mod tests {
         let project = ctx.current_project.as_deref().unwrap();
         let refs = [("src_id", "plan"), ("dst_id", "[[other]]")];
 
-        let (fresh, many) = resolve_many(&ctx, project, &refs).await.unwrap();
+        let (fresh, many) = resolve_many(project, &refs).await.unwrap();
 
         let mut alone = Vec::new();
         for (field, text) in refs {
-            alone.push(resolve_for_write(&ctx, project, field, text).await.unwrap());
+            alone.push(resolve_for_write(project, field, text).await.unwrap());
         }
         assert_eq!(many, alone);
         assert_eq!(many[0].rel_path, "docs/plan.md");
@@ -507,7 +502,7 @@ mod tests {
             ("dst_id", "[[other]]"),
             ("id", "0123456789abcdef"),
         ];
-        let Err(err) = resolve_many(&ctx, project, &with_hex).await else {
+        let Err(err) = resolve_many(project, &with_hex).await else {
             panic!("a hex id is refused");
         };
         let msg = err
@@ -538,7 +533,7 @@ mod tests {
                 ("also", "nothing-has-this"),
             ],
         ] {
-            let Err(err) = resolve_many(&ctx, project, &refs).await else {
+            let Err(err) = resolve_many(project, &refs).await else {
                 panic!("{refs:?}: a ref is refused");
             };
             let msg = err

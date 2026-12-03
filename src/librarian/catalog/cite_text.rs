@@ -17,7 +17,6 @@ use crate::librarian::tools::LibrarianRecoverableError;
 use crate::librarian::util::{path_at_or_under_sql, root_and_prefix};
 use anyhow::Result;
 use rusqlite::OptionalExtension;
-use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The grammar text of a resolved cite: `[[key]]` for a document, `[[key:TOKEN]]` for an entry of
@@ -150,26 +149,6 @@ pub(crate) fn grammar_form_of(
     }
 }
 
-/// The old catalog's rows under `root` ([`rows_under`]), one per repository-relative path: where
-/// a path has several rows (a `//` spelling beside the plain one) the plain spelling is chosen,
-/// then the least id. `doc_ref::old_ids` builds the worktree rows of E4a-R8 from it.
-pub(crate) fn chosen_rows_under(
-    conn: &rusqlite::Connection,
-    root: &Path,
-) -> Result<BTreeMap<String, String>> {
-    let mut chosen: BTreeMap<String, (bool, String)> = BTreeMap::new();
-    for found in rows_under(conn, root)? {
-        let candidate = (!found.canonical, found.id);
-        match chosen.get(&found.rel) {
-            Some(best) if *best <= candidate => {}
-            _ => {
-                chosen.insert(found.rel, candidate);
-            }
-        }
-    }
-    Ok(chosen.into_iter().map(|(rel, (_, id))| (rel, id)).collect())
-}
-
 /// A refusal of a cite: an input-driven failure the caller can correct.
 fn refused(message: String) -> anyhow::Error {
     LibrarianRecoverableError::new(format!("cite refused: {message}"))
@@ -273,38 +252,26 @@ fn population_of(
     target_rel: &str,
 ) -> Result<Vec<String>> {
     let mut rels = vec![target_rel.to_string()];
-    rels.extend(rows_under(conn, target_root)?.into_iter().map(|r| r.rel));
+    rels.extend(rows_under(conn, target_root)?);
     Ok(rels)
 }
 
-/// One catalog row read for the population of a root.
-struct RowUnder {
-    /// The repository-relative path, `/`-separated.
-    rel: String,
-    /// The artifact id of the row.
-    id: String,
-    /// True when the row's stored path is spelled exactly `<root>/<rel>`, not `a//b` or `a/./b`.
-    canonical: bool,
-}
-
-/// The rows the catalog holds under `root`, read the way the shadow diff reads them: a row marked
-/// missing, a `.worktrees/` copy and a path that is not a plain path below the root are dropped,
-/// and `a//b` is `a/b`.
-fn rows_under(conn: &rusqlite::Connection, root: &Path) -> Result<Vec<RowUnder>> {
+/// The repository-relative paths (`/`-separated) of the rows the catalog holds under `root`, read
+/// the way the shadow diff reads them: a row marked missing, a `.worktrees/` copy and a path that
+/// is not a plain path below the root are dropped, and `a//b` is `a/b`.
+fn rows_under(conn: &rusqlite::Connection, root: &Path) -> Result<Vec<String>> {
     let (root_text, prefix) = root_and_prefix(&root.to_string_lossy());
     let mut stmt = conn.prepare(&format!(
-        "SELECT id, abs_path FROM artifact WHERE missing_since IS NULL AND {}",
+        "SELECT abs_path FROM artifact WHERE missing_since IS NULL AND {}",
         path_at_or_under_sql("abs_path", "?1", "?2")
     ))?;
     let rows = stmt.query_map(rusqlite::params![root_text, prefix], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        r.get::<_, String>(0)
     })?;
     let mut found = Vec::new();
     for row in rows {
-        let (id, abs_path) = row?;
-        if let Scope::Inside(rel) = scope_of(root, &abs_path) {
-            let canonical = abs_path == format!("{}/{rel}", root.display());
-            found.push(RowUnder { rel, id, canonical });
+        if let Scope::Inside(rel) = scope_of(root, &row?) {
+            found.push(rel);
         }
     }
     Ok(found)

@@ -467,11 +467,11 @@ fn the_derived_violation_adapter_keeps_the_id_only_where_the_key_cannot_address(
     assert_eq!(foreign.artifact_id.as_deref(), Some(hex));
 }
 
-/// E4d Task 2: a linked-worktree session names a document by the old id the worktree's own
-/// row gives it (`old_ids`), read before the catalog lock the report holds.
-// mutation: derive the id from `artifact_id_from_abs(<main>/<rel>)` for a worktree session.
+/// E4d Task 2, E8-2 T2: a linked-worktree session names a document by the old id of its path under
+/// the main checkout (`old_ids`), whatever row an old catalog holds for the worktree's path.
+// mutation: read the worktree's own old catalog row for the id again.
 #[tokio::test]
-async fn doctor_key_rows_in_a_worktree_session_carry_the_worktrees_old_id() {
+async fn doctor_key_rows_in_a_worktree_session_carry_the_main_path_id() {
     use crate::librarian::derived::testkit::linked_worktree;
     use crate::librarian::tools::testfixture::{derived_ctx, id_at};
 
@@ -496,14 +496,15 @@ async fn doctor_key_rows_in_a_worktree_session_carry_the_worktrees_old_id() {
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert_eq!(rows[0]["path"], "docs/a/dup.md");
     assert_eq!(
-        rows[0]["artifact_id"], "00000000000000a1",
-        "the worktree's own row wins"
+        rows[0]["artifact_id"],
+        id_at(&main, "docs/a/dup.md"),
+        "a worktree row is not read: the id of <main>/<rel_path>"
     );
     assert_eq!(rows[1]["path"], "docs/b/dup.md");
     assert_eq!(
         rows[1]["artifact_id"],
         id_at(&main, "docs/b/dup.md"),
-        "no row: the id of <main>/<rel_path>"
+        "the id of <main>/<rel_path>"
     );
 }
 

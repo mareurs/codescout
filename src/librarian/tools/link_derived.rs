@@ -39,12 +39,8 @@ use crate::librarian::text::link_text::{is_superseding, label_for_rel};
 /// `link` on `project`'s checkout. Both ends are documents of the index, named by key.
 pub(super) async fn call(ctx: &ToolContext, project: &CurrentProject, a: &Args) -> Result<Value> {
     let superseding = is_superseding(&a.rel);
-    let (fresh, resolved) = resolve_many(
-        ctx,
-        project,
-        &[("src_id", &a.src_id), ("dst_id", &a.dst_id)],
-    )
-    .await?;
+    let (fresh, resolved) =
+        resolve_many(project, &[("src_id", &a.src_id), ("dst_id", &a.dst_id)]).await?;
     let [src, dst]: [WriteTarget; 2] = resolved
         .try_into()
         .map_err(|_| anyhow::anyhow!("internal: two refs resolved to another count"))?;

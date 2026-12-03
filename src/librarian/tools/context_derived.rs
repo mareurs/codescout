@@ -3,8 +3,8 @@
 //! topic substring or the goal trackers) or semantic page (a topic with an embedder and derived
 //! vectors); a file-grain anchor reads the index's edges; an entry anchor `<key>:<token>` reads its
 //! entry edges and `reviewed` events. The rows are the index's, the bodies are read from the
-//! checkout's own files through the read door, and the old catalog is read for the old ids that
-//! name the documents in the answer only.
+//! checkout's own files through the read door. The old ids that identify the documents inside the
+//! pack are the hashes of their paths (`old_ids`); no old catalog is read.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -131,9 +131,9 @@ pub(super) async fn call(
         )? {
             return Ok(v);
         }
-        let ids = old_ids(ctx, project)?;
+        let ids = old_ids(project);
         let ReadResolution::Checkout(target) =
-            resolve_for_read(ctx, project, &fresh, "anchor_id", anchor)?;
+            resolve_for_read(project, &fresh, "anchor_id", anchor)?;
         let mut paths: Vec<String> = vec![target.rel_path.clone()];
         let (outgoing, _) = query::edges_from(&fresh.conn, &target.rel_path)?;
         for edge in outgoing {
@@ -379,7 +379,6 @@ async fn discover(
     let Some(topic) = a.topic.as_deref() else {
         // No anchor, no topic: the active goal trackers, 10 and one more to see the cap.
         let page = derived_page(
-            ctx,
             project,
             scope,
             Some(&goal_filter(a.include_archived)),
@@ -423,7 +422,6 @@ async fn discover(
     }
 
     let page = derived_page(
-        ctx,
         project,
         scope,
         Some(&topic_filter(topic, a.include_archived)),

@@ -92,7 +92,7 @@ async fn refusal(ctx: &ToolContext, id: &str, patch: Value) -> String {
 /// The document the index of the checkout holds for `id`, after the update under test.
 async fn row(ctx: &ToolContext, id: &str) -> crate::librarian::derived::query::DocumentRow {
     let project = super::derived_checkout_for_write(ctx).unwrap();
-    super::write_target::resolve_for_write(ctx, project, "id", id)
+    super::write_target::resolve_for_write(project, "id", id)
         .await
         .unwrap()
         .row

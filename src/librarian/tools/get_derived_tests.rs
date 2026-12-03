@@ -282,6 +282,36 @@ async fn a_worktree_session_reads_its_own_checkout() {
     }
 }
 
+/// Review Focus (E8-2 T2 fix round 1): a `get` and a `find` in a linked-worktree session read no
+/// old catalog. The catalog's `artifact` table is dropped, so any read of it fails the call.
+// mutation: build the old ids from the old catalog's worktree rows again.
+#[tokio::test]
+async fn a_worktree_session_get_and_find_read_no_catalog() {
+    let (_tmp, main, _wt, project) = linked_worktree(&[("docs/plan.md", PLAN)]);
+    let ctx = derived_ctx(
+        project,
+        &[old_row(
+            &id_at(&main, "docs/plan.md"),
+            &main,
+            "docs/plan.md",
+            "Main row",
+        )],
+    );
+    ctx.catalog
+        .lock()
+        .conn
+        .execute_batch("PRAGMA foreign_keys = OFF; DROP TABLE artifact;")
+        .unwrap();
+
+    let v = got(&ctx, json!({"id": "plan"})).await;
+    assert_eq!(v["rel_path"], "docs/plan.md", "{v}");
+    let found = Artifact
+        .call(&ctx, json!({"action": "find", "kind": "spec"}))
+        .await
+        .unwrap_or_else(|e| panic!("find: {e:#}"));
+    assert_eq!(found["count"], 1, "{found}");
+}
+
 #[tokio::test]
 async fn old_catalog_rows_add_nothing_to_a_get() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN), ("docs/other.md", "# Other\n")]);

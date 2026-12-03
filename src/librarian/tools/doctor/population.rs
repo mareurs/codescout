@@ -725,17 +725,15 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Resu
             OptIn::NotOptedIn { .. } => Err((Source::NotOptedIn, String::new())),
             OptIn::Failed(reason) => Err((Source::Failed, reason)),
         };
-        // The session's old ids come from its own catalog rows in a linked worktree (`old_ids`
-        // takes and releases its own short lock, before the report's); every other member's are
-        // its paths' ids.
-        let read = read.and_then(|index_read| {
+        // The session's old ids are rooted at its main checkout in a linked worktree (`old_ids`,
+        // no catalog read); every other member's are its paths' ids.
+        let read = read.map(|index_read| {
             let ids = if p.session {
-                crate::librarian::tools::doc_ref::old_ids(ctx, cp)
-                    .map_err(|e| (Source::Failed, failure_text(&e, &p.root)))?
+                crate::librarian::tools::doc_ref::old_ids(cp)
             } else {
                 OldIds::for_root(&p.root)
             };
-            Ok((index_read, ids))
+            (index_read, ids)
         });
         // A member served from its index is the one whose rows are asked about (E6b-R20,
         // T13-I1), here, before the report's catalog lock: a member whose rows are not kept has

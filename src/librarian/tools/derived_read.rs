@@ -36,8 +36,8 @@ pub(super) async fn with_subject<T: Send + 'static>(
 ) -> Result<T> {
     let project = super::derived_checkout_for_read(ctx)?;
     let fresh = read_fresh(project, Ok).await?;
-    let ReadResolution::Checkout(target) = resolve_for_read(ctx, project, &fresh, "id", id)?;
-    let ids = old_ids(ctx, project)?;
+    let ReadResolution::Checkout(target) = resolve_for_read(project, &fresh, "id", id)?;
+    let ids = old_ids(project);
     tokio::task::spawn_blocking(move || read(&fresh, &target, &ids))
         .await
         .map_err(|e| anyhow::anyhow!("reading the derived index of this checkout failed: {e}"))?
@@ -104,7 +104,7 @@ pub(crate) fn old_id_of_item(
         return Ok(Some(id.to_owned()));
     }
     match (named("rel_path"), ctx.current_project.as_deref()) {
-        (Some(rel_path), Some(project)) => old_id_for(ctx, project, rel_path).map(Some),
+        (Some(rel_path), Some(project)) => Ok(Some(old_id_for(project, rel_path))),
         _ => Ok(None),
     }
 }
@@ -455,8 +455,8 @@ mod tests {
         assert_eq!(opens_of(&root), 2, "the next call opens its own");
     }
 
-    /// The closure gets the old ids of the session, read once: in a linked-worktree session the
-    /// worktree's row where the old catalog holds one, else the main checkout's id.
+    /// The closure gets the old ids of the session: in a linked-worktree session the main
+    /// checkout's path ids, whatever row an old catalog holds for the worktree's path.
     #[tokio::test]
     async fn with_subject_hands_the_closure_the_old_ids() {
         let (_tmp, main, wt, project) =
@@ -479,10 +479,10 @@ mod tests {
             (
                 id_at(&main, "docs/plan.md"),
                 id_at(&main, "docs/plan.md"),
-                b_wt,
+                id_at(&main, "docs/b.md"),
                 "docs/plan.md".to_string(),
             ),
-            "the worktree's row for a forked document, the main checkout's id for the rest"
+            "the main checkout's id, no old catalog row read"
         );
     }
 

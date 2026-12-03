@@ -11,11 +11,9 @@
 //! read.
 //!
 //! [`resolve_for_read`] resolves a key field over a checkout's derived index instead, and
-//! [`old_id_for`] gives the id by which the old catalog's facts about a derived document are read
-//! (E4a-R8). Both share [`classify`], the validation of a key field's form.
+//! [`old_id_for`] gives the old id of a derived document, the hash of its path (E4a-R8). Both share [`classify`], the validation of a key field's form.
 
 use super::{LibrarianRecoverableError, RefusalKind, ToolContext};
-use crate::librarian::catalog::cite_text::chosen_rows_under;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::build::NAME_COMMITTED;
 use crate::librarian::derived::query;
@@ -28,7 +26,6 @@ use crate::librarian::ids::artifact_id_from_abs;
 use crate::librarian::text::cites::another_repository_refusal;
 use anyhow::Result;
 use serde_json::Value;
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The actions that read the checkout's derived index (E4a-R14, E4b2-R3): their `id` is resolved
@@ -237,24 +234,21 @@ pub(crate) enum ReadResolution {
 /// index, else as unknown to this checkout. `[[repo/key]]` is accepted only when `repo` is the
 /// name the commit gives the repository (`name_source` committed), with E3's refusal otherwise.
 ///
-/// The old id of a resolved document is [`old_id_for`]'s, read once per call. Every refusal is
+/// The old id of a resolved document is [`old_id_for`]'s. Every refusal is
 /// a [`LibrarianRecoverableError`] led by `field` that names no absolute path and never names
-/// `reindex` (E4a-R10). Takes the catalog lock only inside the old-id read; it does not refresh
-/// `fresh`.
+/// `reindex` (E4a-R10). It reads no old catalog and does not refresh `fresh`.
 pub(crate) fn resolve_for_read(
-    ctx: &ToolContext,
     project: &CurrentProject,
     fresh: &Fresh,
     field: &str,
     text: &str,
 ) -> Result<ReadResolution> {
     let reference = classify(field, text)?;
-    read_by_reference(ctx, project, fresh, &reference).map_err(|e| name_the_field(field, e))
+    read_by_reference(project, fresh, &reference).map_err(|e| name_the_field(field, e))
 }
 
 /// [`resolve_for_read`] for a whole-document reference.
 fn read_by_reference(
-    ctx: &ToolContext,
     project: &CurrentProject,
     fresh: &Fresh,
     reference: &Reference,
@@ -273,7 +267,7 @@ fn read_by_reference(
     let paths = query::documents_with_key(&fresh.conn, key.as_str())?;
     match paths.as_slice() {
         [rel_path] => Ok(ReadResolution::Checkout(ReadTarget {
-            old_id: old_id_for(ctx, project, rel_path)?,
+            old_id: old_id_for(project, rel_path),
             rel_path: rel_path.clone(),
         })),
         [] if !query::skipped_with_key(&fresh.conn, key.as_str())?.is_empty() => {
@@ -310,67 +304,37 @@ pub(crate) fn outside_key_space_where_instead() -> String {
     )
 }
 
-/// The old ids of a session's documents, from one read of the old catalog (E4a-R8):
-/// [`OldIds::id_for`] gives each.
+/// The old ids of a checkout's documents (E4a-R8): [`OldIds::id_for`] gives each, the hash of
+/// the document's path under one root. It reads no old catalog.
 pub(crate) struct OldIds {
     /// The main checkout of a linked-worktree session, else the git root.
     root: PathBuf,
-    /// The worktree's own rows of a linked-worktree session, path to id (as E3 chooses one per
-    /// path); empty for a plain session.
-    worktree: BTreeMap<String, String>,
 }
 
 impl OldIds {
-    /// The old ids of the documents of the checkout at `root`, read without a worktree map: each is
-    /// `artifact_id_from_abs(<root>/<rel_path>)`. For a member checkout of a wider scope
-    /// (E4b2-R9), whose rows the session's own worktree map does not describe.
+    /// The old ids of the documents of the checkout at `root`: each is
+    /// `artifact_id_from_abs(<root>/<rel_path>)`.
     pub(crate) fn for_root(root: &Path) -> OldIds {
         OldIds {
             root: root.to_path_buf(),
-            worktree: BTreeMap::new(),
         }
     }
 
-    /// The old id of the document at `rel_path`: the worktree's row where the old catalog holds
-    /// one, else the id of `<root>/<rel_path>`, whatever row the old catalog holds there.
+    /// The old id of the document at `rel_path`: the id of `<root>/<rel_path>`.
     pub(crate) fn id_for(&self, rel_path: &str) -> String {
-        match self.worktree.get(rel_path) {
-            Some(id) => id.clone(),
-            None => artifact_id_from_abs(&self.root.join(rel_path)),
-        }
+        artifact_id_from_abs(&self.root.join(rel_path))
     }
 }
 
-/// [`OldIds`] for `project`'s session: in a linked-worktree session one read of the rows under
-/// the worktree (`chosen_rows_under`), no read otherwise. The
-/// batched form of [`old_id_for`], for a caller that needs the old id of many documents.
-pub(crate) fn old_ids(ctx: &ToolContext, project: &CurrentProject) -> Result<OldIds> {
-    let worktree = match project.main_root.as_deref() {
-        None => BTreeMap::new(),
-        Some(_) => {
-            let cat = ctx.catalog.lock();
-            chosen_rows_under(&cat.conn, &project.git_root)?
-        }
-    };
-    Ok(OldIds {
-        root: project
-            .main_root
-            .clone()
-            .unwrap_or_else(|| project.git_root.clone()),
-        worktree,
-    })
+/// [`OldIds`] for `project`'s session: rooted at the main checkout of a linked-worktree session,
+/// whose paths the ids were minted at, else at the git root. The batched form of [`old_id_for`].
+pub(crate) fn old_ids(project: &CurrentProject) -> OldIds {
+    OldIds::for_root(project.main_root.as_deref().unwrap_or(&project.git_root))
 }
 
-/// The id by which the old catalog's facts about the document at `rel_path` are read (E4a-R8):
-/// in a linked-worktree session the worktree's row where the old catalog holds one for the path,
-/// else `artifact_id_from_abs(<root>/<rel_path>)` with the main checkout as the root when there
-/// is one, else the git root.
-pub(crate) fn old_id_for(
-    ctx: &ToolContext,
-    project: &CurrentProject,
-    rel_path: &str,
-) -> Result<String> {
-    Ok(old_ids(ctx, project)?.id_for(rel_path))
+/// The old id of the document at `rel_path` of `project`'s session ([`old_ids`]).
+pub(crate) fn old_id_for(project: &CurrentProject, rel_path: &str) -> String {
+    old_ids(project).id_for(rel_path)
 }
 
 /// `repo/key` for a qualified reference, `key` otherwise.
@@ -1253,7 +1217,7 @@ mod tests {
         text: &str,
     ) -> Result<ReadResolution> {
         let project = ctx.current_project.as_deref().unwrap();
-        resolve_for_read(ctx, project, fresh, "id", text)
+        resolve_for_read(project, fresh, "id", text)
     }
 
     /// The message of the recoverable refusal `resolve_for_read` gave.
@@ -1543,60 +1507,38 @@ mod tests {
         );
     }
 
-    /// E4a-R8: the worktree's row where the old catalog holds one for the path (its plain
-    /// spelling chosen over a `//` one, as E3 chooses), else the id of the path under the main
-    /// checkout, or under the git root of a plain session, whatever row the old catalog holds there.
+    /// E4a-R8, E8-2 T2: in a linked-worktree session the old id of a document is the id of its path
+    /// under the main checkout, whatever rows an old catalog holds (none is read); in a plain
+    /// session, under the git root.
     #[test]
-    fn the_old_id_is_the_worktree_row_when_one_exists_else_the_main_id() {
+    fn the_old_id_is_the_main_checkouts_path_id_in_a_worktree_session() {
         let tmp = tempfile::tempdir().unwrap();
         let main = git_root(tmp.path(), "repo");
         let wt = main.join(".worktrees/feat");
-        let cat = Catalog::open_in_memory().unwrap();
-        for (id, abs_path) in [
-            ("wt-a", abs(&wt, "docs/a.md")),
-            ("wt-a-doubled", format!("{}//docs/a.md", wt.display())),
-            ("main-a", abs(&main, "docs/a.md")),
-            ("main-b", abs(&main, "docs/b.md")),
-        ] {
-            upsert(
-                &cat,
-                &TestArtifactRowBuilder::new(id)
-                    .with_abs_path(abs_path)
-                    .build(),
-            )
-            .unwrap();
-        }
         let worktree = CurrentProject {
             abs_path: wt.clone(),
             git_root: wt.clone(),
             main_root: Some(main.clone()),
             umbrella: None,
         };
-        let ctx = TestToolContextBuilder::new(cat)
-            .with_current_project(Arc::new(worktree.clone()))
-            .build();
 
-        assert_eq!(old_id_for(&ctx, &worktree, "docs/a.md").unwrap(), "wt-a");
         assert_eq!(
-            old_id_for(&ctx, &worktree, "docs/b.md").unwrap(),
-            id_at(&main, "docs/b.md")
+            old_id_for(&worktree, "docs/a.md"),
+            id_at(&main, "docs/a.md")
         );
+        let ids = old_ids(&worktree);
         assert_eq!(
-            old_id_for(&ctx, &worktree, "docs/new.md").unwrap(),
-            id_at(&main, "docs/new.md")
-        );
-        let ids = old_ids(&ctx, &worktree).unwrap();
-        assert_eq!(
-            (ids.id_for("docs/a.md"), ids.id_for("docs/b.md")),
-            ("wt-a".to_string(), id_at(&main, "docs/b.md")),
+            (ids.id_for("docs/a.md"), ids.id_for("docs/new.md")),
+            (id_at(&main, "docs/a.md"), id_at(&main, "docs/new.md")),
             "the batched form gives what the single one gives"
         );
+        assert_ne!(old_id_for(&worktree, "docs/a.md"), id_at(&wt, "docs/a.md"));
 
         let session = plain(&main);
         assert_eq!(
-            old_id_for(&ctx, &session, "docs/a.md").unwrap(),
+            old_id_for(&session, "docs/a.md"),
             id_at(&main, "docs/a.md"),
-            "a plain session has no worktree row to prefer"
+            "a plain session hashes under its git root"
         );
     }
 

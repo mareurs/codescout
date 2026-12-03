@@ -62,7 +62,7 @@ pub(super) async fn call(ctx: &ToolContext, project: &CurrentProject, a: &Args) 
         text,
     }));
     let pairs: Vec<(&str, &str)> = refs.iter().map(|r| (r.field.as_str(), r.text)).collect();
-    let (fresh, resolved) = resolve_many(ctx, project, &pairs).await?;
+    let (fresh, resolved) = resolve_many(project, &pairs).await?;
     let mut resolved = resolved.into_iter();
     let target = resolved
         .next()

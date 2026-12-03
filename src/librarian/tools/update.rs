@@ -533,8 +533,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // checkout's files and its derived index, and nowhere else (E7c-1, R1, R2). The resolver's
     // own index read is handed back, so the document's augmentation is read from the same refresh.
     let project = super::derived_checkout_for_write(ctx)?;
-    let (fresh, mut targets) =
-        super::write_target::resolve_many(ctx, project, &[("id", &a.id)]).await?;
+    let (fresh, mut targets) = super::write_target::resolve_many(project, &[("id", &a.id)]).await?;
     let target = targets.remove(0);
     let aug = crate::librarian::derived::query::augmentation_of(&fresh.conn, &target.rel_path)?;
     drop(fresh);
@@ -1223,7 +1222,7 @@ mod tests {
         id: &str,
     ) -> crate::librarian::tools::write_target::WriteTarget {
         let project = crate::librarian::tools::derived_checkout_for_write(ctx).unwrap();
-        crate::librarian::tools::write_target::resolve_for_write(ctx, project, "id", id)
+        crate::librarian::tools::write_target::resolve_for_write(project, "id", id)
             .await
             .unwrap()
     }

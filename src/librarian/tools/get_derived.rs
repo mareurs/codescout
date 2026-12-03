@@ -154,7 +154,7 @@ pub(super) async fn subject(
 ) -> Result<Derived> {
     let project = super::derived_checkout_for_read(ctx)?;
     let fresh = read_fresh(project, Ok).await?;
-    let ReadResolution::Checkout(target) = resolve_for_read(ctx, project, &fresh, "id", id)?;
+    let ReadResolution::Checkout(target) = resolve_for_read(project, &fresh, "id", id)?;
     let Some(document) = query::document_at(&fresh.conn, &target.rel_path)? else {
         anyhow::bail!(
             "internal: the read target `{}` is not a document of the derived index",

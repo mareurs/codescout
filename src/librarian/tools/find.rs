@@ -526,7 +526,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let mut derived_page = match (derived_project, &derived_members) {
         (Some(project), _) => Some(
             super::find_derived::derived_page(
-                ctx,
                 project,
                 effective_scope,
                 base.as_ref(),

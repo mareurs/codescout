@@ -87,7 +87,7 @@ fn ensure_box_anchors(root: Option<&Path>, rel_path: &str, kind: &str) -> Result
 /// repair it (each starts from the parsed entry).
 pub async fn write_anchors(ctx: &ToolContext, doc: &str, anchors: &[Anchor]) -> Result<Value> {
     let project = derived_checkout_for_write(ctx)?;
-    let target = resolve_for_write(ctx, project, "id", doc).await?;
+    let target = resolve_for_write(project, "id", doc).await?;
     write_derived(ctx, target, anchors)
 }
 

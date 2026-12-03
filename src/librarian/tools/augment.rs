@@ -76,7 +76,7 @@ pub(crate) async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // resolves gets the one refusal: an augmentation is the sidecar file the document declares, and
     // codescout writes no row, file or sidecar for it (E8-1a, R1).
     let project = super::derived_checkout_for_write(ctx)?;
-    let target = super::write_target::resolve_for_write(ctx, project, "id", &id).await?;
+    let target = super::write_target::resolve_for_write(project, "id", &id).await?;
     // The sidecar the document declares, read through the read door; a file that does not read
     // declares none.
     let declared = crate::librarian::read_door::ReadDoor::new(super::managed_roots(ctx))

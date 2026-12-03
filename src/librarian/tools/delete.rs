@@ -53,7 +53,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // the document. A refusal of the guard or the resolver is the answer: the write goes to the
     // checkout's files and its derived index, and nowhere else (E7c-1, R1, R2).
     let project = super::derived_checkout_for_write(ctx)?;
-    match super::write_target::resolve_for_delete(ctx, project, "id", &a.id).await? {
+    match super::write_target::resolve_for_delete(project, "id", &a.id).await? {
         super::write_target::DeleteResolution::Write(target) => {
             call_derived(ctx, force, target).await
         }

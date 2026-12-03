@@ -166,9 +166,7 @@ impl Augmented<'_> {
 /// The index is opened, refreshed and read on a blocking thread with no catalog lock held
 /// ([`read_fresh`]), its documents and its sidecar shapes in one read; the old ids come from
 /// [`old_ids`] after it.
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn derived_page(
-    ctx: &ToolContext,
     project: &CurrentProject,
     scope: Scope,
     filter: Option<&FilterNode>,
@@ -195,7 +193,7 @@ pub(super) async fn derived_page(
         ))
     })
     .await?;
-    let ids = old_ids(ctx, project)?;
+    let ids = old_ids(project);
     let holders = key_holders(&documents);
     let CheckoutMatches {
         mut matched,
@@ -411,7 +409,7 @@ pub(super) async fn derived_page_scoped(
         // linked worktree the worktree, which the scope gives for its main checkout's member).
         let own = current.filter(|cp| cp.git_root == member.git_root);
         let ids = match own {
-            Some(cp) => old_ids(ctx, cp)?,
+            Some(cp) => old_ids(cp),
             None => OldIds::for_root(&member.git_root),
         };
         let (documents, repo, shapes) = answered.value;

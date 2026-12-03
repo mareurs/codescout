@@ -428,7 +428,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     }
 
     let project = super::derived_checkout_for_write(ctx)?;
-    let target = super::write_target::resolve_for_write(ctx, project, "id", &a.id).await?;
+    let target = super::write_target::resolve_for_write(project, "id", &a.id).await?;
 
     // `new_rel_path` is relative to the repository root, the same root the index's `rel_path` is.
     let root_path = project.git_root.clone();

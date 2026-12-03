@@ -60,7 +60,7 @@ pub(super) async fn call(
     project: &CurrentProject,
     req: Request<'_>,
 ) -> Result<Value> {
-    let (fresh, mut resolved) = resolve_many(ctx, project, &[("id", req.id)]).await?;
+    let (fresh, mut resolved) = resolve_many(project, &[("id", req.id)]).await?;
     let target = resolved
         .pop()
         .ok_or_else(|| anyhow::anyhow!("internal: the resolver answered no ledger"))?;
