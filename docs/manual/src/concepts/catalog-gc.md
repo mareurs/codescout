@@ -1,14 +1,13 @@
-# Catalog GC &amp; Repair
+# Doctor Health &amp; Repair
 
 > ⚠ **Unreleased — on the `experiments` branch only.** Not in v0.15.0 and not on
 > crates.io; the API may change without notice. The full cohort is listed under
 > `[Unreleased]` in
 > [CHANGELOG.md](https://github.com/mareurs/codescout/blob/experiments/CHANGELOG.md).
 
-No call collects or repairs rows of the old artifact catalog. `find`, `get` and `doctor` read
-each checkout's derived index, which is rebuilt from the files: a file that disappears leaves
-the index on the next read, and one that comes back returns with it. The old catalog file stays
-on disk for the audit trail and for `librarian(action="doctor", fix="export_augmentations")`.
+`librarian(action="doctor")` checks each checkout's derived index, which is rebuilt from the
+files: a file that disappears leaves the index on the next read, and one that comes back
+returns with it, so there is no index row to collect or repair.
 
 ## `doctor`'s health block
 
@@ -16,8 +15,7 @@ on disk for the audit trail and for `librarian(action="doctor", fix="export_augm
 librarian(action="doctor")
 ```
 
-The report carries a `catalog_health` block. It holds no row count of the old
-catalog: doctor reads each checkout's derived index. Its keys:
+The report carries a `catalog_health` block. Its keys:
 
 - `declared_roots`, `unregistered_worktree_dirs` — the configuration checks, with
   what each examined;
@@ -31,8 +29,8 @@ catalog: doctor reads each checkout's derived index. Its keys:
 
 ## Repair
 
-`doctor` repairs no catalog row. Its one `fix`, `export_augmentations`, writes
-each augmentation's shape to a committed sidecar; it is a dry run until
+`doctor` has one `fix`, `export_augmentations`: it writes the shape of each augmentation the
+old catalog on this machine still holds to a sidecar you commit; it is a dry run until
 `confirm=true`.
 
 ## Where this lives

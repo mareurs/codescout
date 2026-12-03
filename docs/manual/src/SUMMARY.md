@@ -57,7 +57,7 @@
   - [tracker_design](concepts/tracker-design.md)
   - [workspace_state_at](concepts/workspace-state-at.md)
   - [Augmentation: params_schema](concepts/augmentation-params-schema.md)
-  - [Catalog GC & Repair](concepts/catalog-gc.md)
+  - [Doctor Health & Repair](concepts/catalog-gc.md)
   - [Entry Citations](concepts/entry-citations.md)
   - [Artifact Cutover](concepts/artifact-cutover.md)
   - [link_scan](concepts/link-scan.md)

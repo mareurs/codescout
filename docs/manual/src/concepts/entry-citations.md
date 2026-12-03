@@ -155,8 +155,9 @@ prose that do not resolve. Do not create these edges by hand with
 
 ## Where this lives
 
-`src/librarian/catalog/entry_cite.rs`, `src/librarian/tools/append_entry.rs`,
-and the v9 migration (`artifact.slug` + the `entry_cite` table).
+`src/librarian/tools/append_entry_derived.rs` (`resolve_cite`: the key, entry and path forms
+over the checkout's derived index, and the `**Cites:**` line) and
+`src/librarian/tools/append_entry.rs`.
 
 ## Related
 

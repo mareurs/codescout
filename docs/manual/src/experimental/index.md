@@ -28,7 +28,7 @@ contents. The headline additions:
 
 | Feature | Manual page |
 |---|---|
-| `doctor` health block, `fix=export_augmentations` | [Catalog GC & Repair](../concepts/catalog-gc.md) |
+| `doctor` health block, `fix=export_augmentations` | [Doctor Health & Repair](../concepts/catalog-gc.md) |
 | `append_entry` + `entry_cite` (schema v9) | [Entry Citations](../concepts/entry-citations.md) |
 | `librarian(action="link_scan")` | [link_scan](../concepts/link-scan.md) |
 | Constitution box + `codescout constitution-check` | [Constitution](../concepts/constitution-trackers.md) |

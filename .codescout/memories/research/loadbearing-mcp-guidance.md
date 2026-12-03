@@ -23,15 +23,14 @@ the file.
 - SHIPPED: reader-first tracker prompts (`tracker_design` Step 2, deployment_state
   template, `> Standing instruction:` label) — helps only trackers with no
   render_template table.
-- SHIPPED (re-verified 2026-11-27): server-computed provenance envelope keys `refreshed_at_commit`,
-  `commits_behind_head`, `head_commit`. Live in `codescout call doc '{"action":"get",…}'`'s `provenance`
-  object, in `call` in `src/librarian/tools/get.rs` (comment "Finding 7: server-computed
-  provenance keys (unforgeable staleness signal)"). `refreshed_at_commit`
-  falls back from the augmentation's own field to the tracker's latest `reviewed`
-  event's commit, and `commits_behind_head` comes from a git
-  topo-distance walk (`commits::topo_distance`) between that commit and HEAD. Covered by the tests `artifact_get_includes_provenance_keys` and
-  `artifact_get_stale_when_commits_behind_horizon` (same file; cite by name, line numbers drift). Ship rationale unchanged:
-  KEY-PRIORITY 6/6 across 2 models; CALIBRATE 9-10/10 at n=10 pinned Sonnet.
+- SHIPPED (re-verified 2026-12-03): the server-computed provenance key `refreshed_at_commit`, in
+  `codescout call doc '{"action":"get",…}'`'s `provenance` object (`call` in
+  `src/librarian/tools/get.rs`): the commit of the document's newest `reviewed` event section,
+  absent when it has none. `commits_behind_head` and `head_commit` are not served: `get` reads
+  no commit distance (E8-2 K4). Covered by
+  `get_derived_tests::provenance_comes_from_the_newest_reviewed_event_only`. Ship rationale
+  (for the original three-key envelope): KEY-PRIORITY 6/6 across 2 models; CALIBRATE 9-10/10 at
+  n=10 pinned Sonnet.
 - DO NOT build: a persona preamble (A-4), or a delegation line/`<codescout-guide>`
   envelope (A-7 Test 1 — a plain footer suffices single-turn).
 
