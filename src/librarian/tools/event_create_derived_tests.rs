@@ -170,7 +170,8 @@ async fn an_event_with_a_twin_records_no_old_row_and_answers_the_parent_from_the
 /// R2 (E8-1a): an event whose text twin would be skipped is refused before any byte is written,
 /// naming the document by its `rel_path`: a kind with no twin (`status_change`, `field_patch`,
 /// `superseded_by`) and a document that code or a harness reads (`CLAUDE.md`, a dot directory). The
-/// files and the old catalog stay as they were, on a checkout whose old-catalog rows are kept.
+/// files stay as they were, and the old catalog of a checkout whose old-catalog rows are kept gets
+/// no `artifact` and no `events` row.
 // mutation: record the event and skip the twin again, or judge the kind after the file is written.
 #[tokio::test]
 async fn an_event_whose_twin_would_be_skipped_is_refused_naming_the_document_and_writes_nothing() {
@@ -814,9 +815,9 @@ fn assert_guard_refusals(messages: &[String], root: &Path) {
 
 /// R1 (E7c-1): an event in a checkout that has not opted in is refused with the line to commit,
 /// before any change, whichever way the call names the document and whatever it asks (a note with
-/// `also_mutates`, a `superseded_by`, a `status_change`): the files' bytes and the old catalog
-/// (rows, events, edges, links) are as they were. The old catalog holds a row for each document,
-/// so a write that ran anyway would have found it.
+/// `also_mutates`, a `superseded_by`, a `status_change`): the files' bytes are as they were, and the
+/// old catalog's `events`, `event_edges` and `artifact_link` tables stay empty. The old catalog
+/// holds a row for each document, so a write that ran anyway would have found it.
 #[tokio::test]
 async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_nothing() {
     let tmp = tempfile::tempdir().unwrap();

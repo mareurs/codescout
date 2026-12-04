@@ -372,3 +372,43 @@ async fn a_move_onto_a_protected_config_file_is_refused_without_an_absolute_path
     assert!(root.join(PLAN).exists(), "the document stays");
     assert!(!root.join(".codescout/project.toml").exists());
 }
+
+/// E4a-R10: no text names an absolute path or a temp directory: the hex-id refusals of `move`
+/// and `rekey_prefix` and the by-key refusal of `move`, all over the derived index.
+#[tokio::test]
+async fn refusals_name_no_absolute_path() {
+    const PLAN: &str = "docs/plan.md";
+    const SPEC: &str = "---\nkind: spec\ntitle: Plan\nstatus: draft\n---\n\n# Plan\n\nbody\n";
+
+    let (tmp, root) = opted_in(&[(PLAN, SPEC)]);
+    let hex = "0123456789abcdef";
+    let ctx = derived_ctx(plain(&root), &[]);
+    let doc = |args: Value| {
+        let ctx = &ctx;
+        async move { Artifact.call(ctx, args).await }
+    };
+
+    let mut texts: Vec<String> = Vec::new();
+    for args in [
+        json!({"action": "move", "id": hex, "new_rel_path": "docs/x.md"}),
+        json!({"action": "rekey_prefix", "id": hex, "from": "T", "to": "U"}),
+        json!({"action": "move", "id": "nothing-has-this", "new_rel_path": "docs/x.md"}),
+    ] {
+        let err = doc(args.clone()).await.expect_err("refused");
+        let rec = err
+            .downcast::<LibrarianRecoverableError>()
+            .unwrap_or_else(|e| panic!("{args}: not recoverable: {e:#}"));
+        texts.push(rec.message);
+        texts.extend(rec.hint);
+    }
+    let tmp_path = tmp.path().display().to_string();
+    for text in &texts {
+        for path in [root.display().to_string(), tmp_path.clone()] {
+            assert!(!text.contains(&path), "names a path: {text}");
+        }
+        assert!(
+            !text.contains("/tmp") && !text.contains("/dev/shm"),
+            "{text}"
+        );
+    }
+}
