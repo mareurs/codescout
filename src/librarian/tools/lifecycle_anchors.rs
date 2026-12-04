@@ -154,7 +154,6 @@ mod tests {
     use serde_json::json;
 
     use super::write_anchors;
-    use crate::librarian::catalog::Catalog;
     use crate::librarian::current_project::CurrentProject;
     use crate::librarian::derived::testkit::{committed_checkout, linked_worktree, opted_in};
     use crate::librarian::lifecycle::anchor::Anchor;
@@ -189,7 +188,7 @@ mod tests {
     /// An opted-in checkout of `files` and a context over it.
     fn project<'a>(files: &'a [(&'a str, String)]) -> (tempfile::TempDir, PathBuf, ToolContext) {
         let (tmp, root) = opted_in(&as_refs(files));
-        let ctx = derived_ctx(plain(&root), &[]);
+        let ctx = derived_ctx(plain(&root));
         (tmp, root, ctx)
     }
 
@@ -408,7 +407,7 @@ mod tests {
     /// A context over `project` that reads the checkout's derived index, whether or not it has
     /// opted in.
     fn ctx_over(project: CurrentProject) -> ToolContext {
-        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        TestToolContextBuilder::new()
             .with_root(Root {
                 name: "r".into(),
                 path: project.git_root.clone(),
@@ -423,7 +422,7 @@ mod tests {
     async fn writing_anchors_by_key_changes_the_file_and_names_key_and_rel_path() {
         let files = ledger_files();
         let (_tmp, root) = opted_in(&as_refs(&files));
-        let ctx = derived_ctx(plain(&root), &[]);
+        let ctx = derived_ctx(plain(&root));
 
         for handle in [KEY.to_string(), format!("[[{KEY}]]")] {
             // Each round starts from a file with no anchors.
@@ -473,7 +472,7 @@ mod tests {
         let mut files = ledger_files();
         files.push((loose, entry("decision", "")));
         let (_tmp, root) = opted_in(&as_refs(&files));
-        let ctx = derived_ctx(plain(&root), &[]);
+        let ctx = derived_ctx(plain(&root));
         let finding_before = read(&root, FINDING);
         let loose_before = read(&root, loose);
 
@@ -559,7 +558,7 @@ mod tests {
         }
         // A broken index.
         let (_tmp2, broken_root) = opted_in(&as_refs(&ledger_files()));
-        let broken_ctx = derived_ctx(plain(&broken_root), &[]);
+        let broken_ctx = derived_ctx(plain(&broken_root));
         break_derived_index(&broken_root);
         let why = refusal(
             write_anchors(&broken_ctx, KEY, &anchors())
@@ -602,7 +601,7 @@ mod tests {
         ));
         files.push((kept_out, entry("decision", "")));
         let (_tmp, root) = opted_in(&as_refs(&files));
-        let ctx = derived_ctx(plain(&root), &[]);
+        let ctx = derived_ctx(plain(&root));
 
         let before = read(&root, kept_out);
 

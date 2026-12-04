@@ -693,7 +693,7 @@ mod tests {
         all.extend_from_slice(files);
         crate::librarian::derived::testkit::committed_checkout(root, &all);
         let root = std::fs::canonicalize(root).unwrap();
-        derived_ctx(plain(&root), &[])
+        derived_ctx(plain(&root))
     }
 
     /// `docs/trackers/foo.md` (key `foo`) in the checkout at `tmp`, with a stale 16-hex `id:` in its

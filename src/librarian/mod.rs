@@ -417,9 +417,7 @@ pub async fn build_tool_context_with(
     let ws = load_workspace_config(env, workspace::default_config_path)?;
     let paths = env.machine_paths();
     let cache = std::sync::Arc::new(vector_cache::VectorCache::open(&paths.vector_cache));
-    let db_path = paths.catalog;
     let ws_arc = std::sync::Arc::new(ws);
-    let catalog = catalog::Catalog::open_with_workspace(&db_path, &ws_arc)?;
 
     // Optionally initialise the embedding service. Requires an embed model.
     // When absent (CI, tests, first-run) we skip embedding silently.
@@ -506,12 +504,9 @@ pub async fn build_tool_context_with(
     rules.extend(classify::compile_rules(&ws_arc.rules)?);
     rules.extend(classify::default_rules()?);
 
-    let catalog = std::sync::Arc::new(parking_lot::Mutex::new(catalog));
-
     Ok(tools::ToolContext {
-        catalog,
-        // The same file: `doctor fix=export_augmentations` reads it per call.
-        old_catalog_path: db_path,
+        // Nothing opens it here: `doctor fix=export_augmentations` reads it per call.
+        old_catalog_path: paths.catalog,
         workspace,
         rules: std::sync::Arc::new(rules),
         embedding,
@@ -719,6 +714,39 @@ path = "/tmp/proj-b"
             "the hint named a command that no longer exists: {msg}"
         );
         assert!(!missing.exists(), "an explicit path is never created");
+    }
+
+    /// A server start opens no catalog (E8-4 Ruling C): building the context on a machine whose
+    /// catalog path holds no file leaves none there, and none of the files SQLite puts beside one.
+    #[tokio::test]
+    async fn a_server_start_creates_no_catalog_file() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let workspace = tmp.path().join("workspace.toml");
+        std::fs::write(&workspace, "").unwrap();
+        let catalog = tmp.path().join("machine").join("catalog.db");
+        let env = LibrarianEnv {
+            workspace: Some(workspace),
+            db: Some(catalog.clone()),
+            cwd: Some(tmp.path().to_path_buf()),
+            ..Default::default()
+        };
+        assert_eq!(env.machine_paths().catalog, catalog);
+
+        let ctx = build_tool_context_with(crate::lsp::LspManager::new_arc(), &env)
+            .await
+            .expect("an empty workspace file is a valid workspace");
+
+        assert_eq!(
+            ctx.old_catalog_path, catalog,
+            "the export still knows where to look"
+        );
+        for path in [
+            catalog.clone(),
+            catalog.with_extension("db-wal"),
+            catalog.with_extension("db-shm"),
+        ] {
+            assert!(!path.exists(), "a server start created {}", path.display());
+        }
     }
 
     #[test]

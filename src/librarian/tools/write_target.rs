@@ -279,7 +279,7 @@ mod tests {
 
     /// A context reading the derived index of the plain checkout at `root`.
     fn ctx_in(root: &Path) -> ToolContext {
-        derived_ctx(plain(root), &[])
+        derived_ctx(plain(root))
     }
 
     async fn resolve(ctx: &ToolContext, text: &str) -> Result<WriteTarget> {
@@ -573,7 +573,7 @@ mod tests {
     async fn a_worktree_session_gets_the_worktrees_own_path() {
         let (_tmp, main, wt, project) = linked_worktree(&[("docs/plan.md", "# Plan\n")]);
         std::fs::write(wt.join("docs/draft.md"), "# Draft\n").unwrap();
-        let ctx = derived_ctx(project, &[]);
+        let ctx = derived_ctx(project);
 
         let plan = target_of(&ctx, "[[plan]]").await;
         assert_eq!(plan.abs_path, wt.join("docs/plan.md"));
@@ -636,7 +636,7 @@ mod tests {
     #[test]
     fn a_worktree_session_is_guarded_on_its_own_root() {
         let (_tmp, _main, wt, project) = linked_worktree(&[("docs/a.md", "# A\n")]);
-        let ctx = derived_ctx(project, &[]);
+        let ctx = derived_ctx(project);
         assert_eq!(derived_checkout_for_write(&ctx).unwrap().git_root, wt);
     }
 }

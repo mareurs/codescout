@@ -38,7 +38,7 @@ fn refusal(err: anyhow::Error) -> String {
 #[tokio::test]
 async fn a_committed_document_the_old_catalog_lacks_is_got_by_its_key() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let at = head_ms(&root);
 
     for text in ["plan", "[[plan]]", " [[ plan ]] "] {
@@ -78,8 +78,8 @@ async fn get_derived_shows_key_and_rel_path_for_a_keyed_document() {
 
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN), ("docs/deep/nested.md", PLAN)]);
     for ctx in [
-        derived_ctx(plain(&root), &[]),
-        derived_ctx(fdt::subdirectory(&root, "docs/deep"), &[]),
+        derived_ctx(plain(&root)),
+        derived_ctx(fdt::subdirectory(&root, "docs/deep")),
     ] {
         let v = got(&ctx, json!({"id": "plan"})).await;
         assert_eq!(v["key"], "plan", "{v}");
@@ -107,7 +107,7 @@ fn key_set(v: &Value) -> std::collections::BTreeSet<&str> {
 #[tokio::test]
 async fn get_derived_of_a_uniquely_keyed_document_shows_key_and_rel_path_and_no_id_or_abs_path() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     for text in ["plan", "[[plan]]"] {
         let v = got(&ctx, json!({"id": text})).await;
@@ -144,7 +144,7 @@ async fn get_derived_of_a_uniquely_keyed_document_shows_key_and_rel_path_and_no_
 #[tokio::test]
 async fn a_working_tree_title_edit_is_shown_and_marked_uncommitted() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let at = head_ms(&root);
     std::fs::write(
         root.join("docs/plan.md"),
@@ -167,7 +167,7 @@ async fn a_working_tree_title_edit_is_shown_and_marked_uncommitted() {
 #[tokio::test]
 async fn a_document_made_by_doc_create_is_got_by_its_key_before_any_commit() {
     let (_tmp, root) = opted_in(&[]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let made = Artifact
         .call(
             &ctx,
@@ -203,7 +203,7 @@ async fn a_document_made_by_doc_create_is_got_by_its_key_before_any_commit() {
 #[tokio::test]
 async fn an_unknown_key_is_refused_without_naming_reindex() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let msg = refusal(get(&ctx, json!({"id": "nothing"})).await.unwrap_err());
     assert!(
@@ -224,7 +224,7 @@ async fn an_unknown_key_is_refused_without_naming_reindex() {
 async fn a_worktree_session_reads_its_own_checkout() {
     let (_tmp, _main, wt, project) =
         linked_worktree(&[("docs/plan.md", PLAN), ("docs/gone.md", "# Gone\n")]);
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
     std::fs::write(
         wt.join("docs/plan.md"),
         PLAN.replace("title: Plan A", "title: Worktree"),
@@ -259,7 +259,7 @@ async fn a_worktree_session_reads_its_own_checkout() {
 #[tokio::test]
 async fn a_get_with_observations_and_links_asked_shows_only_what_the_index_holds() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN), ("docs/other.md", "# Other\n")]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = got(
         &ctx,
@@ -289,7 +289,7 @@ async fn a_get_of_an_augmented_file_with_no_row_keeps_its_shape_fields() {
                expects_augmentation: docs/augmentations/z.yaml\n---\n# Z\n";
     let sidecar = "prompt: P\nentry_collection: rows\nappend_mode: true\nhistory_cap: 5\n";
     let (_tmp, root) = opted_in(&[("docs/z.md", doc), ("docs/augmentations/z.yaml", sidecar)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = got(&ctx, json!({"id": "z"})).await;
 
@@ -314,7 +314,7 @@ async fn get_of_a_sidecar_only_document_returns_its_augmentation() {
         ("docs/augmentations/z.yaml", sidecar),
         ("docs/plan.md", PLAN),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = got(&ctx, json!({"id": "z", "include_observations": true})).await;
     assert_eq!(
@@ -369,7 +369,7 @@ async fn provenance_comes_from_the_newest_reviewed_event_only() {
         text.push_str(&render_event_section(&e));
     }
     let (_tmp, root) = opted_in(&[("docs/notes.md", &text), ("docs/bare.md", "# Bare\n")]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = got(&ctx, json!({"id": "notes"})).await;
     assert_eq!(v["provenance"]["refreshed_at_commit"], "c-new", "{v}");
@@ -388,7 +388,7 @@ async fn provenance_comes_from_the_newest_reviewed_event_only() {
 #[tokio::test]
 async fn full_returns_the_working_tree_body() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     std::fs::write(
         root.join("docs/plan.md"),
         PLAN.replace("committed line", "working-tree line"),
@@ -416,7 +416,7 @@ async fn a_hex_id_from_an_umbrella_find_is_refused_by_a_derived_read() {
         .join("other-repo");
     std::fs::create_dir_all(elsewhere.join("docs")).unwrap();
     std::fs::write(elsewhere.join("docs/far.md"), "# Far\n\nfar body\n").unwrap();
-    let derived = derived_ctx(plain(&root), &[]);
+    let derived = derived_ctx(plain(&root));
 
     let err = get(&derived, json!({"id": FAR}))
         .await
@@ -460,7 +460,7 @@ async fn get_on_a_derived_checkout_reads_latest_event_and_freshness_from_the_sec
         text.push_str(&render_event_section(&e));
     }
     let (_tmp, root) = opted_in(&[("docs/notes.md", &text), ("docs/bare.md", "# Bare\n")]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = got(&ctx, json!({"id": "notes"})).await;
     assert_eq!(
@@ -504,7 +504,7 @@ async fn get_on_a_derived_checkout_reports_superseded_freshness_when_the_status_
         ),
         ("docs/live.md", PLAN),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let old = got(&ctx, json!({"id": "old"})).await;
     assert_eq!(old["status"], "superseded", "{old}");
@@ -545,7 +545,7 @@ async fn get_on_a_derived_checkout_reports_a_supersession_that_a_later_event_fol
     text.push_str(&render_event_section(&event("e1", "superseded_by", 0)));
     text.push_str(&render_event_section(&event("e2", "note", 1)));
     let (_tmp, root) = opted_in(&[("docs/old.md", &text)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let old = got(&ctx, json!({"id": "old"})).await;
     assert_eq!(old["status"], "active", "{old}");
@@ -577,7 +577,7 @@ fn links_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
 #[tokio::test]
 async fn get_links_on_the_derived_path_come_from_the_index() {
     let (_tmp, root) = links_fixture();
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = got(&ctx, json!({"id": "plan", "include_links": true})).await;
 
@@ -639,7 +639,7 @@ async fn get_links_on_the_derived_path_come_from_the_index() {
 #[tokio::test]
 async fn get_links_carry_a_note_that_names_what_is_and_is_not_a_link() {
     let (_tmp, root) = links_fixture();
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = got(&ctx, json!({"id": "plan", "include_links": true})).await;
     let note = v["links_note"]

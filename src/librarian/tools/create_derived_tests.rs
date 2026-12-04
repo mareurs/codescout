@@ -9,7 +9,6 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use super::{artifact::Artifact, TestToolContextBuilder, Tool, ToolContext};
-use crate::librarian::catalog::Catalog;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::testkit::{linked_worktree, opted_in};
 use crate::librarian::lifecycle::testkit::BOX;
@@ -98,7 +97,7 @@ fn assert_names_no_path(texts: &[String], paths: &[&Path]) {
 #[tokio::test]
 async fn a_derived_create_in_a_solo_worktree_writes_the_worktree_file() {
     let (_tmp, main, wt, project) = linked_worktree(&[(ALPHA, ALPHA_TEXT)]);
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
 
     let out = create(&ctx, plain_args("docs/new.md", "New"))
         .await
@@ -124,7 +123,7 @@ async fn two_derived_creates_on_one_path_on_a_solo_checkout_leave_one_file() {
         ("entry", PICK_X, entry_args(), entry_args()),
     ] {
         let (tmp, root) = opted_in(&[(BOX_README, BOX), (LEDGER_README, LEDGER)]);
-        let ctx = derived_ctx(plain(&root), &[]);
+        let ctx = derived_ctx(plain(&root));
         create(&ctx, winner)
             .await
             .unwrap_or_else(|e| panic!("{label}: the winner: {e:#}"));
@@ -156,7 +155,7 @@ async fn two_derived_creates_on_one_path_on_a_solo_checkout_leave_one_file() {
 #[tokio::test]
 async fn a_derived_create_refuses_a_prefix_a_document_of_the_index_owns() {
     let (tmp, root) = opted_in(&[(OWNER, OWNER_TEXT)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let msg = refusal(
         create(
@@ -189,7 +188,7 @@ async fn a_derived_create_refuses_a_prefix_a_document_of_the_index_owns() {
 #[tokio::test]
 async fn a_derived_create_that_claims_no_prefix_writes_on_a_broken_index() {
     let (_tmp, root) = opted_in(&[]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     break_derived_index(&root);
     create(&ctx, plain_args("docs/x.md", "X")).await.unwrap();
     assert!(root.join("docs/x.md").is_file());
@@ -204,7 +203,7 @@ async fn a_monorepo_subproject_create_lands_in_the_project_folder() {
         abs_path: root.join("sub"),
         ..plain(&root)
     };
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
 
     let out = create(&ctx, plain_args("docs/y.md", "Y")).await.unwrap();
 
@@ -223,7 +222,7 @@ async fn refusals_name_no_absolute_path() {
         (LEDGER_README, LEDGER),
         (OWNER, OWNER_TEXT),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let mut texts = Vec::new();
 
     // A path that exists, plain mode.
@@ -275,7 +274,7 @@ async fn refusals_through_links_and_modes_name_no_absolute_path() {
     std::fs::create_dir_all(&outside).unwrap();
     std::os::unix::fs::symlink(outside.join("missing.md"), root.join("docs/link.md")).unwrap();
     std::os::unix::fs::symlink(&outside, root.join("docs/esc")).unwrap();
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let mut texts = Vec::new();
 
     // A symbolic link, and a parent that leaves the repository.
@@ -316,7 +315,7 @@ async fn a_derived_create_on_a_solo_checkout_answers_by_key_and_writes_no_id() {
         (BOX_README, BOX),
         (LEDGER_README, LEDGER),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let answers = [
         (
@@ -346,7 +345,7 @@ async fn a_derived_create_on_a_solo_checkout_answers_by_key_and_writes_no_id() {
     }
 
     let (_tmp, _main, wt, project) = linked_worktree(&[]);
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
     create(&ctx, plain_args("docs/x.md", "X")).await.unwrap();
     assert!(wt.join("docs/x.md").is_file());
     assert_eq!(
@@ -391,7 +390,7 @@ async fn a_derived_create_in_a_mixed_umbrella_writes_the_file_and_answers_by_key
 #[tokio::test]
 async fn a_create_with_augment_is_refused_naming_the_sidecar_and_writes_no_file() {
     let (tmp, root) = opted_in(&[]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let rel = "docs/made/deep/t.md";
 
     let msg = refusal(
@@ -422,7 +421,7 @@ async fn a_create_with_augment_is_refused_naming_the_sidecar_and_writes_no_file(
 /// A context that reads `root`'s derived index although `root` has not opted in: what a write guard
 /// test needs, where [`derived_ctx`] insists on an opted-in checkout.
 fn not_opted_ctx(root: &Path) -> ToolContext {
-    TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    TestToolContextBuilder::new()
         .with_root(Root {
             name: "r".into(),
             path: root.to_path_buf(),
@@ -550,7 +549,7 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
 #[tokio::test]
 async fn a_create_with_no_project_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_root(Root {
             name: "r".into(),
             path: tmp.path().to_path_buf(),
@@ -567,7 +566,7 @@ async fn a_create_with_no_project_is_refused() {
 /// A context over the opted-in checkout at `root` whose workspace holds a second root, `other`,
 /// at `other_path`: a root the session's checkout is not.
 fn two_root_ctx(root: &Path, other_path: &Path) -> ToolContext {
-    TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    TestToolContextBuilder::new()
         .with_root(Root {
             name: "r".into(),
             path: root.to_path_buf(),
@@ -616,7 +615,7 @@ async fn a_repo_naming_the_sessions_own_root_writes_as_without_repo() {
     let mut runs = Vec::new();
     for with_repo in [false, true] {
         let (_tmp, root) = opted_in(&files);
-        let ctx = derived_ctx(plain(&root), &[]);
+        let ctx = derived_ctx(plain(&root));
         let mut answers = Vec::new();
         for (label, mut args) in the_four_creates() {
             if with_repo {
@@ -690,7 +689,7 @@ async fn a_repo_naming_another_root_is_refused_before_the_opt_in_is_asked() {
 #[tokio::test]
 async fn a_repo_naming_the_git_root_of_a_subproject_session_is_refused_with_the_folder() {
     let (_tmp, root) = opted_in(&[("sub/README.md", "# Sub\n")]);
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_root(Root {
             name: "r".into(),
             path: root.clone(),

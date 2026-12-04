@@ -16,7 +16,7 @@
 #![cfg(unix)]
 
 use super::{doctor, event_create, mv, update, TestToolContextBuilder, ToolContext};
-use crate::librarian::catalog::{artifact, Catalog};
+use crate::librarian::catalog::artifact;
 use crate::librarian::workspace::Root;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -64,7 +64,7 @@ fn catalogued_outward_link(victim_text: &str) -> (TempDir, TempDir, TempDir, Too
     });
     std::fs::remove_file(&link).unwrap();
     std::os::unix::fs::symlink(&victim, &link).unwrap();
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_root(Root {
             name: "r".into(),
             path: root.path().to_path_buf(),
@@ -98,7 +98,7 @@ fn derived_outward_link_beside(
     let (tmp, root) = crate::librarian::derived::testkit::opted_in(&files);
     let link = root.join("outward.md");
     let id = id_at(&root, "outward.md");
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     std::fs::remove_file(&link).unwrap();
     std::os::unix::fs::symlink(&victim, &link).unwrap();
     // `tmp` is the checkout's parent: the checkout is `<tmp>/checkout`.
@@ -144,7 +144,6 @@ async fn doc_update_still_writes_a_regular_file_in_the_root() {
     let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("plain.md", VICTIM)]);
     let ctx = crate::librarian::tools::testfixture::derived_ctx(
         crate::librarian::tools::testfixture::plain(&root),
-        &[],
     );
     update::call(&ctx, json!({"id": "plain", "patch": {"status": "fixed"}}))
         .await
@@ -168,7 +167,7 @@ async fn doc_update_refuses_a_link_that_now_points_inside_the_root_but_updates_t
         ("alias.md", alias_text),
     ]);
     let (real, alias) = (root.join("real.md"), root.join("alias.md"));
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     std::fs::remove_file(&alias).unwrap();
     std::os::unix::fs::symlink("real.md", &alias).unwrap();
 

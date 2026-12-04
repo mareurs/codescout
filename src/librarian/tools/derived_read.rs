@@ -410,7 +410,7 @@ mod tests {
     #[tokio::test]
     async fn with_subject_opens_the_index_once_per_call() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-        let ctx = derived_ctx(plain(&root), &[]);
+        let ctx = derived_ctx(plain(&root));
         assert_eq!(opens_of(&root), 0, "precondition: nothing has opened it");
 
         let got = with_subject(&ctx, "plan", |fresh, target, _| {
@@ -448,7 +448,7 @@ mod tests {
     async fn with_subject_hands_the_closure_the_old_ids() {
         let (_tmp, main, wt, project) =
             linked_worktree(&[("docs/plan.md", "# Plan\n"), ("docs/b.md", "# B\n")]);
-        let ctx = derived_ctx(project, &[]);
+        let ctx = derived_ctx(project);
 
         let got = with_subject(&ctx, "plan", |_, target, ids| {
             Ok((
@@ -478,7 +478,7 @@ mod tests {
     #[tokio::test]
     async fn with_subject_turns_a_closure_error_into_a_refusal_with_the_outer_message() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-        let ctx = derived_ctx(plain(&root), &[]);
+        let ctx = derived_ctx(plain(&root));
 
         let err = with_subject(&ctx, "plan", |_, _, _| -> Result<()> {
             Err(anyhow::anyhow!("an inner cause at /abs/path").context("reading the rows failed"))
@@ -521,7 +521,7 @@ mod tests {
         let plan = id_at(&root, "docs/plan.md");
         let elsewhere = tempfile::tempdir().unwrap();
         let outside = id_at(elsewhere.path(), "docs/x.md");
-        let ctx = derived_ctx(plain(&root), &[]);
+        let ctx = derived_ctx(plain(&root));
         for hex in [plan.as_str(), outside.as_str(), "0123456789abcdef"] {
             let err = with_subject(&ctx, hex, |_, _, _| Ok(()))
                 .await

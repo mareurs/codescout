@@ -9,7 +9,6 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use super::{artifact::Artifact, LibrarianRecoverableError, Tool, ToolContext};
-use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::testkit::{committed_checkout, linked_worktree, opted_in};
 use crate::librarian::tools::testfixture::{assert_names_no_path, derived_ctx, plain};
 use crate::librarian::tools::TestToolContextBuilder;
@@ -27,7 +26,7 @@ const CITER_TEXT: &str = "---\nkind: note\ntitle: Citer\nstatus: active\n---\n\n
 /// An opted-in checkout holding the plan and a document that cites it, and a context over it.
 fn checkout() -> (tempfile::TempDir, std::path::PathBuf, ToolContext) {
     let (tmp, root) = opted_in(&[(PLAN, PLAN_TEXT), (CITER, CITER_TEXT)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     (tmp, root, ctx)
 }
 
@@ -57,7 +56,7 @@ fn not_opted_in() -> (tempfile::TempDir, std::path::PathBuf, ToolContext) {
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap().join("plain");
     committed_checkout(&root, &[(PLAN, PLAN_TEXT), (CITER, CITER_TEXT)]);
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_current_project(Arc::new(plain(&root)))
         .build();
     (tmp, root, ctx)
@@ -223,7 +222,7 @@ fn bug_text(status: &str, body: &str) -> String {
 async fn a_move_into_archive_keeps_the_fix_anchor_guard() {
     let bare = bug_text("fixed", "## Summary\n\nNo pointer here.\n");
     let (_tmp, root) = opted_in(&[(BUG, bare.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let text = refusal(mv(&ctx, "2026-11-27-example", BUG_ARCHIVED).await);
 
@@ -302,7 +301,7 @@ async fn a_move_response_has_no_id_fields() {
 #[tokio::test]
 async fn a_hex_id_is_refused_naming_the_field_and_the_key() {
     let (_tmp, root) = opted_in(&[(PLAN, PLAN_TEXT)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let text = refusal(mv(&ctx, "00000000000000a1", "docs/archive/x.md").await);
 
@@ -318,7 +317,7 @@ async fn a_hex_id_is_refused_naming_the_field_and_the_key() {
 #[tokio::test]
 async fn a_move_in_a_linked_worktree_changes_only_the_worktrees_file() {
     let (_tmp, main, wt, project) = linked_worktree(&[(PLAN, PLAN_TEXT), (CITER, CITER_TEXT)]);
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
 
     let out = mv(&ctx, "plan", "docs/archive/renamed.md").await.unwrap();
 
@@ -373,7 +372,7 @@ async fn refusals_name_no_absolute_path() {
 
     let (tmp, root) = opted_in(&[(PLAN, SPEC)]);
     let hex = "0123456789abcdef";
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let doc = |args: Value| {
         let ctx = &ctx;
         async move { Artifact.call(ctx, args).await }

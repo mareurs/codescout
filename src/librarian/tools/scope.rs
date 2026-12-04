@@ -1227,7 +1227,6 @@ mod tests {
     // mutation: drop `refuse_no_project` from `derived_members` and `derived_literal_all_members`.
     #[test]
     fn a_context_with_no_project_has_no_members_at_umbrella_scope() {
-        use crate::librarian::catalog::Catalog;
         use crate::librarian::tools::TestToolContextBuilder;
         use std::sync::Arc;
 
@@ -1235,7 +1234,7 @@ mod tests {
         let a = repo_at(&base.join("a"), true, &[]);
         let b = repo_at(&base.join("b"), true, &[]);
         let umbrellas = umbrella_ws(&[&a, &b]).umbrellas;
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_umbrellas(umbrellas.clone())
             .with_current_project(Arc::new(in_umbrella(&a, &a)))
             .build();
@@ -1244,7 +1243,7 @@ mod tests {
             derived_members(&ctx, Scope::Umbrella).unwrap().checkouts,
             vec![member(&a, &[""]), member(&b, &[""])]
         );
-        let no_project = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let no_project = TestToolContextBuilder::new()
             .with_umbrellas(umbrellas.clone())
             .build();
         let err = derived_members(&no_project, Scope::Umbrella).unwrap_err();
@@ -1261,7 +1260,6 @@ mod tests {
     // the empty-members refusal.
     #[test]
     fn derived_scope_for_read_is_one_check_for_every_scope() {
-        use crate::librarian::catalog::Catalog;
         use crate::librarian::tools::{
             derived_scope_for_read, DerivedScope, TestToolContextBuilder,
         };
@@ -1278,7 +1276,7 @@ mod tests {
             ..in_umbrella(root, root)
         };
         let build = |umbrella: bool| {
-            let mut builder = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            let mut builder = TestToolContextBuilder::new()
                 .with_umbrellas(umbrellas.clone())
                 .with_current_project(Arc::new(if umbrella {
                     in_umbrella(&a, &a)
@@ -1322,7 +1320,7 @@ mod tests {
         );
 
         // No member opted in: refused as an umbrella of such members is.
-        let only_c = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let only_c = TestToolContextBuilder::new()
             .with_root(Root {
                 name: "c".into(),
                 path: c.clone(),

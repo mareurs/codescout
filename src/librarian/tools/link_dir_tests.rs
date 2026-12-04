@@ -29,7 +29,6 @@ fn derived_repo_with_dir_link(link: &str) -> (TempDir, TempDir, std::path::PathB
     std::os::unix::fs::symlink(outside.path(), root.join(link)).unwrap();
     let ctx = crate::librarian::tools::testfixture::derived_ctx(
         crate::librarian::tools::testfixture::plain(&root),
-        &[],
     );
     (outside, tmp, root, ctx)
 }
@@ -62,7 +61,7 @@ fn export_ctx(root: &Path, path: &Path) -> (TempDir, ToolContext) {
         let id = catalog_row_in(cat, path);
         augmentation::upsert(cat, &aug_row(&id)).unwrap();
     });
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_root(Root {
             name: "r".into(),
             path: root.to_path_buf(),
@@ -80,10 +79,9 @@ fn not_indexed_refusal(_id: &str) -> String {
 
 /// A context over the opted-in checkout at `root` (a path, possibly reached through a link).
 fn derived_at(root: &Path) -> ToolContext {
-    crate::librarian::tools::testfixture::derived_ctx(
-        crate::librarian::tools::testfixture::plain(root),
-        &[],
-    )
+    crate::librarian::tools::testfixture::derived_ctx(crate::librarian::tools::testfixture::plain(
+        root,
+    ))
 }
 
 fn msg(e: &anyhow::Error) -> String {
@@ -116,7 +114,6 @@ async fn doc_update_still_writes_below_a_directory_link_that_stays_inside() {
     std::os::unix::fs::symlink(root.join("real"), root.join("alias")).unwrap();
     let ctx = crate::librarian::tools::testfixture::derived_ctx(
         crate::librarian::tools::testfixture::plain(&root),
-        &[],
     );
 
     update::call(&ctx, json!({"id": "x", "patch": {"status": "fixed"}}))
@@ -139,7 +136,6 @@ async fn doc_update_refuses_a_read_only_document_before_it_writes() {
     let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("docs/x.md", DOC)]);
     let ctx = crate::librarian::tools::testfixture::derived_ctx(
         crate::librarian::tools::testfixture::plain(&root),
-        &[],
     );
     let file = root.join("docs/x.md");
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
@@ -323,7 +319,7 @@ fn derived_tracker_declaring(declared: &str) -> (TempDir, std::path::PathBuf, To
     use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
     let text = tracker_declaring(declared);
     let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[("t.md", text.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let id = id_at(&root, "t.md");
     (tmp, root, ctx, id)
 }
@@ -554,7 +550,6 @@ async fn doc_augment_refuses_before_the_upsert_when_the_artifact_lives_behind_a_
     std::os::unix::fs::symlink(&s, root.join("sub")).unwrap();
     let ctx = crate::librarian::tools::testfixture::derived_ctx(
         crate::librarian::tools::testfixture::plain(&root),
-        &[],
     );
     let id = path_id(&root.join("sub/t.md"));
 
@@ -656,7 +651,7 @@ async fn append_entry_in_a_project_reached_through_a_link_allocates_an_id() {
     std::fs::create_dir_all(home.path().join(".git")).unwrap();
     let project = home.path().join("proj");
     std::os::unix::fs::symlink(&real, &project).unwrap();
-    let ctx = derived_ctx(plain(&project), &[]);
+    let ctx = derived_ctx(plain(&project));
 
     let out = super::append_entry::call(&ctx, json!({"id": "ledger", "id_prefix": "F"}))
         .await
@@ -691,7 +686,7 @@ async fn doc_augment_is_refused_and_leaves_the_sidecar_of_a_project_reached_thro
     std::fs::create_dir_all(home.path().join(".git")).unwrap();
     let project = home.path().join("proj");
     std::os::unix::fs::symlink(&real, &project).unwrap();
-    let ctx = derived_ctx(plain(&project), &[]);
+    let ctx = derived_ctx(plain(&project));
 
     let err = augment::call(&ctx, json!({"id": "t", "prompt": "NEW-PROMPT"}))
         .await
@@ -718,7 +713,6 @@ async fn a_note_event_writes_in_a_project_reached_through_a_link() {
     std::os::unix::fs::symlink(&real, &project).unwrap();
     let ctx = crate::librarian::tools::testfixture::derived_ctx(
         crate::librarian::tools::testfixture::plain(&project),
-        &[],
     );
 
     super::event_create::call(
@@ -754,7 +748,6 @@ async fn a_supersedes_link_writes_in_a_project_reached_through_a_link() {
     std::os::unix::fs::symlink(&real, &project).unwrap();
     let ctx = crate::librarian::tools::testfixture::derived_ctx(
         crate::librarian::tools::testfixture::plain(&project),
-        &[],
     );
 
     super::link::call(
@@ -785,7 +778,7 @@ async fn rekey_prefix_rewrites_a_ledger_in_a_project_reached_through_a_link() {
     std::fs::create_dir_all(home.path().join(".git")).unwrap();
     let project = home.path().join("proj");
     std::os::unix::fs::symlink(&real, &project).unwrap();
-    let ctx = derived_ctx(plain(&project), &[]);
+    let ctx = derived_ctx(plain(&project));
 
     super::rekey_prefix::call(
         &ctx,
@@ -863,7 +856,7 @@ async fn rekey_prefix_refuses_a_ledger_whose_declared_sidecar_leaves_the_repo_be
     let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("ledger.md", ledger)]);
     std::fs::create_dir_all(root.join("docs")).unwrap();
     std::os::unix::fs::symlink(outside.path(), root.join("docs/aug")).unwrap();
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     for force in [false, true] {
         let err = super::rekey_prefix::call(
@@ -924,7 +917,6 @@ mod door_table {
     fn create_ctx(root: &Path) -> ToolContext {
         crate::librarian::tools::testfixture::derived_ctx(
             crate::librarian::tools::testfixture::plain(root),
-            &[],
         )
     }
     fn ln(target: impl AsRef<Path>, link: &Path) {
@@ -1418,7 +1410,7 @@ mod door_table {
         git(&s);
         file(&s.join("docs/x.md"));
         ln("..", &pp.join("up"));
-        let ctx = derived_ctx(plain(&pp), &[]);
+        let ctx = derived_ctx(plain(&pp));
         let id = path_id(&pp.join("up/S/docs/x.md"));
 
         let mvd = mv::call(&ctx, json!({"id": id, "new_rel_path": "moved.md"})).await;
@@ -1534,7 +1526,7 @@ mod door_table {
             if mk_link {
                 ln("gone.yaml", &root.join("docs/augmentations/t.yaml"));
             }
-            let ctx = derived_ctx(plain(&root), &[]);
+            let ctx = derived_ctx(plain(&root));
 
             let preview = super::super::rekey_prefix::call(
                 &ctx,
@@ -1749,7 +1741,7 @@ mod door_table {
         opted_in_git(&p);
         git(&q);
         file(&q.join("docs/x.md"));
-        let ctx = derived_ctx(plain(&p), &[]);
+        let ctx = derived_ctx(plain(&p));
         let id = path_id(&p.join("../Q/docs/x.md"));
 
         let mvd = mv::call(&ctx, json!({"id": id, "new_rel_path": "stolen.md"})).await;
@@ -2131,7 +2123,7 @@ mod door_table {
         file(&q.join("docs/x.md"));
         std::fs::create_dir_all(w.join("Z")).unwrap();
         ln(q.join("docs"), &p.join("lq"));
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_root(Root {
                 name: "p".into(),
                 path: w.join("Z/../P"),
@@ -2171,7 +2163,6 @@ mod door_table {
                 abs_path: mono.join("pkg"),
                 ..crate::librarian::tools::testfixture::plain(&mono)
             },
-            &[],
         );
 
         let v = create::call(

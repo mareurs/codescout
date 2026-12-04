@@ -1315,8 +1315,7 @@ mod uncallable_tool_tests {
             main_root: None,
             umbrella: None,
         });
-        let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
-        let ctx = crate::librarian::tools::TestToolContextBuilder::new(cat)
+        let ctx = crate::librarian::tools::TestToolContextBuilder::new()
             .with_current_project(project)
             .build();
         (dir, ctx)

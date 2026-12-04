@@ -150,7 +150,7 @@ async fn committed_documents_the_old_catalog_lacks_are_listed_with_their_keys() 
         ("docs/notes.md", &notes),
         ("docs/Bad_Name.md", "# Bad name\n"),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let at = head_ms(&root);
 
     let v = found(&ctx, json!({})).await;
@@ -201,7 +201,7 @@ async fn find_derived_items_always_carry_key_and_rel_path() {
         (plain(&root), "project"),
         (subdirectory(&root, "docs/deep"), "repo"),
     ] {
-        let ctx = derived_ctx(project, &[]);
+        let ctx = derived_ctx(project);
         let v = found(&ctx, json!({"scope": scope})).await;
         let listed = rels(&v, &root);
         assert!(listed.contains(&"docs/deep/nested.md".to_owned()), "{v}");
@@ -233,7 +233,7 @@ async fn find_derived_items_always_carry_key_and_rel_path() {
 #[tokio::test]
 async fn find_derived_item_of_a_document_without_a_key_has_a_null_key() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN), ("docs/Bad_Name.md", "# Bad name\n")]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = found(&ctx, json!({})).await;
     let bad = item(&v, &root, "docs/Bad_Name.md");
@@ -254,7 +254,7 @@ async fn find_derived_rel_path_at_scope_umbrella_is_relative_to_the_items_repo()
     let beta = member(&base, "beta-dir", "beta", &[]);
     commit_at(&alpha, &[("docs/z.md", PLAN)], LATE);
     commit_at(&beta, &[("deep/er/a.md", PLAN)], LATE);
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta]);
 
     for scope in ["umbrella", "all"] {
         let v = found(&ctx, json!({"scope": scope})).await;
@@ -296,7 +296,7 @@ async fn find_derived_items_drop_id_only_where_the_key_addresses_the_document() 
         ("docs/PROGRESSIVE_DISCOVERABILITY.md", PLAN),
         ("docs/DEADBEEFCAFE1234.md", PLAN),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = found(&ctx, json!({})).await;
     assert_eq!(v["count"], 5, "{v}");
@@ -334,7 +334,7 @@ async fn find_derived_items_drop_id_only_where_the_key_addresses_the_document() 
     }
 
     // The other holder is outside the project: the key is still shared in the checkout.
-    let ctx = derived_ctx(subdirectory(&root, "docs/manual"), &[]);
+    let ctx = derived_ctx(subdirectory(&root, "docs/manual"));
     let v = found(&ctx, json!({})).await;
     assert_eq!(rels(&v, &root), ["docs/manual/src/agents/cursor.md"], "{v}");
     assert_eq!(
@@ -358,7 +358,7 @@ async fn find_derived_at_scope_umbrella_keeps_id_on_items_of_another_repository(
         "beta",
         &[("docs/b.md", PLAN), ("notes/a.md", PLAN)],
     );
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta]);
 
     for scope in ["umbrella", "all"] {
         let v = found(&ctx, json!({"scope": scope})).await;
@@ -394,7 +394,7 @@ async fn find_derived_at_scope_umbrella_drops_id_on_items_of_the_sessions_own_re
         ],
     );
     let beta = member(&base, "beta-dir", "beta", &[("notes/a.md", PLAN)]);
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta]);
 
     for scope in ["umbrella", "all"] {
         let v = found(&ctx, json!({"scope": scope})).await;
@@ -444,7 +444,7 @@ async fn find_derived_in_a_linked_worktree_session_at_umbrella_scope_follows_the
         umbrella: Some("u".into()),
         ..project
     };
-    let ctx = umbrella_ctx(project, &[&main, &beta], &[]);
+    let ctx = umbrella_ctx(project, &[&main, &beta]);
 
     let v = found(&ctx, json!({"scope": "umbrella"})).await;
     for rel in ["docs/a.md", "docs/w.md"] {
@@ -469,7 +469,7 @@ async fn find_derived_claim_hint_names_references() {
         ("docs/Two_Bug.md", &open),
         ("docs/held.md", &md("bug", "taken", "H", "")),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = found(&ctx, json!({"kind": "bug"})).await;
     let mut unclaimed: Vec<String> = v["hints"]["claimable"]["unclaimed"]
@@ -489,7 +489,7 @@ async fn find_derived_claim_hint_names_references() {
 #[tokio::test]
 async fn a_working_tree_status_edit_is_seen_by_the_filter() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     std::fs::write(
         root.join("docs/plan.md"),
         PLAN.replace("status: active", "status: done"),
@@ -537,7 +537,7 @@ async fn archived_documents_are_hidden_unless_asked_for() {
     let active = md("spec", "active", "Live", "");
     let archived = md("spec", "archived", "Old", "");
     let (_tmp, root) = opted_in(&[("docs/a.md", &active), ("docs/b.md", &archived)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = found(&ctx, json!({})).await;
     assert_eq!(rels(&v, &root), ["docs/a.md"], "{v}");
@@ -573,7 +573,7 @@ async fn hidden_archived_counts_the_derived_documents() {
         ("docs/b.md", &live),
         ("docs/n.md", &note),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     // Archived in the working tree only.
     std::fs::write(
         root.join("docs/b.md"),
@@ -609,7 +609,7 @@ async fn tags_contains_and_in_mean_membership() {
     let b = md("spec", "active", "B", "tags: [y]\n");
     let c = md("spec", "active", "C", "");
     let (_tmp, root) = opted_in(&[("docs/a.md", &a), ("docs/b.md", &b), ("docs/c.md", &c)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     for (filter, want) in [
         (json!({"tags": {"contains": "x"}}), vec!["docs/a.md"]),
@@ -641,7 +641,7 @@ async fn rel_path_filters_match_and_a_range_op_has_the_old_message_and_the_deriv
         ("docs/b.md", &doc),
         ("notes/docs/plans/c.md", &doc),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = found(
         &ctx,
@@ -685,7 +685,7 @@ async fn rel_path_filters_match_and_a_range_op_has_the_old_message_and_the_deriv
 
     // An empty page with a `rel_path` filter scans no disk and so never names `reindex`.
     let empty = json!({"and": [{"rel_path": {"contains": "plans/"}}, {"kind": {"eq": "nothing"}}]});
-    let named = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let named = TestToolContextBuilder::new()
         .with_root(Root {
             name: "checkout".into(),
             path: root.clone(),
@@ -699,7 +699,7 @@ async fn rel_path_filters_match_and_a_range_op_has_the_old_message_and_the_deriv
 #[tokio::test]
 async fn an_unknown_field_is_refused_and_key_is_accepted() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN), ("docs/other.md", PLAN)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let unknown = json!({"nope": {"eq": 1}});
     let e = find(&ctx, json!({"filter": unknown})).await.unwrap_err();
@@ -738,7 +738,7 @@ async fn an_unknown_field_is_refused_and_key_is_accepted() {
 #[tokio::test]
 async fn a_malformed_filter_is_refused_with_no_document_in_scope() {
     let (_tmp, root) = opted_in(&[]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     assert_eq!(
         found(&ctx, json!({"include_archived": true})).await["count"],
         0,
@@ -783,7 +783,7 @@ async fn equal_times_page_by_rel_path_and_pages_are_disjoint() {
     // path sorts before every other.
     std::fs::write(root.join("docs/e.md"), doc.replace("title: D", "title: E")).unwrap();
     std::fs::write(root.join("docs/a-new.md"), &doc).unwrap();
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let want = [
         "docs/e.md",
@@ -836,7 +836,7 @@ async fn a_subdirectory_project_lists_only_its_own_documents() {
         main_root: None,
         umbrella: None,
     };
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
 
     let v = found(&ctx, json!({})).await;
     assert_eq!(rels(&v, &root), ["sub/docs/a.md"], "{v}");
@@ -871,7 +871,7 @@ async fn a_worktree_session_lists_its_own_checkout() {
         ("docs/gone.md", PLAN),
         ("docs/Keyless_Doc.md", PLAN),
     ]);
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
     std::fs::write(
         wt.join("docs/plan.md"),
         PLAN.replace("title: Plan A", "title: Worktree"),
@@ -906,7 +906,7 @@ async fn a_worktree_session_lists_its_own_checkout() {
 #[tokio::test]
 async fn a_structured_find_reads_the_index_and_scope_repo_reads_the_whole_checkout() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = found(&ctx, json!({})).await;
     assert_eq!(v["items"][0]["title"], "Plan A", "{v}");
@@ -944,7 +944,7 @@ async fn find_augmented_true_filters_on_the_sidecar() {
         ),
         ("docs/b.md", PLAN),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = found(&ctx, json!({"augmented": true})).await;
     assert_eq!(rels(&v, &root), ["docs/z.md"], "{v}");
@@ -993,7 +993,7 @@ async fn a_cold_call_summary_counts_the_derived_documents() {
         ("docs/old.md", &archived),
         ("docs/augmentations/old.yaml", "prompt: P\n"),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = found(&ctx, json!({})).await;
     assert_eq!(
@@ -1010,7 +1010,7 @@ async fn more_in_scope_counts_the_derived_total() {
         ("docs/b.md", PLAN),
         ("docs/c.md", PLAN),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = found(&ctx, json!({"limit": 2})).await;
     assert_eq!(v["count"], 2, "{v}");
@@ -1044,7 +1044,7 @@ async fn find_scope_repo_lists_the_whole_checkout_not_just_the_project_subdirect
         ("sub-x/b.md", &doc),
         ("top.md", &doc),
     ]);
-    let ctx = derived_ctx(subdirectory(&root, "sub"), &[]);
+    let ctx = derived_ctx(subdirectory(&root, "sub"));
     std::fs::write(root.join("new.md"), md("note", "open", "New", "")).unwrap();
 
     let v = found(&ctx, json!({"scope": "repo"})).await;
@@ -1099,7 +1099,7 @@ async fn find_more_in_repo_at_project_scope_is_the_count_scope_repo_delivers() {
         ("other/old.md", &archived),
         ("top.md", &spec),
     ]);
-    let ctx = derived_ctx(subdirectory(&root, "sub"), &[]);
+    let ctx = derived_ctx(subdirectory(&root, "sub"));
 
     for (args, in_project, more) in [
         (json!({}), 2, Some(3)),
@@ -1172,7 +1172,7 @@ async fn find_scope_repo_in_a_linked_worktree_counts_no_main_twins() {
         abs_path: wt.join("sub"),
         ..project
     };
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
     std::fs::remove_file(wt.join("other/c.md")).unwrap();
     std::fs::write(wt.join("other/d.md"), PLAN).unwrap();
 
@@ -1223,7 +1223,7 @@ async fn find_scope_repo_on_a_checkout_that_is_a_bare_repository_is_refused_as_a
         git2::Repository::open(&bare).unwrap().is_bare(),
         "precondition: a bare repository"
     );
-    let ctx = derived_ctx(plain(&bare), &[]);
+    let ctx = derived_ctx(plain(&bare));
 
     for scope in ["repo", "project"] {
         let e = find(&ctx, json!({"scope": scope})).await.unwrap_err();
@@ -1294,7 +1294,7 @@ async fn filters_agree_with_the_sql_path_where_parity_is_intended() {
         })
         .collect();
     assert_eq!(rows.len(), 5, "precondition: five documents");
-    let derived = derived_ctx(plain(&root), &[]);
+    let derived = derived_ctx(plain(&root));
     let old = Catalog::open_in_memory().unwrap();
     for row in &rows {
         artifact::upsert(&old, row).unwrap();
@@ -1511,27 +1511,18 @@ pub(crate) fn in_umbrella(root: &Path) -> CurrentProject {
 }
 
 /// A context for `project` whose workspace declares the umbrella `u` of `members` (each also a
-/// catalog root), its old catalog holding `rows`.
-pub(crate) fn umbrella_ctx(
-    project: CurrentProject,
-    members: &[&Path],
-    rows: &[ArtifactRow],
-) -> ToolContext {
-    umbrella_ctx_with(project, members, rows, None)
+/// root).
+pub(crate) fn umbrella_ctx(project: CurrentProject, members: &[&Path]) -> ToolContext {
+    umbrella_ctx_with(project, members, None)
 }
 
 /// [`umbrella_ctx`] with the project's `tool_timeout_secs` set (`None`: the default).
 pub(crate) fn umbrella_ctx_with(
     project: CurrentProject,
     members: &[&Path],
-    rows: &[ArtifactRow],
     tool_timeout_secs: Option<u64>,
 ) -> ToolContext {
-    let cat = Catalog::open_in_memory().unwrap();
-    for row in rows {
-        artifact::upsert(&cat, row).unwrap();
-    }
-    let mut builder = TestToolContextBuilder::new(cat)
+    let mut builder = TestToolContextBuilder::new()
         .with_umbrellas(vec![crate::librarian::workspace::Umbrella {
             name: "u".into(),
             members: members.iter().map(|m| m.to_path_buf()).collect(),
@@ -1594,7 +1585,7 @@ async fn find_scope_umbrella_merges_checkouts_in_the_total_order_with_repo_on_ea
     commit_at(&alpha, &[("docs/old.md", PLAN)], LATE - 100);
     commit_at(&beta, &[("docs/a.md", PLAN)], LATE);
     std::fs::write(beta.join("docs/u.md"), PLAN).unwrap();
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta]);
 
     let v = found(&ctx, json!({"scope": "umbrella"})).await;
     assert_eq!(
@@ -1654,7 +1645,7 @@ async fn an_umbrella_find_skips_a_member_that_has_not_opted_in_and_names_it() {
     let alpha = member(&base, "alpha", "alpha", &[("docs/plan.md", PLAN)]);
     let beta = member(&base, "beta-dir", "beta", &[("docs/b.md", PLAN)]);
     let gamma = member_not_opted_in(&base, "gamma-dir", "gamma");
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta, &gamma], &[]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta, &gamma]);
 
     for scope in ["umbrella", "all"] {
         let v = found(&ctx, json!({"scope": scope})).await;
@@ -1703,7 +1694,7 @@ async fn an_umbrella_of_unopted_members_refuses() {
     let gamma = member_not_opted_in(&base, "gamma-dir", "gamma");
     let notes = base.join("notes");
     std::fs::create_dir_all(&notes).unwrap();
-    let ctx = umbrella_ctx(in_umbrella(&beta), &[&beta, &gamma, &notes], &[]);
+    let ctx = umbrella_ctx(in_umbrella(&beta), &[&beta, &gamma, &notes]);
 
     for (scope, args) in [
         ("umbrella", json!({"scope": "umbrella"})),
@@ -1747,7 +1738,7 @@ async fn an_umbrella_whose_only_member_is_a_non_git_parent_of_the_opted_in_check
     let base = base_of(&tmp);
     let alpha = member(&base, "alpha", "alpha", &[("docs/plan.md", PLAN)]);
     let parent_name = base.file_name().unwrap().to_string_lossy().into_owned();
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&base], &[]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&base]);
     assert!(
         derived_checkout(&ctx).unwrap().is_some(),
         "precondition: the session's own checkout has opted in"
@@ -1784,7 +1775,7 @@ async fn a_member_with_no_git_is_named_as_not_a_git_repository() {
     let notes = base.join("notes");
     std::fs::create_dir_all(notes.join("docs")).unwrap();
     std::fs::write(notes.join("docs/n.md"), PLAN).unwrap();
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta, &notes], &[]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta, &notes]);
 
     let v = found(&ctx, json!({"scope": "umbrella"})).await;
     assert_eq!(
@@ -1855,7 +1846,7 @@ async fn find_with_a_pending_member_is_partial_and_names_it() {
     commit_at(&slow, &[("docs/s.md", PLAN)], LATE - 10);
     open_fresh(&alpha).unwrap();
     // 4 s: a budget of 2 s, ample for the current index of `alpha`.
-    let ctx = umbrella_ctx_with(in_umbrella(&alpha), &[&alpha, &slow], &[], Some(4));
+    let ctx = umbrella_ctx_with(in_umbrella(&alpha), &[&alpha, &slow], Some(4));
 
     let started = std::time::Instant::now();
     let v = super::MEMBER_OPENER
@@ -1909,7 +1900,7 @@ async fn find_with_a_failed_member_is_partial_and_names_it_with_its_message() {
     let alpha = member(&base, "alpha", "alpha", &[("docs/plan.md", PLAN)]);
     let beta = member(&base, "beta", "beta", &[("docs/b.md", PLAN)]);
     crate::librarian::tools::testfixture::break_derived_index(&beta);
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta]);
 
     let v = found(&ctx, json!({"scope": "umbrella"})).await;
     assert_eq!(repo_paths(&v), [at("alpha", "docs/plan.md")], "{v}");
@@ -1946,7 +1937,7 @@ async fn find_offset_and_limit_page_over_the_merged_order() {
     commit_at(&alpha, &[("docs/a1.md", PLAN)], LATE - 10);
     commit_at(&beta, &[("docs/b2.md", PLAN)], LATE - 40);
     commit_at(&beta, &[("docs/b1.md", PLAN)], LATE - 20);
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta]);
 
     let v = found(&ctx, json!({"scope": "umbrella", "offset": 1, "limit": 2})).await;
     assert_eq!(
@@ -1989,7 +1980,7 @@ async fn find_hidden_archived_counts_over_every_answering_member() {
             ("docs/z.md", PLAN),
         ],
     );
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta]);
 
     let v = found(&ctx, json!({"scope": "umbrella"})).await;
     assert_eq!(v["count"], 2, "{v}");
@@ -2013,7 +2004,7 @@ async fn find_scope_all_aliases_umbrella_and_is_refused_without_one_as_today() {
     // Fixed times, `alpha`'s the later: the merged order is the times', not the wall clock's.
     commit_at(&alpha, &[("docs/plan.md", PLAN)], LATE);
     commit_at(&beta, &[("docs/b.md", PLAN)], LATE - 10);
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta]);
 
     let v = found(&ctx, json!({"scope": "all"})).await;
     assert_eq!(v["scope"]["applied"], "umbrella", "{v}");
@@ -2023,7 +2014,7 @@ async fn find_scope_all_aliases_umbrella_and_is_refused_without_one_as_today() {
         "{v}"
     );
 
-    let ctx = umbrella_ctx(plain(&alpha), &[&alpha, &beta], &[]);
+    let ctx = umbrella_ctx(plain(&alpha), &[&alpha, &beta]);
     let e = find(&ctx, json!({"scope": "all"})).await.unwrap_err();
     assert!(
         e.downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
@@ -2057,7 +2048,7 @@ async fn find_scope_umbrella_in_a_linked_worktree_reads_its_own_checkout_with_th
         umbrella: Some("u".into()),
         ..project
     };
-    let ctx = umbrella_ctx(project, &[&main, &beta], &[]);
+    let ctx = umbrella_ctx(project, &[&main, &beta]);
 
     let v = found(&ctx, json!({"scope": "umbrella"})).await;
     let mut got = repo_paths(&v);
@@ -2100,7 +2091,7 @@ async fn find_scope_umbrella_keeps_only_the_documents_under_a_subdirectory_membe
         abs_path: alpha.join("sub"),
         ..in_umbrella(&alpha)
     };
-    let ctx = umbrella_ctx(project, &[&alpha.join("sub"), &beta], &[]);
+    let ctx = umbrella_ctx(project, &[&alpha.join("sub"), &beta]);
 
     let v = found(&ctx, json!({"scope": "umbrella"})).await;
     let mut got = repo_paths(&v);
@@ -2134,7 +2125,7 @@ fn three_member_umbrella(tmp: &tempfile::TempDir, project_in_umbrella: bool) -> 
     } else {
         plain(&alpha)
     };
-    umbrella_ctx(project, &[&alpha, &beta, &gamma], &[])
+    umbrella_ctx(project, &[&alpha, &beta, &gamma])
 }
 
 /// The widening hints the derived path does not give.
@@ -2255,7 +2246,7 @@ async fn widen_to_umbrella_counts_a_member_that_has_not_opted_in() {
     let gamma = member_not_opted_in(&base, "gamma", "gamma");
     let notes = base.join("notes");
     std::fs::create_dir_all(&notes).unwrap();
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta, &gamma, &notes], &[]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta, &gamma, &notes]);
 
     let v = found(&ctx, json!({})).await;
     assert_eq!(v["count"], 1, "{v}");
@@ -2275,7 +2266,7 @@ async fn widen_to_umbrella_survives_a_sibling_repository_git_cannot_read() {
     let gamma = member(&base, "gamma", "gamma", &[("docs/g.md", PLAN)]);
     let broken = member(&base, "broken", "broken", &[("docs/x.md", PLAN)]);
     std::fs::write(broken.join(".git/HEAD"), "not a reference\n").unwrap();
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta, &gamma, &broken], &[]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta, &gamma, &broken]);
 
     // The fixture is broken in the way that matters: the umbrella call, which reads every member's
     // opt-in, is refused.
@@ -2304,7 +2295,7 @@ async fn an_umbrella_find_refusal_for_a_member_git_cannot_read_names_that_member
     let alpha = member(&base, "alpha", "alpha", &[("docs/a.md", PLAN)]);
     let broken = member(&base, "broken", "broken", &[("docs/x.md", PLAN)]);
     std::fs::write(broken.join(".git/HEAD"), "not a reference\n").unwrap();
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &broken], &[]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &broken]);
 
     let e = find(&ctx, json!({"scope": "umbrella"})).await.unwrap_err();
     assert!(
@@ -2340,7 +2331,7 @@ fn embedder_without_store(
     Arc<crate::librarian::embedding::test_support::CountingEmbedder>,
 ) {
     let embedder = crate::librarian::embedding::test_support::CountingEmbedder::new(768);
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_root(Root {
             name: "r".into(),
             path: root.to_path_buf(),
@@ -2383,7 +2374,7 @@ async fn find_semantic_without_a_vector_store_refuses_with_the_backend_text() {
 async fn find_semantic_with_an_unreachable_backend_is_the_recoverable_backend_refusal() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
     let embedder = crate::librarian::embedding::test_support::CountingEmbedder::new(768);
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_root(Root {
             name: "r".into(),
             path: root.clone(),
@@ -2421,7 +2412,7 @@ fn embedder_with_factory(
     factory: Arc<dyn crate::librarian::derived_vectors::DerivedVectorsFactory>,
 ) -> ToolContext {
     let embedder = crate::librarian::embedding::test_support::CountingEmbedder::new(768);
-    TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    TestToolContextBuilder::new()
         .with_root(Root {
             name: "r".into(),
             path: root.to_path_buf(),
@@ -2526,7 +2517,7 @@ async fn find_semantic_at_umbrella_scope_with_every_backend_unreachable_is_the_b
     ];
 
     for (cause, factory) in factories {
-        let mut ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[]);
+        let mut ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta]);
         ctx.embedding = Some(Arc::new(
             crate::librarian::embedding::EmbeddingService::new(
                 crate::librarian::embedding::test_support::CountingEmbedder::new(768),
@@ -2552,7 +2543,7 @@ async fn find_semantic_at_umbrella_scope_with_every_backend_unreachable_is_the_b
 #[tokio::test]
 async fn semantic_without_embedder_is_recoverable() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let e = find(&ctx, json!({"semantic": "some query"}))
         .await
@@ -2578,7 +2569,7 @@ async fn repairs_inverted_filter_and_notes_correction() {
         ("docs/a.md", &md("spec", "active", "or-tools guide", "")),
         ("docs/b.md", &md("spec", "active", "unrelated", "")),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = found(
         &ctx,
@@ -2605,7 +2596,7 @@ async fn lifts_top_level_rel_path_into_a_contains_filter() {
         ("docs/open-issue-work-queue.md", &doc),
         ("docs/tracker-hygiene-log.md", &doc),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = found(&ctx, json!({"rel_path": "open-issue-work-queue.md"})).await;
 
@@ -2626,7 +2617,7 @@ async fn lifted_rel_path_combines_with_an_explicit_filter() {
         ("docs/open-issue-work-queue.md", &doc),
         ("docs/open-issue-archive.md", &doc),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let both = found(
         &ctx,
@@ -2663,7 +2654,7 @@ async fn a_bug_page_carries_the_claim_and_release_calls_through_the_real_call_pa
         ),
         ("docs/spec.md", &md("spec", "active", "S", "")),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = found(&ctx, json!({"kind": "bug"})).await;
     assert_eq!(v["count"].as_u64(), Some(1), "{v}");
@@ -2699,7 +2690,7 @@ async fn a_bug_page_carries_the_claim_and_release_calls_through_the_real_call_pa
 #[tokio::test]
 async fn clamps_oversized_limit() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = found(&ctx, json!({"limit": 10_000_000})).await;
 
@@ -2712,7 +2703,7 @@ async fn clamps_oversized_limit() {
 #[tokio::test]
 async fn no_more_in_scope_when_page_holds_everything() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = found(&ctx, json!({})).await;
 
@@ -2735,7 +2726,7 @@ async fn the_kind_and_status_shortcuts_combine_with_filter_by_and() {
         ("docs/spec-draft.md", &md("spec", "draft", "SD", "")),
         ("docs/plan-active.md", &md("plan", "active", "PA", "")),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let sorted = |v: &Value| {
         let mut r = rels(v, &root);
         r.sort();
@@ -2767,7 +2758,7 @@ async fn the_kind_and_status_shortcuts_combine_with_filter_by_and() {
 #[tokio::test]
 async fn a_plain_filter_query_carries_no_distance() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = found(&ctx, json!({"filter": {"key": {"eq": "plan"}}})).await;
 
@@ -2781,7 +2772,7 @@ async fn a_plain_filter_query_carries_no_distance() {
 #[tokio::test]
 async fn find_with_kind_filter_omits_the_index_summary() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = found(&ctx, json!({"kind": "spec"})).await;
 
@@ -2794,7 +2785,7 @@ async fn find_with_kind_filter_omits_the_index_summary() {
 #[tokio::test]
 async fn augmented_true_with_no_augmentations_still_reports_scope_and_says_so() {
     let (_tmp, root) = opted_in(&[("docs/a.md", PLAN), ("docs/b.md", PLAN)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = found(&ctx, json!({"augmented": true})).await;
 
@@ -2830,7 +2821,7 @@ async fn result_rows_surface_entry_collection_for_augmented_artifacts() {
         ("docs/prose.md", &prose),
         ("docs/augmentations/prose.yaml", "prompt: p\n"),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = found(&ctx, json!({})).await;
 
@@ -2854,7 +2845,7 @@ async fn result_rows_surface_entry_collection_for_augmented_artifacts() {
 async fn a_main_checkout_find_never_lists_a_linked_worktrees_documents() {
     let (_tmp, main, wt, _project) = linked_worktree(&[("docs/a.md", PLAN)]);
     std::fs::write(wt.join("docs/only-in-the-worktree.md"), PLAN).unwrap();
-    let ctx = derived_ctx(plain(&main), &[]);
+    let ctx = derived_ctx(plain(&main));
 
     let v = found(&ctx, json!({"scope": "repo"})).await;
 

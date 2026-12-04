@@ -670,7 +670,6 @@ mod tests {
 
     use serde_json::{json, Value};
 
-    use crate::librarian::catalog::Catalog;
     use crate::librarian::current_project::CurrentProject;
     use crate::librarian::derived::reader::open_fresh;
     use crate::librarian::derived::testkit::{committed_checkout, opted_in};
@@ -804,7 +803,7 @@ mod tests {
         project: CurrentProject,
         store: Option<Arc<dyn DerivedVectorStore>>,
     ) -> ToolContext {
-        let mut b = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let mut b = TestToolContextBuilder::new()
             .with_root(Root {
                 name: "r".into(),
                 path: project.git_root.clone(),
@@ -1520,7 +1519,7 @@ mod tests {
         stores: Option<Vec<Arc<dyn DerivedVectorStore>>>,
         tool_timeout_secs: Option<u64>,
     ) -> ToolContext {
-        let mut b = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let mut b = TestToolContextBuilder::new()
             .with_umbrellas(vec![Umbrella {
                 name: "u".into(),
                 members: roots.to_vec(),

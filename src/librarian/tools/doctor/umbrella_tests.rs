@@ -7,7 +7,6 @@ use super::*;
 use crate::librarian::derived::guard::IGNORE_LINE;
 use crate::librarian::derived::reader::{open_fresh, Fresh};
 use crate::librarian::derived::testkit::{committed_checkout, git, linked_worktree};
-use crate::librarian::preview::row::TestArtifactRowBuilder;
 use crate::librarian::tools::doc_ref::OldIds;
 use crate::librarian::tools::find_derived::find_derived_tests::{
     base_of, in_umbrella, member, member_not_opted_in, umbrella_ctx, umbrella_ctx_with,
@@ -126,7 +125,7 @@ async fn doctor_scope_project_corpus_is_the_sessions_checkout() {
     let base = base_of(&tmp);
     let alpha = member(&base, "alpha", "alpha", &[("docs/notes/fence.md", FENCE)]);
     let sib = member(&base, "sib", "sib", &[("docs/notes/sib-fence.md", FENCE)]);
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib]);
 
     let report = call(&ctx, json!({"scope": "project"})).await.unwrap();
 
@@ -183,7 +182,7 @@ async fn doctor_scope_repo_corpus_is_every_checkout_of_the_repository() {
     )
     .unwrap();
     assert_eq!(project.main_root.as_deref(), Some(main.as_path()));
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
 
     let report = call(&ctx, json!({"scope": "repo"})).await.unwrap();
 
@@ -216,7 +215,7 @@ async fn doctor_scope_umbrella_corpus_is_every_member() {
     let base = base_of(&tmp);
     let alpha = member(&base, "alpha", "alpha", &[("docs/notes/fence.md", FENCE)]);
     let sib = member(&base, "sib", "sib", &[("docs/notes/sib-fence.md", FENCE)]);
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib]);
 
     let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
 
@@ -248,7 +247,7 @@ async fn doctor_scope_umbrella_corpus_is_every_member() {
 async fn doctor_in_a_linked_worktree_scope_project_corpus_adds_the_main_checkout() {
     let (_tmp, main, _wt, project) = linked_worktree(&[("docs/notes/fence.md", FENCE)]);
     commit_in(&main, &[("docs/notes/main-only.md", FENCE)]);
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
 
     let report = call(&ctx, json!({})).await.unwrap();
 
@@ -288,7 +287,7 @@ async fn a_tracked_home_is_judged_in_the_citing_records_own_checkout() {
     std::fs::create_dir_all(wt.join("docs/issues")).unwrap();
     std::fs::write(wt.join(BUG), &bug).unwrap();
     std::fs::write(wt.join(HOME), doc("plan", "done", "Home", "", "Done.\n")).unwrap();
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
 
     let report = call(&ctx, json!({})).await.unwrap();
 
@@ -304,12 +303,11 @@ async fn a_tracked_home_is_judged_in_the_citing_records_own_checkout() {
     );
 }
 
-/// E4d-R16: a member that has opted in is served from its index (an old-catalog row of it is
-/// replaced, and its index-only document is reported by key and checkout), and a member that has
-/// not is `not_opted_in` in `served` (E7e-1; its row keeps the old naming in the scans that still
-/// read the old catalog). The call does not fall back whole, as `find` does.
-// mutation: send the whole call to the old catalog when one member has not opted in; leave the
-// old-catalog member out of `served`; keep the opted-in member's catalog row beside its document.
+/// E4d-R16: a member that has opted in is served from its index (its index-only document is
+/// reported by key and checkout), and a member that has not is `not_opted_in` in `served` and
+/// read by no check (E7e-1), though its file is on disk. The call does not fall back whole, as
+/// `find` does.
+// mutation: leave the member that has not opted in out of `served`; read its files.
 #[tokio::test]
 async fn doctor_umbrella_serves_each_member_from_its_own_store_and_says_so() {
     let tmp = tempfile::tempdir().unwrap();
@@ -319,15 +317,7 @@ async fn doctor_umbrella_serves_each_member_from_its_own_store_and_says_so() {
     let osib = member_not_opted_in(&base, "osib", "osib");
     std::fs::create_dir_all(osib.join("docs/notes")).unwrap();
     std::fs::write(osib.join("docs/notes/o-fence.md"), FENCE).unwrap();
-    let catalog = [
-        TestArtifactRowBuilder::new("00000000000000c1")
-            .with_abs_path(osib.join("docs/notes/o-fence.md"))
-            .build(),
-        TestArtifactRowBuilder::new("00000000000000d1")
-            .with_abs_path(dsib.join("docs/notes/d-fence.md"))
-            .build(),
-    ];
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &dsib, &osib], &catalog);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &dsib, &osib]);
 
     let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
 
@@ -340,7 +330,7 @@ async fn doctor_umbrella_serves_each_member_from_its_own_store_and_says_so() {
         ])
     );
     let o_fence = osib.join("docs/notes/o-fence.md").display().to_string();
-    // E7e-1: the old row of `osib` (an unterminated fence on disk) is read by no check.
+    // E7e-1: the unterminated fence of `osib`, on disk, is read by no check.
     assert_eq!(
         located(&report, "unterminated_fence"),
         pairs(&[
@@ -352,15 +342,7 @@ async fn doctor_umbrella_serves_each_member_from_its_own_store_and_says_so() {
     let fences = rows(&report, "unterminated_fence");
     assert!(
         fences.iter().all(|v| v["path"] != o_fence.as_str()),
-        "no finding is read from the old row of a member that has not opted in: {fences:?}"
-    );
-    assert!(
-        !report.to_string().contains("00000000000000c1"),
-        "{report:#}"
-    );
-    assert!(
-        !report.to_string().contains("00000000000000d1"),
-        "the opted-in member's catalog row is replaced by its document: {report:#}"
+        "no finding is read from a member that has not opted in: {fences:?}"
     );
 }
 
@@ -399,7 +381,6 @@ async fn doctor_umbrella_reports_a_pending_and_a_failed_member() {
     let ctx = umbrella_ctx_with(
         in_umbrella(&alpha),
         &[&alpha, &broken, &badgit, &slow],
-        &[],
         Some(2),
     );
 
@@ -459,7 +440,7 @@ async fn doctor_umbrella_reports_a_pending_and_a_failed_member() {
 /// fence (`unterminated_fence` if its documents were read). Only `alpha`'s reaches the report.
 // mutation: read a pending or failed member's documents again; drop it from `served`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn doctor_names_a_pending_and_a_failed_member_and_reads_none_of_their_rows() {
+async fn doctor_names_a_pending_and_a_failed_member_and_reads_none_of_their_documents() {
     let tmp = tempfile::tempdir().unwrap();
     let base = base_of(&tmp);
     let fence = [("docs/notes/fence.md", FENCE)];
@@ -473,7 +454,7 @@ async fn doctor_names_a_pending_and_a_failed_member_and_reads_none_of_their_rows
     let slow = member(&base, "slow", "slow", &fence);
     open_fresh(&alpha).unwrap();
     // 2 s: a fan-out budget of 1 s.
-    let ctx = umbrella_ctx_with(in_umbrella(&alpha), &[&alpha, &badgit, &slow], &[], Some(2));
+    let ctx = umbrella_ctx_with(in_umbrella(&alpha), &[&alpha, &badgit, &slow], Some(2));
 
     let report = crate::librarian::tools::find_derived::MEMBER_OPENER
         .scope(open_slowly, call(&ctx, json!({"scope": "umbrella"})))
@@ -521,7 +502,7 @@ async fn a_checkout_that_has_not_opted_in_is_in_served_and_not_in_not_run() {
         &[("docs/a/dup.md", KEY_DOC), ("docs/b/dup.md", KEY_DOC)],
     );
     let osib = member_not_opted_in(&base, "osib", "osib");
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &osib], &[]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &osib]);
 
     let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
 
@@ -573,7 +554,7 @@ async fn doctor_umbrella_runs_the_key_checks_per_checkout() {
         "sib",
         &[("docs/a/twin.md", KEY_DOC), ("docs/b/twin.md", KEY_DOC)],
     );
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib]);
 
     let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
 
@@ -609,7 +590,7 @@ async fn doctor_umbrella_runs_the_key_checks_per_checkout() {
 /// is owned (not `cited_prefix_with_no_definer`), and an entry the session defines that only a
 /// sibling's documents cite is exposed (`entry_cited_from_outside_but_undeclared`). The control,
 /// the same session in an umbrella without the sibling, shows the fixture makes the first fire
-/// and keeps the second below the floor. None of the sibling's documents is in the old catalog.
+/// and keeps the second below the floor.
 // mutation: narrow the exposure corpus to the requested scope (read no umbrella member at
 // `scope=project`).
 #[tokio::test]
@@ -652,18 +633,15 @@ async fn the_validity_exposure_counts_citations_across_the_umbrella() {
         .map(|(r, t)| (r.as_str(), t.as_str()))
         .collect();
     let sib = member(&base, "sib", "sib", &refs);
-    let ledger_row = [TestArtifactRowBuilder::new("00000000000000e1")
-        .with_abs_path(alpha.join("docs/trackers/x.md"))
-        .build()];
 
     let across = call(
-        &umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &ledger_row),
+        &umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib]),
         json!({"scope": "project"}),
     )
     .await
     .unwrap();
     let alone = call(
-        &umbrella_ctx(in_umbrella(&alpha), &[&alpha], &ledger_row),
+        &umbrella_ctx(in_umbrella(&alpha), &[&alpha]),
         json!({"scope": "project"}),
     )
     .await
@@ -689,11 +667,11 @@ async fn the_validity_exposure_counts_citations_across_the_umbrella() {
     );
 }
 
-/// Review t3bm3: a document only the derived index holds is priced like any other, so it reaches
-/// the validity checks (29-31) and is not counted as withheld below the floor.
-// mutation: price the exposure from the old catalog alone on the derived path.
+/// Review t3bm3: a document of the derived index is priced like any other, so it reaches the
+/// validity checks (29-31) and is not counted as withheld below the floor.
+// mutation: count the document as withheld below the exposure floor.
 #[tokio::test]
-async fn an_index_only_document_reaches_the_validity_checks() {
+async fn a_derived_document_reaches_the_validity_checks() {
     let ledger = doc(
         "tracker",
         "active",
@@ -711,7 +689,7 @@ async fn an_index_only_document_reaches_the_validity_checks() {
         .map(|(r, t)| (r.as_str(), t.as_str()))
         .collect();
     let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&refs);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let report = call(&ctx, json!({})).await.unwrap();
 
@@ -753,7 +731,7 @@ async fn a_worktree_and_its_main_checkout_each_price_their_own_entries() {
         .map(|(r, t)| (r.as_str(), t.as_str()))
         .collect();
     let (_tmp, _main, _wt, project) = linked_worktree(&refs);
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
 
     let report = call(&ctx, json!({})).await.unwrap();
 
@@ -773,9 +751,7 @@ async fn a_worktree_and_its_main_checkout_each_price_their_own_entries() {
 #[tokio::test]
 async fn served_names_an_opted_in_checkout_and_one_that_has_not_opted_in() {
     let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("docs/n.md", KEY_DOC)]);
-    let derived = call(&derived_ctx(plain(&root), &[]), json!({}))
-        .await
-        .unwrap();
+    let derived = call(&derived_ctx(plain(&root)), json!({})).await.unwrap();
     assert_eq!(served_of(&derived), pairs(&[("checkout", "derived")]));
 
     let tmp = tempfile::tempdir().unwrap();
@@ -784,12 +760,9 @@ async fn served_names_an_opted_in_checkout_and_one_that_has_not_opted_in() {
         &old_root,
         &[(".gitignore", "target/\n"), ("docs/n.md", KEY_DOC)],
     );
-    let not_opted_in = call(
-        &umbrella_ctx(plain(&old_root), &[&old_root], &[]),
-        json!({}),
-    )
-    .await
-    .unwrap();
+    let not_opted_in = call(&umbrella_ctx(plain(&old_root), &[&old_root]), json!({}))
+        .await
+        .unwrap();
     assert_eq!(
         served_of(&not_opted_in),
         pairs(&[("old", "not_opted_in")]),
@@ -800,10 +773,9 @@ async fn served_names_an_opted_in_checkout_and_one_that_has_not_opted_in() {
 
 /// R3 (E8-2 T4): doctor checks only the checkouts the derived index serves. A member that has not
 /// opted in is named in `served` and gets no check; a checkout that is no member (a checkout
-/// nested below the session's, another repository) is read from nothing, so a row the old catalog
-/// holds under it reaches no check, no row and no scoped-out tally.
-// mutation: keep the old catalog's rows of a checkout no member serves (the SQL half of
-// `DocSource::documents`).
+/// nested below the session's, another repository) is read from nothing, so a document on disk
+/// under it reaches no check, no row and no scoped-out tally.
+// mutation: read the documents of a checkout no member serves (`DocSource::documents`).
 #[tokio::test]
 async fn a_checkout_the_index_does_not_serve_is_named_and_not_checked() {
     let tmp = tempfile::tempdir().unwrap();
@@ -824,21 +796,7 @@ async fn a_checkout_the_index_does_not_serve_is_named_and_not_checked() {
     committed_checkout(&nested, &[("docs/nested-fence.md", FENCE)]);
     let other = base.join("other");
     committed_checkout(&other, &[("docs/other-fence.md", FENCE)]);
-    let old_rows: Vec<_> = [
-        ("00000000000000e1", nested.join("docs/nested-fence.md")),
-        ("00000000000000e2", other.join("docs/other-fence.md")),
-        ("00000000000000e3", cold.join("docs/cold-fence.md")),
-    ]
-    .iter()
-    .map(|(id, path)| {
-        TestArtifactRowBuilder::new(id)
-            .with_abs_path(path)
-            .with_kind("spec")
-            .with_status("active")
-            .build()
-    })
-    .collect();
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &cold], &old_rows);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &cold]);
 
     let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
 
@@ -861,9 +819,8 @@ async fn a_checkout_the_index_does_not_serve_is_named_and_not_checked() {
 
 /// `cross_root_cites` on the derived path comes from the derived `cross_repo` edges (E4d Task 3):
 /// a session document citing `[[sib/target]]`, a document of an umbrella member, is one edge out
-/// of `scope=project`, and none at `scope=umbrella`, where the target is inside. The old catalog
-/// holds no cites edge here.
-// mutation: count the edges from the old catalog's cites tables on the derived path.
+/// of `scope=project`, and none at `scope=umbrella`, where the target is inside.
+// mutation: count a target inside the scope as out of it; count no edge.
 #[tokio::test]
 async fn cross_root_cites_come_from_the_derived_cross_repo_edges() {
     let tmp = tempfile::tempdir().unwrap();
@@ -876,7 +833,7 @@ async fn cross_root_cites_come_from_the_derived_cross_repo_edges() {
         &[("docs/notes/a.md", cites.as_str())],
     );
     let sib = member(&base, "sib", "sib", &[("docs/notes/target.md", KEY_DOC)]);
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib]);
 
     let project = call(&ctx, json!({"scope": "project"})).await.unwrap();
     let umbrella = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
@@ -901,7 +858,7 @@ async fn the_zero_cross_root_cites_hint_names_the_derived_edges_on_the_derived_p
         &[("docs/notes/a.md", cites.as_str())],
     );
     let sib = member(&base, "sib", "sib", &[("docs/notes/target.md", KEY_DOC)]);
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib]);
 
     let umbrella = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
 
@@ -956,7 +913,7 @@ async fn a_cited_document_of_a_derived_sibling_is_admitted_at_scope_project() {
             ("docs/notes/other.md", FENCE),
         ],
     );
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib]);
 
     let report = call(&ctx, json!({"scope": "project"})).await.unwrap();
 
@@ -968,9 +925,9 @@ async fn a_cited_document_of_a_derived_sibling_is_admitted_at_scope_project() {
 }
 
 /// Review I1 (fix round 1), re-pinned by E7e-1: a sibling that has not opted in contributes no
-/// old-catalog row to any check, so even a document the session cites reports no finding: its
-/// catalog rows (an unterminated fence on disk) are read by nothing.
-// mutation: let `admit` and `documents` read the rows under a member that has not opted in.
+/// document to any check, so even a document the session cites reports no finding: its files (an
+/// unterminated fence on disk) are read by nothing.
+// mutation: let `admit` and `documents` read the documents of a member that has not opted in.
 #[tokio::test]
 async fn a_sibling_that_has_not_opted_in_reports_no_finding_even_when_cited() {
     let tmp = tempfile::tempdir().unwrap();
@@ -987,15 +944,7 @@ async fn a_sibling_that_has_not_opted_in_reports_no_finding_even_when_cited() {
     for rel in ["docs/notes/target.md", "docs/notes/other.md"] {
         std::fs::write(osib.join(rel), FENCE).unwrap();
     }
-    let catalog = [
-        TestArtifactRowBuilder::new("00000000000000c1")
-            .with_abs_path(osib.join("docs/notes/target.md"))
-            .build(),
-        TestArtifactRowBuilder::new("00000000000000c2")
-            .with_abs_path(osib.join("docs/notes/other.md"))
-            .build(),
-    ];
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &osib], &catalog);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &osib]);
 
     let report = call(&ctx, json!({"scope": "project"})).await.unwrap();
 
@@ -1046,7 +995,7 @@ async fn a_sibling_citing_an_entry_of_a_worktree_sessions_repository_still_price
         umbrella: Some("u".into()),
         ..project
     };
-    let ctx = umbrella_ctx(project, &[&main, &sib], &[]);
+    let ctx = umbrella_ctx(project, &[&main, &sib]);
 
     let report = call(&ctx, json!({})).await.unwrap();
 
@@ -1059,8 +1008,8 @@ async fn a_sibling_citing_an_entry_of_a_worktree_sessions_repository_still_price
 
 /// Review I2b (fix round 1): a citation qualified with another repository's name
 /// (`sib:XE-1` written in `alpha`) is not credited to the citer's own definer when that
-/// repository defines the token too: two repositories define it, and that stays Ambiguous, as for
-/// catalog rows. The control, a sibling of that name that does not define the token, shows the
+/// repository defines the token too: two repositories define it, and that stays Ambiguous. The
+/// control, a sibling of that name that does not define the token, shows the
 /// fixture prices the entry otherwise.
 // mutation: resolve a bare token within the citer's own checkout first.
 #[tokio::test]
@@ -1093,13 +1042,13 @@ async fn a_qualified_citation_of_another_repository_is_not_credited_to_the_citer
     let silent = member(&base, "sib-empty", "sib", &[("docs/notes/n.md", KEY_DOC)]);
 
     let both = call(
-        &umbrella_ctx(in_umbrella(&alpha), &[&alpha, &defining], &[]),
+        &umbrella_ctx(in_umbrella(&alpha), &[&alpha, &defining]),
         json!({"scope": "project"}),
     )
     .await
     .unwrap();
     let control = call(
-        &umbrella_ctx(in_umbrella(&alpha), &[&alpha, &silent], &[]),
+        &umbrella_ctx(in_umbrella(&alpha), &[&alpha, &silent]),
         json!({"scope": "project"}),
     )
     .await
@@ -1151,7 +1100,7 @@ async fn a_hex_tracked_home_gives_the_same_finding_whoever_holds_it() {
     );
     let osib = member_not_opted_in(&base, "osib", "osib");
     let findings = |members: &[&Path]| {
-        let ctx = umbrella_ctx(in_umbrella(&alpha), members, &[]);
+        let ctx = umbrella_ctx(in_umbrella(&alpha), members);
         async move {
             let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
             rows(&report, "terminal_status_with_caveat")

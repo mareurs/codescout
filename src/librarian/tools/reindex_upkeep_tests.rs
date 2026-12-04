@@ -8,7 +8,6 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use super::{TestToolContextBuilder, ToolContext};
-use crate::librarian::catalog::Catalog;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::guard::IGNORE_LINE;
 use crate::librarian::derived::testkit::{committed_checkout, opted_in};
@@ -50,7 +49,7 @@ fn indexed_documents(root: &Path) -> Vec<String> {
 fn session(project: CurrentProject, umbrellas: Vec<Umbrella>) -> ToolContext {
     let store: Arc<dyn crate::librarian::derived_vectors::DerivedVectorStore> =
         Arc::new(InMemoryDerivedStore::new());
-    TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    TestToolContextBuilder::new()
         .with_root(Root {
             name: "r".into(),
             path: project.git_root.clone(),
@@ -73,7 +72,7 @@ fn bare(kept: bool) -> (tempfile::TempDir, PathBuf, ToolContext) {
     } else {
         vec![]
     };
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_root(Root {
             name: "r".into(),
             path: root.clone(),
@@ -166,7 +165,7 @@ async fn a_target_with_no_git_repository_is_refused_as_not_a_git_repository() {
         // The temp directory lies inside a git repository: no target without one can be made.
         return;
     }
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_root(Root {
             name: "r".into(),
             path: dir.clone(),

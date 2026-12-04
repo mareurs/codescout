@@ -11,7 +11,6 @@ use serde_json::{json, Value};
 
 use super::{artifact::Artifact, LibrarianRecoverableError, Tool, ToolContext};
 use crate::librarian::augmentation_sidecar as sc;
-use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::testkit::{committed_checkout, opted_in};
 use crate::librarian::tools::testfixture::{assert_names_no_path, derived_ctx, plain};
 use crate::librarian::tools::TestToolContextBuilder;
@@ -74,7 +73,7 @@ fn checkout(
         files.push((SIDECAR, text));
     }
     let (tmp, root) = opted_in(&files);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     (tmp, root, ctx)
 }
 
@@ -113,7 +112,7 @@ fn not_opted_in() -> (tempfile::TempDir, std::path::PathBuf, ToolContext) {
             (SIDECAR, sidecar.as_str()),
         ],
     );
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_current_project(Arc::new(plain(&root)))
         .build();
     (tmp, root, ctx)
@@ -213,7 +212,7 @@ async fn fenced_text_is_not_rewritten() {
         ledger_text(false)
     );
     let (tmp, root) = opted_in(&[(LEDGER, fenced.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     rekey(&ctx, "T", "SRI", true).await.unwrap();
 
@@ -231,7 +230,7 @@ async fn fenced_text_is_not_rewritten() {
 async fn an_unbalanced_fence_is_refused_and_writes_nothing() {
     let unbalanced = format!("{}\n```\nunclosed, and below it: T-5\n", ledger_text(false));
     let (_tmp, root) = opted_in(&[(LEDGER, unbalanced.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     for force in [false, true] {
         let text = refusal(rekey(&ctx, "T", "SRI", force).await);
@@ -278,7 +277,7 @@ async fn a_citer_whose_name_is_no_key_is_named_by_its_path() {
         (LEDGER, ledger.as_str()),
         ("docs/trackers/Bad_Name.md", citer.as_str()),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let text = refusal(rekey(&ctx, "T", "SRI", false).await);
 
@@ -297,7 +296,7 @@ async fn a_candidate_that_is_not_utf8_refuses_the_rekey_and_names_it() {
     let sidecar = sidecar_text("^T-\\d+$");
     let ledger = ledger_text(true);
     let (_tmp, root) = opted_in(&[(LEDGER, ledger.as_str()), (SIDECAR, sidecar.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let rel = "docs/trackers/binary.md";
     std::fs::write(root.join(rel), [0xff_u8, 0xfe, b'[', b'[', b'l']).unwrap();
     let (ledger_before, sidecar_before) = (read(&root, LEDGER), read(&root, SIDECAR));
@@ -389,7 +388,7 @@ async fn a_link_or_a_deleted_candidate_does_not_block_the_rekey() {
     )
     .unwrap();
     std::fs::remove_file(root.join("docs/trackers/gone.md")).unwrap();
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     rekey(&ctx, "T", "SRI", true).await.unwrap();
 
@@ -423,7 +422,7 @@ async fn a_citer_outside_the_key_space_does_not_block() {
         (LEDGER, ledger.as_str()),
         ("contrib/evidence.md", evidence.as_str()),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     rekey(&ctx, "T", "SRI", true).await.unwrap();
 
@@ -437,7 +436,7 @@ async fn a_citer_outside_the_key_space_does_not_block() {
 async fn a_ledgers_own_grammar_citation_is_not_a_citer() {
     let own = ledger_text(false).replace("tail\n", "tail, and [[ledger:T-14]].\n");
     let (_tmp, root) = opted_in(&[(LEDGER, own.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     rekey(&ctx, "T", "SRI", true).await.unwrap();
 
@@ -608,7 +607,7 @@ async fn a_sidecar_that_is_a_link_is_refused_before_the_ledger_is_written() {
 async fn a_declared_sidecar_path_that_leaves_the_repository_is_refused() {
     let escaping = ledger_text(true).replace(SIDECAR, "../outside.yaml");
     let (_tmp, root) = opted_in(&[(LEDGER, escaping.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     for force in [false, true] {
         let text = refusal(rekey(&ctx, "T", "SRI", force).await);
@@ -649,7 +648,7 @@ async fn a_target_prefix_that_is_taken_or_not_citable_is_refused() {
         "---\nkind: tracker\ntitle: Owner\nstatus: active\nentry_prefix: SRX\n---\n\n# Owner\n";
     let both = ledger_text(false).replace("entry_prefix: T\n", "entry_prefix: [T, W]\n");
     let (_tmp, root) = opted_in(&[(LEDGER, both.as_str()), ("docs/trackers/owner.md", owner)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     for (to, expect) in [
         ("T", "same prefix"),

@@ -320,7 +320,7 @@ mod tests {
     /// An opted-in checkout holding `files`, and a session in it.
     fn checkout(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolContext) {
         let (tmp, root) = opted_in(files);
-        let ctx = derived_ctx(plain(&root), &[]);
+        let ctx = derived_ctx(plain(&root));
         (tmp, root, ctx)
     }
 
@@ -601,7 +601,7 @@ mod tests {
                 == 1,
             "precondition: one commit origin has not got"
         );
-        let ctx = derived_ctx(plain(&root), &[]);
+        let ctx = derived_ctx(plain(&root));
         (tmp, root, ctx)
     }
 

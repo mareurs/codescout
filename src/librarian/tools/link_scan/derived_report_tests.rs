@@ -10,17 +10,8 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 use crate::librarian::derived::testkit::opted_in;
-use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
 use crate::librarian::tools::{LibrarianRecoverableError, ToolContext};
-
-/// The old catalog's row of `rel` under `root`, at the id E3's rule gives it.
-fn row(root: &Path, rel: &str) -> ArtifactRow {
-    TestArtifactRowBuilder::new(&id_at(root, rel))
-        .with_abs_path(root.join(rel))
-        .with_kind("tracker")
-        .build()
-}
 
 /// Two documents the old scanner linked: `b` cites `a`'s entry `Z-1` and its 16-hex id.
 fn scanned_pair(root: &Path) -> Vec<(String, String)> {
@@ -52,7 +43,7 @@ async fn link_scan_write_is_refused_on_the_derived_path_with_the_remedy() {
         std::fs::create_dir_all(root.join(rel).parent().unwrap()).unwrap();
         std::fs::write(root.join(rel), text).unwrap();
     }
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let err = super::call(&ctx, json!({"write": true})).await.unwrap_err();
 
@@ -103,7 +94,7 @@ fn finding(line: u32, kind: &str, cited: &str) -> Value {
 #[tokio::test]
 async fn link_scan_report_on_the_derived_path_counts_dangling_from_edge_kinds() {
     let (_tmp, root) = citing_fixture();
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let out = super::call(&ctx, json!({})).await.unwrap();
 
@@ -197,10 +188,10 @@ fn hex_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
     (tmp, root)
 }
 
-/// K7: every 16-hex id but the document's own is a `hex_id`, whatever the old catalog holds; none
-/// is dead, dangling or a `**Rests on:**` failure. `cite_as` is the `[[key]]` of the document of
+/// K7: every 16-hex id but the document's own is a `hex_id`; none is dead, dangling or a
+/// `**Rests on:**` failure. `cite_as` is the `[[key]]` of the document of
 /// this checkout whose path the id is the hash of, `null` for an id no such document gives.
-// mutation: split ids by an old catalog's id set; name the key from catalog rows.
+// mutation: count the document's own id; name the key from another document's path.
 #[tokio::test]
 async fn link_scan_reports_every_hex_id_as_a_legacy_form_named_by_its_path() {
     let (_tmp, root) = hex_fixture();
@@ -213,38 +204,33 @@ async fn link_scan_reports_every_hex_id_as_a_legacy_form_named_by_its_path() {
             at(6, "fedcba9876543210", Value::Null),
         ],
     });
-    for rows in [
-        vec![],
-        vec![row(&root, "docs/a.md"), row(&root, "docs/other.md")],
-    ] {
-        let out = super::call(&derived_ctx(plain(&root), &rows), json!({}))
-            .await
-            .unwrap();
-        assert_eq!(out["legacy_forms"], want, "{out:#}");
-        let counts = &out["counts"];
-        assert_eq!(
-            (
-                &counts["dangling"],
-                &counts["rests_on_unresolvable"],
-                &counts["legacy_forms"],
-            ),
-            (&json!(1), &json!(0), &json!(3)),
-            "{out:#}"
-        );
-        assert!(counts.get("dangling_dead_ids").is_none(), "{out:#}");
-        assert_eq!(
-            out["dangling"],
-            json!([finding(4, "unknown_key", "[[nokey]]")]),
-            "{out:#}"
-        );
-        assert!(!out["hint"].to_string().contains("catalog"), "{out:#}");
-    }
+    let out = super::call(&derived_ctx(plain(&root)), json!({}))
+        .await
+        .unwrap();
+    assert_eq!(out["legacy_forms"], want, "{out:#}");
+    let counts = &out["counts"];
+    assert_eq!(
+        (
+            &counts["dangling"],
+            &counts["rests_on_unresolvable"],
+            &counts["legacy_forms"],
+        ),
+        (&json!(1), &json!(0), &json!(3)),
+        "{out:#}"
+    );
+    assert!(counts.get("dangling_dead_ids").is_none(), "{out:#}");
+    assert_eq!(
+        out["dangling"],
+        json!([finding(4, "unknown_key", "[[nokey]]")]),
+        "{out:#}"
+    );
+    assert!(!out["hint"].to_string().contains("catalog"), "{out:#}");
 }
 
 /// In a linked-worktree session, a document's prose carries the ids of the MAIN checkout's files (an
 /// id is a hash of the absolute path), so an id is named from the main checkout's paths as well as
 /// from the worktree's: `cite_as` is the `[[key]]` the index gives the document at that path
-/// (E4d Task 4 fix 1), with no old catalog row.
+/// (E4d Task 4 fix 1).
 // mutation: hash the paths against the session's git root alone.
 #[tokio::test]
 async fn link_scan_in_a_linked_worktree_names_the_key_of_a_main_checkout_id() {
@@ -252,7 +238,7 @@ async fn link_scan_in_a_linked_worktree_names_the_key_of_a_main_checkout_id() {
         crate::librarian::derived::testkit::linked_worktree(&[("docs/target.md", "# Target\n")]);
     let id = id_at(&main, "docs/target.md");
     std::fs::write(wt.join("docs/a.md"), format!("# A\n\nSee {id}.\n")).unwrap();
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
 
     let out = super::call(&ctx, json!({})).await.unwrap();
 
@@ -278,7 +264,7 @@ async fn link_scan_in_a_linked_worktree_skips_a_documents_own_id_at_either_root(
         format!("# A\n\nMine {wt_own} and {main_own}.\n"),
     )
     .unwrap();
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
 
     let out = super::call(&ctx, json!({})).await.unwrap();
 
@@ -292,7 +278,7 @@ async fn link_scan_in_a_linked_worktree_skips_a_documents_own_id_at_either_root(
 async fn an_unresolved_rests_on_citation_counts_in_rests_on_unresolvable() {
     let text = "# A\n\n**Rests on:** [[nokey]]\n\nPlain [[other-missing]].\n";
     let (_tmp, root) = opted_in(&[("docs/a.md", text)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let out = super::call(&ctx, json!({})).await.unwrap();
 
@@ -306,7 +292,7 @@ async fn an_unresolved_rests_on_citation_counts_in_rests_on_unresolvable() {
 #[tokio::test]
 async fn link_scan_on_the_derived_path_refuses_a_scope_wider_than_the_checkout() {
     let (_tmp, root) = citing_fixture();
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     for scope in ["repo", "umbrella", "all"] {
         let err = super::call(&ctx, json!({"scope": scope}))
             .await
@@ -357,7 +343,7 @@ async fn rekey_next_step(ctx: &ToolContext) -> String {
 #[tokio::test]
 async fn the_agent_texts_on_the_derived_path_send_no_caller_to_a_write_mode_link_scan() {
     let (_tmp, root) = opted_in(&[("docs/ledger.md", LEDGER)]);
-    let ctx = derived_ctx(plain(&root), &[row(&root, "docs/ledger.md")]);
+    let ctx = derived_ctx(plain(&root));
     let (next_step, recoverable) = agent_texts(&ctx, &root).await;
     assert!(
         !next_step.contains("link_scan") && next_step.contains("derived index"),
@@ -382,7 +368,7 @@ async fn the_guide_delivered_to_link_scan_says_what_the_derived_path_does() {
     assert!(!reference.is_empty());
 
     let (_tmp, root) = citing_fixture();
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let derived = super::call(&ctx, json!({})).await.unwrap();
     let refused = refusal(super::call(&ctx, json!({"write": true})).await.unwrap_err());
     assert!(refused.contains("write=true is refused"), "{refused}");
@@ -437,7 +423,7 @@ async fn a_bare_token_naming_another_documents_entry_makes_no_edge_and_the_guide
         ("docs/a.md", "# A\n\n## L-1 — local\n\nSee L-1 and F-1.\n"),
         ("docs/target.md", "# Target\n\n## F-1 — entry\n"),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let out = super::call(&ctx, json!({})).await.unwrap();
 
@@ -489,7 +475,7 @@ async fn link_scan_gives_no_cite_as_for_the_hex_id_of_a_document_whose_key_is_sh
         format!("# A\n\nShared {same}.\nUnique {plan}.\n"),
     )
     .unwrap();
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let out = super::call(&ctx, json!({})).await.unwrap();
 
@@ -520,7 +506,7 @@ async fn link_scan_gives_path_links_and_stem_tokens_the_grammar_form_to_use() {
         ("docs/dup/same.md", "# one\n\n## F-2 — two\n"),
         ("docs/other/same.md", "# two\n"),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let out = super::call(&ctx, json!({})).await.unwrap();
 
@@ -553,7 +539,7 @@ async fn link_scan_counts_no_legacy_form_written_in_code() {
         ("docs/a.md", text),
         ("docs/target.md", "# Target\n\n## F-1 — entry\n"),
     ]);
-    let ctx = derived_ctx(plain(&root), &[row(&root, "docs/target.md")]);
+    let ctx = derived_ctx(plain(&root));
 
     let out = super::call(&ctx, json!({})).await.unwrap();
 
@@ -586,7 +572,7 @@ async fn a_stem_token_is_lint_and_a_bare_token_no_finding_on_a_derived_index() {
         ),
         ("docs/target.md", "# Target\n\n## F-1 — entry\n"),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let out = super::call(&ctx, json!({})).await.unwrap();
 
@@ -638,7 +624,7 @@ async fn counts_flags_truncation_per_finding_array_when_the_cap_is_exceeded() {
     // `FINDINGS_CAP` (50) caps every finding array; without a `truncated` flag,
     // `len(dangling) == 50` reads identically whether the true count is 50 or 5000.
     let (_tmp, root) = dangling_checkout(51);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let out = super::call(&ctx, json!({"write": false})).await.unwrap();
 
@@ -663,7 +649,7 @@ async fn counts_flags_truncation_per_finding_array_when_the_cap_is_exceeded() {
 #[tokio::test]
 async fn findings_offset_pages_the_whole_population_without_repeats() {
     let (_tmp, root) = dangling_checkout(51);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let mut seen: Vec<String> = Vec::new();
     let mut last_truncated = true;
@@ -711,7 +697,7 @@ async fn findings_offset_pages_the_whole_population_without_repeats() {
 #[tokio::test]
 async fn the_window_never_changes_the_totals_or_the_per_kind_distribution() {
     let (_tmp, root) = dangling_checkout(51);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let full = super::call(&ctx, json!({"write": false})).await.unwrap();
     let paged = super::call(
@@ -772,7 +758,7 @@ async fn session_log_template_citations_never_bind_to_a_foreign_repos_namesakes(
         ),
         ("docs/trackers/topic-session-log.md", template.as_str()),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let out = super::call(&ctx, json!({})).await.unwrap();
 

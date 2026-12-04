@@ -364,7 +364,6 @@ fn name_the_field(field: &str, e: anyhow::Error) -> anyhow::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::Catalog;
     use crate::librarian::current_project::CurrentProject;
     use crate::librarian::tools::artifact::Artifact;
     use crate::librarian::tools::{
@@ -401,7 +400,7 @@ mod tests {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(&file, "# Doc\n").unwrap();
         }
-        let builder = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap());
+        let builder = TestToolContextBuilder::new();
         if project {
             builder.with_current_project(Arc::new(plain(root))).build()
         } else {
@@ -689,7 +688,6 @@ mod tests {
         let (tmp, root) = crate::librarian::derived::testkit::opted_in(files);
         let ctx = crate::librarian::tools::testfixture::derived_ctx(
             crate::librarian::tools::testfixture::plain(&root),
-            &[],
         );
         (tmp, root, ctx)
     }
@@ -1045,8 +1043,8 @@ mod tests {
         // `create`, on two opted-in checkouts: the answer and the file's bytes are the same.
         let (_c, root_c) = crate::librarian::derived::testkit::opted_in(&[]);
         let (_d, root_d) = crate::librarian::derived::testkit::opted_in(&[]);
-        let ctx_c = crate::librarian::tools::testfixture::derived_ctx(plain(&root_c), &[]);
-        let ctx_d = crate::librarian::tools::testfixture::derived_ctx(plain(&root_d), &[]);
+        let ctx_c = crate::librarian::tools::testfixture::derived_ctx(plain(&root_c));
+        let ctx_d = crate::librarian::tools::testfixture::derived_ctx(plain(&root_d));
         let create = json!({"action": "create", "rel_path": "probe.md", "kind": "note",
                             "title": "probe.md", "body": "## Probe\n\noriginal\n"});
         let mut stray = create.clone();
@@ -1090,7 +1088,7 @@ mod tests {
 
     /// A context plain in `root`.
     fn ctx_at(root: &Path) -> ToolContext {
-        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        TestToolContextBuilder::new()
             .with_current_project(Arc::new(plain(root)))
             .build()
     }
@@ -1525,7 +1523,7 @@ mod tests {
         assert!(derived_checkout(&ctx).unwrap().is_none());
 
         // No current project at all.
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+        let ctx = TestToolContextBuilder::new().build();
         assert!(derived_checkout(&ctx).unwrap().is_none());
 
         // An opted-in repository is a checkout.

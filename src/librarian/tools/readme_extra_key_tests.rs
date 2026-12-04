@@ -52,10 +52,9 @@ fn checkout(readme_text: &str) -> TempDir {
 }
 
 fn mk_ctx(root: &Path) -> ToolContext {
-    crate::librarian::tools::testfixture::derived_ctx(
-        crate::librarian::tools::testfixture::plain(root),
-        &[],
-    )
+    crate::librarian::tools::testfixture::derived_ctx(crate::librarian::tools::testfixture::plain(
+        root,
+    ))
 }
 
 fn today() -> NaiveDate {

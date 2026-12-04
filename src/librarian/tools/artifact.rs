@@ -505,11 +505,10 @@ impl Tool for Artifact {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::librarian::catalog::Catalog;
     use crate::librarian::tools::TestToolContextBuilder;
 
     fn mk_ctx() -> ToolContext {
-        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build()
+        TestToolContextBuilder::new().build()
     }
 
     /// A context that reads the derived index of an opted-in checkout (its temp directory goes
@@ -518,7 +517,6 @@ pub(crate) mod tests {
         let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
         let ctx = crate::librarian::tools::testfixture::derived_ctx(
             crate::librarian::tools::testfixture::plain(&root),
-            &[],
         );
         (tmp, ctx)
     }
@@ -556,7 +554,7 @@ pub(crate) mod tests {
         use crate::librarian::tools::testfixture::{derived_ctx, plain};
 
         let (_tmp, root) = opted_in(&[(LOCKED_REL, LOCKED_TEXT)]);
-        let mut ctx = derived_ctx(plain(&root), &[]);
+        let mut ctx = derived_ctx(plain(&root));
         ctx.write_lock_timeout_secs = 10;
         let held = hold_checkout_lock(&root).await;
 
@@ -604,7 +602,7 @@ pub(crate) mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
         committed_checkout(&root, &[(LOCKED_REL, LOCKED_TEXT)]);
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_current_project(std::sync::Arc::new(plain(&root)))
             .with_write_lock_timeout_secs(1)
             .build();
@@ -637,7 +635,7 @@ pub(crate) mod tests {
         use crate::librarian::tools::testfixture::{derived_ctx, plain};
 
         let (_tmp, root) = opted_in(&[(LOCKED_REL, LOCKED_TEXT)]);
-        let mut ctx = derived_ctx(plain(&root), &[]);
+        let mut ctx = derived_ctx(plain(&root));
         ctx.write_lock_timeout_secs = 1;
         let _held = hold_checkout_lock(&root).await;
 
@@ -736,7 +734,6 @@ pub(crate) mod tests {
         );
         crate::librarian::tools::testfixture::derived_ctx(
             crate::librarian::tools::testfixture::plain(&root),
-            &[],
         )
     }
 
@@ -840,7 +837,7 @@ pub(crate) mod tests {
             "probe.md",
             "---\nkind: note\ntitle: probe\n---\n\n## Probe\n\noriginal\n",
         )]);
-        let ctx = derived_ctx(plain(&root), &[]);
+        let ctx = derived_ctx(plain(&root));
         Artifact
             .call(
                 &ctx,
@@ -926,7 +923,7 @@ pub(crate) mod tests {
         let (_tmp, root) = opted_in(&[("docs/a.md", "# A\n")]);
         let err = Artifact
             .call(
-                &derived_ctx(plain(&root), &[]),
+                &derived_ctx(plain(&root)),
                 serde_json::json!({
                     "action": "update",
                     "id": "0123456789abcdef",
@@ -1585,7 +1582,7 @@ pub(crate) mod tests {
             REL,
             "---\nkind: tracker\ntitle: T\nstatus: active\n---\n\n# T\n",
         )]);
-        let ctx = derived_ctx(plain(&root), &[]);
+        let ctx = derived_ctx(plain(&root));
         (tmp, ctx)
     }
 

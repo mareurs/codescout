@@ -2032,7 +2032,6 @@ mod tests {
     use tempfile::TempDir;
 
     use crate::librarian::adapter::adapters_for;
-    use crate::librarian::catalog::Catalog;
     use crate::librarian::derived_vectors::test_support::{
         InMemoryDerivedFactory, InMemoryDerivedStore,
     };
@@ -2128,7 +2127,7 @@ mod tests {
         umbrellas: Vec<crate::librarian::workspace::Umbrella>,
     ) -> Fixture {
         let store = Arc::new(InMemoryDerivedStore::new());
-        let mut builder = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let mut builder = TestToolContextBuilder::new()
             .with_root(Root {
                 name: "r".into(),
                 path: root.clone(),

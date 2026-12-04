@@ -36,7 +36,7 @@ fn write(root: &Path, rel: &str, text: &str) {
 
 /// A context that reads the derived index of the checkout at `root`.
 fn mk_ctx(root: &Path) -> ToolContext {
-    derived_ctx(plain(root), &[])
+    derived_ctx(plain(root))
 }
 
 /// A temp project that is its own opted-in git repository holding `files`; `path` is its root.
@@ -515,7 +515,7 @@ async fn the_table_is_built_from_the_sessions_checkout() {
         "docs/boxes/d/d/2026-11-02-wt.md",
         &entry("Wt", "open", "2026-11-02", ""),
     );
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
     // The id is the main checkout's, as a reindex there would make it: the session reads the
     // readme of its own checkout.
     let id = seed(&ctx, &main, README, "collection");

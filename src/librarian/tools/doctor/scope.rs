@@ -508,7 +508,6 @@ pub(super) fn umbrella_member_roots(ctx: &ToolContext) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::Catalog;
     use crate::librarian::current_project::CurrentProject;
     use crate::librarian::derived::query::CrossRepoCite;
     use crate::librarian::tools::derived_read::DocNames;
@@ -521,19 +520,18 @@ mod tests {
     /// keeps that property visible at the fixture rather than folding it into
     /// a project-shaped helper that happens to also work here.
     fn unscoped_ctx() -> ToolContext {
-        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build()
+        TestToolContextBuilder::new().build()
     }
 
-    /// A ctx whose active project is rooted at `root`, backed by a throwaway in-memory catalog.
+    /// A ctx whose active project is rooted at `root`.
     fn ctx_at(root: &Path) -> ToolContext {
-        let cat = Catalog::open_in_memory().unwrap();
         let cp = Arc::new(CurrentProject {
             abs_path: root.to_path_buf(),
             git_root: root.to_path_buf(),
             main_root: None,
             umbrella: None,
         });
-        TestToolContextBuilder::new(cat)
+        TestToolContextBuilder::new()
             .with_current_project(cp)
             .build()
     }
@@ -557,14 +555,13 @@ mod tests {
     /// possible; `admit_refuses_a_cited_foreign_id_outside_any_umbrella` (added in the
     /// same round) is the fixture that stays on `ctx_at` to prove the negative.
     fn ctx_at_umbrella(root: &Path, umbrella_name: &str, member: &Path) -> ToolContext {
-        let cat = Catalog::open_in_memory().unwrap();
         let cp = Arc::new(CurrentProject {
             abs_path: root.to_path_buf(),
             git_root: root.to_path_buf(),
             main_root: None,
             umbrella: Some(umbrella_name.to_string()),
         });
-        TestToolContextBuilder::new(cat)
+        TestToolContextBuilder::new()
             .with_current_project(cp)
             .with_umbrellas(vec![Umbrella {
                 name: umbrella_name.to_string(),
@@ -677,14 +674,13 @@ mod tests {
         let abs_path = git_root.join("packages/mine");
         std::fs::create_dir_all(&abs_path).unwrap();
         let sibling_pkg_file = git_root.join("packages/theirs/docs/x.md");
-        let cat = Catalog::open_in_memory().unwrap();
         let cp = Arc::new(CurrentProject {
             abs_path: abs_path.clone(),
             git_root: git_root.clone(),
             main_root: None,
             umbrella: None,
         });
-        let ctx = TestToolContextBuilder::new(cat)
+        let ctx = TestToolContextBuilder::new()
             .with_current_project(cp)
             .build();
         let mut project_scope = DoctorScope::new(Scope::Project, &ctx).unwrap();
@@ -715,14 +711,13 @@ mod tests {
         let worktree_root = main_root.join(".worktrees/feat");
         std::fs::create_dir_all(&worktree_root).unwrap();
         let main_only_file = main_root.join("docs/mine.md");
-        let cat = Catalog::open_in_memory().unwrap();
         let cp = Arc::new(CurrentProject {
             abs_path: worktree_root.clone(),
             git_root: worktree_root.clone(),
             main_root: Some(main_root.clone()),
             umbrella: None,
         });
-        let ctx = TestToolContextBuilder::new(cat)
+        let ctx = TestToolContextBuilder::new()
             .with_current_project(cp)
             .build();
         let mut s = DoctorScope::new(Scope::Project, &ctx).unwrap();
@@ -752,14 +747,13 @@ mod tests {
         let sibling = tmp.path().join("sibling");
         std::fs::create_dir_all(&mine).unwrap();
         std::fs::create_dir_all(&sibling).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
         let cp = Arc::new(CurrentProject {
             abs_path: mine.clone(),
             git_root: mine.clone(),
             main_root: None,
             umbrella: Some("team".to_string()),
         });
-        let ctx = TestToolContextBuilder::new(cat)
+        let ctx = TestToolContextBuilder::new()
             .with_current_project(cp)
             .with_umbrellas(vec![Umbrella {
                 name: "team".to_string(),

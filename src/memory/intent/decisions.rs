@@ -771,7 +771,6 @@ mod tests {
 
     use super::*;
     use crate::cli::boxes::door::LibrarianDoor;
-    use crate::librarian::catalog::Catalog;
     use crate::librarian::current_project;
     use crate::librarian::lifecycle::anchor::{hash_text, parse_target, target_text};
     use crate::librarian::lifecycle::timeline::load::{hash_in_worktree, load_all_decision_boxes};
@@ -850,7 +849,7 @@ mod tests {
         git(&root, &["add", "-A"]);
         git(&root, &["commit", "-q", "-m", "state"]);
         let project = current_project::resolve(&root, &WorkspaceConfig::default()).unwrap();
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_root(Root {
                 name: "r".into(),
                 path: root.clone(),

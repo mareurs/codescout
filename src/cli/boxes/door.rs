@@ -162,7 +162,7 @@ pub(super) mod worktree_testkit {
             _tmp: tmp,
             main,
             wt,
-            ctx: derived_ctx(project, &[]),
+            ctx: derived_ctx(project),
         }
     }
 
@@ -200,7 +200,6 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
-    use crate::librarian::catalog::Catalog;
     use crate::librarian::current_project;
     use crate::librarian::tools::TestToolContextBuilder;
     use crate::librarian::workspace::{Root, WorkspaceConfig};
@@ -217,7 +216,7 @@ mod tests {
              statuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
         )]);
         let project = current_project::resolve(&root, &WorkspaceConfig::default()).unwrap();
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_root(Root {
                 name: "r".into(),
                 path: root.clone(),
@@ -360,7 +359,7 @@ mod tests {
              statuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
         )]);
         let project = current_project::resolve(&root, &WorkspaceConfig::default()).unwrap();
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_root(Root {
                 name: "r".into(),
                 path: root.clone(),
@@ -453,7 +452,7 @@ mod tests {
             ("src/a.rs", "fn f() {}\n"),
         ]);
         let project = current_project::resolve(&root, &WorkspaceConfig::default()).unwrap();
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_root(Root {
                 name: "r".into(),
                 path: root.clone(),
@@ -669,7 +668,7 @@ mod tests {
             ("src/a.rs", "fn f() {}\n"),
         ]);
         let project = current_project::resolve(&root, &WorkspaceConfig::default()).unwrap();
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_root(Root {
                 name: "r".into(),
                 path: root.clone(),
@@ -811,7 +810,7 @@ mod tests {
 
     #[test]
     fn the_librarian_door_needs_a_resolved_project() {
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+        let ctx = TestToolContextBuilder::new().build();
         let err = LibrarianDoor::new(&ctx).err().expect("no project, no door");
         assert!(format!("{err:#}").contains("--project <dir>"), "{err:#}");
     }

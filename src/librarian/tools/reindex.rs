@@ -221,7 +221,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::Catalog;
     use crate::librarian::tools::testfixture::opt_in_in_place;
     use crate::librarian::tools::TestToolContextBuilder;
     use crate::librarian::workspace::Root;
@@ -231,7 +230,7 @@ mod tests {
     /// A session whose one root is `tmp_root`, made an opted-in checkout.
     fn mk_ctx(tmp_root: std::path::PathBuf) -> ToolContext {
         opt_in_in_place(&tmp_root);
-        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        TestToolContextBuilder::new()
             .with_root(Root {
                 name: "r".into(),
                 path: tmp_root,
@@ -242,7 +241,7 @@ mod tests {
     /// `tmp_root` is the opted-in git root; the session's project is its `project_subdir`.
     fn mk_ctx_with_project(tmp_root: std::path::PathBuf, project_subdir: &str) -> ToolContext {
         opt_in_in_place(&tmp_root);
-        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        TestToolContextBuilder::new()
             .with_root(Root {
                 name: "r".into(),
                 path: tmp_root.clone(),
@@ -403,7 +402,7 @@ mod tests {
         let gamma = member_not_opted_in(&base, "g-dir", "gamma");
         let refused: Vec<_> = refuse.iter().map(|d| base.join(d)).collect();
         let factory = factory.unwrap_or_else(|| PerRootFactory::new(refused));
-        let mut ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta, &gamma], &[]);
+        let mut ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta, &gamma]);
         ctx.embedding = Some(Arc::new(
             crate::librarian::embedding::EmbeddingService::new(
                 crate::librarian::embedding::test_support::CountingEmbedder::new(4),
@@ -456,7 +455,7 @@ mod tests {
         let one = member_not_opted_in(&base, "one", "one");
         let two = member_not_opted_in(&base, "two", "two");
         let build = || {
-            let mut ctx = umbrella_ctx(in_umbrella(&one), &[&one, &two], &[]);
+            let mut ctx = umbrella_ctx(in_umbrella(&one), &[&one, &two]);
             ctx.embedding = Some(Arc::new(
                 crate::librarian::embedding::EmbeddingService::new(
                     crate::librarian::embedding::test_support::CountingEmbedder::new(4),

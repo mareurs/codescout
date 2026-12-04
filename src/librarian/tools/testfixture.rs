@@ -57,18 +57,13 @@ pub(crate) fn plain(root: &std::path::Path) -> crate::librarian::current_project
     }
 }
 
-/// A context that reads `project`'s derived index, its old catalog holding `rows`, with the git
-/// root as the one catalog root `r` (`doc(create)` names it). `project` must be a temp directory
-/// that is its own opted-in repository (`derived::testkit::opted_in`).
+/// A context that reads `project`'s derived index, with the git root as the one root `r`
+/// (`doc(create)` names it). `project` must be a temp directory that is its own opted-in
+/// repository (`derived::testkit::opted_in`).
 pub(crate) fn derived_ctx(
     project: crate::librarian::current_project::CurrentProject,
-    rows: &[crate::librarian::preview::row::ArtifactRow],
 ) -> super::ToolContext {
-    let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
-    for row in rows {
-        crate::librarian::catalog::artifact::upsert(&cat, row).unwrap();
-    }
-    let ctx = super::TestToolContextBuilder::new(cat)
+    let ctx = super::TestToolContextBuilder::new()
         .with_root(crate::librarian::workspace::Root {
             name: "r".into(),
             path: project.git_root.clone(),
@@ -196,7 +191,7 @@ pub(crate) fn make_writable(path: &std::path::Path) {
 
 /// An umbrella of two checkouts under one temp dir: `checkout`, opted in with `files` committed,
 /// and `sibling`, a repository that has not opted in. Returns the temp dir, the opted-in root and
-/// a context whose session is the opted-in checkout, reading derived, its old catalog empty.
+/// a context whose session is the opted-in checkout, reading derived.
 pub(crate) fn mixed_umbrella(files: &[(&str, &str)]) -> (TempDir, PathBuf, super::ToolContext) {
     use crate::librarian::derived::guard::IGNORE_LINE;
     use crate::librarian::derived::testkit::committed_checkout;
@@ -214,19 +209,17 @@ pub(crate) fn mixed_umbrella(files: &[(&str, &str)]) -> (TempDir, PathBuf, super
         umbrella: Some("u".into()),
         ..plain(&root)
     };
-    let ctx = super::TestToolContextBuilder::new(
-        crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
-    )
-    .with_root(crate::librarian::workspace::Root {
-        name: "r".into(),
-        path: root.clone(),
-    })
-    .with_umbrellas(vec![crate::librarian::workspace::Umbrella {
-        name: "u".into(),
-        members: vec![root.clone(), sibling],
-    }])
-    .with_current_project(std::sync::Arc::new(project))
-    .build();
+    let ctx = super::TestToolContextBuilder::new()
+        .with_root(crate::librarian::workspace::Root {
+            name: "r".into(),
+            path: root.clone(),
+        })
+        .with_umbrellas(vec![crate::librarian::workspace::Umbrella {
+            name: "u".into(),
+            members: vec![root.clone(), sibling],
+        }])
+        .with_current_project(std::sync::Arc::new(project))
+        .build();
     (tmp, root, ctx)
 }
 

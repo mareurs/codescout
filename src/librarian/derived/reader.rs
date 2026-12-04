@@ -1085,7 +1085,6 @@ mod tests {
     #[ignore = "measurement: needs CODESCOUT_MEASURE_REPO, a scratch clone it may write to"]
     fn measure_reader_timings() {
         use crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS;
-        use crate::librarian::catalog::Catalog;
         use crate::librarian::current_project::CurrentProject;
         use crate::librarian::derived::fanout::fanout_budget;
         use crate::librarian::text::event_text::{render_event_section, EventText};
@@ -1373,7 +1372,7 @@ mod tests {
         let umbrella_ctx = |umbrellas: Vec<Umbrella>| -> ToolContext {
             let name = umbrellas[0].name.clone();
             let member_roots = umbrellas[0].members.clone();
-            let mut builder = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            let mut builder = TestToolContextBuilder::new()
                 .with_umbrellas(umbrellas)
                 .with_current_project(Arc::new(CurrentProject {
                     umbrella: Some(name),
@@ -1387,7 +1386,7 @@ mod tests {
             }
             builder.build()
         };
-        let project = derived_ctx(plain(&root), &[]);
+        let project = derived_ctx(plain(&root));
         let umbrella = umbrella_ctx(umbrellas);
 
         let rev = |spec: &str| git(&root, &["rev-parse", spec]).trim().to_owned();

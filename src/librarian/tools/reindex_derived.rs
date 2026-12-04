@@ -564,7 +564,6 @@ pub async fn run_umbrella(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::Catalog;
     use crate::librarian::derived::chunk::embed_input_hash;
     use crate::librarian::derived::testkit::{committed_checkout, git, linked_worktree, opted_in};
     use crate::librarian::derived::vectors;
@@ -620,9 +619,8 @@ mod tests {
         project: crate::librarian::current_project::CurrentProject,
         svc: EmbeddingService,
         store: Option<Arc<dyn DerivedVectorStore>>,
-        catalog: Catalog,
     ) -> ToolContext {
-        let mut b = TestToolContextBuilder::new(catalog)
+        let mut b = TestToolContextBuilder::new()
             .with_root(Root {
                 name: "r".into(),
                 path: project.git_root.clone(),
@@ -654,7 +652,6 @@ mod tests {
             plain(&root),
             service(&emb, &cache, "test-model"),
             Some(store.clone()),
-            Catalog::open_in_memory().unwrap(),
         );
         Fx {
             _tmp: tmp,
@@ -997,7 +994,6 @@ mod tests {
             plain(&fx.root),
             service(&fx.emb, &fx.cache, "test-model"),
             Some(store.clone()),
-            Catalog::open_in_memory().unwrap(),
         );
         let v = super::super::reindex::call(&ctx, project_args())
             .await
@@ -1082,7 +1078,6 @@ mod tests {
             plain(&root),
             service(&emb, &cache, "test-model"),
             Some(Arc::new(InMemoryDerivedStore::new())),
-            Catalog::open_in_memory().unwrap(),
         );
         (tmp, root, cache, ctx, emb)
     }
@@ -1404,12 +1399,7 @@ mod tests {
         let store = Arc::new(InMemoryDerivedStore::new());
         let svc = EmbeddingService::new(emb.clone()).with_vector_cache("test-model", cache.clone());
         let model = svc.model_key().unwrap().as_str().to_owned();
-        let ctx = ctx_for(
-            plain(&root),
-            svc,
-            Some(store.clone()),
-            Catalog::open_in_memory().unwrap(),
-        );
+        let ctx = ctx_for(plain(&root), svc, Some(store.clone()));
         let live = live_of(&root);
         let refused: String = {
             let fresh = crate::librarian::derived::reader::open_fresh(&root).unwrap();
@@ -1479,18 +1469,12 @@ mod tests {
             plain(&root),
             service(&emb, &cache, "test-model"),
             Some(store.clone()),
-            Catalog::open_in_memory().unwrap(),
         );
         assert!(
             crate::librarian::tools::derived_checkout(&wired).is_err(),
             "precondition: the opt-in cannot be read"
         );
-        let base = ctx_for(
-            plain(&root),
-            service(&emb, &cache, "test-model"),
-            None,
-            Catalog::open_in_memory().unwrap(),
-        );
+        let base = ctx_for(plain(&root), service(&emb, &cache, "test-model"), None);
         let base_out = super::super::reindex::call(&base, project_args())
             .await
             .unwrap();
@@ -1567,7 +1551,6 @@ mod tests {
             plain(&main),
             service(&emb, &cache, "test-model"),
             Some(main_store.clone()),
-            Catalog::open_in_memory().unwrap(),
         );
         super::super::reindex::call(&main_ctx, project_args())
             .await
@@ -1600,7 +1583,6 @@ mod tests {
             wt_project,
             service(&emb, &cache, "test-model"),
             Some(wt_store.clone()),
-            Catalog::open_in_memory().unwrap(),
         );
         let v = super::super::reindex::call(&wt_ctx, project_args())
             .await
@@ -1633,14 +1615,8 @@ mod tests {
             plain(&root),
             service(&emb, &cache, "test-model"),
             Some(store.clone()),
-            Catalog::open_in_memory().unwrap(),
         );
-        let base = ctx_for(
-            plain(&root),
-            service(&emb, &cache, "test-model"),
-            None,
-            Catalog::open_in_memory().unwrap(),
-        );
+        let base = ctx_for(plain(&root), service(&emb, &cache, "test-model"), None);
         // E7e-1: refused before anything is written, with or without a derived store, and neither the
         // embedder nor the store is touched.
         for ctx in [&wired, &base] {
@@ -1662,7 +1638,6 @@ mod tests {
             plain(&fx.root),
             service(&fx.emb, &fx.cache, "test-model"),
             None,
-            Catalog::open_in_memory().unwrap(),
         );
         let base_out = super::super::reindex::call(&base, project_args())
             .await
@@ -1702,7 +1677,7 @@ mod tests {
             self.inner.max_knn_k()
         }
         async fn upsert(&self, items: &[DerivedVector<'_>]) -> anyhow::Result<()> {
-            let reader = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            let reader = TestToolContextBuilder::new()
                 .with_current_project(Arc::new(plain(&self.root)))
                 .build();
             let status = super::super::status::call(&reader, json!({}))
@@ -1748,7 +1723,6 @@ mod tests {
             plain(&root),
             service(&emb, &cache, "test-model"),
             Some(store.clone()),
-            Catalog::open_in_memory().unwrap(),
         );
 
         let v = super::super::reindex::call(&ctx, project_args())
@@ -1769,7 +1743,7 @@ mod tests {
             "status shows the derived phase while it writes: {seen:?}"
         );
 
-        let reader = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let reader = TestToolContextBuilder::new()
             .with_current_project(Arc::new(plain(&root)))
             .build();
         let after = super::super::status::call(&reader, json!({}))
@@ -1804,7 +1778,6 @@ mod tests {
             plain(&root),
             service(&emb, &cache, "test-model"),
             Some(store),
-            Catalog::open_in_memory().unwrap(),
         );
         DimFx {
             _tmp: tmp,
@@ -2041,7 +2014,6 @@ mod tests {
             plain(&root),
             service(&emb, &cache, "test-model"),
             Some(store),
-            Catalog::open_in_memory().unwrap(),
         );
         let v = super::super::reindex::call(&ctx, project_args())
             .await

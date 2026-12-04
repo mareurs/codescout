@@ -11,14 +11,13 @@ use super::{
     derived_checkout, derived_checkout_for_read, derived_checkout_for_write,
     LibrarianRecoverableError, TestToolContextBuilder, Tool, ToolContext,
 };
-use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::guard::IGNORE_LINE;
 use crate::librarian::derived::testkit::{committed_checkout, git, opted_in};
 use crate::librarian::workspace::Root;
 
 /// A context over `root`.
 fn ctx_over(root: &std::path::Path) -> ToolContext {
-    TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    TestToolContextBuilder::new()
         .with_root(Root {
             name: "r".into(),
             path: root.to_path_buf(),
@@ -301,7 +300,7 @@ async fn a_key_in_the_id_of_a_read_is_refused_before_the_old_catalog_resolves_it
 #[tokio::test]
 async fn a_checkout_with_the_line_still_answers() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let id = super::testfixture::id_at(&root, "docs/plan.md");
 
     assert!(derived_checkout_for_read(&ctx).is_ok());
@@ -470,7 +469,7 @@ fn a_project_with_no_repository_is_named_so_and_told_git_init_and_a_checkout_get
 /// A context with no current project.
 fn no_project_ctx() -> (tempfile::TempDir, ToolContext) {
     let tmp = tempfile::tempdir().unwrap();
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+    let ctx = TestToolContextBuilder::new().build();
     assert!(ctx.current_project.is_none(), "precondition: no project");
     (tmp, ctx)
 }
@@ -611,7 +610,7 @@ async fn a_hex_id_is_refused_in_one_line_naming_the_key() {
             "---\nkind: tracker\ntitle: Log\nstatus: active\nentry_prefix: F\n---\n\n# Log\n\n## Archive\n",
         ),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let hex = super::testfixture::id_at(&root, "docs/plan.md");
     let files = |root: &std::path::Path| -> Vec<String> {
         ["docs/plan.md", "docs/notes.md", ledger]
@@ -701,7 +700,7 @@ async fn a_get_in_a_worktree_session_has_no_overlay_hint() {
 
     let (_tmp, _main, _wt, project) =
         linked_worktree(&[("docs/plan.md", "# Plan\n"), ("docs/other.md", "# Other\n")]);
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
 
     let out = run(&ctx, "doc.get", json!({"action": "get", "id": "plan"}))
         .await

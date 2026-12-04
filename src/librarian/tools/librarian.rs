@@ -255,12 +255,11 @@ fn ignored_params_hint(action: &str, keys: &[String]) -> String {
 mod tests {
     use super::super::LibrarianRecoverableError;
     use super::*;
-    use crate::librarian::catalog::Catalog;
     use crate::librarian::tools::TestToolContextBuilder;
     use std::sync::Arc;
 
     fn mk_ctx() -> ToolContext {
-        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build()
+        TestToolContextBuilder::new().build()
     }
 
     /// A context that reads the derived index of a temp checkout that has opted in; the temp
@@ -269,7 +268,6 @@ mod tests {
         let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
         let ctx = crate::librarian::tools::testfixture::derived_ctx(
             crate::librarian::tools::testfixture::plain(&root),
-            &[],
         );
         (tmp, ctx)
     }
@@ -689,7 +687,7 @@ mod tests {
         std::fs::create_dir_all(root.join("docs")).unwrap();
         std::fs::write(root.join("docs/readme.md"), "# hello\n").unwrap();
         crate::librarian::tools::testfixture::opt_in_in_place(&root);
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_root(Root {
                 name: "r".into(),
                 path: root.clone(),

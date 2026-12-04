@@ -10,7 +10,6 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use super::{artifact::Artifact, augment, LibrarianRecoverableError, Tool, ToolContext};
-use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::testkit::{committed_checkout, opted_in};
 use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
 use crate::librarian::tools::TestToolContextBuilder;
@@ -45,7 +44,7 @@ fn refusal(result: anyhow::Result<Value>) -> String {
 fn checkout() -> (tempfile::TempDir, std::path::PathBuf, ToolContext) {
     let (declared, plain_text) = (tracker_text(true), tracker_text(false));
     let (tmp, root) = opted_in(&[(TASKS, declared.as_str()), (OTHER, plain_text.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     (tmp, root, ctx)
 }
 
@@ -59,7 +58,7 @@ fn umbrella_checkout(
         umbrella: Some("u".into()),
         ..plain(&root)
     };
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_root(crate::librarian::workspace::Root {
             name: "r".into(),
             path: root.clone(),
@@ -145,7 +144,7 @@ async fn augment_of_a_document_with_a_declared_sidecar_is_refused_and_leaves_the
         umbrella: Some("u".into()),
         ..plain(&root)
     };
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_root(crate::librarian::workspace::Root {
             name: "r".into(),
             path: root.clone(),
@@ -168,7 +167,7 @@ async fn augment_in_a_linked_worktree_is_refused_naming_the_document_and_the_sid
     let plain_text = tracker_text(false);
     let (_tmp, main, wt, project) =
         crate::librarian::derived::testkit::linked_worktree(&[(TASKS, plain_text.as_str())]);
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
 
     let want = undeclared_line();
     let before = (
@@ -214,7 +213,7 @@ async fn a_hex_id_the_index_does_not_hold_is_refused() {
         (".codescout/key-space.toml", "exclude = [\"contrib\"]\n"),
         (vendor, vendor_text),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let hex = id_at(&root, vendor);
 
     for merge in [false, true] {
@@ -248,7 +247,7 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
     let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
     committed_checkout(&root, &[(TASKS, text.as_str())]);
     let hex = id_at(&root, TASKS);
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_root(crate::librarian::workspace::Root {
             name: "r".into(),
             path: root.clone(),
@@ -292,7 +291,7 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
     let (_tmp, root) =
         crate::librarian::derived::testkit::ignored_only_by_info_exclude(&[(TASKS, text.as_str())]);
     // `derived_ctx` insists on an opted-in checkout: build the context by hand.
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_root(crate::librarian::workspace::Root {
             name: "r".into(),
             path: root.clone(),

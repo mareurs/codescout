@@ -685,11 +685,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::Catalog;
     use crate::librarian::tools::TestToolContextBuilder;
 
     fn mk_ctx() -> ToolContext {
-        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build()
+        TestToolContextBuilder::new().build()
     }
 
     #[tokio::test]
@@ -745,7 +744,6 @@ mod tests {
         let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
         let ctx = crate::librarian::tools::testfixture::derived_ctx(
             crate::librarian::tools::testfixture::plain(&root),
-            &[],
         );
         (ctx, Checkout { _tmp: tmp, root })
     }

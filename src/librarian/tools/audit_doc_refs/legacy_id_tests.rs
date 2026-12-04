@@ -53,7 +53,7 @@ async fn a_hex_id_of_a_document_of_the_checkout_is_lint_with_the_grammar_form() 
     let (_tmp, root) = checkout();
     let plan_id = id_at(&root, "docs/plan.md");
     write(&root, "docs/notes.md", &format!("See `{plan_id}`.\n"));
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let answer = audit(&ctx, &["docs/notes.md"], "high").await;
     let found = id_findings(&answer);
@@ -78,7 +78,7 @@ async fn a_hex_id_of_a_document_of_the_checkout_is_lint_with_the_grammar_form() 
 async fn a_hex_id_no_document_holds_is_lint_low_and_opens_no_index() {
     let (_tmp, root) = checkout();
     write(&root, "docs/notes.md", &format!("See `{DEAD_ID}`.\n"));
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let index = crate::librarian::derived::schema::derived_catalog_in(&root);
     assert!(!index.exists(), "precondition: no derived index yet");
 
@@ -113,7 +113,7 @@ async fn a_hex_id_is_a_legacy_form_named_by_the_checkouts_own_paths() {
         "docs/notes.md",
         &format!("Gone `{DEAD_ID}`.\n\nPlan `{plan_id}`.\n"),
     );
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let answer = audit(&ctx, &["docs/notes.md"], "high").await;
     let found = id_findings(&answer);
@@ -144,7 +144,7 @@ async fn a_document_quoting_its_own_id_stays_resolved_on_the_derived_path() {
     let (_tmp, root) = checkout();
     let own = id_at(&root, "docs/new.md");
     write(&root, "docs/new.md", &format!("# New\n\nid: `{own}`\n"));
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let answer = audit(&ctx, &["docs/new.md"], "high").await;
     let found = id_findings(&answer);
@@ -168,7 +168,7 @@ async fn a_patch_id_span_is_skipped_while_an_unlabelled_control_token_is_reporte
         "docs/notes.md",
         &format!("Fixed in `9f743091`, patch-id `{patch}`.\n\nSee also `{control}`.\n"),
     );
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let answer = audit(&ctx, &["docs/notes.md"], "high").await;
     let refs: Vec<(&str, &str)> = id_findings(&answer)
@@ -207,7 +207,7 @@ async fn a_hex_id_of_a_document_whose_key_is_shared_gets_no_key_advice() {
         "docs/notes.md",
         &format!("Shared `{same}`.\n\nUnique `{plan}`.\n"),
     );
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let answer = audit(&ctx, &["docs/notes.md"], "high").await;
     let notes: Vec<(String, String, String)> = id_findings(&answer)

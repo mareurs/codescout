@@ -730,7 +730,7 @@ mod tests {
     }
 
     fn derived(p: &Past) -> ToolContext {
-        derived_ctx(plain(&p.root), &[])
+        derived_ctx(plain(&p.root))
     }
 
     async fn state(ctx: &ToolContext, args: Value) -> Value {
@@ -913,7 +913,7 @@ mod tests {
         let c1 = head_of(&root);
         git(&root, &["rm", "--quiet", "sub/gone.md"]);
         fdt::commit_at(&root, &[("other/late.md", &text)], fdt::LATE);
-        let ctx = derived_ctx(fdt::subdirectory(&root, "sub"), &[]);
+        let ctx = derived_ctx(fdt::subdirectory(&root, "sub"));
 
         let v = state(&ctx, json!({"commit": &c1[..10]})).await;
         assert_eq!(
@@ -981,7 +981,7 @@ mod tests {
         let text = doc("spec", "active");
         let alpha = fdt::member(&base, "alpha", "alpha", &[("docs/a.md", &text)]);
         let beta = fdt::member(&base, "beta-dir", "beta", &[("notes/b.md", &text)]);
-        let ctx = fdt::umbrella_ctx(fdt::in_umbrella(&alpha), &[&alpha, &beta], &[]);
+        let ctx = fdt::umbrella_ctx(fdt::in_umbrella(&alpha), &[&alpha, &beta]);
 
         let v = state(&ctx, json!({"scope": "umbrella", "timestamp": i64::MAX})).await;
         let a = artifact(&v, &alpha, "docs/a.md");
@@ -1034,7 +1034,7 @@ mod tests {
             ],
             T2,
         );
-        let ctx = derived_ctx(plain(&root), &[]);
+        let ctx = derived_ctx(plain(&root));
         let at = (T2 + 50) * 1000;
 
         let v = state(&ctx, json!({"timestamp": at})).await;
@@ -1282,7 +1282,7 @@ mod tests {
             "beta",
             &[("notes/b.md", &b), ("notes/b2.md", &text)],
         );
-        let ctx = fdt::umbrella_ctx(fdt::in_umbrella(&alpha), &[&alpha, &beta], &[]);
+        let ctx = fdt::umbrella_ctx(fdt::in_umbrella(&alpha), &[&alpha, &beta]);
 
         let v = state(&ctx, json!({"scope": "umbrella", "timestamp": i64::MAX})).await;
         assert_eq!(
@@ -1378,7 +1378,7 @@ mod tests {
         fdt::commit_at(&root, &files[..200], T1);
         // The last five are the newest: an order by recency would list them first.
         fdt::commit_at(&root, &files[200..], T2);
-        let ctx = derived_ctx(plain(&root), &[]);
+        let ctx = derived_ctx(plain(&root));
 
         let v = state(&ctx, json!({"timestamp": fdt::LATE * 1000})).await;
         assert_eq!(listed(&v, &root), names[..200].to_vec(), "{v}");
@@ -1443,7 +1443,7 @@ mod tests {
         fdt::commit_at(&beta, &[("docs/a.md", &text)], T1);
         fdt::commit_at(&beta, &[("docs/c.md", &text)], T2);
         let beta_c2 = head_of(&beta);
-        let ctx = fdt::umbrella_ctx(fdt::in_umbrella(&alpha), &[&alpha, &beta], &[]);
+        let ctx = fdt::umbrella_ctx(fdt::in_umbrella(&alpha), &[&alpha, &beta]);
 
         let v = state(
             &ctx,
@@ -1513,7 +1513,7 @@ mod tests {
         let slow = fdt::member(&base, "slow", "slow", &[("docs/s.md", &text)]);
         open_fresh(&alpha).unwrap();
         // 4 s: a budget of 2 s, ample for the current index of `alpha`.
-        let ctx = fdt::umbrella_ctx_with(fdt::in_umbrella(&alpha), &[&alpha, &slow], &[], Some(4));
+        let ctx = fdt::umbrella_ctx_with(fdt::in_umbrella(&alpha), &[&alpha, &slow], Some(4));
         let started = std::time::Instant::now();
         let v = MEMBER_OPENER
             .scope(
@@ -1562,11 +1562,7 @@ mod tests {
         fdt::commit_at(&beta, &[("docs/a.md", &text)], T1);
         let notes = base.join("notes");
         std::fs::create_dir_all(&notes).unwrap();
-        let ctx = fdt::umbrella_ctx(
-            fdt::in_umbrella(&alpha),
-            &[&alpha, &beta, &gamma, &notes],
-            &[],
-        );
+        let ctx = fdt::umbrella_ctx(fdt::in_umbrella(&alpha), &[&alpha, &beta, &gamma, &notes]);
 
         let v = state(
             &ctx,
@@ -1607,7 +1603,7 @@ mod tests {
         let base = fdt::base_of(&tmp);
         let beta = fdt::member_not_opted_in(&base, "beta-dir", "beta");
         let gamma = fdt::member_not_opted_in(&base, "gamma-dir", "gamma");
-        let ctx = fdt::umbrella_ctx(fdt::in_umbrella(&beta), &[&beta, &gamma], &[]);
+        let ctx = fdt::umbrella_ctx(fdt::in_umbrella(&beta), &[&beta, &gamma]);
 
         let e = call(&ctx, json!({"scope": "umbrella", "timestamp": 12345}))
             .await
@@ -1637,7 +1633,7 @@ mod tests {
         let alpha = fdt::member(&base, "alpha", "alpha", &[("docs/plan.md", fdt::PLAN)]);
         let broken = fdt::member(&base, "broken", "broken", &[("docs/x.md", fdt::PLAN)]);
         std::fs::write(broken.join(".git/HEAD"), "not a reference\n").unwrap();
-        let ctx = fdt::umbrella_ctx(fdt::in_umbrella(&alpha), &[&alpha, &broken], &[]);
+        let ctx = fdt::umbrella_ctx(fdt::in_umbrella(&alpha), &[&alpha, &broken]);
 
         let e = call(
             &ctx,
@@ -1663,7 +1659,7 @@ mod tests {
     async fn scope_project_in_a_subdirectory_reads_its_own_documents_only() {
         let text = doc("spec", "active");
         let (_tmp, root) = opted_in(&[("docs/a.md", &text), ("docs-old/x.md", &text)]);
-        let ctx = derived_ctx(fdt::subdirectory(&root, "docs"), &[]);
+        let ctx = derived_ctx(fdt::subdirectory(&root, "docs"));
 
         let v = state(&ctx, json!({"timestamp": i64::MAX})).await;
         assert_eq!(listed(&v, &root), strings(&["docs/a.md"]), "{v}");
@@ -1687,7 +1683,7 @@ mod tests {
         ]);
         let head = json!({"timestamp": i64::MAX});
 
-        let v = state(&derived_ctx(project.clone(), &[]), head.clone()).await;
+        let v = state(&derived_ctx(project.clone()), head.clone()).await;
         assert_eq!(
             artifact(&v, &wt, "docs/A_Doc.md")["id"],
             serde_json::Value::Null,
@@ -1704,7 +1700,7 @@ mod tests {
             umbrella: Some("u".into()),
             ..project
         };
-        let ctx = fdt::umbrella_ctx(project, &[&main, &beta], &[]);
+        let ctx = fdt::umbrella_ctx(project, &[&main, &beta]);
         let v = state(&ctx, json!({"scope": "umbrella", "timestamp": i64::MAX})).await;
         assert_eq!(
             artifact(&v, &wt, "docs/A_Doc.md")["id"],
@@ -1741,7 +1737,7 @@ mod tests {
                 shallow.to_str().unwrap(),
             ],
         );
-        let ctx = derived_ctx(plain(&shallow), &[]);
+        let ctx = derived_ctx(plain(&shallow));
 
         let v = state(&ctx, json!({"timestamp": i64::MAX})).await;
         assert_eq!(

@@ -1112,7 +1112,6 @@ fn trim_history(body: &str, cap: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::Catalog;
     use crate::librarian::tools::TestToolContextBuilder;
     use crate::librarian::workspace::Root;
     use tempfile::TempDir;
@@ -1128,7 +1127,7 @@ mod tests {
             &root,
             &[(".gitignore", &format!("{IGNORE_LINE}\n"))],
         );
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_root(Root {
                 name: "r".into(),
                 path: root.clone(),

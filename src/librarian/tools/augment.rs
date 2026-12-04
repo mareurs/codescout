@@ -89,13 +89,11 @@ pub(crate) async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::Catalog;
     use crate::librarian::tools::{LibrarianRecoverableError, TestToolContextBuilder};
     use serde_json::json;
 
     fn mk_ctx() -> ToolContext {
-        let cat = Catalog::open_in_memory().unwrap();
-        TestToolContextBuilder::new(cat).build()
+        TestToolContextBuilder::new().build()
     }
 
     /// F1 (2026-09-02 fix round on 5da2537d): `doc.augment`'s schema promises

@@ -171,17 +171,15 @@ fn derived_graph(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::Catalog;
     use crate::librarian::tools::TestToolContextBuilder;
 
-    fn mk_ctx(cat: Catalog) -> ToolContext {
-        TestToolContextBuilder::new(cat).build()
+    fn mk_ctx() -> ToolContext {
+        TestToolContextBuilder::new().build()
     }
 
     #[tokio::test]
     async fn rejects_invalid_depth() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let ctx = mk_ctx(cat);
+        let ctx = mk_ctx();
         let err = call(&ctx, json!({"id": "a", "depth": 5})).await;
         assert!(err.is_err());
     }
@@ -191,7 +189,7 @@ mod tests {
     /// alone, it sent a caller whose `id` was correct to audit it.
     #[tokio::test]
     async fn a_call_missing_depth_or_id_is_told_it_requires_both() {
-        let ctx = mk_ctx(Catalog::open_in_memory().unwrap());
+        let ctx = mk_ctx();
         for (args, missing) in [
             (json!({"id": "a"}), "depth"),
             (json!({"depth": 2}), "id"),
@@ -220,7 +218,6 @@ mod tests {
         )]);
         let ctx = crate::librarian::tools::testfixture::derived_ctx(
             crate::librarian::tools::testfixture::plain(&root),
-            &[],
         );
         let id = "a";
 
@@ -288,7 +285,6 @@ mod tests {
         )]);
         let ctx = crate::librarian::tools::testfixture::derived_ctx(
             crate::librarian::tools::testfixture::plain(&root),
-            &[],
         );
         let id = "a";
 
@@ -368,7 +364,7 @@ mod derived_tests {
     /// holding no row at all.
     fn checkout(files: &[(&str, &str)]) -> (TempDir, PathBuf, ToolContext) {
         let (tmp, root) = opted_in(files);
-        let ctx = derived_ctx(plain(&root), &[]);
+        let ctx = derived_ctx(plain(&root));
         (tmp, root, ctx)
     }
 

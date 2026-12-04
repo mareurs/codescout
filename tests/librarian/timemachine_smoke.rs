@@ -12,7 +12,6 @@
 use std::sync::Arc;
 
 use codescout::librarian::{
-    catalog::Catalog,
     tools::{
         create, event_create, get, graph, link, state_at, timeline, workspace_state_at, ToolContext,
     },
@@ -32,7 +31,6 @@ fn ctx_over(
     umbrellas: Vec<codescout::librarian::workspace::Umbrella>,
 ) -> ToolContext {
     ToolContext {
-        catalog: Arc::new(parking_lot::Mutex::new(Catalog::open_in_memory().unwrap())),
         // A path in a temporary directory removed at once: no old catalog lies there.
         old_catalog_path: tempfile::tempdir().unwrap().path().join("catalog.db"),
         workspace: Arc::new(WorkspaceConfig {
@@ -133,15 +131,15 @@ async fn create_artifact(writer: &ToolContext, rel_path: &str, kind: &str, title
         .to_string()
 }
 
-// PARKED until E8: the reads below go through `ctx`, which has no project and reads the old
-// catalog, and the point readers have no old-catalog arm. The tracker is a root `CLAUDE.md`, whose
+// PARKED until E8: the reads below go through `ctx`, which has no project, and the point readers
+// refuse a context with no project. The tracker is a root `CLAUDE.md`, whose
 // events are recorded in rows only (no text twin): those rows go with the old catalog in E8, and
 // the events have no derived home, so the same reads through `writer` find nothing. Reading this
 // chain over the derived index needs a tracker whose events are sections of its file, and then the
 // `fresh` answers below meet the open bug
 // 2026-11-24-freshness-reads-a-reviewed-event-as-stale-when-the-event-is.
 #[tokio::test]
-#[ignore = "reads the old catalog through a context with no project, which the point readers refuse; waits for E8"]
+#[ignore = "reads through a context with no project, which the point readers refuse; waits for E8"]
 async fn timemachine_full_chain() {
     let tmp = TempDir::new().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap();

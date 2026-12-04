@@ -269,7 +269,6 @@ mod tests {
     use std::sync::Arc;
 
     use crate::librarian::{
-        catalog::Catalog,
         tools::{delete, TestToolContextBuilder, ToolContext},
         workspace::{Root, WorkspaceConfig},
     };
@@ -292,7 +291,7 @@ mod tests {
         )
         .unwrap();
 
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_root(Root {
                 name: "r".into(),
                 path: root.clone(),
@@ -642,7 +641,7 @@ mod tests {
         std::fs::write(outside.path().join("a.md"), "# A\n").unwrap();
         std::fs::create_dir_all(repo.path().join("docs")).unwrap();
         std::os::unix::fs::symlink(outside.path(), repo.path().join("docs/sub")).unwrap();
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_root(Root {
                 name: "r".into(),
                 path: repo.path().to_path_buf(),

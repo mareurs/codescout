@@ -863,7 +863,6 @@ mod with_a_doc_tool {
     use super::*;
 
     use crate::librarian::adapter::adapters_for;
-    use crate::librarian::catalog::Catalog;
     use crate::librarian::derived_vectors::test_support::{
         InMemoryDerivedFactory, InMemoryDerivedStore,
     };
@@ -905,7 +904,7 @@ mod with_a_doc_tool {
     /// are allowed (E7c-1).
     fn derived_doc_over(root: &std::path::Path) -> Arc<dyn Tool> {
         let lib = Arc::new(
-            TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            TestToolContextBuilder::new()
                 .with_root(Root {
                     name: "r".into(),
                     path: root.to_path_buf(),
@@ -1551,7 +1550,7 @@ mod with_a_doc_tool {
     /// The session in the linked worktree `wt`: a `doc` tool that reads the derived index, set as
     /// the box door of an agent rooted there.
     async fn worktree_session(wt: &std::path::Path) -> ToolContext {
-        let builder = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let builder = TestToolContextBuilder::new()
             .with_root(Root {
                 name: "r".into(),
                 path: wt.to_path_buf(),

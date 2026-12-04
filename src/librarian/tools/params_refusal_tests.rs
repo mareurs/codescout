@@ -33,7 +33,7 @@ fn legs() -> Vec<Leg> {
     let mut legs = Vec::new();
 
     let (tmp, root) = opted_in(&[(TASKS, TASKS_TEXT)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     legs.push(Leg {
         label: MAIN_LEG.into(),
         root,
@@ -44,7 +44,7 @@ fn legs() -> Vec<Leg> {
     });
 
     let (tmp, main, wt, project) = linked_worktree(&[(TASKS, TASKS_TEXT)]);
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
     legs.push(Leg {
         label: "derived, linked worktree".into(),
         root: main,
@@ -279,7 +279,7 @@ async fn an_augment_leaves_a_declared_sidecar_as_it_was() {
             "entry_prefix: T\nexpects_augmentation: docs/augmentations/tasks.yaml\n",
         );
         let (_tmp, root) = opted_in(&[(TASKS, tasks.as_str()), (SIDECAR, committed)]);
-        let ctx = derived_ctx(plain(&root), &[]);
+        let ctx = derived_ctx(plain(&root));
 
         let err = call(
             &ctx,

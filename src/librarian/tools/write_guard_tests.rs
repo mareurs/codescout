@@ -8,7 +8,6 @@ use super::{
     derived_checkout, derived_checkout_for_write, LibrarianRecoverableError,
     TestToolContextBuilder, ToolContext,
 };
-use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::guard::IGNORE_LINE;
 use crate::librarian::derived::testkit::{committed_checkout, opted_in};
 
@@ -28,7 +27,7 @@ fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_with_the_line_to_commi
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap().join("plain");
     committed_checkout(&root, &[("docs/plan.md", "# Plan\n")]);
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_current_project(Arc::new(plain(&root)))
         .build();
     assert!(
@@ -54,7 +53,7 @@ fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_with_the_line_to_commi
 
 #[test]
 fn a_write_with_no_project_is_refused() {
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+    let ctx = TestToolContextBuilder::new().build();
     assert!(ctx.current_project.is_none());
 
     let msg = refusal(&ctx);
@@ -78,7 +77,7 @@ fn a_write_with_no_project_is_refused() {
 #[test]
 fn an_opted_in_checkout_gives_its_project() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let project = derived_checkout_for_write(&ctx).unwrap();
 
@@ -88,7 +87,7 @@ fn an_opted_in_checkout_gives_its_project() {
 #[test]
 fn an_opt_in_git_cannot_read_is_refused_with_the_opt_in_refusal() {
     let (_tmp, root) = opted_in(&[("docs/a.md", "# A\n")]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     // A repository git cannot open: the opt-in check itself errors.
     std::fs::write(
         root.join(".git/config"),
@@ -218,7 +217,7 @@ async fn every_guarded_write_action_of_doc_is_refused_where_the_checkout_has_not
         &[("docs/plan.md", "# Plan\n")],
     );
     for (leg, root) in [("plain", &plain_root), ("info/exclude", &excluded_root)] {
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_current_project(Arc::new(plain(root)))
             .build();
         assert!(
@@ -291,7 +290,7 @@ async fn a_create_with_bad_arguments_on_a_checkout_that_has_not_opted_in_gets_th
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap().join("plain");
     committed_checkout(&root, &[("docs/plan.md", "# Plan\n")]);
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_current_project(Arc::new(plain(&root)))
         .build();
     assert!(derived_checkout(&ctx).unwrap().is_none(), "precondition");
@@ -341,7 +340,7 @@ async fn graft_is_not_a_doc_action() {
         "`graft` is not callable"
     );
     let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let err = super::artifact::Artifact
         .call(&ctx, json!({"action": "graft"}))

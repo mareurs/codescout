@@ -24,19 +24,16 @@ fn sorted_keys(v: &Value) -> Vec<&str> {
 
 /// The session in the folder `proj` of the opted-in checkout at `root` (a monorepo subproject).
 fn ctx_below(root: &std::path::Path, proj: &std::path::Path) -> ToolContext {
-    derived_ctx(
-        CurrentProject {
-            abs_path: proj.to_path_buf(),
-            ..plain(root)
-        },
-        &[],
-    )
+    derived_ctx(CurrentProject {
+        abs_path: proj.to_path_buf(),
+        ..plain(root)
+    })
 }
 
 #[tokio::test]
 async fn create_result_carries_rel_path_and_a_key_when_the_name_gives_one() {
     let (_tmp, root) = opted_in(&[]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = create::call(&ctx, spec("docs/specs/my-spec.md"))
         .await
@@ -57,7 +54,7 @@ async fn create_result_carries_rel_path_and_a_key_when_the_name_gives_one() {
 #[tokio::test]
 async fn create_result_of_a_file_without_a_key_has_a_null_key_and_has_rel_path() {
     let (_tmp, root) = opted_in(&[]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     // A space is outside the key charset: `key_of` refuses the name. The key cannot address the
     // file, so the answer keeps `id`.
@@ -99,7 +96,7 @@ async fn create_in_a_subproject_reports_the_git_root_relative_path() {
 #[tokio::test]
 async fn create_outside_the_key_space_reports_a_null_key() {
     let (_tmp, root) = opted_in(&[(".codescout/key-space.toml", "exclude = [\"contrib\"]\n")]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = create::call(&ctx, spec("contrib/x.md")).await.unwrap();
     assert_eq!(sorted_keys(&v), ["key", "rel_path"], "{v}");
@@ -115,7 +112,7 @@ async fn create_outside_the_key_space_reports_a_null_key() {
 #[tokio::test]
 async fn create_in_a_worktree_session_reports_the_worktree_relative_path() {
     let (_tmp, _main, wt, project) = linked_worktree(&[]);
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
 
     let v = create::call(&ctx, spec("docs/specs/w.md")).await.unwrap();
     assert_eq!(v["rel_path"], json!("docs/specs/w.md"), "{v}");

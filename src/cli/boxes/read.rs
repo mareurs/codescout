@@ -4892,7 +4892,6 @@ mod tests {
     #[tokio::test]
     async fn find_meaning_through_the_librarian_door_ranks_the_entries_of_a_real_index() {
         use super::super::door::LibrarianDoor;
-        use crate::librarian::catalog::Catalog;
         use crate::librarian::derived_vectors::test_support::{
             InMemoryDerivedFactory, InMemoryDerivedStore,
         };
@@ -4938,7 +4937,7 @@ mod tests {
                 &format!("{}\n", crate::librarian::derived::guard::IGNORE_LINE),
             )],
         );
-        let writer = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let writer = TestToolContextBuilder::new()
             .with_root(Root {
                 name: "r".into(),
                 path: root.clone(),
@@ -4995,7 +4994,7 @@ mod tests {
         .unwrap();
         drop(markers);
         let store: Arc<dyn DerivedVectorStore> = store;
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_root(Root {
                 name: "r".into(),
                 path: root.clone(),

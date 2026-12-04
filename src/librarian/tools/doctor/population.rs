@@ -901,7 +901,7 @@ mod plan_tests {
         let base = base_of(&tmp);
         let alpha = member(&base, "alpha", "alpha", &[]);
         let sib = member(&base, "sib", "sib", &[]);
-        let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[]);
+        let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib]);
         let cp = ctx.current_project.as_deref().unwrap();
 
         let start = Instant::now();

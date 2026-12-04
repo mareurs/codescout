@@ -8,7 +8,6 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use super::{artifact::Artifact, Tool, ToolContext};
-use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::testkit::{linked_worktree, opted_in};
 use crate::librarian::tools::testfixture::{
     break_derived_index, derived_ctx, id_at, plain, BROKEN_INDEX_REFUSAL,
@@ -40,7 +39,7 @@ fn refusal(result: anyhow::Result<Value>) -> String {
 async fn delete_by_key_removes_the_file_and_names_key_and_rel_path() {
     let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str()), (BETA, beta.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let out = delete(&ctx, "alpha", true).await.unwrap();
     assert_eq!(
@@ -66,7 +65,7 @@ async fn delete_by_key_removes_the_file_and_names_key_and_rel_path() {
 async fn a_forced_delete_removes_the_file_and_answers_deleted_true_with_no_old_row() {
     let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str()), (BETA, beta.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let out = delete(&ctx, "alpha", true).await.unwrap();
     assert_eq!(
@@ -84,7 +83,7 @@ async fn a_forced_delete_removes_the_file_and_answers_deleted_true_with_no_old_r
 async fn delete_in_a_worktree_removes_the_worktree_file_and_leaves_the_main_file() {
     let alpha = spec_text("Alpha");
     let (_tmp, main, wt, project) = linked_worktree(&[(ALPHA, alpha.as_str()), (BETA, "# Beta\n")]);
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
     let main_file = std::fs::read(main.join(ALPHA)).unwrap();
 
     // The preview reports no old-catalog row and no cascades.
@@ -119,7 +118,7 @@ async fn delete_in_a_worktree_removes_the_worktree_file_and_leaves_the_main_file
 async fn a_delete_dry_run_answers_file_git_state_and_no_catalog_keys() {
     let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
     let (tmp, root) = opted_in(&[(ALPHA, alpha.as_str()), (BETA, beta.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let dry = delete(&ctx, "alpha", false).await.unwrap();
     assert_eq!(dry["dry_run"], json!(true), "{dry}");
@@ -166,7 +165,7 @@ async fn a_delete_dry_run_answers_file_git_state_and_no_catalog_keys() {
 async fn delete_refuses_a_directory() {
     let alpha = spec_text("Alpha");
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     // The directory by the id of its path.
     for force in [false, true] {
@@ -185,7 +184,7 @@ async fn delete_refuses_a_directory() {
 async fn a_document_behind_a_link_out_of_the_repository_is_not_deleted() {
     let alpha = spec_text("Alpha");
     let (_tmp, root) = opted_in(&[("docs/sub/alpha.md", alpha.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(outside.path().join("alpha.md"), &alpha).unwrap();
     std::fs::remove_dir_all(root.join("docs/sub")).unwrap();
@@ -207,7 +206,7 @@ async fn a_document_behind_a_link_out_of_the_repository_is_not_deleted() {
 async fn a_broken_index_refuses_the_delete_and_keeps_the_file() {
     let alpha = spec_text("Alpha");
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let before = std::fs::read(root.join(ALPHA)).unwrap();
     break_derived_index(&root);
 
@@ -228,7 +227,7 @@ async fn refusals_name_no_absolute_path() {
         ("docs/a/x.md", "# A\n"),
         ("docs/b/x.md", "# B\n"),
     ]);
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
 
     let mut texts = Vec::new();
     for id in ["x", "nothing-has-this", "0123456789abcdef"] {
@@ -238,7 +237,7 @@ async fn refusals_name_no_absolute_path() {
     }
     // A broken index.
     let (_tmp2, broken_root) = opted_in(&[("docs/solo.md", "# Solo\n")]);
-    let broken = derived_ctx(plain(&broken_root), &[]);
+    let broken = derived_ctx(plain(&broken_root));
     break_derived_index(&broken_root);
     texts.push(refusal(delete(&broken, "solo", true).await));
     // The documents the refusals were about are all still there.
@@ -267,7 +266,7 @@ async fn refusals_name_no_absolute_path() {
 async fn a_deleted_document_is_not_found_by_key_afterwards() {
     let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str()), (BETA, beta.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     delete(&ctx, "alpha", true).await.unwrap();
 
@@ -297,7 +296,7 @@ async fn a_hex_id_the_index_does_not_hold_is_refused() {
         ),
         (ALPHA, spec_text("Alpha").as_str()),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let hex = id_at(&root, "contrib/vendor.md");
 
     for force in [false, true] {
@@ -319,14 +318,13 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
     let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
     crate::librarian::derived::testkit::committed_checkout(&root, &[(ALPHA, alpha.as_str())]);
     let a = id_at(&root, ALPHA);
-    let ctx =
-        crate::librarian::tools::TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-            .with_root(crate::librarian::workspace::Root {
-                name: "r".into(),
-                path: root.clone(),
-            })
-            .with_current_project(Arc::new(plain(&root)))
-            .build();
+    let ctx = crate::librarian::tools::TestToolContextBuilder::new()
+        .with_root(crate::librarian::workspace::Root {
+            name: "r".into(),
+            path: root.clone(),
+        })
+        .with_current_project(Arc::new(plain(&root)))
+        .build();
     let file_before = std::fs::read(root.join(ALPHA)).unwrap();
 
     // By id through the dispatcher, and by key straight into the verb (the dispatcher leaves a
@@ -362,14 +360,13 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
         alpha.as_str(),
     )]);
     // `derived_ctx` insists on an opted-in checkout: build the context by hand.
-    let ctx =
-        crate::librarian::tools::TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-            .with_root(crate::librarian::workspace::Root {
-                name: "r".into(),
-                path: root.clone(),
-            })
-            .with_current_project(Arc::new(plain(&root)))
-            .build();
+    let ctx = crate::librarian::tools::TestToolContextBuilder::new()
+        .with_root(crate::librarian::workspace::Root {
+            name: "r".into(),
+            path: root.clone(),
+        })
+        .with_current_project(Arc::new(plain(&root)))
+        .build();
     let file_before = std::fs::read(root.join(ALPHA)).unwrap();
 
     for force in [false, true] {
@@ -388,7 +385,7 @@ async fn delete_of_a_file_already_gone_leaves_nothing() {
     let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str()), (BETA, beta.as_str())]);
     std::fs::remove_file(root.join(ALPHA)).unwrap();
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     for id in ["alpha", "[[alpha]]"] {
         for force in [false, true] {
@@ -414,7 +411,7 @@ async fn an_uncommitted_document_whose_file_is_gone_is_refused_by_key_and_by_hex
     let beta = spec_text("Beta");
     let (_tmp, root) = opted_in(&[(BETA, beta.as_str())]);
     std::fs::write(root.join(ALPHA), spec_text("Alpha")).unwrap();
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let seen = delete(&ctx, "alpha", false).await.unwrap();
     assert_eq!(
         seen["file_git_state"],

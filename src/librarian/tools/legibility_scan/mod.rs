@@ -210,7 +210,6 @@ mod tests {
         assert_eq!(g.score, 42);
     }
 
-    use crate::librarian::catalog::Catalog;
     use crate::librarian::current_project::CurrentProject;
     use crate::librarian::tools::TestToolContextBuilder;
     use crate::librarian::workspace::Root;
@@ -218,7 +217,7 @@ mod tests {
     use tempfile::TempDir;
 
     fn mk_smoke_ctx(root: std::path::PathBuf) -> ToolContext {
-        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        TestToolContextBuilder::new()
             .with_root(Root {
                 name: "r".into(),
                 path: root.clone(),

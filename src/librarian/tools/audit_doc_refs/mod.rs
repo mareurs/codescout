@@ -1608,7 +1608,6 @@ mod legacy_id_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::Catalog;
     use crate::librarian::current_project::CurrentProject;
     use crate::librarian::tools::TestToolContextBuilder;
     use crate::librarian::workspace::Root;
@@ -1619,7 +1618,7 @@ mod tests {
     /// (`opt_in_in_place` commits its `.gitignore` alone; the audit reads the working tree).
     fn mk_smoke_ctx(root: std::path::PathBuf) -> ToolContext {
         crate::librarian::tools::testfixture::opt_in_in_place(&root);
-        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        TestToolContextBuilder::new()
             .with_root(Root {
                 name: "r".into(),
                 path: root.clone(),
@@ -2292,7 +2291,6 @@ mod tests {
         ]);
         let ctx = crate::librarian::tools::testfixture::derived_ctx(
             crate::librarian::tools::testfixture::plain(&root),
-            &[],
         );
         let input = serde_json::json!({"action": "audit_doc_refs"});
         assert!(
@@ -2322,7 +2320,6 @@ mod tests {
         ]);
         let ctx = crate::librarian::tools::testfixture::derived_ctx(
             crate::librarian::tools::testfixture::plain(&root),
-            &[],
         );
         let input = serde_json::json!({
             "action": "audit_doc_refs",
@@ -2605,7 +2602,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(root.join(rel)).unwrap(), body);
 
         let (_tmp, root) = opted_in(&[(rel, body)]);
-        let solo = derived_ctx(plain(&root), &[]);
+        let solo = derived_ctx(plain(&root));
         let (id, _) = ensure_default_tracker(&solo).await.unwrap();
         assert_eq!(id, id_at(&root, rel));
         assert_eq!(std::fs::read_to_string(root.join(rel)).unwrap(), body);
@@ -2629,7 +2626,7 @@ mod tests {
             abs_path: root.join("sub"),
             ..plain(&root)
         };
-        let ctx = derived_ctx(project, &[]);
+        let ctx = derived_ctx(project);
         let found = crate::librarian::tools::find::call(
             &ctx,
             json!({

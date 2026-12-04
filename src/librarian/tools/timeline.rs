@@ -166,7 +166,7 @@ mod derived_tests {
     /// that reads its derived index with an old catalog that holds no row at all.
     fn checkout(events: &[EventText]) -> (TempDir, PathBuf, ToolContext) {
         let (tmp, root) = opted_in(&[(NOTES, &with_events(events)), ("docs/plan.md", PLAN)]);
-        let ctx = derived_ctx(plain(&root), &[]);
+        let ctx = derived_ctx(plain(&root));
         (tmp, root, ctx)
     }
 
@@ -308,7 +308,7 @@ mod derived_tests {
             (NOTES, &with_events(&[intent, verdict, unrelated])),
             ("docs/other.md", &with_events(&[elsewhere])),
         ]);
-        let ctx = derived_ctx(plain(&root), &[]);
+        let ctx = derived_ctx(plain(&root));
 
         let v = listed(&ctx, json!({"id": "notes"})).await;
 
@@ -368,7 +368,7 @@ mod derived_tests {
             ("docs/x/same.md", PLAN),
             ("docs/y/same.md", PLAN),
         ]);
-        let ctx = derived_ctx(plain(&root), &[]);
+        let ctx = derived_ctx(plain(&root));
 
         let v = listed(&ctx, json!({"id": "notes"})).await;
 

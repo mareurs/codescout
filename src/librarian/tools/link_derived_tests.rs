@@ -51,7 +51,7 @@ fn read(path: &Path) -> String {
 /// An opted-in checkout holding `files`, and a session in it.
 fn derived(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolContext) {
     let (tmp, root) = opted_in(files);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     (tmp, root, ctx)
 }
 
@@ -118,7 +118,7 @@ async fn a_supersedes_link_writes_both_files_and_names_the_destination_by_key() 
 #[tokio::test]
 async fn a_link_in_a_worktree_writes_the_worktree_files_and_leaves_the_main_files_byte_identical() {
     let (_tmp, main, wt, project) = linked_worktree(&[(NEW, NEW_TEXT), (OLD, OLD_TEXT)]);
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
     let main_files: Vec<Vec<u8>> = [NEW, OLD]
         .iter()
         .map(|rel| std::fs::read(main.join(rel)).unwrap())
@@ -265,7 +265,7 @@ async fn a_link_from_a_ledger_with_the_line_present_is_refused() {
 #[tokio::test]
 async fn a_refused_link_in_a_linked_worktree_forks_nothing() {
     let (_tmp, main, wt, project) = linked_worktree(&[(NEW, NEW_TEXT), (OLD, OLD_TEXT)]);
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
     let ledger_copy = "---\nkind: tracker\nentry_prefix: F\n---\n\n# New plan\n";
     std::fs::write(wt.join(NEW), ledger_copy).unwrap();
 
@@ -282,7 +282,7 @@ async fn a_refused_link_in_a_linked_worktree_forks_nothing() {
 #[tokio::test]
 async fn a_link_in_a_linked_worktree_whose_main_copy_is_a_ledger_is_written() {
     let (_tmp, main, wt, project) = linked_worktree(&[(NEW, LEDGER_TEXT), (OLD, OLD_TEXT)]);
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
     std::fs::write(wt.join(NEW), NEW_TEXT).unwrap();
 
     let out = link(&ctx, "new-plan", "old-plan", "implements")
@@ -314,7 +314,7 @@ async fn a_supersedes_link_to_an_entry_is_refused() {
     assert_eq!(read(&root.join(NEW)), NEW_TEXT);
 
     let (_wtmp, main, wt, project) = linked_worktree(&[(NEW, NEW_TEXT), (ENTRY, ENTRY_TEXT)]);
-    let wctx = derived_ctx(project, &[]);
+    let wctx = derived_ctx(project);
     refused(&refusal(
         link(&wctx, "new-plan", ENTRY_KEY, "supersedes").await,
     ));
@@ -436,15 +436,13 @@ async fn a_superseding_link_to_a_destination_the_key_space_keeps_out_is_refused(
 /// A context over `root` that reads its derived index. [`derived_ctx`] insists on an opted-in
 /// checkout; the guard tests below need one that has not opted in.
 fn ctx_at(root: &Path) -> ToolContext {
-    super::TestToolContextBuilder::new(
-        crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
-    )
-    .with_root(crate::librarian::workspace::Root {
-        name: "r".into(),
-        path: root.to_path_buf(),
-    })
-    .with_current_project(std::sync::Arc::new(plain(root)))
-    .build()
+    super::TestToolContextBuilder::new()
+        .with_root(crate::librarian::workspace::Root {
+            name: "r".into(),
+            path: root.to_path_buf(),
+        })
+        .with_current_project(std::sync::Arc::new(plain(root)))
+        .build()
 }
 
 /// Every refusal of `messages` is the write guard's: its own text, the line to commit and the file
@@ -533,10 +531,7 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
 /// R1 (E7c-1): a call with no project is refused with its own text, before any change.
 #[tokio::test]
 async fn a_write_with_no_project_is_refused() {
-    let ctx = super::TestToolContextBuilder::new(
-        crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
-    )
-    .build();
+    let ctx = super::TestToolContextBuilder::new().build();
 
     let msg = refusal(
         super::link::call(
@@ -735,7 +730,7 @@ async fn a_link_to_or_from_a_document_only_the_main_checkout_has_is_refused_and_
     let (_tmp, main, wt, project) = linked_worktree(&[(NEW, NEW_TEXT)]);
     std::fs::write(main.join(OLD), OLD_TEXT).unwrap();
     let main_id = id_at(&main, OLD);
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
 
     for rel in ["implements", "supersedes"] {
         for (src, dst, field) in [

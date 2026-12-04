@@ -12,7 +12,6 @@ use serde_json::{json, Value};
 use super::append_entry_derived::take_file_writes;
 use super::ToolContext;
 use super::{artifact::Artifact, TestToolContextBuilder, Tool};
-use crate::librarian::catalog::Catalog;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::testkit::{
     committed_checkout, git, git_exit, linked_worktree, opted_in,
@@ -96,7 +95,7 @@ fn read(path: &Path) -> String {
 /// An opted-in checkout holding `files`, and a session in it.
 fn derived(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolContext) {
     let (tmp, root) = opted_in(files);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     take_file_writes();
     (tmp, root, ctx)
 }
@@ -411,7 +410,7 @@ async fn a_hex_cite_the_index_cannot_reach_is_refused_and_says_what_to_cite() {
     ]);
     let ghost = id_at(&root, "docs/ghost.md");
     let kept_out = id_at(&root, vendor);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let before = std::fs::read(root.join(LEDGER)).unwrap();
 
     for id in [ghost.as_str(), kept_out.as_str(), "0123456789abcdef"] {
@@ -599,7 +598,7 @@ async fn a_worktree_ledger_allocates_from_its_own_file() {
     )
     .unwrap();
     let main_before = std::fs::read(main.join(LEDGER)).unwrap();
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
 
     let out = append(&ctx, section_args("Four")).await.unwrap();
 
@@ -614,7 +613,7 @@ async fn a_worktree_ledger_allocates_from_its_own_file() {
 /// touched.
 async fn assert_a_worktree_append_forks_nothing(args: Value) {
     let (_tmp, main, wt, project) = linked_worktree(&[(LEDGER, &plain_ledger())]);
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
     let main_file = std::fs::read(main.join(LEDGER)).unwrap();
 
     let out = append(&ctx, args.clone()).await.unwrap();
@@ -650,7 +649,7 @@ async fn a_reserve_only_append_in_a_worktree_forks_nothing() {
 async fn an_append_with_a_cite_in_a_worktree_writes_the_worktree_file() {
     let (_tmp, main, wt, project) =
         linked_worktree(&[(LEDGER, &plain_ledger()), (CONVENTIONS, CONVENTIONS_TEXT)]);
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
     let main_file = std::fs::read(main.join(LEDGER)).unwrap();
 
     let out = append(&ctx, with_cites(section_args("Cited"), &[CONVENTIONS]))
@@ -717,7 +716,7 @@ async fn two_worktrees_appending_at(
         .into_iter()
         .zip(anchors.into_iter().zip(["From one", "From two"]))
     {
-        let ctx = derived_ctx(project.clone(), &[]);
+        let ctx = derived_ctx(project.clone());
         let mut args = section_args(title);
         args["anchor_heading"] = json!(anchor);
         let out = append(&ctx, args).await.unwrap();
@@ -772,7 +771,7 @@ async fn two_worktrees_that_allocate_one_id_at_two_anchors_merge_and_doctor_repo
         "{text}"
     );
 
-    let ctx = derived_ctx(p1, &[]);
+    let ctx = derived_ctx(p1);
     let report = super::doctor::call(&ctx, json!({})).await.unwrap();
     let found: Vec<&Value> = report["violations"]
         .as_array()
@@ -827,7 +826,7 @@ async fn refusals_name_no_absolute_path() {
     texts.push(refusal(append(&ctx, section_args("x")).await));
     // A params append from a worktree.
     let (wt_tmp, main, wt, project) = linked_worktree(&[(TASKS, &tasks_text(false))]);
-    let wt_ctx = derived_ctx(project, &[]);
+    let wt_ctx = derived_ctx(project);
     texts.push(refusal(append(&wt_ctx, params_args("x")).await));
 
     assert!(texts.len() >= 9, "{texts:#?}");
@@ -871,7 +870,7 @@ async fn refusals_through_links_and_modes_name_no_absolute_path() {
 /// A context over `root` that reads its derived index. [`derived_ctx`] insists on an opted-in
 /// checkout; the two refusal tests below need one that has not opted in.
 fn ctx_at(root: &Path) -> ToolContext {
-    TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    TestToolContextBuilder::new()
         .with_root(Root {
             name: "r".into(),
             path: root.to_path_buf(),
@@ -974,7 +973,7 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
 /// R1 (E7c-1): a call with no project is refused with its own text, before any change.
 #[tokio::test]
 async fn a_write_with_no_project_is_refused() {
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+    let ctx = TestToolContextBuilder::new().build();
 
     let msg = refusal(super::append_entry::call(&ctx, section_args("First")).await);
 

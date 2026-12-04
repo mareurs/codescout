@@ -991,14 +991,13 @@ mod tests {
     // mutation: drop the builder's field copy in `build`.
     #[tokio::test]
     async fn the_test_builder_carries_the_factory_into_the_context() {
-        use crate::librarian::catalog::Catalog;
         use crate::librarian::tools::TestToolContextBuilder;
-        let bare = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+        let bare = TestToolContextBuilder::new().build();
         assert!(bare.derived_vectors.is_none());
         let factory = Arc::new(InMemoryDerivedFactory::new(Arc::new(
             InMemoryDerivedStore::new(),
         )));
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_derived_vectors(factory.clone())
             .build();
         ctx.derived_vectors

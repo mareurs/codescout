@@ -747,7 +747,7 @@ mod tests {
     /// A context over the opted-in checkout `root`, as a session in a solo checkout.
     fn mk_ctx(root: std::path::PathBuf) -> ToolContext {
         opt_in(&root);
-        derived_ctx(plain(&root), &[])
+        derived_ctx(plain(&root))
     }
 
     #[tokio::test]

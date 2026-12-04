@@ -68,19 +68,16 @@ fn checkout(files: &[(&str, &str)]) -> TempDir {
 
 /// The session in the opted-in checkout `root`, reading its derived index.
 fn mk_ctx(root: &Path) -> ToolContext {
-    derived_ctx(plain(root), &[])
+    derived_ctx(plain(root))
 }
 
 /// The session in the folder `sub` below the opted-in checkout `root`: its project folder is
 /// `sub` and its git root is `root` (a monorepo subproject).
 fn mk_ctx_below(root: &Path, sub: &Path) -> ToolContext {
-    derived_ctx(
-        CurrentProject {
-            abs_path: sub.to_path_buf(),
-            ..plain(root)
-        },
-        &[],
-    )
+    derived_ctx(CurrentProject {
+        abs_path: sub.to_path_buf(),
+        ..plain(root)
+    })
 }
 
 /// The files directly in the collection folder, sorted.
@@ -170,7 +167,7 @@ async fn a_lifecycle_entry_create_on_the_derived_path_names_no_id() {
     use crate::librarian::derived::testkit::opted_in;
     let readme = ledger();
     let (_tmp, root) = opted_in(&[(README, readme.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = call(&ctx, pick_x(json!({}))).await.unwrap();
 
@@ -209,7 +206,7 @@ async fn a_lifecycle_create_into_a_folder_git_ignores_succeeds_and_names_no_id()
         (README, readme.as_str()),
         ("docs/boxes/d/d/.gitignore", "2*.md\n"),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let v = call(&ctx, pick_x(json!({}))).await.unwrap();
     assert!(
         !list_checkout_paths(&root).unwrap().contains(&pick_x_rel()),
@@ -221,7 +218,7 @@ async fn a_lifecycle_create_into_a_folder_git_ignores_succeeds_and_names_no_id()
     assert_eq!(v["rel_path"], json!(pick_x_rel()), "{v}");
 
     let (_tmp, root) = opted_in(&[("docs/boxes/.gitignore", "work/frictions/\n")]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let v = call(&ctx, new_ledger(ledger_schema())).await.unwrap();
     assert!(
         !list_checkout_paths(&root)
@@ -515,7 +512,7 @@ async fn creates_in_a_worktree_session_from_the_worktrees_schema() {
     let (_tmp, main, worktree, project) = crate::librarian::derived::testkit::linked_worktree(&[]);
     write(&worktree, README, &ledger());
     let main_before = std::fs::read_dir(&main).unwrap().count();
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
 
     let v = call(
         &ctx,
@@ -690,7 +687,7 @@ async fn creates_a_ledger_collection_that_load_collection_reads_on_the_derived_p
     use crate::librarian::derived::testkit::opted_in;
     use crate::librarian::lifecycle::collection::load_collection_dir;
     let (_tmp, root) = opted_in(&[]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = call(&ctx, new_ledger(ledger_schema())).await.unwrap();
 
@@ -1263,7 +1260,7 @@ async fn a_collection_with_tags_is_refused_and_names_doc_update() {
 async fn doc_update_sets_tags_on_a_created_collection() {
     use crate::librarian::lifecycle::collection::load_collection_dir;
     let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     call(&ctx, new_ledger(ledger_schema())).await.unwrap();
     let id = crate::librarian::identity::key::key_of(NEW_README)
         .unwrap()

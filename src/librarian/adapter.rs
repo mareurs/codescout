@@ -555,7 +555,6 @@ impl LibrarianAdapter {
         });
 
         LibToolContext {
-            catalog: Arc::clone(&self.ctx.catalog),
             old_catalog_path: self.ctx.old_catalog_path.clone(),
             workspace,
             rules: Arc::clone(&self.ctx.rules),
@@ -1201,12 +1200,7 @@ mod tests {
     /// removed".
     #[test]
     fn librarian_status_is_a_read_or_it_cannot_observe_a_running_reindex() {
-        let ctx = Arc::new(
-            crate::librarian::tools::TestToolContextBuilder::new(
-                crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
-            )
-            .build(),
-        );
+        let ctx = Arc::new(crate::librarian::tools::TestToolContextBuilder::new().build());
         let inner = lib_all_tools()
             .into_iter()
             .find(|t| t.name() == "librarian")
@@ -1242,12 +1236,7 @@ mod tests {
     fn an_unadvertised_or_missing_doc_action_is_not_a_write_and_every_advertised_one_keeps_its_answer(
     ) {
         use crate::librarian::tools::Tool as _;
-        let ctx = Arc::new(
-            crate::librarian::tools::TestToolContextBuilder::new(
-                crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
-            )
-            .build(),
-        );
+        let ctx = Arc::new(crate::librarian::tools::TestToolContextBuilder::new().build());
         let inner = lib_all_tools()
             .into_iter()
             .find(|t| t.name() == "doc")
@@ -1305,12 +1294,7 @@ mod tests {
     fn an_unadvertised_or_missing_librarian_action_is_not_a_write_and_every_advertised_one_keeps_its_answer(
     ) {
         use crate::librarian::tools::Tool as _;
-        let ctx = Arc::new(
-            crate::librarian::tools::TestToolContextBuilder::new(
-                crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
-            )
-            .build(),
-        );
+        let ctx = Arc::new(crate::librarian::tools::TestToolContextBuilder::new().build());
         let inner = lib_all_tools()
             .into_iter()
             .find(|t| t.name() == "librarian")
@@ -1368,12 +1352,7 @@ mod tests {
     /// of `doc` passes the second set and fails the first.
     #[test]
     fn the_gate_holds_exactly_the_applied_destructive_shapes() {
-        let ctx = Arc::new(
-            crate::librarian::tools::TestToolContextBuilder::new(
-                crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
-            )
-            .build(),
-        );
+        let ctx = Arc::new(crate::librarian::tools::TestToolContextBuilder::new().build());
         let adapter_named = |name: &str| {
             let inner = lib_all_tools()
                 .into_iter()
@@ -1733,7 +1712,6 @@ mod tests {
         let core = core_ctx_for_guard(&root).await;
         let lib_ctx = Arc::new(crate::librarian::tools::testfixture::derived_ctx(
             crate::librarian::tools::testfixture::plain(&root),
-            &[],
         ));
         let adapter = LibrarianAdapter {
             inner: lib_all_tools()
@@ -2560,12 +2538,7 @@ mod tests {
         )
         .unwrap();
 
-        let ctx = Arc::new(
-            crate::librarian::tools::TestToolContextBuilder::new(
-                crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
-            )
-            .build(),
-        );
+        let ctx = Arc::new(crate::librarian::tools::TestToolContextBuilder::new().build());
         let adapter = LibrarianAdapter {
             inner: lib_all_tools()
                 .into_iter()
@@ -2596,12 +2569,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().unwrap();
         std::fs::create_dir_all(tmp.path().join(".git")).unwrap();
 
-        let ctx = Arc::new(
-            crate::librarian::tools::TestToolContextBuilder::new(
-                crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
-            )
-            .build(),
-        );
+        let ctx = Arc::new(crate::librarian::tools::TestToolContextBuilder::new().build());
         let adapter = LibrarianAdapter {
             inner: lib_all_tools()
                 .into_iter()
@@ -2648,14 +2616,12 @@ mod tests {
         let main_canon = std::fs::canonicalize(&main).unwrap();
 
         let ctx = Arc::new(
-            crate::librarian::tools::TestToolContextBuilder::new(
-                crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
-            )
-            .with_umbrellas(vec![crate::librarian::workspace::Umbrella {
-                name: "wto-umbrella".into(),
-                members: vec![main_canon],
-            }])
-            .build(),
+            crate::librarian::tools::TestToolContextBuilder::new()
+                .with_umbrellas(vec![crate::librarian::workspace::Umbrella {
+                    name: "wto-umbrella".into(),
+                    members: vec![main_canon],
+                }])
+                .build(),
         );
         let adapter = LibrarianAdapter {
             inner: lib_all_tools()
@@ -2790,12 +2756,7 @@ mod tests {
     /// `LibrarianAdapter::new_for_test` constructor — this mirrors the construction
     /// the `derive_ctx_*` tests above already use.
     fn adapter_for_test() -> LibrarianAdapter {
-        let ctx = Arc::new(
-            crate::librarian::tools::TestToolContextBuilder::new(
-                crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
-            )
-            .build(),
-        );
+        let ctx = Arc::new(crate::librarian::tools::TestToolContextBuilder::new().build());
         LibrarianAdapter {
             inner: lib_all_tools()
                 .into_iter()
@@ -2995,14 +2956,12 @@ mod tests {
                 .next()
                 .expect("at least one librarian tool registered"),
             ctx: Arc::new(
-                crate::librarian::tools::TestToolContextBuilder::new(
-                    crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
-                )
-                .with_umbrellas(vec![crate::librarian::workspace::Umbrella {
-                    name: "u".into(),
-                    members: vec![alpha.clone(), slow.clone()],
-                }])
-                .build(),
+                crate::librarian::tools::TestToolContextBuilder::new()
+                    .with_umbrellas(vec![crate::librarian::workspace::Umbrella {
+                        name: "u".into(),
+                        members: vec![alpha.clone(), slow.clone()],
+                    }])
+                    .build(),
             ),
         };
         let ctx = core_ctx_for_guard(&alpha).await;
@@ -3304,12 +3263,7 @@ mod tests {
     // `librarian_call_is_write` ignore its `tool_name`.
     #[test]
     fn librarian_call_is_write_matches_the_adapter() {
-        let ctx = Arc::new(
-            crate::librarian::tools::TestToolContextBuilder::new(
-                crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
-            )
-            .build(),
-        );
+        let ctx = Arc::new(crate::librarian::tools::TestToolContextBuilder::new().build());
         let adapter = |tool: &str| LibrarianAdapter {
             inner: lib_all_tools()
                 .into_iter()

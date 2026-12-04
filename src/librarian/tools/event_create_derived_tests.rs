@@ -13,7 +13,6 @@ use serde_json::{json, Value};
 
 use super::ToolContext;
 use super::{artifact::Artifact, TestToolContextBuilder, Tool};
-use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::testkit::{linked_worktree, opted_in};
 use crate::librarian::tools::testfixture::{
     break_derived_index, derived_ctx, id_at, plain, BROKEN_INDEX_REFUSAL,
@@ -73,7 +72,7 @@ fn read(path: &Path) -> String {
 /// An opted-in checkout holding `files`, and a session in it.
 fn derived(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolContext) {
     let (tmp, root) = opted_in(files);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     (tmp, root, ctx)
 }
 
@@ -259,7 +258,7 @@ async fn a_note_on_a_single_writer_document_writes_the_twin_in_the_session_check
 
     // A linked worktree.
     let (_wtmp, main, wt, project) = linked_worktree(&[(NOTES, NOTES_TEXT)]);
-    let wctx = derived_ctx(project, &[]);
+    let wctx = derived_ctx(project);
     let main_before = std::fs::read(main.join(NOTES)).unwrap();
 
     let out = event(&wctx, "notes", note("in the worktree"))
@@ -304,7 +303,7 @@ async fn a_status_change_on_an_entry_is_refused() {
     assert_eq!(read(&root.join(ENTRY)), ENTRY_TEXT);
 
     let (_wtmp, main, wt, project) = linked_worktree(&[(ENTRY, ENTRY_TEXT)]);
-    let wctx = derived_ctx(project, &[]);
+    let wctx = derived_ctx(project);
     for call in &calls {
         refused(&refusal(event(&wctx, ENTRY_KEY, call.clone()).await));
     }
@@ -372,7 +371,7 @@ async fn an_also_mutates_id_of_a_file_the_key_space_keeps_out_is_refused() {
         ("contrib/vendor.md", "# Vendor\n"),
         (NOTES, NOTES_TEXT),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let vendor = id_at(&root, "contrib/vendor.md");
     let mut ev = note("touches vendor");
     ev["also_mutates"] = json!([vendor]);
@@ -391,7 +390,7 @@ async fn an_also_mutates_id_of_a_file_the_key_space_keeps_out_is_refused() {
 #[tokio::test]
 async fn a_hex_id_in_also_mutates_and_in_id_gets_the_one_hex_refusal() {
     let (_tmp, root) = opted_in(&[(NOTES, NOTES_TEXT), (PLAN, PLAN_TEXT)]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let unknown = "0123456789abcdef";
     let mut also = note("touches nothing real");
     also["also_mutates"] = json!([unknown]);
@@ -465,7 +464,7 @@ async fn a_note_on_a_ledger_that_code_reads_is_refused_not_skipped() {
 #[tokio::test]
 async fn a_refused_note_in_a_linked_worktree_forks_nothing() {
     let (_wtmp, main, wt, project) = linked_worktree(&[(LEDGER, LEDGER_TEXT)]);
-    let wctx = derived_ctx(project, &[]);
+    let wctx = derived_ctx(project);
 
     let msg = refusal(event(&wctx, "log", note("x")).await);
 
@@ -610,7 +609,7 @@ async fn event_create_on_a_box_entry_writes_an_event_section() {
 #[tokio::test]
 async fn a_note_in_a_worktree_chains_off_the_worktrees_own_events() {
     let (_tmp, main, wt, project) = linked_worktree(&[(PLAN, PLAN_TEXT)]);
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
     let main_before = std::fs::read(main.join(PLAN)).unwrap();
 
     let first = event(&ctx, "plan", note("first from the worktree"))
@@ -700,7 +699,7 @@ async fn refusals_name_no_absolute_path() {
     texts.push(refusal(event(&ctx, "plan", note("x")).await));
     // An entry from a worktree.
     let (wt_tmp, main, wt, project) = linked_worktree(&[(ENTRY, ENTRY_TEXT)]);
-    let wctx = derived_ctx(project, &[]);
+    let wctx = derived_ctx(project);
     texts.push(refusal(
         event(
             &wctx,
@@ -717,7 +716,7 @@ async fn refusals_name_no_absolute_path() {
 /// A context over `root` that reads its derived index. [`derived_ctx`] insists on an opted-in
 /// checkout; the guard tests below need one that has not opted in.
 fn ctx_at(root: &Path) -> ToolContext {
-    TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    TestToolContextBuilder::new()
         .with_root(crate::librarian::workspace::Root {
             name: "r".into(),
             path: root.to_path_buf(),
@@ -820,7 +819,7 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
 /// R1 (E7c-1): a call with no project is refused with its own text, before any change.
 #[tokio::test]
 async fn a_write_with_no_project_is_refused() {
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+    let ctx = TestToolContextBuilder::new().build();
 
     let msg = refusal(
         super::event_create::call(
@@ -845,7 +844,7 @@ async fn a_hex_id_of_a_file_the_key_space_keeps_out_is_refused_as_the_document()
         (VENDOR, vendor_text),
         (PLAN, PLAN_TEXT),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let vendor = id_at(&root, VENDOR);
 
     let msg = refusal(event(&ctx, vendor.as_str(), note("by id")).await);
@@ -1207,7 +1206,7 @@ async fn a_note_in_a_linked_worktree_is_judged_on_the_worktrees_own_copy() {
 
     let (_tmp, main, wt, project) = linked_worktree(&[(NOTES, NOTES_TEXT)]);
     std::fs::write(wt.join(NOTES), ledger).unwrap();
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
     let msg = refusal(event(&ctx, "notes", note("x")).await);
     assert!(
         msg.contains("a ledger") && msg.contains("docs/notes.md"),
@@ -1218,7 +1217,7 @@ async fn a_note_in_a_linked_worktree_is_judged_on_the_worktrees_own_copy() {
 
     let (_tmp2, main2, wt2, project2) = linked_worktree(&[(NOTES, ledger)]);
     std::fs::write(wt2.join(NOTES), NOTES_TEXT).unwrap();
-    let ctx2 = derived_ctx(project2, &[]);
+    let ctx2 = derived_ctx(project2);
     let out = event(&ctx2, "notes", note("x")).await.unwrap();
     assert_eq!(out["text_twin"], "written", "{out}");
     assert!(read(&wt2.join(NOTES)).contains("## Events"));
@@ -1233,7 +1232,7 @@ async fn a_note_on_a_document_only_the_main_checkout_has_is_refused_and_forks_no
     let (_tmp, main, wt, project) = linked_worktree(&[(PLAN, PLAN_TEXT)]);
     std::fs::write(main.join(A), A_TEXT).unwrap();
     let main_id = id_at(&main, A);
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
 
     let by_key = refusal(event(&ctx, "a", note("x")).await);
     let by_id = refusal(event(&ctx, &main_id, note("x")).await);

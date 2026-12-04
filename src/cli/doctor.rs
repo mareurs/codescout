@@ -412,18 +412,16 @@ mod tests {
         // `doctor` reads a checkout: the repository root is a real opted-in repository whose
         // derived index lays the working tree over `HEAD`.
         crate::librarian::tools::testfixture::opt_in_in_place(&repo_root);
-        let ctx = crate::librarian::tools::TestToolContextBuilder::new(
-            crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
-        )
-        .with_current_project(std::sync::Arc::new(
-            crate::librarian::current_project::CurrentProject {
-                abs_path: project_root.clone(),
-                git_root: repo_root,
-                main_root: None,
-                umbrella: None,
-            },
-        ))
-        .build();
+        let ctx = crate::librarian::tools::TestToolContextBuilder::new()
+            .with_current_project(std::sync::Arc::new(
+                crate::librarian::current_project::CurrentProject {
+                    abs_path: project_root.clone(),
+                    git_root: repo_root,
+                    main_root: None,
+                    umbrella: None,
+                },
+            ))
+            .build();
         let project_args = parse(&["--scope", "project"]).expect("accepted scope parses");
         let project =
             crate::librarian::tools::doctor::call(&ctx, Value::Object(to_tool_args(&project_args)))

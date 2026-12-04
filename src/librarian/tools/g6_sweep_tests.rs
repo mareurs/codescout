@@ -187,7 +187,7 @@ fn fixture() -> (tempfile::TempDir, PathBuf, ToolContext) {
         (BUG, bug),
     ];
     let (tmp, root) = opted_in(&files);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     (tmp, root, ctx)
 }
 

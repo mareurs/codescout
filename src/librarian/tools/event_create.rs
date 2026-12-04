@@ -430,7 +430,7 @@ pub(crate) mod tests {
     /// (`derived_ctx`).
     pub(crate) fn mk_ctx(tmp_root: std::path::PathBuf) -> ToolContext {
         use crate::librarian::workspace::Root;
-        TestToolContextBuilder::new(crate::librarian::catalog::Catalog::open_in_memory().unwrap())
+        TestToolContextBuilder::new()
             .with_root(Root {
                 name: "r".into(),
                 path: tmp_root,

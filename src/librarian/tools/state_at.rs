@@ -670,7 +670,7 @@ mod derived_tests {
 
         /// A context that reads this checkout's derived index.
         fn ctx(&self) -> ToolContext {
-            derived_ctx(plain(&self.root), &[])
+            derived_ctx(plain(&self.root))
         }
     }
 
@@ -1093,7 +1093,7 @@ mod derived_tests {
         git(&clone, &["config", "core.autocrlf", "false"]);
         git(&clone, &["config", "core.excludesFile", "/dev/null"]);
         assert!(git2::Repository::open(&clone).unwrap().is_shallow());
-        let ctx = derived_ctx(plain(&clone), &[]);
+        let ctx = derived_ctx(plain(&clone));
 
         let bounded = stated(&ctx, args).await;
         assert_eq!(bounded["freshness_at_as_of"], "unknown", "{bounded}");

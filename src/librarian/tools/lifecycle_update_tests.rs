@@ -58,7 +58,7 @@ fn mk_ctx(root: &Path) -> ToolContext {
         &root,
         &[(".gitignore", &format!("{IGNORE_LINE}\n"))],
     );
-    super::testfixture::derived_ctx(super::testfixture::plain(&root), &[])
+    super::testfixture::derived_ctx(super::testfixture::plain(&root))
 }
 
 /// A temp project holding the ledger readme and `files`.
@@ -665,7 +665,7 @@ async fn an_update_in_a_worktree_reads_the_schema_from_the_worktree() {
         crate::librarian::derived::testkit::linked_worktree(&[(README, main_ledger.as_str())]);
     write(&worktree, README, LEDGER);
     write(&worktree, ENTRY, &open_entry());
-    let ctx = super::testfixture::derived_ctx(project, &[]);
+    let ctx = super::testfixture::derived_ctx(project);
     // The row is the main checkout's, as a reindex there would make it; the update resolves it to
     // the worktree's own file and forks nothing.
     let id = seed(&main, ENTRY, &open_entry());

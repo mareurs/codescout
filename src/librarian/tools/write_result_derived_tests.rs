@@ -47,7 +47,7 @@ fn ledger_checkout(extra: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolC
     let mut files = vec![(TRACKER_REL, TRACKER), (OTHER_REL, other.as_str())];
     files.extend_from_slice(extra);
     let (tmp, root) = opted_in(&files);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     (tmp, root, ctx, "t".to_string())
 }
 
@@ -79,7 +79,7 @@ async fn create_on_the_derived_path_returns_key_and_rel_path() {
 #[tokio::test]
 async fn create_on_a_solo_checkout_answers_alike() {
     let (_tmp, root) = opted_in(&[]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = create::call(&ctx, spec("docs/specs/my-spec.md"))
         .await
@@ -103,15 +103,12 @@ async fn create_in_a_sub_project_reports_a_git_root_relative_path() {
     let (_tmp, root) = opted_in(&[]);
     let sub = root.join("sub");
     std::fs::create_dir_all(&sub).unwrap();
-    let ctx = derived_ctx(
-        CurrentProject {
-            abs_path: sub.clone(),
-            git_root: root.clone(),
-            main_root: None,
-            umbrella: None,
-        },
-        &[],
-    );
+    let ctx = derived_ctx(CurrentProject {
+        abs_path: sub.clone(),
+        git_root: root.clone(),
+        main_root: None,
+        umbrella: None,
+    });
 
     let v = create::call(&ctx, spec("docs/guide.md")).await.unwrap();
     assert_eq!(sorted_keys(&v), ["key", "rel_path"], "{v}");
@@ -125,7 +122,7 @@ async fn create_in_a_sub_project_reports_a_git_root_relative_path() {
 #[tokio::test]
 async fn a_create_in_a_checkout_git_cannot_list_succeeds_and_names_the_key() {
     let (_tmp, root) = opted_in(&[]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     std::fs::write(root.join(".git/index"), b"not an index").unwrap();
     assert!(
         crate::librarian::lifecycle::scan::list_checkout_paths(&root).is_err(),
@@ -146,7 +143,7 @@ async fn a_create_git_does_not_list_succeeds_and_names_the_key() {
     let nested = root.join("nested");
     std::fs::create_dir_all(&nested).unwrap();
     crate::librarian::derived::testkit::git(&nested, &["init", "--quiet"]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     for (rel, key) in [
         ("ignored/x.md", "x"),
@@ -177,7 +174,7 @@ async fn update_on_the_derived_path_returns_key_and_updated_and_no_path() {
         ("docs/a/beta.md", beta.as_str()),
         ("docs/b/beta.md", beta.as_str()),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let out = update::call(&ctx, json!({"id": "alpha", "patch": {"title": "New"}}))
         .await
@@ -194,7 +191,7 @@ async fn update_on_the_derived_path_returns_key_and_updated_and_no_path() {
 async fn update_in_a_worktree_session_names_the_copy_by_key_without_requested_id_or_abs_path() {
     let alpha = spec_text("Alpha");
     let (_tmp, _main, wt, project) = linked_worktree(&[("docs/alpha.md", alpha.as_str())]);
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
 
     let out = update::call(&ctx, json!({"id": "alpha", "patch": {"title": "New"}}))
         .await
@@ -283,7 +280,7 @@ async fn link_superseded_follows_the_reference_rule() {
             files.push(("docs/archive/old-plan.md", "# another old plan\n"));
         }
         let (_tmp, root) = opted_in(&files);
-        let ctx = derived_ctx(plain(&root), &[]);
+        let ctx = derived_ctx(plain(&root));
         let result = Artifact
             .call(
                 &ctx,
@@ -331,7 +328,7 @@ async fn a_listed_write_that_is_the_one_holder_of_its_key_drops_id() {
         ("ignored/.gitignore", "*.md\n"),
         ("ignored/y.md", "# y\n"),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     let v = create::call(&ctx, spec("docs/specs/fresh.md"))
         .await

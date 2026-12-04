@@ -265,3 +265,51 @@ fn the_catalog_tokens_are_forbidden() {
         assert!(forbidden_in(live).is_some(), "{live}");
     }
 }
+
+/// The text of `pub struct ToolContext { … }` in `text`, from its declaration to the first closing
+/// brace at the start of a line.
+fn tool_context_struct(text: &str) -> &str {
+    const DECL: &str = "pub struct ToolContext {";
+    let at = text
+        .find(DECL)
+        .expect("tools/mod.rs declares `pub struct ToolContext {`");
+    let end = text[at..]
+        .find("\n}")
+        .map_or(text.len(), |i| at + i + "\n}".len());
+    &text[at..end]
+}
+
+/// `ToolContext` holds no old-catalog connection, and building one opens no catalog (E8-4 T5,
+/// Ruling C): the struct names no `Catalog` and has no field `catalog`, and the code of
+/// `librarian/mod.rs` outside its test modules names no `Catalog::open`.
+#[test]
+fn the_tool_context_holds_no_catalog() {
+    let tools = std::fs::read_to_string(repo_file("src/librarian/tools/mod.rs")).unwrap();
+    let ctx = tool_context_struct(&tools);
+    assert!(
+        !ctx.contains("Catalog"),
+        "ToolContext names `Catalog`; it holds no old-catalog connection:\n{ctx}"
+    );
+    assert!(
+        !ctx.lines().any(|line| {
+            let line = line.trim_start();
+            line.starts_with("pub catalog:") || line.starts_with("catalog:")
+        }),
+        "ToolContext has a field `catalog`; it holds no old-catalog connection"
+    );
+    let librarian = std::fs::read_to_string(repo_file("src/librarian/mod.rs")).unwrap();
+    assert!(
+        !live_part(&librarian).contains("Catalog::open"),
+        "src/librarian/mod.rs opens a Catalog outside its test modules; a server start opens none"
+    );
+}
+
+/// The struct scan stops at the struct's own closing brace: a `Catalog` after it is not the
+/// struct's, and one inside it is.
+#[test]
+fn the_struct_scan_reads_the_struct_only() {
+    let after = "pub struct ToolContext {\n    pub a: u8,\n}\nfn f(c: &Catalog) {}\n";
+    assert!(!tool_context_struct(after).contains("Catalog"));
+    let inside = "pub struct ToolContext {\n    pub catalog: Arc<Mutex<Catalog>>,\n}\n";
+    assert!(tool_context_struct(inside).contains("Catalog"));
+}

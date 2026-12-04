@@ -782,8 +782,7 @@ mod tests {
     use super::*;
 
     fn mk_ctx() -> crate::librarian::tools::ToolContext {
-        let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
-        crate::librarian::tools::TestToolContextBuilder::new(cat).build()
+        crate::librarian::tools::TestToolContextBuilder::new().build()
     }
 
     /// A context that reads the derived index of an opted-in checkout holding no document: the
@@ -793,7 +792,6 @@ mod tests {
         let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
         let ctx = crate::librarian::tools::testfixture::derived_ctx(
             crate::librarian::tools::testfixture::plain(&root),
-            &[],
         );
         (tmp, ctx)
     }

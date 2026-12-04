@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use codescout::librarian::{
-    catalog::Catalog,
     current_project::CurrentProject,
     derived_vectors::{DerivedVector, DerivedVectorStore, DerivedVectorsFactory, DistanceMetric},
     embedding::EmbeddingService,
@@ -184,7 +183,6 @@ async fn assert_reindex_concurrency(set_to: Option<usize>, expected_peak: usize)
         None => service,
     };
     let ctx = ToolContext {
-        catalog: Arc::new(Mutex::new(Catalog::open_in_memory().unwrap())),
         // A path in a temporary directory removed at once: no old catalog lies there.
         old_catalog_path: tempfile::tempdir().unwrap().path().join("catalog.db"),
         workspace: Arc::new(WorkspaceConfig {

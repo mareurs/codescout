@@ -169,7 +169,6 @@ fn assemble(derived: Option<DerivedRows>, now: i64) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::Catalog;
     use crate::librarian::tools::TestToolContextBuilder;
 
     fn row(pid: u32, done: u32, total: u32) -> ReindexProgress {
@@ -287,7 +286,7 @@ mod tests {
 
     /// A context whose session project is the checkout at `root` and that reads derived.
     fn derived_ctx(root: &std::path::Path) -> ToolContext {
-        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        TestToolContextBuilder::new()
             .with_current_project(std::sync::Arc::new(
                 crate::librarian::tools::testfixture::plain(root),
             ))

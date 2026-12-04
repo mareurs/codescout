@@ -8,7 +8,6 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use super::{artifact::Artifact, TestToolContextBuilder, Tool, ToolContext};
-use crate::librarian::catalog::Catalog;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::query;
 use crate::librarian::derived::reader::open_fresh;
@@ -41,7 +40,7 @@ const ALPHA: &str = "docs/alpha.md";
 async fn update_by_key_edits_the_file_and_names_the_key() {
     let alpha = spec_text("Alpha");
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     for (text, status) in [("alpha", "active"), ("[[alpha]]", "fixed")] {
         let out = update(&ctx, text, json!({"status": status})).await.unwrap();
@@ -68,7 +67,7 @@ async fn update_by_key_edits_the_file_and_names_the_key() {
 async fn update_in_a_worktree_session_edits_the_worktree_file_and_forks_nothing() {
     let alpha = spec_text("Alpha");
     let (_tmp, main, wt, project) = linked_worktree(&[(ALPHA, alpha.as_str())]);
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
     let main_file = std::fs::read(main.join(ALPHA)).unwrap();
 
     for text in ["alpha", "[[alpha]]"] {
@@ -98,7 +97,7 @@ async fn a_body_update_writes_no_field_patch_event_on_a_derived_checkout() {
     let alpha = spec_text("Alpha");
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str())]);
 
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     update(&ctx, "alpha", json!({"body": "# Alpha\n\nnew content\n"}))
         .await
         .unwrap();
@@ -121,7 +120,7 @@ async fn a_prefix_claim_in_a_worktree_is_checked_over_the_index() {
     let alpha = spec_text("Alpha");
     let (_tmp, main, wt, project) =
         linked_worktree(&[(ALPHA, alpha.as_str()), (TRACKER_REL, TRACKER)]);
-    let ctx = derived_ctx(project, &[]);
+    let ctx = derived_ctx(project);
 
     let before = std::fs::read(wt.join(ALPHA)).unwrap();
     let msg = refusal(update(&ctx, "alpha", json!({"extra": {"entry_prefix": "R"}})).await);
@@ -162,7 +161,7 @@ async fn an_update_claiming_a_prefix_another_document_holds_is_refused_over_the_
         ("docs/solo.md", solo.as_str()),
         ("docs/bare.md", solo.as_str()),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
 
     // Another document's prefix: refused, file unchanged.
     let before = std::fs::read(root.join("docs/bare.md")).unwrap();
@@ -205,7 +204,7 @@ async fn a_derived_update_that_refuses_leaves_the_file_unchanged() {
         ("docs/a/x.md", "# A\n"),
         ("docs/b/x.md", "# B\n"),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let files = ["docs/long.md", "docs/a/x.md", "docs/b/x.md"];
     let before: Vec<Vec<u8>> = files
         .iter()
@@ -234,7 +233,7 @@ async fn a_derived_update_that_refuses_leaves_the_file_unchanged() {
 async fn a_broken_index_refuses_the_update_and_leaves_the_file_unchanged() {
     let alpha = spec_text("Alpha");
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let before = std::fs::read(root.join(ALPHA)).unwrap();
     break_derived_index(&root);
 
@@ -257,7 +256,7 @@ async fn a_hex_id_the_index_does_not_hold_is_refused() {
         ),
         (ALPHA, spec_text("Alpha").as_str()),
     ]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let ctx = derived_ctx(plain(&root));
     let hex = id_at(&root, "contrib/vendor.md");
     let before = std::fs::read(root.join("contrib/vendor.md")).unwrap();
 
@@ -292,13 +291,13 @@ async fn refusals_name_no_absolute_path() {
         ("docs/a/x.md", "# A\n"),
         ("docs/b/x.md", "# B\n"),
     ]);
-    let ctx = derived_ctx(project.clone(), &[]);
+    let ctx = derived_ctx(project.clone());
     let (main_ctx, _main_tmp) = {
         let (tmp, root) = opted_in(&[
             ("docs/solo.md", "# Solo\n"),
             ("docs/long.md", long.as_str()),
         ]);
-        (derived_ctx(plain(&root), &[]), (tmp, root))
+        (derived_ctx(plain(&root)), (tmp, root))
     };
 
     let mut texts = Vec::new();
@@ -319,7 +318,7 @@ async fn refusals_name_no_absolute_path() {
         (TRACKER_REL, TRACKER),
         ("docs/bare.md", spec_text("Bare").as_str()),
     ]);
-    let owner_ctx = derived_ctx(plain(&owner_root), &[]);
+    let owner_ctx = derived_ctx(plain(&owner_root));
     let taken = refusal(update(&owner_ctx, "bare", json!({"extra": {"entry_prefix": "R"}})).await);
     assert!(
         taken.contains("already taken") && taken.contains(TRACKER_REL),
@@ -350,7 +349,7 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
     crate::librarian::derived::testkit::committed_checkout(&root, &[(ALPHA, alpha.as_str())]);
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_root(Root {
             name: "r".into(),
             path: root.clone(),
@@ -391,7 +390,7 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
         alpha.as_str(),
     )]);
     // `derived_ctx` insists on an opted-in checkout: build the context by hand.
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_root(Root {
             name: "r".into(),
             path: root.clone(),
@@ -431,7 +430,7 @@ fn sorted(mut tags: Vec<String>) -> Vec<String> {
 
 /// A derived context with `RULES` as its classifier rules (`ctx.rules`).
 fn ctx_with_rules(project: CurrentProject) -> ToolContext {
-    TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    TestToolContextBuilder::new()
         .with_root(Root {
             name: "r".into(),
             path: project.git_root.clone(),

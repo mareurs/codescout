@@ -554,7 +554,6 @@ mod tests {
         let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
         let ctx = crate::librarian::tools::testfixture::derived_ctx(
             crate::librarian::tools::testfixture::plain(&root),
-            &[],
         );
         (tmp, ctx)
     }
@@ -583,7 +582,6 @@ mod tests {
         let (tmp, root) = crate::librarian::derived::testkit::opted_in(&refs);
         let ctx = crate::librarian::tools::testfixture::derived_ctx(
             crate::librarian::tools::testfixture::plain(&root),
-            &[],
         );
         (tmp, ctx)
     }
@@ -735,7 +733,6 @@ mod tests {
         ]);
         let ctx = crate::librarian::tools::testfixture::derived_ctx(
             crate::librarian::tools::testfixture::plain(&root),
-            &[],
         );
 
         let v = call(&ctx, json!({})).await.unwrap();
@@ -771,7 +768,6 @@ mod tests {
         ]);
         let ctx = crate::librarian::tools::testfixture::derived_ctx(
             crate::librarian::tools::testfixture::plain(&root),
-            &[],
         );
 
         let v = call(&ctx, json!({})).await.unwrap();

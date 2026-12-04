@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use codescout::librarian::{
-    catalog::Catalog,
     current_project::CurrentProject,
     tools::ToolContext,
     workspace::{Root, WorkspaceConfig},
@@ -81,12 +80,11 @@ pub fn empty_checkout() -> (tempfile::TempDir, PathBuf) {
     (tmp, root)
 }
 
-/// A context reading `root`'s derived index, with an in-memory catalog and no LSP. `root` must be
+/// A context reading `root`'s derived index, with no LSP. `root` must be
 /// a repository that has opted in.
 pub fn checkout_ctx(root: PathBuf, name: &str) -> ToolContext {
     ToolContext {
         lsp: codescout::lsp::MockLspProvider::with_client(codescout::lsp::MockLspClient::default()),
-        catalog: Arc::new(parking_lot::Mutex::new(Catalog::open_in_memory().unwrap())),
         // A path in a temporary directory removed at once: no old catalog lies there.
         old_catalog_path: tempfile::tempdir().unwrap().path().join("catalog.db"),
         workspace: Arc::new(WorkspaceConfig {

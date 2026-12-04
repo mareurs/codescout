@@ -2,7 +2,6 @@ use anyhow::Result;
 use serde_json::Value;
 use std::sync::Arc;
 
-use crate::librarian::catalog::Catalog;
 use crate::librarian::classify::CompiledRule;
 use crate::librarian::lifecycle::layout::{place, Placement, PlacementError};
 #[cfg(test)]
@@ -101,7 +100,6 @@ impl LibrarianRecoverableError {
 }
 
 pub struct ToolContext {
-    pub catalog: Arc<parking_lot::Mutex<Catalog>>,
     /// Where the old machine catalog lies (`MachinePaths.catalog`).
     /// `doctor fix=export_augmentations` reads it per call (`old_catalog::open_old_for_reading`)
     /// and refuses when no file is there; that fix never creates or writes it.
@@ -185,7 +183,6 @@ pub(crate) fn derived_checkout(
 
 #[cfg(test)]
 pub(crate) struct TestToolContextBuilder {
-    catalog: Catalog,
     old_catalog_path: std::path::PathBuf,
     roots: Vec<Root>,
     rules: Vec<CompiledRule>,
@@ -199,14 +196,13 @@ pub(crate) struct TestToolContextBuilder {
 
 #[cfg(test)]
 impl TestToolContextBuilder {
-    pub(crate) fn new(catalog: Catalog) -> Self {
+    pub(crate) fn new() -> Self {
         // A path in a temporary directory that is removed at once: no old catalog lies there
         // unless a test names one (`with_old_catalog_path`).
         let gone = tempfile::tempdir().expect("a temporary directory");
         let old_catalog_path = gone.path().join("catalog.db");
         drop(gone);
         Self {
-            catalog,
             old_catalog_path,
             roots: vec![],
             rules: vec![],
@@ -317,7 +313,6 @@ impl TestToolContextBuilder {
     pub(crate) fn build(self) -> ToolContext {
         ToolContext {
             lsp: crate::lsp::MockLspProvider::with_client(crate::lsp::MockLspClient::default()),
-            catalog: Arc::new(parking_lot::Mutex::new(self.catalog)),
             old_catalog_path: self.old_catalog_path,
             workspace: Arc::new(WorkspaceConfig {
                 roots: self.roots,
@@ -1337,7 +1332,6 @@ mod containing_root_tests {
 #[cfg(test)]
 mod required_param_routing_tests {
     use super::*;
-    use crate::librarian::catalog::Catalog;
     use crate::tools::RecoverableError;
     use serde_json::json;
 
@@ -1354,7 +1348,7 @@ mod required_param_routing_tests {
     /// let the next entry point be added bare without failing anything.
     #[tokio::test]
     async fn every_required_param_failure_names_its_action_and_routes() {
-        let c = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+        let c = TestToolContextBuilder::new().build();
 
         let cases: Vec<(&str, anyhow::Error)> = vec![
             (
@@ -1454,7 +1448,7 @@ mod required_param_routing_tests {
     /// only the sites that went through `deser_error` could ever tell the two cases apart).
     #[tokio::test]
     async fn a_wrongly_typed_argument_is_not_refused_as_a_missing_one() {
-        let c = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+        let c = TestToolContextBuilder::new().build();
         const ID: &str = "0000000000000000";
 
         // (the action's name as the caller writes it, the refusal)
@@ -1569,7 +1563,7 @@ mod required_param_routing_tests {
     /// docs/boxes/runtime/residuals/2026-11-20-a-non-string-id-on-augment-and-event-create-and-create-s.md
     #[tokio::test]
     async fn a_wrongly_typed_create_shows_the_example_of_its_own_mode() {
-        let c = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+        let c = TestToolContextBuilder::new().build();
         // A text only that mode's example carries.
         const PLAIN: &str = "docs/plans/my-plan.md";
         const ENTRY: &str = "collection=\"<box>/<collection>\"";
@@ -1701,7 +1695,7 @@ mod required_param_routing_tests {
     #[tokio::test]
     async fn deser_hints_show_a_key_example() {
         use crate::librarian::tools::artifact::Artifact;
-        let c = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+        let c = TestToolContextBuilder::new().build();
         const ID: &str = "0000000000000000";
         let hint_of = |name: &str, e: anyhow::Error| -> String {
             if let Some(r) = e.downcast_ref::<RecoverableError>() {
@@ -1825,7 +1819,7 @@ mod required_param_routing_tests {
     /// that a parameter is missing or has the wrong type.
     #[tokio::test]
     async fn a_parameter_given_under_two_names_is_refused_as_a_duplicate() {
-        let c = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+        let c = TestToolContextBuilder::new().build();
         let e = state_at::call(
             &c,
             json!({"id": "0000000000000000", "artifact_id": "0000000000000000", "commit": "abc"}),

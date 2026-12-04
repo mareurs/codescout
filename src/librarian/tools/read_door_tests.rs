@@ -29,7 +29,6 @@
 #![cfg(unix)]
 
 use super::{context, doctor, find, get, link_scan, TestToolContextBuilder, ToolContext};
-use crate::librarian::catalog::Catalog;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -386,7 +385,7 @@ fn rules() -> Vec<crate::librarian::classify::CompiledRule> {
 }
 
 fn ctx_for(fx: &Fx) -> ToolContext {
-    let mut b = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).with_rules(rules());
+    let mut b = TestToolContextBuilder::new().with_rules(rules());
     if let Some((p, g)) = &fx.project {
         b = b.with_current_project(Arc::new(
             crate::librarian::current_project::CurrentProject {
@@ -487,7 +486,7 @@ async fn site_doctor(fx: &Fx) -> bool {
             "rules",
         ],
     );
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_rules(rules())
         .with_current_project(Arc::new(
             crate::librarian::current_project::CurrentProject {
@@ -519,7 +518,7 @@ async fn site_link_scan(fx: &Fx) -> bool {
         .expect("the layout's file is under its git root");
     let _ = std::fs::remove_dir_all(g.join(".git"));
     super::testfixture::opt_in_in_place(&g);
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_rules(rules())
         .with_current_project(Arc::new(
             crate::librarian::current_project::CurrentProject {
@@ -777,7 +776,7 @@ async fn derived_reads_refuse_a_deny_listed_checkout_file(home: &Path) -> Vec<St
         "---\nkind: spec\nstatus: active\ntitle: {MARK} title\n---\n# {MARK} heading\n\nbody\n"
     );
     committed_checkout(&dots, &[(".gitignore", &ignore), ("secret.md", &secret)]);
-    let ctx = derived_ctx(plain(&dots), &[]);
+    let ctx = derived_ctx(plain(&dots));
     let mut failures = Vec::new();
     let got = match get::call(&ctx, json!({"id": "secret"})).await {
         Ok(got) => got,
@@ -866,7 +865,7 @@ async fn a_committed_document_whose_directory_became_a_link_out_of_the_repositor
             ),
         ],
     );
-    let ctx = derived_ctx(plain(&repo), &[]);
+    let ctx = derived_ctx(plain(&repo));
     let before = get::call(&ctx, json!({"id": "x"})).await.unwrap();
     assert!(
         !has(&before),

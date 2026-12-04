@@ -5832,7 +5832,7 @@ mod tests {
             main_root: None,
             umbrella: None,
         });
-        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        TestToolContextBuilder::new()
             .with_current_project(cp)
             .build()
     }
@@ -5843,7 +5843,7 @@ mod tests {
     /// ([`ctx_rooted_at`]).
     fn monorepo_ctx(repo: &std::path::Path, active: &std::path::Path) -> ToolContext {
         opt_in_in_place(repo);
-        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        TestToolContextBuilder::new()
             .with_current_project(std::sync::Arc::new(
                 crate::librarian::current_project::CurrentProject {
                     abs_path: active.to_path_buf(),
@@ -5860,7 +5860,7 @@ mod tests {
     /// derived. Its catalog is a throwaway ([`ctx_rooted_at`]).
     pub(super) fn checkout_ctx(root: &std::path::Path) -> ToolContext {
         opt_in_in_place(root);
-        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        TestToolContextBuilder::new()
             .with_current_project(std::sync::Arc::new(
                 crate::librarian::tools::testfixture::plain(root),
             ))
@@ -9834,7 +9834,7 @@ mod tests {
                 main_root: None,
                 umbrella: None,
             });
-            let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            let ctx = TestToolContextBuilder::new()
                 .with_current_project(cp)
                 .build();
             let mut ds =
@@ -9905,7 +9905,7 @@ mod tests {
             std::fs::write(&path, open_fence).unwrap();
         }
         opt_in_in_place(&repo);
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_current_project(std::sync::Arc::new(
                 crate::librarian::current_project::CurrentProject {
                     abs_path: active_root.clone(),
@@ -10041,7 +10041,7 @@ mod tests {
         std::fs::create_dir_all(&active_root).unwrap();
         std::fs::write(&sibling, "# x\n\n```\nnever closed\n").unwrap();
         opt_in_in_place(&repo);
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_current_project(std::sync::Arc::new(
                 crate::librarian::current_project::CurrentProject {
                     abs_path: active_root,
@@ -10085,7 +10085,7 @@ mod tests {
             umbrella: None,
         });
         opt_in_in_place(&cp.git_root);
-        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        TestToolContextBuilder::new()
             .with_current_project(cp)
             .build()
     }
@@ -10247,7 +10247,7 @@ root = "work/elsewhere/ghost"
             umbrella: None,
         });
         opt_in_in_place(&cp.git_root);
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_current_project(cp)
             .build();
 
@@ -10454,7 +10454,7 @@ root = "work/elsewhere/ghost"
         });
         assert!(cp.main_root.is_some(), "main root must resolve from `.git`");
         opt_in_in_place(&own);
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_current_project(cp)
             .build();
 
@@ -10500,7 +10500,7 @@ root = "work/elsewhere/ghost"
     /// same unscoped behaviour they pinned before ctx was threaded through. Its catalog is a
     /// throwaway: the scans read the test's fixture catalog `cat` through [`served`].
     fn unscoped_ctx() -> ToolContext {
-        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build()
+        TestToolContextBuilder::new().build()
     }
 
     /// The exposure-map key: `entry_indegree` counts against the file that DEFINES the
@@ -12857,7 +12857,7 @@ root = "work/elsewhere/ghost"
         // Augmented, and declaring nothing yet — the state every augmented artifact was in
         // before this fix existed.
         let (_machine, old) = old_catalog_seeded(|cat| seed_declared(cat, root, "t", None, true));
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_old_catalog_path(old)
             .build();
 
@@ -12919,7 +12919,7 @@ root = "work/elsewhere/ghost"
         let root = tmp.path();
         std::fs::create_dir_all(root.join(".git")).unwrap();
         let (_machine, old) = old_catalog_seeded(|cat| seed_declared(cat, root, "t", None, true));
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_old_catalog_path(old)
             .build();
 
@@ -12969,7 +12969,7 @@ root = "work/elsewhere/ghost"
             seed_declared(cat, root, "a-b", None, true);
             seed_declared(cat, root, "a/b", None, true);
         });
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_old_catalog_path(old)
             .build();
         let args = json!({ "fix": "export_augmentations", "root": root.to_string_lossy() });
@@ -13011,7 +13011,7 @@ root = "work/elsewhere/ghost"
         std::fs::create_dir_all(root.join("docs/augmentations")).unwrap();
         std::fs::write(root.join("docs/augmentations/a-b.yaml"), existing).unwrap();
         let (_machine, old) = old_catalog_seeded(|cat| seed_declared(cat, root, "a-b", None, true));
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_old_catalog_path(old)
             .build();
         let out = call(
@@ -13075,7 +13075,7 @@ root = "work/elsewhere/ghost"
         std::fs::create_dir_all(root.join(".git")).unwrap();
         let (_machine, old) =
             old_catalog_seeded(|cat| seed_declared(cat, root, "docs/note", None, true));
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_old_catalog_path(old)
             .build();
 
@@ -13096,8 +13096,7 @@ root = "work/elsewhere/ghost"
     /// touched 207 files across five unrelated repos).
     #[tokio::test]
     async fn export_augmentations_refuses_without_a_scope() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let ctx = TestToolContextBuilder::new(cat).build();
+        let ctx = TestToolContextBuilder::new().build();
         let err = call(&ctx, json!({ "fix": "export_augmentations" }))
             .await
             .unwrap_err();
@@ -13110,20 +13109,16 @@ root = "work/elsewhere/ghost"
 
     /// The export reads the old catalog at `old_catalog_path` and nothing else. With no file there it
     /// refuses in a recoverable error that names the path and says why the file is needed, and it
-    /// creates nothing: no catalog, no side file, no sidecar. The context's own catalog holds an
-    /// augmented row, so an export that still read it would answer instead of refusing.
-    // mutation: drop the existence check (the read-only open then fails with SQLite's text), or
-    // read `ctx.catalog` again.
+    /// creates nothing: no catalog, no side file, no sidecar.
+    // mutation: drop the existence check (the read-only open then fails with SQLite's text).
     #[tokio::test]
     async fn export_augmentations_refuses_when_no_old_catalog_exists() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         std::fs::create_dir_all(root.join(".git")).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_declared(&cat, root, "t", None, true);
         let machine = tempfile::tempdir().unwrap();
         let missing = machine.path().join("catalog.db");
-        let ctx = TestToolContextBuilder::new(cat)
+        let ctx = TestToolContextBuilder::new()
             .with_old_catalog_path(missing.clone())
             .build();
 
@@ -13166,7 +13161,7 @@ root = "work/elsewhere/ghost"
         let (machine, old) = old_catalog_seeded(|cat| seed_declared(cat, root, "t", None, true));
         std::fs::set_permissions(machine.path(), std::fs::Permissions::from_mode(0o000)).unwrap();
         let inspectable = old.try_exists().is_ok();
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_old_catalog_path(old)
             .build();
         let result = call(
@@ -13200,7 +13195,7 @@ root = "work/elsewhere/ghost"
         let root = tmp.path();
         std::fs::create_dir_all(root.join(".git")).unwrap();
         let (_machine, old) = old_catalog_seeded(|cat| seed_declared(cat, root, "t", None, true));
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_old_catalog_path(old)
             .build();
         let args = json!({ "fix": "export_augmentations", "root": root.to_string_lossy() });
@@ -13243,7 +13238,7 @@ root = "work/elsewhere/ghost"
         let (machine, old) = old_catalog_seeded(|cat| seed_declared(cat, root, "t", None, true));
         let before = std::fs::read(&old).unwrap();
         let mtime = std::fs::metadata(&old).unwrap().modified().unwrap();
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_old_catalog_path(old.clone())
             .build();
 
@@ -13299,7 +13294,7 @@ root = "work/elsewhere/ghost"
         let (machine, old) = old_catalog_seeded(|cat| seed_declared(cat, root, "t", None, true));
         to_clean_wal(&old);
         let before = std::fs::read(&old).unwrap();
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_old_catalog_path(old.clone())
             .build();
 
@@ -13350,7 +13345,7 @@ root = "work/elsewhere/ghost"
             )
             .unwrap();
         assert!(crate::librarian::derived::old_catalog::held_open(&old));
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_old_catalog_path(old)
             .build();
 
@@ -13376,7 +13371,7 @@ root = "work/elsewhere/ghost"
                 .execute_batch("DROP TABLE artifact_augmentation")
                 .unwrap()
         });
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_old_catalog_path(old)
             .build();
 
@@ -13411,7 +13406,7 @@ root = "work/elsewhere/ghost"
                 .execute_batch("ALTER TABLE artifact_augmentation DROP COLUMN entry_collection")
                 .unwrap()
         });
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_old_catalog_path(old)
             .build();
 
@@ -13443,7 +13438,7 @@ root = "work/elsewhere/ghost"
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().to_string_lossy().to_string();
         let (_machine, old) = old_catalog_seeded(|_| {});
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        let ctx = TestToolContextBuilder::new()
             .with_old_catalog_path(old)
             .build();
         let refused = [
@@ -13490,7 +13485,7 @@ root = "work/elsewhere/ghost"
     // mutation: name `limit`/`offset` in the hint again, or drop `confirm` from it.
     #[tokio::test]
     async fn a_bad_doctor_arg_is_hinted_with_the_args_doctor_reads() {
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+        let ctx = TestToolContextBuilder::new().build();
         let err = call(&ctx, json!({ "confirm": "yes" }))
             .await
             .expect_err("a string `confirm` is refused");

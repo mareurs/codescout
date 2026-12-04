@@ -11,7 +11,6 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use super::call;
-use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::reader::open_fresh;
 use crate::librarian::derived::testkit::opted_in;
 use crate::librarian::derived_vectors::test_support::{
@@ -97,7 +96,7 @@ async fn fx_with(
             .collect();
         store.upsert(&items).await.unwrap();
     }
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_root(Root {
             name: "r".into(),
             path: root.clone(),
@@ -208,7 +207,7 @@ async fn fifty_one_hits_pack_fifty_and_report_the_cap() {
 
 /// A context over the opted-in checkout at `root` with an embedder and no derived vector store.
 fn no_store_ctx(root: &Path) -> ToolContext {
-    TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    TestToolContextBuilder::new()
         .with_root(Root {
             name: "r".into(),
             path: root.to_path_buf(),
@@ -245,7 +244,7 @@ async fn without_a_derived_vector_store_the_topic_is_a_substring_over_the_index(
 async fn an_unreachable_vector_backend_leaves_the_topic_a_substring_over_the_index() {
     let doc = |t: &str| md("spec", "active", t, "");
     let (_tmp, root) = opted_in(&[("docs/a.md", &doc("Alpha")), ("docs/b.md", &doc("Beta"))]);
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_root(Root {
             name: "r".into(),
             path: root.clone(),
@@ -279,7 +278,7 @@ async fn a_vector_backend_that_fails_at_knn_leaves_the_topic_a_substring_over_th
     let doc = |t: &str| md("spec", "active", t, "");
     let (_tmp, root) = opted_in(&[("docs/a.md", &doc("Alpha")), ("docs/b.md", &doc("Beta"))]);
     let build = |message: &'static str| {
-        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        TestToolContextBuilder::new()
             .with_root(Root {
                 name: "r".into(),
                 path: root.clone(),
@@ -373,7 +372,7 @@ async fn a_sidecar_that_is_not_a_database_fails_the_topic_with_its_own_error() {
     .unwrap();
     let sqlite: Arc<dyn DerivedVectorStore> =
         Arc::new(crate::librarian::derived_vectors::SqliteVecDerivedStore::new(&root));
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_root(Root {
             name: "r".into(),
             path: root.clone(),
@@ -441,7 +440,7 @@ async fn a_checkout_git_cannot_open_refuses_the_topic() {
 /// A context over an opted-in checkout of `files`, no embedder and no derived vector store.
 fn plain_fx(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolContext) {
     let (tmp, root) = opted_in(files);
-    let ctx = crate::librarian::tools::testfixture::derived_ctx(plain(&root), &[]);
+    let ctx = crate::librarian::tools::testfixture::derived_ctx(plain(&root));
     (tmp, root, ctx)
 }
 
@@ -674,7 +673,7 @@ async fn an_augmented_document_shows_its_sidecar_prompt() {
         ("docs/augmentations/z.yaml", "prompt: STANDING\n"),
     ];
     let (_tmp, root) = opted_in(&files);
-    let ctx = crate::librarian::tools::testfixture::derived_ctx(plain(&root), &[]);
+    let ctx = crate::librarian::tools::testfixture::derived_ctx(plain(&root));
 
     let v = call(&ctx, json!({"topic": "Doc ", "max_tokens": 5000}))
         .await
@@ -709,7 +708,7 @@ async fn a_live_header_names_the_title_and_the_standing_instruction_only() {
         ("docs/augmentations/z.yaml", "prompt: STANDING\n"),
     ];
     let (_tmp, root) = opted_in(&files);
-    let ctx = crate::librarian::tools::testfixture::derived_ctx(plain(&root), &[]);
+    let ctx = crate::librarian::tools::testfixture::derived_ctx(plain(&root));
 
     let v = call(&ctx, json!({"topic": "Doc Z", "max_tokens": 5000}))
         .await
@@ -734,7 +733,7 @@ async fn a_worktree_session_packs_its_own_checkout_only() {
         &md("spec", "active", "Main A", ""),
     )]);
     std::fs::write(wt.join("docs/a.md"), md("spec", "active", "Worktree A", "")).unwrap();
-    let ctx = crate::librarian::tools::testfixture::derived_ctx(project, &[]);
+    let ctx = crate::librarian::tools::testfixture::derived_ctx(project);
 
     let v = call(&ctx, json!({"topic": "A", "max_tokens": 5000}))
         .await
@@ -805,7 +804,7 @@ fn members_only_ctx(
     project: crate::librarian::current_project::CurrentProject,
     members: &[&Path],
 ) -> ToolContext {
-    TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    TestToolContextBuilder::new()
         .with_umbrellas(vec![crate::librarian::workspace::Umbrella {
             name: "u".into(),
             members: members.iter().map(|m| m.to_path_buf()).collect(),
@@ -877,7 +876,7 @@ async fn an_umbrella_context_with_no_member_opted_in_refuses() {
     let base = base_of(&tmp);
     let beta = member_not_opted_in(&base, "beta", "beta");
     let gamma = member_not_opted_in(&base, "gamma", "gamma");
-    let ctx = umbrella_ctx(in_umbrella(&beta), &[&beta, &gamma], &[]);
+    let ctx = umbrella_ctx(in_umbrella(&beta), &[&beta, &gamma]);
 
     let msg = refusal_of(
         call(&ctx, json!({"scope": "umbrella", "topic": "x"}))
@@ -916,7 +915,7 @@ async fn a_literal_all_reads_every_opted_in_project_without_an_umbrella() {
         "beta",
         &[("docs/b.md", &doc("Literal Beta"))],
     );
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_root(Root {
             name: "a".into(),
             path: alpha.clone(),
@@ -987,7 +986,7 @@ async fn a_literal_all_is_the_own_checkout_the_umbrella_members_and_the_roots_on
     let beta = member(&base, "beta", "beta", &[("docs/b.md", &doc("Union Beta"))]);
 
     // No root at all: the own checkout alone, then it and the umbrella member.
-    let solo = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let solo = TestToolContextBuilder::new()
         .with_current_project(Arc::new(plain(&alpha)))
         .build();
     let v = call(
@@ -999,7 +998,7 @@ async fn a_literal_all_is_the_own_checkout_the_umbrella_members_and_the_roots_on
     assert_eq!(v["overflow"]["included"], json!(1), "{v}");
     assert!(markdown_of(&v).contains("Union Alpha"), "{v}");
 
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+    let ctx = TestToolContextBuilder::new()
         .with_umbrellas(vec![crate::librarian::workspace::Umbrella {
             name: "u".into(),
             members: vec![alpha.clone(), beta.clone()],
@@ -1307,7 +1306,7 @@ async fn a_main_checkout_never_packs_a_linked_worktrees_documents() {
         md("spec", "active", "Auth Foreign Shadow", ""),
     )
     .unwrap();
-    let ctx = crate::librarian::tools::testfixture::derived_ctx(plain(&main), &[]);
+    let ctx = crate::librarian::tools::testfixture::derived_ctx(plain(&main));
 
     let v = call(&ctx, json!({"topic": "auth", "max_tokens": 5000}))
         .await
