@@ -456,6 +456,52 @@ fn key_value<'a>(line: &'a str, key: &str) -> Option<&'a str> {
 /// tab. Returns `None` when there is no frontmatter, or the old value is a flow list over several
 /// lines or another shape this splice cannot bound; the caller then falls back.
 pub fn splice_list_key(doc: &str, key: &str, items: &[String]) -> Option<String> {
+    splice_key_block(
+        doc,
+        key,
+        // The old value is empty (a block sequence follows) or a flow list on one line.
+        |old| old.is_empty() || (old.starts_with('[') && old.ends_with(']')),
+        |eol| {
+            let mut block = String::new();
+            if !items.is_empty() {
+                block.push_str(&format!("{key}:{eol}"));
+                for item in items {
+                    block.push_str(&format!("- {item}{eol}"));
+                }
+            }
+            block
+        },
+        |got| {
+            if items.is_empty() {
+                got.is_none()
+            } else {
+                got.and_then(|v| v.as_array()).is_some_and(|a| {
+                    a.len() == items.len()
+                        && a.iter().zip(items).all(|(v, i)| v.as_str() == Some(i))
+                })
+            }
+        },
+    )
+}
+
+/// Replace the block of the top-level key `key` with the text `render` gives, insert it above the
+/// closing delimiter when the key is absent, and touch no other byte of the document. The core of
+/// [`splice_list_key`].
+///
+/// - `bounds_old_inline` says whether this splice can bound the old block, given the text after the
+///   colon on the key's own line (trimmed). When it says no, the result is `None`.
+/// - `render` gets the line ending of the opening delimiter and returns the new block, whole lines,
+///   or an empty string to remove the key.
+/// - `reads_back` gets what YAML reads under `key` in the result. The splice is kept only when it
+///   says yes, so a blank line or a comment inside the old block, or a value YAML would read
+///   otherwise, makes the result `None`.
+fn splice_key_block(
+    doc: &str,
+    key: &str,
+    bounds_old_inline: impl Fn(&str) -> bool,
+    render: impl FnOnce(&str) -> String,
+    reads_back: impl FnOnce(Option<&serde_json::Value>) -> bool,
+) -> Option<String> {
     let (after_open, open_eol) = frontmatter_open(doc)?;
     let lines: Vec<&str> = doc[after_open..].split_inclusive('\n').collect();
     let mut offset = after_open;
@@ -470,7 +516,7 @@ pub fn splice_list_key(doc: &str, key: &str, items: &[String]) -> Option<String>
         }
         if let Some(value) = found.is_none().then(|| key_value(trimmed, key)).flatten() {
             let value = value.trim();
-            if !value.is_empty() && !(value.starts_with('[') && value.ends_with(']')) {
+            if !bounds_old_inline(value) {
                 return None;
             }
             let start = offset;
@@ -493,33 +539,19 @@ pub fn splice_list_key(doc: &str, key: &str, items: &[String]) -> Option<String>
         i += 1;
     }
     let (closing_at, eol) = closing?;
-    let mut block = String::new();
-    if !items.is_empty() {
-        block.push_str(&format!("{key}:{eol}"));
-        for item in items {
-            block.push_str(&format!("- {item}{eol}"));
-        }
-    }
+    let block = render(eol);
     let (start, end) = found.unwrap_or((closing_at, closing_at));
     let mut out = String::with_capacity(doc.len() + block.len());
     out.push_str(&doc[..start]);
     out.push_str(&block);
     out.push_str(&doc[end..]);
-    // Trust the splice only when YAML reads the result as exactly `items` under `key` (a blank
-    // line or a comment inside the old list, or an item YAML would not read as one string, make
-    // it read otherwise) and the frontmatter still parses. Else decline: the caller falls back.
+    // Trust the splice only when YAML reads the result as what was written under `key` (a blank
+    // line or a comment inside the old block, or a value YAML would not read as written, make it
+    // read otherwise) and the frontmatter still parses. Else decline: the caller falls back.
     let (Some(fm), _) = parse(&out).ok()? else {
         return None;
     };
-    let got = fm.extra.get(key);
-    let reads_as_items = if items.is_empty() {
-        got.is_none()
-    } else {
-        got.and_then(|v| v.as_array()).is_some_and(|a| {
-            a.len() == items.len() && a.iter().zip(items).all(|(v, i)| v.as_str() == Some(i))
-        })
-    };
-    reads_as_items.then_some(out)
+    reads_back(fm.extra.get(key)).then_some(out)
 }
 
 /// Swap the document's body, leaving the frontmatter block byte-identical.
