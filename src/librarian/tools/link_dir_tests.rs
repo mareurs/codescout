@@ -9,7 +9,7 @@
 #![cfg(unix)]
 
 use super::{augment, create, delete, doctor, mv, update, TestToolContextBuilder, ToolContext};
-use crate::librarian::catalog::{artifact, augmentation, Catalog};
+use crate::librarian::old_fixture::OldFixture;
 use crate::librarian::preview::row::TestArtifactRowBuilder;
 use crate::librarian::tools::LibrarianRecoverableError;
 use crate::librarian::workspace::Root;
@@ -40,10 +40,9 @@ fn path_id(path: &Path) -> String {
 }
 
 /// Catalog a row at `path` by hand in `cat` and return its id.
-fn catalog_row_in(cat: &Catalog, path: &Path) -> String {
+fn catalog_row_in(cat: &OldFixture, path: &Path) -> String {
     let id = crate::librarian::ids::artifact_id_from_abs(path);
-    artifact::upsert(
-        cat,
+    cat.upsert_artifact(
         &TestArtifactRowBuilder::new(&id)
             .with_abs_path(path)
             .with_kind("doc")
@@ -57,9 +56,9 @@ fn catalog_row_in(cat: &Catalog, path: &Path) -> String {
 /// A context over `root` whose old catalog holds a row at `path` with an augmentation: what
 /// `doctor fix=export_augmentations` reads. Keep the returned directory alive.
 fn export_ctx(root: &Path, path: &Path) -> (TempDir, ToolContext) {
-    let (machine, old) = crate::librarian::tools::testfixture::old_catalog_seeded(|cat| {
+    let (machine, old) = crate::librarian::tools::testfixture::old_fixture_seeded(|cat| {
         let id = catalog_row_in(cat, path);
-        augmentation::upsert(cat, &aug_row(&id)).unwrap();
+        cat.upsert_augmentation(&aug_row(&id)).unwrap();
     });
     let ctx = TestToolContextBuilder::new()
         .with_root(Root {
@@ -1456,49 +1455,6 @@ mod door_table {
             !root.join("docs/a.md").exists(),
             "nothing landed in the superproject"
         );
-    }
-
-    /// L-2: arms are independent. The first version of the guard cleared whatever was armed, so an
-    /// out-of-order drop took a LATER arm's roots with it, and the previous call's roots could not
-    /// be restored by a nested one.
-    #[test]
-    fn overlapping_arms_neither_clear_nor_resurrect_each_others_roots() {
-        let cat = Catalog::open_in_memory().unwrap();
-        assert!(cat.write_roots().is_empty(), "nothing armed: empty");
-        let r1 = vec![PathBuf::from("/r1")];
-        let r2 = vec![PathBuf::from("/r2")];
-
-        // Out of order: dropping the OLDER arm leaves the newer arm's roots in force.
-        let a = cat.set_write_roots(r1.clone());
-        let b = cat.set_write_roots(r2.clone());
-        assert_eq!(
-            cat.write_roots(),
-            r2,
-            "the newest arm's roots are in force, not a union"
-        );
-        drop(a);
-        assert_eq!(
-            cat.write_roots(),
-            r2,
-            "the older arm's drop must not clear the newer arm"
-        );
-        drop(b);
-        assert!(
-            cat.write_roots().is_empty(),
-            "the last drop leaves nothing armed"
-        );
-
-        // Nested: dropping the newer arm restores the older arm's roots.
-        let a = cat.set_write_roots(r1.clone());
-        let b = cat.set_write_roots(r2);
-        drop(b);
-        assert_eq!(
-            cat.write_roots(),
-            r1,
-            "the inner drop restores the outer arm's roots"
-        );
-        drop(a);
-        assert!(cat.write_roots().is_empty());
     }
 
     /// L-3: a rekey PREVIEW must agree with the apply about a declared sidecar that is a dangling

@@ -16,7 +16,6 @@
 #![cfg(unix)]
 
 use super::{doctor, event_create, mv, update, TestToolContextBuilder, ToolContext};
-use crate::librarian::catalog::artifact;
 use crate::librarian::workspace::Root;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -38,28 +37,25 @@ fn catalogued_outward_link(victim_text: &str) -> (TempDir, TempDir, TempDir, Too
     let link = root.path().join("outward.md");
     std::fs::write(&link, victim_text).unwrap();
     let id = crate::librarian::ids::artifact_id_from_abs(&link);
-    let (machine, old) = crate::librarian::tools::testfixture::old_catalog_seeded(|cat| {
-        artifact::upsert_and_mint_slug(
-            cat,
-            &crate::librarian::tools::testfixture::indexed_row(root.path(), "outward.md"),
-        )
+    let (machine, old) = crate::librarian::tools::testfixture::old_fixture_seeded(|cat| {
+        cat.upsert_artifact_and_mint_slug(&crate::librarian::tools::testfixture::indexed_row(
+            root.path(),
+            "outward.md",
+        ))
         .unwrap();
         // The precondition the whole file rests on: the row exists before the swap.
-        assert!(artifact::get(cat, &id).unwrap().is_some());
-        crate::librarian::catalog::augmentation::upsert(
-            cat,
-            &crate::librarian::cutover::old_rows::AugmentationRow {
-                artifact_id: id.clone(),
-                prompt: "p".into(),
-                params: "{}".into(),
-                created_at: "2026-08-01T00:00:00Z".into(),
-                updated_at: "2026-08-01T00:00:00Z".into(),
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: None,
-            },
-        )
+        assert!(cat.get_artifact(&id).unwrap().is_some());
+        cat.upsert_augmentation(&crate::librarian::cutover::old_rows::AugmentationRow {
+            artifact_id: id.clone(),
+            prompt: "p".into(),
+            params: "{}".into(),
+            created_at: "2026-08-01T00:00:00Z".into(),
+            updated_at: "2026-08-01T00:00:00Z".into(),
+            params_schema: None,
+            append_mode: false,
+            history_cap: None,
+            entry_collection: None,
+        })
         .unwrap();
     });
     std::fs::remove_file(&link).unwrap();

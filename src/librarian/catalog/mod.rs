@@ -1945,4 +1945,47 @@ mod tests {
             "a file with the legacy columns must still be migrated"
         );
     }
+
+    /// L-2: arms are independent. The first version of the guard cleared whatever was armed, so an
+    /// out-of-order drop took a LATER arm's roots with it, and the previous call's roots could not
+    /// be restored by a nested one.
+    #[test]
+    fn overlapping_arms_neither_clear_nor_resurrect_each_others_roots() {
+        let cat = Catalog::open_in_memory().unwrap();
+        assert!(cat.write_roots().is_empty(), "nothing armed: empty");
+        let r1 = vec![std::path::PathBuf::from("/r1")];
+        let r2 = vec![std::path::PathBuf::from("/r2")];
+
+        // Out of order: dropping the OLDER arm leaves the newer arm's roots in force.
+        let a = cat.set_write_roots(r1.clone());
+        let b = cat.set_write_roots(r2.clone());
+        assert_eq!(
+            cat.write_roots(),
+            r2,
+            "the newest arm's roots are in force, not a union"
+        );
+        drop(a);
+        assert_eq!(
+            cat.write_roots(),
+            r2,
+            "the older arm's drop must not clear the newer arm"
+        );
+        drop(b);
+        assert!(
+            cat.write_roots().is_empty(),
+            "the last drop leaves nothing armed"
+        );
+
+        // Nested: dropping the newer arm restores the older arm's roots.
+        let a = cat.set_write_roots(r1.clone());
+        let b = cat.set_write_roots(r2);
+        drop(b);
+        assert_eq!(
+            cat.write_roots(),
+            r1,
+            "the inner drop restores the outer arm's roots"
+        );
+        drop(a);
+        assert!(cat.write_roots().is_empty());
+    }
 }
