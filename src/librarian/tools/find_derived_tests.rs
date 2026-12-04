@@ -15,14 +15,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::{derived_page, ArchivedCount};
-use crate::librarian::catalog::artifact;
-use crate::librarian::catalog::Catalog;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::query;
 use crate::librarian::derived::reader::open_fresh;
 use crate::librarian::derived::testkit::{git, linked_worktree, opted_in};
 use crate::librarian::filter::{self, FilterNode};
-use crate::librarian::preview::row::ArtifactRow;
 use crate::librarian::tools::artifact::Artifact;
 use crate::librarian::tools::testfixture::{derived_ctx, head_ms, id_at, plain};
 use crate::librarian::tools::{derived_checkout, TestToolContextBuilder, Tool, ToolContext};
@@ -1244,12 +1241,15 @@ async fn find_scope_repo_on_a_checkout_that_is_a_bare_repository_is_refused_as_a
     }
 }
 
-/// The SQL engine over the old catalog (`catalog::find::find`) and the derived page answer one
-/// fixture with the same documents where E4a-R19 intends parity, and each ruled divergence is
-/// pinned on its own. The old catalog holds the same facts the index holds (one row per document,
-/// built from the index), so a difference is the engines', not the data's.
+/// The derived page answers each filter of one fixture with the documents E4a-R19 rules, where it
+/// intends parity with the old SQL engine and where it rules a divergence. The expected sets are
+/// literal: they are the sets the SQL engine over an old catalog holding the same documents
+/// returned (recorded 2026-12-04, E8-5, the last run before the old catalog code was deleted).
+/// For each ruled divergence the comment states the SQL answer the derived page departs from.
+// mutation: make `rel_path` `eq` a suffix match, or let `not` over an absent key be false (the
+// divergence assertions fail); drop the `tags` `nin` arm (a parity assertion fails).
 #[tokio::test]
-async fn filters_agree_with_the_sql_path_where_parity_is_intended() {
+async fn the_derived_filters_answer_the_parity_sets_and_each_ruled_divergence() {
     let plan = md(
         "spec",
         "active",
@@ -1272,62 +1272,12 @@ async fn filters_agree_with_the_sql_path_where_parity_is_intended() {
         let fresh = open_fresh(&root).unwrap();
         query::documents(&fresh.conn).unwrap()
     };
-    let rows: Vec<ArtifactRow> = documents
-        .iter()
-        .map(|d| ArtifactRow {
-            id: id_at(&root, &d.rel_path),
-            abs_path: root.join(&d.rel_path),
-            kind: d.kind.clone(),
-            status: d.status.clone(),
-            title: d.title.clone(),
-            owners: d.owners.clone(),
-            tags: d.tags.clone(),
-            topic: d.topic.clone(),
-            time_scope: d.time_scope.clone(),
-            source: None,
-            // The old catalog always holds a time.
-            created_at: d.created_at_ms.unwrap_or(1),
-            updated_at: d.updated_at_ms.unwrap_or(1),
-            file_mtime: 0,
-            file_sha256: String::new(),
-            confidence: d.confidence,
-        })
-        .collect();
-    assert_eq!(rows.len(), 5, "precondition: five documents");
+    assert_eq!(documents.len(), 5, "precondition: five documents");
     let derived = derived_ctx(plain(&root));
-    let old = Catalog::open_in_memory().unwrap();
-    for row in &rows {
-        artifact::upsert(&old, row).unwrap();
-    }
     let project = derived_checkout(&derived).unwrap().unwrap();
 
     let ids =
         |rels: &[&str]| -> BTreeSet<String> { rels.iter().map(|r| id_at(&root, r)).collect() };
-    let all = ids(&[
-        "docs/plan.md",
-        "docs/notes.md",
-        "docs/later.md",
-        "notes/docs/plan.md",
-        "docs/new.md",
-    ]);
-    let sql = |filter: Value| {
-        let old = &old;
-        async move {
-            crate::librarian::catalog::find::find(
-                old,
-                &crate::librarian::catalog::find::FindOpts {
-                    filter: Some(parse(filter.clone())),
-                    limit: 500,
-                    offset: 0,
-                },
-                0,
-            )
-            .unwrap_or_else(|e| panic!("sql {filter}: {e:#}"))
-            .into_iter()
-            .map(|row| row.id)
-            .collect::<BTreeSet<String>>()
-        }
-    };
     let index = |filter: Value| async move {
         let page = derived_page(
             project,
@@ -1348,7 +1298,7 @@ async fn filters_agree_with_the_sql_path_where_parity_is_intended() {
             .collect::<BTreeSet<String>>()
     };
 
-    // Parity.
+    // Parity: the SQL engine returned the same set.
     for (filter, want) in [
         (
             json!({"kind": {"eq": "spec"}}),
@@ -1387,31 +1337,32 @@ async fn filters_agree_with_the_sql_path_where_parity_is_intended() {
         ),
         (json!({"topic": {"eq": "alpha"}}), ids(&["docs/plan.md"])),
         // `ne`/`nin` over an absent key: a document without a topic matches neither, on either
-        // path (SQL compares NULL; `eval` refuses a missing field).
+        // path (SQL compared NULL; `eval` refuses a missing field).
         (json!({"topic": {"ne": "alpha"}}), ids(&["docs/later.md"])),
         (
             json!({"topic": {"nin": ["alpha"]}}),
             ids(&["docs/later.md"]),
         ),
     ] {
-        let (s, d) = (sql(filter.clone()).await, index(filter.clone()).await);
-        assert_eq!(s, want, "sql {filter}");
-        assert_eq!(d, want, "derived {filter}");
+        assert_eq!(index(filter.clone()).await, want, "derived {filter}");
     }
 
-    // Divergences (E4a-R19), each with both answers.
-    // `rel_path` `eq` is exact and relative: SQL's suffix match also takes a nested twin.
-    let f = json!({"rel_path": {"eq": "docs/plan.md"}});
+    // Divergences (E4a-R19). Each comment gives the set the SQL engine returned.
+    let dated = ids(&[
+        "docs/plan.md",
+        "docs/notes.md",
+        "docs/later.md",
+        "notes/docs/plan.md",
+    ]);
+    // `rel_path` `eq` is exact and relative. SQL's suffix match also took the nested twin:
+    // {docs/plan.md, notes/docs/plan.md}.
     assert_eq!(
-        sql(f.clone()).await,
-        ids(&["docs/plan.md", "notes/docs/plan.md"])
+        index(json!({"rel_path": {"eq": "docs/plan.md"}})).await,
+        ids(&["docs/plan.md"])
     );
-    assert_eq!(index(f).await, ids(&["docs/plan.md"]));
-    // `rel_path` `prefix` is anchored at the repository root.
-    let f = json!({"rel_path": {"prefix": "docs/"}});
-    assert_eq!(sql(f.clone()).await, all);
+    // `rel_path` `prefix` is anchored at the repository root. SQL: all five.
     assert_eq!(
-        index(f).await,
+        index(json!({"rel_path": {"prefix": "docs/"}})).await,
         ids(&[
             "docs/plan.md",
             "docs/notes.md",
@@ -1419,15 +1370,14 @@ async fn filters_agree_with_the_sql_path_where_parity_is_intended() {
             "docs/new.md"
         ])
     );
-    // `rel_path` `contains` never sees the absolute path.
-    let f = json!({"rel_path": {"contains": "checkout/"}});
-    assert_eq!(sql(f.clone()).await, all);
-    assert_eq!(index(f).await, BTreeSet::new());
-    // `not` over an absent key is true.
-    let f = json!({"not": {"topic": {"eq": "alpha"}}});
-    assert_eq!(sql(f.clone()).await, ids(&["docs/later.md"]));
+    // `rel_path` `contains` never sees the absolute path. SQL matched the absolute path: all five.
     assert_eq!(
-        index(f).await,
+        index(json!({"rel_path": {"contains": "checkout/"}})).await,
+        BTreeSet::new()
+    );
+    // `not` over an absent key is true. SQL: {docs/later.md}.
+    assert_eq!(
+        index(json!({"not": {"topic": {"eq": "alpha"}}})).await,
         ids(&[
             "docs/notes.md",
             "docs/later.md",
@@ -1435,21 +1385,18 @@ async fn filters_agree_with_the_sql_path_where_parity_is_intended() {
             "docs/new.md"
         ])
     );
-    // A null time never matches a range.
-    let f = json!({"updated_at": {"gte": 0}});
-    assert_eq!(sql(f.clone()).await, all);
-    let mut dated = all.clone();
-    dated.remove(&id_at(&root, "docs/new.md"));
-    assert_eq!(index(f).await, dated);
+    // A null time never matches a range: the uncommitted `docs/new.md` has none. SQL (which held a
+    // time for every row): all five.
+    assert_eq!(index(json!({"updated_at": {"gte": 0}})).await, dated);
     // A time the document has not got is an ABSENT key, not `null`: `ne` matches nothing there
-    // (a `null` would be "not equal" and match).
-    let f = json!({"updated_at": {"ne": 0}});
-    assert_eq!(sql(f.clone()).await, all);
-    assert_eq!(index(f).await, dated);
-    // A mixed-type comparison matches nothing (SQLite orders every integer before every text).
-    let f = json!({"updated_at": {"lt": "z"}});
-    assert_eq!(sql(f.clone()).await, all);
-    assert_eq!(index(f).await, BTreeSet::new());
+    // (a `null` would be "not equal" and match). SQL: all five.
+    assert_eq!(index(json!({"updated_at": {"ne": 0}})).await, dated);
+    // A mixed-type comparison matches nothing. SQL (SQLite orders every integer before every
+    // text): all five.
+    assert_eq!(
+        index(json!({"updated_at": {"lt": "z"}})).await,
+        BTreeSet::new()
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
