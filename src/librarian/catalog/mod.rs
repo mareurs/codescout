@@ -725,9 +725,8 @@ fn backup_db(db_path: &Path) -> Result<()> {
 /// the only thing between an operator and destroyed vectors, so the caller must not
 /// proceed on a backup that cannot restore.
 ///
-/// It serves `backup_db` and the doctor tests' `tools::testfixture::old_catalog_seeded` until
-/// `catalog/` is deleted; the reader of an old catalog file (`derived::old_catalog`) holds its own
-/// copy.
+/// It serves `backup_db` until `catalog/` is deleted; the reader of an old catalog file
+/// (`derived::old_catalog`) holds its own copy.
 pub(crate) fn snapshot_catalog(conn: &Connection, dest: &Path) -> Result<()> {
     conn.execute("VACUUM INTO ?1", rusqlite::params![dest.to_string_lossy()])
         .with_context(|| {

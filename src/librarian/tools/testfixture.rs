@@ -250,19 +250,6 @@ pub(crate) fn old_fixture_seeded(
     (machine, path)
 }
 
-/// [`old_fixture_seeded`] filled through a `Catalog`: the doctor tests' fixture until they move
-/// to [`old_fixture_seeded`] (E8-5 Task 3), which removes this function.
-pub(crate) fn old_catalog_seeded(
-    fill: impl FnOnce(&crate::librarian::catalog::Catalog),
-) -> (TempDir, PathBuf) {
-    let machine = tempfile::tempdir().unwrap();
-    let path = machine.path().join("catalog.db");
-    let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
-    fill(&cat);
-    crate::librarian::catalog::snapshot_catalog(&cat.conn, &path).unwrap();
-    (machine, path)
-}
-
 #[test]
 fn repo_with_worktree_gives_a_worktree_git_has_registered() {
     let (_tmp, main, worktree) = repo_with_worktree();

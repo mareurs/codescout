@@ -5223,66 +5223,93 @@ mod umbrella_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::upsert as art_upsert;
-    use crate::librarian::catalog::Catalog;
-    use crate::librarian::preview::row::TestArtifactRowBuilder;
+    use crate::librarian::old_fixture::OldFixture;
+    use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
     use crate::librarian::tools::testfixture::opt_in_in_place;
     use crate::librarian::tools::testfixture::{
-        git_fixture_with_commit, old_catalog_seeded, repo_with_registered_worktree,
+        git_fixture_with_commit, old_fixture_seeded, repo_with_registered_worktree,
     };
     use crate::librarian::tools::TestToolContextBuilder;
-    use rusqlite::params;
+    use crate::util::fs::RepoPath;
 
-    /// The documents of a test's fixture catalog, each `(id, abs_path, kind, status)`, in
-    /// `abs_path` order. A direct-scan test seeds its documents as rows of an in-memory catalog,
-    /// its fixture store, and hands them to the scope as one derived member ([`served`]).
-    fn test_docs(cat: &Catalog) -> Vec<(String, String, String, String)> {
-        let mut stmt = cat
-            .conn
-            .prepare("SELECT id, abs_path, kind, status FROM artifact ORDER BY abs_path")
-            .unwrap();
-        stmt.query_map([], |r| {
-            let text = |i| r.get::<_, Option<String>>(i).map(Option::unwrap_or_default);
-            Ok((text(0)?, text(1)?, text(2)?, text(3)?))
-        })
-        .unwrap()
-        .collect::<rusqlite::Result<_>>()
-        .unwrap()
+    /// The documents of a direct-scan test: its fixture store, handed to the scope as one derived
+    /// member ([`served`]). Each id and each `abs_path` (in its `RepoPath` spelling) is added once:
+    /// no test relies on a second add replacing a document, so a second add panics rather than
+    /// guess which one the scope should see.
+    #[derive(Default)]
+    pub(super) struct TestDocs {
+        rows: std::cell::RefCell<Vec<ArtifactRow>>,
     }
 
-    /// `ds`, serving the documents of the fixture catalog `cat` ([`test_docs`]) as one member
-    /// served from its index ([`DocSource::of_test_docs`]), as `call` serves the member
-    /// checkouts.
+    impl TestDocs {
+        pub(super) fn new() -> Self {
+            Self::default()
+        }
+
+        pub(super) fn add(&self, row: &ArtifactRow) {
+            let abs_path = RepoPath::from(&row.abs_path);
+            let mut rows = self.rows.borrow_mut();
+            assert!(
+                !rows
+                    .iter()
+                    .any(|r| r.id == row.id || RepoPath::from(&r.abs_path) == abs_path),
+                "a fixture document is added once: {} at {abs_path}",
+                row.id
+            );
+            rows.push(row.clone());
+        }
+    }
+
+    /// The documents of `cat`, each `(id, abs_path, kind, status)` with `abs_path` in its
+    /// `RepoPath` spelling, in `abs_path` order.
+    fn test_docs(cat: &TestDocs) -> Vec<(String, String, String, String)> {
+        let mut docs: Vec<_> = cat
+            .rows
+            .borrow()
+            .iter()
+            .map(|r| {
+                (
+                    r.id.clone(),
+                    RepoPath::from(&r.abs_path).into_string(),
+                    r.kind.clone(),
+                    r.status.clone(),
+                )
+            })
+            .collect();
+        docs.sort_by(|a, b| a.1.cmp(&b.1));
+        docs
+    }
+
+    /// `ds`, serving the documents of `cat` ([`test_docs`]) as one member served from its index
+    /// ([`DocSource::of_test_docs`]), as `call` serves the member checkouts.
     pub(super) fn served<'s>(
         ds: &'s mut scope::DoctorScope,
-        cat: &Catalog,
+        cat: &TestDocs,
     ) -> &'s mut scope::DoctorScope {
         ds.serve(DocSource::of_test_docs(&test_docs(cat)));
         ds
     }
 
-    /// The exposure map of the fixture catalog's documents ([`entry_indegree_over`]), read through
-    /// `door`.
+    /// The exposure map of `cat`'s documents in `abs_path` order ([`entry_indegree_over`]), read
+    /// through `door`.
     fn entry_indegree(
         door: &crate::librarian::read_door::ReadDoor,
-        conn: &rusqlite::Connection,
+        cat: &TestDocs,
     ) -> Result<std::collections::BTreeMap<(String, String), usize>> {
-        let mut stmt = conn.prepare("SELECT abs_path, status FROM artifact ORDER BY abs_path")?;
-        let rows: Vec<(String, String, Option<RepoCopy>)> = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, None)))?
-            .collect::<rusqlite::Result<_>>()?;
+        let rows: Vec<(String, String, Option<RepoCopy>)> = test_docs(cat)
+            .into_iter()
+            .map(|(_, abs_path, _, status)| (abs_path, status, None))
+            .collect();
         entry_indegree_over(door, rows)
     }
 
-    pub(super) fn seed_artifact(cat: &Catalog, id: &str, abs_path: &str) {
-        cat.conn
-            .execute(
-                "INSERT INTO artifact \
-                 (id, abs_path, kind, status, created_at, updated_at, file_mtime, file_sha256) \
-                 VALUES (?1, ?2, 'spec', 'active', 0, 0, 0, '')",
-                params![id, abs_path],
-            )
-            .unwrap();
+    /// A `spec`, `active` document `id` at `abs_path` (a `RepoPath` spelling).
+    pub(super) fn seed_artifact(cat: &TestDocs, id: &str, abs_path: &str) {
+        cat.add(
+            &TestArtifactRowBuilder::new(id)
+                .with_abs_path(abs_path)
+                .build(),
+        );
     }
 
     /// `scope` was declared in the shared librarian schema with `"default": "project"`
@@ -5356,10 +5383,10 @@ mod tests {
 
     // ---- terminal_status_with_caveat -----------------------------------------------
 
-    /// A bug file on disk plus its catalog row, since the check reads both: SQL narrows
-    /// on `kind`/`status`, the caveat itself lives in frontmatter `extra`.
+    /// A bug file on disk plus its document in `cat`, since the check reads both: the scope
+    /// narrows on `kind`/`status`, the caveat itself lives in frontmatter `extra`.
     fn seed_bug(
-        cat: &Catalog,
+        cat: &TestDocs,
         dir: &std::path::Path,
         name: &str,
         status: &str,
@@ -5381,13 +5408,14 @@ mod tests {
             .with_kind("bug")
             .with_status(status)
             .build();
-        art_upsert(cat, &row).unwrap();
+        cat.add(&row);
     }
 
     /// Seed an artifact whose frontmatter carries `expects_augmentation: <decl>` (omitted
-    /// when `None`), optionally with an augmentation row attached.
+    /// when `None`) as a row of the old catalog `old`, optionally with an augmentation row
+    /// attached: the export reads both from the old file.
     fn seed_declared(
-        cat: &Catalog,
+        old: &OldFixture,
         dir: &std::path::Path,
         name: &str,
         decl: Option<&str>,
@@ -5408,22 +5436,19 @@ mod tests {
             .with_abs_path(&path)
             .with_kind("tracker")
             .build();
-        art_upsert(cat, &row).unwrap();
+        old.upsert_artifact(&row).unwrap();
         if augmented {
-            crate::librarian::catalog::augmentation::upsert(
-                cat,
-                &crate::librarian::cutover::old_rows::AugmentationRow {
-                    artifact_id: name.to_string(),
-                    prompt: "p".to_string(),
-                    params: "{}".to_string(),
-                    created_at: "2026-01-01T00:00:00.000Z".to_string(),
-                    updated_at: "2026-01-01T00:00:00.000Z".to_string(),
-                    params_schema: None,
-                    append_mode: false,
-                    history_cap: None,
-                    entry_collection: None,
-                },
-            )
+            old.upsert_augmentation(&crate::librarian::cutover::old_rows::AugmentationRow {
+                artifact_id: name.to_string(),
+                prompt: "p".to_string(),
+                params: "{}".to_string(),
+                created_at: "2026-01-01T00:00:00.000Z".to_string(),
+                updated_at: "2026-01-01T00:00:00.000Z".to_string(),
+                params_schema: None,
+                append_mode: false,
+                history_cap: None,
+                entry_collection: None,
+            })
             .unwrap();
         }
     }
@@ -5437,7 +5462,7 @@ mod tests {
     #[tokio::test]
     async fn terminal_status_with_caveat_reports_only_terminal_records_that_carry_one() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_bug(
             &cat,
             tmp.path(),
@@ -5482,7 +5507,7 @@ mod tests {
     #[tokio::test]
     async fn terminal_status_with_caveat_covers_every_terminal_status() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_bug(&cat, tmp.path(), "a", "fixed", Some("x"));
         seed_bug(&cat, tmp.path(), "b", "mitigated", Some("x"));
         seed_bug(&cat, tmp.path(), "c", "wontfix", Some("x"));
@@ -5499,7 +5524,7 @@ mod tests {
     #[tokio::test]
     async fn terminal_status_with_caveat_treats_an_empty_field_as_absent() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_bug(&cat, tmp.path(), "empty", "fixed", Some(""));
         seed_bug(&cat, tmp.path(), "blank", "fixed", Some("   "));
 
@@ -5525,7 +5550,7 @@ mod tests {
     #[tokio::test]
     async fn terminal_status_with_caveat_is_silent_on_a_discharged_caveat() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_bug(
             &cat,
             tmp.path(),
@@ -5694,7 +5719,7 @@ mod tests {
     #[tokio::test]
     async fn terminal_status_with_caveat_honours_a_tracked_home_only_while_it_is_open() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         // Homes. The fixture gives each document its seeded name as its key.
         seed_bug(&cat, tmp.path(), "aaaaaaaaaaaaaaaa", "open", None);
         seed_bug(&cat, tmp.path(), "home-open", "open", None);
@@ -5768,7 +5793,7 @@ mod tests {
     #[tokio::test]
     async fn terminal_status_with_caveat_reaches_an_archived_file() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_bug(
             &cat,
             &tmp.path().join("archive"),
@@ -5790,7 +5815,7 @@ mod tests {
     #[tokio::test]
     async fn a_long_caveat_is_truncated_without_splitting_a_character() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         let long: String = "—é→ ".repeat(120);
         seed_bug(&cat, tmp.path(), "verbose", "fixed", Some(&long));
 
@@ -5807,7 +5832,7 @@ mod tests {
 
     // ---- archived_fix_sha_unresolvable ----------------------------------------------
 
-    fn seed_archived_bug(cat: &Catalog, root: &std::path::Path, name: &str, body: &str) {
+    fn seed_archived_bug(cat: &TestDocs, root: &std::path::Path, name: &str, body: &str) {
         let dir = root.join("docs").join("issues").join("archive");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(format!("{name}.md"));
@@ -5821,10 +5846,10 @@ mod tests {
             .with_kind("bug")
             .with_status("fixed")
             .build();
-        art_upsert(cat, &row).unwrap();
+        cat.add(&row);
     }
 
-    /// A context whose project is `root`. A direct-scan test keeps its fixture catalog `cat` and
+    /// A context whose project is `root`. A direct-scan test keeps its fixture documents `cat` and
     /// hands it to the scope ([`served`]).
     fn ctx_rooted_at(root: &std::path::Path) -> ToolContext {
         let cp = std::sync::Arc::new(crate::librarian::current_project::CurrentProject {
@@ -5873,7 +5898,7 @@ mod tests {
     #[tokio::test]
     async fn archived_fix_sha_reports_a_dead_pointer_and_carries_the_patch_id_remedy() {
         let (_tmp, root, live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_archived_bug(
             &cat,
             &root,
@@ -5915,7 +5940,7 @@ mod tests {
     #[tokio::test]
     async fn a_dead_pointer_with_no_patch_id_says_there_is_no_way_back() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_archived_bug(
             &cat,
             &root,
@@ -5944,7 +5969,7 @@ mod tests {
     #[tokio::test]
     async fn archived_fix_sha_skips_freeform_prose_instead_of_sweeping_it_for_hex() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_archived_bug(
             &cat,
             &root,
@@ -5978,7 +6003,7 @@ mod tests {
     async fn archived_fix_sha_ignores_rows_outside_the_active_repo() {
         let (_tmp, root, _live) = git_fixture_with_commit();
         let (_other_tmp, other_root, _) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_archived_bug(
             &cat,
             &other_root,
@@ -6022,7 +6047,7 @@ mod tests {
     #[tokio::test]
     async fn a_cross_repo_prefixed_pointer_is_skipped_rather_than_reported_dead() {
         let (_tmp, root, live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_archived_bug(
             &cat,
             &root,
@@ -6065,10 +6090,10 @@ mod tests {
 
     // ---- terminal_status_without_fix_anchor -----------------------------------------
 
-    /// A live (non-archived) bug file plus its catalog row. Distinct from
+    /// A live (non-archived) bug file plus its document in `cat`. Distinct from
     /// [`seed_archived_bug`] precisely because path is what this check partitions on.
     fn seed_live_bug(
-        cat: &Catalog,
+        cat: &TestDocs,
         root: &std::path::Path,
         name: &str,
         status: &str,
@@ -6088,7 +6113,7 @@ mod tests {
             .with_kind("bug")
             .with_status(status)
             .build();
-        art_upsert(cat, &row).unwrap();
+        cat.add(&row);
     }
 
     /// The anchored file is the control: without it a check that fired on every terminal
@@ -6096,7 +6121,7 @@ mod tests {
     #[tokio::test]
     async fn terminal_status_without_fix_anchor_fires_only_where_no_pointer_is_declared() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -6131,7 +6156,7 @@ mod tests {
     #[tokio::test]
     async fn terminal_status_without_fix_anchor_names_the_hash_that_makes_it_read_as_anchored() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -6183,7 +6208,7 @@ mod tests {
     #[tokio::test]
     async fn terminal_status_without_fix_anchor_distinguishes_unparseable_from_absent() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -6249,7 +6274,7 @@ mod tests {
     #[tokio::test]
     async fn terminal_status_without_fix_anchor_leaves_archived_records_alone() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_archived_bug(&cat, &root, "old", "No provenance section anywhere.");
         let ctx = ctx_rooted_at(&root);
 
@@ -6266,7 +6291,7 @@ mod tests {
     #[tokio::test]
     async fn terminal_status_without_fix_anchor_is_discharged_by_a_non_empty_declaration() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -6298,7 +6323,7 @@ mod tests {
     #[tokio::test]
     async fn terminal_status_without_fix_anchor_ignores_wontfix() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(&cat, &root, "declined", "wontfix", "", "Not doing this.");
         seed_live_bug(&cat, &root, "done", "mitigated", "", "Mitigated somehow.");
         let ctx = ctx_rooted_at(&root);
@@ -6320,7 +6345,7 @@ mod tests {
         let sibling_root = tmp.path().join("sibling-project");
         std::fs::create_dir_all(&active_root).unwrap();
         std::fs::create_dir_all(&sibling_root).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &sibling_root,
@@ -6354,11 +6379,11 @@ mod tests {
     // ---- fix_anchor_missing_patch_id (and the fence escape of its sibling) -------------
 
     /// `(check, artifact_id)` for every finding `scan_terminal_status_without_fix_anchor`
-    /// emits over `ctx` serving the fixture catalog `cat`, sorted. Pairs rather than ids alone,
+    /// emits over `ctx` serving the fixture documents `cat`, sorted. Pairs rather than ids alone,
     /// because the property under test is WHICH check names a record: a SHA-only record must be
     /// reported under its own name, and must not be folded into the absent-anchor check or
     /// silently discharged.
-    fn terminal_anchor_findings(ctx: &ToolContext, cat: &Catalog) -> Vec<(String, String)> {
+    fn terminal_anchor_findings(ctx: &ToolContext, cat: &TestDocs) -> Vec<(String, String)> {
         let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, ctx).unwrap();
         let mut found: Vec<(String, String)> =
             scan_terminal_status_without_fix_anchor(served(&mut scope, cat))
@@ -6386,7 +6411,7 @@ mod tests {
     #[tokio::test]
     async fn a_sha_with_no_patch_id_is_reported_under_its_own_check_name() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -6460,7 +6485,7 @@ mod tests {
     #[tokio::test]
     async fn the_missing_patch_id_finding_names_the_consequence_and_the_remedy() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -6494,7 +6519,7 @@ mod tests {
         let sibling_root = tmp.path().join("sibling-project");
         std::fs::create_dir_all(&active_root).unwrap();
         std::fs::create_dir_all(&sibling_root).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &sibling_root,
@@ -6535,7 +6560,7 @@ mod tests {
     #[tokio::test]
     async fn terminal_status_without_fix_anchor_does_not_read_a_fenced_pair_as_a_declaration() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -6596,7 +6621,7 @@ mod tests {
     /// test without it.
     async fn non_terminal_status_with_fix_anchor_fires_only_where_an_anchor_is_declared() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -6639,7 +6664,7 @@ mod tests {
     /// discriminating status from grammar.
     async fn non_terminal_status_with_fix_anchor_is_silent_on_a_correctly_labelled_record() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         for status in ["fixed", "mitigated", "wontfix"] {
             seed_live_bug(&cat, &root, status, status, "", &declared_fix_provenance());
         }
@@ -6679,7 +6704,7 @@ mod tests {
     /// which is the escape an author uses to show the shape without claiming it.
     async fn non_terminal_status_with_fix_anchor_reads_a_cited_patch_id_as_a_mention_not_a_claim() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         // The live-corpus shape, verbatim in structure: a neighbour's fix anchor cited inside
         // this record's own `## Fix` section, next to the artifact id it belongs to.
         seed_live_bug(
@@ -6770,7 +6795,7 @@ mod tests {
     /// that reds on it.
     async fn non_terminal_status_with_fix_anchor_and_its_sibling_partition_one_grammar() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -6840,7 +6865,7 @@ mod tests {
     /// only thing separating them is the status filter this test is about.
     async fn non_terminal_status_with_fix_anchor_ignores_zombie() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         let body = declared_fix_provenance();
         seed_live_bug(&cat, &root, "watched", "zombie", "", &body);
         seed_live_bug(&cat, &root, "working", "investigating", "", &body);
@@ -6864,7 +6889,7 @@ mod tests {
     /// `scan_non_terminal_status_with_fix_anchor` is not widened, this is silent.
     async fn non_terminal_status_with_fix_anchor_covers_taken() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -6900,7 +6925,7 @@ mod tests {
     /// the guard it names only if every OTHER guard admits its input.
     async fn non_terminal_status_with_fix_anchor_is_discharged_by_a_non_empty_unverified() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         let body = declared_fix_provenance();
         seed_live_bug(
             &cat,
@@ -6932,7 +6957,7 @@ mod tests {
     /// guard later than the skip under test.
     async fn non_terminal_status_with_fix_anchor_leaves_archived_records_alone() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         let dir = root.join("docs").join("issues").join("archive");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("stale.md");
@@ -6949,7 +6974,7 @@ mod tests {
             .with_kind("bug")
             .with_status("open")
             .build();
-        art_upsert(&cat, &row).unwrap();
+        cat.add(&row);
         let ctx = ctx_rooted_at(&root);
 
         let v = {
@@ -6981,7 +7006,7 @@ mod tests {
     /// SHAPE is, so all four of these are equally silent.
     async fn non_terminal_status_with_fix_anchor_ignores_a_prose_patch_id_in_every_section() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         for (name, section) in [
             ("observed", "## Symptom (Effect)"),
             ("evidenced", "## Evidence"),
@@ -7026,7 +7051,7 @@ mod tests {
         let sibling_root = tmp.path().join("sibling-project");
         std::fs::create_dir_all(&active_root).unwrap();
         std::fs::create_dir_all(&sibling_root).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         // A real declaration: the scope filter runs LAST, so a prose body would be dropped by
         // the anchor test and the row would never reach the code this test is about.
         seed_live_bug(
@@ -7111,7 +7136,7 @@ mod tests {
             "//! Shaped this way because of docs/issues/stale.md\npub fn f() {}\n",
             30,
         );
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -7168,7 +7193,7 @@ mod tests {
             "//! In progress, see docs/issues/stale.md\npub fn f() {}\n",
             1,
         );
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(&cat, &root, "stale", "open", "", "## Fix\n\nIn progress.");
         let ctx = ctx_rooted_at(&root);
 
@@ -7200,7 +7225,7 @@ mod tests {
             "//! Just wrote this, see docs/issues/stale.md\npub fn f() {}\n",
         )
         .unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(&cat, &root, "stale", "open", "", "## Fix\n\nIn progress.");
         let ctx = ctx_rooted_at(&root);
 
@@ -7238,7 +7263,7 @@ mod tests {
             "See docs/issues/stale.md for background.\n",
             30,
         );
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -7278,7 +7303,7 @@ mod tests {
             "//! See docs/issues/archive/done.md\npub fn f() {}\n",
             30,
         );
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_archived_bug(&cat, &root, "done", "## Fix\n\nShipped.");
         let ctx = ctx_rooted_at(&root);
 
@@ -7305,7 +7330,7 @@ mod tests {
         let sibling_tmp = tempfile::tempdir().unwrap();
         let sibling_root = sibling_tmp.path().join("sibling-project");
         std::fs::create_dir_all(&sibling_root).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &sibling_root,
@@ -7645,7 +7670,7 @@ mod tests {
             DAY / 2,
             2 * DAY,
         );
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -7713,7 +7738,7 @@ mod tests {
             "//! Shaped this way because of docs/issues/stale.md\npub fn f() {}\n",
             4002,
         );
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -7754,7 +7779,7 @@ mod tests {
     async fn open_bug_under_live_edit_fires_on_a_dirty_citer_that_names_the_archive_path() {
         let (_tmp, root) =
             git_fixture_with_backdated_source("src/thing.rs", "//! unrelated\npub fn f() {}\n", 30);
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -7812,7 +7837,7 @@ mod tests {
             "# docs/issues/archive/silent-push.md\nrun_case\n",
             30,
         );
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -7845,7 +7870,7 @@ mod tests {
     async fn open_bug_under_live_edit_skips_a_record_that_already_declares_a_claimant() {
         let (_tmp, root) =
             git_fixture_with_backdated_source("src/thing.rs", "//! unrelated\npub fn f() {}\n", 30);
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -7890,7 +7915,7 @@ mod tests {
             "//! See docs/issues/archive/drifted.md\npub fn f() {}\n",
             30,
         );
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         let dir = root.join("docs").join("issues").join("archive");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("drifted.md");
@@ -7904,7 +7929,7 @@ mod tests {
             .with_kind("bug")
             .with_status("open")
             .build();
-        art_upsert(&cat, &row).unwrap();
+        cat.add(&row);
         let ctx = ctx_rooted_at(&root);
 
         let (v, health) = {
@@ -8136,7 +8161,7 @@ mod tests {
     #[tokio::test]
     async fn unterminated_fence_fires_only_where_a_fence_is_left_open() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -8163,7 +8188,7 @@ mod tests {
     #[tokio::test]
     async fn unterminated_fence_is_silent_on_a_quadruple_fenced_example() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -8190,7 +8215,7 @@ mod tests {
     #[tokio::test]
     async fn unterminated_fence_names_the_line_the_silenced_region_starts_at() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         // `seed_live_bug` prefixes 5 lines of frontmatter + title before the body, so the
         // opener below is file line 8. Asserting the FILE line, not a body offset, is the
         // point — a reader opens the file, not the body.
@@ -8215,7 +8240,7 @@ mod tests {
         let sibling_root = tmp.path().join("sibling-project");
         std::fs::create_dir_all(&active_root).unwrap();
         std::fs::create_dir_all(&sibling_root).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &sibling_root,
@@ -8251,7 +8276,7 @@ mod tests {
     #[tokio::test]
     async fn archived_fix_sha_checks_every_declared_pointer_not_only_the_first() {
         let (_tmp, root, live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_archived_bug(
             &cat,
             &root,
@@ -8417,7 +8442,7 @@ mod tests {
             "---\nentry_prefix: [BL]\n---\n# L\n\n## BL-1 — first\n\ntext\n\n## BL-1 — second\n",
         )
         .unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_artifact(
             &cat,
             "dup",
@@ -8436,7 +8461,7 @@ mod tests {
         ));
 
         // cited_prefix_with_no_definer: a prefix cited in two files that nothing defines.
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "a",
@@ -8463,7 +8488,7 @@ mod tests {
 
         // non_terminal_status_with_fix_anchor.
         let (_tmp2, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -8506,7 +8531,7 @@ mod tests {
     #[test]
     fn cited_prefix_with_no_definer_fires_above_threshold() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "a",
@@ -8551,7 +8576,7 @@ mod tests {
     #[test]
     fn cited_prefix_with_no_definer_is_silent_below_threshold() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "a",
@@ -8583,7 +8608,7 @@ mod tests {
     #[test]
     fn cited_prefix_with_no_definer_suppresses_a_scattered_prefix_but_keeps_a_clustered_one() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
 
         // Scattered: 4 citations across 4 files == 1.00 files/cites. Incidental-term shape.
         // Clustered: 6 citations across 2 files == 0.33. Ledger-namespace shape.
@@ -8647,7 +8672,7 @@ mod tests {
     #[test]
     fn cited_prefix_dispersion_threshold_is_pinned_from_both_sides() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
 
         // LO: f1..f3 -> 4 cites / 3 files = 0.75. HI: f1..f4 -> 5 cites / 4 files = 0.80.
         for (name, body) in [
@@ -8682,7 +8707,7 @@ mod tests {
     #[test]
     fn cited_prefix_with_no_definer_is_silent_when_prefix_is_defined_elsewhere() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "ledger",
@@ -8713,7 +8738,7 @@ mod tests {
     #[test]
     fn cited_prefix_with_no_definer_is_silent_when_prefix_is_declared() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "ledger",
@@ -8763,7 +8788,7 @@ mod tests {
             r#"{"cases": [{"id": "TC-01", "query": "q"}]}"#,
         )
         .unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "decl",
@@ -8809,7 +8834,7 @@ mod tests {
     fn cited_prefix_declared_external_fires_when_the_authority_is_missing() {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(tmp.path().join(".git")).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "decl",
@@ -8850,7 +8875,7 @@ mod tests {
             r#"{"suite": "TC", "cases": [{"id": "case-01"}]}"#,
         )
         .unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "decl",
@@ -8888,7 +8913,7 @@ mod tests {
         std::fs::create_dir_all(tmp.path().join(".git")).unwrap();
         std::fs::create_dir_all(tmp.path().join("scripts")).unwrap();
         std::fs::write(tmp.path().join("scripts/suite.json"), r#"{"id": "TC-01"}"#).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "stale",
@@ -8936,7 +8961,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(tmp.path().join(".git")).unwrap();
         std::fs::create_dir_all(tmp.path().join("nested/.git")).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         for (id, rel, text) in [
             ("a", "docs/a.md", "---\nentry_prefix: QX\n---\n"),
             ("b", "docs/b.md", "---\nentry_prefix: [QX, UQ]\n---\n"),
@@ -9022,7 +9047,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let active_root = tmp.path().join("active-project");
         let sibling_root = tmp.path().join("sibling-project");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
 
         seed_ledger(
             &cat,
@@ -9095,7 +9120,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let active_root = tmp.path().join("active-project");
         let sibling_root = tmp.path().join("sibling-project");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
 
         // The ONLY definer of HY lives outside the active project.
         seed_ledger(
@@ -9152,7 +9177,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let active_root = tmp.path().join("active-project");
         let sibling_root = tmp.path().join("sibling-project");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
 
         // One in-project citation: below MIN_CITATIONS and MIN_FILES on its own.
         seed_ledger(
@@ -9217,7 +9242,7 @@ mod tests {
         let sibling_root = repo.join("sibling-project");
         std::fs::create_dir_all(&active_root).unwrap();
         std::fs::create_dir_all(&sibling_root).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
 
         // One in-project citation: below MIN_CITATIONS and MIN_FILES on its own.
         seed_ledger(
@@ -9266,7 +9291,7 @@ mod tests {
     #[test]
     fn premature_archive_citation_fires_when_the_bug_is_still_live() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_artifact(&cat, "bug", "/repo/docs/issues/2026-08-26-still-open.md");
         seed_ledger(
             &cat,
@@ -9293,7 +9318,7 @@ mod tests {
     #[test]
     fn premature_archive_citation_is_silent_when_the_archive_path_exists() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_artifact(&cat, "bug", "/repo/docs/issues/archive/2026-08-26-done.md");
         seed_ledger(
             &cat,
@@ -9318,7 +9343,7 @@ mod tests {
     #[test]
     fn premature_archive_citation_is_silent_when_neither_path_exists() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "citer",
@@ -9342,7 +9367,7 @@ mod tests {
     #[test]
     fn premature_archive_citation_is_silent_for_a_citer_under_archive() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_artifact(&cat, "bug", "/repo/docs/issues/2026-08-26-still-open.md");
         seed_ledger(
             &cat,
@@ -9367,7 +9392,7 @@ mod tests {
     #[test]
     fn premature_archive_citation_reads_a_box_entry_by_its_archived_line_not_its_folder() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_artifact(&cat, "bug", "/repo/docs/issues/2026-08-26-still-open.md");
         let entry = tmp
             .path()
@@ -9758,7 +9783,7 @@ mod tests {
         // Named aliases rather than the bare `Box<dyn Fn(...)>` spelled out on the struct
         // fields — clippy::type_complexity flags the inline form, and the alias is also just
         // more readable at each of the twelve call sites below.
-        type RowSetup = Box<dyn Fn(&Catalog, &std::path::Path)>;
+        type RowSetup = Box<dyn Fn(&TestDocs, &std::path::Path)>;
         // Runs the owning scan_* function.
         type RowRun = Box<dyn Fn(&mut scope::DoctorScope) -> Result<Vec<Violation>>>;
 
@@ -9826,7 +9851,7 @@ mod tests {
             let sibling_dir = git_root.join("packages/theirs");
             std::fs::create_dir_all(&sibling_dir).unwrap();
 
-            let cat = Catalog::open_in_memory().unwrap();
+            let cat = TestDocs::new();
             (row.setup)(&cat, &sibling_dir);
 
             let cp = std::sync::Arc::new(crate::librarian::current_project::CurrentProject {
@@ -10484,14 +10509,14 @@ root = "work/elsewhere/ghost"
 
     // ---- entry_indegree / scan_conditional_past_due ------------------------------------
 
-    /// A minimal entry ledger: write it to disk AND seed its catalog row, since both
-    /// checks read the file (for citations/declarations) and the catalog (for the
+    /// A minimal entry ledger: write it to disk AND seed its document in `cat`, since both
+    /// checks read the file (for citations/declarations) and the documents (for the
     /// abs_path to read it from).
-    fn seed_ledger(cat: &Catalog, id: &str, path: &std::path::Path, text: &str) {
+    fn seed_ledger(cat: &TestDocs, id: &str, path: &std::path::Path, text: &str) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
         let row = TestArtifactRowBuilder::new(id).with_abs_path(path).build();
-        art_upsert(cat, &row).unwrap();
+        cat.add(&row);
     }
 
     /// A ctx with no active project, for the entry-validity scan family's tests that
@@ -10499,7 +10524,7 @@ root = "work/elsewhere/ghost"
     /// scoping (Fix 2, MF-1). `current_project: None` is exactly the "no scoping —
     /// report everything" case the scans themselves implement, so these tests see the
     /// same unscoped behaviour they pinned before ctx was threaded through. Its catalog is a
-    /// throwaway: the scans read the test's fixture catalog `cat` through [`served`].
+    /// throwaway: the scans read the test's fixture documents `cat` through [`served`].
     fn unscoped_ctx() -> ToolContext {
         TestToolContextBuilder::new().build()
     }
@@ -10526,7 +10551,7 @@ root = "work/elsewhere/ghost"
         let a = tmp.path().join("a.md");
         let b = tmp.path().join("b.md");
         let c = tmp.path().join("c.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         // a.md DEFINES R-1 and cites it twice in its own index table and prose — neither
         // may count, because a same-file citation is a SelfCite, not exposure.
         seed_ledger(
@@ -10544,7 +10569,7 @@ root = "work/elsewhere/ghost"
 
         let deg = entry_indegree(
             &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-            &cat.conn,
+            &cat,
         )
         .unwrap();
         assert_eq!(
@@ -10559,7 +10584,7 @@ root = "work/elsewhere/ghost"
     fn conditional_past_due_fires_only_above_the_exposure_gate() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -10592,7 +10617,7 @@ root = "work/elsewhere/ghost"
     fn conditional_past_due_fires_exactly_at_the_exposure_threshold() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -10630,7 +10655,7 @@ root = "work/elsewhere/ghost"
     fn the_withheld_count_and_the_reported_rows_split_at_the_same_boundary() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -10684,7 +10709,7 @@ root = "work/elsewhere/ghost"
     fn conditional_past_due_does_not_read_a_nested_childs_declaration_as_the_parents() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         // PV-2 (the parent, level 3) declares nothing itself; its nested child PV-8
         // (level 4) sits WHOLLY inside PV-2's section text and declares conditional.
         // Without truncation, PV-2 would read PV-8's declaration as its own under
@@ -10718,7 +10743,7 @@ root = "work/elsewhere/ghost"
     fn conditional_past_due_swallows_a_malformed_valid_line_rather_than_reporting_it() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -10748,7 +10773,7 @@ root = "work/elsewhere/ghost"
         // logic or any pre-existing test — pinning the defect CLASS, not a one-off.
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -10776,7 +10801,7 @@ root = "work/elsewhere/ghost"
         let tmp = tempfile::tempdir().unwrap();
         let archive_dir = tmp.path().join("archive");
         let p = archive_dir.join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -10802,7 +10827,7 @@ root = "work/elsewhere/ghost"
     #[test]
     fn conditional_past_due_reports_only_the_active_twin_when_a_token_has_an_archived_definer() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         let active = tmp.path().join("active.md");
         let archived = tmp.path().join("archived.md");
         seed_ledger(
@@ -10820,7 +10845,7 @@ root = "work/elsewhere/ghost"
             .with_abs_path(&archived)
             .with_status("archived")
             .build();
-        art_upsert(&cat, &row).unwrap();
+        cat.add(&row);
 
         let mut deg = std::collections::BTreeMap::new();
         deg.insert(deg_key(&active, "R-61"), EXPOSURE_THRESHOLD + 3);
@@ -10840,7 +10865,7 @@ root = "work/elsewhere/ghost"
     #[test]
     fn indegree_omits_a_token_with_more_than_one_definer() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         let a = tmp.path().join("a.md");
         let b = tmp.path().join("b.md");
         let c = tmp.path().join("c.md");
@@ -10863,7 +10888,7 @@ root = "work/elsewhere/ghost"
 
         let deg = entry_indegree(
             &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-            &cat.conn,
+            &cat,
         )
         .unwrap();
         assert_eq!(
@@ -10891,7 +10916,7 @@ root = "work/elsewhere/ghost"
     #[test]
     fn indegree_attributes_a_stem_qualified_citation_to_its_specific_definer() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         let a = tmp.path().join("stream-a-log.md");
         let b = tmp.path().join("stream-b-log.md");
         let c = tmp.path().join("citer.md");
@@ -10913,7 +10938,7 @@ root = "work/elsewhere/ghost"
 
         let deg = entry_indegree(
             &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-            &cat.conn,
+            &cat,
         )
         .unwrap();
         assert_eq!(
@@ -10936,7 +10961,7 @@ root = "work/elsewhere/ghost"
     #[test]
     fn indegree_treats_a_qualified_citation_of_your_own_file_as_a_self_cite() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         let own = tmp.path().join("own-log.md");
         seed_ledger(
             &cat,
@@ -10947,7 +10972,7 @@ root = "work/elsewhere/ghost"
 
         let deg = entry_indegree(
             &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-            &cat.conn,
+            &cat,
         )
         .unwrap();
         assert_eq!(
@@ -10966,7 +10991,7 @@ root = "work/elsewhere/ghost"
     #[test]
     fn indegree_falls_back_to_the_token_half_when_a_qualifier_does_not_resolve() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         let def = tmp.path().join("the-law.md");
         let unrelated = tmp.path().join("unrelated.md");
         let c1 = tmp.path().join("c1.md");
@@ -10981,7 +11006,7 @@ root = "work/elsewhere/ghost"
 
         let deg = entry_indegree(
             &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-            &cat.conn,
+            &cat,
         )
         .unwrap();
         assert_eq!(
@@ -11001,7 +11026,7 @@ root = "work/elsewhere/ghost"
     #[test]
     fn indegree_does_not_guess_when_two_files_share_the_qualifiers_stem() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         let dir_a = tmp.path().join("a");
         let dir_b = tmp.path().join("b");
         std::fs::create_dir_all(&dir_a).unwrap();
@@ -11017,7 +11042,7 @@ root = "work/elsewhere/ghost"
 
         let deg = entry_indegree(
             &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-            &cat.conn,
+            &cat,
         )
         .unwrap();
         assert_eq!(
@@ -11035,7 +11060,7 @@ root = "work/elsewhere/ghost"
     #[test]
     fn indegree_excludes_archived_citers_but_still_allows_an_archived_definer() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         let a = tmp.path().join("a.md");
         let b = tmp.path().join("b.md");
         let c = tmp.path().join("c.md");
@@ -11047,7 +11072,7 @@ root = "work/elsewhere/ghost"
             .with_abs_path(&a)
             .with_status("archived")
             .build();
-        art_upsert(&cat, &row_a).unwrap();
+        cat.add(&row_a);
 
         // An active citer — must count.
         seed_ledger(&cat, "b", &b, "see R-1\n");
@@ -11058,11 +11083,11 @@ root = "work/elsewhere/ghost"
             .with_abs_path(&c)
             .with_status("archived")
             .build();
-        art_upsert(&cat, &row_c).unwrap();
+        cat.add(&row_c);
 
         let deg = entry_indegree(
             &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-            &cat.conn,
+            &cat,
         )
         .unwrap();
         assert_eq!(
@@ -11093,13 +11118,13 @@ root = "work/elsewhere/ghost"
                 .with_abs_path(p)
                 .with_status("archived")
                 .build();
-            art_upsert(&cat, &row).unwrap();
+            cat.add(&row);
         }
         seed_ledger(&cat, "d", &d, "see R-2\n");
 
         let deg = entry_indegree(
             &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-            &cat.conn,
+            &cat,
         )
         .unwrap();
         assert_eq!(
@@ -11114,7 +11139,7 @@ root = "work/elsewhere/ghost"
     #[test]
     fn indegree_treats_a_token_as_unique_when_exactly_one_definer_is_active() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         let archived_def = tmp.path().join("old.md");
         let active_def = tmp.path().join("new.md");
         let citer = tmp.path().join("citer.md");
@@ -11130,7 +11155,7 @@ root = "work/elsewhere/ghost"
             .with_abs_path(&archived_def)
             .with_status("archived")
             .build();
-        art_upsert(&cat, &row).unwrap();
+        cat.add(&row);
 
         seed_ledger(
             &cat,
@@ -11142,7 +11167,7 @@ root = "work/elsewhere/ghost"
 
         let deg = entry_indegree(
             &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-            &cat.conn,
+            &cat,
         )
         .unwrap();
         assert_eq!(
@@ -11156,7 +11181,7 @@ root = "work/elsewhere/ghost"
     #[test]
     fn indegree_excludes_a_citer_archived_by_location_not_status() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         let def = tmp.path().join("led.md");
         let active_citer = tmp.path().join("b.md");
         let archive_dir = tmp.path().join("docs").join("issues").join("archive");
@@ -11176,11 +11201,11 @@ root = "work/elsewhere/ghost"
             .with_abs_path(&located_citer)
             .with_status("fixed")
             .build();
-        art_upsert(&cat, &row).unwrap();
+        cat.add(&row);
 
         let deg = entry_indegree(
             &crate::librarian::read_door::ReadDoor::new(Vec::new()),
-            &cat.conn,
+            &cat,
         )
         .unwrap();
         assert_eq!(
@@ -11194,7 +11219,7 @@ root = "work/elsewhere/ghost"
     #[tokio::test]
     async fn call_wires_a_live_entry_indegree_into_scan_conditional_past_due() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         let led = tmp.path().join("led.md");
         seed_ledger(
             &cat,
@@ -11231,7 +11256,7 @@ root = "work/elsewhere/ghost"
     #[tokio::test]
     async fn call_counts_the_candidates_the_exposure_floor_withheld_and_names_its_scope() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         let led = tmp.path().join("led.md");
         seed_ledger(
             &cat,
@@ -11333,7 +11358,7 @@ root = "work/elsewhere/ghost"
         let sibling = repo.join("sibling");
         std::fs::create_dir_all(&active_root).unwrap();
         std::fs::create_dir_all(&sibling).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "mine",
@@ -11415,7 +11440,7 @@ root = "work/elsewhere/ghost"
     fn a_duplicated_heading_is_withheld_once_not_once_per_instance() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -11490,7 +11515,7 @@ root = "work/elsewhere/ghost"
         let sibling_root = repo.join("sibling-project");
         std::fs::create_dir_all(&active_root).unwrap();
         std::fs::create_dir_all(&sibling_root).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
 
         let led = active_root.join("led.md");
         seed_ledger(
@@ -11553,7 +11578,7 @@ root = "work/elsewhere/ghost"
         let sibling_root = tmp.path().join("sibling-project");
         std::fs::create_dir_all(&active_root).unwrap();
         std::fs::create_dir_all(&sibling_root).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
 
         let in_scope = active_root.join("led.md");
         seed_ledger(
@@ -11603,7 +11628,7 @@ root = "work/elsewhere/ghost"
     fn dated_stale_ranks_by_exposure_descending() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -11671,7 +11696,7 @@ root = "work/elsewhere/ghost"
         // order, keeping the expected assertion hand-verifiable.
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
 
         let mut text = String::new();
         let mut deg = std::collections::BTreeMap::new();
@@ -11711,7 +11736,7 @@ root = "work/elsewhere/ghost"
     fn dated_stale_horizon_gate_fires_exactly_at_the_line_not_one_day_short() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         // 2026-08-20 (epoch day 20_685) minus 30 days = 2026-07-21 (epoch day 20_655).
         seed_ledger(
             &cat,
@@ -11745,7 +11770,7 @@ root = "work/elsewhere/ghost"
     fn dated_stale_fires_exactly_at_the_exposure_threshold() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -11785,7 +11810,7 @@ root = "work/elsewhere/ghost"
         // uncited entry above the gate.
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -11813,7 +11838,7 @@ root = "work/elsewhere/ghost"
     fn dated_stale_does_not_read_a_nested_childs_declaration_as_the_parents() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         // PV-3 (the parent, level 3) declares nothing itself; its nested child PV-9
         // (level 4) sits WHOLLY inside PV-3's section text and declares `dated`.
         seed_ledger(
@@ -11845,7 +11870,7 @@ root = "work/elsewhere/ghost"
     fn dated_stale_ignores_invariant_and_conditional_declarations() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -11873,7 +11898,7 @@ root = "work/elsewhere/ghost"
     fn dated_stale_swallows_a_malformed_valid_line_rather_than_reporting_it() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -11918,7 +11943,7 @@ root = "work/elsewhere/ghost"
         // only a real calendar (`chrono::NaiveDate`) knows that.
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -11954,7 +11979,7 @@ root = "work/elsewhere/ghost"
         // exposure, so no `indegree` map is seeded or needed.
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -12012,7 +12037,7 @@ root = "work/elsewhere/ghost"
     fn validity_unparseable_detail_carries_the_parsers_remediation_hint() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -12081,7 +12106,7 @@ root = "work/elsewhere/ghost"
         let tmp = tempfile::tempdir().unwrap();
         let archive_dir = tmp.path().join("archive");
         let p = archive_dir.join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -12113,7 +12138,7 @@ root = "work/elsewhere/ghost"
         // this test.
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -12152,7 +12177,7 @@ root = "work/elsewhere/ghost"
         let sibling_root = repo.join("sibling-project");
         std::fs::create_dir_all(&active_root).unwrap();
         std::fs::create_dir_all(&sibling_root).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
 
         // Malformed, INSIDE the active project — must be reported.
         let inside = active_root.join("led.md");
@@ -12200,7 +12225,7 @@ root = "work/elsewhere/ghost"
         let tmp = tempfile::tempdir().unwrap();
         let archive_dir = tmp.path().join("archive");
         let p = archive_dir.join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -12225,7 +12250,7 @@ root = "work/elsewhere/ghost"
     #[test]
     fn dated_stale_reports_only_the_active_twin_when_a_token_has_an_archived_definer() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         let active = tmp.path().join("active.md");
         let archived = tmp.path().join("archived.md");
         seed_ledger(
@@ -12243,7 +12268,7 @@ root = "work/elsewhere/ghost"
             .with_abs_path(&archived)
             .with_status("archived")
             .build();
-        art_upsert(&cat, &row).unwrap();
+        cat.add(&row);
 
         let mut deg = std::collections::BTreeMap::new();
         deg.insert(deg_key(&active, "R-63"), EXPOSURE_THRESHOLD + 3);
@@ -12263,7 +12288,7 @@ root = "work/elsewhere/ghost"
     #[tokio::test]
     async fn call_wires_a_live_entry_indegree_into_scan_dated_stale() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         let led = tmp.path().join("led.md");
         seed_ledger(
             &cat,
@@ -12299,7 +12324,7 @@ root = "work/elsewhere/ghost"
         let sibling_root = tmp.path().join("sibling-project");
         std::fs::create_dir_all(&active_root).unwrap();
         std::fs::create_dir_all(&sibling_root).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
 
         let in_scope = active_root.join("led.md");
         seed_ledger(
@@ -12353,7 +12378,7 @@ root = "work/elsewhere/ghost"
     fn cited_but_undeclared_reports_load_bearing_entries_with_no_class() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -12402,7 +12427,7 @@ root = "work/elsewhere/ghost"
     fn cited_but_undeclared_detail_names_the_three_forms() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -12437,7 +12462,7 @@ root = "work/elsewhere/ghost"
     fn cited_but_undeclared_fires_exactly_at_the_exposure_threshold() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -12473,7 +12498,7 @@ root = "work/elsewhere/ghost"
         // ONE violation, not one per heading instance.
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -12498,7 +12523,7 @@ root = "work/elsewhere/ghost"
     fn cited_but_undeclared_does_not_read_a_nested_childs_declaration_as_the_parents() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         // PV-2 (the parent) declares nothing itself; its nested child PV-8 sits WHOLLY
         // inside PV-2's section text and DOES declare a class. Without truncating with
         // `declared_section_text`, `parse_validity(s.text)` would read PV-8's declaration
@@ -12536,7 +12561,7 @@ root = "work/elsewhere/ghost"
     fn cited_but_undeclared_swallows_a_malformed_valid_line_rather_than_reporting_it() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -12566,7 +12591,7 @@ root = "work/elsewhere/ghost"
         // is the majority case in the live corpus, not an edge case.
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -12592,7 +12617,7 @@ root = "work/elsewhere/ghost"
     fn cited_but_undeclared_ignores_entries_that_declare_any_class() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -12623,7 +12648,7 @@ root = "work/elsewhere/ghost"
         let tmp = tempfile::tempdir().unwrap();
         let archive_dir = tmp.path().join("archive");
         let p = archive_dir.join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "led",
@@ -12648,7 +12673,7 @@ root = "work/elsewhere/ghost"
     #[test]
     fn cited_but_undeclared_reports_only_the_active_twin_when_a_token_has_an_archived_definer() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         let active = tmp.path().join("active.md");
         let archived = tmp.path().join("archived.md");
         seed_ledger(
@@ -12662,7 +12687,7 @@ root = "work/elsewhere/ghost"
             .with_abs_path(&archived)
             .with_status("archived")
             .build();
-        art_upsert(&cat, &row).unwrap();
+        cat.add(&row);
 
         let mut deg = std::collections::BTreeMap::new();
         deg.insert(deg_key(&active, "R-65"), EXPOSURE_THRESHOLD + 3);
@@ -12686,7 +12711,7 @@ root = "work/elsewhere/ghost"
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().to_path_buf();
         let p = root.join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(&cat, "led", &p, "## R-70 — in scope\n\nno class\n");
 
         let mut deg = std::collections::BTreeMap::new();
@@ -12720,7 +12745,7 @@ root = "work/elsewhere/ghost"
         std::fs::create_dir_all(&active_root).unwrap();
         std::fs::create_dir_all(&sibling_root).unwrap();
         let p = sibling_root.join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(&cat, "led", &p, "## R-71 — out of scope\n\nno class\n");
 
         let mut deg = std::collections::BTreeMap::new();
@@ -12762,7 +12787,7 @@ root = "work/elsewhere/ghost"
         std::fs::create_dir_all(&active_root).unwrap();
         std::fs::create_dir_all(&lookalike_root).unwrap();
         let p = lookalike_root.join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(&cat, "led", &p, "## R-74 — prefix lookalike\n\nno class\n");
 
         let mut deg = std::collections::BTreeMap::new();
@@ -12789,7 +12814,7 @@ root = "work/elsewhere/ghost"
     fn cited_but_undeclared_reports_everything_when_there_is_no_active_project() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("led.md");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(&cat, "led", &p, "## R-72 — no active project\n\nno class\n");
 
         let mut deg = std::collections::BTreeMap::new();
@@ -12829,7 +12854,7 @@ root = "work/elsewhere/ghost"
     #[tokio::test]
     async fn call_wires_a_live_entry_indegree_into_scan_cited_but_undeclared() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         let led = tmp.path().join("led.md");
         seed_ledger(&cat, "led", &led, "## R-1 — undeclared\n\nno class here\n");
         // EXPOSURE_THRESHOLD distinct citing files, each a unique definer-free citer, so
@@ -12857,7 +12882,7 @@ root = "work/elsewhere/ghost"
         std::fs::create_dir_all(root.join(".git")).unwrap();
         // Augmented, and declaring nothing yet — the state every augmented artifact was in
         // before this fix existed.
-        let (_machine, old) = old_catalog_seeded(|cat| seed_declared(cat, root, "t", None, true));
+        let (_machine, old) = old_fixture_seeded(|fx| seed_declared(fx, root, "t", None, true));
         let ctx = TestToolContextBuilder::new()
             .with_old_catalog_path(old)
             .build();
@@ -12919,7 +12944,7 @@ root = "work/elsewhere/ghost"
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         std::fs::create_dir_all(root.join(".git")).unwrap();
-        let (_machine, old) = old_catalog_seeded(|cat| seed_declared(cat, root, "t", None, true));
+        let (_machine, old) = old_fixture_seeded(|fx| seed_declared(fx, root, "t", None, true));
         let ctx = TestToolContextBuilder::new()
             .with_old_catalog_path(old)
             .build();
@@ -12966,9 +12991,9 @@ root = "work/elsewhere/ghost"
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         std::fs::create_dir_all(root.join(".git")).unwrap();
-        let (_machine, old) = old_catalog_seeded(|cat| {
-            seed_declared(cat, root, "a-b", None, true);
-            seed_declared(cat, root, "a/b", None, true);
+        let (_machine, old) = old_fixture_seeded(|fx| {
+            seed_declared(fx, root, "a-b", None, true);
+            seed_declared(fx, root, "a/b", None, true);
         });
         let ctx = TestToolContextBuilder::new()
             .with_old_catalog_path(old)
@@ -13011,7 +13036,7 @@ root = "work/elsewhere/ghost"
         std::fs::write(root.join("a/b.md"), "# another document\n").unwrap();
         std::fs::create_dir_all(root.join("docs/augmentations")).unwrap();
         std::fs::write(root.join("docs/augmentations/a-b.yaml"), existing).unwrap();
-        let (_machine, old) = old_catalog_seeded(|cat| seed_declared(cat, root, "a-b", None, true));
+        let (_machine, old) = old_fixture_seeded(|fx| seed_declared(fx, root, "a-b", None, true));
         let ctx = TestToolContextBuilder::new()
             .with_old_catalog_path(old)
             .build();
@@ -13075,7 +13100,7 @@ root = "work/elsewhere/ghost"
         let root = tmp.path();
         std::fs::create_dir_all(root.join(".git")).unwrap();
         let (_machine, old) =
-            old_catalog_seeded(|cat| seed_declared(cat, root, "docs/note", None, true));
+            old_fixture_seeded(|fx| seed_declared(fx, root, "docs/note", None, true));
         let ctx = TestToolContextBuilder::new()
             .with_old_catalog_path(old)
             .build();
@@ -13159,7 +13184,7 @@ root = "work/elsewhere/ghost"
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         std::fs::create_dir_all(root.join(".git")).unwrap();
-        let (machine, old) = old_catalog_seeded(|cat| seed_declared(cat, root, "t", None, true));
+        let (machine, old) = old_fixture_seeded(|fx| seed_declared(fx, root, "t", None, true));
         std::fs::set_permissions(machine.path(), std::fs::Permissions::from_mode(0o000)).unwrap();
         let inspectable = old.try_exists().is_ok();
         let ctx = TestToolContextBuilder::new()
@@ -13194,7 +13219,7 @@ root = "work/elsewhere/ghost"
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         std::fs::create_dir_all(root.join(".git")).unwrap();
-        let (_machine, old) = old_catalog_seeded(|cat| seed_declared(cat, root, "t", None, true));
+        let (_machine, old) = old_fixture_seeded(|fx| seed_declared(fx, root, "t", None, true));
         let ctx = TestToolContextBuilder::new()
             .with_old_catalog_path(old)
             .build();
@@ -13236,9 +13261,9 @@ root = "work/elsewhere/ghost"
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         std::fs::create_dir_all(root.join(".git")).unwrap();
-        let (_machine, old) = old_catalog_seeded(|cat| {
-            seed_declared(cat, root, "t", None, true);
-            cat.conn
+        let (_machine, old) = old_fixture_seeded(|fx| {
+            seed_declared(fx, root, "t", None, true);
+            fx.conn
                 .execute_batch(
                     "DROP TABLE artifact_chunk; DROP TABLE entry_cite; DROP TABLE artifact_link;",
                 )
@@ -13269,14 +13294,14 @@ root = "work/elsewhere/ghost"
 
     /// The export opens the old catalog read-only: after a dry run and a confirmed run the file's
     /// bytes and modification time are as they were and nothing appears beside it. A read-write
-    /// open through `Catalog` would apply its schema and switch the file to WAL.
-    // mutation: open the file with `Catalog::open_with_workspace`.
+    /// open that switched the file to WAL would change it.
+    // mutation: open the file read-write (`Connection::open`) and set `journal_mode = WAL`.
     #[tokio::test]
     async fn export_augmentations_opens_the_catalog_read_only() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         std::fs::create_dir_all(root.join(".git")).unwrap();
-        let (machine, old) = old_catalog_seeded(|cat| seed_declared(cat, root, "t", None, true));
+        let (machine, old) = old_fixture_seeded(|fx| seed_declared(fx, root, "t", None, true));
         let before = std::fs::read(&old).unwrap();
         let mtime = std::fs::metadata(&old).unwrap().modified().unwrap();
         let ctx = TestToolContextBuilder::new()
@@ -13332,7 +13357,7 @@ root = "work/elsewhere/ghost"
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         std::fs::create_dir_all(root.join(".git")).unwrap();
-        let (machine, old) = old_catalog_seeded(|cat| seed_declared(cat, root, "t", None, true));
+        let (machine, old) = old_fixture_seeded(|fx| seed_declared(fx, root, "t", None, true));
         to_clean_wal(&old);
         let before = std::fs::read(&old).unwrap();
         let ctx = TestToolContextBuilder::new()
@@ -13372,7 +13397,7 @@ root = "work/elsewhere/ghost"
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         std::fs::create_dir_all(root.join(".git")).unwrap();
-        let (_machine, old) = old_catalog_seeded(|cat| seed_declared(cat, root, "t", None, false));
+        let (_machine, old) = old_fixture_seeded(|fx| seed_declared(fx, root, "t", None, false));
         to_clean_wal(&old);
         // The holder: its augmentation row stays in the `-wal` (no checkpoint).
         let holder = rusqlite::Connection::open(&old).unwrap();
@@ -13407,8 +13432,8 @@ root = "work/elsewhere/ghost"
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         std::fs::create_dir_all(root.join(".git")).unwrap();
-        let (_machine, old) = old_catalog_seeded(|cat| {
-            cat.conn
+        let (_machine, old) = old_fixture_seeded(|fx| {
+            fx.conn
                 .execute_batch("DROP TABLE artifact_augmentation")
                 .unwrap()
         });
@@ -13441,9 +13466,9 @@ root = "work/elsewhere/ghost"
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         std::fs::create_dir_all(root.join(".git")).unwrap();
-        let (_machine, old) = old_catalog_seeded(|cat| {
-            seed_declared(cat, root, "t", None, true);
-            cat.conn
+        let (_machine, old) = old_fixture_seeded(|fx| {
+            seed_declared(fx, root, "t", None, true);
+            fx.conn
                 .execute_batch("ALTER TABLE artifact_augmentation DROP COLUMN entry_collection")
                 .unwrap()
         });
@@ -13478,7 +13503,7 @@ root = "work/elsewhere/ghost"
 
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().to_string_lossy().to_string();
-        let (_machine, old) = old_catalog_seeded(|_| {});
+        let (_machine, old) = old_fixture_seeded(|_| {});
         let ctx = TestToolContextBuilder::new()
             .with_old_catalog_path(old)
             .build();
@@ -13549,7 +13574,7 @@ root = "work/elsewhere/ghost"
         let sibling_root = repo.join("sibling-project");
         std::fs::create_dir_all(&active_root).unwrap();
         std::fs::create_dir_all(&sibling_root).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
 
         // The undeclared, above-threshold entry lives OUTSIDE the active project.
         let led = sibling_root.join("led.md");
@@ -13609,7 +13634,7 @@ root = "work/elsewhere/ghost"
         std::fs::create_dir_all(&active_root).unwrap();
         std::fs::create_dir_all(&sibling_a).unwrap();
         std::fs::create_dir_all(&sibling_b).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
 
         let cond_a = sibling_a.join("cond.md");
         seed_ledger(
@@ -13830,7 +13855,7 @@ body
     async fn entry_defined_twice_fires_on_a_duplicated_index_row() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("active-project");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         let body = "---\nentry_prefix: R\n---\n\n| ID | t |\n| R-7 | a |\n| R-7 | b |\n";
         seed_ledger(&cat, "bbbbbbbbbbbbbbbb", &root.join("docs/ledger.md"), body);
         let ctx = checkout_ctx(&root);
@@ -13883,7 +13908,7 @@ body
         let tmp = tempfile::tempdir().unwrap();
         let active_root = tmp.path().join("active-project");
         let sibling_root = tmp.path().join("sibling-project");
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         let dup_body =
             "---\nentry_prefix: R\n---\n\n# L\n\n## R-147 — first\n\ntext\n\n## R-147 — second\n";
         seed_ledger(
@@ -13939,7 +13964,7 @@ body
     #[tokio::test]
     async fn entry_defined_twice_is_silent_on_a_clean_ledger() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "ledger",
@@ -13960,7 +13985,7 @@ body
     #[tokio::test]
     async fn entry_defined_twice_is_silent_on_a_non_ledger() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_ledger(
             &cat,
             "notaledger",
@@ -14022,7 +14047,7 @@ body
     #[tokio::test]
     async fn a_live_claim_is_reported_informationally_with_a_pasteable_address() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -14059,7 +14084,7 @@ body
     #[tokio::test]
     async fn a_dead_claim_names_investigating_as_the_remedy() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -14095,7 +14120,7 @@ body
     #[tokio::test]
     async fn a_recycled_pid_names_pid_reuse_as_the_reason() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -14140,7 +14165,7 @@ body
     #[tokio::test]
     async fn an_unresolvable_claim_is_its_own_check_and_names_the_scope() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -14185,7 +14210,7 @@ body
     #[tokio::test]
     async fn a_taken_bug_with_no_claimed_by_is_reported() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(&cat, &root, "unclaimed", "taken", "", "body\n");
         let sessions = seed_session(&root, "sid-x", 1, "1");
         let ctx = ctx_rooted_at(&root);
@@ -14219,7 +14244,7 @@ body
     #[tokio::test]
     async fn non_taken_statuses_are_not_examined() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(&cat, &root, "a", "open", "", "body\n");
         seed_live_bug(
             &cat,
@@ -14281,7 +14306,7 @@ body
     #[tokio::test]
     async fn a_gone_process_names_a_gone_process_not_an_absent_socket() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -14331,7 +14356,7 @@ body
     #[tokio::test]
     async fn a_row_with_no_procstart_says_undeterminable_not_recycled() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -14385,7 +14410,7 @@ body
     #[tokio::test]
     async fn an_empty_registry_set_names_that_condition_not_empty_parens() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -14435,7 +14460,7 @@ body
     #[tokio::test]
     async fn a_live_claim_is_informational_and_a_dead_one_is_a_defect() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
@@ -14515,7 +14540,7 @@ body
         let sibling_root = tmp.path().join("sibling-project");
         std::fs::create_dir_all(&active_root).unwrap();
         std::fs::create_dir_all(&sibling_root).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(&cat, &sibling_root, "unclaimed", "taken", "", "body\n");
         let sessions = seed_session(&sibling_root, "sid-x", 1, "1");
         let ctx = ctx_rooted_at(&active_root);
@@ -14543,7 +14568,7 @@ body
         let sibling_root = tmp.path().join("sibling-project");
         std::fs::create_dir_all(&active_root).unwrap();
         std::fs::create_dir_all(&sibling_root).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &sibling_root,
@@ -14578,7 +14603,7 @@ body
         let sibling_root = tmp.path().join("sibling-project");
         std::fs::create_dir_all(&active_root).unwrap();
         std::fs::create_dir_all(&sibling_root).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &sibling_root,
@@ -14613,7 +14638,7 @@ body
         let sibling_root = tmp.path().join("sibling-project");
         std::fs::create_dir_all(&active_root).unwrap();
         std::fs::create_dir_all(&sibling_root).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &sibling_root,
@@ -14664,7 +14689,7 @@ body
     #[tokio::test]
     async fn summary_publishes_defects_and_informational_beside_total() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         // Defect: `taken` with no readable `claimed_by:` at all — malformed, and locally
         // repairable, so it stays a defect regardless of what registries exist on this host.
         seed_live_bug(&cat, &root, "malformed", "taken", "", "body\n");
@@ -14716,7 +14741,7 @@ body
     #[tokio::test]
     async fn call_wires_scan_claim_liveness() {
         let (_tmp, root, _live) = git_fixture_with_commit();
-        let cat = Catalog::open_in_memory().unwrap();
+        let cat = TestDocs::new();
         seed_live_bug(
             &cat,
             &root,
