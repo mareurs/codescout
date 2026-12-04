@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: open
+status: landed
 title: 'doctor(scope="repo") has no total time bound: the per-member git reads before the fan-out deadline and the 15 scans after it are unbounded, and the cost grows as worktrees opt in'
 created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 open created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
+- '2026-12-04 open -> landed codescout:5f8d3884-e23f-4ddc-961d-95e530f2e259'
 severity: medium
-status_since: 2026-12-01
+status_since: 2026-12-04
 unverified: 'Not established: the time of doctor(scope="repo") with most checkouts opted in (measured only with 6 of 36); how the time splits between plan_members, the fan-out and the 15 scans (no per-phase timing was taken); whether the 60 s server guard has fired on a real doctor call.'
 ---
 
@@ -49,7 +50,9 @@ N/A. Filed from the final whole-branch review of E4d (Important I4); not investi
 
 ## Fix
 
-Not fixed. Options named by the final review:
+Planning half landed (option 1, chosen by the operator 2026-12-04): `plan_members` (`src/librarian/tools/doctor/population.rs`) is async; it lists the candidates, then reads each one's opt-in and name with git at once, each in `spawn_blocking`, under the deadline that `read_derived_checks` now starts before planning. A member git has not answered for is `OptIn::Late`, named `pending` in `summary.served` with a `not_run` reason. Test `a_member_git_has_not_read_by_the_deadline_is_planned_late` fails when the deadline is removed from the await. Still open: the 15 file-grain scans after the fan-out have no bound, and `scope=repo` has not been timed with most checkouts opted in.
+
+History: options named by the final review:
 
 1. Run `plan_members` in one `spawn_blocking`, with the members' git reads concurrent (t3cm4), and start the deadline before planning, so planning and the fan-out share one budget.
 2. Cap the derived members of `scope=repo` and name the rest `pending` in `summary.served` and `summary.not_run`, as a member still opening at the deadline is named today.
