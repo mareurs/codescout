@@ -1054,3 +1054,149 @@ async fn a_use_in_another_file_of_the_worktree_is_named_by_its_project_relative_
     assert!(w.contains("appears as a whole word"), "{w}");
     assert!(w.contains("e.g. .worktrees/feat/src/other.rs"), "{w}");
 }
+
+/// One `references` call inside a cause-sink scope; returns the answer and the cause recorded.
+async fn call_recording_cause(
+    fx: &Fixture,
+    deadline: Duration,
+) -> (Value, Option<crate::usage::completeness_cause::Cause>) {
+    use crate::usage::completeness_cause::CAUSE_SINK;
+    CAUSE_SINK
+        .scope(std::cell::RefCell::new(None), async {
+            let (result, _) = call(fx, deadline).await;
+            (result, CAUSE_SINK.with(|s| *s.borrow()))
+        })
+        .await
+}
+
+/// `usage.db` could not split the 66 of 523 `references` rows that warn about a sparse answer
+/// from the rest, because the warning lives in compact text. A server that answers only the
+/// definition while the text scan finds the name elsewhere records `lsp_sparse`.
+#[tokio::test]
+async fn a_zero_outside_the_definition_with_scan_hits_records_lsp_sparse() {
+    use crate::usage::completeness_cause::Cause;
+    let fx = fixture(true, |d, _| vec![vec![d.clone()]; 10_000]).await;
+
+    let (result, cause) = call_recording_cause(&fx, Duration::from_millis(200)).await;
+
+    assert!(
+        warning(&result).contains("outside the definition file"),
+        "{result}"
+    );
+    assert_eq!(cause, Some(Cause::LspSparse));
+}
+
+/// A server that answers no location at all (not even the declaration) records `index_cold`.
+#[tokio::test]
+async fn an_answer_with_no_locations_at_all_records_index_cold() {
+    use crate::usage::completeness_cause::Cause;
+    let fx = fixture(true, |_, _| vec![vec![]; 10_000]).await;
+
+    let (result, cause) = call_recording_cause(&fx, Duration::from_millis(200)).await;
+
+    assert!(warning(&result).contains("no locations at all"), "{result}");
+    assert_eq!(cause, Some(Cause::IndexCold));
+}
+
+/// A zero whose text-scan cross-check could not cover the project records `scan_incomplete`.
+#[tokio::test]
+async fn a_zero_whose_scan_was_incomplete_records_scan_incomplete() {
+    use crate::usage::completeness_cause::Cause;
+    let fx = fixture(false, |d, _| vec![vec![d.clone()]; 10_000]).await;
+    std::fs::write(
+        fx.dir.path().join("src").join("latin1.rs"),
+        b"// caf\xe9\nfn caller() { helper(); }\n".as_slice(),
+    )
+    .unwrap();
+
+    let (result, cause) = call_recording_cause(&fx, Duration::from_secs(30)).await;
+
+    assert!(
+        warning(&result).contains("could not read or parse"),
+        "{result}"
+    );
+    assert_eq!(cause, Some(Cause::ScanIncomplete));
+}
+
+/// The guard: a settled answer carries no warning and records no cause.
+#[tokio::test]
+async fn a_settled_answer_records_no_cause() {
+    let fx = fixture(true, |d, e| vec![vec![d.clone(), e.clone()]; 10_000]).await;
+
+    let (result, cause) = call_recording_cause(&fx, Duration::from_secs(30)).await;
+
+    assert!(result.get("completeness_warning").is_none(), "{result}");
+    assert_eq!(cause, None);
+}
+
+/// More call sites than references proves the reference set is incomplete: the cross-check's
+/// warning records `call_sites_exceed_refs`.
+#[tokio::test]
+async fn more_call_sites_than_references_records_call_sites_exceed_refs() {
+    use crate::usage::completeness_cause::Cause;
+    let fx = fixture_with(
+        true,
+        |d, e| vec![Ok(vec![d.clone(), e.clone()]); 10_000],
+        |m| {
+            let item = lsp_types::CallHierarchyItem {
+                name: "helper".into(),
+                kind: lsp_types::SymbolKind::FUNCTION,
+                tags: None,
+                detail: None,
+                uri: "file:///helper.rs".parse().unwrap(),
+                range: lsp_types::Range::default(),
+                selection_range: lsp_types::Range::default(),
+                data: None,
+            };
+            let from = lsp_types::CallHierarchyItem {
+                name: "caller".into(),
+                ..item.clone()
+            };
+            let incoming = (0..5)
+                .map(|_| lsp_types::CallHierarchyIncomingCall {
+                    from: from.clone(),
+                    from_ranges: vec![lsp_types::Range::default()],
+                })
+                .collect::<Vec<_>>();
+            m.incoming_calls_results
+                .lock()
+                .unwrap()
+                .insert("helper".into(), incoming);
+            m
+        },
+    )
+    .await;
+    // The mock answers `prepare_call_hierarchy` by (path, line, col); seed every position the
+    // symbol could be asked at.
+    {
+        let lib = fx
+            .dir
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("src")
+            .join("lib.rs");
+        let item = lsp_types::CallHierarchyItem {
+            name: "helper".into(),
+            kind: lsp_types::SymbolKind::FUNCTION,
+            tags: None,
+            detail: None,
+            uri: "file:///helper.rs".parse().unwrap(),
+            range: lsp_types::Range::default(),
+            selection_range: lsp_types::Range::default(),
+            data: None,
+        };
+        let mut seeded = fx.client.prepare_call_hierarchy_results.lock().unwrap();
+        for col in 0..8 {
+            seeded.insert((lib.clone(), 0, col), Some(item.clone()));
+        }
+    }
+
+    let (result, cause) = call_recording_cause(&fx, Duration::from_secs(30)).await;
+
+    assert!(
+        result.get("completeness_warning").is_some(),
+        "the cross-check must warn before its cause can be recorded: {result}"
+    );
+    assert_eq!(cause, Some(Cause::CallSitesExceedRefs));
+}

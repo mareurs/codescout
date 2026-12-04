@@ -29,6 +29,19 @@ pub(crate) enum Cause {
     WalkIncomplete,
     /// The search ran out of its budget and returned a partial result.
     SearchCut,
+    /// `references` got no location at all from the server, not even the symbol's own
+    /// declaration: the reference index is not ready (a cold or reloading server).
+    IndexCold,
+    /// `references` got no location outside the definition file, but a text scan finds the
+    /// symbol's name in other source files. Either the index is incomplete or those hits are
+    /// not uses; nothing checked which.
+    LspSparse,
+    /// `references` got no location outside the definition file, and the text-scan
+    /// cross-check did not cover the whole project, so the zero is unconfirmed.
+    ScanIncomplete,
+    /// The call-hierarchy cross-check found more call sites than `references` found
+    /// references. Call sites are a subset of references, so the reference set is incomplete.
+    CallSitesExceedRefs,
 }
 
 impl Cause {
@@ -40,6 +53,10 @@ impl Cause {
             Cause::ServerFailed => "server_failed",
             Cause::WalkIncomplete => "walk_incomplete",
             Cause::SearchCut => "search_cut",
+            Cause::IndexCold => "index_cold",
+            Cause::LspSparse => "lsp_sparse",
+            Cause::ScanIncomplete => "scan_incomplete",
+            Cause::CallSitesExceedRefs => "call_sites_exceed_refs",
         }
     }
 }
@@ -77,6 +94,13 @@ mod tests {
         assert_eq!(Cause::ServerFailed.as_column(), "server_failed");
         assert_eq!(Cause::WalkIncomplete.as_column(), "walk_incomplete");
         assert_eq!(Cause::SearchCut.as_column(), "search_cut");
+        assert_eq!(Cause::IndexCold.as_column(), "index_cold");
+        assert_eq!(Cause::LspSparse.as_column(), "lsp_sparse");
+        assert_eq!(Cause::ScanIncomplete.as_column(), "scan_incomplete");
+        assert_eq!(
+            Cause::CallSitesExceedRefs.as_column(),
+            "call_sites_exceed_refs"
+        );
     }
 
     /// Inside a scope a later record replaces an earlier one, and a fresh scope starts empty.
