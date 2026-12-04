@@ -177,6 +177,43 @@ mod tests {
         );
     }
 
+    /// A ledger hosting two namespaces keeps their counters apart: the `F` mark and `F` entries
+    /// never number a `W` entry. Ported from the old catalog allocator's
+    /// `allocate_entry_id_keeps_prefixes_independent`.
+    #[test]
+    fn allocate_keeps_prefixes_independent() {
+        let doc = ledger(Some(3), "## F-5 — five\n\nx\n\n## Archive\n");
+        assert_eq!(alloc(&doc, None).n, 6);
+        let w = allocate(&doc, "`[[log]]`", "log", "W", None).unwrap();
+        assert_eq!(
+            (w.n, w.body_max, w.frontmatter_max),
+            (1, None, None),
+            "a second prefix must start at 1, not inherit F's mark or body"
+        );
+    }
+    // mutation: read the mark of `F` whatever `id_prefix` is -> W-4.
+
+    /// A fresh copy of the shipped session-log template allocates `F-1` and `W-1`: its frontmatter
+    /// declares both, and its example index rows (`| F-<n> |`) claim no id. A digit-shaped example
+    /// row made every fresh log start at `F-2`/`W-2`.
+    /// docs/issues/archive/2026-08-21-session-log-template-example-row-burns-id.md
+    #[test]
+    fn a_fresh_session_log_template_allocates_f1_and_w1() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/templates/session-log.md");
+        let template = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        for prefix in ["F", "W"] {
+            let got = allocate(&template, "`[[log]]`", "log", prefix, None)
+                .unwrap_or_else(|e| panic!("a fresh template must allocate {prefix}: {e:#}"));
+            assert_eq!(
+                got.n, 1,
+                "a fresh copy of the template must not pre-burn {prefix}-1: {got:?}"
+            );
+        }
+    }
+    // mutation: turn the template's `| F-<n> |` example row into `| F-1 |` -> F-2.
+
     #[test]
     fn the_declaration_refusals_are_the_old_allocators_texts() {
         let refusal = |doc: &str, prefix: &str| {

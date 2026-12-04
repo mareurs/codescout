@@ -99,7 +99,7 @@ pub(crate) fn entry_text(
 }
 
 /// The refusal of an entry write whose `write_catalogued_file` of `path` failed with `e`: the
-/// document by `label` and the error without its path. Both allocators give it.
+/// document by `label` and the error without its path. `append_entry` gives it.
 pub(crate) fn entry_write_failed(
     e: anyhow::Error,
     path: &std::path::Path,
@@ -397,6 +397,92 @@ mod tests {
             .unwrap_or_default();
         assert!(hint.contains("frontmatter block"), "the hint names the fix");
     }
+
+    /// The section takes the ledger's own heading level: entries headed `###` get a `###` section,
+    /// formatted `<level> <ID> — <title>` (link_scan's `def_re`), before the anchor and with the
+    /// mark advanced in the same string. A hard-coded `##` is the U-40 defect.
+    #[test]
+    fn entry_text_writes_the_section_at_the_ledgers_own_heading_level() {
+        let doc =
+            "---\nkind: tracker\nentry_prefix: U\n---\n\n# Ledger\n\n### U-38 — first\n\nbody\n\n\
+                   ## Template for new entries\n\nboilerplate\n";
+        let section = PendingSection {
+            title: "server wrote this".to_string(),
+            body: "the prose".to_string(),
+            anchor_heading: "## Template for new entries".to_string(),
+            index_row: None,
+        };
+        let text = entry_text(doc, "l", "U", 39, Some(&section), true, "test").unwrap();
+        assert!(
+            text.contains("### U-39 — server wrote this\n"),
+            "the section at the ledger's own level: {text}"
+        );
+        assert!(!text.contains("\n## U-39"), "{text}");
+        assert!(
+            text.find("### U-39").unwrap() < text.find("## Template for new entries").unwrap(),
+            "inserted before the anchor: {text}"
+        );
+        assert!(
+            text.contains("the prose\n\n## Template for new entries"),
+            "one blank line before the anchor: {text}"
+        );
+        assert!(text.contains("entry_high_water_U: 39"), "{text}");
+    }
+    // mutation: `body_entry_heading_level(..).unwrap_or(2)` -> `2` -> `## U-39`.
+
+    /// A body with trailing blank lines is trimmed before it is written: the section still ends
+    /// with exactly one blank line before the anchor.
+    #[test]
+    fn entry_text_trims_the_bodys_trailing_blank_lines() {
+        let section = PendingSection {
+            title: "trailing whitespace".to_string(),
+            body: "the prose\n\n\n".to_string(),
+            anchor_heading: "## Template for new entries".to_string(),
+            index_row: None,
+        };
+        let text = entry_text(LEDGER, "l", "F", 1, Some(&section), true, "test").unwrap();
+        assert!(
+            text.contains("the prose\n\n## Template for new entries"),
+            "exactly one blank line before the anchor: {text}"
+        );
+    }
+    // mutation: strip one `\n` instead of `trim_end()` in `render_pending_section` -> red.
+
+    /// The refusal of a failed ledger write names the document by its label, not by its path, and
+    /// still says why: here a ledger that is a symbolic link out of its directory.
+    #[cfg(unix)]
+    #[test]
+    fn a_write_refusal_names_the_document_by_label_and_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let victim = outside.path().join("victim.md");
+        std::fs::write(&victim, LEDGER).unwrap();
+        let md = dir.path().join("ledger.md");
+        std::os::unix::fs::symlink(&victim, &md).unwrap();
+
+        let e = crate::librarian::util::write_catalogued_file(&[], &md, "new\n")
+            .expect_err("a write through a symbolic link is refused");
+        let text = format!(
+            "{:#}",
+            entry_write_failed(e, &md, "`[[ledger]]`", true, "test")
+        );
+
+        assert!(text.contains("symbolic link"), "says why: {text}");
+        assert!(text.contains("`[[ledger]]`"), "names the label: {text}");
+        let link_dir = dir.path().to_string_lossy().into_owned();
+        assert!(!text.contains(&link_dir), "no absolute path: {text}");
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), LEDGER);
+
+        // An io error of the lower layer spells the document's path: the label replaces it.
+        let io = anyhow::anyhow!("open {}: permission denied", md.display());
+        let text = format!(
+            "{:#}",
+            entry_write_failed(io, &md, "`[[ledger]]`", true, "test")
+        );
+        assert!(text.contains("permission denied"), "says why: {text}");
+        assert!(!text.contains(&link_dir), "no absolute path: {text}");
+    }
+    // mutation: drop the `without_path` call in `entry_write_failed` -> the directory shows.
 
     // mutation: compare titles only → the third assertion red.
 }

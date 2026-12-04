@@ -299,6 +299,9 @@ async fn the_refusals_before_any_write_leave_the_file_unchanged() {
     no_anchor["anchor_heading"] = json!("## Nowhere");
     let mut malformed = section_args("x");
     malformed["body"] = json!("**Valid:** dated soon\n\nx");
+    let mut no_row_anchor = section_args("x");
+    no_row_anchor["index_row"] = json!("| {id} | x |");
+    no_row_anchor["index_after_line"] = json!("| NO SUCH SEPARATOR |");
     let cases = [
         (
             "undeclared prefix",
@@ -322,6 +325,11 @@ async fn the_refusals_before_any_write_leave_the_file_unchanged() {
             "was passed with no `index_row`",
         ),
         ("malformed validity", malformed, "YYYY-MM-DD"),
+        (
+            "missing index row anchor",
+            no_row_anchor,
+            "cannot place the index row for F-1",
+        ),
         (
             "entry without a collection",
             json!({"id": "log", "id_prefix": "F", "entry": {"a": 1}}),

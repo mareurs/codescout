@@ -1052,6 +1052,67 @@ mod tests {
         );
     }
 
+    /// An anchor that names no heading is refused with a recovery built from the document in
+    /// hand: the hint names its last top-level headings with their `#` prefix, so the retry can
+    /// be composed from the error alone, and does not send the caller to `doc(action="get")`,
+    /// whose heading window fills from the top while a ledger's anchor is its last heading.
+    /// docs/issues/archive/2026-08-27-append-entry-anchor-is-undiscoverable-through-the-surface-its-error-names.md
+    #[test]
+    fn a_bad_anchor_names_the_anchors_that_do_exist() {
+        let doc = "---\nkind: tracker\nentry_prefix: R\n---\n\n# Ledger\n\n## R-7 — an entry\n\n\
+                   ## Template for new entries\n";
+        let section = PendingSection {
+            title: "never lands".into(),
+            body: "x".into(),
+            anchor_heading: "## No Such Heading".into(),
+            index_row: None,
+        };
+        let err = splice_pending_section(doc, "R-8", 2, &section, "test").unwrap_err();
+        let rec = err
+            .downcast_ref::<LibrarianRecoverableError>()
+            .expect("a recoverable refusal");
+        let hint = rec.hint.clone().unwrap_or_default();
+        assert!(
+            rec.message
+                .contains("cannot place R-8 before `## No Such Heading`"),
+            "{}",
+            rec.message
+        );
+        assert!(
+            hint.contains("`## Template for new entries`"),
+            "the hint names the anchor that exists, with its `#` prefix: {hint}"
+        );
+        assert!(
+            !format!("{err:#}").contains("doc(action=\"get\""),
+            "no referral to the surface that cannot answer: {hint}"
+        );
+    }
+    // mutation: drop `tail_hint` from the hint, or put the `doc(action="get")` referral back.
+
+    /// An index row whose anchor line is not in the ledger is refused, naming the index row (the
+    /// section anchor was fine), so the section never lands without its row.
+    #[test]
+    fn a_missing_index_row_anchor_is_refused_naming_the_index_row() {
+        let doc = "# Ledger\n\n| ID | Title |\n|----|-------|\n| F-1 | first |\n\n\
+                   ## Template for new entries\n";
+        let section = PendingSection {
+            title: "never lands".into(),
+            body: "x".into(),
+            anchor_heading: "## Template for new entries".into(),
+            index_row: Some(PendingIndexRow {
+                row: "| {id} | never |".into(),
+                after_line: RowAnchor::Explicit("| NO SUCH SEPARATOR |".into()),
+            }),
+        };
+        let err = splice_pending_section(doc, "F-2", 2, &section, "test").unwrap_err();
+        let text = format!("{err:#}");
+        assert!(
+            text.contains("cannot place the index row for F-2"),
+            "names WHICH anchor failed: {text}"
+        );
+    }
+    // mutation: skip the row when its anchor is missing (return `with_section`) -> Ok.
+
     #[test]
     fn body_entry_heading_level_reads_the_level_the_siblings_use() {
         // The U-N ledger's real shape: H3 sections under an H1 title. Asserting H2
