@@ -62,6 +62,26 @@ impl LspKey {
     }
 }
 
+/// No language server is configured for the language. Waiting does not change that, unlike a server
+/// that is still starting, so a caller that gives retry advice downcasts to this type to tell the
+/// two apart instead of matching the message text.
+#[derive(Debug)]
+pub struct NoServerConfigured {
+    pub language: String,
+}
+
+impl std::fmt::Display for NoServerConfigured {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "No LSP server configured for language: {}",
+            self.language
+        )
+    }
+}
+
+impl std::error::Error for NoServerConfigured {}
+
 /// Manages LSP client instances, one per (language, project_root) pair.
 ///
 /// Clients are lazily started on first use and cached. When the pool
@@ -978,7 +998,9 @@ impl LspManager {
         #[cfg_attr(not(unix), allow(unused_mut))]
         let mut config =
             server_config_for(language, workspace_root, mux_override).ok_or_else(|| {
-                anyhow::anyhow!("No LSP server configured for language: {}", language)
+                anyhow::Error::new(NoServerConfigured {
+                    language: language.to_string(),
+                })
             })?;
 
         // Mux path: languages that use the multiplexer bypass the normal pool.

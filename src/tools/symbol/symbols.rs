@@ -346,7 +346,7 @@ impl Tool for Symbols {
         // "0 source files accepted" for a perfectly trustworthy zero.
         let mut audit: Option<WalkAudit> = None;
         // Branch A's counterpart to `audit`: the files it could not read symbols from.
-        let mut unread_by_lsp: Vec<(PathBuf, String)> = Vec::new();
+        let mut unread_by_lsp: Vec<Unread> = Vec::new();
         // Branch A's cut notice, when its wall-clock budget ran out.
         let mut search_cut: Option<String> = None;
         if let Some(rel) = get_path_param(&input, false)? {
@@ -499,10 +499,19 @@ impl Tool for Symbols {
     }
 }
 
+/// A file the language server gave no symbols for, with the reason.
+struct Unread {
+    path: PathBuf,
+    reason: String,
+    /// No server is configured for the file's language, so waiting cannot change the answer. A
+    /// start failure or a null answer may clear on a later call; this cannot.
+    permanent: bool,
+}
+
 /// What a path-restricted search did not cover: the files the language server gave no symbols
 /// for, each with the reason, and the notice of a search cut by its wall-clock budget.
 struct RestrictedSearch {
-    unread: Vec<(PathBuf, String)>,
+    unread: Vec<Unread>,
     /// `Some` once the budget ran out: names how many files were searched and that a missing
     /// match proves nothing about the rest.
     cut: Option<String>,
@@ -565,7 +574,7 @@ async fn search_files_restricted(
     // A language whose server failed to start is not asked again inside this call: this loop runs
     // once per file, so every retry was a full failed start (about 1.8 s for Kotlin). The rest of
     // that language's files are still listed as unread, with the same reason.
-    let mut failed_start: std::collections::HashMap<&'static str, String> =
+    let mut failed_start: std::collections::HashMap<&'static str, (String, bool)> =
         std::collections::HashMap::new();
     // Read once: the loop below asks for a server per file.
     let worktrees = crate::util::path_security::list_git_worktrees(root);
@@ -592,8 +601,12 @@ async fn search_files_restricted(
             }
         }
         searched += 1;
-        if let Some(reason) = failed_start.get(lang) {
-            unread.push((file_path.clone(), reason.clone()));
+        if let Some((reason, permanent)) = failed_start.get(lang) {
+            unread.push(Unread {
+                path: file_path.clone(),
+                reason: reason.clone(),
+                permanent: *permanent,
+            });
             continue;
         }
         let language_id = crate::lsp::servers::lsp_language_id(lang);
@@ -607,8 +620,15 @@ async fn search_files_restricted(
             Ok(client) => client,
             Err(e) => {
                 let reason = format!("{e:#}");
-                failed_start.insert(lang, reason.clone());
-                unread.push((file_path.clone(), reason));
+                let permanent = e
+                    .downcast_ref::<crate::lsp::manager::NoServerConfigured>()
+                    .is_some();
+                failed_start.insert(lang, (reason.clone(), permanent));
+                unread.push(Unread {
+                    path: file_path.clone(),
+                    reason,
+                    permanent,
+                });
                 continue;
             }
         };
@@ -616,7 +636,11 @@ async fn search_files_restricted(
         let symbols = match client.document_symbols(file_path, language_id).await {
             Ok(symbols) => symbols,
             Err(e) => {
-                unread.push((file_path.clone(), format!("{e:#}")));
+                unread.push(Unread {
+                    path: file_path.clone(),
+                    reason: format!("{e:#}"),
+                    permanent: false,
+                });
                 continue;
             }
         };
@@ -643,16 +667,29 @@ async fn search_files_restricted(
 /// The warning a zero from branch A carries when some files went unread. `None`
 /// when every file was answered: an answered, empty lookup is a real absence, and
 /// warning on it would train the reader to skip the warning that matters.
-fn unread_files_warning(unread: &[(PathBuf, String)], root: &std::path::Path) -> Option<String> {
-    let (first, reason) = unread.first()?;
-    let shown = first.strip_prefix(root).unwrap_or(first).display();
+fn unread_files_warning(unread: &[Unread], root: &std::path::Path) -> Option<String> {
+    // Show a file a retry can still help with, when there is one: it is the actionable one.
+    let shown_entry = unread.iter().find(|u| !u.permanent).or(unread.first())?;
+    let shown = shown_entry
+        .path
+        .strip_prefix(root)
+        .unwrap_or(&shown_entry.path)
+        .display();
     let more = match unread.len() - 1 {
         0 => String::new(),
         n => format!(" (and {n} more file{})", if n == 1 { "" } else { "s" }),
     };
+    let reason = &shown_entry.reason;
+    // A retry helps only when some file failed for a reason that can clear.
+    let advice = if unread.iter().all(|u| u.permanent) {
+        "No language server reads these files: use grep to search their text, or read_file to \
+         read them."
+    } else {
+        "Retry shortly, or read the file directly."
+    };
     Some(format!(
         "the language server gave no symbols for {shown}{more}: {reason} — so this 0 is not \
-         evidence the symbol is absent. Retry shortly, or read the file directly."
+         evidence the symbol is absent. {advice}"
     ))
 }
 

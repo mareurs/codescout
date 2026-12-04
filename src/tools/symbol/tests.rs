@@ -13121,3 +13121,124 @@ async fn a_name_search_on_a_path_that_does_not_exist_is_refused_and_names_the_ne
         "must name the directory that holds what the missing file became: {hint}"
     );
 }
+
+/// A provider whose every language has no server configured, the state a markdown file is in: the
+/// server never starts, and waiting does not change that.
+struct NoServerConfiguredProvider;
+
+#[async_trait::async_trait]
+impl crate::lsp::ops::LspProvider for NoServerConfiguredProvider {
+    async fn get_or_start(
+        &self,
+        language: &str,
+        _workspace_root: &std::path::Path,
+        _mux_override: Option<bool>,
+    ) -> anyhow::Result<std::sync::Arc<dyn crate::lsp::ops::LspClientOps>> {
+        Err(crate::lsp::manager::NoServerConfigured {
+            language: language.to_string(),
+        }
+        .into())
+    }
+    async fn notify_file_changed(&self, _path: &std::path::Path) {}
+    async fn shutdown_all(&self) {}
+}
+
+/// 25 of the 96 warned zeros mined from `usage.db` (20 of them in the week of 2026-11-30) were
+/// `No LSP server configured for language: markdown`, and each ended "Retry shortly". No server
+/// exists for the language, so the advice cannot work; the warning must send the reader to the
+/// tools that do read the file.
+/// `docs/boxes/quality/frictions/2026-11-10-symbols-answers-0-matches-as-success-when-the-language.md`
+#[tokio::test]
+async fn a_zero_for_a_language_with_no_server_does_not_advise_a_retry() {
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    std::fs::write(dir.path().join("notes.md"), "# alpha\n").unwrap();
+    let ctx = path_scoped_ctx(dir.path(), std::sync::Arc::new(NoServerConfiguredProvider)).await;
+
+    let result = Symbols
+        .call(json!({ "name": "alpha", "path": "notes.md" }), &ctx)
+        .await
+        .unwrap();
+
+    assert_eq!(result["total"].as_u64(), Some(0));
+    let w = result["completeness_warning"]
+        .as_str()
+        .expect("a zero from a file no server can read must say so");
+    assert!(w.contains("notes.md"), "must name the file: {w}");
+    assert!(
+        !w.contains("Retry shortly"),
+        "a language with no server does not become readable by waiting: {w}"
+    );
+    assert!(
+        w.contains("grep"),
+        "must name a tool that reads the file: {w}"
+    );
+}
+
+/// The over-match guard for the test above: a server that failed to start MAY start next time, so
+/// that zero keeps its retry advice.
+#[tokio::test]
+async fn a_zero_from_a_server_that_failed_to_start_keeps_the_retry_advice() {
+    struct NeverStarts;
+    #[async_trait::async_trait]
+    impl crate::lsp::ops::LspProvider for NeverStarts {
+        async fn get_or_start(
+            &self,
+            _language: &str,
+            _workspace_root: &std::path::Path,
+            _mux_override: Option<bool>,
+        ) -> anyhow::Result<std::sync::Arc<dyn crate::lsp::ops::LspClientOps>> {
+            anyhow::bail!("rust-analyzer failed to start: spawn refused")
+        }
+        async fn notify_file_changed(&self, _path: &std::path::Path) {}
+        async fn shutdown_all(&self) {}
+    }
+
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("src").join("lib.rs"), "fn alpha() {}\n").unwrap();
+    let ctx = path_scoped_ctx(dir.path(), std::sync::Arc::new(NeverStarts)).await;
+
+    let result = Symbols
+        .call(json!({ "name": "alpha", "path": "src/lib.rs" }), &ctx)
+        .await
+        .unwrap();
+
+    let w = result["completeness_warning"].as_str().expect("warned");
+    assert!(
+        w.contains("Retry shortly"),
+        "a start failure may clear: {w}"
+    );
+}
+
+/// The single-file overview of a file whose language has no server and no grammar said "language
+/// server for 'markdown' is still starting … Retry shortly — the server keeps warming". Nothing
+/// is warming: `has_lsp_config("markdown")` is false.
+#[tokio::test]
+async fn an_overview_of_a_language_with_no_symbol_source_does_not_say_a_server_is_starting() {
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    std::fs::write(dir.path().join("notes.md"), "# alpha\n").unwrap();
+    let ctx = path_scoped_ctx(dir.path(), std::sync::Arc::new(NoServerConfiguredProvider)).await;
+
+    let err = Symbols
+        .call(json!({ "path": "notes.md" }), &ctx)
+        .await
+        .expect_err("a file with no symbol source cannot be listed");
+
+    let rec = err
+        .downcast_ref::<crate::tools::RecoverableError>()
+        .expect("an input error the caller can act on");
+    assert!(
+        !rec.message.contains("still starting"),
+        "no server exists, so none is starting: {}",
+        rec.message
+    );
+    let hint = rec.hint().unwrap_or("");
+    assert!(!hint.contains("Retry shortly"), "{hint}");
+    assert!(
+        hint.contains("read_file"),
+        "must name a tool that works: {hint}"
+    );
+}

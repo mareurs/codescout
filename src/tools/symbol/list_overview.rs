@@ -435,6 +435,19 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
             }
             None => {
                 if ast::get_ts_language(raw_lang).is_none() {
+                    // No grammar to degrade to. A language with no server configured (markdown)
+                    // has nothing starting, so a retry cannot help: name the tools that do read
+                    // the file. The test pins `has_lsp_config("markdown")` to false.
+                    if !crate::lsp::servers::has_lsp_config(raw_lang) {
+                        return Err(RecoverableError::with_hint(
+                            format!(
+                                "no language server and no tree-sitter grammar for '{raw_lang}': \
+                                 symbols cannot list this file"
+                            ),
+                            "Use read_file(path) to read the file, or grep to search its text.",
+                        )
+                        .into());
+                    }
                     // LSP-configured language with no tree-sitter fallback (c/cpp/csharp/ruby):
                     // a budget miss is a normal, retryable condition — never a hard error.
                     return Err(RecoverableError::with_hint(
