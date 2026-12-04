@@ -36,7 +36,7 @@ fn refusal(err: anyhow::Error) -> String {
 }
 
 #[tokio::test]
-async fn a_committed_document_the_old_catalog_lacks_is_got_by_its_key() {
+async fn a_committed_document_is_got_by_its_key() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
     let ctx = derived_ctx(plain(&root));
     let at = head_ms(&root);

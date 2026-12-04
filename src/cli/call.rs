@@ -1301,8 +1301,8 @@ mod see_tests {
 mod uncallable_tool_tests {
     use super::*;
 
-    /// A scratch project with a `usage.db` (so a row WOULD be written) and a context over an
-    /// in-memory catalog. The directory lives as long as the guard.
+    /// A scratch project with a `usage.db` (so a row WOULD be written) and a context over it.
+    /// The directory lives as long as the guard.
     fn project_with_usage_db() -> (tempfile::TempDir, ToolContext) {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join(".git")).unwrap();

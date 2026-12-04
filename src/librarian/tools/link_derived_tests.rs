@@ -412,25 +412,32 @@ async fn a_source_the_key_space_keeps_out_is_refused() {
     assert_eq!(read(&root.join(OLD)), OLD_TEXT);
 }
 
-/// H1: a superseding link whose destination is named by a hex id is refused with the one hex
-/// refusal: the destination's file keeps its status.
+/// H1: a link, plain or superseding, whose destination is named by a hex id is refused with the
+/// one hex refusal: neither file is written, so the destination keeps its status.
 #[tokio::test]
-async fn a_superseding_link_to_a_destination_the_key_space_keeps_out_is_refused() {
+async fn a_link_to_a_destination_the_key_space_keeps_out_is_refused() {
     let (_tmp, root, ctx) = derived(&[KEY_SPACE, (VENDOR, VENDOR_TEXT), (NEW, NEW_TEXT)]);
     let vendor = id_at(&root, VENDOR);
 
-    let msg = refusal(link(&ctx, "new-plan", &vendor, "supersedes").await);
+    for rel in ["implements", "supersedes"] {
+        let msg = refusal(link(&ctx, "new-plan", &vendor, rel).await);
 
-    assert_eq!(
-        msg,
-        crate::librarian::tools::doc_ref::hex_refusal("dst_id").message
-    );
-    assert_eq!(
-        read(&root.join(VENDOR)),
-        VENDOR_TEXT,
-        "the destination is not written"
-    );
-    assert_eq!(read(&root.join(NEW)), NEW_TEXT, "the source is not written");
+        assert_eq!(
+            msg,
+            crate::librarian::tools::doc_ref::hex_refusal("dst_id").message,
+            "{rel}"
+        );
+        assert_eq!(
+            read(&root.join(VENDOR)),
+            VENDOR_TEXT,
+            "{rel}: the destination is not written"
+        );
+        assert_eq!(
+            read(&root.join(NEW)),
+            NEW_TEXT,
+            "{rel}: the source is not written"
+        );
+    }
 }
 
 /// A context over `root` that reads its derived index. [`derived_ctx`] insists on an opted-in

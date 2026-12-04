@@ -191,9 +191,6 @@ struct KeyRewrite {
 /// The edit is `rewrite_record_citations` with an empty `defined` set: only an `Entry` or `File`
 /// citation of exactly the old key changes, a label stays, and a code span is no citation. A citation
 /// qualified with a repository name is not touched.
-///
-/// Each rewritten file's old-catalog row, where one exists, keeps its old `file_sha256`: no
-/// reindex rewrites it.
 fn rewrite_key_citations(
     roots: &[std::path::PathBuf],
     root: &std::path::Path,
@@ -1978,8 +1975,8 @@ mod tests {
     ///
     /// `frontmatter::rewrite_frontmatter_normalizing` inserts a frontmatter block when none exists,
     /// so applying it unconditionally would stamp an `id:` onto files that never had
-    /// one. A stamp changes what the file asserts about itself, and the catalog row is keyed on
-    /// it, so a file with no `id:` stays without one.
+    /// one. A stamp changes what the file asserts about itself, so a file with no `id:` stays
+    /// without one.
     ///
     /// A file with no `id:` is not asserting anything false. Only a wrong id is repaired.
     #[tokio::test]

@@ -3139,8 +3139,7 @@ text
     }
 
     #[tokio::test]
-    async fn an_update_with_append_mode_in_the_sidecar_prepends_the_dated_section_with_no_old_row()
-    {
+    async fn an_update_with_append_mode_in_the_sidecar_prepends_the_dated_section() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
         let id = seed_with_augment(&ctx, "b1.md", true, None).await;
@@ -3190,7 +3189,7 @@ text
     }
 
     #[tokio::test]
-    async fn an_update_with_history_cap_in_the_sidecar_trims_with_no_old_row() {
+    async fn an_update_with_history_cap_in_the_sidecar_trims() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
         let id = seed_with_augment(&ctx, "b3.md", true, Some(2)).await;

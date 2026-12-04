@@ -5091,7 +5091,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn open_box_reads_the_readme_when_the_catalog_has_no_row_for_the_key() {
+    async fn open_box_reads_the_readme_on_disk() {
         let fx = fixture().await;
         write_box_on_disk(&fx, "probe");
         // The precondition the test names: the catalog does not know the key.
@@ -5202,7 +5202,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn find_entry_finds_an_entry_file_the_catalog_has_no_row_for() {
+    async fn find_entry_finds_an_entry_file_written_by_hand() {
         let fx = fixture().await;
         write_box_on_disk(&fx, "probe");
         let path = write_entry_on_disk(&fx, "probe", "2026-11-20-by-hand", "Written by hand");
@@ -5254,7 +5254,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn box_list_lists_an_entry_file_the_catalog_has_no_row_for() {
+    async fn box_list_lists_an_entry_file_written_by_hand() {
         let fx = fixture().await;
         write_box_on_disk(&fx, "probe");
         let path = write_entry_on_disk(&fx, "probe", "2026-11-20-by-hand", "Written by hand");
@@ -5267,7 +5267,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn box_add_refuses_the_title_of_an_entry_file_the_catalog_has_no_row_for() {
+    async fn box_add_refuses_the_title_of_an_entry_file_written_by_hand() {
         let fx = fixture().await;
         write_box_on_disk(&fx, "probe");
         let path = write_entry_on_disk(&fx, "probe", "2026-11-20-by-hand", "Written by hand");

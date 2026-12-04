@@ -900,7 +900,7 @@ mod with_a_doc_tool {
         }
     }
 
-    /// The `doc` tool over an in-memory catalog whose one root is `root`, an opted-in checkout: it reads the derived index and its writes
+    /// The `doc` tool whose one root is `root`, an opted-in checkout: it reads the derived index and its writes
     /// are allowed (E7c-1).
     fn derived_doc_over(root: &std::path::Path) -> Arc<dyn Tool> {
         let lib = Arc::new(

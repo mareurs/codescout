@@ -1131,11 +1131,11 @@ mod tests {
             .unwrap_or_else(|e| panic!("open the derived index: {e:#}"))
     }
 
-    /// A committed document the old catalog has no row for resolves by its key, bare or in the
-    /// grammar, to its path and to the id E3's rule gives it; a file only the working tree holds
-    /// resolves too: only the derived index knows them.
+    /// A committed document resolves by its key, bare or in the grammar, to its path and to the id
+    /// E3's rule gives it; a file only the working tree holds resolves too: only the derived index
+    /// knows them.
     #[test]
-    fn a_key_resolves_to_a_committed_document_the_old_catalog_lacks() {
+    fn a_key_resolves_to_a_committed_document() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
         std::fs::write(root.join("docs/draft.md"), "# Draft\n").unwrap();
         let ctx = ctx_at(&root);
@@ -1490,10 +1490,10 @@ mod tests {
     }
 
     /// What the exemption leaves as given resolves over the index: `with_subject` takes a key, bare
-    /// or in the grammar, of a document the old catalog has no row for (action-independent: the
-    /// tool that calls it is not part of the call).
+    /// or in the grammar, of a document (action-independent: the tool that calls it is not part of
+    /// the call).
     #[tokio::test]
-    async fn with_subject_resolves_a_key_the_old_catalog_lacks() {
+    async fn with_subject_resolves_a_key_over_the_index() {
         use crate::librarian::tools::derived_read::with_subject;
 
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);

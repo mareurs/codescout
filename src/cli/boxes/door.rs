@@ -557,7 +557,7 @@ mod tests {
     /// classed `HexId` after the bridge, so a box verb matches it by kind (H1).
     // mutation: drop `with_kind` from `bridge_recoverable_error`.
     #[tokio::test]
-    async fn a_solo_checkout_writes_box_entries_that_have_no_row() {
+    async fn a_solo_checkout_writes_box_entries_by_key() {
         use crate::memory::intent::boxes::{box_set, file_entry, NewBoxEntry};
         use crate::memory::intent::decisions::box_reaffirm;
         let (_tmp, root, ctx) = anchor_checkout();
@@ -648,12 +648,12 @@ mod tests {
         }
     }
 
-    /// K1: in a main checkout (no linked worktree) with no catalog file, every box write that names
+    /// K1: in a main checkout (no linked worktree), every box write that names
     /// an entry hands `doc` its key, never a 16-hex id, and lands: `edit`, `now`, `set` and `close`
     /// on a finding, `reaffirm` and `supersede` on a decision.
     // mutation: `entry_handle` returns the hex id of the file (the recorded ids name it).
     #[tokio::test]
-    async fn box_edit_on_an_entry_with_no_catalog_row_works_in_a_main_checkout() {
+    async fn box_writes_on_an_entry_work_in_a_main_checkout() {
         use crate::memory::intent::boxes::{
             box_close, box_edit, box_set, linked_worktree, NewBoxEntry,
         };

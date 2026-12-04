@@ -1412,8 +1412,8 @@ mod tests {
     }
 
     /// A file that appears at the path after the existence check, and before the publish, is the
-    /// winner. The loser is refused, the winner's bytes stay, and the catalog holds no row for
-    /// the loser. Without the no-clobber publish the loser's plain write replaced the file.
+    /// winner. The loser is refused and the winner's bytes stay. Without the no-clobber publish the
+    /// loser's plain write replaced the file.
     #[tokio::test]
     async fn a_file_planted_after_the_check_is_refused_and_left_unchanged() {
         let tmp = TempDir::new().unwrap();

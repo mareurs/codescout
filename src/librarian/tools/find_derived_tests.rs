@@ -143,7 +143,7 @@ pub(crate) fn commit_at(root: &Path, files: &[(&str, &str)], seconds: i64) {
 }
 
 #[tokio::test]
-async fn committed_documents_the_old_catalog_lacks_are_listed_with_their_keys() {
+async fn committed_documents_are_listed_with_their_keys() {
     let notes = md("note", "open", "Notes", "");
     let (_tmp, root) = opted_in(&[
         ("docs/plan.md", PLAN),

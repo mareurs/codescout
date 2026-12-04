@@ -5823,8 +5823,7 @@ mod tests {
     }
 
     /// A context whose project is `root`. A direct-scan test keeps its fixture catalog `cat` and
-    /// hands it to the scope ([`served`]); the context's own catalog is a throwaway, which no
-    /// check reads.
+    /// hands it to the scope ([`served`]).
     fn ctx_rooted_at(root: &std::path::Path) -> ToolContext {
         let cp = std::sync::Arc::new(crate::librarian::current_project::CurrentProject {
             abs_path: root.to_path_buf(),
@@ -13187,8 +13186,7 @@ root = "work/elsewhere/ghost"
     }
 
     /// The export reads the augmented rows of the old catalog file, in a dry run and confirmed, and
-    /// answers in its one shape. The context's own catalog is empty, so the rows can only come from
-    /// the file.
+    /// answers in its one shape.
     #[tokio::test]
     async fn export_augmentations_reads_the_old_catalog_file() {
         let tmp = tempfile::tempdir().unwrap();

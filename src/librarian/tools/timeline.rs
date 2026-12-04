@@ -117,7 +117,7 @@ fn derived_page(
 }
 
 /// `doc(event_list)` over the checkout's derived index (E4b-2 Task 4): the events are the sections
-/// of the document's file, the old catalog holds none of them.
+/// of the document's file.
 ///
 /// Every test builds a temp project that is its own opted-in git repository
 /// (`derived::testkit::opted_in`), so a derived read never touches the developer's checkout.
@@ -163,7 +163,7 @@ mod derived_tests {
     }
 
     /// An opted-in checkout holding `docs/notes.md` (`events`) and `docs/plan.md`, and a context
-    /// that reads its derived index with an old catalog that holds no row at all.
+    /// that reads its derived index.
     fn checkout(events: &[EventText]) -> (TempDir, PathBuf, ToolContext) {
         let (tmp, root) = opted_in(&[(NOTES, &with_events(events)), ("docs/plan.md", PLAN)]);
         let ctx = derived_ctx(plain(&root));
@@ -191,7 +191,7 @@ mod derived_tests {
             .collect()
     }
 
-    // mutation: read the old catalog on the derived path, or leave out one output key, or map
+    // mutation: drop an event section, or leave out one output key, or map
     // `created_at` to anything but the section's millisecond time.
     #[tokio::test]
     async fn event_list_on_a_derived_checkout_reads_the_event_sections() {

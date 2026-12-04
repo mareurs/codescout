@@ -2586,7 +2586,7 @@ mod tests {
 
     /// A tracker that the derived index holds is found as it is, on a member of a mixed umbrella
     /// and on a solo checkout: its id is the item's, and the file is unchanged.
-    // mutation: `tracker_of_hit` refuses a hit that has no old row.
+    // mutation: `tracker_of_hit` refuses a hit of the derived index.
     #[tokio::test]
     async fn a_tracker_of_the_derived_index_is_found_unchanged() {
         use crate::librarian::derived::testkit::opted_in;

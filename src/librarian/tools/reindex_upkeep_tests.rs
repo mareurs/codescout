@@ -138,10 +138,10 @@ async fn a_reindex_with_an_embedder_runs_the_derived_phase() {
     );
 }
 
-/// `force` is accepted and changes nothing: the answer is that of the call without it.
-// mutation: reject an argument the schema does not list; let `force` re-walk.
+/// `force` is accepted: the answer names the scope and the targets of the call without it.
+// mutation: reject an argument the schema does not list.
 #[tokio::test]
-async fn force_is_accepted_and_changes_nothing() {
+async fn force_is_accepted_and_answers_the_same_scope_and_targets() {
     let (_tmp, _root, ctx) = bare(true);
     let plain_out = reindex(&ctx, "project").await;
 

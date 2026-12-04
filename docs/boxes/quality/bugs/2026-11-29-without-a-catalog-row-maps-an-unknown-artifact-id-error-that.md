@@ -27,4 +27,4 @@ Delete the function, its three callers' branches and the fake-door tests in one 
 
 ## Closed
 
-Fixed by 9ebc88830 (E8-2 T1): `without_a_catalog_row` and the inline `set_anchors` copy in decisions.rs are deleted. Box verbs hand `doc` the entry's key (`entry_handle` returns the file stem in every checkout), so a refusal of `doc` passes through with its own text, and a 16-hex id is refused with the one `hex_refusal`, classed `RefusalKind::HexId` across `bridge_recoverable_error`. Pinned by cli::boxes::door::tests::box_edit_on_an_entry_with_no_catalog_row_works_in_a_main_checkout and a_stopped_checkout_writes_box_entries_that_have_no_row.
+Fixed by 9ebc88830 (E8-2 T1): `without_a_catalog_row` and the inline `set_anchors` copy in decisions.rs are deleted. Box verbs hand `doc` the entry's key (`entry_handle` returns the file stem in every checkout), so a refusal of `doc` passes through with its own text, and a 16-hex id is refused with the one `hex_refusal`, classed `RefusalKind::HexId` across `bridge_recoverable_error`. Pinned by cli::boxes::door::tests::box_writes_on_an_entry_work_in_a_main_checkout and a_solo_checkout_writes_box_entries_by_key.

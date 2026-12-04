@@ -78,10 +78,9 @@ async fn a_checkout_that_has_not_opted_in_is_refused_and_nothing_changes() {
     assert!(!root.join("docs/archive/plan.md").exists());
 }
 
-/// Review focus 2: a document with no old-catalog row moves, byte for byte (the stale `id:` of its
-/// frontmatter included).
+/// Review focus 2: a document moves byte for byte (the stale `id:` of its frontmatter included).
 #[tokio::test]
-async fn a_document_with_no_old_catalog_row_moves() {
+async fn a_document_moves_byte_for_byte() {
     let (_tmp, root, ctx) = checkout();
 
     let out = mv(&ctx, "plan", "docs/archive/plan.md").await.unwrap();

@@ -61,7 +61,7 @@ fn sidecar_text(pattern: &str) -> String {
 }
 
 /// An opted-in checkout holding the ledger (declaring the sidecar when `declared`), `OTHER`, and
-/// the sidecar when `sidecar` gives its text; and a context over it with an empty old catalog.
+/// the sidecar when `sidecar` gives its text; and a context over it.
 fn checkout(
     declared: bool,
     sidecar: Option<&str>,
