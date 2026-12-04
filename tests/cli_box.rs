@@ -7945,10 +7945,10 @@ fn box_with_an_entry(fx: &Fixture) {
 fn a_plain_find_needs_no_librarian_context_and_find_meaning_in_the_same_setup_does() {
     let fx = fixture();
     box_with_an_entry(&fx);
-    // A catalog that cannot be opened: the librarian context fails to open.
-    let broken = fx.state.path().join("not-a-catalog");
-    std::fs::create_dir_all(&broken).unwrap();
-    let env = [("LIBRARIAN_DB", broken.as_path())];
+    // A workspace file that does not parse: the librarian context fails to open.
+    let broken = fx.state.path().join("broken-workspace.toml");
+    std::fs::write(&broken, "this is [[ not toml").unwrap();
+    let env = [("LIBRARIAN_WORKSPACE", broken.as_path())];
     let out = boxed_at_with(&fx, &fx.root, None, &["l", "find", "retry"], &env);
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
