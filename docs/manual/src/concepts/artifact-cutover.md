@@ -558,9 +558,10 @@ with no commit that early is in `hints.checkouts_failed`.
 
 `scope="repo"` reads the index of the whole checkout. `scope="umbrella"`, and
 `scope="all"` (an alias of it when the project has an umbrella), read the index of each
-member checkout. The members are the entries of the `[[umbrella]]` block in the global
-`workspace.toml`, not a scan of repository names. Members with one git root are one
-checkout.
+member checkout. The members are the entries of an `[[umbrella]]` block, not a scan of
+repository names. An MCP call reads the project's own `.codescout/workspace.toml` first and
+the global `workspace.toml` second. The `codescout` command line reads the global file only.
+Members with one git root are one checkout.
 
 A wider scope reads the derived index of each member that has opted in. A member that
 has not is skipped, and `hints.not_opted_in` names it. A member with no git repository is

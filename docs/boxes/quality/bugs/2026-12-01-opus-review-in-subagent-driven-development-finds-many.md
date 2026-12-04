@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: zombie
 title: Opus review in subagent-driven development finds many defects the implementer ships; no correction mechanism exists
 created: 2026-12-01
 entry_kind: bug
+last_observed: 2026-12-01
 log:
 - '2026-12-01 open created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
+- '2026-12-04 open -> zombie codescout:5f8d3884-e23f-4ddc-961d-95e530f2e259'
+- '2026-12-04 edited:last_observed codescout:5f8d3884-e23f-4ddc-961d-95e530f2e259'
 severity: high
-status_since: 2026-12-01
+status_since: 2026-12-04
 ---
 
 ## Summary

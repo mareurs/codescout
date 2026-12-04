@@ -328,6 +328,14 @@ pub fn open_db(project_root: &Path) -> Result<Connection> {
     //   the label `door`: it is not an MCP call, and no handshake names a client for it. NULL on a row written before this
     //   migration, by an older build, or by an exit that never reached the recorder (a refused
     //   `workspace=` pin).
+    // - `completeness_cause` is the cause a tool gave for the `completeness_warning` on its answer,
+    //   one of `no_server`, `server_failed`, `walk_incomplete`, `search_cut`, `index_cold`,
+    //   `lsp_sparse`, `scan_incomplete`, `call_sites_exceed_refs`
+    //   (`usage::completeness_cause::Cause::as_column`). Such a row reads `success`, and the
+    //   warning sits in text that `result_facts` cannot parse, so this column is the only place
+    //   that splits warned answers by cause. NULL is "no cause recorded": the answer carried no
+    //   warning, the tool does not name a cause yet, or the row predates this column. It is never
+    //   a claim that the answer was right.
     // A command failed when `command_exit` is non-zero or `command_timed_out` is 1. NULL is
     // "not recorded", never "passed".
     for (column, kind) in [
@@ -336,6 +344,7 @@ pub fn open_db(project_root: &Path) -> Result<Connection> {
         ("command_timed_out", "INTEGER"),
         ("command_held", "INTEGER"),
         ("client_name", "TEXT"),
+        ("completeness_cause", "TEXT"),
     ] {
         let present = conn
             .prepare(&format!("SELECT {column} FROM tool_calls LIMIT 0"))
@@ -492,6 +501,10 @@ pub struct MeasurementLinkage<'a> {
     /// `Some(true)` when a `run_command` answer was a `pending_ack` (held, nothing ran); `None`
     /// otherwise. See the `command_held` note in `open_db`.
     pub command_held: Option<bool>,
+    /// The cause a tool attached to its `completeness_warning`, from
+    /// `usage::completeness_cause::Cause::as_column`; `None` when none was recorded. See the
+    /// `completeness_cause` note in `open_db`.
+    pub completeness_cause: Option<&'a str>,
     /// The `clientInfo.name` of the MCP client that made the call, or `door` for a door row;
     /// `None` when the call did
     /// not reach the recorder with a handshake. See the `client_name` note in `open_db`.
@@ -613,8 +626,8 @@ pub fn insert_record<'a, B: Into<BuildProvenance<'a>>>(
         // lexicographic compare against a `datetime()`-shaped literal, and the shared
         // prefix is fixed-width, so a `.SSS` suffix always sorts after the same second
         // and before the next one.
-        "INSERT INTO tool_calls (tool_name, called_at, latency_ms, outcome, overflowed, error_msg, codescout_sha, codescout_dirty, project_sha, session_id, input_json, output_json, cc_session_id, friction_target, overflow_tokens, err_family, project_root, started_at, agent_id, emitted_output_id, read_output_ids, effect_class, tool_use_id, deliveries_json, observed_changed, attribution_outcome, attribution_ms, output_bytes, command_exit, command_timed_out, command_held, client_name)
-                 VALUES (?1, strftime('%Y-%m-%d %H:%M:%f','now'), ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)",
+        "INSERT INTO tool_calls (tool_name, called_at, latency_ms, outcome, overflowed, error_msg, codescout_sha, codescout_dirty, project_sha, session_id, input_json, output_json, cc_session_id, friction_target, overflow_tokens, err_family, project_root, started_at, agent_id, emitted_output_id, read_output_ids, effect_class, tool_use_id, deliveries_json, observed_changed, attribution_outcome, attribution_ms, output_bytes, command_exit, command_timed_out, command_held, client_name, completeness_cause)
+                 VALUES (?1, strftime('%Y-%m-%d %H:%M:%f','now'), ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)",
         params![
             tool_name,
             latency_ms,
@@ -647,6 +660,7 @@ pub fn insert_record<'a, B: Into<BuildProvenance<'a>>>(
             measurement.command_timed_out.map(i64::from),
             measurement.command_held.map(i64::from),
             measurement.client_name,
+            measurement.completeness_cause,
             ],
     )?;
     note_lock_hold(

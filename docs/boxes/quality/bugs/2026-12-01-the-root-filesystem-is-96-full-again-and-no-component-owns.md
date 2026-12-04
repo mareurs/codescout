@@ -1,17 +1,20 @@
 ---
 kind: entry
-status: open
+status: zombie
 title: the root filesystem is 96% full again and no component owns the reclaim lifecycle of experiment artifacts (Docker images, resident caches, worktrees, gate pool, untracked evidence)
 created: 2026-12-01
 entry_kind: bug
+last_observed: 2026-12-01
 log:
 - '2026-12-01 open created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
+- '2026-12-04 open -> zombie codescout:5f8d3884-e23f-4ddc-961d-95e530f2e259'
+- '2026-12-04 edited:last_observed codescout:5f8d3884-e23f-4ddc-961d-95e530f2e259'
 related:
 - docs/issues/2026-11-06-experiment-caches-retained-by-home-snapshots.md
 - docs/issues/archive/2026-09-24-mutation-probe-worktrees-are-never-reclaimed.md
 - docs/issues/archive/2026-09-24-residual-detect-unregistered-worktree-dirs.md
 severity: high
-status_since: 2026-12-01
+status_since: 2026-12-04
 ---
 
 ## Summary

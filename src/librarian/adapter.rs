@@ -514,6 +514,10 @@ impl LibrarianAdapter {
         tool_timeout_secs: u64,
         write_lock_timeout_secs: u64,
     ) -> LibToolContext {
+        // The umbrellas this call reads: the project's own, then the machine-global ones. The one
+        // list serves both the name (`resolve_umbrella`) and the members (`umbrella_of`), so a
+        // name the project file alone declares has members too.
+        let mut umbrellas: Vec<crate::librarian::workspace::Umbrella> = Vec::new();
         let current_project = active.and_then(|p| match std::fs::canonicalize(p) {
             Ok(abs_path) => {
                 let git_root = crate::librarian::current_project::lookup_git_root(&abs_path)
@@ -525,14 +529,13 @@ impl LibrarianAdapter {
                 } else {
                     None
                 };
-                let project_local =
-                    crate::librarian::current_project::load_project_umbrellas(&abs_path);
+                umbrellas = crate::librarian::current_project::load_project_umbrellas(&abs_path);
                 // Umbrella membership is a property of the PROJECT, not the
                 // checkout — resolve it against the main root (when present)
                 // so worktree sessions keep umbrella scope.
                 let umbrella = crate::librarian::current_project::resolve_umbrella(
                     main_root.as_deref().unwrap_or(&abs_path),
-                    &project_local,
+                    &umbrellas,
                     &self.ctx.workspace.umbrellas,
                 );
                 Some(Arc::new(
@@ -550,9 +553,18 @@ impl LibrarianAdapter {
             }
         });
 
+        let workspace = if umbrellas.is_empty() {
+            Arc::clone(&self.ctx.workspace)
+        } else {
+            let mut merged = (*self.ctx.workspace).clone();
+            umbrellas.extend(merged.umbrellas);
+            merged.umbrellas = umbrellas;
+            Arc::new(merged)
+        };
+
         LibToolContext {
             catalog: Arc::clone(&self.ctx.catalog),
-            workspace: Arc::clone(&self.ctx.workspace),
+            workspace,
             rules: Arc::clone(&self.ctx.rules),
             embedding: self.ctx.embedding.clone(),
             derived_vectors: self.ctx.derived_vectors.clone(),
@@ -2683,9 +2695,8 @@ mod tests {
     /// one in a server call and none in a CLI call. Both are pinned so that changing either is a
     /// decision.
     ///
-    /// This pins the NAME only. It is not a feature: the server cannot serve that umbrella either,
-    /// because `umbrella_of` looks the name up in the global registry alone
-    /// (docs/boxes/quality/bugs/2026-12-01-scope-umbrella-refuses-a-project-that-declares-its-umbrella.md).
+    /// This pins the NAME only; the server serves the umbrella's members too
+    /// ([`a_project_local_umbrella_is_served_at_scope_umbrella`]), the CLI does not.
     #[tokio::test]
     async fn a_project_local_umbrella_is_the_servers_and_not_the_clis() {
         use crate::librarian::derived::testkit::opted_in;
@@ -2733,6 +2744,46 @@ mod tests {
         assert_eq!(
             project.umbrella, None,
             "the CLI reads umbrellas from the global registry only"
+        );
+    }
+
+    /// A server call at `scope=umbrella` serves an umbrella that only the project's own
+    /// `.codescout/workspace.toml` declares: the umbrella name `derive_ctx` resolves and the member
+    /// list `members_of` reads come from one list, project-local first.
+    /// docs/boxes/quality/bugs/2026-12-01-scope-umbrella-refuses-a-project-that-declares-its-umbrella.md
+    // mutation: leave `workspace` the boot value in `derive_ctx`; put the global umbrellas before
+    // the project-local ones.
+    #[test]
+    fn a_project_local_umbrella_is_served_at_scope_umbrella() {
+        use crate::librarian::derived::testkit::opted_in;
+        use crate::librarian::tools::scope::{members_of, Scope};
+
+        let (_tmp, root) = opted_in(&[]);
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        std::fs::write(
+            root.join(".codescout/workspace.toml"),
+            format!(
+                "[[umbrella]]\nname = \"local\"\nmembers = [\"{}\"]\n",
+                root.display()
+            ),
+        )
+        .unwrap();
+
+        let derived = adapter_for_test().derive_ctx(
+            Some(&root),
+            None,
+            DEFAULT_TOOL_TIMEOUT_SECS,
+            DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
+        );
+        let members = members_of(
+            &derived.workspace,
+            derived.current_project.as_deref(),
+            Scope::Umbrella,
+        )
+        .expect("a project-local umbrella is served at scope=umbrella");
+        assert!(
+            !members.checkouts.is_empty(),
+            "the umbrella's one member is a checkout of the call"
         );
     }
 

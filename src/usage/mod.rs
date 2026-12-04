@@ -1,4 +1,5 @@
 pub(crate) mod attribution_outcome;
+pub(crate) mod completeness_cause;
 pub mod db;
 pub(crate) mod deliveries;
 pub(crate) mod door;
@@ -149,27 +150,39 @@ impl UsageRecorder {
         // The observed-effect sink (`observed`) is scoped the same way, for the same
         // reasons: a fresh `None` per call, drained inside the scope. NULL is "nothing was
         // observed"; only `run_command` calls that declared `read` ever write it.
-        let (((result, delivered), observed_changed), attribution) =
-            attribution_outcome::ATTRIBUTION_SINK
+        let ((((result, delivered), observed_changed), attribution), cause) =
+            completeness_cause::CAUSE_SINK
                 .scope(std::cell::RefCell::new(None), async {
-                    let out = observed::OBSERVED_SINK
+                    let out = attribution_outcome::ATTRIBUTION_SINK
                         .scope(std::cell::RefCell::new(None), async {
-                            let out = deliveries::DELIVERY_SINK
+                            let out = observed::OBSERVED_SINK
                                 .scope(std::cell::RefCell::new(None), async {
-                                    let r = f().await;
-                                    (r, deliveries::DELIVERY_SINK.with(|s| s.borrow_mut().take()))
+                                    let out = deliveries::DELIVERY_SINK
+                                        .scope(std::cell::RefCell::new(None), async {
+                                            let r = f().await;
+                                            (
+                                                r,
+                                                deliveries::DELIVERY_SINK
+                                                    .with(|s| s.borrow_mut().take()),
+                                            )
+                                        })
+                                        .await;
+                                    (out, observed::OBSERVED_SINK.with(|s| *s.borrow()))
                                 })
                                 .await;
-                            (out, observed::OBSERVED_SINK.with(|s| *s.borrow()))
+                            // The attribution sink is the third of the same shape: a fresh `None`
+                            // per call, drained inside its scope. NULL is "the engine did not
+                            // start"; only a `run_command` that reached the engine ever writes it.
+                            (
+                                out,
+                                attribution_outcome::ATTRIBUTION_SINK.with(|s| *s.borrow()),
+                            )
                         })
                         .await;
-                    // The attribution sink is the third of the same shape: a fresh `None`
-                    // per call, drained inside its scope. NULL is "the engine did not
-                    // start"; only a `run_command` that reached the engine ever writes it.
-                    (
-                        out,
-                        attribution_outcome::ATTRIBUTION_SINK.with(|s| *s.borrow()),
-                    )
+                    // The cause sink is the fourth of the same shape: a fresh `None` per call,
+                    // drained inside its scope. NULL is "no cause recorded": the answer carried
+                    // no warning, or its tool does not name one yet.
+                    (out, completeness_cause::CAUSE_SINK.with(|s| *s.borrow()))
                 })
                 .await;
         let latency_ms = start.elapsed().as_millis() as i64;
@@ -188,6 +201,7 @@ impl UsageRecorder {
                 deliveries_json.as_deref(),
                 observed_changed,
                 attribution,
+                cause,
             )
             .await
         {
@@ -209,7 +223,7 @@ impl UsageRecorder {
     /// that said 0 ms for a call held for the whole timeout would hide the one fact worth having.
     ///
     /// Best-effort, like every write here: a failure is traced by `note_dropped_row` and never
-    /// raised, and the answer is untouched. No delivery, observed-effect or attribution data
+    /// raised, and the answer is untouched. No delivery, observed-effect, attribution or cause data
     /// exists for an abandoned call, so those
     /// columns stay NULL.
     /// docs/issues/archive/2026-11-08-cancelled-and-timed-out-calls-leave-no-usage-row.md
@@ -232,6 +246,7 @@ impl UsageRecorder {
                 input,
                 workspace_override,
                 &result,
+                None,
                 None,
                 None,
                 None,
@@ -320,6 +335,7 @@ impl UsageRecorder {
         deliveries_json: Option<&str>,
         observed_changed: Option<bool>,
         attribution: Option<attribution_outcome::Recorded>,
+        cause: Option<completeness_cause::Cause>,
     ) -> Result<()> {
         let (project_root, head_sha) = self
             .agent
@@ -448,6 +464,9 @@ impl UsageRecorder {
                     command_exit: facts.command_exit,
                     command_timed_out: facts.command_timed_out,
                     command_held: facts.command_held,
+                    // Drained from the task-local cause sink by `record_content`, never behind
+                    // `self.debug`: the delivered text of a Text tool hides the warning's key.
+                    completeness_cause: cause.map(|c| c.as_column()),
                     client_name: self.client_name.as_deref(),
                 },
             )
@@ -1702,6 +1721,103 @@ mod content_tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(got, vec![Some(1), None]);
+    }
+
+    /// `completeness_cause` is the cause sink's value, carried through `record_content`: each
+    /// cause stores its column text, and a call that records none stores NULL.
+    #[tokio::test]
+    async fn record_content_stores_the_cause_and_null_when_none_was_recorded() {
+        use completeness_cause::Cause;
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        let agent = crate::agent::Agent::new(Some(dir.path().to_path_buf()))
+            .await
+            .unwrap();
+        let recorder = UsageRecorder::new(
+            agent,
+            false,
+            "test-session".to_string(),
+            "cc-test".to_string(),
+            None,
+            None,
+        );
+        for cause in [Some(Cause::NoServer), Some(Cause::ServerFailed), None] {
+            let _ = recorder
+                .record_content("symbols", &json!({"name": "x"}), None, || async move {
+                    if let Some(c) = cause {
+                        completeness_cause::record(c);
+                    }
+                    Ok(vec![Content::text("0 matches")])
+                })
+                .await;
+        }
+
+        let conn = crate::usage::db::open_db(dir.path()).unwrap();
+        let got: Vec<Option<String>> = conn
+            .prepare("SELECT completeness_cause FROM tool_calls ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            got,
+            vec![
+                Some("no_server".to_string()),
+                Some("server_failed".to_string()),
+                None
+            ]
+        );
+    }
+
+    /// The cause sink must not leak between calls: a call that records nothing after one that
+    /// recorded a cause reads NULL, even inside one enclosing scope.
+    #[tokio::test]
+    async fn the_cause_sink_does_not_leak_into_the_next_call() {
+        use completeness_cause::Cause;
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        let agent = crate::agent::Agent::new(Some(dir.path().to_path_buf()))
+            .await
+            .unwrap();
+        let recorder = UsageRecorder::new(
+            agent,
+            false,
+            "test-session".to_string(),
+            "cc-test".to_string(),
+            None,
+            None,
+        );
+        let input = json!({"name": "x"});
+        completeness_cause::CAUSE_SINK
+            .scope(std::cell::RefCell::new(None), async {
+                let _ = recorder
+                    .record_content("symbols", &input, None, || async {
+                        completeness_cause::record(Cause::SearchCut);
+                        Ok(vec![Content::text("0 matches")])
+                    })
+                    .await;
+                let _ = recorder
+                    .record_content("symbols", &input, None, || async {
+                        Ok(vec![Content::text("0 matches")])
+                    })
+                    .await;
+            })
+            .await;
+
+        let conn = crate::usage::db::open_db(dir.path()).unwrap();
+        let got: Vec<Option<String>> = conn
+            .prepare("SELECT completeness_cause FROM tool_calls ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(got, vec![Some("search_cut".to_string()), None]);
     }
 
     /// The attribution outcome is the sink's value, carried through `record_content`: the

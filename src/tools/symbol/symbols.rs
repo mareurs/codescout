@@ -15,6 +15,7 @@ use crate::tools::{
     is_regex_like, optional_bool_param, optional_u64_param, OutputForm, RecoverableError, Tool,
     ToolContext,
 };
+use crate::usage::completeness_cause::Cause;
 
 use super::display::{format_overview_symbols, format_search_symbols};
 use super::list_overview::list_overview;
@@ -415,14 +416,33 @@ impl Tool for Symbols {
         // agent concluding "this symbol does not exist" from an answer that actually
         // meant "the walk never saw the file". A search cut by its budget says so with or
         // without matches: a partial result that reads as complete is the same failure.
+        let walk_warning = if result["total"].as_u64() == Some(0) {
+            audit.as_ref().and_then(|a| a.completeness_warning(&root))
+        } else {
+            None
+        };
         let zero_warning = if result["total"].as_u64() == Some(0) {
-            audit
-                .as_ref()
-                .and_then(|a| a.completeness_warning(&root))
+            walk_warning
+                .clone()
                 .or_else(|| unread_files_warning(&unread_by_lsp, &root))
         } else {
             None
         };
+        // The cause goes to `usage.db` beside the text: the delivered text of this tool is
+        // compact, so the recorder cannot read the warning's key. When a zero and a cut search
+        // both warn, the zero's cause wins: it is the one a reader can act on.
+        let cause = if walk_warning.is_some() {
+            Some(Cause::WalkIncomplete)
+        } else if zero_warning.is_some() {
+            unread_cause(&unread_by_lsp)
+        } else if search_cut.is_some() {
+            Some(Cause::SearchCut)
+        } else {
+            None
+        };
+        if let Some(c) = cause {
+            crate::usage::completeness_cause::record(c);
+        }
         let warning = match (search_cut, zero_warning) {
             (Some(cut), Some(zero)) => Some(format!("{cut} {zero}")),
             (Some(cut), None) => Some(cut),
@@ -662,6 +682,19 @@ async fn search_files_restricted(
         );
     }
     Ok(RestrictedSearch { unread, cut })
+}
+
+/// The cause of an unread-files warning, for `usage.db`. Mirrors the advice in
+/// [`unread_files_warning`]: a retry may help when any file failed for a reason that can clear,
+/// so one such file makes the cause `ServerFailed`; only an all-permanent set is `NoServer`.
+fn unread_cause(unread: &[Unread]) -> Option<Cause> {
+    if unread.is_empty() {
+        None
+    } else if unread.iter().all(|u| u.permanent) {
+        Some(Cause::NoServer)
+    } else {
+        Some(Cause::ServerFailed)
+    }
 }
 
 /// The warning a zero from branch A carries when some files went unread. `None`

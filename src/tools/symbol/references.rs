@@ -10,6 +10,7 @@ use crate::fs::{
     resolve_library_roots, resolve_read_path_for, retry_on_mux_disconnect, uri_to_path, LspTimer,
 };
 use crate::symbol::query::find_unique_symbol_by_name_path;
+use crate::usage::completeness_cause::Cause;
 
 pub struct References;
 
@@ -490,15 +491,16 @@ pub(super) fn timeout_with_fallback(
     .into()
 }
 
-/// The `completeness_warning` that the server's answer and the text scan call for, or `None` when
-/// they raise none. With `waited_secs` set, the call has already waited that long for the server
-/// and the warming texts say so instead of telling the caller to re-run.
+/// The `completeness_warning` that the server's answer and the text scan call for, with the
+/// cause `usage.db` records beside it, or `None` when they raise none. With `waited_secs` set,
+/// the call has already waited that long for the server and the warming texts say so instead of
+/// telling the caller to re-run.
 fn signal_warning(
     settle: Settle,
     env: &AttemptEnv<'_>,
     root: &std::path::Path,
     waited_secs: Option<f32>,
-) -> Option<String> {
+) -> Option<(String, Cause)> {
     const CORROBORATE: &str =
         "corroborate with grep / call_graph(direction='callers') before treating this symbol as unused.";
     let tail = |rerun: &str| {
@@ -511,10 +513,10 @@ fn signal_warning(
     };
     match settle {
         Settle::Settled => None,
-        Settle::NoLocations => Some(format!(
+        Settle::NoLocations => Some((format!(
             "LSP returned no locations at all — not even the symbol's own declaration, which this request asks it to include — so the reference index is not ready yet (a cold or reloading language server answers this way).{}",
             tail("Re-run shortly")
-        )),
+        ), Cause::IndexCold)),
         Settle::ExternalZero => {
             let scan = env.scan();
             let others = &scan.hits;
@@ -526,17 +528,18 @@ fn signal_warning(
                     .collect::<Vec<_>>()
                     .join(", ");
                 let ident = env.ident;
-                Some(format!(
+                Some((format!(
                     "LSP returned 0 references outside the definition file, but `{ident}` appears as a whole word in {n}+ other source file(s) (e.g. {sample}) — the text scan cannot tell a call site from a same-named local, field or comment, so either the reference index is not complete yet or those hits are not uses.{tail}",
                     n = others.len(),
                     tail = tail("Re-run")
-                ))
+                ), Cause::LspSparse))
             } else {
                 // The walk did not cover the project (file cap, an unreadable candidate,
                 // an unenterable directory): an empty hit list is "not reached", not
                 // "not present" (BUG 2026-10-16
                 // references-corroboration-scan-cap-yields-a-false-zero).
                 corroboration_incomplete_warning(env.ident, scan)
+                    .map(|w| (w, Cause::ScanIncomplete))
             }
         }
     }
@@ -848,6 +851,7 @@ impl References {
                             incoming.iter().map(|c| c.from_ranges.len().max(1)).sum();
                         if let Some(hint) = references_completeness_hint(total, call_sites) {
                             result["completeness_warning"] = json!(hint);
+                            crate::usage::completeness_cause::record(Cause::CallSitesExceedRefs);
                         }
                     }
                 }
@@ -865,8 +869,9 @@ impl References {
         // the warning says so instead of telling the caller to re-run.
         if result.get("completeness_warning").is_none() {
             let waited_secs = (waited_out && unsettled).then_some(waited_for.as_secs_f32());
-            if let Some(w) = signal_warning(settle, &env, &root, waited_secs) {
+            if let Some((w, cause)) = signal_warning(settle, &env, &root, waited_secs) {
                 result["completeness_warning"] = json!(w);
+                crate::usage::completeness_cause::record(cause);
             }
         }
 
