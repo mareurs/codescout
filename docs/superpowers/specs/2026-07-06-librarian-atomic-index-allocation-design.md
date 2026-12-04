@@ -9,7 +9,6 @@ tags:
 topic: atomic-index-allocation
 anchors:
 - src/librarian/tools/append_entry.rs#call sha256:2a5a8222e254514586716c884fde68b317033510ee8ed5e3816cd3ed267a45c9
-- src/librarian/catalog/augmentation.rs#allocate_entry_id sha256:2620383375faaf532fce133fbd82cf37ccfc3d71cdb715ffede93a8e07185e25
 - src/librarian/entry_alloc.rs#allocate sha256:a54d24cec4fd67559c1131151ccf878885143ed0e698809b96c5b1137ca78cd7
 ---
 

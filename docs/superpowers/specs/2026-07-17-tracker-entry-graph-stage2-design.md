@@ -8,8 +8,6 @@ tags:
 - librarian
 - graph
 anchors:
-- src/librarian/catalog/artifact.rs#ensure_slug sha256:f1770822f3586c477c1d832373d6c9bf0fa95341fb1a8cba7fae8313142f8abd
-- src/librarian/catalog/entry_cite.rs#insert_with sha256:045c597b0b78d0a9b97ef2d9a5b3eaebe0d1c78f3b495de8fa2541ab205a48e4
 - src/librarian/tools/append_entry_derived.rs#resolve_cite sha256:6779b39cdfefb4d62fc5b0a590c3c7da9f4c1fb6d7dae344b3d2fe77e6f7b9e4
 ---
 

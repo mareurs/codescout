@@ -1,4 +1,5 @@
 ---
+status: archived
 anchors:
 - src/librarian/catalog/gc.rs#reconcile_missing_since sha256:ef1d9ecc5bf403e3ecc0b185c17b2c25c77dd58d172bf73fe09deef99e4d1d77
 - src/librarian/catalog/gc.rs#reconcile_if_due sha256:a5157d22098809e7cb6b22ef67434d203444eb33b253d17f705467d2ce633126
@@ -10,7 +11,7 @@ anchors:
 
 # Design — Catalog GC lifecycle + rename/move recovery
 
-**Status:** design approved 2026-07-19 · branch `experiments` · follow-up to
+**Status:** archived: E8-5 deleted the old catalog code, this design's GC and rehome among it. The derived index of a checkout is built from its committed files, so a deleted or moved file leaves no row to collect or rehome. Before that: design approved 2026-07-19 · branch `experiments` · follow-up to
 `2026-07-17-catalog-hygiene-prevention-cleanup-design.md`
 **Bugs:** [[2026-07-17-catalog-dead-rows-no-gc]] (root cause), pairs with the deferred
 "option 1" of [[2026-06-13-catalog-orphans-survive-repo-rename]].

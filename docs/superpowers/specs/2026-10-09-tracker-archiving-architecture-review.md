@@ -13,8 +13,6 @@ topic: Architecture review of tracker archiving scaffolding
 anchors:
 - src/librarian/tools/link_scan/extract.rs#entry_sections sha256:f54c48c1f89e53d03c49802ca5074124cc4fc19bcb222f12b7537f8550ecce9a
 - src/librarian/ids.rs#artifact_id_from_abs sha256:e227c2bf1e18e602de457a8e242fa24c89653d7411f2ad7a04293fe4771a5da0
-- src/librarian/augmentation_sidecar.rs#write_through sha256:2118e017a1d4e86e36a2829c221956bbfba84d96a31a2ccd8995d8d9ad79033f
-- src/librarian/catalog/augmentation.rs#AugmentationRow sha256:685f4fc24cb403a933fa8e94c0655e78cbbd85b1960412ffcd63775844e0a111
 - src/agent/write_guard.rs#acquire sha256:9d86f46351225385356c0dd559c445bab3a4dc01d9cf5082ed5138bccaad2d0d
 ---
 

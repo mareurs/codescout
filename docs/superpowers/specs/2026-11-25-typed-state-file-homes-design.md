@@ -1,6 +1,6 @@
 ---
 anchors:
-- src/librarian/catalog/event_text.rs#twin_home_refusal sha256:d2bac9d29730e793d59b4d77945fa7ef092ddc7adce848367e853b792f19f9cc
+- src/librarian/text/event_text.rs#twin_home_refusal sha256:d2bac9d29730e793d59b4d77945fa7ef092ddc7adce848367e853b792f19f9cc
 - src/util/librarian_guard.rs#guard_not_librarian_managed sha256:e2fdee457d31177617a7b5a28c3b3f47256312303590f7fa6632bafa066bc112
 ---
 

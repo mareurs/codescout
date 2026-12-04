@@ -11,8 +11,8 @@ tags:
 - ic-11
 topic: taxonomy-recipe-gate
 anchors:
-- src/librarian/catalog/augmentation.rs#allocate_entry_id sha256:2620383375faaf532fce133fbd82cf37ccfc3d71cdb715ffede93a8e07185e25
-- src/librarian/catalog/augmentation.rs#declared_prefixes_from_frontmatter sha256:884136a00ff574a716815d634bbf2f34396675ab3721b1384d70285f5acf2731
+- src/librarian/entry_alloc.rs#allocate sha256:a54d24cec4fd67559c1131151ccf878885143ed0e698809b96c5b1137ca78cd7
+- src/librarian/text/entry_section.rs#declared_prefixes_from_frontmatter sha256:884136a00ff574a716815d634bbf2f34396675ab3721b1384d70285f5acf2731
 - src/util/librarian_guard.rs#is_citable_entry_prefix sha256:6a98da0ca9b5f896dce2e927d0cfc820545b47a0a880eb7c5e7d4b64bdfecb13
 - src/librarian/tools/append_entry.rs#call sha256:2a5a8222e254514586716c884fde68b317033510ee8ed5e3816cd3ed267a45c9
 - src/librarian/augmentation_sidecar.rs#parse_declaration sha256:51c26bd54707ccecd89fd10639dba2453435cf794eda6bbaceb98337f05234df

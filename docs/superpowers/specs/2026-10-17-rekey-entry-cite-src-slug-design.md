@@ -1,7 +1,7 @@
 ---
 id: ea6be3de65e9e674
 kind: spec
-status: draft
+status: archived
 title: Re-keying entry_cite.src_slug — design
 owners:
 - marius
@@ -21,7 +21,7 @@ anchors:
 
 # Re-keying `entry_cite.src_slug` — design
 
-Status: draft for operator review. **Design only. No code was written, and no live catalog was read or written.**
+Status: archived: E8-5 deleted the old catalog code, the `entry_cite` table and the graft this design would change among it; it was never built. A citation is now a `[[key]]` form in a committed file, read by the derived index. Before that: draft for operator review. **Design only. No code was written, and no live catalog was read or written.**
 Origin: `docs/issues/archive/2026-09-17-graft-onto-a-destination-whose-slug-has-durable-citations-fails-at-commit.md`
 (fixed by refusal, `1d76c5b0`), whose last paragraph says a tool that re-keys `src_slug` "would be the real fix for the
 both-cited case; not built — a product decision." This document is the input to that decision.

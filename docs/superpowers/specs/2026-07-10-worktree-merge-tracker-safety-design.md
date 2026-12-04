@@ -1,6 +1,6 @@
 ---
 kind: spec
-status: draft
+status: archived
 title: Worktree-merge tracker safety — catalog reconciliation
 owners: [marius]
 tags: [librarian, worktree, catalog, trackers, merge, doctor, graft, skill]
@@ -14,6 +14,8 @@ anchors:
 ---
 
 # Worktree-merge tracker safety — catalog reconciliation
+
+**Status:** archived: E8-5 deleted the old catalog code, the graft this design describes among it. The derived index of a checkout is built from its committed files, so a merged branch leaves no catalog row to graft.
 
 ## Summary
 
