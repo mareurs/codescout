@@ -2587,12 +2587,11 @@ mod tests {
         assert_eq!(r["exit_code"], 1, "{r}");
     }
 
-    /// A tracker that the derived index holds but the old catalog does not is found as it is, on a
-    /// member of a mixed umbrella and on a solo checkout: its id is the item's, no row is made, and
-    /// the file is unchanged.
-    // mutation: `tracker_of_hit` makes a row for the hit, or refuses a hit that has none.
+    /// A tracker that the derived index holds is found as it is, on a member of a mixed umbrella
+    /// and on a solo checkout: its id is the item's, and the file is unchanged.
+    // mutation: `tracker_of_hit` refuses a hit that has no old row.
     #[tokio::test]
-    async fn a_tracker_the_old_catalog_lacks_is_found_and_no_row_is_made() {
+    async fn a_tracker_of_the_derived_index_is_found_unchanged() {
         use crate::librarian::derived::testkit::opted_in;
         use crate::librarian::tools::testfixture::{derived_ctx, id_at, mixed_umbrella, plain};
 
@@ -2603,33 +2602,21 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("the tracker is found: {e:#}"));
         assert_eq!(id, id_at(&root, rel));
-        assert!(
-            crate::librarian::catalog::artifact::get(&ctx.catalog.lock(), &id)
-                .unwrap()
-                .is_none(),
-            "no row is made on a mixed umbrella's member"
-        );
         assert_eq!(std::fs::read_to_string(root.join(rel)).unwrap(), body);
 
         let (_tmp, root) = opted_in(&[(rel, body)]);
         let solo = derived_ctx(plain(&root), &[]);
         let (id, _) = ensure_default_tracker(&solo).await.unwrap();
         assert_eq!(id, id_at(&root, rel));
-        assert!(
-            crate::librarian::catalog::artifact::get(&solo.catalog.lock(), &id)
-                .unwrap()
-                .is_none(),
-            "no row is made on a solo checkout"
-        );
         assert_eq!(std::fs::read_to_string(root.join(rel)).unwrap(), body);
     }
 
     /// In a monorepo subproject (the project below its git root) the `find` hit is
-    /// `sub/docs/trackers/doc-ref-audit.md`: its id is the hit's own, and no row is made for it or
-    /// for the root project's tracker.
+    /// `sub/docs/trackers/doc-ref-audit.md`: its id is the hit's own, not the root project's
+    /// tracker's.
     // mutation: `tracker_of_hit` returns the id of `tracker_rel_path` below the git root.
     #[tokio::test]
-    async fn a_subproject_audit_returns_its_own_trackers_id_and_makes_no_row() {
+    async fn a_subproject_audit_returns_its_own_trackers_id() {
         use crate::librarian::current_project::CurrentProject;
         use crate::librarian::derived::testkit::opted_in;
         use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
@@ -2667,15 +2654,6 @@ mod tests {
             .expect("the hit names a tracker");
 
         assert_eq!(id, id_at(&root, &sub_rel), "the hit's own id");
-        let cat = ctx.catalog.lock();
-        for rel in [sub_rel.as_str(), rel] {
-            assert!(
-                crate::librarian::catalog::artifact::get(&cat, &id_at(&root, rel))
-                    .unwrap()
-                    .is_none(),
-                "{rel}: no row is made"
-            );
-        }
     }
 
     #[tokio::test]

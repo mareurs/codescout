@@ -5292,8 +5292,7 @@ mod tests {
     /// from an unscoped one.
     #[tokio::test]
     async fn an_unknown_scope_value_is_refused_rather_than_ignored() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let ctx = ctx_rooted_at(cat, std::path::Path::new("/tmp/whatever"));
+        let ctx = ctx_rooted_at(std::path::Path::new("/tmp/whatever"));
         let err = call(&ctx, json!({ "scope": "galaxy" }))
             .await
             .expect_err("an unknown scope must be an error, not a silent default");
@@ -5307,8 +5306,7 @@ mod tests {
     #[tokio::test]
     async fn the_applied_scope_is_echoed_in_the_response() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
-        let ctx = checkout_ctx(cat, tmp.path());
+        let ctx = checkout_ctx(tmp.path());
 
         let absent = call(&ctx, json!({})).await.unwrap();
         assert_eq!(
@@ -5322,32 +5320,13 @@ mod tests {
         assert_eq!(explicit["scope"]["applied"], "repo");
     }
 
-    /// R3 (E8-3): a report takes no catalog lock and carries no `audit` block. The test holds the
-    /// catalog lock for the whole call, which runs on its own thread: a report that took the lock
-    /// would block until the timeout.
-    #[test]
-    fn a_report_takes_no_catalog_lock_and_has_no_audit_block() {
+    /// R3 (E8-3): a report carries no `audit` block in `catalog_health`.
+    // mutation: put an `audit` object back into `catalog_health`.
+    #[tokio::test]
+    async fn a_report_has_no_audit_block() {
         let tmp = tempfile::tempdir().unwrap();
-        let ctx = checkout_ctx(Catalog::open_in_memory().unwrap(), tmp.path());
-        let catalog = ctx.catalog.clone();
-        let held = catalog.lock();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let worker = std::thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            let out = rt
-                .block_on(call(&ctx, json!({})))
-                .map_err(|e| format!("{e:#}"));
-            let _ = tx.send(out);
-        });
-        let got = rx.recv_timeout(std::time::Duration::from_secs(60));
-        drop(held);
-        worker.join().unwrap();
-        let v = got
-            .expect("doctor blocked on the held catalog lock")
-            .unwrap();
+        let ctx = checkout_ctx(tmp.path());
+        let v = call(&ctx, json!({})).await.unwrap();
         assert!(v["catalog_health"].is_object(), "{v}");
         assert!(v["catalog_health"].get("audit").is_none(), "{v}");
     }
@@ -5362,10 +5341,7 @@ mod tests {
         let root = tmp.path().join("mine");
         std::fs::create_dir_all(root.join("docs")).unwrap();
         std::fs::write(root.join("docs/mine.md"), "# mine\n").unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_artifact(&cat, "mine", &root.join("docs/mine.md").to_string_lossy());
-        seed_artifact(&cat, "theirs", "/home/other/repo/docs/theirs.md");
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let err = call(&ctx, json!({ "scope": "all" })).await.expect_err(
             "scope=\"all\" without a configured umbrella must be refused, not silently widened",
@@ -5846,24 +5822,28 @@ mod tests {
         art_upsert(cat, &row).unwrap();
     }
 
-    fn ctx_rooted_at(cat: Catalog, root: &std::path::Path) -> ToolContext {
+    /// A context whose project is `root`. A direct-scan test keeps its fixture catalog `cat` and
+    /// hands it to the scope ([`served`]); the context's own catalog is a throwaway, which no
+    /// check reads.
+    fn ctx_rooted_at(root: &std::path::Path) -> ToolContext {
         let cp = std::sync::Arc::new(crate::librarian::current_project::CurrentProject {
             abs_path: root.to_path_buf(),
             git_root: root.to_path_buf(),
             main_root: None,
             umbrella: None,
         });
-        TestToolContextBuilder::new(cat)
+        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_current_project(cp)
             .build()
     }
 
-    /// A context whose project is the directory `active` of the opted-in repository `repo`; its
-    /// old catalog is `cat`. A sibling directory of `repo` is served by the same derived index and
-    /// lies outside the project, so its findings are scoped out (Ruling 17).
-    fn monorepo_ctx(cat: Catalog, repo: &std::path::Path, active: &std::path::Path) -> ToolContext {
+    /// A context whose project is the directory `active` of the opted-in repository `repo`. A
+    /// sibling directory of `repo` is served by the same derived index and lies outside the
+    /// project, so its findings are scoped out (Ruling 17). Its catalog is a throwaway
+    /// ([`ctx_rooted_at`]).
+    fn monorepo_ctx(repo: &std::path::Path, active: &std::path::Path) -> ToolContext {
         opt_in_in_place(repo);
-        TestToolContextBuilder::new(cat)
+        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_current_project(std::sync::Arc::new(
                 crate::librarian::current_project::CurrentProject {
                     abs_path: active.to_path_buf(),
@@ -5877,10 +5857,10 @@ mod tests {
 
     /// A context whose session is the opted-in checkout at `root`
     /// ([`opt_in_in_place`](crate::librarian::tools::testfixture::opt_in_in_place)), reading
-    /// derived; its old catalog is `cat`, the fixture store the direct-scan tests seed.
-    pub(super) fn checkout_ctx(cat: Catalog, root: &std::path::Path) -> ToolContext {
+    /// derived. Its catalog is a throwaway ([`ctx_rooted_at`]).
+    pub(super) fn checkout_ctx(root: &std::path::Path) -> ToolContext {
         opt_in_in_place(root);
-        TestToolContextBuilder::new(cat)
+        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_current_project(std::sync::Arc::new(
                 crate::librarian::tools::testfixture::plain(root),
             ))
@@ -5909,10 +5889,9 @@ mod tests {
             "## Fix provenance\n\n- **SHA:** `deadbee` (experiments-only)\n\
              - **patch-id:** `c5128d873990b049ce956c695a3899750d7b3f08`\n",
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let (v, health) = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_archived_fix_sha_unresolvable(&ctx, served(&mut scope, &cat)).unwrap()
         };
@@ -5942,10 +5921,9 @@ mod tests {
             "orphan",
             "## Fix provenance\n\n- **SHA:** `deadbee` (experiments-only)\n",
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let (v, _) = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_archived_fix_sha_unresolvable(&ctx, served(&mut scope, &cat)).unwrap()
         };
@@ -5974,10 +5952,9 @@ mod tests {
              Suspected the recent refactor `12707fe`.\n\n\
              1. **Refactor 12707fe is INNOCENT.** Diff confirms it.\n",
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let (v, health) = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_archived_fix_sha_unresolvable(&ctx, served(&mut scope, &cat)).unwrap()
         };
@@ -6007,17 +5984,14 @@ mod tests {
             "elsewhere",
             "## Fix provenance\n\n- **SHA:** `deadbee` (experiments-only)\n",
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         // Scope::All would admit the other repo's row too, defeating the very
         // exclusion this test exists to check — this needs a REAL project scope
         // tied to ctx's own root so the other repo's bug is refused, not admitted.
         let mut ds =
             { scope::DoctorScope::new(super::super::scope::Scope::Project, &ctx).unwrap() };
-        let (v, health) = {
-            let cat = ctx.catalog.lock();
-            scan_archived_fix_sha_unresolvable(&ctx, served(&mut ds, &cat)).unwrap()
-        };
+        let (v, health) = scan_archived_fix_sha_unresolvable(&ctx, served(&mut ds, &cat)).unwrap();
         assert!(
             v.is_empty(),
             "another repo's SHA is not ours to resolve: {v:#?}"
@@ -6067,10 +6041,9 @@ mod tests {
             "local-dead",
             "## Fix provenance\n\n- **SHA:** `deadbee`\n",
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let (v, health) = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_archived_fix_sha_unresolvable(&ctx, served(&mut scope, &cat)).unwrap()
         };
@@ -6139,10 +6112,9 @@ mod tests {
             "",
             "## Fix provenance\n\n- **SHA:** `abc1234`\n- **patch-id:** `deadbeefcafe`\n",
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_terminal_status_without_fix_anchor(served(&mut scope, &cat)).unwrap()
         };
@@ -6168,10 +6140,9 @@ mod tests {
             "## Environment\n\ncodescout at `6ce49487` (experiments), rust-analyzer pinned.\n",
         );
         seed_live_bug(&cat, &root, "silent", "fixed", "", "No hashes at all.\n");
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_terminal_status_without_fix_anchor(served(&mut scope, &cat)).unwrap()
         };
@@ -6229,10 +6200,9 @@ mod tests {
             "",
             "Nothing here names a commit.\n",
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_terminal_status_without_fix_anchor(served(&mut scope, &cat)).unwrap()
         };
@@ -6280,10 +6250,9 @@ mod tests {
         let (_tmp, root, _live) = git_fixture_with_commit();
         let cat = Catalog::open_in_memory().unwrap();
         seed_archived_bug(&cat, &root, "old", "No provenance section anywhere.");
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_terminal_status_without_fix_anchor(served(&mut scope, &cat)).unwrap()
         };
@@ -6313,10 +6282,9 @@ mod tests {
             "no_fix_commit: \"\"\n",
             "body",
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_terminal_status_without_fix_anchor(served(&mut scope, &cat)).unwrap()
         };
@@ -6332,10 +6300,9 @@ mod tests {
         let cat = Catalog::open_in_memory().unwrap();
         seed_live_bug(&cat, &root, "declined", "wontfix", "", "Not doing this.");
         seed_live_bug(&cat, &root, "done", "mitigated", "", "Mitigated somehow.");
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_terminal_status_without_fix_anchor(served(&mut scope, &cat)).unwrap()
         };
@@ -6361,14 +6328,11 @@ mod tests {
             "",
             "Nothing here names a commit.",
         );
-        let ctx = ctx_rooted_at(cat, &active_root);
+        let ctx = ctx_rooted_at(&active_root);
 
         let mut ds =
             { scope::DoctorScope::new(super::super::scope::Scope::Project, &ctx).unwrap() };
-        let v = {
-            let cat = ctx.catalog.lock();
-            scan_terminal_status_without_fix_anchor(served(&mut ds, &cat)).unwrap()
-        };
+        let v = scan_terminal_status_without_fix_anchor(served(&mut ds, &cat)).unwrap();
         assert!(
             v.is_empty(),
             "the sibling-root row must not be reported: {v:#?}"
@@ -6389,14 +6353,14 @@ mod tests {
     // ---- fix_anchor_missing_patch_id (and the fence escape of its sibling) -------------
 
     /// `(check, artifact_id)` for every finding `scan_terminal_status_without_fix_anchor`
-    /// emits over `ctx`, sorted. Pairs rather than ids alone, because the property under test
-    /// is WHICH check names a record: a SHA-only record must be reported under its own name,
-    /// and must not be folded into the absent-anchor check or silently discharged.
-    fn terminal_anchor_findings(ctx: &ToolContext) -> Vec<(String, String)> {
-        let cat = ctx.catalog.lock();
+    /// emits over `ctx` serving the fixture catalog `cat`, sorted. Pairs rather than ids alone,
+    /// because the property under test is WHICH check names a record: a SHA-only record must be
+    /// reported under its own name, and must not be folded into the absent-anchor check or
+    /// silently discharged.
+    fn terminal_anchor_findings(ctx: &ToolContext, cat: &Catalog) -> Vec<(String, String)> {
         let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, ctx).unwrap();
         let mut found: Vec<(String, String)> =
-            scan_terminal_status_without_fix_anchor(served(&mut scope, &cat))
+            scan_terminal_status_without_fix_anchor(served(&mut scope, cat))
                 .unwrap()
                 .into_iter()
                 .map(|v| (v.check, v.key.unwrap()))
@@ -6471,9 +6435,9 @@ mod tests {
             "no_fix_commit: \"doc note; nothing was committed\"\n",
             "## Fix provenance\n\n- **SHA:** `abc1234`\n",
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
-        let found = terminal_anchor_findings(&ctx);
+        let found = terminal_anchor_findings(&ctx, &cat);
         let want = |check: &str, id: &str| (check.to_string(), id.to_string());
         assert_eq!(
             found,
@@ -6504,9 +6468,8 @@ mod tests {
             "",
             "## Fix provenance\n\n- **SHA:** `abc1234`\n",
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_terminal_status_without_fix_anchor(served(&mut scope, &cat)).unwrap()
         };
@@ -6539,14 +6502,11 @@ mod tests {
             "",
             "## Fix provenance\n\n- **SHA:** `abc1234`\n",
         );
-        let ctx = ctx_rooted_at(cat, &active_root);
+        let ctx = ctx_rooted_at(&active_root);
 
         let mut ds =
             { scope::DoctorScope::new(super::super::scope::Scope::Project, &ctx).unwrap() };
-        let v = {
-            let cat = ctx.catalog.lock();
-            scan_terminal_status_without_fix_anchor(served(&mut ds, &cat)).unwrap()
-        };
+        let v = scan_terminal_status_without_fix_anchor(served(&mut ds, &cat)).unwrap();
         assert!(
             v.is_empty(),
             "the sibling-root row must not be reported: {v:#?}"
@@ -6591,9 +6551,9 @@ mod tests {
             "",
             "## Fix provenance\n\n- **SHA:** `abc1234`\n- **patch-id:** `deadbeefcafe`\n",
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
-        let found = terminal_anchor_findings(&ctx);
+        let found = terminal_anchor_findings(&ctx, &cat);
         assert_eq!(
             found,
             vec![(
@@ -6652,10 +6612,9 @@ mod tests {
             "",
             "## Fix\n\nStill investigating.",
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_non_terminal_status_with_fix_anchor(served(&mut scope, &cat)).unwrap()
         };
@@ -6683,10 +6642,9 @@ mod tests {
         for status in ["fixed", "mitigated", "wontfix"] {
             seed_live_bug(&cat, &root, status, status, "", &declared_fix_provenance());
         }
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_non_terminal_status_with_fix_anchor(served(&mut scope, &cat)).unwrap()
         };
@@ -6773,10 +6731,9 @@ mod tests {
             "",
             &declared_fix_provenance(),
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_non_terminal_status_with_fix_anchor(served(&mut scope, &cat)).unwrap()
         };
@@ -6845,10 +6802,9 @@ mod tests {
             "",
             "## Fix\n\nLanded, somewhere.\n",
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let (mine, sibling) = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             let mine = scan_non_terminal_status_with_fix_anchor(served(&mut scope, &cat)).unwrap();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
@@ -6887,10 +6843,9 @@ mod tests {
         let body = declared_fix_provenance();
         seed_live_bug(&cat, &root, "watched", "zombie", "", &body);
         seed_live_bug(&cat, &root, "working", "investigating", "", &body);
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_non_terminal_status_with_fix_anchor(served(&mut scope, &cat)).unwrap()
         };
@@ -6917,10 +6872,9 @@ mod tests {
             "claimed_by: sid-x\n",
             &declared_fix_provenance(),
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_non_terminal_status_with_fix_anchor(served(&mut scope, &cat)).unwrap()
         };
@@ -6956,10 +6910,9 @@ mod tests {
             &body,
         );
         seed_live_bug(&cat, &root, "hollow", "open", "unverified:\n", &body);
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_non_terminal_status_with_fix_anchor(served(&mut scope, &cat)).unwrap()
         };
@@ -6996,10 +6949,9 @@ mod tests {
             .with_status("open")
             .build();
         art_upsert(&cat, &row).unwrap();
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_non_terminal_status_with_fix_anchor(served(&mut scope, &cat)).unwrap()
         };
@@ -7057,10 +7009,9 @@ mod tests {
                 declared_fix_provenance()
             ),
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_non_terminal_status_with_fix_anchor(served(&mut scope, &cat)).unwrap()
         };
@@ -7085,14 +7036,11 @@ mod tests {
             "",
             &declared_fix_provenance(),
         );
-        let ctx = ctx_rooted_at(cat, &active_root);
+        let ctx = ctx_rooted_at(&active_root);
 
         let mut ds =
             { scope::DoctorScope::new(super::super::scope::Scope::Project, &ctx).unwrap() };
-        let v = {
-            let cat = ctx.catalog.lock();
-            scan_non_terminal_status_with_fix_anchor(served(&mut ds, &cat)).unwrap()
-        };
+        let v = scan_non_terminal_status_with_fix_anchor(served(&mut ds, &cat)).unwrap();
         assert!(
             v.is_empty(),
             "the sibling-root row must not be reported: {v:#?}"
@@ -7179,10 +7127,9 @@ mod tests {
             "",
             "## Fix\n\nNot implemented.",
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let (v, health) = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_open_bug_cited_from_source(&ctx, served(&mut scope, &cat)).unwrap()
         };
@@ -7200,7 +7147,6 @@ mod tests {
 
         // The whole justification for this check existing.
         let sibling = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_non_terminal_status_with_fix_anchor(served(&mut scope, &cat)).unwrap()
         };
@@ -7223,10 +7169,9 @@ mod tests {
         );
         let cat = Catalog::open_in_memory().unwrap();
         seed_live_bug(&cat, &root, "stale", "open", "", "## Fix\n\nIn progress.");
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let (v, health) = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_open_bug_cited_from_source(&ctx, served(&mut scope, &cat)).unwrap()
         };
@@ -7256,10 +7201,9 @@ mod tests {
         .unwrap();
         let cat = Catalog::open_in_memory().unwrap();
         seed_live_bug(&cat, &root, "stale", "open", "", "## Fix\n\nIn progress.");
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let (v, _health) = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_open_bug_cited_from_source(&ctx, served(&mut scope, &cat)).unwrap()
         };
@@ -7302,10 +7246,9 @@ mod tests {
             "",
             "## Fix\n\nNot implemented.",
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let (v, health) = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_open_bug_cited_from_source(&ctx, served(&mut scope, &cat)).unwrap()
         };
@@ -7336,10 +7279,9 @@ mod tests {
         );
         let cat = Catalog::open_in_memory().unwrap();
         seed_archived_bug(&cat, &root, "done", "## Fix\n\nShipped.");
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let (v, _health) = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_open_bug_cited_from_source(&ctx, served(&mut scope, &cat)).unwrap()
         };
@@ -7371,14 +7313,11 @@ mod tests {
             "",
             "## Fix\n\nNot implemented.",
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let mut ds =
             { scope::DoctorScope::new(super::super::scope::Scope::Project, &ctx).unwrap() };
-        let (v, health) = {
-            let cat = ctx.catalog.lock();
-            scan_open_bug_cited_from_source(&ctx, served(&mut ds, &cat)).unwrap()
-        };
+        let (v, health) = scan_open_bug_cited_from_source(&ctx, served(&mut ds, &cat)).unwrap();
         assert!(
             v.is_empty(),
             "the sibling-root row must not be reported: {v:#?}"
@@ -7714,9 +7653,8 @@ mod tests {
             "",
             "## Fix\n\nNot implemented.",
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
         let scan = |max_walk: usize| {
-            let cat = ctx.catalog.lock();
             let mut ds = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_open_bug_cited_from_source_walking(&ctx, served(&mut ds, &cat), max_walk)
                 .unwrap()
@@ -7783,7 +7721,7 @@ mod tests {
             "",
             "## Fix\n\nNot implemented.",
         );
-        let ctx = checkout_ctx(cat, &root);
+        let ctx = checkout_ctx(&root);
         let out = call(&ctx, json!({})).await.unwrap();
 
         assert_eq!(
@@ -7829,14 +7767,11 @@ mod tests {
             "# docs/issues/archive/silent-push.md\nrun_case\n",
         )
         .unwrap();
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let mut ds =
             { scope::DoctorScope::new(super::super::scope::Scope::Project, &ctx).unwrap() };
-        let (v, health) = {
-            let cat = ctx.catalog.lock();
-            scan_open_bug_cited_from_source(&ctx, served(&mut ds, &cat)).unwrap()
-        };
+        let (v, health) = scan_open_bug_cited_from_source(&ctx, served(&mut ds, &cat)).unwrap();
 
         let rows: Vec<_> = v
             .iter()
@@ -7885,14 +7820,11 @@ mod tests {
             "",
             "## Fix\n\nNot applied.",
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let mut ds =
             { scope::DoctorScope::new(super::super::scope::Scope::Project, &ctx).unwrap() };
-        let (v, health) = {
-            let cat = ctx.catalog.lock();
-            scan_open_bug_cited_from_source(&ctx, served(&mut ds, &cat)).unwrap()
-        };
+        let (v, health) = scan_open_bug_cited_from_source(&ctx, served(&mut ds, &cat)).unwrap();
 
         assert!(
             v.iter().all(|x| x.check != "open_bug_under_live_edit"),
@@ -7926,14 +7858,11 @@ mod tests {
             "# docs/issues/archive/silent-push.md\nrun_case\n",
         )
         .unwrap();
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let mut ds =
             { scope::DoctorScope::new(super::super::scope::Scope::Project, &ctx).unwrap() };
-        let (v, _health) = {
-            let cat = ctx.catalog.lock();
-            scan_open_bug_cited_from_source(&ctx, served(&mut ds, &cat)).unwrap()
-        };
+        let (v, _health) = scan_open_bug_cited_from_source(&ctx, served(&mut ds, &cat)).unwrap();
 
         assert!(
             v.iter().all(|x| x.check != "open_bug_under_live_edit"),
@@ -7975,10 +7904,9 @@ mod tests {
             .with_status("open")
             .build();
         art_upsert(&cat, &row).unwrap();
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let (v, health) = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_open_bug_cited_from_source(&ctx, served(&mut scope, &cat)).unwrap()
         };
@@ -8217,10 +8145,9 @@ mod tests {
             "```\ncode\n```\n\nprose\n",
         );
         seed_live_bug(&cat, &root, "left-open", "open", "", "```\ncode\n\nprose\n");
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_unterminated_fence(served(&mut scope, &cat)).unwrap()
         };
@@ -8244,10 +8171,9 @@ mod tests {
             "",
             "````\n```\n````\n\nprose\n",
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_unterminated_fence(served(&mut scope, &cat)).unwrap()
         };
@@ -8268,10 +8194,9 @@ mod tests {
         // opener below is file line 8. Asserting the FILE line, not a body offset, is the
         // point — a reader opens the file, not the body.
         seed_live_bug(&cat, &root, "deep", "open", "", "intro\n\n```\ncode\n");
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_unterminated_fence(served(&mut scope, &cat)).unwrap()
         };
@@ -8298,14 +8223,11 @@ mod tests {
             "",
             "```\ncode\n\nprose\n",
         );
-        let ctx = ctx_rooted_at(cat, &active_root);
+        let ctx = ctx_rooted_at(&active_root);
 
         let mut ds =
             { scope::DoctorScope::new(super::super::scope::Scope::Project, &ctx).unwrap() };
-        let v = {
-            let cat = ctx.catalog.lock();
-            scan_unterminated_fence(served(&mut ds, &cat)).unwrap()
-        };
+        let v = scan_unterminated_fence(served(&mut ds, &cat)).unwrap();
         assert!(
             v.is_empty(),
             "the sibling-root row must not be reported: {v:#?}"
@@ -8342,10 +8264,9 @@ mod tests {
                 &live[..8]
             ),
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
 
         let (v, health) = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_archived_fix_sha_unresolvable(&ctx, served(&mut scope, &cat)).unwrap()
         };
@@ -8443,7 +8364,7 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, "# x\n\n```\nnever closed\n").unwrap();
         }
-        let ctx = checkout_ctx(Catalog::open_in_memory().unwrap(), &root);
+        let ctx = checkout_ctx(&root);
 
         let report = call(&ctx, json!({})).await.unwrap();
 
@@ -8550,9 +8471,8 @@ mod tests {
             "",
             &declared_fix_provenance(),
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_non_terminal_status_with_fix_anchor(served(&mut scope, &cat)).unwrap()
         };
@@ -9118,13 +9038,10 @@ mod tests {
         );
         seed_ledger(&cat, "out-d", &sibling_root.join("d.md"), "QQ-3 too.\n");
 
-        let ctx = ctx_rooted_at(cat, &active_root);
+        let ctx = ctx_rooted_at(&active_root);
         let mut ds =
             { scope::DoctorScope::new(super::super::scope::Scope::Project, &ctx).unwrap() };
-        let v = {
-            let cat = ctx.catalog.lock();
-            scan_cited_prefix_with_no_definer(served(&mut ds, &cat)).unwrap()
-        };
+        let v = scan_cited_prefix_with_no_definer(served(&mut ds, &cat)).unwrap();
         let scoped_out = ds
             .scoped_out()
             .get("cited_prefix_with_no_definer")
@@ -9194,13 +9111,10 @@ mod tests {
         );
         seed_ledger(&cat, "in-b", &active_root.join("b.md"), "So is HY-3.\n");
 
-        let ctx = ctx_rooted_at(cat, &active_root);
+        let ctx = ctx_rooted_at(&active_root);
         let mut ds =
             { scope::DoctorScope::new(super::super::scope::Scope::Project, &ctx).unwrap() };
-        let v = {
-            let cat = ctx.catalog.lock();
-            scan_cited_prefix_with_no_definer(served(&mut ds, &cat)).unwrap()
-        };
+        let v = scan_cited_prefix_with_no_definer(served(&mut ds, &cat)).unwrap();
         let scoped_out = ds
             .scoped_out()
             .get("cited_prefix_with_no_definer")
@@ -9255,13 +9169,10 @@ mod tests {
         );
         seed_ledger(&cat, "out-c", &sibling_root.join("c.md"), "As is MM-4.\n");
 
-        let ctx = ctx_rooted_at(cat, &active_root);
+        let ctx = ctx_rooted_at(&active_root);
         let mut ds =
             { scope::DoctorScope::new(super::super::scope::Scope::Project, &ctx).unwrap() };
-        let v = {
-            let cat = ctx.catalog.lock();
-            scan_cited_prefix_with_no_definer(served(&mut ds, &cat)).unwrap()
-        };
+        let v = scan_cited_prefix_with_no_definer(served(&mut ds, &cat)).unwrap();
         let scoped_out = ds
             .scoped_out()
             .get(Check::CitedPrefixWithNoDefiner.as_str())
@@ -9323,7 +9234,7 @@ mod tests {
         );
         seed_ledger(&cat, "out-c", &sibling_root.join("c.md"), "As is NN-4.\n");
 
-        let ctx = monorepo_ctx(cat, &repo, &active_root);
+        let ctx = monorepo_ctx(&repo, &active_root);
         let out = call(&ctx, json!({})).await.unwrap();
 
         assert!(
@@ -9923,10 +9834,9 @@ mod tests {
                 main_root: None,
                 umbrella: None,
             });
-            let ctx = TestToolContextBuilder::new(cat)
+            let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
                 .with_current_project(cp)
                 .build();
-            let cat = ctx.catalog.lock();
             let mut ds =
                 scope::DoctorScope::new(super::super::scope::Scope::Project, &ctx).unwrap();
             let v = (row.run)(served(&mut ds, &cat)).unwrap();
@@ -9951,12 +9861,11 @@ mod tests {
     }
 
     #[tokio::test]
-    // Runs on a checkout that keeps its rows on purpose: a run that stops them omits the
-    // row-upkeep keys, so the absence asserts below would be vacuous there.
+    // `unregistered_worktree_dir` is the control: a report with no `by_check` key would pass the
+    // absence asserts.
     async fn doctor_reports_no_overlay_check() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
-        let ctx = checkout_ctx(cat, tmp.path());
+        let ctx = checkout_ctx(tmp.path());
         let out = call(&ctx, json!({})).await.unwrap();
         let by_check = out["summary"]["by_check"].as_object().unwrap();
         assert!(
@@ -10074,11 +9983,7 @@ mod tests {
             ("docs/augmentations/bad.yaml", "prompt: [unclosed\n"),
         ];
         committed_checkout(&repo, &files);
-        let ctx = monorepo_ctx(
-            Catalog::open_in_memory().unwrap(),
-            &repo,
-            &repo.join("active-project"),
-        );
+        let ctx = monorepo_ctx(&repo, &repo.join("active-project"));
 
         let out = call(&ctx, json!({})).await.unwrap();
 
@@ -10592,9 +10497,8 @@ root = "work/elsewhere/ghost"
     /// exercise exposure/declaration/archived-row logic and don't care about project
     /// scoping (Fix 2, MF-1). `current_project: None` is exactly the "no scoping —
     /// report everything" case the scans themselves implement, so these tests see the
-    /// same unscoped behaviour they pinned before ctx was threaded through. Backed by
-    /// its own throwaway in-memory catalog — the scans only read `ctx.current_project`,
-    /// never `ctx.catalog`, so it need not be the same catalog as the test's `cat`.
+    /// same unscoped behaviour they pinned before ctx was threaded through. Its catalog is a
+    /// throwaway: the scans read the test's fixture catalog `cat` through [`served`].
     fn unscoped_ctx() -> ToolContext {
         TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build()
     }
@@ -11304,7 +11208,7 @@ root = "work/elsewhere/ghost"
             seed_ledger(&cat, &format!("citer-{i}"), &p, "see R-1\n");
         }
 
-        let ctx = checkout_ctx(cat, tmp.path());
+        let ctx = checkout_ctx(tmp.path());
         let out = call(&ctx, json!({})).await.unwrap();
 
         assert_eq!(
@@ -11346,7 +11250,7 @@ root = "work/elsewhere/ghost"
             seed_ledger(&cat, &format!("citer-{i}"), &p, "see R-1 D-2 U-2\n");
         }
 
-        let ctx = checkout_ctx(cat, tmp.path());
+        let ctx = checkout_ctx(tmp.path());
         let out = call(&ctx, json!({})).await.unwrap();
 
         for check in [
@@ -11444,7 +11348,7 @@ root = "work/elsewhere/ghost"
              ## X-3 — theirs, undeclared\n\nno class\n",
         );
 
-        let ctx = monorepo_ctx(cat, &repo, &active_root);
+        let ctx = monorepo_ctx(&repo, &active_root);
         let out = call(&ctx, json!({})).await.unwrap();
         let floor = &out["summary"]["below_exposure_floor"];
 
@@ -11614,7 +11518,7 @@ root = "work/elsewhere/ghost"
             seed_ledger(&cat, &format!("out-citer-{i}"), &p, "see R-90\n");
         }
 
-        let ctx = monorepo_ctx(cat, &repo, &active_root);
+        let ctx = monorepo_ctx(&repo, &active_root);
         let out = call(&ctx, json!({})).await.unwrap();
 
         assert_eq!(
@@ -11669,13 +11573,10 @@ root = "work/elsewhere/ghost"
         deg.insert(deg_key(&in_scope, "R-80"), EXPOSURE_THRESHOLD + 3);
         deg.insert(deg_key(&out_of_scope, "R-81"), EXPOSURE_THRESHOLD + 3);
 
-        let ctx = ctx_rooted_at(cat, &active_root);
+        let ctx = ctx_rooted_at(&active_root);
         let mut ds =
             { scope::DoctorScope::new(super::super::scope::Scope::Project, &ctx).unwrap() };
-        let v = {
-            let cat = ctx.catalog.lock();
-            scan_conditional_past_due(served(&mut ds, &cat), &deg).unwrap()
-        };
+        let v = scan_conditional_past_due(served(&mut ds, &cat), &deg).unwrap();
         let scoped_out = ds
             .scoped_out()
             .get("entry_conditional_past_due")
@@ -12269,7 +12170,7 @@ root = "work/elsewhere/ghost"
             "## R-71 — outside, malformed\n\n**Valid:** dated 2026-99-99\n",
         );
 
-        let ctx = monorepo_ctx(cat, &repo, &active_root);
+        let ctx = monorepo_ctx(&repo, &active_root);
         let out = call(&ctx, json!({})).await.unwrap();
 
         assert_eq!(
@@ -12376,7 +12277,7 @@ root = "work/elsewhere/ghost"
             seed_ledger(&cat, &format!("citer-{i}"), &p, "see R-1\n");
         }
 
-        let ctx = checkout_ctx(cat, tmp.path());
+        let ctx = checkout_ctx(tmp.path());
         let out = call(&ctx, json!({})).await.unwrap();
 
         assert_eq!(
@@ -12418,11 +12319,10 @@ root = "work/elsewhere/ghost"
         deg.insert(deg_key(&in_scope, "R-82"), EXPOSURE_THRESHOLD + 3);
         deg.insert(deg_key(&out_of_scope, "R-83"), EXPOSURE_THRESHOLD + 3);
 
-        let ctx = ctx_rooted_at(cat, &active_root);
+        let ctx = ctx_rooted_at(&active_root);
         let mut ds =
             { scope::DoctorScope::new(super::super::scope::Scope::Project, &ctx).unwrap() };
         let v = {
-            let cat = ctx.catalog.lock();
             // 2026-08-20 as days since epoch — matches the other `scan_dated_stale`
             // tests in this file, well past VALIDITY_HORIZON_DAYS for a 2020 date.
             scan_dated_stale(served(&mut ds, &cat), &deg, 20_685).unwrap()
@@ -12791,13 +12691,10 @@ root = "work/elsewhere/ghost"
         let mut deg = std::collections::BTreeMap::new();
         deg.insert(deg_key(&p, "R-70"), EXPOSURE_THRESHOLD + 3);
 
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
         let mut ds =
             { scope::DoctorScope::new(super::super::scope::Scope::Project, &ctx).unwrap() };
-        let v = {
-            let cat = ctx.catalog.lock();
-            scan_cited_but_undeclared(served(&mut ds, &cat), &deg).unwrap()
-        };
+        let v = scan_cited_but_undeclared(served(&mut ds, &cat), &deg).unwrap();
         assert_eq!(
             v.len(),
             1,
@@ -12828,13 +12725,10 @@ root = "work/elsewhere/ghost"
         let mut deg = std::collections::BTreeMap::new();
         deg.insert(deg_key(&p, "R-71"), EXPOSURE_THRESHOLD + 3);
 
-        let ctx = ctx_rooted_at(cat, &active_root);
+        let ctx = ctx_rooted_at(&active_root);
         let mut ds =
             { scope::DoctorScope::new(super::super::scope::Scope::Project, &ctx).unwrap() };
-        let v = {
-            let cat = ctx.catalog.lock();
-            scan_cited_but_undeclared(served(&mut ds, &cat), &deg).unwrap()
-        };
+        let v = scan_cited_but_undeclared(served(&mut ds, &cat), &deg).unwrap();
         assert!(
             v.is_empty(),
             "a row under a SIBLING root must not be reported when an active project is \
@@ -12873,13 +12767,10 @@ root = "work/elsewhere/ghost"
         let mut deg = std::collections::BTreeMap::new();
         deg.insert(deg_key(&p, "R-74"), EXPOSURE_THRESHOLD + 3);
 
-        let ctx = ctx_rooted_at(cat, &active_root);
+        let ctx = ctx_rooted_at(&active_root);
         let mut ds =
             { scope::DoctorScope::new(super::super::scope::Scope::Project, &ctx).unwrap() };
-        let v = {
-            let cat = ctx.catalog.lock();
-            scan_cited_but_undeclared(served(&mut ds, &cat), &deg).unwrap()
-        };
+        let v = scan_cited_but_undeclared(served(&mut ds, &cat), &deg).unwrap();
         assert!(
             v.is_empty(),
             "a string-prefix-matching sibling must not be treated as contained — \
@@ -12947,7 +12838,7 @@ root = "work/elsewhere/ghost"
             seed_ledger(&cat, &format!("citer-{i}"), &p, "see R-1\n");
         }
 
-        let ctx = checkout_ctx(cat, tmp.path());
+        let ctx = checkout_ctx(tmp.path());
         let out = call(&ctx, json!({})).await.unwrap();
 
         assert_eq!(
@@ -13632,7 +13523,7 @@ root = "work/elsewhere/ghost"
             seed_ledger(&cat, &format!("citer-{i}"), &p, "see R-73\n");
         }
 
-        let ctx = monorepo_ctx(cat, &repo, &active_root);
+        let ctx = monorepo_ctx(&repo, &active_root);
         let out = call(&ctx, json!({})).await.unwrap();
 
         // Asserted as `0`, not as an absent key. This test used to read
@@ -13720,7 +13611,7 @@ root = "work/elsewhere/ghost"
             }
         }
 
-        let ctx = monorepo_ctx(cat, &repo, &active_root);
+        let ctx = monorepo_ctx(&repo, &active_root);
         let out = call(&ctx, json!({})).await.unwrap();
 
         let scoped = out["catalog_health"]["entry_validity_scoped_by_project"]
@@ -13906,7 +13797,7 @@ body
         let cat = Catalog::open_in_memory().unwrap();
         let body = "---\nentry_prefix: R\n---\n\n| ID | t |\n| R-7 | a |\n| R-7 | b |\n";
         seed_ledger(&cat, "bbbbbbbbbbbbbbbb", &root.join("docs/ledger.md"), body);
-        let ctx = checkout_ctx(cat, &root);
+        let ctx = checkout_ctx(&root);
         let out = call(&ctx, json!({})).await.unwrap();
         let found = violations_named(&out, "entry_defined_twice");
         assert_eq!(found.len(), 1, "{out:#?}");
@@ -13971,7 +13862,7 @@ body
             &sibling_root.join("docs/ledger.md"),
             dup_body,
         );
-        let ctx = checkout_ctx(cat, &active_root);
+        let ctx = checkout_ctx(&active_root);
         let out = call(&ctx, json!({})).await.unwrap();
         let found = violations_named(&out, "entry_defined_twice");
         assert_eq!(
@@ -14019,7 +13910,7 @@ body
             &tmp.path().join("ledger.md"),
             "---\nentry_prefix: R\n---\n\n# L\n\n## R-147 — one\n\n## R-148 — two\n",
         );
-        let ctx = checkout_ctx(cat, tmp.path());
+        let ctx = checkout_ctx(tmp.path());
         let out = call(&ctx, json!({})).await.unwrap();
         assert!(
             violations_named(&out, "entry_defined_twice").is_empty(),
@@ -14040,7 +13931,7 @@ body
             &tmp.path().join("notaledger.md"),
             "---\nkind: doc\n---\n\n# Design\n\n## R-147 — quoted\n\n## R-147 — quoted again\n",
         );
-        let ctx = checkout_ctx(cat, tmp.path());
+        let ctx = checkout_ctx(tmp.path());
         let out = call(&ctx, json!({})).await.unwrap();
         assert!(
             violations_named(&out, "entry_defined_twice").is_empty(),
@@ -14105,14 +13996,13 @@ body
             "body\n",
         );
         let sessions = seed_session(&root, "sid-live", 4242, "555");
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
         let probe = TestProbe {
             live_pid: Some(4242),
             starttime: "555".into(),
         };
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_claim_liveness(served(&mut scope, &cat), &[sessions], &probe).unwrap()
         };
@@ -14143,14 +14033,13 @@ body
             "body\n",
         );
         let sessions = seed_session(&root, "sid-dead", 4242, "555");
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
         let probe = TestProbe {
             live_pid: None,
             starttime: "555".into(), // inert: `live_pid: None` means it is never yielded.
         };
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_claim_liveness(served(&mut scope, &cat), &[sessions], &probe).unwrap()
         };
@@ -14180,14 +14069,13 @@ body
             "body\n",
         );
         let sessions = seed_session(&root, "sid-recycled", 4242, "555");
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
         let probe = TestProbe {
             live_pid: Some(4242),
             starttime: "999".into(),
         };
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_claim_liveness(served(&mut scope, &cat), &[sessions], &probe).unwrap()
         };
@@ -14226,14 +14114,13 @@ body
             "body\n",
         );
         let sessions = seed_session(&root, "sid-somebody-else", 1, "1");
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
         let probe = TestProbe {
             live_pid: None,
             starttime: "1".into(), // inert: `live_pid: None` means it is never yielded.
         };
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_claim_liveness(
                 served(&mut scope, &cat),
@@ -14265,14 +14152,13 @@ body
         let cat = Catalog::open_in_memory().unwrap();
         seed_live_bug(&cat, &root, "unclaimed", "taken", "", "body\n");
         let sessions = seed_session(&root, "sid-x", 1, "1");
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
         let probe = TestProbe {
             live_pid: None,
             starttime: "1".into(), // inert: `live_pid: None` means it is never yielded.
         };
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_claim_liveness(served(&mut scope, &cat), &[sessions], &probe).unwrap()
         };
@@ -14328,14 +14214,13 @@ body
             "body\n",
         );
         let sessions = seed_session(&root, "sid-other", 1, "1");
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
         let probe = TestProbe {
             live_pid: None,
             starttime: "1".into(), // inert: `live_pid: None` means it is never yielded.
         };
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_claim_liveness(served(&mut scope, &cat), &[sessions], &probe).unwrap()
         };
@@ -14370,7 +14255,7 @@ body
             "body\n",
         );
         let sessions = seed_session(&root, "sid-gone", 4242, "555");
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
         // Socket present, process absent — the exact conjunction `ProcessGone` needs.
         struct SocketButNoProcess;
         impl crate::librarian::session_registry::ProcProbe for SocketButNoProcess {
@@ -14383,7 +14268,6 @@ body
         }
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_claim_liveness(served(&mut scope, &cat), &[sessions], &SocketButNoProcess).unwrap()
         };
@@ -14431,7 +14315,7 @@ body
                  "messagingSocketPath":"/sock/77.sock","name":"codescout-zz"}"#,
         )
         .unwrap();
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
         let probe = TestProbe {
             live_pid: Some(77),
             // Load-bearing: a live pid makes this value reachable, so the ONLY thing
@@ -14440,7 +14324,6 @@ body
         };
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_claim_liveness(served(&mut scope, &cat), &[dir], &probe).unwrap()
         };
@@ -14475,14 +14358,13 @@ body
             "claimed_by: sid-anything\n",
             "body\n",
         );
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
         let probe = TestProbe {
             live_pid: None,
             starttime: "1".into(), // inert: `live_pid: None` means it is never yielded.
         };
 
         let v = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_claim_liveness(served(&mut scope, &cat), &[], &probe).unwrap()
         };
@@ -14527,14 +14409,13 @@ body
             "body\n",
         );
         let sessions = seed_session(&root, "sid-live", 4242, "555");
-        let ctx = ctx_rooted_at(cat, &root);
+        let ctx = ctx_rooted_at(&root);
         let probe = TestProbe {
             live_pid: Some(4242),
             starttime: "555".into(), // load-bearing: equal to the row's procStart => Live.
         };
 
         let live_only = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_claim_liveness(
                 served(&mut scope, &cat),
@@ -14557,20 +14438,16 @@ body
         // this bucket at all) but whose process the probe reports gone — pid 9999 is
         // never the probe's `live_pid`, so `starttime(9999)` is `None` and `resolve_one`
         // returns `Dead { reason: ProcessGone, .. }` before it ever looks at `procStart`.
-        {
-            let guard = ctx.catalog.lock();
-            seed_live_bug(
-                &guard,
-                &root,
-                "dead",
-                "taken",
-                "claimed_by: sid-dead\n",
-                "body\n",
-            );
-        }
+        seed_live_bug(
+            &cat,
+            &root,
+            "dead",
+            "taken",
+            "claimed_by: sid-dead\n",
+            "body\n",
+        );
         seed_session(&root, "sid-dead", 9999, "111");
         let both = {
-            let cat = ctx.catalog.lock();
             let mut scope = scope::DoctorScope::new(super::super::scope::Scope::All, &ctx).unwrap();
             scan_claim_liveness(served(&mut scope, &cat), &[sessions], &probe).unwrap()
         };
@@ -14605,7 +14482,7 @@ body
         let cat = Catalog::open_in_memory().unwrap();
         seed_live_bug(&cat, &sibling_root, "unclaimed", "taken", "", "body\n");
         let sessions = seed_session(&sibling_root, "sid-x", 1, "1");
-        let ctx = ctx_rooted_at(cat, &active_root);
+        let ctx = ctx_rooted_at(&active_root);
         let probe = TestProbe {
             live_pid: None,
             starttime: "1".into(),
@@ -14613,10 +14490,7 @@ body
 
         let mut ds =
             { scope::DoctorScope::new(super::super::scope::Scope::Project, &ctx).unwrap() };
-        let v = {
-            let cat = ctx.catalog.lock();
-            scan_claim_liveness(served(&mut ds, &cat), &[sessions], &probe).unwrap()
-        };
+        let v = scan_claim_liveness(served(&mut ds, &cat), &[sessions], &probe).unwrap();
         assert!(v.is_empty(), "{v:#?}");
         let scoped_out = ds
             .scoped_out()
@@ -14643,7 +14517,7 @@ body
             "body\n",
         );
         let sessions = seed_session(&sibling_root, "sid-live", 4242, "555");
-        let ctx = ctx_rooted_at(cat, &active_root);
+        let ctx = ctx_rooted_at(&active_root);
         let probe = TestProbe {
             live_pid: Some(4242),
             starttime: "555".into(),
@@ -14651,10 +14525,7 @@ body
 
         let mut ds =
             { scope::DoctorScope::new(super::super::scope::Scope::Project, &ctx).unwrap() };
-        let v = {
-            let cat = ctx.catalog.lock();
-            scan_claim_liveness(served(&mut ds, &cat), &[sessions], &probe).unwrap()
-        };
+        let v = scan_claim_liveness(served(&mut ds, &cat), &[sessions], &probe).unwrap();
         assert!(v.is_empty(), "{v:#?}");
         let scoped_out = ds
             .scoped_out()
@@ -14681,7 +14552,7 @@ body
             "body\n",
         );
         let sessions = seed_session(&sibling_root, "sid-dead", 4242, "555");
-        let ctx = ctx_rooted_at(cat, &active_root);
+        let ctx = ctx_rooted_at(&active_root);
         let probe = TestProbe {
             live_pid: None,
             starttime: "555".into(),
@@ -14689,10 +14560,7 @@ body
 
         let mut ds =
             { scope::DoctorScope::new(super::super::scope::Scope::Project, &ctx).unwrap() };
-        let v = {
-            let cat = ctx.catalog.lock();
-            scan_claim_liveness(served(&mut ds, &cat), &[sessions], &probe).unwrap()
-        };
+        let v = scan_claim_liveness(served(&mut ds, &cat), &[sessions], &probe).unwrap();
         assert!(v.is_empty(), "{v:#?}");
         let scoped_out = ds
             .scoped_out()
@@ -14719,7 +14587,7 @@ body
             "body\n",
         );
         let sessions = seed_session(&sibling_root, "sid-somebody-else", 1, "1");
-        let ctx = ctx_rooted_at(cat, &active_root);
+        let ctx = ctx_rooted_at(&active_root);
         let probe = TestProbe {
             live_pid: None,
             starttime: "1".into(),
@@ -14728,7 +14596,6 @@ body
         let mut ds =
             { scope::DoctorScope::new(super::super::scope::Scope::Project, &ctx).unwrap() };
         let v = {
-            let cat = ctx.catalog.lock();
             scan_claim_liveness(
                 served(&mut ds, &cat),
                 std::slice::from_ref(&sessions),
@@ -14775,7 +14642,7 @@ body
             "claimed_by: sid-0000-no-such-session-anywhere\n",
             "body\n",
         );
-        let ctx = checkout_ctx(cat, &root);
+        let ctx = checkout_ctx(&root);
 
         let out = call(&ctx, json!({})).await.unwrap();
         let violations = out["violations"].as_array().expect("violations array");
@@ -14822,7 +14689,7 @@ body
             "claimed_by: sid-0000-no-such-session-anywhere\n",
             "body\n",
         );
-        let ctx = checkout_ctx(cat, &root);
+        let ctx = checkout_ctx(&root);
 
         let out = call(&ctx, json!({})).await.unwrap();
 

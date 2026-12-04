@@ -524,8 +524,7 @@ mod tests {
         TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build()
     }
 
-    /// A ctx whose active project is rooted at `root`, backed by its own
-    /// throwaway in-memory catalog (accessible via `ctx.catalog`).
+    /// A ctx whose active project is rooted at `root`, backed by a throwaway in-memory catalog.
     fn ctx_at(root: &Path) -> ToolContext {
         let cat = Catalog::open_in_memory().unwrap();
         let cp = Arc::new(CurrentProject {

@@ -22,30 +22,7 @@ fn row(root: &Path, rel: &str) -> ArtifactRow {
         .build()
 }
 
-/// The rows the old scanner owns: `artifact_link` `cites` rows and `entry_cite` rows of
-/// `origin='scan'`.
-fn scanner_rows(ctx: &ToolContext) -> (i64, i64) {
-    let cat = ctx.catalog.lock();
-    let links: i64 = cat
-        .conn
-        .query_row(
-            "SELECT count(*) FROM artifact_link WHERE rel = 'cites'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    let cites: i64 = cat
-        .conn
-        .query_row(
-            "SELECT count(*) FROM entry_cite WHERE origin = 'scan'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    (links, cites)
-}
-
-/// Two documents the old scanner links: `b` cites `a`'s entry `Z-1` and its 16-hex id.
+/// Two documents the old scanner linked: `b` cites `a`'s entry `Z-1` and its 16-hex id.
 fn scanned_pair(root: &Path) -> Vec<(String, String)> {
     vec![
         (
@@ -65,21 +42,17 @@ fn refusal(err: anyhow::Error) -> String {
         .message
 }
 
-/// E4d-R5: on an opted-in repository `write=true` is refused with the remedy, and the old catalog
-/// gains no scanner row.
+/// E4d-R5: on an opted-in repository `write=true` is refused with the remedy.
 // mutation (required): skip the refusal; the call answers and this test reds.
 #[tokio::test]
-async fn link_scan_write_is_refused_on_the_derived_path_with_the_remedy_and_writes_no_row() {
+async fn link_scan_write_is_refused_on_the_derived_path_with_the_remedy() {
     let (_tmp, root) = opted_in(&[]);
     let pair = scanned_pair(&root);
     for (rel, text) in &pair {
         std::fs::create_dir_all(root.join(rel).parent().unwrap()).unwrap();
         std::fs::write(root.join(rel), text).unwrap();
     }
-    let ctx = derived_ctx(
-        plain(&root),
-        &[row(&root, "docs/a.md"), row(&root, "docs/b.md")],
-    );
+    let ctx = derived_ctx(plain(&root), &[]);
 
     let err = super::call(&ctx, json!({"write": true})).await.unwrap_err();
 
@@ -94,7 +67,6 @@ async fn link_scan_write_is_refused_on_the_derived_path_with_the_remedy_and_writ
     ] {
         assert!(msg.contains(named), "the refusal names {named:?}: {msg}");
     }
-    assert_eq!(scanner_rows(&ctx), (0, 0), "the refusal writes no row");
 }
 
 /// A document that cites through every edge kind of the build, plus the legacy forms.

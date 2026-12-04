@@ -2,7 +2,7 @@
 //! unchanged.
 
 use super::population::key_violations;
-use super::tests::{checkout_ctx, seed_artifact, seed_session, TestProbe};
+use super::tests::{checkout_ctx, seed_session, TestProbe};
 use super::*;
 use crate::librarian::catalog::artifact::upsert as art_upsert;
 use crate::librarian::catalog::Catalog;
@@ -71,11 +71,7 @@ async fn by_check_names_a_clean_check_with_zero_rather_than_omitting_it() {
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("doc.md");
     std::fs::write(&file, "---\nkind: tracker\nstatus: active\n---\n# doc\n").unwrap();
-    let path = crate::util::fs::RepoPath::from_path(&file).into_string();
-
-    let cat = Catalog::open_in_memory().unwrap();
-    seed_artifact(&cat, "1111111111111111", &path);
-    let ctx = checkout_ctx(cat, tmp.path());
+    let ctx = checkout_ctx(tmp.path());
 
     let report = call(&ctx, json!({})).await.unwrap();
     let by_check = report["summary"]["by_check"].as_object().unwrap();
@@ -90,21 +86,13 @@ async fn by_check_names_a_clean_check_with_zero_rather_than_omitting_it() {
 /// E4d Task 2, the by_check key set and row bytes (R10, C1), written and run green BEFORE the key
 /// checks existed, on the old arm (E7e-5 moved it to a checkout that keeps its old rows): the
 /// key set is the declared checks at that commit, spelled out, plus the two key checks, which
-/// ran. The old catalog's rows (a gone file of the checkout, a file of another repository) reach
-/// no check, so the report has no row; the row bytes are pinned by
+/// ran. The empty checkout gives no row; the row bytes are pinned by
 /// `a_violation_serializes_its_key_only_when_present`.
 #[tokio::test]
 async fn a_doctor_report_keeps_its_by_check_key_set_and_row_bytes() {
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap().join("managed");
-    let cat = Catalog::open_in_memory().unwrap();
-    seed_artifact(
-        &cat,
-        "aaaaaaaaaaaaaaaa",
-        &format!("{}/gone.md", root.display()),
-    );
-    seed_artifact(&cat, "bbbbbbbbbbbbbbbb", "/elsewhere/repo/doc.md");
-    let ctx = checkout_ctx(cat, &root);
+    let ctx = checkout_ctx(&root);
     assert!(
         crate::librarian::tools::derived_checkout(&ctx)
             .unwrap()
@@ -157,7 +145,7 @@ async fn a_doctor_report_keeps_its_by_check_key_set_and_row_bytes() {
     assert_eq!(
         report["violations"],
         json!([]),
-        "no old-catalog row reaches a check"
+        "an empty checkout gives no row"
     );
 }
 /// A document with frontmatter and a fence that is never closed.
@@ -307,16 +295,6 @@ async fn doctor_key_checks_are_absent_from_rows_and_by_check_on_a_checkout_that_
         ],
     );
     let ctx = project_ctx(&root);
-    // The old catalog holds the row of the file with the unterminated fence.
-    art_upsert(
-        &ctx.catalog.lock(),
-        &crate::librarian::tools::find_derived::find_derived_tests::old_row(
-            &root,
-            "docs/fence.md",
-            "OLD",
-        ),
-    )
-    .unwrap();
     assert!(
         crate::librarian::tools::derived_checkout(&ctx)
             .unwrap()
@@ -339,7 +317,8 @@ async fn doctor_key_checks_are_absent_from_rows_and_by_check_on_a_checkout_that_
         "Check::ALL without the two derived-path checks, which do not run on a checkout that has \
          not opted in (E7e-1)"
     );
-    // E7e-1: the old row of `docs/fence.md` is read by no check, so no finding comes from it.
+    // E7e-1: no row check runs on a checkout that has not opted in, so the file with the
+    // unterminated fence gives no finding.
     assert_eq!(report["summary"]["total"], 0, "{}", report["violations"]);
     assert!(rows_of(&report, "unterminated_fence").is_empty());
 }
@@ -1754,9 +1733,9 @@ async fn the_guide_a_doctor_call_is_delivered_names_the_derived_report_the_code_
 }
 
 /// E7e-1 Task 3 (R2): doctor on a checkout that has not opted in reports the state instead of
-/// checking the old catalog: `summary.served` has the checkout as `not_opted_in`, one remedy line
-/// names the line to commit, and no old row is read: the old row of a file that is gone and the
-/// old row of a document with an unclosed fence are in no violation.
+/// checking its documents: `summary.served` has the checkout as `not_opted_in`, one remedy line
+/// names the line to commit, and no row check runs: the document with an unclosed fence is in no
+/// violation.
 // mutation: refuse a Checkout context that has not opted in; read its documents; leave
 // `summary.not_opted_in_remedy` out.
 #[tokio::test]
@@ -1774,24 +1753,6 @@ async fn doctor_on_a_checkout_that_has_not_opted_in_reports_the_line_to_commit_a
         ],
     );
     let ctx = project_ctx(&root);
-    art_upsert(
-        &ctx.catalog.lock(),
-        &crate::librarian::tools::find_derived::find_derived_tests::old_row(
-            &root,
-            "docs/fence.md",
-            "OLD-FENCE",
-        ),
-    )
-    .unwrap();
-    art_upsert(
-        &ctx.catalog.lock(),
-        &crate::librarian::tools::find_derived::find_derived_tests::old_row(
-            &root,
-            "docs/gone.md",
-            "OLD-ONLY",
-        ),
-    )
-    .unwrap();
     assert!(
         crate::librarian::tools::derived_checkout(&ctx)
             .unwrap()
@@ -1820,33 +1781,22 @@ async fn doctor_on_a_checkout_that_has_not_opted_in_reports_the_line_to_commit_a
     );
     assert!(
         rows_of(&report, "unterminated_fence").is_empty(),
-        "no finding is read from an old row of a checkout that has not opted in: {}",
+        "no row check runs on a checkout that has not opted in: {}",
         report["violations"]
     );
     assert_eq!(report["summary"]["total"], 0, "{}", report["violations"]);
-    assert!(
-        !report.to_string().contains("OLD-ONLY")
-            && !report["violations"].to_string().contains("gone.md"),
-        "the old row is not read: {}",
-        report["violations"]
-    );
     assert_eq!(not_run_of(&report), vec![], "{}", report["summary"]);
 }
 
 /// E7e-5 Task 4 (operator decision 4): `doctor` with no current project refuses in one line, as
-/// every other read does, before it reads anything. The context reads derived and has no project;
-/// every table of the old catalog is dropped, so a report that read it first would fail with "no
-/// such table" instead of refusing.
+/// every other read does. The context has no project.
 // mutation: skip `refuse_no_project` in `call`.
 #[tokio::test]
 async fn doctor_with_no_current_project_refuses_in_one_line() {
-    use crate::librarian::tools::read_gate_tests::{assert_no_project_refusal, drop_every_table};
+    use crate::librarian::tools::read_gate_tests::assert_no_project_refusal;
 
-    let cat = Catalog::open_in_memory().unwrap();
-    seed_artifact(&cat, "aaaaaaaaaaaaaaaa", "/managed/root/gone.md");
-    let ctx = TestToolContextBuilder::new(cat).build();
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
     assert!(ctx.current_project.is_none(), "precondition: no project");
-    drop_every_table(&ctx);
 
     for args in [
         json!({}),

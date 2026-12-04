@@ -453,17 +453,13 @@ async fn doctor_umbrella_reports_a_pending_and_a_failed_member() {
 }
 
 /// E7e-5 Task 4 (operator decision 5): a member whose index is pending or failed is named in
-/// `served` with its state, gets no row check, and its rows are never read from the old catalog.
+/// `served` with its state and gets no row check.
 /// The umbrella is three members: `alpha` (opted in), `badgit` (its opt-in cannot be read: failed)
-/// and `slow` (still opening at the fan-out deadline: pending). The old catalog is poisoned for the
-/// two: each has a row of a file that is gone and a row of a file with an unclosed fence
-/// (`unterminated_fence` if its documents were read from the old catalog). Neither may reach the
-/// report; `alpha`'s derived fence document does.
+/// and `slow` (still opening at the fan-out deadline: pending). Each has a document with an unclosed
+/// fence (`unterminated_fence` if its documents were read). Only `alpha`'s reaches the report.
 // mutation: read a pending or failed member's documents again; drop it from `served`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn doctor_names_a_pending_and_a_failed_member_and_reads_none_of_their_rows() {
-    use crate::librarian::catalog::artifact::upsert;
-
     let tmp = tempfile::tempdir().unwrap();
     let base = base_of(&tmp);
     let fence = [("docs/notes/fence.md", FENCE)];
@@ -478,26 +474,6 @@ async fn doctor_names_a_pending_and_a_failed_member_and_reads_none_of_their_rows
     open_fresh(&alpha).unwrap();
     // 2 s: a fan-out budget of 1 s.
     let ctx = umbrella_ctx_with(in_umbrella(&alpha), &[&alpha, &badgit, &slow], &[], Some(2));
-    let file_row = |id: &str, root: &Path, rel: &str| {
-        TestArtifactRowBuilder::new(id)
-            .with_abs_path(root.join(rel))
-            .with_kind("spec")
-            .with_status("active")
-            .build()
-    };
-    {
-        let cat = ctx.catalog.lock();
-        for (root, gone, fenced) in [
-            (&alpha, "f0000000000000a1", "f0000000000000a2"),
-            (&badgit, "f0000000000000b1", "f0000000000000b2"),
-            (&slow, "f0000000000000c1", "f0000000000000c2"),
-        ] {
-            upsert(&cat, &gone_row(gone, root, "docs/gone.md")).unwrap();
-            if root != &alpha {
-                upsert(&cat, &file_row(fenced, root, "docs/notes/fence.md")).unwrap();
-            }
-        }
-    }
 
     let report = crate::librarian::tools::find_derived::MEMBER_OPENER
         .scope(open_slowly, call(&ctx, json!({"scope": "umbrella"})))
@@ -519,12 +495,6 @@ async fn doctor_names_a_pending_and_a_failed_member_and_reads_none_of_their_rows
         report["violations"]
     );
     let text = report["violations"].to_string();
-    for poisoned in ["a1", "b1", "b2", "c1", "c2"] {
-        assert!(
-            !text.contains(&format!("f0000000000000{poisoned}")),
-            "a row of a pending or failed member was read: {text}"
-        );
-    }
     assert!(
         rows(&report, "unterminated_fence")
             .iter()
@@ -580,15 +550,6 @@ async fn a_checkout_that_has_not_opted_in_is_in_served_and_not_in_not_run() {
         ),
         "the guide says which checkouts not_run lists:\n{guide}"
     );
-}
-
-/// A row of the old catalog for `rel` under `root` whose file does not exist.
-fn gone_row(id: &str, root: &Path, rel: &str) -> crate::librarian::preview::row::ArtifactRow {
-    TestArtifactRowBuilder::new(id)
-        .with_abs_path(root.join(rel))
-        .with_kind("spec")
-        .with_status("active")
-        .build()
 }
 
 /// Ruling P2: the key checks run once per checkout of the scope served from its index, each
