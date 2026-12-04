@@ -41,8 +41,8 @@ reason this page exists:
 Nothing fails. You just quietly get less.
 
 **A `catalog.db` that an older build opened still holds a `catalog_audit` table and its
-triggers.** The triggers still fire, so the table keeps growing with every write to the seven
-tables they watch, until E8-5 deletes the catalog. Nothing reads it and no verb prunes it. A
+triggers.** Since E8-1 no live path writes the seven tables they watch, so the table no longer
+grows. Nothing reads it, and it stays in the file until the operator removes the file. A
 fresh machine's catalog has no such table, and nothing needs it to travel. The committed
 `.codescout/audit/*.jsonl` shards stay in git as read-only history that nothing reads.
 

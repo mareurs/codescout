@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Delete the audit trail of the old catalog (operator decision O1): the triggers, the shard export, the `audit_log` action, doctor's audit block and the committed shards.
+**Goal:** Delete the audit trail of the old catalog (operator decision O1): the triggers, the shard export, the `audit_log` action, doctor's audit block and the committed shards. (Ruling A is withdrawn: the committed shards and their `.gitattributes` rule STAY in git as read-only history, per O1 and ADR `2026-11-29-the-catalog-audit-trail-is-deleted-with-the-old-catalog-git`.)
 
-**Architecture:** The trail has one writer (SQL triggers that `Catalog::open*` installs) and four readers (`audit_log`, doctor's `audit` block, the `reindex` shard export, and the verb stamp on the dispatch path). Remove the readers first (T1, T2), so that nothing live names `catalog/audit/`. Then delete the directory and the trigger installs (T3). Last, remove the data and the prose (T4). Each task compiles and passes its own tests.
+**Architecture:** The trail has one writer (SQL triggers that `Catalog::open*` installs) and four readers (`audit_log`, doctor's `audit` block, the `reindex` shard export, and the verb stamp on the dispatch path). Remove the readers first (T1, T2), so that nothing live names `catalog/audit/`. Then delete the directory and the trigger installs (T3). Last, remove the data and the prose (T4; the data half is void: Ruling A is withdrawn and the committed shards stay). Each task compiles and passes its own tests.
 
 **Tech Stack:** Rust, rusqlite, `scripts/gate.sh`.
 
@@ -26,7 +26,7 @@
 - `reindex` output without `audit_export`: no live reader of that key remains (grep before deleting).
 - `doctor` on a checkout with no catalog lock: the report must build, and `ctx.catalog` is not locked on the `doctor` path.
 - A fresh `Catalog::open` creates no `catalog_audit` table; a catalog that has the table still opens and is read by E8-1/E8-2 code without error.
-- The repository's own tracked `.codescout/audit/*.jsonl` and the `.gitattributes` line go together; one without the other leaves a union-merge rule for a file nothing writes, or a file with no rule.
+- The repository's own tracked `.codescout/audit/*.jsonl` and the `.gitattributes` line go together; one without the other leaves a union-merge rule for a file nothing writes, or a file with no rule. (Ruling A is withdrawn: both STAY, per O1 and the ADR.)
 
 ---
 
@@ -83,15 +83,17 @@
 
 ### Task 4: The committed shards, the merge rule and the prose go
 
+> **Ruling A is withdrawn.** The committed shards and the `.gitattributes` rule STAY in git as read-only history that nothing reads (O1, ADR `2026-11-29-the-catalog-audit-trail-is-deleted-with-the-old-catalog-git`). Every delete instruction for them below (Files, Produces, Step 1) is void; T4 removed them and reverted the removal (`3427cc62f`). Do not delete any shard in the main checkout either: its uncommitted rows are an operator decision. The prose half of this task stands.
+
 **Files:**
-- Delete (git rm, exact names from `git ls-files .codescout/audit`): the tracked `.codescout/audit/*.jsonl` shards; also remove the untracked `.codescout/audit/ripper-65e654-202611.jsonl` and any other local shard
-- Modify: `.gitattributes:9-10`, `docs/manual/src/concepts/artifact-cutover.md:363, 762, 924`, `docs/manual/src/concepts/statement-validity.md` (grep `audit`), `docs/manual/src/concepts/catalog-gc.md`, `docs/conventions/cross-machine-catalog-resume.md` (grep `audit`), `.codescout/memories/artifact-identity-state.md`
+- VOID (Ruling A withdrawn; the shards stay). Delete (git rm, exact names from `git ls-files .codescout/audit`): the tracked `.codescout/audit/*.jsonl` shards; also remove the untracked `.codescout/audit/ripper-65e654-202611.jsonl` and any other local shard
+- Modify: `.gitattributes:9-10` (void: the rule stays), `docs/manual/src/concepts/artifact-cutover.md:363, 762, 924`, `docs/manual/src/concepts/statement-validity.md` (grep `audit`), `docs/manual/src/concepts/catalog-gc.md`, `docs/conventions/cross-machine-catalog-resume.md` (grep `audit`), `.codescout/memories/artifact-identity-state.md`
 
 **Interfaces:**
 - Consumes: T3 (nothing writes a shard any more).
-- Produces: a repository that holds no audit data. `src/librarian/cutover/code_refs.rs` keeps `AUDIT_DIR`: the cutover still excludes that path, and E8-6 deletes it. `tests/test_repoint_files.py:88` keeps its fixture path (a generic jsonl log).
+- Produces: a repository with no live audit code; the committed shards stay as read-only history (Ruling A withdrawn). `src/librarian/cutover/code_refs.rs` keeps `AUDIT_DIR`: the cutover still excludes that path, and E8-6 deletes it. `tests/test_repoint_files.py:88` keeps its fixture path (a generic jsonl log).
 
-- [ ] **Step 1:** `git rm` the tracked shards by exact names (list them first with `git ls-files .codescout/audit`; the checkout is shared, so stage nothing else) and delete the untracked one. Remove the two `.gitattributes` lines (comment and rule).
+- [ ] **Step 1 (VOID: Ruling A withdrawn; the shards and the `.gitattributes` rule stay):** `git rm` the tracked shards by exact names (list them first with `git ls-files .codescout/audit`; the checkout is shared, so stage nothing else) and delete the untracked one. Remove the two `.gitattributes` lines (comment and rule).
 - [ ] **Step 2:** Edit the docs so each audit-trail sentence goes or names the current situation. Rewrite the row `doctor` and `audit_log` ids | E8 in `artifact-cutover.md:924`.
 - [ ] **Step 3:** Run `rg -n "audit_log|audit trail|catalog_audit|\.codescout/audit"` over `src docs/manual docs/conventions .github bundled scripts` and account for every hit (kept with a reason, or removed).
 - [ ] **Step 4: Run the gate once:** `TMPDIR=/dev/shm ./scripts/gate.sh`. Expected: exit 0.
@@ -100,5 +102,5 @@
 ## Rulings (to ratify)
 
 - **Ruling A (withdrawn by the controller during T4):** the plan first deleted the tracked `.codescout/audit/*.jsonl` shards. That contradicts O1 and the ADR `2026-11-29-the-catalog-audit-trail-is-deleted-with-the-old-catalog-git`, which keep the shards in git as read-only history. T4 Step 1 was reverted; the shards and the `.gitattributes` rule stay. The original text follows for the record: the shards are deleted, not archived. They are derived replicas of a catalog that dies in E8-5, and O1 says the trail is deleted. Cost if wrong: the history of who changed which old row is lost; git history keeps the files.
-- **Ruling B:** a fresh `Catalog` has no audit table; old machine files keep theirs (T3). Cost if wrong: in old files the `catalog_audit` table keeps growing with every write to the seven audited tables until E8-5 deletes the catalog (no prune verb remains); nothing reads it.
+- **Ruling B:** a fresh `Catalog` has no audit table; old machine files keep theirs (T3). Cost if wrong: an old machine file keeps its `catalog_audit` table. Since E8-1 no live path writes the seven audited tables, so that table no longer grows; nothing reads it, and it stays in the file until the operator removes the file (E8-5 deletes the catalog code, not the file).
 - **Ruling C:** `action=audit_log` gets the plain unknown-action refusal. Cost if wrong: a caller sees a generic error; no live caller exists (checked in T2 Step 2).
