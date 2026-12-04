@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: Agent/dirty_file_count has no caller and its doc is false; Agent/mark_file_dirty has only test callers
+anchors:
+- src/agent/mod.rs#Agent/dirty_file_count sha256:9bd2bc10d151d499d4e2ecc31453c0a7b612937faf9da3d5e444d4d5afb28f0a
+closed: 2026-12-04
 created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 open created codescout:anonymous'
+- '2026-12-04 open -> fixed codescout:af8b5f36-00af-4fbe-a91b-9d57902ffc79'
 severity: low
-status_since: 2026-12-01
-anchors:
-- src/agent/mod.rs#Agent/dirty_file_count sha256:9bd2bc10d151d499d4e2ecc31453c0a7b612937faf9da3d5e444d4d5afb28f0a
+status_since: 2026-12-04
 ---
 
 **Summary:** The old dirty-set accessors have no production caller, and one doc comment is now false. `Agent/dirty_file_count` has no caller at all. `Agent/mark_file_dirty` has callers only in tests.
@@ -27,3 +29,7 @@ anchors:
 **Tests added:** None.
 
 **Resume:** Delete both accessors, drop them from the list in the comment near `src/agent/mod.rs:445`, and run the gate.
+
+## Closed
+
+Fixed in 037c79727: Agent::dirty_file_count and Agent::mark_file_dirty are deleted; the drain test fills the dirty set directly. Not in this bug and left: Agent::drain_dirty_files has only that test as caller, and the unpinned Agent::dirty_files_arc has no caller (its pinned twin dirty_files_arc_for is used).
