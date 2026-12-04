@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 
 use crate::tools::{optional_bool_param, RecoverableError, Tool, ToolContext};
+use crate::usage::completeness_cause::Cause;
 use crate::util::text::{
     convert_indent_unit, file_indent, indent_unit_conflict, reindent_to, UnitConflict,
 };
@@ -1206,6 +1207,7 @@ impl EditCode {
                 },
             ));
             result["uncovered_source_files"] = json!(uncovered_sources);
+            crate::usage::completeness_cause::record(Cause::RenameDeclarationOnly);
         }
         if !corruption_hints.is_empty() {
             result["corruption_warning"] = json!(
@@ -1462,6 +1464,7 @@ impl EditCode {
                             .to_string();
                         response["remaining_references"] = report["remaining_references"].clone();
                         response["completeness_warning"] = json!(note);
+                        crate::usage::completeness_cause::record(Cause::RemovedStillNamed);
                         // `warning` is what the compact form prints, so the note reaches the
                         // caller in both forms.
                         response["warning"] = match response["warning"].as_str() {

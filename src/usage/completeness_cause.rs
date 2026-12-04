@@ -55,6 +55,11 @@ pub(crate) enum Cause {
     /// `include_hidden` lifted the dotfile filter but gitignore rules still stand, so a match may
     /// sit under an ignored path.
     Gitignored,
+    /// `edit_code` renamed a symbol in the declaration file only: the language server resolved no
+    /// reference elsewhere, yet other source files name the old identifier.
+    RenameDeclarationOnly,
+    /// `edit_code` removed a symbol, and a text sweep finds source files that still name it.
+    RemovedStillNamed,
 }
 
 impl Cause {
@@ -75,6 +80,8 @@ impl Cause {
             Cause::BinaryOnly => "binary_only",
             Cause::HiddenSkipped => "hidden_skipped",
             Cause::Gitignored => "gitignored",
+            Cause::RenameDeclarationOnly => "rename_declaration_only",
+            Cause::RemovedStillNamed => "removed_still_named",
         }
     }
 }
@@ -124,6 +131,11 @@ mod tests {
         assert_eq!(Cause::BinaryOnly.as_column(), "binary_only");
         assert_eq!(Cause::HiddenSkipped.as_column(), "hidden_skipped");
         assert_eq!(Cause::Gitignored.as_column(), "gitignored");
+        assert_eq!(
+            Cause::RenameDeclarationOnly.as_column(),
+            "rename_declaration_only"
+        );
+        assert_eq!(Cause::RemovedStillNamed.as_column(), "removed_still_named");
     }
 
     /// Inside a scope a later record replaces an earlier one, and a fresh scope starts empty.
