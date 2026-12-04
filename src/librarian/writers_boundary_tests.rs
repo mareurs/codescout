@@ -19,6 +19,9 @@ const WRITERS: &[&str] = &[
     "src/librarian/tools/event_create_derived.rs",
     "src/librarian/tools/event_create.rs",
     "src/librarian/tools/augment.rs",
+    "src/librarian/tools/mv.rs",
+    "src/librarian/tools/rekey_prefix.rs",
+    "src/librarian/tools/reindex.rs",
 ];
 
 /// Repo-relative paths of the doctor files that build its population and scope from the derived
