@@ -60,17 +60,18 @@ not around them.** Every refusal names its remedy in the message.
 
 ## Setting up on your machine — the part everyone gets wrong
 
-The librarian's catalog (`~/.local/share/librarian/catalog.db`) is **machine-local and
-gitignored**. A fresh clone or a big pull arrives silently missing three layers: the semantic
-index, citation edges between documents, and tracker augmentations. Nothing errors — you just
-quietly get less.
+The librarian's derived index (`.codescout/derived.db`) and vector stores are
+**checkout/machine-local and gitignored** (server startup no longer opens or creates
+a machine-wide `catalog.db`). A fresh clone or a big pull still arrives silently
+missing the derived vector layer and semantic/memory embeddings. Nothing errors —
+you just quietly get less.
 
 After cloning, or after pulling a large batch of changes someone else made:
 
 1. Read `docs/conventions/cross-machine-catalog-resume.md` and follow it. Seriously — it exists
    because a real pull once left 21 of 23 memories invisible with zero error messages.
 2. Minimum repair: `librarian(action="reindex")`, which embeds each opted-in checkout's derived
-   index.
+   index (the derived index rows themselves refresh automatically from disk on the next read).
 3. `librarian(action="doctor")` tells you what is still off; `librarian(action="link_scan")` lists
    the citations a pull that moved or archived files left dangling.
 
@@ -85,12 +86,12 @@ Route by what you already know:
 | You know… | Use | Not |
 |---|---|---|
 | a symbol name | `symbols(name="Foo")`, then `symbols(name="Foo/bar", include_body=true)` | reading the whole file |
-| a concept, not a name | `semantic_search("where retries are configured")` | guessing filenames |
+| a concept, not a name | `search_by_description("where retries are configured")` | guessing filenames |
 | an exact string/regex | `grep(pattern, glob="*.rs")` | shell grep |
 | who calls X | `references(symbol, path)` | grep — it also matches comments and strings |
 | blast radius of a change | `call_graph(symbol, path, direction="callers")` | hoping |
 | a structural code edit | `edit_code` (replace/insert/remove/rename via LSP) | `edit_file` on code |
-| markdown | `read_markdown` / `edit_markdown` (heading-addressed) | `read_file` / `edit_file` |
+| markdown | `read_file` / `edit_file` (heading-addressed) | raw full-file reads/rewrites |
 
 Two mechanics that confuse everyone at first:
 
@@ -120,9 +121,7 @@ alternative.
 Read `architecture`, `conventions`, `gotchas` before deep work; they are the distilled
 project knowledge, auto-listed at session start.
 
-**Guides** — `get_guide(topic)` for deeper contracts: `tracker-conventions`, `error-handling`,
-`progressive-disclosure`, `librarian`, `workspace-state`. The server also auto-injects the
-relevant guide the first time a call of yours needs it.
+**Guides** — `get_guide(topic)` for workflows and conventions (`box`, `scribe`). The server also auto-injects relevant internal guide topics the first time a call of yours triggers one.
 
 **Artifacts** — every document under `docs/` (bug files, trackers, specs, ADRs, plans) is
 indexed by the librarian. Enter through the catalog, not the filesystem:

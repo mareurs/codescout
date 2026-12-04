@@ -58,6 +58,41 @@ Each slice leaves a green tree, passes the gate once at integration, and merges 
 - Removing the machine files above and any Qdrant collections named `artifact_chunks_*`. Irreversible and outside the repository: I list them and never delete them.
 - The plugin changes from E7e-4 that must land with the release: `claude-plugins` `goal-stop-hook.mjs` and `tracker-hygiene/SKILL.md`; after the release, every MCP server needs `/mcp`.
 
+## Migration census (O2, 2026-12-04, read-only)
+
+Read with `mode=ro` from `~/.local/share/librarian/catalog.db` (557 MB) by a session script that groups rows by the git root of `artifact.abs_path`. The categories are those of the 2026-11-24 census: augmentations, typed events (not `field_patch`, `worktree_fork`, `worktree_merge`), typed links (not `cites`, `worktree_of`), written entry citations (`entry_cite.origin = 'write'`).
+
+- **Totals equal the 2026-11-24 census:** 118 augmentations, 181 typed events, 65 typed links, 13 written citations; 10,703 rows under 65 roots. The newest catalog-only state was written on 2026-11-27, so the old binaries that still hold the file open (22 processes on 2026-12-04, all builds older than E8-4) added none after that; the newest `artifact` row update is 2026-12-01 (rows are rebuilt from files).
+- **21 roots hold catalog-only state; 44 hold rows only** (1,175 rows, nothing to export).
+
+| state | aug | ev | lnk | cit | root | `derived.db` |
+|--:|--:|--:|--:|--:|---|:-:|
+| 122 | 40 | 59 | 10 | 13 | `claude/codescout` | Y |
+| 62 | 17 | 24 | 21 | 0 | `mirela/backend-kotlin` | - |
+| 38 | 18 | 7 | 13 | 0 | `stefanini/southpole/MRV-poc` | Y |
+| 28 | 14 | 2 | 12 | 0 | no git root (see below) | - |
+| 24 | 2 | 21 | 1 | 0 | `claude/claude-plugins` | Y |
+| 19 | 0 | 14 | 5 | 0 | `personal/6-origins/website` | - |
+| 15 | 0 | 15 | 0 | 0 | worktree `~/.codex/worktrees/e511/MRV-poc` | - |
+| 13 | 2 | 11 | 0 | 0 | `personal/home/ha` | Y |
+| 11 | 0 | 11 | 0 | 0 | worktree `~/.codex/worktrees/51a5/ie-pal-engine` | - |
+| 8 | 6 | 2 | 0 | 0 | `stefanini/invest-europe/ie-pal-engine` | - |
+| 7 | 6 | 0 | 1 | 0 | `mirela/eduplanner-ui` | Y |
+| 7 | 1 | 6 | 0 | 0 | worktree `~/.codex/worktrees/ec87/claude-plugins` | - |
+| 6 | 2 | 3 | 1 | 0 | `claude/researcher` | - |
+| 6 | 0 | 6 | 0 | 0 | worktree `~/.codex/worktrees/b5be/ie-pal-engine` | - |
+| 3 | 2 | 0 | 1 | 0 | `stefanini/invest-europe/lang-pal-engine` | - |
+| 2 | 2 | 0 | 0 | 0 | `claude/whatsapp` | - |
+| 2 | 2 | 0 | 0 | 0 | worktree `metrics-collector/.worktrees/dp-assess` | - |
+| 1 | 1 | 0 | 0 | 0 | `mirela/eduplanner-mobile` | Y |
+| 1 | 1 | 0 | 0 | 0 | `mirela/deployment` | - |
+| 1 | 1 | 0 | 0 | 0 | `personal/home/garaj` | - |
+| 1 | 1 | 0 | 0 | 0 | `claude/pi` | - |
+
+All paths are under `/home/marius/work/` unless they start with `~`. The no-git-root group (grouped by hand, about 29 facts): about 24 in directories that exist but are not git repositories (`mirela/advertising` 14, `personal/home/terasa` 6, `personal/misc/avatar` 3, `~/Documents/PFA` 1), which `cutover` cannot export because it needs a git repository; about 5 in worktrees that no longer exist.
+
+**`cutover plan` on codescout (HEAD `627d67dc0200`, 2026-12-04):** `derived.db` does not mean nothing is left. The plan moves 1 event and rewrites 43 citations into `[[key]]` form in 23 files, among them 16-hex ids such as `bf167b83c0166a24`; the hex-to-key map exists only in the old catalog, so these rewrites are possible only before it goes. Unrecoverable rows are almost all of documents not in HEAD (345 `params_entry`, 34 events, 33 observations, 13 written citations). The one loss on a document still in HEAD: 106 `params_entry` rows of `docs/trackers/legibility-backlog.md` (legibility-scan candidates, 44 KB of params, including closed candidates and their before/after measures), which have no committed home.
+
 ## Carried from E7e-5 (the E8 list)
 
 `timemachine_full_chain` stays ignored until E8; `catalog_degraded`; `DocSource::of_members` and its `Default`; `ReadResolution` (one variant); `get_table::load_root_and_rel_path` dead refusals; `ReplayedState.seeded_from_current_row` and `status_from_current_row`; `cross_root_cites_edges: None` and `Scope::All` in `DoctorScope::new`; `scope_fallback` (bug `2026-11-29-scope-fallback-is-always-false-in-find-context-workspace`); `without_a_catalog_row` (bug `2026-11-29-without-a-catalog-row-maps-an-unknown-artifact-id-error-that`); the E8 text pass (`bundled/file-provenance.py:533`, `adapter.rs` "the old path (no served)", `derived/diff.rs` comments, `docs/TAXONOMY.md:91`, `artifact-cutover.md` history phrases); the suspect ADR `2026-11-24-the-artifact-identity-series-ends-on-the-derived-index-alone` (its anchor `ROWS_STOPPED_REMEDY` is gone).
