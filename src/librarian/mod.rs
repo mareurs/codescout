@@ -751,6 +751,41 @@ path = "/tmp/proj-b"
         }
     }
 
+    /// A server start in a machine whose catalog path already holds a file leaves it byte-identical
+    /// and puts no SQLite side file beside it (E8-4 review M3). The bytes are not a database: an
+    /// open of any kind would refuse them or rewrite them, so either shows here.
+    #[tokio::test]
+    async fn a_server_start_leaves_an_existing_catalog_file_untouched() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let workspace = tmp.path().join("workspace.toml");
+        std::fs::write(&workspace, "").unwrap();
+        let catalog = tmp.path().join("machine").join("catalog.db");
+        std::fs::create_dir_all(catalog.parent().unwrap()).unwrap();
+        let bytes = b"an operator's catalog: these bytes are only read by an export".to_vec();
+        std::fs::write(&catalog, &bytes).unwrap();
+        let env = LibrarianEnv {
+            workspace: Some(workspace),
+            db: Some(catalog.clone()),
+            cwd: Some(tmp.path().to_path_buf()),
+            ..Default::default()
+        };
+
+        let ctx = build_tool_context_with(crate::lsp::LspManager::new_arc(), &env)
+            .await
+            .expect("an empty workspace file is a valid workspace");
+
+        assert_eq!(ctx.old_catalog_path, catalog);
+        assert_eq!(
+            std::fs::read(&catalog).unwrap(),
+            bytes,
+            "a server start changed the catalog file"
+        );
+        for side in ["catalog.db-wal", "catalog.db-shm", "catalog.db-journal"] {
+            let path = catalog.with_file_name(side);
+            assert!(!path.exists(), "a server start created {}", path.display());
+        }
+    }
+
     #[test]
     fn a_malformed_workspace_file_is_not_told_to_be_created() {
         // The file exists, so "create an empty file there" would be wrong advice: the

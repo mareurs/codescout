@@ -1222,4 +1222,239 @@ mod tests {
             );
         }
     }
+
+    // ---- prefix uniqueness: the policy `doc(create)`, `doc(update)` and `rekey_prefix` run ------
+    //
+    // `create::refuse_taken_prefixes_in_index` reads the owners from the checkout's index
+    // (`prefix_owners_among`) and refuses through `refuse_taken_prefixes_among`; its own tests
+    // pin that wiring. These pin the policy over files written to a temp repository.
+
+    /// A temp repository (a `.git` directory makes it one for `lookup_git_root`) holding `files`,
+    /// and their absolute paths: the population an index of it would list.
+    fn repo_with(files: &[(&str, &str)]) -> (tempfile::TempDir, Vec<std::path::PathBuf>) {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join(".git")).unwrap();
+        let mut paths = Vec::new();
+        for (rel, text) in files {
+            let p = tmp.path().join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, text).unwrap();
+            paths.push(p);
+        }
+        (tmp, paths)
+    }
+
+    /// The refusal of `declaring` claiming `prefixes`, with the owners read from `population`
+    /// under `declaring`'s git root and each named by its stored path.
+    fn refuse_taken(
+        population: &[std::path::PathBuf],
+        declaring: &std::path::Path,
+        prefixes: &[&str],
+    ) -> Result<()> {
+        let prefixes: Vec<String> = prefixes.iter().map(|p| p.to_string()).collect();
+        if !claims_an_owned_prefix(&prefixes) {
+            return Ok(());
+        }
+        let dir = declaring.parent().unwrap();
+        let root = crate::librarian::current_project::lookup_git_root(dir)
+            .unwrap_or_else(|| dir.to_path_buf());
+        let owners = prefix_owners_among(population.iter().cloned(), &root)?;
+        refuse_taken_prefixes_among(&owners, declaring, &prefixes, &|owner| owner.to_string())
+    }
+
+    fn recoverable(err: anyhow::Error) -> (String, String) {
+        let rec = err
+            .downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
+            .expect("a refusal the caller can act on must stay recoverable");
+        (rec.message.clone(), rec.hint.clone().unwrap_or_default())
+    }
+
+    /// The whole feature in one case: a second ledger claiming a taken prefix is refused, and
+    /// the refusal names who owns it and what is free. The remedy half is asserted as SHAPE
+    /// (an owner path, a free alternative), never as prose, so rewording stays green and the
+    /// deletion of either half reds.
+    #[test]
+    fn a_prefix_another_ledger_owns_is_refused_naming_the_owner_and_a_free_alternative() {
+        let (tmp, population) = repo_with(&[(
+            "docs/trackers/recon.md",
+            "---\nkind: tracker\nentry_prefix: R\n---\n\n## R-1 — first\n",
+        )]);
+        let err = refuse_taken(
+            &population,
+            &tmp.path().join("docs/trackers/new.md"),
+            &["R"],
+        )
+        .unwrap_err();
+        let (message, hint) = recoverable(err);
+        let text = format!("{message} {hint}");
+        assert!(text.contains("recon.md"), "must name the owner: {text}");
+        assert!(
+            text.contains("`RA`") || text.contains("`RB`"),
+            "must offer a free alternative to pick instead: {text}"
+        );
+    }
+    // mutation: `refuse_taken_prefixes_among` returns Ok when a claimed prefix has an owner.
+
+    /// A suggested alternative is FREE. Load-bearing: `RA` is taken here, so a suggestion
+    /// list that skipped the ownership check would offer it, and the first test cannot see
+    /// that, since its fixture owns only `R` and every `R?` candidate is free anyway.
+    #[test]
+    fn a_suggested_alternative_is_never_itself_taken() {
+        let (tmp, population) = repo_with(&[
+            ("docs/trackers/r.md", "---\nentry_prefix: R\n---\n"),
+            ("docs/trackers/ra.md", "---\nentry_prefix: RA\n---\n"),
+        ]);
+        let err = refuse_taken(
+            &population,
+            &tmp.path().join("docs/trackers/new.md"),
+            &["R"],
+        )
+        .unwrap_err();
+        let (_, hint) = recoverable(err);
+        assert!(!hint.contains("`RA`"), "offered a taken prefix: {hint}");
+        assert!(
+            hint.contains("`RB`"),
+            "the next free one should be offered: {hint}"
+        );
+    }
+    // mutation: `free_prefix_suggestions` ignores `owners`.
+
+    /// A prefix the entry-token grammar cannot express is refused even when FREE. The `DCX`
+    /// control is load-bearing: without it, a refusal of EVERY prefix passes.
+    /// docs/issues/archive/2026-09-21-a-four-letter-entry-prefix-allocates-but-cannot-be-cited.md
+    #[test]
+    fn a_prefix_the_token_grammar_cannot_express_is_refused_even_when_free() {
+        let (tmp, population) = repo_with(&[]);
+        let new = tmp.path().join("docs/trackers/new.md");
+        for bad in ["DCTX", "r"] {
+            let (message, hint) = recoverable(refuse_taken(&population, &new, &[bad]).unwrap_err());
+            assert!(message.contains(bad), "must name `{bad}`: {message}");
+            if bad == "DCTX" {
+                assert!(
+                    hint.contains("`DCA`"),
+                    "must offer a citable alternative: {hint}"
+                );
+            } else {
+                // Uppercased before suggesting: `rA` would be a second uncitable prefix.
+                assert!(hint.contains("`RA`"), "must suggest uppercase: {hint}");
+            }
+        }
+        refuse_taken(&population, &new, &["DCX"])
+            .expect("a free three-letter prefix is citable and must pass");
+    }
+    // mutation: drop the `uncitable` refusal.
+
+    /// Re-declaring your OWN prefix is not a conflict: `doc(update)` rewrites the whole `extra`
+    /// value, so a ledger touching an unrelated key re-sends its own declaration.
+    #[test]
+    fn a_ledger_re_declaring_its_own_prefix_is_not_a_conflict() {
+        let (tmp, population) = repo_with(&[(
+            "docs/trackers/recon.md",
+            "---\nkind: tracker\nentry_prefix: R\n---\n",
+        )]);
+        refuse_taken(
+            &population,
+            &tmp.path().join("docs/trackers/recon.md"),
+            &["R"],
+        )
+        .expect("the owner re-declaring its own prefix must pass");
+    }
+    // mutation: count `declaring` among the other owners.
+
+    /// The owner is recognized under any spelling of its path that `RepoPath` maps onto the
+    /// stored one. On Linux `trackers\recon.md` is ONE filename component, so this path names no
+    /// real file: it is only a second spelling of the stored path, which is what `declaring` is
+    /// on Windows (`C:\…\docs/trackers/recon.md`).
+    /// docs/issues/archive/2026-09-24-prefix-owner-check-compares-path-spellings-as-text.md
+    #[test]
+    fn the_owner_is_recognized_under_a_backslash_spelling_of_its_own_path() {
+        let (tmp, population) = repo_with(&[(
+            "docs/trackers/recon.md",
+            "---\nkind: tracker\nentry_prefix: R\n---\n",
+        )]);
+        refuse_taken(
+            &population,
+            // Load-bearing: the last separator is a BACKSLASH. With `/` this is the
+            // byte-identical spelling and the test passes whether or not `me` is normalized.
+            &tmp.path().join("docs").join("trackers\\recon.md"),
+            &["R"],
+        )
+        .expect("a second spelling of the owner's own path must not read as another owner");
+    }
+    // mutation: compare `declaring.to_string_lossy()` instead of `RepoPath::from(declaring)`.
+
+    /// The one shared family. Load-bearing: the declarer here would be refused for `R` in the
+    /// same call if the exemption were a blanket "allow everything", so the case pins that the
+    /// exemption is F/W and nothing wider.
+    #[test]
+    fn the_session_log_family_is_shared_and_nothing_else_is() {
+        let (tmp, population) = repo_with(&[
+            (
+                "docs/trackers/a-session-log.md",
+                "---\nentry_prefix: [F, W]\n---\n",
+            ),
+            ("docs/trackers/recon.md", "---\nentry_prefix: R\n---\n"),
+        ]);
+        let new = tmp.path().join("docs/trackers/b-session-log.md");
+        refuse_taken(&population, &new, &["F", "W"])
+            .expect("every session log declares F and W, cited qualified by stem");
+        assert!(
+            refuse_taken(&population, &new, &["F", "W", "R"]).is_err(),
+            "the exemption covers F and W only"
+        );
+    }
+    // mutation: `SHARED_ENTRY_PREFIXES` check skipped in `refuse_taken_prefixes_among`.
+
+    /// An `external_prefix` declaration owns its prefix exactly as a ledger does: a ledger
+    /// declaring `entry_prefix: TC` would make `TC` known to the resolver and turn every
+    /// citation of the benchmark's ids dangling.
+    #[test]
+    fn an_external_namespace_owns_its_prefix() {
+        let (tmp, population) = repo_with(&[(
+            "docs/trackers/benchmark.md",
+            "---\nexternal_prefix:\n  TC: scripts/tc-suites/legacy-natural.json\n---\n",
+        )]);
+        assert!(refuse_taken(
+            &population,
+            &tmp.path().join("docs/trackers/new.md"),
+            &["TC"],
+        )
+        .is_err());
+    }
+    // mutation: `claimed_prefixes` drops the `external_prefix` half.
+
+    /// Status is ignored: an archived ledger's namespace is still bound by every citation of its
+    /// entries, so reusing it captures them. Pinned against an "active documents only"
+    /// optimisation that would read as harmless.
+    #[test]
+    fn an_archived_ledger_still_owns_its_prefix() {
+        let (tmp, population) = repo_with(&[(
+            "docs/trackers/archive/old.md",
+            "---\nkind: tracker\nstatus: archived\nentry_prefix: U\n---\n",
+        )]);
+        assert!(refuse_taken(
+            &population,
+            &tmp.path().join("docs/trackers/new.md"),
+            &["U"],
+        )
+        .is_err());
+    }
+
+    /// Ownership is per REPOSITORY: bare citations resolve inside one repository, and a
+    /// cross-repository citation is qualified (`<repo>:<TOKEN>`). Load-bearing: the two temp
+    /// repositories are SIBLINGS, so neither path is a prefix of the other.
+    #[test]
+    fn a_ledger_in_another_repository_does_not_own_the_prefix_here() {
+        let (_other, population) =
+            repo_with(&[("docs/trackers/recon.md", "---\nentry_prefix: R\n---\n")]);
+        let here = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(here.path().join(".git")).unwrap();
+        refuse_taken(
+            &population,
+            &here.path().join("docs/trackers/new.md"),
+            &["R"],
+        )
+        .expect("a prefix owned in a sibling repository is free here");
+    }
+    // mutation: drop the `path.starts_with(root)` filter in `prefix_owners_among`.
 }

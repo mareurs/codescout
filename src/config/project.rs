@@ -1589,6 +1589,26 @@ fetch_timeout_secs = 120
         assert_eq!(config.project.languages, vec!["rust".to_string()]);
     }
 
+    /// `[librarian] chunk_grain` and `[ignored_paths] force_include` are read by nothing, and a
+    /// `project.toml` that still sets them loads: neither section denies unknown fields. The
+    /// neighbouring keys of both sections still land, so the keys were skipped, not the sections.
+    #[test]
+    fn a_project_file_with_the_removed_keys_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        std::fs::write(
+            dir.path().join(".codescout/project.toml"),
+            "[project]\nname = \"old\"\n\n[librarian]\nchunk_grain = false\ndoc_over_mcp = false\n\n\
+             [ignored_paths]\nforce_include = [\"x\"]\npatterns = [\"gen\"]\n",
+        )
+        .unwrap();
+        let config = ProjectConfig::load_or_default(dir.path())
+            .expect("a project.toml with the removed keys must still load");
+        assert_eq!(config.project.name, "old");
+        assert!(!config.librarian.doc_over_mcp);
+        assert_eq!(config.ignored_paths.patterns, vec!["gen".to_string()]);
+    }
+
     #[test]
     fn doc_over_mcp_defaults_to_true_and_reads_false_from_the_librarian_section() {
         // No section, an empty section and a section with another key all leave `doc` advertised:

@@ -444,5 +444,90 @@ mod tests {
         );
     }
 
+    /// The ledger of the `entry_text` tests: a declared prefix and an anchor, no mark yet.
+    const LEDGER: &str = "---\nkind: tracker\nentry_prefix: F\n---\n\n# Ledger\n\n\
+                          ## Template for new entries\n\nboilerplate\n";
+
+    fn pending(title: &str, anchor: &str) -> PendingSection {
+        PendingSection {
+            title: title.to_string(),
+            body: "prose".to_string(),
+            anchor_heading: anchor.to_string(),
+            index_row: None,
+        }
+    }
+
+    /// One string carries the mark and the section, so one file write lands both.
+    #[test]
+    fn entry_text_carries_the_mark_and_the_section() {
+        let section = pending("first", "## Template for new entries");
+        let text = entry_text(LEDGER, "l", "F", 1, Some(&section), true, "test").unwrap();
+        assert!(text.contains("entry_high_water_F: 1"), "{text}");
+        assert_eq!(text.matches("## F-1 — first").count(), 1, "{text}");
+    }
+
+    /// The committed mark is `max(mark, num)`: an entry numbered below the mark leaves it.
+    #[test]
+    fn entry_text_never_moves_the_mark_down() {
+        let doc = "---\nkind: tracker\nentry_prefix: F\nentry_high_water_F: 9\n---\n\n# Ledger\n\n\
+                   ## Template for new entries\n\nboilerplate\n";
+        let section = pending("first", "## Template for new entries");
+        let text = entry_text(doc, "l", "F", 4, Some(&section), true, "test").unwrap();
+        assert!(text.contains("entry_high_water_F: 9"), "{text}");
+        assert!(!text.contains("entry_high_water_F: 4"), "{text}");
+    }
+    // mutation: write `num` instead of `max(mark, num)`.
+
+    /// Without `write_mark` the frontmatter is left byte-identical, and a file with no
+    /// frontmatter block still takes the section.
+    #[test]
+    fn entry_text_without_the_mark_leaves_the_frontmatter_alone() {
+        let bare = "# Q\n\n## Template\n";
+        let text = entry_text(
+            bare,
+            "l",
+            "F",
+            1,
+            Some(&pending("first", "## Template")),
+            false,
+            "test",
+        )
+        .expect("a file without frontmatter takes a section when no mark is asked for");
+        assert!(text.contains("## F-1 — first"), "{text}");
+        assert!(!text.contains("entry_high_water"), "{text}");
+
+        let section = pending("first", "## Template for new entries");
+        let text = entry_text(LEDGER, "l", "F", 1, Some(&section), false, "test").unwrap();
+        assert!(
+            text.starts_with("---\nkind: tracker\nentry_prefix: F\n---\n"),
+            "{text}"
+        );
+        assert!(!text.contains("entry_high_water"), "{text}");
+    }
+    // mutation: ignore `write_mark`.
+
+    /// A committed mark needs a frontmatter block to live in: a file without one is refused, and
+    /// the hint names the fix.
+    #[test]
+    fn entry_text_refuses_the_mark_in_a_file_without_frontmatter() {
+        let err = entry_text(
+            "# Q\n\n## Template\n",
+            "l",
+            "F",
+            1,
+            Some(&pending("first", "## Template")),
+            true,
+            "test",
+        )
+        .expect_err("a committed mark needs a frontmatter block to live in");
+        let hint = err
+            .downcast_ref::<LibrarianRecoverableError>()
+            .expect("must be the librarian RecoverableError, so this routes isError:false")
+            .hint
+            .clone()
+            .unwrap_or_default();
+        assert!(hint.contains("frontmatter block"), "the hint names the fix");
+    }
+
     // mutation: compare titles only → the third assertion red.
 }
