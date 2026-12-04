@@ -191,8 +191,10 @@ fn patch_changes_frontmatter(patch: &UpdatePatch) -> bool {
 /// [`crate::librarian::frontmatter::rewrite_frontmatter_normalizing`]" — whenever
 /// a splice cannot express the patch:
 ///
-/// - `owners`/`tags` are sequences and `extra` is a map, so none of them has a
-///   single line to replace;
+/// - `owners` and `tags` are first-class fields that the splice does not read back, so they
+///   always fall back;
+/// - an `extra` key is spliced as a list or a map (`splice_value_key`) or as a string line; a
+///   number or a boolean, or a key whose old value the splice cannot bound, falls back;
 /// - a targeted key is absent from the block, so there is no line to splice and
 ///   writing the field at all requires re-emitting;
 /// - the value carries a newline, which cannot be one line
@@ -202,7 +204,7 @@ fn patch_changes_frontmatter(patch: &UpdatePatch) -> bool {
 /// the *common* single-scalar patch stops reformatting a hand-authored file — it
 /// does not replace the serializer. BL-36.
 fn try_preserving_frontmatter_patch(doc: &str, patch: &UpdatePatch) -> Option<String> {
-    if patch.owners.is_some() || patch.tags.is_some() || patch.extra.is_some() {
+    if patch.owners.is_some() || patch.tags.is_some() {
         return None;
     }
     let mut out = doc.to_string();
@@ -218,6 +220,19 @@ fn try_preserving_frontmatter_patch(doc: &str, patch: &UpdatePatch) -> Option<St
         // partial one would leave the block half-spliced and half-stale, which is
         // worse than one honest re-serialization.
         out = crate::librarian::frontmatter::replace_scalar_line(&out, key, value)?;
+        spliced = true;
+    }
+    // Each `extra` key is written in its own block: a list or a map (or `null`, which removes the
+    // key) through `splice_value_key`, a string through its own line. A number, a boolean or a key
+    // the splice cannot bound makes the whole patch fall back, like a missing scalar line does.
+    for (key, value) in patch.extra.iter().flatten() {
+        out = match value {
+            Value::String(s) => crate::librarian::frontmatter::replace_scalar_line(&out, key, s)?,
+            Value::Array(_) | Value::Object(_) | Value::Null => {
+                crate::librarian::frontmatter::splice_value_key(&out, key, value)?
+            }
+            _ => return None,
+        };
         spliced = true;
     }
     spliced.then_some(out)
@@ -1864,6 +1879,69 @@ text
         assert_eq!(
             actual, expected,
             "only the `status:` line may change — every other byte is the author's"
+        );
+    }
+
+    /// The same promise for `patch.extra`: a list or a map under one key is written in that key's
+    /// own block, and the rest of the hand-authored frontmatter keeps its bytes (the flow list, the
+    /// `{Placeholder}`, the explicit null, the key order). `add --kind memory` reaches the door
+    /// through this patch for the readme of a box, so a hand-written readme came back reflowed.
+    #[tokio::test]
+    async fn patching_extra_with_a_map_and_a_list_leaves_every_other_frontmatter_byte_alone() {
+        let tmp = TempDir::new().unwrap();
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let v = crate::librarian::tools::create::call(
+            &ctx,
+            serde_json::json!({
+                "repo": "r", "rel_path": "hand.md",
+                "kind": "spec", "title": "T", "body": "b"
+            }),
+        )
+        .await
+        .unwrap();
+        let id = made_id(&ctx, &v);
+
+        let hostile = format!(
+            r#"---
+id: {id}
+kind: spec
+status: draft
+title: "Hand Authored"
+tags: [alpha, beta]
+created: {{YYYY-MM-DD}}
+owner: marius
+topic: null
+nested:
+    deep: value
+---
+
+# Body
+
+text
+"#
+        );
+        let path = tmp.path().join("hand.md");
+        std::fs::write(&path, &hostile).unwrap();
+
+        call(
+            &ctx,
+            serde_json::json!({"id": id, "patch": {"extra": {
+                "nested": {"deep": "changed"},
+                "labels": ["x", "z"],
+            }}}),
+        )
+        .await
+        .unwrap();
+
+        // `nested:` is rendered again in place (two-space indent); `labels:` is new and goes above
+        // the closing delimiter. Every other byte is the author's.
+        let expected = hostile
+            .replace("nested:\n    deep: value\n", "nested:\n  deep: changed\n")
+            .replace("\n---\n\n# Body", "\nlabels:\n- x\n- z\n---\n\n# Body");
+        let actual = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            actual, expected,
+            "only the `nested:` and `labels:` blocks may change"
         );
     }
 
