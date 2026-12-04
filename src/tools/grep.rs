@@ -831,10 +831,13 @@ fn requested_limit(input: &Value) -> usize {
     if let Some(limit) = optional_u64_param(input, "limit") {
         return limit as usize;
     }
-    match optional_u64_param(input, "head_limit") {
-        Some(n) if n > 0 => n as usize,
-        _ => 50,
-    }
+    // `max_results` is the name an agent guesses for the cap (it is the name of the field inside
+    // `OutputGuard`); it means the same as `head_limit`.
+    ["head_limit", "max_results"]
+        .iter()
+        .filter_map(|key| optional_u64_param(input, key))
+        .find(|&n| n > 0)
+        .map_or(50, |n| n as usize)
 }
 
 /// Refuse the native-Grep keys that `grep` cannot honour AND that change the answer.
@@ -2784,6 +2787,40 @@ mod tests {
             7,
             "limit wins over head_limit, got: {both}"
         );
+    }
+
+    /// `max_results` is what an agent guesses for the cap. It was dropped without a word, so
+    /// `max_results: 4` returned the default 50 lines.
+    #[tokio::test]
+    async fn max_results_caps_the_result_like_head_limit() {
+        use serde_json::json;
+        let dir = tempdir().unwrap();
+        let many: String = (0..60).map(|i| format!("target_{i}\n")).collect();
+        std::fs::write(dir.path().join("hot.txt"), many).unwrap();
+        let path = dir.path().to_str().unwrap();
+        let ctx = test_ctx().await;
+
+        let small = Grep
+            .call(
+                json!({"pattern": "target_", "path": path, "max_results": 4}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            shown_lines(&small),
+            4,
+            "max_results 4 must cap at 4: {small}"
+        );
+
+        let both = Grep
+            .call(
+                json!({"pattern": "target_", "path": path, "limit": 7, "max_results": 30}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(shown_lines(&both), 7, "limit wins over max_results: {both}");
     }
 
     /// The buffer path reads the cap through the same helper.
