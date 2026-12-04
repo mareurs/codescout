@@ -8978,6 +8978,14 @@ async fn the_workspace_response_carries_the_embedding_choice_and_the_commit_line
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     setup_workspace_dirs(root);
+    // The commit line exists only for the root of a git repository (the opt-in reads the
+    // `.gitignore` there), so the workspace is one.
+    assert!(std::process::Command::new("git")
+        .args(["init", "-q", "-b", "main"])
+        .current_dir(root)
+        .status()
+        .unwrap()
+        .success());
     let ctx = project_ctx_at(root).await;
     let content = onboarding_own_blocks(json!({}), &ctx).await.unwrap();
     assert_eq!(content.len(), 1);

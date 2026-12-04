@@ -1564,8 +1564,24 @@ fn gitignore_lines() -> Vec<String> {
 /// derived-index line must match exactly (that is what the opt-in reads at `HEAD`); a lock line also
 /// counts as present in its unrooted spelling. Returns the commit line when the file changed and
 /// `Ok(None)` when nothing was missing; `Err` says why the file could not be updated. Never commits.
+///
+/// Only the root of a git repository is written: the opt-in reads the `.gitignore` at the repository
+/// root and never searches upward (`guard::opted_in`), so a project below that root, or one outside
+/// any repository, gets `Err` and no file.
 fn ensure_gitignore_lines(root: &std::path::Path) -> Result<Option<String>, String> {
     use crate::memory::RootGitignore;
+    if git2::Repository::open(root).is_err() {
+        return Err(match git2::Repository::discover(root) {
+            Ok(repo) => format!(
+                "this project is inside a repository whose root is {}, and the derived-index opt-in \
+                 reads that root's .gitignore, not this directory's: put the lines there",
+                repo.workdir().unwrap_or_else(|| repo.path()).display()
+            ),
+            Err(_) => "this directory is not inside a git repository, so there is no opt-in to \
+                       write"
+                .to_string(),
+        });
+    }
     let lines = gitignore_lines();
     let wanted: Vec<&str> = lines.iter().map(String::as_str).collect();
     let present = |l: &str, want: &str| {
@@ -2112,6 +2128,48 @@ mod tests {
         let e = fresh_repo();
         std::fs::create_dir(e.path().join(".gitignore")).unwrap();
         assert!(ensure_gitignore_lines(e.path()).is_err());
+    }
+
+    /// The opt-in reads the `.gitignore` at the repository root and never searches upward, so a
+    /// project below that root writes nothing and is told where the lines go.
+    #[test]
+    fn a_project_below_the_git_root_writes_no_gitignore_and_names_the_root() {
+        let repo = fresh_repo();
+        let member = repo.path().join("member");
+        std::fs::create_dir(&member).unwrap();
+        let why = ensure_gitignore_lines(&member).unwrap_err();
+        assert!(why.contains("repository whose root is"), "{why}");
+        assert!(why.contains(&*repo.path().to_string_lossy()), "{why}");
+        assert!(!member.join(".gitignore").exists());
+        assert!(!repo.path().join(".gitignore").exists());
+    }
+
+    #[test]
+    fn a_project_outside_any_repository_writes_no_gitignore_and_no_commit_line() {
+        let d = tempfile::tempdir().unwrap();
+        // The case under test is "no repository above": a `.git` in a parent of the temp dir
+        // (the known `/tmp` case) is an environment fault and must fail here, not skip.
+        assert!(
+            git2::Repository::discover(d.path()).is_err(),
+            "the temp dir sits below a git repository"
+        );
+        let why = ensure_gitignore_lines(d.path()).unwrap_err();
+        assert!(why.contains("not inside a git repository"), "{why}");
+        assert!(!d.path().join(".gitignore").exists());
+    }
+
+    #[tokio::test]
+    async fn onboarding_a_member_proposes_no_commit_line() {
+        let repo = fresh_repo();
+        let member = repo.path().join("member");
+        std::fs::create_dir(&member).unwrap();
+        let member = member.canonicalize().unwrap();
+        let ctx = project_ctx(&member).await;
+        let out = Onboarding.call(json!({}), &ctx).await.unwrap();
+        assert!(out["gitignore_commit"].is_null(), "{out}");
+        let note = out["gitignore_note"].as_str().expect("said");
+        assert!(note.contains(".gitignore was not updated"), "{note}");
+        assert!(note.contains("repository whose root is"), "{note}");
     }
 
     #[cfg(unix)]
