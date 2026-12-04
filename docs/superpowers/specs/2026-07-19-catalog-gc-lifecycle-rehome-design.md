@@ -1,7 +1,7 @@
 ---
 anchors:
 - src/librarian/catalog/gc.rs#reconcile_missing_since sha256:ef1d9ecc5bf403e3ecc0b185c17b2c25c77dd58d172bf73fe09deef99e4d1d77
-- src/librarian/catalog/gc.rs#maybe_reconcile sha256:097315ee66e0e16264d820ff8125f97e10c47fea4c134e1c065ff87f37d74d92
+- src/librarian/catalog/gc.rs#reconcile_if_due sha256:a5157d22098809e7cb6b22ef67434d203444eb33b253d17f705467d2ce633126
 - src/librarian/catalog/gc.rs#detect_move_candidates sha256:90a66fcd4f941e6e0212b79a90e9752b5d11179bbece6a3728b11dfb9405ed06
 - src/librarian/catalog/gc.rs#plan_rehome sha256:7253a5dc6d91ceaeda5b40468004b8084a6186654391c7138471f1e2e1dc5865
 - src/librarian/catalog/gc.rs#apply_rehome sha256:836017c173779247444c42c7e725f31ab2fb52203df03abb4cdee9f0ddb62202
