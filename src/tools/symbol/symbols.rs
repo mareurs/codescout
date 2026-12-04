@@ -350,7 +350,11 @@ impl Tool for Symbols {
         let mut unread_by_lsp: Vec<Unread> = Vec::new();
         // Branch A's cut notice, when its wall-clock budget ran out.
         let mut search_cut: Option<String> = None;
+        // Whether this search was confined to a path or glob: only then can a zero be a true
+        // answer about the path and a wrong guess about where the name lives.
+        let mut path_restricted = false;
         if let Some(rel) = get_path_param(&input, false)? {
+            path_restricted = true;
             let budget = std::time::Duration::from_millis(
                 optional_u64_param(&input, "time_budget_ms")
                     .unwrap_or(DEFAULT_RESTRICTED_SEARCH_BUDGET_MS),
@@ -448,6 +452,29 @@ impl Tool for Symbols {
             (Some(cut), None) => Some(cut),
             (None, zero) => zero,
         };
+        // A zero that is TRUE for the path still reads as "no such symbol". When the files were all
+        // read and none holds the name, say where it does live: 75 of 229 bare zeros mined from
+        // `usage.db` were followed within 180 s by a call that found the same name elsewhere. It is
+        // a pointer, never a completeness warning: nothing here went unread.
+        if result["total"].as_u64() == Some(0)
+            && path_restricted
+            && warning.is_none()
+            && scope.includes_project()
+        {
+            if let Some(found) = found_elsewhere(
+                ctx,
+                &root,
+                &pattern_lower,
+                name_ok.as_ref(),
+                kind_filter,
+                &scope,
+                search_pool_cap,
+            )
+            .await
+            {
+                result["found_elsewhere"] = found;
+            }
+        }
         if let Some(w) = warning {
             result["completeness_warning"] = json!(w);
         }
@@ -682,6 +709,55 @@ async fn search_files_restricted(
         );
     }
     Ok(RestrictedSearch { unread, cut })
+}
+
+/// How long the best-effort "where does the name live" search may run after a path-restricted
+/// zero. A cold server or a large tree must not turn a quick zero into a slow one.
+// cap-class: NOT_A_CAP — bound on a best-effort pointer's time; running out only drops the pointer, never an answer
+const FOUND_ELSEWHERE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Where the name lives, for a zero under a path: a project-wide search with the same predicate,
+/// bounded by [`FOUND_ELSEWHERE_TIMEOUT`]. `None` when nothing matches, when the search fails, or
+/// when it runs out of time: the pointer is a courtesy and a failure leaves the bare zero as it was.
+async fn found_elsewhere(
+    ctx: &ToolContext,
+    root: &std::path::Path,
+    pattern_lower: &str,
+    name_ok: &(dyn Fn(&SymbolInfo) -> bool + Send + Sync),
+    kind_filter: Option<&str>,
+    scope: &crate::library::scope::Scope,
+    search_pool_cap: usize,
+) -> Option<Value> {
+    let mut matches: Vec<Value> = Vec::new();
+    let mut audit = WalkAudit::default();
+    let search = search_project_symbols(
+        ctx,
+        root,
+        pattern_lower,
+        name_ok,
+        kind_filter,
+        scope,
+        false,
+        0,
+        search_pool_cap,
+        &mut matches,
+        &mut audit,
+    );
+    tokio::time::timeout(FOUND_ELSEWHERE_TIMEOUT, search)
+        .await
+        .ok()?
+        .ok()?;
+    if matches.is_empty() {
+        return None;
+    }
+    let (files, omitted) = build_by_file(&matches);
+    Some(json!({
+        "files": files
+            .iter()
+            .map(|(file, count)| json!({ "file": file, "count": count }))
+            .collect::<Vec<_>>(),
+        "files_omitted": omitted,
+    }))
 }
 
 /// The cause of an unread-files warning, for `usage.db`. Mirrors the advice in

@@ -124,6 +124,32 @@ pub fn format_search_symbols(val: &Value) -> String {
 
     if symbols.is_empty() {
         let mut out = "0 matches".to_string();
+        // A zero that is true for the path, with the name found elsewhere in the project.
+        if let Some(files) = val["found_elsewhere"]["files"].as_array() {
+            let list = files
+                .iter()
+                .filter_map(|f| {
+                    Some(format!(
+                        "{} ({})",
+                        f["file"].as_str()?,
+                        f["count"].as_u64()?
+                    ))
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let more = val["found_elsewhere"]["files_omitted"]
+                .as_u64()
+                .unwrap_or(0);
+            let more = if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            };
+            out.push_str(&format!(
+                "\n\nnote: nothing under this path, but the name matches in {list}{more}. \
+                 Search without `path` to see them."
+            ));
+        }
         if let Some(w) = warning {
             out.push_str("\n\nwarning: ");
             out.push_str(w);
