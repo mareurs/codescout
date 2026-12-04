@@ -144,6 +144,10 @@ fn id_of(path: &str) -> String {
 /// The old catalog's frozen schema, the one file that defines an old catalog for the tests.
 const OLD_CATALOG_SCHEMA: &str = include_str!("fixtures/old-catalog-schema.sql");
 
+/// The old catalog's `vec0` table and its trigger, which every operator's catalog holds. Applied
+/// after [`OLD_CATALOG_SCHEMA`] in a connection opened after `vec0` is registered.
+const OLD_CATALOG_VEC: &str = include_str!("fixtures/old-catalog-vec.sql");
+
 /// An `artifact` row at `<OLD_ROOT>/<path>`: kind `doc`, status `active`, no title, no owners or
 /// tags, every time 0, an empty hash, confidence 1.0.
 fn insert_artifact(conn: &rusqlite::Connection, path: &str) {
@@ -183,12 +187,16 @@ fn insert_note(conn: &rusqlite::Connection, id: &str, path: &str, text: &str) {
     .unwrap();
 }
 
-/// The old catalog: the frozen schema, filled by raw SQL, closed, and left as one plain file.
+/// The old catalog: the frozen schema and its `vec0` table, filled by raw SQL, closed, and left as
+/// one plain file. This process registers `vec0` to create the table; the `codescout` binary that
+/// reads the file never does, as on an operator's machine.
 fn make_old_catalog(db: &Path) {
     {
+        codescout::sqlite_vec_ext::register();
         let conn = rusqlite::Connection::open(db).unwrap();
         conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
         conn.execute_batch(OLD_CATALOG_SCHEMA).unwrap();
+        conn.execute_batch(OLD_CATALOG_VEC).unwrap();
         for path in [
             "docs/ledger.md",
             "docs/log.md",
@@ -601,4 +609,95 @@ fn the_cutover_exports_every_class_and_leaves_the_old_catalog_unchanged() {
         0,
         "no citation of shared.md is malformed"
     );
+}
+
+/// `derive-shadow --json` over `root`, with the old rows mapped by `--old-root`. Returns the exit
+/// code and the JSON it printed.
+fn derive_shadow(root: &Path, db: &Path) -> (Option<i32>, serde_json::Value) {
+    let out = Command::new(env!("CARGO_BIN_EXE_codescout"))
+        .arg("derive-shadow")
+        .arg("--project")
+        .arg(root)
+        .arg("--old-root")
+        .arg(OLD_ROOT)
+        .arg("--old-db")
+        .arg(db)
+        .arg("--json")
+        .env_remove("LIBRARIAN_DB")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let json = serde_json::from_str(text.trim()).unwrap_or_else(|e| {
+        panic!(
+            "derive-shadow: {e}\n{text}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
+    (out.status.code(), json)
+}
+
+/// Every way the binary opens an old catalog reads a file that holds the `vec0` table and its
+/// trigger, as an operator's catalog does, though the binary never registers `vec0`: an idle file
+/// is opened immutable (`cutover plan`, `derive-shadow`); a WAL file a process holds open is read
+/// through a `VACUUM INTO` snapshot (`cutover plan`) or a read-only connection (`derive-shadow`).
+/// `trackers apply` opens through the same `load_and_plan` as `cutover plan`.
+// mutation: make a reader prepare a statement on `artifact_vec_v2`, or walk its schema (each open
+// fails with `no such module: vec0`).
+#[test]
+fn every_open_of_the_old_catalog_reads_a_file_holding_the_vec0_table() {
+    let repo = tempfile::Builder::new()
+        .prefix("cutover-vec-")
+        .tempdir()
+        .unwrap();
+    let root = std::fs::canonicalize(repo.path()).unwrap();
+    make_repo(&root);
+    let catalog_dir = tempfile::tempdir().unwrap();
+    let catalog_dir = std::fs::canonicalize(catalog_dir.path()).unwrap();
+    let db = catalog_dir.join("catalog.db");
+    make_old_catalog(&db);
+    {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        let vec_objects: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE name IN \
+                 ('artifact_vec_v2', 'artifact_vec_v2_cascade_delete')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            vec_objects, 2,
+            "precondition: the vec0 table and its trigger"
+        );
+    }
+
+    // An idle file: opened immutable.
+    assert_eq!(run(&root, &db, "plan", 0)["phase"], "plan");
+    let (code, shadow) = derive_shadow(&root, &db);
+    assert_eq!(code, Some(0), "{shadow}");
+    assert_eq!(shadow["compared"], true, "{shadow}");
+
+    // A WAL file a process holds open, with a row only in the `-wal`.
+    let holder = rusqlite::Connection::open(&db).unwrap();
+    holder.pragma_update(None, "journal_mode", "WAL").unwrap();
+    holder.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
+    insert_note(&holder, "ev-held", "docs/log.md", "written while held open");
+    for suffix in ["-wal", "-shm"] {
+        let mut side = db.as_os_str().to_owned();
+        side.push(suffix);
+        assert!(PathBuf::from(side).exists(), "precondition: {suffix}");
+    }
+    let planned = run(&root, &db, "plan", 0);
+    assert_eq!(planned["phase"], "plan");
+    assert_eq!(
+        planned["population"]["event:note"], 4,
+        "the snapshot holds the row in the -wal: {planned:#}"
+    );
+    let (code, shadow) = derive_shadow(&root, &db);
+    assert_eq!(code, Some(0), "{shadow}");
+    assert_eq!(shadow["compared"], true, "{shadow}");
+    drop(holder);
 }

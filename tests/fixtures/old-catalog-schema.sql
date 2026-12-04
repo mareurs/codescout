@@ -1,13 +1,20 @@
--- The old catalog's schema, FROZEN. It is the shape a current old catalog file has: the tables
--- and columns that `src/librarian/catalog/schema.sql` declared plus those its migrations added
--- (v4-v14), read from `sqlite_master` of a freshly opened catalog on 2026-12-04. Left out: the
--- sqlite-vec table `artifact_vec_v2` (with its shadow tables) and its trigger
--- `artifact_vec_v2_cascade_delete`. A current catalog has no audit trigger.
+-- The old catalog's schema, FROZEN. It is the `sqlite_master` of an old catalog that
+-- `Catalog::open` created fresh and migrated to v14, read on 2026-12-04: the tables and columns
+-- that `src/librarian/catalog/schema.sql` declared plus those its migrations added (v4-v14).
+-- A real operator's file can hold more, and no reader reads it: a file migrated through v6 also
+-- has the indexes `idx_artifact_abs_path` and `idx_commits_git_root`; a file an older build
+-- opened may hold `catalog_audit` and its `audit_*` triggers.
 --
--- No code migrates to or from it. The test fixture `librarian::old_fixture::OldFixture` and
--- `tests/cli_cutover.rs` apply it to build an old catalog; the readers of an old catalog
--- (`derived::old_catalog`, `cutover::old_rows`, `doctor fix=export_augmentations`) are tested
--- against it. It dies with `src/librarian/cutover/` in E8-6.
+-- Left out of this file: the sqlite-vec table `artifact_vec_v2` and its trigger
+-- `artifact_vec_v2_cascade_delete`, which every catalog `Catalog::open` made holds. They need
+-- `vec0` registered, so they are in `old-catalog-vec.sql`, which only `tests/cli_cutover.rs`
+-- applies (it registers `vec0`; the `codescout` binary it runs never does). The in-crate
+-- `OldFixture` opens its database without `vec0` and applies this file alone.
+--
+-- No code migrates to or from it. `librarian::old_fixture::OldFixture` and `tests/cli_cutover.rs`
+-- apply it to build an old catalog; the readers of an old catalog (`derived::old_catalog`,
+-- `cutover::old_rows`, `doctor fix=export_augmentations`) are tested against it. It dies with
+-- `src/librarian/cutover/` in E8-6.
 
 CREATE TABLE artifact (
   id              TEXT PRIMARY KEY,
