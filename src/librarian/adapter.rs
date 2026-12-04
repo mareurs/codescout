@@ -556,6 +556,7 @@ impl LibrarianAdapter {
 
         LibToolContext {
             catalog: Arc::clone(&self.ctx.catalog),
+            old_catalog_path: self.ctx.old_catalog_path.clone(),
             workspace,
             rules: Arc::clone(&self.ctx.rules),
             embedding: self.ctx.embedding.clone(),

@@ -24,45 +24,57 @@ use tempfile::TempDir;
 
 const VICTIM: &str = "---\nkind: spec\nstatus: draft\ntitle: T\n---\n\nbody\n";
 
-fn mk_ctx(root: &Path) -> ToolContext {
-    TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_root(Root {
-            name: "r".into(),
-            path: root.to_path_buf(),
-        })
-        .build()
-}
-
 fn md_rules() -> Vec<crate::librarian::classify::CompiledRule> {
     crate::librarian::classify::load_rules("[[rule]]\nglob = \"**/*.md\"\nkind = \"doc\"\n")
         .unwrap()
 }
 
-/// A project root holding `outward.md`, catalogued while it was a regular file and THEN replaced
-/// by a link to a document in a SEPARATE directory: how such a row exists since the walk stopped
-/// cataloguing outward links (the read door refuses them; a pulled commit can still turn a
-/// catalogued file into one). Returns the temp dirs (kept alive), the victim path, and the link's
-/// artifact id.
-fn catalogued_outward_link(victim_text: &str) -> (TempDir, TempDir, ToolContext, PathBuf, String) {
+/// A project root holding `outward.md`, catalogued (with an augmentation) in an old catalog while
+/// it was a regular file and THEN replaced by a link to a document in a SEPARATE directory: how
+/// such a row exists since the walk stopped cataloguing outward links (the read door refuses them;
+/// a pulled commit can still turn a catalogued file into one). The context reads that old catalog
+/// (`old_catalog_path`). Returns the temp dirs (kept alive: outside, root, the old catalog's), the
+/// context and the victim path.
+fn catalogued_outward_link(victim_text: &str) -> (TempDir, TempDir, TempDir, ToolContext, PathBuf) {
     let outside = tempfile::tempdir().unwrap();
     let victim = outside.path().join("elsewhere.md");
     std::fs::write(&victim, victim_text).unwrap();
     let root = tempfile::tempdir().unwrap();
     let link = root.path().join("outward.md");
     std::fs::write(&link, victim_text).unwrap();
-    let ctx = mk_ctx(root.path());
-    let added = crate::librarian::tools::testfixture::seed_indexed_rows(
-        &ctx.catalog.lock(),
-        &md_rules(),
-        root.path(),
-    );
-    // The precondition the whole file rests on: the row exists before the swap.
-    assert_eq!(added, 1, "the regular file must have a row");
+    let id = crate::librarian::ids::artifact_id_from_abs(&link);
+    let (machine, old) = crate::librarian::tools::testfixture::old_catalog_seeded(|cat| {
+        let added =
+            crate::librarian::tools::testfixture::seed_indexed_rows(cat, &md_rules(), root.path());
+        // The precondition the whole file rests on: the row exists before the swap.
+        assert_eq!(added, 1, "the regular file must have a row");
+        assert!(artifact::get(cat, &id).unwrap().is_some());
+        crate::librarian::catalog::augmentation::upsert(
+            cat,
+            &crate::librarian::catalog::augmentation::AugmentationRow {
+                artifact_id: id.clone(),
+                prompt: "p".into(),
+                params: "{}".into(),
+                created_at: "2026-08-01T00:00:00Z".into(),
+                updated_at: "2026-08-01T00:00:00Z".into(),
+                params_schema: None,
+                append_mode: false,
+                history_cap: None,
+                entry_collection: None,
+            },
+        )
+        .unwrap();
+    });
     std::fs::remove_file(&link).unwrap();
     std::os::unix::fs::symlink(&victim, &link).unwrap();
-    let id = crate::librarian::ids::artifact_id_from_abs(&link);
-    assert!(artifact::get(&ctx.catalog.lock(), &id).unwrap().is_some());
-    (outside, root, ctx, victim, id)
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_root(Root {
+            name: "r".into(),
+            path: root.path().to_path_buf(),
+        })
+        .with_old_catalog_path(old)
+        .build();
+    (outside, root, machine, ctx, victim)
 }
 
 /// [`catalogued_outward_link`] on an opted-in checkout, for the `doc(update)` tests (E7c-1):
@@ -295,22 +307,7 @@ async fn doc_move_of_a_catalogued_outward_link_is_refused_and_leaves_the_link_an
 #[tokio::test]
 async fn doctor_export_augmentations_does_not_stamp_the_file_behind_a_catalogued_link() {
     let victim_text = "---\nkind: tracker\nstatus: draft\n---\n\nbody\n";
-    let (_outside, root, ctx, victim, id) = catalogued_outward_link(victim_text);
-    crate::librarian::catalog::augmentation::upsert(
-        &ctx.catalog.lock(),
-        &crate::librarian::catalog::augmentation::AugmentationRow {
-            artifact_id: id.clone(),
-            prompt: "p".into(),
-            params: "{}".into(),
-            created_at: "2026-08-01T00:00:00Z".into(),
-            updated_at: "2026-08-01T00:00:00Z".into(),
-            params_schema: None,
-            append_mode: false,
-            history_cap: None,
-            entry_collection: None,
-        },
-    )
-    .unwrap();
+    let (_outside, root, _machine, ctx, victim) = catalogued_outward_link(victim_text);
     let root_s = crate::util::fs::RepoPath::from_path(root.path()).into_string();
 
     let applied = doctor::call(

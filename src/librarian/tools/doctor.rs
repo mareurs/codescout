@@ -977,10 +977,11 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 }
 
 /// Write a committed sidecar for every augmented artifact under `scope_root` that has none,
-/// and stamp the artifact's `expects_augmentation:` to name it.
+/// and stamp the artifact's `expects_augmentation:` to name it. `conn` is the old catalog,
+/// opened read-only (`run_fix`); this reads it and never writes to it.
 ///
 /// This is the export half of making shape travel, and it is the one that is
-/// **time-sensitive on a machine that still holds rows others have lost**: the catalog is
+/// **time-sensitive on a machine that still holds rows others have lost**: the old catalog is
 /// gitignored, machine-local, and has no backup, so an augmentation absent from every clone
 /// exists in exactly one place until this runs.
 ///
@@ -993,21 +994,29 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 /// wrong answer to "did you refresh my sidecar?". This reports the no-op whether or not anyone
 /// suspected one.
 fn export_augmentation_sidecars(
-    cat: &crate::librarian::catalog::Catalog,
+    conn: &rusqlite::Connection,
     scope_root: &std::path::Path,
     confirm: bool,
 ) -> Result<(Vec<Value>, Vec<Value>, Vec<Value>)> {
     use crate::librarian::augmentation_sidecar as sidecar;
 
-    let mut stmt = cat.conn.prepare(
-        "SELECT a.id, a.abs_path FROM artifact a \
-         JOIN artifact_augmentation g ON g.artifact_id = a.id \
-         WHERE a.missing_since IS NULL \
-         ORDER BY a.abs_path",
-    )?;
+    // An old catalog that lacks a table or column this reads is refused with SQLite's reason.
+    let unreadable = |e: rusqlite::Error| {
+        LibrarianRecoverableError::new(format!("the old catalog cannot be read: {e}"))
+    };
+    let mut stmt = conn
+        .prepare(
+            "SELECT a.id, a.abs_path FROM artifact a \
+             JOIN artifact_augmentation g ON g.artifact_id = a.id \
+             WHERE a.missing_since IS NULL \
+             ORDER BY a.abs_path",
+        )
+        .map_err(unreadable)?;
     let rows: Vec<(String, String)> = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map_err(unreadable)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(unreadable)?;
 
     let mut exported: Vec<Value> = Vec::new();
     let mut failed: Vec<Value> = Vec::new();
@@ -1087,10 +1096,23 @@ fn export_augmentation_sidecars(
             continue;
         }
 
-        let Ok(Some(row)) = crate::librarian::catalog::augmentation::get(cat, &id) else {
-            failed
-                .push(json!({ "path": abs_path, "error": "augmentation row vanished mid-sweep" }));
-            continue;
+        // A row the read cannot decode (an old catalog that lacks a column) is reported with
+        // SQLite's reason; a row that is gone is reported as gone.
+        let row = match crate::librarian::catalog::augmentation::get_by_conn(conn, &id) {
+            Ok(Some(row)) => row,
+            Ok(None) => {
+                failed.push(
+                    json!({ "path": abs_path, "error": "augmentation row vanished mid-sweep" }),
+                );
+                continue;
+            }
+            Err(e) => {
+                failed.push(json!({
+                    "path": abs_path,
+                    "error": format!("the old catalog cannot be read: {e:#}"),
+                }));
+                continue;
+            }
         };
 
         if !confirm {
@@ -1169,7 +1191,7 @@ async fn run_fix(ctx: &ToolContext, fix: &str, root: Option<&str>, confirm: bool
             "unknown fix '{fix}': the one fix is 'export_augmentations'"
         )));
     }
-    // The scope is mandatory because this WRITES and the catalog is machine-global. "Sweep-all"
+    // The scope is mandatory because this WRITES and the old catalog is machine-global. "Sweep-all"
     // means don't make me name each artifact, not cross into another repository.
     let scope_root = match root {
         Some(r) => std::path::PathBuf::from(r),
@@ -1178,15 +1200,26 @@ async fn run_fix(ctx: &ToolContext, fix: &str, root: Option<&str>, confirm: bool
             None => {
                 return Err(LibrarianRecoverableError::new(
                     "fix=export_augmentations needs a scope — activate a project, \
-                     or pass root=<repo root>. The catalog spans every repo indexed \
+                     or pass root=<repo root>. The old catalog spans every repo indexed \
                      on this machine, and this fix writes files.",
                 ))
             }
         },
     };
     let (exported, failed, skipped) = {
-        let cat = ctx.catalog.lock();
-        export_augmentation_sidecars(&cat, &scope_root, confirm)?
+        // The augmentations this fix exports lie only in an old catalog, the machine file at
+        // `old_catalog_path`. It is opened read-only for this call: never created, migrated or
+        // written.
+        let path = &ctx.old_catalog_path;
+        if !path.exists() {
+            return Err(LibrarianRecoverableError::new(format!(
+                "no old catalog at {}; this fix exports augmentations that only an old catalog holds",
+                path.display()
+            )));
+        }
+        let old = crate::librarian::derived::old_catalog::open_old_read_only(path)
+            .map_err(|e| LibrarianRecoverableError::new(format!("{e:#}")))?;
+        export_augmentation_sidecars(old.connection(), &scope_root, confirm)?
     };
     Ok(json!({
         "fix": "export_augmentations",
@@ -5183,7 +5216,7 @@ mod tests {
     use crate::librarian::preview::row::TestArtifactRowBuilder;
     use crate::librarian::tools::testfixture::opt_in_in_place;
     use crate::librarian::tools::testfixture::{
-        git_fixture_with_commit, repo_with_registered_worktree,
+        git_fixture_with_commit, old_catalog_seeded, repo_with_registered_worktree,
     };
     use crate::librarian::tools::TestToolContextBuilder;
     use rusqlite::params;
@@ -12920,11 +12953,12 @@ root = "work/elsewhere/ghost"
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         std::fs::create_dir_all(root.join(".git")).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
         // Augmented, and declaring nothing yet — the state every augmented artifact was in
         // before this fix existed.
-        seed_declared(&cat, root, "t", None, true);
-        let ctx = TestToolContextBuilder::new(cat).build();
+        let (_machine, old) = old_catalog_seeded(|cat| seed_declared(cat, root, "t", None, true));
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_old_catalog_path(old)
+            .build();
 
         let sidecar = root.join("docs/augmentations/t.yaml");
         let args = || json!({ "fix": "export_augmentations", "root": root.to_string_lossy() });
@@ -12983,9 +13017,10 @@ root = "work/elsewhere/ghost"
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         std::fs::create_dir_all(root.join(".git")).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_declared(&cat, root, "t", None, true);
-        let ctx = TestToolContextBuilder::new(cat).build();
+        let (_machine, old) = old_catalog_seeded(|cat| seed_declared(cat, root, "t", None, true));
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_old_catalog_path(old)
+            .build();
 
         let args = json!({
             "fix": "export_augmentations",
@@ -13029,10 +13064,13 @@ root = "work/elsewhere/ghost"
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         std::fs::create_dir_all(root.join(".git")).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_declared(&cat, root, "a-b", None, true);
-        seed_declared(&cat, root, "a/b", None, true);
-        let ctx = TestToolContextBuilder::new(cat).build();
+        let (_machine, old) = old_catalog_seeded(|cat| {
+            seed_declared(cat, root, "a-b", None, true);
+            seed_declared(cat, root, "a/b", None, true);
+        });
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_old_catalog_path(old)
+            .build();
         let args = json!({ "fix": "export_augmentations", "root": root.to_string_lossy() });
 
         let dry = call(&ctx, args.clone()).await.unwrap();
@@ -13071,9 +13109,10 @@ root = "work/elsewhere/ghost"
         std::fs::write(root.join("a/b.md"), "# another document\n").unwrap();
         std::fs::create_dir_all(root.join("docs/augmentations")).unwrap();
         std::fs::write(root.join("docs/augmentations/a-b.yaml"), existing).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_declared(&cat, root, "a-b", None, true);
-        let ctx = TestToolContextBuilder::new(cat).build();
+        let (_machine, old) = old_catalog_seeded(|cat| seed_declared(cat, root, "a-b", None, true));
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_old_catalog_path(old)
+            .build();
         let out = call(
             &ctx,
             json!({ "fix": "export_augmentations", "root": root.to_string_lossy(), "confirm": true }),
@@ -13133,9 +13172,11 @@ root = "work/elsewhere/ghost"
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         std::fs::create_dir_all(root.join(".git")).unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_declared(&cat, root, "docs/note", None, true);
-        let ctx = TestToolContextBuilder::new(cat).build();
+        let (_machine, old) =
+            old_catalog_seeded(|cat| seed_declared(cat, root, "docs/note", None, true));
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_old_catalog_path(old)
+            .build();
 
         let out = call(
             &ctx,
@@ -13166,6 +13207,195 @@ root = "work/elsewhere/ghost"
         );
     }
 
+    /// The export reads the old catalog at `old_catalog_path` and nothing else. With no file there it
+    /// refuses in a recoverable error that names the path and says why the file is needed, and it
+    /// creates nothing: no catalog, no side file, no sidecar. The context's own catalog holds an
+    /// augmented row, so an export that still read it would answer instead of refusing.
+    // mutation: drop the existence check (the read-only open then fails with SQLite's text), or
+    // read `ctx.catalog` again.
+    #[tokio::test]
+    async fn export_augmentations_refuses_when_no_old_catalog_exists() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let cat = Catalog::open_in_memory().unwrap();
+        seed_declared(&cat, root, "t", None, true);
+        let machine = tempfile::tempdir().unwrap();
+        let missing = machine.path().join("catalog.db");
+        let ctx = TestToolContextBuilder::new(cat)
+            .with_old_catalog_path(missing.clone())
+            .build();
+
+        for confirm in [false, true] {
+            let err = call(
+                &ctx,
+                json!({ "fix": "export_augmentations", "root": root.to_string_lossy(), "confirm": confirm }),
+            )
+            .await
+            .expect_err("there is no old catalog to export from");
+            assert!(
+                err.downcast_ref::<LibrarianRecoverableError>().is_some(),
+                "{confirm}: a recoverable refusal: {err:?}"
+            );
+            let text = format!("{err:#}");
+            assert!(
+                text.contains(&format!("no old catalog at {}", missing.display()))
+                    && text.contains("only an old catalog holds"),
+                "{confirm}: the refusal names the missing file and why it is needed: {text}"
+            );
+        }
+        assert_eq!(
+            std::fs::read_dir(machine.path()).unwrap().count(),
+            0,
+            "the refusal creates no catalog and no side file"
+        );
+        assert!(!root.join("docs/augmentations").exists());
+    }
+
+    /// The export reads the augmented rows of the old catalog file, in a dry run and confirmed, and
+    /// answers in its one shape. The context's own catalog is empty, so the rows can only come from
+    /// the file.
+    #[tokio::test]
+    async fn export_augmentations_reads_the_old_catalog_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let (_machine, old) = old_catalog_seeded(|cat| seed_declared(cat, root, "t", None, true));
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_old_catalog_path(old)
+            .build();
+        let args = json!({ "fix": "export_augmentations", "root": root.to_string_lossy() });
+
+        let dry = call(&ctx, args.clone()).await.unwrap();
+        for key in [
+            "fix", "mode", "root", "exported", "failed", "skipped", "totals",
+        ] {
+            assert!(dry.get(key).is_some(), "the shape keeps `{key}`: {dry:#?}");
+        }
+        assert_eq!(dry["mode"], json!("dry_run"), "{dry:#?}");
+        assert_eq!(dry["totals"]["exported"], json!(1), "{dry:#?}");
+        assert_eq!(
+            dry["exported"][0]["sidecar"],
+            json!("docs/augmentations/t.yaml"),
+            "{dry:#?}"
+        );
+
+        let mut applied = args;
+        applied["confirm"] = json!(true);
+        let out = call(&ctx, applied).await.unwrap();
+        assert_eq!(out["mode"], json!("applied"), "{out:#?}");
+        assert_eq!(out["totals"]["exported"], json!(1), "{out:#?}");
+        assert_eq!(out["totals"]["failed"], json!(0), "{out:#?}");
+        let doc =
+            crate::librarian::augmentation_sidecar::read(&root.join("docs/augmentations/t.yaml"))
+                .expect("the sidecar is written from the old catalog's row");
+        assert_eq!(doc.prompt, "p");
+    }
+
+    /// The export opens the old catalog read-only: after a dry run and a confirmed run the file's
+    /// bytes and modification time are as they were and nothing appears beside it. A read-write
+    /// open through `Catalog` would apply its schema and switch the file to WAL.
+    // mutation: open the file with `Catalog::open_with_workspace`.
+    #[tokio::test]
+    async fn export_augmentations_opens_the_catalog_read_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let (machine, old) = old_catalog_seeded(|cat| seed_declared(cat, root, "t", None, true));
+        let before = std::fs::read(&old).unwrap();
+        let mtime = std::fs::metadata(&old).unwrap().modified().unwrap();
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_old_catalog_path(old.clone())
+            .build();
+
+        for confirm in [false, true] {
+            let out = call(
+                &ctx,
+                json!({ "fix": "export_augmentations", "root": root.to_string_lossy(), "confirm": confirm }),
+            )
+            .await
+            .unwrap();
+            assert_eq!(out["totals"]["exported"], json!(1), "{confirm}: {out:#?}");
+        }
+
+        assert!(
+            std::fs::read(&old).unwrap() == before,
+            "the catalog's bytes are unchanged"
+        );
+        assert_eq!(std::fs::metadata(&old).unwrap().modified().unwrap(), mtime);
+        let beside: Vec<_> = std::fs::read_dir(machine.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(beside, vec![std::ffi::OsString::from("catalog.db")]);
+    }
+
+    /// An old catalog without the table the export reads is refused in a recoverable error that
+    /// carries SQLite's reason, not a panic or a bare `rusqlite` error.
+    #[tokio::test]
+    async fn export_augmentations_refuses_an_old_catalog_without_the_augmentation_table() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let (_machine, old) = old_catalog_seeded(|cat| {
+            cat.conn
+                .execute_batch("DROP TABLE artifact_augmentation")
+                .unwrap()
+        });
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_old_catalog_path(old)
+            .build();
+
+        let err = call(
+            &ctx,
+            json!({ "fix": "export_augmentations", "root": root.to_string_lossy() }),
+        )
+        .await
+        .expect_err("the old catalog has no augmentation table");
+        assert!(
+            err.downcast_ref::<LibrarianRecoverableError>().is_some(),
+            "{err:?}"
+        );
+        let text = format!("{err:#}");
+        assert!(
+            text.contains("no such table: artifact_augmentation"),
+            "SQLite's reason: {text}"
+        );
+    }
+
+    /// An old catalog whose augmentation table lacks a column the row read needs: the document is
+    /// reported as failed with SQLite's reason, not as a row that vanished, and nothing is written.
+    // mutation: report every read error as "vanished mid-sweep" again.
+    #[tokio::test]
+    async fn export_augmentations_reports_a_row_it_cannot_read_with_sqlites_reason() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let (_machine, old) = old_catalog_seeded(|cat| {
+            seed_declared(cat, root, "t", None, true);
+            cat.conn
+                .execute_batch("ALTER TABLE artifact_augmentation DROP COLUMN entry_collection")
+                .unwrap()
+        });
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_old_catalog_path(old)
+            .build();
+
+        let out = call(
+            &ctx,
+            json!({ "fix": "export_augmentations", "root": root.to_string_lossy(), "confirm": true }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out["totals"]["failed"], json!(1), "{out:#?}");
+        let failed = out["failed"].to_string();
+        assert!(
+            failed.contains("no such column: entry_collection") && !failed.contains("vanished"),
+            "{failed}"
+        );
+        assert!(!root.join("docs/augmentations").exists());
+    }
+
     /// `fix` has one value, `export_augmentations`. Every other value is refused in one error that
     /// names the value given and the one accepted (the error is where a caller learns the
     /// vocabulary), and names no other repair; the schema's `fix` enum lists it alone; and
@@ -13178,7 +13408,10 @@ root = "work/elsewhere/ghost"
 
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().to_string_lossy().to_string();
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+        let (_machine, old) = old_catalog_seeded(|_| {});
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_old_catalog_path(old)
+            .build();
         let refused = [
             "prune_missing",
             "rehome",

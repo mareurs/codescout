@@ -87,6 +87,8 @@ pub fn checkout_ctx(root: PathBuf, name: &str) -> ToolContext {
     ToolContext {
         lsp: codescout::lsp::MockLspProvider::with_client(codescout::lsp::MockLspClient::default()),
         catalog: Arc::new(parking_lot::Mutex::new(Catalog::open_in_memory().unwrap())),
+        // A path in a temporary directory removed at once: no old catalog lies there.
+        old_catalog_path: tempfile::tempdir().unwrap().path().join("catalog.db"),
         workspace: Arc::new(WorkspaceConfig {
             roots: vec![Root {
                 name: name.into(),

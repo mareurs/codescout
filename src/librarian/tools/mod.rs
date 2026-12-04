@@ -102,6 +102,10 @@ impl LibrarianRecoverableError {
 
 pub struct ToolContext {
     pub catalog: Arc<parking_lot::Mutex<Catalog>>,
+    /// Where the old machine catalog lies (`MachinePaths.catalog`). Only
+    /// `doctor fix=export_augmentations` reads it, opening it read-only per call; the file need not
+    /// exist, and nothing creates it.
+    pub old_catalog_path: std::path::PathBuf,
     pub workspace: Arc<WorkspaceConfig>,
     pub rules: Arc<Vec<CompiledRule>>,
     pub embedding: Option<Arc<crate::librarian::embedding::EmbeddingService>>,
@@ -182,6 +186,7 @@ pub(crate) fn derived_checkout(
 #[cfg(test)]
 pub(crate) struct TestToolContextBuilder {
     catalog: Catalog,
+    old_catalog_path: std::path::PathBuf,
     roots: Vec<Root>,
     rules: Vec<CompiledRule>,
     umbrellas: Vec<crate::librarian::workspace::Umbrella>,
@@ -195,8 +200,14 @@ pub(crate) struct TestToolContextBuilder {
 #[cfg(test)]
 impl TestToolContextBuilder {
     pub(crate) fn new(catalog: Catalog) -> Self {
+        // A path in a temporary directory that is removed at once: no old catalog lies there
+        // unless a test names one (`with_old_catalog_path`).
+        let gone = tempfile::tempdir().expect("a temporary directory");
+        let old_catalog_path = gone.path().join("catalog.db");
+        drop(gone);
         Self {
             catalog,
+            old_catalog_path,
             roots: vec![],
             rules: vec![],
             umbrellas: vec![],
@@ -210,6 +221,12 @@ impl TestToolContextBuilder {
 
     pub(crate) fn with_root(mut self, root: Root) -> Self {
         self.roots.push(root);
+        self
+    }
+
+    /// The old catalog `doctor fix=export_augmentations` reads (`testfixture::old_catalog_seeded`).
+    pub(crate) fn with_old_catalog_path(mut self, path: std::path::PathBuf) -> Self {
+        self.old_catalog_path = path;
         self
     }
 
@@ -301,6 +318,7 @@ impl TestToolContextBuilder {
         ToolContext {
             lsp: crate::lsp::MockLspProvider::with_client(crate::lsp::MockLspClient::default()),
             catalog: Arc::new(parking_lot::Mutex::new(self.catalog)),
+            old_catalog_path: self.old_catalog_path,
             workspace: Arc::new(WorkspaceConfig {
                 roots: self.roots,
                 ignore: vec![],

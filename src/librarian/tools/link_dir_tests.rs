@@ -18,15 +18,6 @@ use tempfile::TempDir;
 
 const DOC: &str = "---\nkind: spec\nstatus: draft\ntitle: T\n---\n\nbody\n";
 
-fn mk_ctx(root: &Path) -> ToolContext {
-    TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_root(Root {
-            name: "r".into(),
-            path: root.to_path_buf(),
-        })
-        .build()
-}
-
 /// [`derived_repo_with_dir_link`]'s precursor shape, on an opted-in checkout, for the `doc(update)`, `doc(move)` and `doc(delete)` tests
 /// (E7c-1): the checkout's `link` is a symlink to a directory in a SEPARATE temp dir that holds
 /// `x.md`. Returns (outside, the checkout's temp dir, the checkout root, ctx).
@@ -45,9 +36,14 @@ fn derived_repo_with_dir_link(link: &str) -> (TempDir, TempDir, std::path::PathB
 /// Catalog a row at `path` by hand and return its id (the shape a directory swapped for a link
 /// leaves behind).
 fn catalog_row(ctx: &ToolContext, path: &Path) -> String {
+    catalog_row_in(&ctx.catalog.lock(), path)
+}
+
+/// [`catalog_row`] in `cat`.
+fn catalog_row_in(cat: &Catalog, path: &Path) -> String {
     let id = crate::librarian::ids::artifact_id_from_abs(path);
     artifact::upsert(
-        &ctx.catalog.lock(),
+        cat,
         &TestArtifactRowBuilder::new(&id)
             .with_abs_path(path)
             .with_kind("doc")
@@ -56,6 +52,23 @@ fn catalog_row(ctx: &ToolContext, path: &Path) -> String {
     )
     .unwrap();
     id
+}
+
+/// A context over `root` whose old catalog holds a row at `path` with an augmentation: what
+/// `doctor fix=export_augmentations` reads. Keep the returned directory alive.
+fn export_ctx(root: &Path, path: &Path) -> (TempDir, ToolContext) {
+    let (machine, old) = crate::librarian::tools::testfixture::old_catalog_seeded(|cat| {
+        let id = catalog_row_in(cat, path);
+        augmentation::upsert(cat, &aug_row(&id)).unwrap();
+    });
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_root(Root {
+            name: "r".into(),
+            path: root.to_path_buf(),
+        })
+        .with_old_catalog_path(old)
+        .build();
+    (machine, ctx)
 }
 
 /// The refusal of a hex id whose row lies below a link out of the repository: every 16-hex id is
@@ -470,23 +483,7 @@ async fn doctor_export_does_not_create_sidecars_through_a_directory_link_out_of_
     std::os::unix::fs::symlink(outside.path(), root.path().join("docs/augmentations")).unwrap();
     let art = root.path().join("t.md");
     std::fs::write(&art, "---\nkind: tracker\nstatus: active\n---\n\n# T\n").unwrap();
-    let ctx = mk_ctx(root.path());
-    let id = catalog_row(&ctx, &art);
-    augmentation::upsert(
-        &ctx.catalog.lock(),
-        &augmentation::AugmentationRow {
-            artifact_id: id,
-            prompt: "p".into(),
-            params: "{}".into(),
-            created_at: "2026-08-01T00:00:00Z".into(),
-            updated_at: "2026-08-01T00:00:00Z".into(),
-            params_schema: None,
-            append_mode: false,
-            history_cap: None,
-            entry_collection: None,
-        },
-    )
-    .unwrap();
+    let (_machine, ctx) = export_ctx(root.path(), &art);
     let root_s = crate::util::fs::RepoPath::from_path(root.path()).into_string();
 
     let applied = doctor::call(
@@ -608,9 +605,7 @@ async fn doctor_export_confines_a_project_with_no_git_dir_and_a_row_below_a_link
     std::os::unix::fs::symlink(outside.path(), root.path().join("docs/augmentations")).unwrap();
     let art = root.path().join("t.md");
     std::fs::write(&art, "---\nkind: tracker\nstatus: active\n---\n\n# T\n").unwrap();
-    let ctx = mk_ctx(root.path());
-    let id = catalog_row(&ctx, &art);
-    augmentation::upsert(&ctx.catalog.lock(), &aug_row(&id)).unwrap();
+    let (_machine, ctx) = export_ctx(root.path(), &art);
     let root_s = crate::util::fs::RepoPath::from_path(root.path()).into_string();
 
     let applied = doctor::call(
@@ -638,9 +633,7 @@ async fn doctor_export_refuses_an_artifact_below_a_link_directory_before_writing
     std::fs::write(linked.path().join("u.md"), outside_art).unwrap();
     let root = tempfile::tempdir().unwrap();
     std::os::unix::fs::symlink(linked.path(), root.path().join("linkdir")).unwrap();
-    let ctx = mk_ctx(root.path());
-    let id = catalog_row(&ctx, &root.path().join("linkdir/u.md"));
-    augmentation::upsert(&ctx.catalog.lock(), &aug_row(&id)).unwrap();
+    let (_machine, ctx) = export_ctx(root.path(), &root.path().join("linkdir/u.md"));
     let root_s = crate::util::fs::RepoPath::from_path(root.path()).into_string();
 
     let applied = doctor::call(

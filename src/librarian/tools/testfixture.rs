@@ -363,6 +363,18 @@ pub(crate) fn seed_indexed_rows(
     added
 }
 
+/// An old catalog file (`catalog.db`, `VACUUM INTO`, no side file) filled by `fill`, alone in a
+/// new temporary directory: the file `doctor fix=export_augmentations` reads through
+/// `ToolContext::old_catalog_path`. Returns the directory (keep it alive) and the file's path.
+pub(crate) fn old_catalog_seeded(
+    fill: impl FnOnce(&crate::librarian::catalog::Catalog),
+) -> (TempDir, PathBuf) {
+    let machine = tempfile::tempdir().unwrap();
+    let path = machine.path().join("catalog.db");
+    crate::librarian::cutover::testkit::old_catalog_file(&path, fill);
+    (machine, path)
+}
+
 /// `create`, then the old-catalog row of the file it wrote, as a typed write that needs one
 /// makes it: a seed for a test whose subject is a writer that still reads or writes that row.
 pub(crate) async fn create_with_old_row(
