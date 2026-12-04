@@ -1,0 +1,95 @@
+//! Why a tool answered with a `completeness_warning` — record-only.
+//!
+//! A warned answer reads `success` in `usage.db`: the warning lives in the delivered text,
+//! which `OutputForm::Text` tools (`symbols`, `references`, ...) send as compact text, so
+//! `result_facts` cannot read the JSON key. Without this sink a reader of the database cannot
+//! split the warned zeros by cause, and cannot tell whether a fix lowered one of them.
+//!
+//! A value names the CAUSE the tool attached to its warning. It says nothing about whether the
+//! answer was wrong, and nothing reads it back into behavior.
+//!
+//! The channel is a task-local rather than a `ToolContext` field for the reason
+//! `observed::OBSERVED_SINK` records: `ToolContext` is built by bare struct literal at well
+//! over a hundred sites. Like that sink it holds only while no `tokio::spawn` separates
+//! `UsageRecorder::record_content` from the tool body; a spawn there would make [`record`] a
+//! silent no-op and every row NULL.
+
+use std::cell::RefCell;
+
+/// The cause a tool gave for a warned answer. NULL in the column means the answer carried no
+/// warning, or its tool does not record a cause yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Cause {
+    /// No language server is configured for the language of the files searched. Permanent.
+    NoServer,
+    /// A server exists but did not answer for the files searched: it failed to start, failed to
+    /// read the file, or gave no symbols. A retry may help.
+    ServerFailed,
+    /// The project walk could not see part of the tree, or accepted no file at all.
+    WalkIncomplete,
+    /// The search ran out of its budget and returned a partial result.
+    SearchCut,
+}
+
+impl Cause {
+    /// The exact text stored in `tool_calls.completeness_cause`. A contract with every reader
+    /// of the database: change a value and the readers' queries go quiet.
+    pub(crate) fn as_column(self) -> &'static str {
+        match self {
+            Cause::NoServer => "no_server",
+            Cause::ServerFailed => "server_failed",
+            Cause::WalkIncomplete => "walk_incomplete",
+            Cause::SearchCut => "search_cut",
+        }
+    }
+}
+
+tokio::task_local! {
+    /// Scoped around exactly one tool call's future by `UsageRecorder::record_content` and
+    /// drained there. Inside a scope `None` means the call recorded no cause, which becomes
+    /// the column's NULL.
+    pub(crate) static CAUSE_SINK: RefCell<Option<Cause>>;
+}
+
+/// Record the cause of this call's warning.
+///
+/// Replaces, never merges: the last writer owns the call's cause. Outside a scope it does
+/// nothing, so a test calling a tool directly must not panic.
+pub(crate) fn record(cause: Cause) {
+    let _ = CAUSE_SINK.try_with(|sink| *sink.borrow_mut() = Some(cause));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Outside a scope `record` is inert and does not panic, which a bare `CAUSE_SINK.with`
+    /// would. Every direct tool test runs this path.
+    #[test]
+    fn record_outside_a_scope_is_a_silent_no_op() {
+        record(Cause::NoServer);
+    }
+
+    /// The column text is a contract: pin every value.
+    #[test]
+    fn the_column_values_are_stable() {
+        assert_eq!(Cause::NoServer.as_column(), "no_server");
+        assert_eq!(Cause::ServerFailed.as_column(), "server_failed");
+        assert_eq!(Cause::WalkIncomplete.as_column(), "walk_incomplete");
+        assert_eq!(Cause::SearchCut.as_column(), "search_cut");
+    }
+
+    /// Inside a scope a later record replaces an earlier one, and a fresh scope starts empty.
+    #[tokio::test]
+    async fn the_last_record_wins_and_a_fresh_scope_starts_empty() {
+        let seen = CAUSE_SINK
+            .scope(RefCell::new(None), async {
+                let before = CAUSE_SINK.with(|s| *s.borrow());
+                record(Cause::SearchCut);
+                record(Cause::NoServer);
+                (before, CAUSE_SINK.with(|s| *s.borrow()))
+            })
+            .await;
+        assert_eq!(seen, (None, Some(Cause::NoServer)));
+    }
+}

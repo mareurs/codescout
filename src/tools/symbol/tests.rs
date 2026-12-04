@@ -13242,3 +13242,67 @@ async fn an_overview_of_a_language_with_no_symbol_source_does_not_say_a_server_i
         "must name a tool that works: {hint}"
     );
 }
+
+/// Run one `symbols` name search inside a cause-sink scope and return the cause it recorded.
+async fn recorded_cause(
+    ctx: &crate::tools::ToolContext,
+    input: serde_json::Value,
+) -> Option<crate::usage::completeness_cause::Cause> {
+    use crate::usage::completeness_cause::CAUSE_SINK;
+    CAUSE_SINK
+        .scope(std::cell::RefCell::new(None), async {
+            let _ = Symbols.call(input, ctx).await.unwrap();
+            CAUSE_SINK.with(|s| *s.borrow())
+        })
+        .await
+}
+
+/// `usage.db` could not split warned zeros by cause because the warning lives in text that
+/// `result_facts` cannot parse. A zero from a language with no server records `no_server`.
+#[tokio::test]
+async fn a_zero_for_a_language_with_no_server_records_the_no_server_cause() {
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    std::fs::write(dir.path().join("notes.md"), "# alpha\n").unwrap();
+    let ctx = path_scoped_ctx(dir.path(), std::sync::Arc::new(NoServerConfiguredProvider)).await;
+
+    let cause = recorded_cause(&ctx, json!({ "name": "alpha", "path": "notes.md" })).await;
+
+    assert_eq!(
+        cause,
+        Some(crate::usage::completeness_cause::Cause::NoServer)
+    );
+}
+
+/// A server that failed to start records `server_failed`, not `no_server`: the two call for
+/// different advice and different fixes.
+#[tokio::test]
+async fn a_zero_from_a_server_that_failed_to_start_records_the_server_failed_cause() {
+    struct NeverStarts;
+    #[async_trait::async_trait]
+    impl crate::lsp::ops::LspProvider for NeverStarts {
+        async fn get_or_start(
+            &self,
+            _language: &str,
+            _workspace_root: &std::path::Path,
+            _mux_override: Option<bool>,
+        ) -> anyhow::Result<std::sync::Arc<dyn crate::lsp::ops::LspClientOps>> {
+            anyhow::bail!("rust-analyzer failed to start: spawn refused")
+        }
+        async fn notify_file_changed(&self, _path: &std::path::Path) {}
+        async fn shutdown_all(&self) {}
+    }
+
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("src").join("lib.rs"), "fn alpha() {}\n").unwrap();
+    let ctx = path_scoped_ctx(dir.path(), std::sync::Arc::new(NeverStarts)).await;
+
+    let cause = recorded_cause(&ctx, json!({ "name": "alpha", "path": "src/lib.rs" })).await;
+
+    assert_eq!(
+        cause,
+        Some(crate::usage::completeness_cause::Cause::ServerFailed)
+    );
+}
