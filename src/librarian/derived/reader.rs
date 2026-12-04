@@ -7,6 +7,7 @@ use anyhow::Context;
 use rusqlite::Connection;
 
 use super::build::{BuildInput, BuildReport, HistoryWork, RefreshWork, PARSER_VERSION};
+use super::build_lock;
 use super::guard::{open_refusal, refuse_unless_ignored, refuse_unsafe_catalog_path};
 use super::schema::{self, derived_catalog_in};
 use super::seed::{seed_from_main, Seeded};
@@ -111,7 +112,18 @@ fn open_fresh_body(git_root: &Path, seeding: bool) -> anyhow::Result<Fresh> {
     let mut conn = schema::open(&derived_catalog_in(&root)).map_err(|e| {
         LibrarianRecoverableError::new(format!("{OPEN_PREFIX}{}", open_refusal(&e)))
     })?;
-    let refresh = if is_current(&conn, &repo, &head, &root)? {
+    let mut current = is_current(&conn, &repo, &head, &root)?;
+    // An index that is not current is built by one process at a time: the others wait here, then
+    // find it built (`build_lock`). The look after the lock is the one that matters: a process that
+    // waited usually finds the index current.
+    let _build_lock = if current {
+        None
+    } else {
+        let lock = build_lock::acquire(&repo, &root, build_lock::BUILD_LOCK_WAIT);
+        current = is_current(&conn, &repo, &head, &root)?;
+        lock
+    };
+    let refresh = if current {
         if seeded == Some(Seeded::Seeded) {
             tracing::info!(seed_ms, "derived index current after seeding");
         }
@@ -809,6 +821,43 @@ mod tests {
         assert_eq!(dump_all(&fresh.conn), layered_dump(&fx.root));
         let a = document_at(&fresh.conn, "docs/a.md").unwrap().unwrap();
         assert_eq!(a.title.as_deref(), Some("Raced title"));
+    }
+
+    /// Cold opens of one checkout that start together build its index once: the open that takes
+    /// the build lock builds, and the others wait for it and find the index current. Without the
+    /// lock each builds the whole index and waits for the one write lock, and from five processes
+    /// one can be passed over until its busy timeout ends and fail with `database is locked`
+    /// (docs/boxes/quality/bugs/2026-12-01-concurrent-cold-codescout-doc-processes-on-one-opted-in.md).
+    // mutation: take no build lock; look again for a current index before the lock, not after it.
+    #[test]
+    fn concurrent_cold_opens_build_the_index_once() {
+        const OPENS: usize = 6;
+        let fx = checkout_of(&two_commits());
+        assert!(!exists(&derived_catalog_in(&fx.root)));
+        let barrier = Arc::new(Barrier::new(OPENS));
+        let opens: Vec<_> = (0..OPENS)
+            .map(|_| {
+                let barrier = Arc::clone(&barrier);
+                let root = fx.root.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    open_fresh(&root).map(|fresh| fresh.refresh)
+                })
+            })
+            .collect();
+        let refreshes: Vec<Refresh> = opens
+            .into_iter()
+            .map(|open| open.join().unwrap().expect("an open failed"))
+            .collect();
+
+        let built = refreshes
+            .iter()
+            .filter(|r| matches!(r, Refresh::Updated { .. }))
+            .count();
+        assert_eq!(
+            built, 1,
+            "one open builds, the others find it: {refreshes:?}"
+        );
     }
 
     // mutation: take `created_at` from the graft's `added` row.
