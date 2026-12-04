@@ -921,14 +921,6 @@ fn repository_config_files_are_read_only_through_the_door() {
                     .unwrap_or(false)
             },
         ),
-        (
-            ".codescout/project.toml",
-            "[librarian]\nchunk_grain = false\n".to_string(),
-            |p| {
-                crate::librarian::catalog::chunk::ChunkGrain::resolve(p.to_str())
-                    == crate::librarian::catalog::chunk::ChunkGrain::Artifact
-            },
-        ),
         (".codescout/project.toml", backend_toml, |p| {
             let got =
                 crate::librarian::derived_vectors::ArtifactBackend::resolve_with(None, p.to_str());

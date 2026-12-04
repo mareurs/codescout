@@ -3178,7 +3178,7 @@ mod tests {
         // `artifact(` WITH the paren, never the bare word. The tool is `doc`, but
         // "artifact" remains the correct noun for the thing it manages and
         // survives legitimately in prose ("a librarian-managed artifact"), in Rust
-        // paths (`crate::librarian::catalog::artifact`), in SQL (the `artifact`
+        // paths (`crate::librarian::preview::row::ArtifactRow`), in SQL (the `artifact`
         // table) and in every `artifact_id` field name. A bare-word entry would make
         // this gate unsatisfiable without lying about the domain; the paren catches
         // exactly the call form and nothing else.

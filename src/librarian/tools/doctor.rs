@@ -2257,7 +2257,7 @@ fn scan_entry_defined_twice(scope: &mut scope::DoctorScope) -> Result<Vec<Violat
 /// capture each other's citations silently — the `T` collision
 /// (docs/issues/archive/2026-08-18-three-ledgers-own-prefix-t-kept-apart-only-by-zero-padding.md).
 /// `doc(create)`, `doc(update)` and `rekey_prefix` all refuse a taken prefix
-/// (`augmentation::refuse_taken_prefixes`), so what reaches this check is the population no
+/// (`entry_section::refuse_taken_prefixes_among`), so what reaches this check is the population no
 /// write path mediates: hand-edited frontmatter, a merge, or a declaration older than the
 /// guard. The check that runs when nobody is worried, for the path the guard cannot see.
 ///
@@ -2876,10 +2876,8 @@ pub(crate) fn external_authority_problem(
 /// like a real, abandoned-or-never-created namespace rather than an incidental mention.
 ///
 /// **One combined corpus pass**, not three: citations, definitions, and declared prefixes are
-/// all read off the same `extract()` call per artifact — the same door
-/// [`corpus_cited_tokens`] and [`crate::librarian::catalog::augmentation::body_defined_indices`]
-/// use for the citation and definition halves respectively, so this check cannot disagree with
-/// either about what counts as one.
+/// all read off the same `extract()` call per artifact, so the citation, definition and
+/// declaration halves cannot disagree about what counts as one.
 ///
 /// **Ruling 17 applies to both halves, in opposite directions.**
 ///
@@ -2979,7 +2977,7 @@ fn scan_cited_prefix_with_no_definer(scope: &mut scope::DoctorScope) -> Result<V
             }
         }
         known_prefixes.extend(ex.declared_prefixes.iter().cloned());
-        // One reader, shared with `refuse_taken_prefixes`, so this check and the uniqueness
+        // One reader, shared with `refuse_taken_prefixes_among`, so this check and the uniqueness
         // guard can never disagree about what a file declares.
         let fm = crate::librarian::frontmatter::parse(&text)
             .ok()

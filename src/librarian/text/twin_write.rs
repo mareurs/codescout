@@ -1,9 +1,8 @@
-//! The text half of the dual-write contract for entry writes: the bytes an entry write puts in
-//! the committed markdown, the label that names a document in output, the refusal texts, and the
-//! undo of a text twin whose catalog write failed. The functions read and write no database.
+//! The text of an entry write: the bytes an entry write puts in the committed markdown, the label
+//! that names a document in output, and the refusal texts. The functions read and write no
+//! database.
 //!
-//! The database half (`catalog::dual_write`) stages rows in a transaction, writes the file with
-//! [`entry_text`]'s bytes and commits; this half is what it and the derived writers share.
+//! `append_entry` (`append_entry_derived`) builds its one file write with [`entry_text`].
 
 use crate::librarian::text::entry_section::{
     body_entry_heading_level, entry_high_water_key, splice_pending_section, PendingSection,
@@ -49,9 +48,9 @@ pub(crate) fn frontmatter_mark(doc: &str, id_prefix: &str) -> Option<u64> {
     mark_in(fm.as_ref(), &entry_high_water_key(id_prefix))
 }
 
-/// The bytes [`write_entry_into_ledger`] writes for entry `<id_prefix>-<num>` into the document
-/// whose text is `doc` and whose label is `label`: pure, no lock, no file access. Both allocators
-/// build their one file write with it (the derived arm writes it with no catalog lock held).
+/// The bytes an entry write puts in the document whose text is `doc` and whose label is `label`
+/// for entry `<id_prefix>-<num>`: pure, no lock, no file access. `append_entry` builds its one
+/// file write with it.
 ///
 /// * `write_mark`: sets the committed mark to `max(frontmatter_mark, num)` with
 ///   `upsert_int_line`. A document with no frontmatter block is refused.
@@ -214,58 +213,6 @@ pub(crate) fn find_unrecorded_section(
         .min()
 }
 
-/// What became of the bytes (a section and/or the high-water mark) that were already on disk
-/// when the catalog `COMMIT` failed.
-#[derive(Debug)]
-pub(crate) enum SectionRollback {
-    /// The bytes this call wrote were still there, and the file is back to its pre-call
-    /// state.
-    Restored,
-    /// The file no longer holds what this call wrote — another writer has touched it
-    /// since, so putting the old bytes back would discard their edit. Left as found.
-    ForeignChange,
-    /// The rollback itself failed; the written bytes may still be on disk.
-    Failed(std::io::Error),
-}
-
-/// Put `path` back to `original`, but ONLY if it still holds exactly `written`.
-///
-/// **The comparison is the point, not a nicety.** Between the write and this call
-/// the file is protected by nothing — the `IMMEDIATE` transaction locks the catalog, never
-/// the markdown — and a peer session editing the same ledger is the ordinary case on a
-/// shared checkout. An unconditional restore would silently discard their edit in order to
-/// repair ours, turning a recoverable failure into someone else's data loss.
-pub(crate) fn restore_section_after_failed_commit(
-    path: &std::path::Path,
-    original: &str,
-    written: &str,
-) -> SectionRollback {
-    // Through the read door with no roots: the bytes are compared with what this same call just
-    // wrote, never returned (see the write below for why the roots are empty).
-    match crate::librarian::read_door::ReadDoor::new(Vec::new()).text_for_write(path) {
-        // The write that put `written` there was guarded; the check is repeated because the
-        // file is protected by nothing between the two (see the comment above), and a link
-        // planted in that window cannot be written through: the probe in the door fails its open
-        // with ELOOP, or the replace swaps the link for a regular file.
-        Ok(current) if current == written => {
-            match crate::librarian::util::write_catalogued_file(
-                // Empty on purpose: this restores a path the SAME call just wrote through the door
-                // (leaf and containment already passed), so the only thing left to defend is a link
-                // planted in between, which the leaf rule, the probe in the door and the spelled-repo
-                // fallback cover.
-                &[],
-                path,
-                original,
-            ) {
-                Ok(()) => SectionRollback::Restored,
-                Err(e) => SectionRollback::Failed(std::io::Error::other(format!("{e:#}"))),
-            }
-        }
-        Ok(_) => SectionRollback::ForeignChange,
-        Err(e) => SectionRollback::Failed(std::io::Error::other(e.to_string())),
-    }
-}
-
 /// `text` with the document's own path, and the directory it sits in, replaced by `label`.
 ///
 /// A hint must name a document by its label and never by an absolute path, but the errors a
@@ -341,84 +288,6 @@ mod tests {
     // mutation: return the absolute path.
 
     // ---- the failed-commit compensation, moved here with the code it tests -------------------
-
-    /// The restore after a failed commit writes the pre-call bytes back, but only when the file
-    /// still holds exactly what this call wrote. A link whose TARGET holds those bytes passes
-    /// that comparison (`read_to_string` follows it), which is the case the guard exists for.
-    #[cfg(unix)]
-    #[test]
-    fn restoring_a_section_never_writes_through_a_link() {
-        let outside = tempfile::tempdir().unwrap();
-        let victim = outside.path().join("victim.md");
-        std::fs::write(&victim, "WRITTEN").unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let link = dir.path().join("ledger.md");
-        std::os::unix::fs::symlink(&victim, &link).unwrap();
-
-        let outcome = restore_section_after_failed_commit(&link, "ORIGINAL", "WRITTEN");
-
-        assert!(
-            matches!(outcome, SectionRollback::Failed(_)),
-            "a link must not be written through: {outcome:?}"
-        );
-        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "WRITTEN");
-    }
-
-    /// Control for the link test above: an ordinary file takes the same restore.
-    #[test]
-    fn restoring_a_section_still_restores_a_regular_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("ledger.md");
-        std::fs::write(&path, "WRITTEN").unwrap();
-
-        let outcome = restore_section_after_failed_commit(&path, "ORIGINAL", "WRITTEN");
-
-        assert!(matches!(outcome, SectionRollback::Restored), "{outcome:?}");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "ORIGINAL");
-    }
-
-    /// The rollback is CONDITIONAL, and this is the condition. Nothing locks the markdown
-    /// file between the section write and the rollback — the `IMMEDIATE` transaction locks
-    /// the catalog, not the file — so a peer session editing the same ledger is the
-    /// ordinary case here. An unconditional restore would repair our failed call by
-    /// discarding their edit.
-    #[test]
-    fn a_file_changed_by_another_writer_is_left_alone_rather_than_restored() {
-        let dir = tempfile::tempdir().unwrap();
-        let md = dir.path().join("ledger.md");
-        let peers_bytes = "a peer rewrote this file after our write\n";
-        std::fs::write(&md, peers_bytes).unwrap();
-
-        let outcome = restore_section_after_failed_commit(&md, "the original\n", "what we wrote\n");
-
-        assert!(
-            matches!(outcome, SectionRollback::ForeignChange),
-            "a file that no longer holds our bytes must not be restored: {outcome:?}"
-        );
-        assert_eq!(
-            std::fs::read_to_string(&md).unwrap(),
-            peers_bytes,
-            "the peer's bytes must survive untouched"
-        );
-    }
-
-    /// A rollback that could not run must say so rather than report the file clean. The
-    /// caller's remedy differs between the two — "safe to retry" against "delete the
-    /// section first" — so a failure reported as a restore is the duplicate-section bug
-    /// with a reassuring message on top.
-    #[test]
-    fn an_unreadable_path_reports_failed_not_restored() {
-        let dir = tempfile::tempdir().unwrap();
-        let missing = dir.path().join("never-created.md");
-
-        let outcome =
-            restore_section_after_failed_commit(&missing, "the original\n", "what we wrote\n");
-
-        assert!(
-            matches!(outcome, SectionRollback::Failed(_)),
-            "an unreadable path cannot be restored and must not be reported clean: {outcome:?}"
-        );
-    }
 
     #[test]
     fn find_unrecorded_section_ignores_the_validity_stamp_and_skips_recorded_tokens() {

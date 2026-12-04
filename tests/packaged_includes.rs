@@ -410,9 +410,9 @@ fn the_scan_actually_finds_the_known_escaping_sites() {
 fn the_escape_detector_discriminates() {
     let src = repo_root().join("src");
 
-    // Real shapes from this codebase: guides and schema live under src/ and never escape.
+    // Real shapes from this codebase: guides and dashboard assets live under src/ and never escape.
     assert!(resolve(&src.join("prompts"), "guides/librarian.md").starts_with(&src));
-    assert!(resolve(&src.join("librarian/catalog"), "schema.sql").starts_with(&src));
+    assert!(resolve(&src.join("dashboard"), "static/index.html").starts_with(&src));
 
     // The two real escaping shapes.
     assert!(!resolve(&src, "../docs/PROGRESSIVE_DISCOVERABILITY.md").starts_with(&src));

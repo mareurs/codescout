@@ -316,3 +316,16 @@ fn the_struct_scan_reads_the_struct_only() {
     let inside = "pub struct ToolContext {\n    pub catalog: Arc<Mutex<Catalog>>,\n}\n";
     assert!(tool_context_struct(inside).contains("Catalog"));
 }
+
+/// The old catalog module is gone (E8-5 Ruling D): no directory `src/librarian/catalog/` and no
+/// file `src/librarian/catalog.rs` define it. A `pub mod catalog;` with either would bring back the
+/// code the derived index replaced.
+#[test]
+fn no_catalog_module_exists() {
+    for rel in ["src/librarian/catalog", "src/librarian/catalog.rs"] {
+        assert!(
+            !repo_file(rel).exists(),
+            "{rel} exists; the old catalog module is deleted"
+        );
+    }
+}

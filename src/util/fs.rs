@@ -938,12 +938,11 @@ fn state_dir_from(xdg: Option<std::ffi::OsString>, home: Option<PathBuf>) -> Opt
 
 /// Normalize a path to its forward-slash string form.
 ///
-/// Always replaces `\` with `/`, on every platform — the catalog stores
-/// path strings in forward-slash form (see `artifact::upsert`,
-/// `artifact_id_from_abs`, every LIKE pattern in `librarian::catalog` /
-/// `librarian::tools/*`), so reads and writes must agree regardless of
-/// host OS. Used at the boundary between filesystem paths and string
-/// representations stored in the catalog DB or returned in MCP responses.
+/// Always replaces `\` with `/`, on every platform — paths are stored and
+/// compared in forward-slash form (`artifact_id_from_abs`, [`RepoPath`],
+/// `librarian::tools/*`), so reads and writes must agree
+/// regardless of host OS. Used at the boundary between filesystem paths and
+/// string representations stored in an index or returned in MCP responses.
 ///
 /// Idempotent: `to_forward_slash(to_forward_slash(p)) == to_forward_slash(p)`.
 ///

@@ -2,8 +2,8 @@
 //! without writing to the catalog or its `-wal` (SQLite itself updates read marks in an
 //! existing `-shm`, see "The read-only open" below).
 //!
-//! [`open_old_read_only`] opens the old `catalog.db` with `SQLITE_OPEN_READ_ONLY` (never through
-//! `Catalog::open`, which migrates; never `apply_schema` or `run_migrations`)
+//! [`open_old_read_only`] opens the old `catalog.db` with `SQLITE_OPEN_READ_ONLY` (it never
+//! migrates or writes the schema)
 //! and [`diff`] / [`diff_with_rules`] compare it with a derived index built from one commit. Both
 //! are plain SQL through `rusqlite`: no file of a repository is read by path, and a failing
 //! query is an error and never a panic (`schema::dump_all` panics, so it is not used here).
@@ -139,10 +139,10 @@ use rusqlite::Connection;
 use serde::Serialize;
 
 use super::build::PARSE_NOTE_FRONTMATTER_ERROR;
+pub(crate) use super::old_catalog::Scope;
 pub use super::old_catalog::{
     file_stamp, open_old_immutable, open_old_read_only, side_files_present, OldCatalog, RootMap,
 };
-pub(crate) use super::old_catalog::{scope_of, Scope};
 use super::old_catalog::{OLD_ARTIFACTS_SQL, OLD_CHUNKS_SQL, OLD_CITES_SQL, OLD_LINKS_SQL};
 use super::scan::Skip;
 use crate::librarian::classify::{classify, CompiledRule};

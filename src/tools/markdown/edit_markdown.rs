@@ -53,11 +53,10 @@ fn find_lost_surface_markers(old_body: &str, new_content: &str) -> Vec<String> {
 /// so all three accept exactly these five.
 ///
 /// **`plan_section_edit` names a deliberately SHORTER set in its own error (no `edit`), and that
-/// is correct for it** — it is a callee that does not implement `edit`, and
-/// `librarian::catalog::augmentation` reaches it without passing through any dispatcher. Do NOT
-/// unify the two lists, and do not add `edit` to that message: it would be false for the callers
-/// that reach `plan_section_edit` directly. Surface THIS list at each dispatcher instead, before
-/// the action is forwarded down.
+/// is correct for it** — it is a callee that does not implement `edit`, so its own error must not
+/// offer it. Do NOT unify the two lists, and do not add `edit` to that message: it would be false
+/// for any caller that reaches `plan_section_edit` directly. Surface THIS list at each dispatcher
+/// instead, before the action is forwarded down.
 ///
 /// Adding a sixth action means adding it here *and* to every dispatcher's `if/else` chain.
 /// A half-finished addition is dead rather than silently partial, in both orders: an action

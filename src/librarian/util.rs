@@ -354,31 +354,6 @@ fn holds_git(dir: &std::path::Path) -> bool {
     std::fs::symlink_metadata(dir.join(".git")).is_ok()
 }
 
-/// SQL predicate (text, with bound parameters) matching a path column that IS `root` or lies
-/// under it, by exact comparison: `(col = ?root OR substr(col, 1, length(?prefix)) = ?prefix)`
-/// where the caller binds `root` to the root's path and `prefix` to `root + "/"`.
-///
-/// Not `LIKE`. SQLite's `LIKE` ignores ASCII case, treats `_` and `%` in the pattern as
-/// wildcards, and the escaping that cures the second does nothing for the first: `b/my_app`
-/// matched the rows of `b/MY_APP`, and a path containing `'` needs the parameter left UNquoted.
-/// Equality and `substr` are byte-exact for the characters the stored path holds and take every
-/// metacharacter literally, so a sibling can never be "under" the root. `col` and the two
-/// parameter placeholders are SQL text the CALLER supplies (a column name and `?N`); never
-/// interpolate a user string into them.
-pub(crate) fn path_at_or_under_sql(col: &str, root_param: &str, prefix_param: &str) -> String {
-    format!("({col} = {root_param} OR substr({col}, 1, length({prefix_param})) = {prefix_param})")
-}
-
-/// The two values [`path_at_or_under_sql`] binds for `root` (a forward-slash path as the catalog
-/// stores it): the root without a trailing separator, and that plus exactly one `/`. A caller that
-/// passed `/gone/x/` used to bind the prefix `/gone/x//`, which no row matches, so the prune and its
-/// dry run reported zero rows without saying why. `/` alone yields `("", "/")`: every absolute row
-/// is under it, and the empty root matches none by equality.
-pub(crate) fn root_and_prefix(root: &str) -> (String, String) {
-    let trimmed = root.trim_end_matches('/');
-    (trimmed.to_string(), format!("{trimmed}/"))
-}
-
 /// Refuse a `path` that does not resolve to somewhere under `root`.
 ///
 /// The deepest EXISTING ancestor of `path` is canonicalized and the not-yet-existing components
@@ -532,94 +507,6 @@ mod tests {
     #[test]
     fn escape_like_pattern_combined_input() {
         assert_eq!(escape_like_pattern("50%_off\\sale"), "50\\%\\_off\\\\sale");
-    }
-
-    /// Rows as the catalog stores a Windows path (`//?/C:/...`), a root with every LIKE hazard in
-    /// it, and siblings that differ in case, in a wildcard position and by a longer name: only the
-    /// root itself and its descendants match.
-    #[test]
-    fn path_at_or_under_sql_is_exact_for_windows_shaped_paths() {
-        let conn = rusqlite::Connection::open_in_memory().unwrap();
-        conn.execute_batch("CREATE TABLE t (p TEXT);").unwrap();
-        let root = "//?/C:/Users/Dev/My_App's%x";
-        for p in [
-            root.to_string(),
-            format!("{root}/docs/a.md"),
-            "//?/C:/Users/Dev/MY_APP's%x/docs/a.md".to_string(),
-            "//?/c:/Users/Dev/My_App's%x/docs/a.md".to_string(),
-            "//?/C:/Users/Dev/MyXApp's%x/docs/a.md".to_string(),
-            format!("{root}-other/docs/a.md"),
-            format!("{root}x/docs/a.md"),
-        ] {
-            conn.execute("INSERT INTO t VALUES (?1)", [p]).unwrap();
-        }
-        let prefix = format!("{root}/");
-        let sql = format!(
-            "SELECT p FROM t WHERE {} ORDER BY p",
-            path_at_or_under_sql("p", "?1", "?2")
-        );
-
-        let got: Vec<String> = conn
-            .prepare(&sql)
-            .unwrap()
-            .query_map([root, prefix.as_str()], |r| r.get(0))
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap();
-
-        assert_eq!(got, vec![root.to_string(), format!("{root}/docs/a.md")]);
-    }
-
-    /// `length()` counts CHARACTERS and so does `substr`; a byte count (`length(CAST(.. AS BLOB))`)
-    /// would cut a multi-byte root's descendants short and match none of them. Case folding must
-    /// not reach a non-ASCII sibling either (`É_APP` against `é_app`).
-    #[test]
-    fn path_at_or_under_sql_counts_characters_for_a_non_ascii_root() {
-        let conn = rusqlite::Connection::open_in_memory().unwrap();
-        conn.execute_batch("CREATE TABLE t (p TEXT);").unwrap();
-        for p in [
-            "/tmp/é_app",
-            "/tmp/é_app/docs/a.md",
-            "/tmp/é_appX/docs/a.md",
-            "/tmp/É_APP/docs/a.md",
-            "/tmp/éXapp/docs/a.md",
-        ] {
-            conn.execute("INSERT INTO t VALUES (?1)", [p]).unwrap();
-        }
-        let (root, prefix) = root_and_prefix("/tmp/é_app");
-        let sql = format!(
-            "SELECT p FROM t WHERE {} ORDER BY p",
-            path_at_or_under_sql("p", "?1", "?2")
-        );
-
-        let got: Vec<String> = conn
-            .prepare(&sql)
-            .unwrap()
-            .query_map([&root, &prefix], |r| r.get(0))
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap();
-
-        assert_eq!(got, vec!["/tmp/é_app", "/tmp/é_app/docs/a.md"]);
-    }
-
-    /// `/gone/x/` bound the prefix `/gone/x//` and matched nothing; a bare `/` must still match
-    /// every absolute row by prefix.
-    #[test]
-    fn root_and_prefix_normalizes_one_trailing_separator() {
-        assert_eq!(
-            root_and_prefix("/gone/x"),
-            ("/gone/x".into(), "/gone/x/".into())
-        );
-        assert_eq!(
-            root_and_prefix("/gone/x/"),
-            ("/gone/x".into(), "/gone/x/".into())
-        );
-        assert_eq!(
-            root_and_prefix("/gone/x//"),
-            ("/gone/x".into(), "/gone/x/".into())
-        );
-        assert_eq!(root_and_prefix("/"), (String::new(), "/".into()));
     }
 
     #[test]

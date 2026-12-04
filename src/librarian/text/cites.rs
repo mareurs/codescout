@@ -1,8 +1,8 @@
 //! The text of a cite: the line that holds an entry's citations, its label, and the refusal of a
 //! citation that names another repository. The functions read no database.
 //!
-//! The database half (`catalog::cite_text`) resolves a cite to its grammar text against the
-//! catalog's rows; this half is what the writers, derived or not, then place in a section.
+//! `append_entry` resolves a cite to its grammar text over the checkout's derived index; this is
+//! the text it then places in a section.
 
 use crate::librarian::identity::key::Key;
 use crate::librarian::identity::repo_name::RepoName;

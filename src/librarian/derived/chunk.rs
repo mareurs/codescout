@@ -1,6 +1,5 @@
 //! The pure chunk builder: the line-anchored, entry-tagged pieces an artifact is embedded as,
-//! and the hit a semantic search reports for one of them. No database type is named here;
-//! `catalog/chunk.rs` stores and reads the rows.
+//! and the hit a semantic search reports for one of them. No database type is named here.
 
 use sha2::{Digest, Sha256};
 
@@ -133,7 +132,7 @@ pub fn build_chunks(
     rows
 }
 
-/// The [`ChunkGrain::Artifact`] builder: ONE row spanning the whole `body`.
+/// The whole-document builder: ONE row spanning the whole `body`.
 ///
 /// Not expressible as [`build_chunks`] with a large `chunk_size`, and the reason
 /// is worth stating because it is the natural first attempt:

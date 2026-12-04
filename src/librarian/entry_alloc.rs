@@ -3,11 +3,9 @@
 //! An entry id is `<prefix>-N`, and `N` is one past the largest of the inputs that record which
 //! ids the ledger has issued ([`next_id`]). Each input can understate (compaction moves entries out
 //! of the body; a clone or a move loses a machine's reservation table) and none overstates, so the
-//! largest wins and no id is issued twice. The catalog's allocator
-//! (`augmentation::allocate_entry_id_with_cites`, which no tool calls) has three inputs: the body,
-//! this machine's reservation table and the committed frontmatter mark. `append_entry` reads no
-//! reservation table: [`allocate`] takes the body (headings and index rows) and the mark, both in
-//! the ledger's file, so the file alone numbers the entry.
+//! largest wins and no id is issued twice. [`allocate`] takes the body (headings and index rows)
+//! and the committed frontmatter mark, both in the ledger's file, so the file alone numbers the
+//! entry; no machine-local table is read.
 //!
 //! [`allocate`] is pure: it reads the text it is given, writes nothing and takes no lock.
 

@@ -9,10 +9,6 @@ pub mod cutover;
 pub mod filter;
 pub mod requirements;
 
-pub mod catalog;
-#[cfg(test)]
-mod catalog_boundary_tests;
-
 pub mod frontmatter;
 pub mod ids;
 #[cfg(test)]

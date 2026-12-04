@@ -2430,7 +2430,7 @@ text
     }
 
     /// `doc(update)` refuses a patch that makes an existing artifact claim a prefix another
-    /// ledger owns — the second guarded SITE of `refuse_taken_prefixes`, with its own test
+    /// ledger owns — the second guarded SITE of `refuse_taken_prefixes_among`, with its own test
     /// because a mutation at `create` says nothing about this call. The owner re-sending its
     /// own declaration alongside an unrelated key must still pass: `extra` is re-sent whole
     /// by callers, and a guard that refused its own owner would block every ledger edit.

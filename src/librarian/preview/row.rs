@@ -76,41 +76,6 @@ impl TestArtifactRowBuilder {
         self
     }
 
-    pub(crate) fn with_owners(mut self, owners: Vec<String>) -> Self {
-        self.owners = owners;
-        self
-    }
-
-    pub(crate) fn with_tags(mut self, tags: Vec<String>) -> Self {
-        self.tags = tags;
-        self
-    }
-
-    pub(crate) fn with_source(mut self, source: &str) -> Self {
-        self.source = Some(source.to_string());
-        self
-    }
-
-    pub(crate) fn with_created_at(mut self, created_at: i64) -> Self {
-        self.created_at = created_at;
-        self
-    }
-
-    pub(crate) fn with_updated_at(mut self, updated_at: i64) -> Self {
-        self.updated_at = updated_at;
-        self
-    }
-
-    pub(crate) fn with_file_mtime(mut self, file_mtime: i64) -> Self {
-        self.file_mtime = file_mtime;
-        self
-    }
-
-    pub(crate) fn with_file_sha256(mut self, file_sha256: &str) -> Self {
-        self.file_sha256 = file_sha256.to_string();
-        self
-    }
-
     pub(crate) fn build(self) -> ArtifactRow {
         ArtifactRow {
             id: self.id,

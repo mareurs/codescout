@@ -183,12 +183,6 @@ pub struct EmbeddingsSection {
 #[serde(from = "IgnoredPathsRaw", into = "IgnoredPathsRaw")]
 pub struct IgnoredPathsSection {
     pub patterns: Vec<String>,
-    /// Parsed and kept, and read by nothing: no walk consults it any more. The
-    /// derived index lists the repository through git (tracked and untracked
-    /// files, `.gitignore` honoured), so a glob here changes no result. The
-    /// field stays so an existing `project.toml` that sets it still loads and
-    /// writes back unchanged.
-    pub force_include: Vec<String>,
     /// True when `patterns` was present in the merged TOML this was loaded from. Not a
     /// config key; see the type's doc for why the write-back needs it.
     patterns_explicit: bool,
@@ -200,8 +194,6 @@ pub struct IgnoredPathsSection {
 struct IgnoredPathsRaw {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     patterns: Option<Vec<String>>,
-    #[serde(default)]
-    force_include: Vec<String>,
 }
 
 impl From<IgnoredPathsRaw> for IgnoredPathsSection {
@@ -209,7 +201,6 @@ impl From<IgnoredPathsRaw> for IgnoredPathsSection {
         Self {
             patterns_explicit: raw.patterns.is_some(),
             patterns: raw.patterns.unwrap_or_else(default_ignored_patterns),
-            force_include: raw.force_include,
         }
     }
 }
@@ -219,7 +210,6 @@ impl From<IgnoredPathsSection> for IgnoredPathsRaw {
         let implicit = !s.patterns_explicit && s.patterns == default_ignored_patterns();
         Self {
             patterns: (!implicit).then_some(s.patterns),
-            force_include: s.force_include,
         }
     }
 }
@@ -228,7 +218,6 @@ impl Default for IgnoredPathsSection {
     fn default() -> Self {
         Self {
             patterns: default_ignored_patterns(),
-            force_include: Vec::new(),
             patterns_explicit: false,
         }
     }
@@ -2076,7 +2065,6 @@ model = "local:test"
         let empty_global = toml::Value::Table(toml::map::Map::new());
         let cfg = ProjectConfig::load_with_global_base(dir.path(), empty_global).unwrap();
         assert_eq!(cfg.ignored_paths.patterns, default_ignored_patterns());
-        assert_eq!(cfg.ignored_paths.force_include, vec!["docs".to_string()]);
     }
 
     #[test]

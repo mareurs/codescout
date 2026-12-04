@@ -1,14 +1,11 @@
 //! An entry of a ledger as committed markdown: the section that defines its token, the index row
 //! beside it, the frontmatter that declares the id namespace and the high-water mark that counts
 //! it. The functions read no database: most take text and give text, `prefix_owners_among` reads
-//! documents through `ReadDoor`, `ledger_key_note` looks up the git root and `today_iso` reads the
-//! clock.
+//! documents through `ReadDoor` and `today_iso` reads the clock.
 //!
-//! The database half of the allocator (`allocate_entry_id` and its cite resolution) calls these;
-//! nothing here reads the catalog.
+//! The allocator `append_entry` runs (`entry_alloc::allocate`), the prefix-owner refusal of
+//! `doc(create)`, `doc(update)` and `rekey_prefix`, and the cutover call these.
 
-use crate::librarian::derived::diff::{scope_of, Scope};
-use crate::librarian::identity::key::key_of;
 use crate::librarian::tools::LibrarianRecoverableError;
 use anyhow::Result;
 use serde_json::Value;
@@ -36,13 +33,13 @@ pub fn entry_high_water_key(id_prefix: &str) -> String {
     format!("{ENTRY_HIGH_WATER_PREFIX}{id_prefix}")
 }
 
-/// A body section for [`allocate_entry_id`] to write in the same file write that
-/// records the high-water mark.
+/// A body section for the allocator to write in the same file write that records the
+/// high-water mark.
 ///
-/// **Why the allocator writes it rather than the caller.** `allocate_entry_id`
-/// already writes the file — it splices `entry_high_water_<PREFIX>` into frontmatter
-/// inside its `IMMEDIATE` transaction. A caller that wrote the section afterwards
-/// would do a second read-modify-write outside that transaction, so a peer session
+/// **Why the allocator writes it rather than the caller.** The allocator already writes the
+/// file: it splices `entry_high_water_<PREFIX>` into frontmatter in the same string
+/// ([`entry_text`](crate::librarian::text::twin_write::entry_text)). A caller that wrote the
+/// section afterwards would do a second read-modify-write of the file, so a peer session
 /// allocating on the same file in between gets clobbered — and what gets clobbered is
 /// the peer's committed mark, walking the counter BACKWARDS. That is the reissue
 /// defect `docs/issues/archive/2026-08-17-ledger-id-reissue-silently-repoints-citations.md`
@@ -130,7 +127,7 @@ pub struct PendingSection {
 
 /// The id namespaces a parsed frontmatter block declares via `entry_prefix`.
 ///
-/// Extracted from [`allocate_entry_id`]'s body so it can be driven by
+/// Extracted from the allocator's body so it can be driven by
 /// `both_entry_prefix_readers_agree_on_every_yaml_form` alongside the guard's
 /// independent text-level reader
 /// (`crate::util::librarian_guard::declared_entry_prefixes`). Returns owned
@@ -144,7 +141,7 @@ pub struct PendingSection {
 ///
 /// Only CITABLE prefixes count ([`crate::util::librarian_guard::is_citable_entry_prefix`]):
 /// a declaration the token grammar cannot express declares nothing, here exactly as in the
-/// guard. Every write path refuses to create one ([`refuse_taken_prefixes`] reads the raw
+/// guard. Every write path refuses to create one ([`refuse_taken_prefixes_among`] reads the raw
 /// value for that), so a surviving one was hand-written, and `append_entry` names the bound
 /// when it meets it.
 pub(crate) fn declared_prefixes_from_frontmatter(
@@ -159,9 +156,8 @@ pub(crate) fn declared_prefixes_from_frontmatter(
 /// The refusal of an allocation under `id_prefix` that the ledger does not declare, one of the
 /// allocators' two texts: a ledger whose frontmatter declares no prefix at all (`declared` empty),
 /// or one that declares others. `label` names the ledger as output may name it (never an absolute
-/// path) and `address` is the `id` by which the hint's `doc(update)` call reaches it. Both
-/// allocators give these texts: [`allocate_entry_id_with_cites`] with the row id, and
-/// `entry_alloc::allocate` (the one `append_entry` runs) with the ledger's key.
+/// path) and `address` is the `id` by which the hint's `doc(update)` call reaches it:
+/// `entry_alloc::allocate` (the allocator `append_entry` runs) passes the ledger's key.
 pub(crate) fn refuse_undeclared_prefix(
     label: &str,
     id_prefix: &str,
@@ -213,7 +209,7 @@ pub(crate) fn raw_declared_prefixes(
 ///
 /// Read by `doctor`'s `cited_prefix_with_no_definer`, which stays silent for a declared
 /// prefix only while that file still holds a `PREFIX-<n>` id, and by
-/// [`refuse_taken_prefixes`], for which an external namespace is as owned as a ledger's.
+/// [`refuse_taken_prefixes_among`], for which an external namespace is as owned as a ledger's.
 /// Deliberately NOT read by `link_scan`: a resolver that learned the prefix would report
 /// every citation of it dangling.
 /// docs/issues/archive/2026-09-04-a-namespace-owned-outside-the-corpus-cannot-declare-itself.md
@@ -241,7 +237,7 @@ pub(crate) fn declared_external_prefixes(
 /// and `W-N` wins, and those logs are cited QUALIFIED by file stem
 /// (`bug-fix-session-log:F-97`), which is what keeps fifteen `F-7`s apart. Refusing a second
 /// declaration of `F` would break the template every reconnaissance run copies. Every other
-/// prefix has exactly one owner per repository — see [`refuse_taken_prefixes`].
+/// prefix has exactly one owner per repository — see [`refuse_taken_prefixes_among`].
 ///
 /// A list rather than a rule derived from the corpus on purpose: the exemption is a decision
 /// about ONE family, and a derived rule ("any prefix several ledgers already share") would
@@ -249,12 +245,12 @@ pub(crate) fn declared_external_prefixes(
 pub const SHARED_ENTRY_PREFIXES: &[&str] = &["F", "W"];
 
 /// Every prefix an `extra` frontmatter map claims — `entry_prefix` and `external_prefix`
-/// keys alike. The single definition of "a claim", shared by [`prefix_owners_under`] (reading
+/// keys alike. The single definition of "a claim", shared by [`prefix_owners_among`] (reading
 /// files) and the write paths (reading a caller's `extra` before anything is written), so the
 /// guard and the scan it consults cannot disagree about what a declaration says.
 ///
 /// RAW `entry_prefix` values, uncitable ones included: a claim of `DCTX` must reach
-/// [`refuse_taken_prefixes`] to be refused, and filtering it here would wave it through.
+/// [`refuse_taken_prefixes_among`] to be refused, and filtering it here would wave it through.
 pub(crate) fn claimed_prefixes(extra: &std::collections::BTreeMap<String, Value>) -> Vec<String> {
     let fm = crate::librarian::frontmatter::Frontmatter {
         extra: extra.clone(),
@@ -270,10 +266,15 @@ pub(crate) fn claimed_prefixes(extra: &std::collections::BTreeMap<String, Value>
         .collect()
 }
 
-/// [`prefix_owners_under`] over the documents at `paths` instead of the catalog's rows: every
-/// prefix the files under `root` among them declare, mapped to the declaring paths (spelled as the
-/// catalog spells an `abs_path`). The derived arm passes the documents of the checkout's index, so a
-/// file the catalog has no row for still owns its prefix.
+/// Every prefix declared by a document at `paths` under `root`, mapped to the declaring paths
+/// (spelled by [`RepoPath`](crate::util::fs::RepoPath)). The write paths pass the documents of the
+/// checkout's index.
+///
+/// Both declarations count as ownership: `entry_prefix` (a ledger allocating ids) and
+/// `external_prefix` (a namespace whose ids live outside markdown). Status is ignored, and that is
+/// load-bearing: an ARCHIVED ledger still owns its namespace, because citations of its entries
+/// still resolve to it, and a new ledger reusing the prefix would capture them as silent wrong
+/// edges (docs/issues/archive/2026-08-18-three-ledgers-own-prefix-t-kept-apart-only-by-zero-padding.md).
 pub(crate) fn prefix_owners_among(
     paths: impl IntoIterator<Item = std::path::PathBuf>,
     root: &std::path::Path,
@@ -316,9 +317,12 @@ pub(crate) fn claims_an_owned_prefix(prefixes: &[String]) -> bool {
         .any(|p| !SHARED_ENTRY_PREFIXES.contains(&p.as_str()))
 }
 
-/// [`refuse_taken_prefixes_shown`] against `owners` already read ([`prefix_owners_among`] over a
-/// derived index's documents): the same refusals and texts, each owner named by `show(owner)`.
-/// Reads nothing.
+/// Refuse to let `declaring` claim any of `prefixes` that another document of `owners` already owns
+/// ([`prefix_owners_among`] over the documents of the checkout's index), naming the owner by
+/// `show(owner)` and offering free alternatives; refuse a prefix the entry-token grammar cannot
+/// express even when it is free. Reads nothing. `doc(create)`, `doc(update)` and `rekey_prefix` ask
+/// it (`create::refuse_taken_prefixes_in_index`); a hand-edited frontmatter bypasses all three,
+/// which is what `doctor`'s `entry_prefix_declared_twice` is for.
 pub(crate) fn refuse_taken_prefixes_among(
     owners: &std::collections::BTreeMap<String, Vec<String>>,
     declaring: &std::path::Path,
@@ -711,7 +715,7 @@ pub(crate) fn render_pending_section(id: &str, level: usize, s: &PendingSection)
 /// whole document so the caller writes it in ONE `fs::write`.
 ///
 /// **Extracted so the params path can reach it, and shared rather than copied for the
-/// reason this module keeps paying for.** It was inline in [`allocate_entry_id`], which
+/// reason this module keeps paying for.** It was inline in the prose allocator, which
 /// is why `append_entry` accepted `title`/`body`/`anchor_heading`/`index_row` and silently
 /// dropped all four: the code that honours them lived inside the branch that excluded it
 /// (`docs/issues/archive/2026-09-12-append-entry-drops-section-and-index-row-on-the-params-path.md`).
@@ -822,26 +826,6 @@ pub(crate) fn cite_is_ambiguous(raw: &str, n: usize) -> anyhow::Error {
     ))
 }
 
-/// The note a ledger gets when its own file name is not a canonical key: its entries are written
-/// and their bare tokens resolve inside it, but `[[key:TOKEN]]` has no key to name it by until the
-/// file is renamed. `None` when the name is a key, and when the ledger has no git root to judge
-/// the name against. Names the file by its name, never by a path.
-pub(crate) fn ledger_key_note(ledger_path: &str, entry_id: &str) -> Option<String> {
-    let root =
-        crate::librarian::current_project::lookup_git_root(std::path::Path::new(ledger_path))?;
-    let Scope::Inside(rel) = scope_of(&root, ledger_path) else {
-        return None;
-    };
-    key_of(&rel).err()?;
-    let name = std::path::Path::new(&rel).file_name()?.to_string_lossy();
-    Some(format!(
-        "`{name}` is not a canonical key, so no `[[key:{entry_id}]]` can name this entry from \
-         another document until the file is renamed (lowercase letters and digits, single \
-         hyphens). The entry is written, and the bare token `{entry_id}` resolves inside this \
-         ledger."
-    ))
-}
-
 /// Every `<id_prefix>-N` index an artifact's markdown body line-anchors.
 ///
 /// Only line-anchored occurrences count: a markdown heading (`## F-12`) or the
@@ -896,18 +880,6 @@ pub(crate) fn body_entry_heading_level(body: &str, id_prefix: &str) -> Option<us
         .into_iter()
         .max_by_key(|&(level, n)| (n, std::cmp::Reverse(level)))
         .map(|(level, _)| level)
-}
-
-#[cfg(test)]
-pub(crate) fn next_index(existing_ids: &[String], id_prefix: &str) -> u64 {
-    let re = regex::Regex::new(&format!(r"^{}-(\d+)$", regex::escape(id_prefix))).unwrap();
-    existing_ids
-        .iter()
-        .filter_map(|id| re.captures(id))
-        .filter_map(|c| c[1].parse::<u64>().ok())
-        .max()
-        .map(|m| m + 1)
-        .unwrap_or(1)
 }
 
 #[cfg(test)]
