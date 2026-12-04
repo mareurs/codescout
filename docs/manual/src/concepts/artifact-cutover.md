@@ -21,6 +21,12 @@ A codescout server neither opens nor creates the old catalog. `codescout cutover
 `librarian(action="doctor", fix="export_augmentations")` read it read-only, and a machine with
 no `catalog.db` has nothing to move.
 
+No command migrates the old catalog. `cutover` needs every table it reads and refuses a catalog
+that an older build last opened with SQLite's reason, such as `no such table: artifact_chunk`.
+`doctor fix=export_augmentations` reads only the artifact and augmentation tables, so it exports
+the augmentations of such a catalog as it is. To run `cutover` on it, start an earlier codescout
+build once, whose server start still opens and migrates the catalog, then run `cutover`.
+
 ## The three subcommands, in order
 
 1. **`cutover plan`** reads the old catalog and the committed files of `HEAD`. It

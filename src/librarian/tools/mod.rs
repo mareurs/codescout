@@ -101,7 +101,7 @@ impl LibrarianRecoverableError {
 
 pub struct ToolContext {
     /// Where the old machine catalog lies (`MachinePaths.catalog`).
-    /// `doctor fix=export_augmentations` reads it per call (`old_catalog::open_old_for_reading`)
+    /// `doctor fix=export_augmentations` reads it per call (`old_catalog::connect_old_for_reading`)
     /// and refuses when no file is there; that fix never creates or writes it.
     pub old_catalog_path: std::path::PathBuf,
     pub workspace: Arc<WorkspaceConfig>,

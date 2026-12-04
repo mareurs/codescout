@@ -3,7 +3,9 @@
 //! The old catalog is the machine-global `catalog.db` of the librarian before the repo-relative
 //! key. Nothing here writes to it. [`open_old_immutable`], [`open_old_read_only`] and
 //! [`open_old_snapshot`] are the three opens ([`can_snapshot_wal`] says when SQLite can read the
-//! catalog, the case the snapshot is for; [`open_old_for_reading`] picks between the first two), [`RootMap`] judges where an old `abs_path` lies ([`scope_of`]), and
+//! catalog, the case the snapshot is for; [`open_old_for_reading`] picks between the first two, and
+//! [`connect_old_for_reading`] opens the same way and checks no table), [`RootMap`] judges where an
+//! old `abs_path` lies ([`scope_of`]), and
 //! [`resolve_old_catalog`] names the file. `derived::diff` re-exports the public items, so its
 //! callers do not change.
 //!
@@ -220,6 +222,11 @@ pub fn file_stamp(path: &Path) -> std::io::Result<(u64, std::time::SystemTime)> 
 ///
 /// The error text names no path.
 pub fn open_old_immutable(path: &Path) -> anyhow::Result<OldCatalog> {
+    OldCatalog::from_connection(connect_immutable(path)?)
+}
+
+/// The connection of [`open_old_immutable`], before any table is checked.
+fn connect_immutable(path: &Path) -> anyhow::Result<Connection> {
     if !path.is_absolute() {
         bail!("the path of the old catalog must be absolute");
     }
@@ -250,7 +257,9 @@ pub fn open_old_immutable(path: &Path) -> anyhow::Result<OldCatalog> {
             }
         )
     })?;
-    OldCatalog::from_connection(conn)
+    conn.busy_timeout(BUSY_TIMEOUT)
+        .context("setting the old catalog's busy timeout")?;
+    Ok(conn)
 }
 
 /// Open the old catalog at `path` read-only, and check that it holds what the diff reads.
@@ -259,6 +268,12 @@ pub fn open_old_immutable(path: &Path) -> anyhow::Result<OldCatalog> {
 /// the create flag. Nothing here applies a schema, runs a migration or installs the audit.
 /// See the module doc for what a WAL database does to the files beside it.
 pub fn open_old_read_only(path: &Path) -> anyhow::Result<OldCatalog> {
+    OldCatalog::from_connection(connect_read_only(path)?)
+        .with_context(|| format!("old catalog {}", path.display()))
+}
+
+/// The connection of [`open_old_read_only`], before any table is checked.
+fn connect_read_only(path: &Path) -> anyhow::Result<Connection> {
     let conn = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -274,7 +289,9 @@ pub fn open_old_read_only(path: &Path) -> anyhow::Result<OldCatalog> {
             }
         )
     })?;
-    OldCatalog::from_connection(conn).with_context(|| format!("old catalog {}", path.display()))
+    conn.busy_timeout(BUSY_TIMEOUT)
+        .context("setting the old catalog's busy timeout")?;
+    Ok(conn)
 }
 
 /// Does the SQLite file at `path` say it is a WAL database? Bytes 18 and 19 of the header are
@@ -319,15 +336,25 @@ pub fn held_open(path: &Path) -> bool {
 /// immutable open would ignore the rows in its `-wal`. A process can still open the catalog while
 /// the caller reads, and the answer is then out of date; `derived::diff` states the cost.
 ///
-/// `cli::derive_shadow` and `doctor fix=export_augmentations` read through it.
+/// It checks every table and column the diff reads ([`OldCatalog::from_connection`]);
+/// `cli::derive_shadow` reads through it.
 pub fn open_old_for_reading(path: &Path) -> anyhow::Result<OldCatalog> {
+    OldCatalog::from_connection(connect_old_for_reading(path)?)
+        .with_context(|| format!("old catalog {}", path.display()))
+}
+
+/// The connection of [`open_old_for_reading`], opened the same way, with no table checked: a
+/// caller that reads fewer tables than the diff checks what it reads itself, so an old catalog
+/// that lacks a table only the diff reads stays readable. `doctor fix=export_augmentations` reads
+/// through it.
+pub fn connect_old_for_reading(path: &Path) -> anyhow::Result<Connection> {
     let absolute =
         std::path::absolute(path).with_context(|| format!("cannot resolve {}", path.display()))?;
     let resolved = std::fs::canonicalize(&absolute).unwrap_or(absolute);
     if held_open(&resolved) {
-        return open_old_read_only(&resolved);
+        return connect_read_only(&resolved);
     }
-    open_old_immutable(&resolved).with_context(|| format!("old catalog {}", path.display()))
+    connect_immutable(&resolved).with_context(|| format!("old catalog {}", path.display()))
 }
 
 /// SQLite's reason for a failure, without the file name that some of its messages repeat.
@@ -432,14 +459,15 @@ pub(crate) fn scope_of(git_root: &Path, abs_path: &str) -> Scope {
     }
 }
 
-/// The old catalog both `derive-shadow` and `cutover` read: the flag, else `LIBRARIAN_DB`, else
-/// `librarian/catalog.db` in the local data directory, so two dry runs read one catalog.
+/// The old catalog `derive-shadow`, `cutover` and `trackers apply` read: the flag, else
+/// `LIBRARIAN_DB`, else `librarian/catalog.db` in the local data directory, so two dry runs read
+/// one catalog.
 ///
-/// This is not the librarian server's resolution. The server reads `LIBRARIAN_DB` from its own
-/// environment (the MCP configuration), which can differ from the operator's shell, so a run
-/// with the variable unset here can read another file than the server uses; pass `--old-db` to
-/// name the file. With no local data directory the server falls back to
-/// `/tmp/librarian/catalog.db` and this function returns `None`.
+/// `doctor fix=export_augmentations` does not resolve the file here: it runs in the server and reads
+/// `MachinePaths.catalog` from the server's own environment (the MCP configuration), which can
+/// differ from the operator's shell, so a run with `LIBRARIAN_DB` unset here can read another file
+/// than the export reads; pass `--old-db` to name the file. With no local data directory the
+/// server's path is `/tmp/librarian/catalog.db` and this function returns `None`.
 pub(crate) fn resolve_old_catalog(
     arg: Option<&Path>,
     librarian_db: Option<std::ffi::OsString>,

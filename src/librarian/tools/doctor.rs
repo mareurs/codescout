@@ -1208,9 +1208,11 @@ async fn run_fix(ctx: &ToolContext, fix: &str, root: Option<&str>, confirm: bool
     };
     let (exported, failed, skipped) = {
         // The augmentations this fix exports lie only in an old catalog, the machine file at
-        // `old_catalog_path`. It is opened to read for this call (`open_old_for_reading`: read-only
-        // when a process holds it, immutable otherwise): never created, migrated or written, and
-        // no side file is created beside it.
+        // `old_catalog_path`. It is opened to read for this call (`connect_old_for_reading`:
+        // read-only when a process holds it, immutable otherwise): never created, migrated or
+        // written, and no side file is created beside it. No table is checked at the open:
+        // `export_augmentation_sidecars` checks the two it reads, so a catalog that lacks a table
+        // only the diff reads still exports.
         let path = &ctx.old_catalog_path;
         match path.try_exists() {
             Ok(true) => {}
@@ -1227,9 +1229,9 @@ async fn run_fix(ctx: &ToolContext, fix: &str, root: Option<&str>, confirm: bool
                 )))
             }
         }
-        let old = crate::librarian::derived::old_catalog::open_old_for_reading(path)
+        let old = crate::librarian::derived::old_catalog::connect_old_for_reading(path)
             .map_err(|e| LibrarianRecoverableError::new(format!("{e:#}")))?;
-        export_augmentation_sidecars(old.connection(), &scope_root, confirm)?
+        export_augmentation_sidecars(&old, &scope_root, confirm)?
     };
     Ok(json!({
         "fix": "export_augmentations",
@@ -13216,6 +13218,47 @@ root = "work/elsewhere/ghost"
         applied["confirm"] = json!(true);
         let out = call(&ctx, applied).await.unwrap();
         assert_eq!(out["mode"], json!("applied"), "{out:#?}");
+        assert_eq!(out["totals"]["exported"], json!(1), "{out:#?}");
+        assert_eq!(out["totals"]["failed"], json!(0), "{out:#?}");
+        let doc =
+            crate::librarian::augmentation_sidecar::read(&root.join("docs/augmentations/t.yaml"))
+                .expect("the sidecar is written from the old catalog's row");
+        assert_eq!(doc.prompt, "p");
+    }
+
+    /// The export reads `artifact` and `artifact_augmentation` alone, so an old catalog that an
+    /// older build last opened, with neither the tables the diff reads (`artifact_chunk`,
+    /// `entry_cite`, `artifact_link`), still exports its augmentations: no server start migrates
+    /// the machine catalog any more.
+    // mutation: open the export's catalog with `open_old_for_reading` (the diff's full check).
+    #[tokio::test]
+    async fn export_augmentations_reads_an_old_catalog_that_lacks_the_tables_of_the_diff() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let (_machine, old) = old_catalog_seeded(|cat| {
+            seed_declared(cat, root, "t", None, true);
+            cat.conn
+                .execute_batch(
+                    "DROP TABLE artifact_chunk; DROP TABLE entry_cite; DROP TABLE artifact_link;",
+                )
+                .unwrap();
+        });
+        assert!(
+            crate::librarian::derived::old_catalog::open_old_for_reading(&old).is_err(),
+            "precondition: the diff's open refuses this catalog"
+        );
+        let ctx = TestToolContextBuilder::new()
+            .with_old_catalog_path(old)
+            .build();
+
+        let out = call(
+            &ctx,
+            json!({ "fix": "export_augmentations", "root": root.to_string_lossy(), "confirm": true }),
+        )
+        .await
+        .unwrap();
+
         assert_eq!(out["totals"]["exported"], json!(1), "{out:#?}");
         assert_eq!(out["totals"]["failed"], json!(0), "{out:#?}");
         let doc =
