@@ -724,49 +724,14 @@ fn create_note(tmp: &TempDir, work: &std::path::Path, rel_path: &str) -> serde_j
     )
 }
 
-/// A note at `rel_path` in a project that has not opted in, with its old-catalog row seeded
-/// (a `doc create` needs an opted-in checkout, E7c-1, and makes no row there):
-/// the tests of the old catalog's key door run over such a project. Returns `{"id": <hex id>}`.
-fn seeded_note(tmp: &TempDir, work: &std::path::Path, rel_path: &str) -> serde_json::Value {
+/// A note at `rel_path`, written to the working tree as a file (no CLI call). Returns
+/// `{"id": <hex id>}`, the 16-hex id of its absolute path.
+fn note_file(work: &std::path::Path, rel_path: &str) -> serde_json::Value {
     let full = work.join(rel_path);
     std::fs::create_dir_all(full.parent().unwrap()).unwrap();
     std::fs::write(
         &full,
         format!("---\nkind: note\ntitle: {rel_path}\nstatus: draft\n---\n\nbody\n"),
-    )
-    .unwrap();
-    let cat = codescout::librarian::catalog::Catalog::open(&tmp.path().join("cat.db")).unwrap();
-    // The row seeded for this file, as built with no rules: the frontmatter's kind, title and
-    // status, no owners, tags, topic or time scope, source `repo`, confidence 1.0 (a stated
-    // kind), the file's hash and mtime, a minted slug.
-    let bytes = std::fs::read(&full).unwrap();
-    let mtime = std::fs::metadata(&full)
-        .unwrap()
-        .modified()
-        .unwrap()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64;
-    let now = chrono::Utc::now().timestamp_millis();
-    codescout::librarian::catalog::artifact::upsert_and_mint_slug(
-        &cat,
-        &codescout::librarian::preview::row::ArtifactRow {
-            id: codescout::librarian::ids::artifact_id_from_abs(&full),
-            abs_path: full.clone(),
-            kind: "note".into(),
-            status: "draft".into(),
-            title: Some(rel_path.to_string()),
-            owners: Vec::new(),
-            tags: Vec::new(),
-            topic: None,
-            time_scope: None,
-            source: Some("repo".into()),
-            created_at: now,
-            updated_at: now,
-            file_mtime: mtime,
-            file_sha256: format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&bytes)),
-            confidence: 1.0,
-        },
     )
     .unwrap();
     serde_json::json!({"id": codescout::librarian::ids::artifact_id_from_abs(&full)})
@@ -938,8 +903,8 @@ fn a_shared_key_is_refused_by_the_cli_naming_both_holders() {
     let tmp = TempDir::new().unwrap();
     let work = keyed_project(&tmp);
     opt_in(&work);
-    seeded_note(&tmp, &work, "docs/a/notes.md");
-    seeded_note(&tmp, &work, "docs/b/notes.md");
+    note_file(&work, "docs/a/notes.md");
+    note_file(&work, "docs/b/notes.md");
 
     // Each case: the verb's arguments and the field the refusal must name.
     for (args, field) in [
@@ -979,7 +944,7 @@ fn a_key_nobody_holds_is_refused_by_the_cli_naming_the_scope() {
     let tmp = TempDir::new().unwrap();
     let work = keyed_project(&tmp);
     opt_in(&work);
-    let held = seeded_note(&tmp, &work, "docs/held.md");
+    let held = note_file(&work, "docs/held.md");
 
     // `get`, `event list` and `move` resolve the key over the checkout's derived index.
     for (args, field, scope) in [

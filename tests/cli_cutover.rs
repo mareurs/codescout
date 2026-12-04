@@ -17,15 +17,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use codescout::librarian::catalog::artifact;
-use codescout::librarian::catalog::augmentation;
-use codescout::librarian::catalog::events::{self, EventRow};
-use codescout::librarian::catalog::links::{self, LinkRow};
-use codescout::librarian::catalog::observations::{self, ObservationRow};
-use codescout::librarian::catalog::Catalog;
-use codescout::librarian::cutover::old_rows::AugmentationRow;
 use codescout::librarian::ids::artifact_id_from_abs;
-use codescout::librarian::preview::row::ArtifactRow;
 use sha2::{Digest, Sha256};
 
 const OLD_ROOT: &str = "/nonexistent/old-root";
@@ -145,48 +137,58 @@ fn make_repo(root: &Path) {
     git(root, &["commit", "-q", "-m", "two"]);
 }
 
-fn row(path: &str) -> ArtifactRow {
-    let abs = Path::new(OLD_ROOT).join(path);
-    ArtifactRow {
-        id: artifact_id_from_abs(&abs),
-        abs_path: abs,
-        kind: "doc".to_owned(),
-        status: "active".to_owned(),
-        title: None,
-        owners: vec![],
-        tags: vec![],
-        topic: None,
-        time_scope: None,
-        source: None,
-        created_at: 0,
-        updated_at: 0,
-        file_mtime: 0,
-        file_sha256: String::new(),
-        confidence: 1.0,
-    }
-}
-
 fn id_of(path: &str) -> String {
-    row(path).id
+    artifact_id_from_abs(&Path::new(OLD_ROOT).join(path))
 }
 
-fn note(id: &str, path: &str, text: &str) -> EventRow {
-    EventRow {
-        id: id.to_owned(),
-        artifact_id: id_of(path),
-        kind: "note".to_owned(),
-        payload: serde_json::json!({ "text": text }).to_string(),
-        anchor_commit: None,
-        head_commit: None,
-        author: None,
-        created_at: 1_000,
-    }
+/// The old catalog's frozen schema, the one file that defines an old catalog for the tests.
+const OLD_CATALOG_SCHEMA: &str = include_str!("fixtures/old-catalog-schema.sql");
+
+/// An `artifact` row at `<OLD_ROOT>/<path>`: kind `doc`, status `active`, no title, no owners or
+/// tags, every time 0, an empty hash, confidence 1.0.
+fn insert_artifact(conn: &rusqlite::Connection, path: &str) {
+    let abs = Path::new(OLD_ROOT).join(path);
+    conn.execute(
+        "INSERT INTO artifact (id, abs_path, kind, status, title, owners, tags, topic, time_scope, \
+         source, created_at, updated_at, file_mtime, file_sha256, confidence) \
+         VALUES (?1, ?2, 'doc', 'active', NULL, '[]', '[]', NULL, NULL, NULL, 0, 0, 0, '', 1.0)",
+        rusqlite::params![id_of(path), abs.to_str().unwrap()],
+    )
+    .unwrap();
 }
 
-/// The old catalog, made through the real catalog code, closed, and left as one plain file.
+/// An `artifact_augmentation` row for `path` whose params hold the entry collection `entries`.
+fn insert_augmentation(conn: &rusqlite::Connection, path: &str, params: &str) {
+    conn.execute(
+        "INSERT INTO artifact_augmentation (artifact_id, prompt, params, created_at, updated_at, \
+         params_schema, append_mode, history_cap, entry_collection) \
+         VALUES (?1, 'keep it current', ?2, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', \
+         NULL, 0, NULL, 'entries')",
+        rusqlite::params![id_of(path), params],
+    )
+    .unwrap();
+}
+
+/// A `note` event `id` on `path` whose payload is `{"text": text}`.
+fn insert_note(conn: &rusqlite::Connection, id: &str, path: &str, text: &str) {
+    conn.execute(
+        "INSERT INTO events (id, artifact_id, kind, payload, anchor_commit, head_commit, author, \
+         created_at) VALUES (?1, ?2, 'note', ?3, NULL, NULL, NULL, 1000)",
+        rusqlite::params![
+            id,
+            id_of(path),
+            serde_json::json!({ "text": text }).to_string()
+        ],
+    )
+    .unwrap();
+}
+
+/// The old catalog: the frozen schema, filled by raw SQL, closed, and left as one plain file.
 fn make_old_catalog(db: &Path) {
     {
-        let cat = Catalog::open(db).unwrap();
+        let conn = rusqlite::Connection::open(db).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        conn.execute_batch(OLD_CATALOG_SCHEMA).unwrap();
         for path in [
             "docs/ledger.md",
             "docs/log.md",
@@ -195,80 +197,45 @@ fn make_old_catalog(db: &Path) {
             // The file the cutover renames: the row lets a run after the commit see the rename.
             "docs/My_Notes.md",
         ] {
-            artifact::upsert(&cat, &row(path)).unwrap();
+            insert_artifact(&conn, path);
         }
         // `docs/flat.md` declares no `entry_prefix`: it becomes a ledger only because the export
         // declares this augmentation in it, so a note on it has no home (O1 end to end).
-        augmentation::upsert(
-            &cat,
-            &AugmentationRow {
-                artifact_id: id_of("docs/flat.md"),
-                prompt: "keep it current".to_owned(),
-                params: r#"{"entries":[]}"#.to_owned(),
-                created_at: "2026-01-01T00:00:00Z".to_owned(),
-                updated_at: "2026-01-01T00:00:00Z".to_owned(),
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: Some("entries".to_owned()),
-            },
-        )
-        .unwrap();
-        augmentation::upsert(
-            &cat,
-            &AugmentationRow {
-                artifact_id: id_of("docs/ledger.md"),
-                prompt: "keep it current".to_owned(),
-                params: r#"{"entries":[{"id":"F-1","next":"ship it"},{"id":"F-2","title":"second"}],"gather_from":"somewhere"}"#
-                    .to_owned(),
-                created_at: "2026-01-01T00:00:00Z".to_owned(),
-                updated_at: "2026-01-01T00:00:00Z".to_owned(),
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: Some("entries".to_owned()),
-            },
-        )
-        .unwrap();
+        insert_augmentation(&conn, "docs/flat.md", r#"{"entries":[]}"#);
+        insert_augmentation(
+            &conn,
+            "docs/ledger.md",
+            r#"{"entries":[{"id":"F-1","next":"ship it"},{"id":"F-2","title":"second"}],"gather_from":"somewhere"}"#,
+        );
         // The note and the observation cite old forms: the export writes them rewritten (D-R9).
-        events::insert(
-            &cat,
-            &note("ev-log", "docs/log.md", "decided to wait for ledger:F-1"),
+        insert_note(
+            &conn,
+            "ev-log",
+            "docs/log.md",
+            "decided to wait for ledger:F-1",
+        );
+        insert_note(
+            &conn,
+            "ev-shared",
+            "docs/ledger.md",
+            "a note a ledger cannot hold",
+        );
+        insert_note(
+            &conn,
+            "ev-flat",
+            "docs/flat.md",
+            "a note a flat tracker cannot hold",
+        );
+        conn.execute(
+            "INSERT INTO artifact_observation (artifact_id, text, source, created_at) \
+             VALUES (?1, 'seen once, in a meeting; see [notes](My_Notes.md)', NULL, 2000)",
+            [id_of("docs/log.md")],
         )
         .unwrap();
-        events::insert(
-            &cat,
-            &note("ev-shared", "docs/ledger.md", "a note a ledger cannot hold"),
-        )
-        .unwrap();
-        events::insert(
-            &cat,
-            &note(
-                "ev-flat",
-                "docs/flat.md",
-                "a note a flat tracker cannot hold",
-            ),
-        )
-        .unwrap();
-        observations::insert(
-            &cat,
-            &ObservationRow {
-                id: None,
-                artifact_id: id_of("docs/log.md"),
-                text: "seen once, in a meeting; see [notes](My_Notes.md)".to_owned(),
-                source: None,
-                created_at: 2_000,
-            },
-        )
-        .unwrap();
-        links::insert(
-            &cat,
-            &LinkRow {
-                src_id: id_of("docs/log.md"),
-                dst_id: id_of("docs/ledger.md"),
-                rel: "depends_on".to_owned(),
-                created_at: 3_000,
-            },
+        conn.execute(
+            "INSERT INTO artifact_link (src_id, dst_id, rel, created_at) \
+             VALUES (?1, ?2, 'depends_on', 3000)",
+            [id_of("docs/log.md"), id_of("docs/ledger.md")],
         )
         .unwrap();
     }
@@ -278,10 +245,6 @@ fn make_old_catalog(db: &Path) {
         name.push(suffix);
         PathBuf::from(name)
     };
-    if side("-wal").exists() || side("-shm").exists() {
-        let conn = rusqlite::Connection::open(db).unwrap();
-        conn.pragma_update(None, "journal_mode", "DELETE").unwrap();
-    }
     assert!(
         !side("-wal").exists() && !side("-shm").exists() && !side("-journal").exists(),
         "the fixture catalog is one plain file"
