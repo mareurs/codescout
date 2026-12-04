@@ -5,10 +5,10 @@ auto-maintained synthesis between them. Used by `audit_doc_refs`,
 `tool-usage-patterns`, goal trackers, and any "the markdown reflects live
 state I cannot summarize in prose" surface.
 
-This page is the mental model. The implementation lives in
-`src/librarian/catalog/augmentation.rs` (catalog DB row, schema
-validation) and `src/cli/mod.rs::artifact_augment` (CLI entry); the tool
-surface is `doc(action="augment")`.
+This page is the mental model. An augmentation is the sidecar file under `docs/augmentations/`
+that a document declares with `expects_augmentation:`; `src/librarian/augmentation_sidecar.rs`
+reads, renders and writes it. The tool surface is `doc(action="augment")`, which is refused with
+the line that names that file: write the sidecar yourself and commit it.
 
 ## Why this exists
 
@@ -65,10 +65,10 @@ An augmented artifact has **three controllable channels**:
 | Channel | Where it lives | Lifecycle | Edited by |
 |---|---|---|---|
 | **Body** | The `.md` file on disk | Written by whoever edits it — **never rendered from params** | A human or an agent, via `edit_file` or `doc(update)` |
-| **Params** | Catalog DB row (`augmentations.params`) | Not written: codescout does not write augmentation params; the params an older ledger holds are read-only | Read with `doc(get)` |
-| **Prompt** | Catalog DB row (`augmentations.prompt`) | Set once at augmentation; carries the LLM-facing instruction | `doc(action="augment", merge=false, augment={prompt: ...})` to replace |
+| **Params** | Nowhere new: codescout writes no augmentation params | An older ledger's params lie in the old catalog; `codescout cutover` writes the entries among them into the ledger file, and `codescout trackers` moves a ledger into a box | Not edited: repeating rows live in a box (`codescout box <key> add`) |
+| **Prompt** | The sidecar file under `docs/augmentations/` (`prompt`) | Written by hand and committed; carries the LLM-facing instruction | Edit the sidecar and commit it; `doc(action="augment")` is refused |
 
-Plus three optional fields stored alongside the prompt:
+Plus optional fields stored in the same sidecar:
 
 - `params_schema` — JSON Schema that validates `params` on every merge.
 - `append_mode` — if true, a `doc(update)` body write prepends a dated section instead of
@@ -80,7 +80,7 @@ Plus three optional fields stored alongside the prompt:
 
 `edit_file` refuses a **ledger**: a document that declares an `entry_prefix`, whose `PREFIX-N` counter
 the server allocates. An augmented document with no `entry_prefix` is read and edited directly,
-and the catalog follows the file. The refusal redirects to the artifact tools:
+and the derived index follows the file. The refusal redirects to the artifact tools:
 
 ```
 Use artifact tools instead:
@@ -186,18 +186,10 @@ arm was added the next day in response. See
 the file or from `git show <sha>:<path>`.
 ## The `doc(action="augment")` lifecycle
 
-`doc(action="augment")` controls the prompt + params + ancillary fields:
-
-| Call shape | What happens |
-|---|---|
-| `doc(action="augment", id, augment={prompt: ...})` (merge=false, default) | **Replace the shape.** Overwrites the four shape fields: prompt, params_schema, append_mode, history_cap. Fields you omit silently reset to None / false; the row's params and `entry_collection` are kept. |
-| `doc(action="augment", id, merge=true, augment={history_cap: ...})` | **Sibling patch.** Only the fields you pass change; the rest are kept. `params`, `params_path` and `entry_collection` are refused. |
-
-The `merge=false` overwrite semantics are a foot-gun: if you mean to update
-only the prompt but call `doc(action="augment", id, augment={prompt: "new"})` without
-passing the existing params, params silently reset to `{}`. **Use
-`merge=true` when patching one field.** Use `merge=false` only when
-deliberately replacing the entire augmentation.
+`doc(action="augment")` is refused with the line that names the sidecar file. Write the sidecar
+under `docs/augmentations/` yourself (its `prompt`, `params_schema`, `entry_collection`,
+`append_mode`, `history_cap`), declare it with `expects_augmentation:` and commit both: codescout
+reads the committed sidecar only, so `get` and `update` do not see an uncommitted one.
 
 ## Where params live
 
@@ -247,8 +239,6 @@ instead of headings contributed roughly thirty.
 
 ## Common gotchas
 
-- **Silent shape reset** (the `merge=false` foot-gun: omitted `params_schema`, `append_mode` and `history_cap` reset) — see lifecycle table
-  above. Always prefer `merge=true` when patching.
 - **The body file looks unchanged after the stored data changes** — that is the designed
   behaviour: no write path projects params into the file. There is nothing to fix. If the body
   must show the data, write it there yourself via
@@ -277,7 +267,7 @@ Do NOT augment when:
 ## Pointers
 
 - Tool surface: `doc(action="augment")`
-- Implementation: `src/librarian/catalog/augmentation.rs` (row + schema validation)
-- Schema: `params_schema` is checked against the row's params on every merge and replace
+- Implementation: `src/librarian/augmentation_sidecar.rs` (the sidecar file: read, render, write)
+- Schema: `params_schema` is a field of the sidecar file
 - Two reference artifacts: `f1312ba0f324b049` (doc-ref-audit),
   `f2ecdd76a6189efb` (tool-usage-patterns)

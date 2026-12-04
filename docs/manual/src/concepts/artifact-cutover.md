@@ -476,7 +476,7 @@ the line is refused with one line telling what to commit.
 | `doc(state_at)` | The file in the tree of the cutoff commit. |
 | `librarian(workspace_state_at)` | The tree of the cutoff commit, at scope `project`, `repo`, `umbrella` or `all`. |
 | `doc(find)` | A structured find at scope `project`, `repo`, `umbrella` or `all`. |
-| `librarian(doctor)` | The documents of each checkout of the scope and the key problems of the index; the catalog-row checks still read the old catalog. |
+| `librarian(doctor)` | The documents of each checkout of the scope and the key problems of the index. Only `fix="export_augmentations"` reads the old catalog. |
 | `librarian(link_scan)` | The citation edges of the index, plus the legacy citation forms of the files. |
 | `librarian(audit_doc_refs)` | The key of a document that a 16-hex id names, for the remedy. |
 
@@ -619,9 +619,8 @@ read). A checkout that is not `derived` is named and checked by nothing: no row 
 read from the old catalog. A call with no current project is refused. The main
 checkout of a worktree session is named `<name> (main checkout)`.
 
-The checks of catalog rows (path forms, worktree rows, frontmatter ids, augmentations)
-read the old catalog. The checks of documents read the documents of each
-`derived` checkout. A row about such a document has `path` relative to its checkout,
+The checks read the documents of each
+`derived` checkout; none reads the old catalog. A row about such a document has `path` relative to its checkout,
 `key`, and `checkout` when the document is not in the session's checkout.
 `artifact_id` is given only where the key does not name the document alone, for example
 no key, a key that several documents share, or a document of another repository. A file outside

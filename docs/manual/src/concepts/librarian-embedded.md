@@ -107,7 +107,7 @@ The cache does not yet fill itself from vectors that already exist. It does not 
 - The two librarian tools disappear from `tools/list`.
 - The librarian instructions block is omitted from the MCP `instructions`
   field, so the LLM gets no hint that artifact tooling exists.
-- The on-disk catalog (SQLite at `$XDG_DATA_HOME/librarian/catalog.db`) and
+- The derived index under each checkout's `.codescout/` and
   workspace.toml are untouched — flipping the feature back on resumes where
   the previous session left off.
 

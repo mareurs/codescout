@@ -79,7 +79,8 @@ librarian, "find every active spec touching the embedder" is a single tool call.
 **How it works.**
 - Every markdown file is classified by frontmatter or path-rule into a *kind*
   (spec / plan / adr / runbook / memory / tracker / doc / ...) and indexed
-  into a SQLite catalog at `~/.local/share/librarian/catalog.db`.
+  into a SQLite index under each checkout's `.codescout/`, rebuilt from the
+  committed files.
 - A typed link graph (`supersedes`, `implements`, `references`, ...) connects
   artifacts; walk it transitively with `doc(action="graph")`.
 - A 4-tier scope ladder (`project` → `repo` → `umbrella` → `all`) lets the
