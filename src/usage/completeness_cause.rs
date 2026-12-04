@@ -42,6 +42,9 @@ pub(crate) enum Cause {
     /// The call-hierarchy cross-check found more call sites than `references` found
     /// references. Call sites are a subset of references, so the reference set is incomplete.
     CallSitesExceedRefs,
+    /// `call_graph` could not analyze one or more hops (a timeout, a server failure), so the
+    /// graph may lack edges in those scopes.
+    HopsUnanalyzed,
 }
 
 impl Cause {
@@ -57,6 +60,7 @@ impl Cause {
             Cause::LspSparse => "lsp_sparse",
             Cause::ScanIncomplete => "scan_incomplete",
             Cause::CallSitesExceedRefs => "call_sites_exceed_refs",
+            Cause::HopsUnanalyzed => "hops_unanalyzed",
         }
     }
 }
@@ -101,6 +105,7 @@ mod tests {
             Cause::CallSitesExceedRefs.as_column(),
             "call_sites_exceed_refs"
         );
+        assert_eq!(Cause::HopsUnanalyzed.as_column(), "hops_unanalyzed");
     }
 
     /// Inside a scope a later record replaces an earlier one, and a fresh scope starts empty.
