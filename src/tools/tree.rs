@@ -11,6 +11,7 @@ use super::format::{insert_below_header, overflow_head};
 use super::{
     optional_u64_param, parse_bool_param, OutputForm, RecoverableError, Tool, ToolContext,
 };
+use crate::usage::completeness_cause::Cause;
 use crate::util::fs::display_path;
 
 // ── tree ────────────────────────────────────────────────────────────────────
@@ -268,6 +269,7 @@ async fn list_dir_impl(input: Value, ctx: &ToolContext) -> Result<Value> {
         } else {
             withheld_note(lead, &body, "listed")
         });
+        crate::usage::completeness_cause::record(Cause::HiddenSkipped);
     }
     Ok(result)
 }
@@ -420,6 +422,7 @@ async fn glob_impl(input: Value, ctx: &ToolContext) -> Result<Value> {
         } else {
             withheld_note(lead, &body, "counted")
         });
+        crate::usage::completeness_cause::record(Cause::HiddenSkipped);
     }
     Ok(result)
 }
@@ -892,6 +895,60 @@ mod tests {
         assert!(
             result["completeness_warning"].is_null(),
             "nothing withheld, nothing to warn about: {result}"
+        );
+    }
+
+    /// One `tree` call inside a cause-sink scope; returns the cause it recorded.
+    async fn tree_cause(
+        ctx: &ToolContext,
+        input: Value,
+    ) -> Option<crate::usage::completeness_cause::Cause> {
+        use crate::usage::completeness_cause::CAUSE_SINK;
+        CAUSE_SINK
+            .scope(std::cell::RefCell::new(None), async {
+                let _ = Tree.call(input, ctx).await.unwrap();
+                CAUSE_SINK.with(|s| *s.borrow())
+            })
+            .await
+    }
+
+    /// `usage.db` could not split the `tree` rows that warn of withheld hidden paths from the rest:
+    /// the warning is compact text. Both branches (list and glob) record `hidden_skipped` when a
+    /// hidden path was withheld, and neither records a cause when nothing was withheld.
+    #[tokio::test]
+    async fn a_tree_that_withheld_hidden_paths_records_hidden_skipped() {
+        use crate::usage::completeness_cause::Cause;
+        let ctx = test_ctx().await;
+        let dir = tempdir().unwrap();
+        seed_hidden_and_visible(dir.path());
+        let path = dir.path().to_str().unwrap();
+
+        assert_eq!(
+            tree_cause(&ctx, json!({ "path": path })).await,
+            Some(Cause::HiddenSkipped),
+            "list branch"
+        );
+        assert_eq!(
+            tree_cause(
+                &ctx,
+                json!({ "glob": ".github/workflows/*.yml", "path": path })
+            )
+            .await,
+            Some(Cause::HiddenSkipped),
+            "glob branch"
+        );
+        // Guards: nothing withheld, nothing recorded.
+        assert_eq!(
+            tree_cause(&ctx, json!({ "path": path, "include_hidden": true })).await,
+            None,
+            "list branch with include_hidden"
+        );
+        let plain = tempdir().unwrap();
+        std::fs::write(plain.path().join("a.rs"), "").unwrap();
+        assert_eq!(
+            tree_cause(&ctx, json!({ "path": plain.path().to_str().unwrap() })).await,
+            None,
+            "a directory with no dotfiles"
         );
     }
 
