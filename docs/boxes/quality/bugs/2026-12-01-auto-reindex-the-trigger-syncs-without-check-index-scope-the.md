@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'auto-reindex: the trigger syncs without check_index_scope, the guard the index tool and the library path run first'
+anchors:
+- src/agent/mod.rs#Agent/note_dirty_for_reindex sha256:b0665cb8aba199571719aef4c5884248a72bacd363fcb231ee56f4e6aa541358
+closed: 2026-12-04
 created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 open created codescout:anonymous'
+- '2026-12-04 open -> fixed codescout:af8b5f36-00af-4fbe-a91b-9d57902ffc79'
 severity: low
-status_since: 2026-12-01
-anchors:
-- src/agent/mod.rs#Agent/note_dirty_for_reindex sha256:b0665cb8aba199571719aef4c5884248a72bacd363fcb231ee56f4e6aa541358
+status_since: 2026-12-04
 ---
 
 **Summary:** The auto-reindex trigger syncs without `embed::preflight::check_index_scope`. The `index` tool and the library background path both run that guard first.
@@ -27,3 +29,8 @@ anchors:
 **Tests added:** None.
 
 **Resume:** Run the reproduction plan above. If the sync walks the new tree, add the preflight.
+
+## Closed
+
+Fixed in 9a21fc95a: debounced_reindex runs check_index_scope once per task before the first claim of the slot. A scope that needs the index tool's confirmation ends the task, logs a warn (file count, bytes, max_index_bytes) and marks the root refused for the session, so note_write starts no timer for it again and the tree is walked once. The files stay dirty. Two tests; removing the guard turns the over-limit test red and leaves the under-limit control green.
+Not done, by the operator's choice of "stop with a log": the agent sees nothing. A stopped auto-reindex leaves the index stale for new files until `index` runs, and no tool response says so. Reproduction was by reading the code (sync_once calls sync_project with default options, stream_index walks the whole tree, src/retrieval has no byte cap), not by a live run with an embedder, so the real cost of the unguarded sync was not measured.

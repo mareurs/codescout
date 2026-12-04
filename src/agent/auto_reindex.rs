@@ -69,6 +69,8 @@ pub(crate) struct ReindexTarget {
     pub root: PathBuf,
     pub project_id: String,
     pub ignore_patterns: Vec<String>,
+    /// `security.max_index_bytes`: the size above which the `index` tool asks the user to confirm.
+    pub max_index_bytes: u64,
     pub dirty: Arc<Mutex<HashSet<PathBuf>>>,
 }
 
@@ -79,6 +81,10 @@ pub(crate) struct AutoReindexState {
     /// Every write seen, counted before any gate, so a wiring test reads no environment.
     pub writes_seen: u64,
     last_write: HashMap<PathBuf, Instant>,
+    /// Roots whose scope needs a confirmation that nobody can give here (see
+    /// [`scope_needs_confirmation`]): no timer starts for them again in this session, so a huge
+    /// tree is walked once, not once per edit.
+    refused: HashSet<PathBuf>,
 }
 
 impl AutoReindexState {
@@ -101,7 +107,7 @@ pub(crate) fn note_write(
     has_index: impl FnOnce() -> bool,
 ) -> bool {
     st.writes_seen += 1;
-    if !env.enabled {
+    if !env.enabled || st.refused.contains(root) {
         return false;
     }
     if let Some(last) = st.last_write.get_mut(root) {
@@ -135,8 +141,29 @@ fn end_timer(slot: &Mutex<AutoReindexState>, root: &Path) {
     locked(slot).last_write.remove(root);
 }
 
+/// The scope of `target` when the `index` tool would ask the user to confirm it (a broad root, or
+/// more indexable bytes than `security.max_index_bytes`), else `None`. An unreadable root is not a
+/// refusal: the sync reports that itself.
+async fn scope_needs_confirmation(
+    target: &ReindexTarget,
+) -> Option<crate::embed::preflight::PreflightInfo> {
+    use crate::embed::preflight::{check_index_scope, PreflightVerdict};
+    let (root, max, patterns) = (
+        target.root.clone(),
+        target.max_index_bytes,
+        target.ignore_patterns.clone(),
+    );
+    match tokio::task::spawn_blocking(move || check_index_scope(&root, max, &patterns)).await {
+        Ok(Ok(PreflightVerdict::RequiresConfirmation(info))) => Some(info),
+        _ => None,
+    }
+}
+
 /// The timer task of one root. Runs until the dirty set is empty, a sync fails, or the slot stays
-/// busy for `MAX_BUSY_RETRIES` waits. `lock_dir` is the test seam of `begin_project_sync`.
+/// busy for `MAX_BUSY_RETRIES` waits. Before the first sync it checks the scope as the `index` tool
+/// does: a scope that needs confirmation ends the task for the session, because the sync would
+/// embed everything new in it and nobody is here to confirm. `lock_dir` is the test seam of
+/// `begin_project_sync`.
 pub(crate) async fn debounced_reindex<F, Fut>(
     agent: Agent,
     slot: Arc<Mutex<AutoReindexState>>,
@@ -149,6 +176,7 @@ pub(crate) async fn debounced_reindex<F, Fut>(
     Fut: std::future::Future<Output = anyhow::Result<(crate::retrieval::sync::SyncReport, String)>>,
 {
     let mut busy = 0u32;
+    let mut scope_checked = false;
     loop {
         // Wait for the quiet period. Every write moves its end, so this can take many rounds.
         loop {
@@ -168,6 +196,27 @@ pub(crate) async fn debounced_reindex<F, Fut>(
             let mut st = locked(&slot);
             if locked(&target.dirty).is_empty() {
                 st.last_write.remove(&target.root);
+                return;
+            }
+        }
+
+        // The scope is checked once per task, before the first claim of the slot. A scope the
+        // `index` tool would ask about ends the task and every later timer of this root in this
+        // session; the files stay dirty, and the `index` tool asks as it always did.
+        if !scope_checked {
+            scope_checked = true;
+            if let Some(info) = scope_needs_confirmation(&target).await {
+                tracing::warn!(
+                    root = %target.root.display(),
+                    file_count = info.file_count,
+                    approx_bytes = info.approx_bytes,
+                    broad_root = info.suspicious_reason.is_some(),
+                    max_index_bytes = target.max_index_bytes,
+                    "auto re-index stopped: the project scope needs the confirmation the index tool asks for"
+                );
+                let mut st = locked(&slot);
+                st.last_write.remove(&target.root);
+                st.refused.insert(target.root.clone());
                 return;
             }
         }
@@ -326,10 +375,15 @@ mod tests {
     }
 
     async fn fixture(dirty: &[&str]) -> Fixture {
+        fixture_at(root(), u64::MAX, dirty).await
+    }
+
+    async fn fixture_at(root: PathBuf, max_index_bytes: u64, dirty: &[&str]) -> Fixture {
         let target = ReindexTarget {
-            root: root(),
+            root,
             project_id: "auto-reindex-test".into(),
             ignore_patterns: Vec::new(),
+            max_index_bytes,
             dirty: Arc::new(Mutex::new(dirty.iter().map(PathBuf::from).collect())),
         };
         let slot = Arc::new(Mutex::new(AutoReindexState::default()));
@@ -379,6 +433,67 @@ mod tests {
             !timer_runs(&f),
             "the task ends its timer when nothing is dirty"
         );
+    }
+
+    /// A project with `n` indexable files of 100 bytes each, in a directory of its own.
+    fn project_with_sources(n: usize) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..n {
+            std::fs::write(dir.path().join(format!("f{i}.rs")), "x".repeat(100)).unwrap();
+        }
+        dir
+    }
+
+    /// The scope guard of the `index` tool, applied to the timer task: a project over
+    /// `max_index_bytes` is not synced (the sync embeds every new file in it, and no one is here to
+    /// confirm), keeps its files dirty, and starts no timer again in this session.
+    #[tokio::test(start_paused = true)]
+    async fn a_scope_over_the_limit_runs_no_sync_and_is_not_walked_again() {
+        let dir = project_with_sources(3);
+        let f = fixture_at(dir.path().to_path_buf(), 150, &["f0.rs"]).await;
+        let calls = f.calls.clone();
+        debounced_reindex(
+            f.agent.clone(),
+            f.slot.clone(),
+            f.target.clone(),
+            env(),
+            Some(f.lock_dir.path().to_path_buf()),
+            move |_r, _p, _f, _i| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                async { Ok((crate::retrieval::sync::SyncReport::default(), String::new())) }
+            },
+        )
+        .await;
+        assert_eq!(f.calls.load(Ordering::SeqCst), 0, "no sync");
+        assert_eq!(f.target.dirty.lock().unwrap().len(), 1, "still dirty");
+        let mut st = f.slot.lock().unwrap();
+        assert!(
+            !note_write(&mut st, &f.target.root, Instant::now(), &env(), || true),
+            "the next write starts no timer for this root"
+        );
+        assert_eq!(st.writes_seen, 2, "the write is still counted");
+    }
+
+    /// The control of the test above: the same project under the limit is synced.
+    #[tokio::test(start_paused = true)]
+    async fn a_scope_under_the_limit_is_synced() {
+        let dir = project_with_sources(3);
+        let f = fixture_at(dir.path().to_path_buf(), 1000, &["f0.rs"]).await;
+        let calls = f.calls.clone();
+        debounced_reindex(
+            f.agent.clone(),
+            f.slot.clone(),
+            f.target.clone(),
+            env(),
+            Some(f.lock_dir.path().to_path_buf()),
+            move |_r, _p, _f, _i| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                async { Ok((crate::retrieval::sync::SyncReport::default(), String::new())) }
+            },
+        )
+        .await;
+        assert_eq!(f.calls.load(Ordering::SeqCst), 1);
+        assert!(f.target.dirty.lock().unwrap().is_empty());
     }
 
     #[tokio::test(start_paused = true)]

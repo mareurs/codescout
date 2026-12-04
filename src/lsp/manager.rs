@@ -46,6 +46,12 @@ fn restart_cost_tier(language: &str) -> u8 {
 use super::client::{LspClient, LspServerConfig};
 use super::servers;
 
+/// True when `root` is reported missing (`NotFound`). Any other error, such as
+/// a permission failure, is not proof that the root is gone.
+fn root_is_gone(root: &Path) -> bool {
+    matches!(std::fs::metadata(root), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// Composite key for the LSP client pool: one client per (language, project_root).
 #[derive(Hash, Eq, PartialEq, Clone, Debug)]
 pub struct LspKey {
@@ -1936,19 +1942,27 @@ impl LspManager {
         Self::new_arc_inner(Duration::from_secs(30 * 60), Some(project_root))
     }
 
-    /// Evict all clients that have not been accessed for longer than `ttl`.
+    /// Evict all clients that have not been accessed for longer than `ttl`,
+    /// and every client whose project root no longer exists (a deleted
+    /// worktree), whatever its age: nothing can use that server again, and a
+    /// rust-analyzer can hold gigabytes. Only a root reported `NotFound` counts;
+    /// an unreadable root (permissions) is left to the age rule.
     /// Called periodically by the background task; also `pub(crate)` for
     /// direct testing without the background task.
     pub(crate) async fn evict_idle(&self, ttl: Duration) {
         let now = Instant::now();
-        let idle_keys: Vec<LspKey> = {
+        let snapshot: Vec<(LspKey, Instant)> = {
             let last_used = self.last_used.lock().await;
-            last_used
-                .iter()
-                .filter(|(k, t)| now.duration_since(**t) > ttl_for_language(&k.language, ttl))
-                .map(|(k, _)| k.clone())
-                .collect()
+            last_used.iter().map(|(k, t)| (k.clone(), *t)).collect()
         };
+        let idle_keys: Vec<LspKey> = snapshot
+            .into_iter()
+            .filter(|(k, t)| {
+                now.duration_since(*t) > ttl_for_language(&k.language, ttl)
+                    || root_is_gone(&k.project_root)
+            })
+            .map(|(k, _)| k)
+            .collect();
         for key in idle_keys {
             let client = {
                 let mut clients = self.clients.lock().await;
@@ -2318,11 +2332,42 @@ mod tests {
         );
     }
 
+    /// A client whose project root is gone is evicted at once, whatever its age,
+    /// and a sibling whose root still exists is left alone.
+    #[tokio::test]
+    async fn evict_idle_drops_a_client_whose_root_was_deleted() {
+        let mgr = LspManager::new();
+        let live = tempfile::tempdir().unwrap();
+        let doomed = tempfile::tempdir().unwrap();
+        let live_key = LspKey::new("rust", live.path());
+        let doomed_key = LspKey::new("rust", doomed.path());
+        {
+            let mut last_used = mgr.last_used.lock().await;
+            last_used.insert(live_key.clone(), Instant::now());
+            last_used.insert(doomed_key.clone(), Instant::now());
+        }
+        // Baseline: both roots exist, nothing is idle, nothing is evicted.
+        mgr.evict_idle(std::time::Duration::from_secs(3600)).await;
+        assert_eq!(mgr.last_used.lock().await.len(), 2);
+
+        // The doomed root is removed while its entry is fresh.
+        let doomed_path = doomed.path().to_path_buf();
+        drop(doomed);
+        assert!(!doomed_path.exists());
+        mgr.evict_idle(std::time::Duration::from_secs(3600)).await;
+
+        let last_used = mgr.last_used.lock().await;
+        assert!(!last_used.contains_key(&doomed_key));
+        assert!(last_used.contains_key(&live_key));
+    }
+
     /// evict_idle must leave entries whose age is below the TTL untouched.
     #[tokio::test]
     async fn evict_idle_preserves_recent_entries() {
         let mgr = LspManager::new();
-        let key = LspKey::new("typescript", Path::new("/fresh-project"));
+        // The root must exist: a client whose root is gone is evicted at once.
+        let root = tempfile::tempdir().unwrap();
+        let key = LspKey::new("typescript", root.path());
 
         // Insert a just-accessed entry
         mgr.last_used

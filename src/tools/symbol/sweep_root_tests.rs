@@ -211,3 +211,53 @@ async fn a_remove_in_a_linked_worktree_reports_a_caller_left_in_that_worktree() 
         "the leftover caller must be named by its project-relative path: {result}"
     );
 }
+
+/// Run `f` inside a cause-sink scope and return the cause the call recorded.
+async fn recorded_cause<F: std::future::Future<Output = Value>>(
+    f: F,
+) -> Option<crate::usage::completeness_cause::Cause> {
+    use crate::usage::completeness_cause::CAUSE_SINK;
+    CAUSE_SINK
+        .scope(std::cell::RefCell::new(None), async {
+            let _ = f.await;
+            CAUSE_SINK.with(|s| *s.borrow())
+        })
+        .await
+}
+
+/// `usage.db` could not tell the `edit_code` answers that warn of an incomplete edit from the
+/// rest. A rename that reached only the declaration file records `rename_declaration_only`; a
+/// removal that left a source file naming the symbol records `removed_still_named`; a clean edit
+/// records no cause.
+#[tokio::test]
+async fn an_edit_that_warns_of_an_incomplete_result_records_its_cause() {
+    use crate::usage::completeness_cause::Cause;
+
+    let fx = fixture(MAIN_REL, &["src/other.rs"]).await;
+    assert_eq!(
+        recorded_cause(rename(&fx, MAIN_REL)).await,
+        Some(Cause::RenameDeclarationOnly),
+        "a rename that left src/other.rs naming the old identifier"
+    );
+
+    let fx = fixture(WT_REL, &[".worktrees/feat/src/other.rs"]).await;
+    assert_eq!(
+        recorded_cause(remove(&fx, WT_REL)).await,
+        Some(Cause::RemovedStillNamed),
+        "a removal that left a caller in the worktree"
+    );
+
+    // Guards: nothing left behind, nothing recorded.
+    let fx = fixture(WT_REL, &[]).await;
+    assert_eq!(
+        recorded_cause(rename(&fx, WT_REL)).await,
+        None,
+        "a rename with no other file naming the symbol"
+    );
+    let fx = fixture(WT_REL, &[]).await;
+    assert_eq!(
+        recorded_cause(remove(&fx, WT_REL)).await,
+        None,
+        "a removal with no file naming the symbol"
+    );
+}

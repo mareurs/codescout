@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: open
+status: landed
 title: Deleted Rust worktree retains ~5.2 GiB swapped LSP state until normal eviction and mux grace
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-12-04 open -> landed codescout:5f8d3884-e23f-4ddc-961d-95e530f2e259'
 severity: medium
-status_since: 2026-11-22
+status_since: 2026-12-04
 unverified: Fresh controlled reproduction, exact process exit cause, and the intended deleted-root cleanup contract remain unverified. The observed process exited; no permanent leak is established.
 ---
 
@@ -118,7 +119,7 @@ System SwapFree increased to 9,426,084 KiB by the final sample, but that global 
 
 ## Fix
 
-Not implemented. First reproduce with an injectable short manager TTL and mux grace, then decide the cleanup contract for a root that has disappeared. Preserve shared clients and active projects. Investigate a root-validity eviction condition and separately whether pressure-aware eviction is warranted. Do not globally lower Rust TTL or terminate all analyzers based on this single observation.
+Landed d44b3764a: LspManager::evict_idle also evicts a client whose project root is NotFound, whatever its age (test evict_idle_drops_a_client_whose_root_was_deleted; a live sibling is kept). Remaining bound: the sweep runs every ttl/4 (7.5 min for the 30 min default) and the mux then waits its 180 s grace, so a deleted root frees its server within about 10 minutes, not at once. Not done: pressure-aware eviction, a live check against a real deleted worktree. Original plan, kept for context: First reproduce with an injectable short manager TTL and mux grace, then decide the cleanup contract for a root that has disappeared. Preserve shared clients and active projects. Investigate a root-validity eviction condition and separately whether pressure-aware eviction is warranted. Do not globally lower Rust TTL or terminate all analyzers based on this single observation.
 
 ## Tests added
 

@@ -196,6 +196,21 @@ pub(crate) fn refuse_unsafe_catalog_path(repo: &git2::Repository, git_root: &Pat
     refuse_unsafe_paths(repo, git_root, &CATALOG_NAMES, "the derived index")
 }
 
+/// The file a cold open locks so that concurrent opens of one checkout build its index once
+/// ([`BuildLock`](super::build_lock::BuildLock)), relative to the git root. Under [`IGNORE_LINE`]'s
+/// glob, so git ignores it with the index. Kept apart from [`CATALOG_NAMES`], which the seed and the
+/// catalog's tests read as exactly `derived.db` and its side files.
+pub(crate) const BUILD_LOCK_NAME: &str = ".codescout/derived.db.build-lock";
+
+/// [`refuse_unsafe_catalog_path`] for the build lock file ([`BUILD_LOCK_NAME`]): a link there would
+/// make the open create and lock a file outside the checkout.
+pub(crate) fn refuse_unsafe_build_lock_path(
+    repo: &git2::Repository,
+    git_root: &Path,
+) -> Result<()> {
+    refuse_unsafe_paths(repo, git_root, &[BUILD_LOCK_NAME], "the build lock")
+}
+
 /// [`refuse_unsafe_catalog_path`] for the vectors sidecar and its side files ([`VECTORS_NAMES`]).
 pub(crate) fn refuse_unsafe_vectors_path(repo: &git2::Repository, git_root: &Path) -> Result<()> {
     refuse_unsafe_paths(repo, git_root, &VECTORS_NAMES, "the vectors store")

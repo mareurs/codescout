@@ -16,6 +16,7 @@ use crate::tools::symbol::call_graph::traversal::{
 };
 use crate::tools::symbol::scan_budget::{is_compiled_twin, scan_walk, ScanBudget, ScanCoverage};
 use crate::tools::{OutputForm, Tool, ToolContext};
+use crate::usage::completeness_cause::Cause;
 
 mod detail_level;
 mod identity;
@@ -169,6 +170,7 @@ fn attach_scan_incomplete(
         return;
     };
     out["completeness_warning"] = json!(warning);
+    crate::usage::completeness_cause::record(Cause::ScanIncomplete);
     out["scan_incomplete_symbols"] = json!(incomplete
         .iter()
         .take(SCAN_INCOMPLETE_LISTED)
@@ -203,6 +205,9 @@ fn attach_analysis_failures(out: &mut Value, failures: &std::collections::BTreeS
         None => warning,
     };
     out["completeness_warning"] = json!(combined);
+    // Replaces a `ScanIncomplete` the walk disclosure recorded just before: when both warn, the
+    // hops that could not be analyzed are the later and the more specific cause.
+    crate::usage::completeness_cause::record(Cause::HopsUnanalyzed);
 }
 
 impl CachedResolver {
@@ -1528,6 +1533,53 @@ mod tests {
             "{compact}"
         );
     }
+    /// `usage.db` could not split the `call_graph` rows that warn (4 of 21 mined) by cause, because
+    /// the warning lives in compact text. A walk that fell short records `scan_incomplete`; hops
+    /// the tool could not analyze record `hops_unanalyzed`; a graph with neither records nothing.
+    #[test]
+    fn each_call_graph_disclosure_records_its_cause() {
+        use crate::usage::completeness_cause::{Cause, CAUSE_SINK};
+        let recorded = |f: &dyn Fn(&mut Value)| {
+            CAUSE_SINK.sync_scope(std::cell::RefCell::new(None), || {
+                let mut out = json!({ "symbol": "seed", "max_depth_reached": 0 });
+                f(&mut out);
+                CAUSE_SINK.with(|s| *s.borrow())
+            })
+        };
+        let incomplete = std::collections::BTreeSet::from(["unplaced".to_string()]);
+        let cut = ScanCoverage {
+            cut_short_at: Some(3),
+            ..Default::default()
+        };
+        let failures =
+            std::collections::BTreeSet::from(["hop_0 direction=callees: timed out".to_string()]);
+
+        assert_eq!(
+            recorded(&|out| attach_scan_incomplete(out, &incomplete, &cut)),
+            Some(Cause::ScanIncomplete)
+        );
+        assert_eq!(
+            recorded(&|out| attach_analysis_failures(out, &failures)),
+            Some(Cause::HopsUnanalyzed)
+        );
+        // Both warn: the hops win, because they are the later and the more specific disclosure.
+        assert_eq!(
+            recorded(&|out| {
+                attach_scan_incomplete(out, &incomplete, &cut);
+                attach_analysis_failures(out, &failures);
+            }),
+            Some(Cause::HopsUnanalyzed)
+        );
+        // Neither warns: no cause.
+        assert_eq!(
+            recorded(&|out| {
+                attach_scan_incomplete(out, &std::collections::BTreeSet::new(), &cut);
+                attach_analysis_failures(out, &std::collections::BTreeSet::new());
+            }),
+            None
+        );
+    }
+
     /// Pin the two gaps observed as surviving applied mutations: warning coexistence
     /// and bounded analysis details, through the same raw/compact consumer fields.
     #[test]

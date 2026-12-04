@@ -448,7 +448,7 @@ impl ConfigStamp {
 /// - Cross-cutting state (`dirty_files`, `write_lock`, `file_lock`, `session_write_roots`) is
 ///   `Arc<Mutex<_>>` / `Arc<File>` and self-protects via interior mutability;
 ///   external access is routed through `Agent` accessor methods such as
-///   `mark_file_dirty`, `dirty_file_count`, `dirty_files_arc`, `add_session_write_root`,
+///   `mark_file_dirty_for`, `dirty_files_arc`, `add_session_write_root`,
 ///   `session_write_roots_snapshot`.
 ///
 /// If codescout is ever split into multiple crates, fields with cross-field
@@ -1530,9 +1530,10 @@ impl Agent {
             .await
     }
 
-    /// Pinned twin of `mark_file_dirty`: marks a file dirty in the workspace
+    /// Mark a file as written-but-not-yet-indexed, in the workspace
     /// named by `workspace_override` (resident-on-demand) or the session
-    /// default. Silently no-ops if no project resolves, matching the ambient
+    /// default. Called by every write tool after it modifies a file.
+    /// Silently no-ops if no project resolves, matching the ambient
     /// contract — by the time a write tool calls this it has already resolved
     /// the same pin via `require_project_root_for`, so the workspace is resident.
     ///
@@ -1589,6 +1590,7 @@ impl Agent {
                     root: p.root.clone(),
                     project_id: p.project_id().to_string(),
                     ignore_patterns: p.config.ignored_paths.patterns.clone(),
+                    max_index_bytes: p.config.security.max_index_bytes,
                     dirty: p.dirty_files.clone(),
                 })
             })
@@ -2166,18 +2168,6 @@ impl Agent {
         f(project)
     }
 
-    /// Mark a file as written-but-not-yet-indexed.
-    /// Called by every write tool after modifying a source file.
-    pub async fn mark_file_dirty(&self, path: PathBuf) {
-        let inner = self.inner.read().await;
-        if let Some(p) = inner.active_project() {
-            p.dirty_files
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(path);
-        }
-    }
-
     /// Append a session-approved write root for the current project.
     pub async fn add_session_write_root(&self, path: PathBuf) {
         let inner = self.inner.read().await;
@@ -2200,20 +2190,6 @@ impl Agent {
                 .clone(),
             None => Vec::new(),
         }
-    }
-
-    /// Number of files written in this session but not yet re-indexed.
-    pub async fn dirty_file_count(&self) -> usize {
-        let inner = self.inner.read().await;
-        inner
-            .active_project()
-            .map(|p| {
-                p.dirty_files
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .len()
-            })
-            .unwrap_or(0)
     }
 
     /// Drain all files marked dirty by write tools, returning them for re-indexing.
@@ -5695,8 +5671,17 @@ mod tests {
 
         let a = PathBuf::from("/proj/src/a.rs");
         let b = PathBuf::from("/proj/src/b.rs");
-        agent.mark_file_dirty(a.clone()).await;
-        agent.mark_file_dirty(b.clone()).await;
+        // The set is filled directly: `mark_file_dirty_for` also starts the build check and the
+        // auto-reindex timer, and the timer drains this very set.
+        agent
+            .with_project(|p| {
+                let mut set = p.dirty_files.lock().unwrap_or_else(|e| e.into_inner());
+                set.insert(a.clone());
+                set.insert(b.clone());
+                Ok(())
+            })
+            .await
+            .unwrap();
 
         let mut drained = agent.drain_dirty_files().await;
         drained.sort();

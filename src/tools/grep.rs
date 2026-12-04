@@ -7,6 +7,7 @@ use super::format::{insert_below_header, overflow_head};
 use super::{
     optional_bool_param, optional_u64_param, OutputForm, RecoverableError, Tool, ToolContext,
 };
+use crate::usage::completeness_cause::Cause;
 use crate::util::fs::display_path;
 
 // ── grep ───────────────────────────────────────────────────────
@@ -388,10 +389,11 @@ impl Tool for Grep {
                 r["walk_cut"] = json!(cut);
             }
             if total == 0 {
-                if let Some(w) =
+                if let Some((w, cause)) =
                     audit.completeness_warning(&search_path, include_hidden, &globs, skipped_binary)
                 {
                     r["completeness_warning"] = json!(w);
+                    crate::usage::completeness_cause::record(cause);
                 }
             } else if let Some(note) =
                 hidden_note::hidden_skip_note(&search_path, include_hidden, &globs)
@@ -779,10 +781,11 @@ impl Tool for Grep {
             result["walk_cut"] = json!(cut);
         }
         if total_match_count == 0 {
-            if let Some(w) =
+            if let Some((w, cause)) =
                 audit.completeness_warning(&search_path, include_hidden, &globs, skipped_binary)
             {
                 result["completeness_warning"] = json!(w);
+                crate::usage::completeness_cause::record(cause);
             }
         } else if let Some(note) =
             hidden_note::hidden_skip_note(&search_path, include_hidden, &globs)
@@ -828,10 +831,13 @@ fn requested_limit(input: &Value) -> usize {
     if let Some(limit) = optional_u64_param(input, "limit") {
         return limit as usize;
     }
-    match optional_u64_param(input, "head_limit") {
-        Some(n) if n > 0 => n as usize,
-        _ => 50,
-    }
+    // `max_results` is the name an agent guesses for the cap (it is the name of the field inside
+    // `OutputGuard`); it means the same as `head_limit`.
+    ["head_limit", "max_results"]
+        .iter()
+        .filter_map(|key| optional_u64_param(input, key))
+        .find(|&n| n > 0)
+        .map_or(50, |n| n as usize)
 }
 
 /// Refuse the native-Grep keys that `grep` cannot honour AND that change the answer.
@@ -1744,7 +1750,7 @@ impl WalkAudit {
         include_hidden: bool,
         globs: &[String],
         skipped_binary: usize,
-    ) -> Option<String> {
+    ) -> Option<(String, Cause)> {
         // The hidden clause names root entries and offers `include_hidden` as the way into
         // them. That is a claim about THIS query only when a glob could land under one — see
         // `globs_can_reach_a_root_dot_entry`.
@@ -1771,6 +1777,20 @@ impl WalkAudit {
         }
 
         let mut msg = String::from("this zero describes what was searched, not the pattern.");
+        // One cause per call, though the text may name several clauses: the first that applies,
+        // in the order of how directly it explains a zero. A glob that opened no file explains
+        // it outright; a walk error or a hidden path only limits what was seen.
+        let cause = if starved {
+            Cause::GlobStarved
+        } else if nothing_read {
+            Cause::BinaryOnly
+        } else if self.errors > 0 {
+            Cause::WalkIncomplete
+        } else if !hidden.is_empty() {
+            Cause::HiddenSkipped
+        } else {
+            Cause::Gitignored
+        };
         if nothing_read {
             msg.push_str(&format!(
                 " Every file searched ({skipped_binary}) has a NUL byte in its first {BINARY_SNIFF_BYTES} bytes \
@@ -1825,7 +1845,7 @@ impl WalkAudit {
                          or `git grep --no-index`.",
             );
         }
-        Some(msg)
+        Some((msg, cause))
     }
 }
 
@@ -2767,6 +2787,40 @@ mod tests {
             7,
             "limit wins over head_limit, got: {both}"
         );
+    }
+
+    /// `max_results` is what an agent guesses for the cap. It was dropped without a word, so
+    /// `max_results: 4` returned the default 50 lines.
+    #[tokio::test]
+    async fn max_results_caps_the_result_like_head_limit() {
+        use serde_json::json;
+        let dir = tempdir().unwrap();
+        let many: String = (0..60).map(|i| format!("target_{i}\n")).collect();
+        std::fs::write(dir.path().join("hot.txt"), many).unwrap();
+        let path = dir.path().to_str().unwrap();
+        let ctx = test_ctx().await;
+
+        let small = Grep
+            .call(
+                json!({"pattern": "target_", "path": path, "max_results": 4}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            shown_lines(&small),
+            4,
+            "max_results 4 must cap at 4: {small}"
+        );
+
+        let both = Grep
+            .call(
+                json!({"pattern": "target_", "path": path, "limit": 7, "max_results": 30}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(shown_lines(&both), 7, "limit wins over max_results: {both}");
     }
 
     /// The buffer path reads the cap through the same helper.
@@ -4217,6 +4271,107 @@ mod tests {
         assert!(
             res.get("completeness_warning").is_none(),
             "nothing was pruned, so this zero is trustworthy: {res}"
+        );
+    }
+
+    /// One `grep` call inside a cause-sink scope; returns the cause it recorded.
+    async fn grep_cause(
+        ctx: &ToolContext,
+        input: serde_json::Value,
+    ) -> Option<crate::usage::completeness_cause::Cause> {
+        use crate::usage::completeness_cause::CAUSE_SINK;
+        CAUSE_SINK
+            .scope(std::cell::RefCell::new(None), async {
+                let _ = Grep.call(input, ctx).await.unwrap();
+                CAUSE_SINK.with(|s| *s.borrow())
+            })
+            .await
+    }
+
+    /// `usage.db` could not split warned `grep` zeros by cause: the warning is compact text. Each
+    /// clause of the zero warning records its own cause, and a clean zero records none.
+    #[tokio::test]
+    async fn a_warned_grep_zero_records_the_cause_of_its_warning() {
+        use crate::usage::completeness_cause::Cause;
+
+        // Hidden paths: both the lines branch and the files branch carry the warning.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".github")).unwrap();
+        std::fs::write(dir.path().join(".github/ci.yml"), "TARGET_NAME\n").unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+        let root = dir.path().to_str().unwrap();
+        for mode in ["lines", "files"] {
+            assert_eq!(
+                grep_cause(
+                    &ctx,
+                    json!({ "pattern": "TARGET_NAME", "path": root, "mode": mode })
+                )
+                .await,
+                Some(Cause::HiddenSkipped),
+                "mode {mode}"
+            );
+        }
+
+        // A glob that admits nothing under the walk root.
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("sub").join("dir");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("file.rs"), "TARGET\n").unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+        assert_eq!(
+            grep_cause(
+                &ctx,
+                json!({ "pattern": "TARGET", "path": sub.to_str().unwrap(), "glob": "sub/dir/file.rs" })
+            )
+            .await,
+            Some(Cause::GlobStarved)
+        );
+
+        // Every admitted file is binary.
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("blob.txt"), [b'T', b'A', b'R', 0x00, b'G']).unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+        assert_eq!(
+            grep_cause(
+                &ctx,
+                json!({ "pattern": "TAR", "path": src.to_str().unwrap() })
+            )
+            .await,
+            Some(Cause::BinaryOnly)
+        );
+
+        // `include_hidden` lifted the dotfile filter; gitignore still stands.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".jj")).unwrap();
+        std::fs::write(dir.path().join(".gitignore"), "secret.txt\n").unwrap();
+        std::fs::write(dir.path().join("secret.txt"), "TARGET\n").unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+        assert_eq!(
+            grep_cause(
+                &ctx,
+                json!({ "pattern": "TARGET", "path": dir.path().to_str().unwrap(), "include_hidden": true })
+            )
+            .await,
+            Some(Cause::Gitignored)
+        );
+
+        // The guard: a clean zero carries no warning and no cause. The search roots at a subdirectory,
+        // as `metadata_dirs_alone_do_not_trigger_the_warning` does: `rooted_ctx` leaves a dotfile at
+        // the PROJECT root, which the hidden clause would name.
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("src");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("a.txt"), "hello\n").unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+        assert_eq!(
+            grep_cause(
+                &ctx,
+                json!({ "pattern": "absent_needle", "path": sub.to_str().unwrap() })
+            )
+            .await,
+            None
         );
     }
 

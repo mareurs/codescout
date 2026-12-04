@@ -13306,3 +13306,84 @@ async fn a_zero_from_a_server_that_failed_to_start_records_the_server_failed_cau
         Some(crate::usage::completeness_cause::Cause::ServerFailed)
     );
 }
+
+/// A path-scoped name search whose files were all read and hold no match is a true zero for the
+/// path, and still reads like "no such symbol": 75 of the 229 bare zeros mined from `usage.db` were
+/// followed within 180 s by a call that found the same name in another file. The zero names where
+/// the name lives, and says so in one line the caller can act on.
+#[tokio::test]
+async fn a_zero_under_a_path_names_the_file_where_the_symbol_lives() {
+    use crate::lsp::mock::{MockLspClient, MockLspProvider};
+
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let src = std::fs::canonicalize(dir.path()).unwrap().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let (a, b) = (src.join("a.rs"), src.join("b.rs"));
+    std::fs::write(&a, "fn beta() {}\n").unwrap();
+    std::fs::write(&b, "fn alpha() {}\n").unwrap();
+    let alpha = crate::lsp::SymbolInfo {
+        name: "alpha".to_string(),
+        name_path: "alpha".to_string(),
+        kind: crate::lsp::SymbolKind::Function,
+        file: b.clone(),
+        start_line: 0,
+        end_line: 0,
+        start_col: 3,
+        children: vec![],
+        range_start_line: None,
+        detail: None,
+    };
+    let client = MockLspClient::new()
+        .with_symbols(&a, vec![])
+        .with_symbols(&b, vec![alpha.clone()])
+        .with_workspace_symbols(vec![alpha]);
+    let ctx = path_scoped_ctx(dir.path(), MockLspProvider::with_client(client)).await;
+
+    let result = Symbols
+        .call(json!({ "name": "alpha", "path": "src/a.rs" }), &ctx)
+        .await
+        .unwrap();
+
+    assert_eq!(result["total"].as_u64(), Some(0), "{result}");
+    assert!(
+        result.get("completeness_warning").is_none(),
+        "the zero is true for the path: it is a pointer, not a completeness warning: {result}"
+    );
+    let files = result["found_elsewhere"]["files"].to_string();
+    assert!(files.contains("src/b.rs"), "must name the file: {result}");
+    let text = Symbols.format_compact(&result).unwrap();
+    assert!(text.contains("src/b.rs"), "the text must carry it: {text}");
+    assert!(
+        text.contains("without `path`"),
+        "and say what to do about it: {text}"
+    );
+}
+
+/// Guards for the test above: the pointer appears only when the name exists elsewhere.
+#[tokio::test]
+async fn a_zero_under_a_path_points_nowhere_when_the_name_exists_nowhere() {
+    use crate::lsp::mock::{MockLspClient, MockLspProvider};
+
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let src = std::fs::canonicalize(dir.path()).unwrap().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let a = src.join("a.rs");
+    std::fs::write(&a, "fn beta() {}\n").unwrap();
+    let client = MockLspClient::new().with_symbols(&a, vec![]);
+    let ctx = path_scoped_ctx(dir.path(), MockLspProvider::with_client(client)).await;
+
+    let result = Symbols
+        .call(json!({ "name": "alpha", "path": "src/a.rs" }), &ctx)
+        .await
+        .unwrap();
+
+    assert_eq!(result["total"].as_u64(), Some(0), "{result}");
+    assert!(result.get("found_elsewhere").is_none(), "{result}");
+    assert_eq!(
+        Symbols.format_compact(&result).unwrap(),
+        "0 matches",
+        "a trustworthy zero stays bare"
+    );
+}

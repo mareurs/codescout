@@ -49,6 +49,10 @@ None; this is the existing real mux integration control. No new experiment/provi
 
 Research source/capsule commit is held until the verification result is explained and accurately recorded.
 
+## Load replay — 2026-12-04
+
+Hypothesis tested: the 3 s margin (frame finished at about 12 s of the fake server's clock, client watches 15 s after `ready`) is lost to CPU starvation. Test binary of `mux_event_loop_cancel_repro` run directly, only `the_watchdog_tick_during_a_split_frame_does_not_kill_the_mux`, with the test and the load pinned by `taskset -c 0,1` (peers untouched): 3/3 pass idle (15.65 s); 3/3 pass with 8 busy loops (5:1, 16.0 s); 4/4 pass with 32 busy loops (16:1, 16.7 to 16.9 s). The test took 1 to 1.2 s longer under load, never the 3 s of margin. So starvation of that size does not reproduce the red; it is not shown to be the cause. Not tried: memory pressure and a full swap (the failed gate ran at a much higher machine load), a stall of the Python fake server, or many gates at once. Still unexplained; the status stays investigating.
+
 ## Resume
 
 Read isolated replay, compare current main implementation and any known upstream correction. If unexplained, retain the red and report it; do not claim final full gate green.

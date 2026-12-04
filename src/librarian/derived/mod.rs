@@ -4,6 +4,7 @@
 
 pub mod at_commit;
 pub mod build;
+mod build_lock;
 mod changes;
 pub mod chunk;
 pub mod diff;
