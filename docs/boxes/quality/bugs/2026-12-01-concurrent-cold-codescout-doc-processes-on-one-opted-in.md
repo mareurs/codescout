@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: open
+status: landed
 title: concurrent cold `codescout doc` processes on one opted-in checkout each build the whole index, and one that waits past 5 s for the write lock exits 1 with `database is locked`
 created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 open created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
+- '2026-12-04 open -> landed codescout:5f8d3884-e23f-4ddc-961d-95e530f2e259'
 severity: medium
-status_since: 2026-12-01
+status_since: 2026-12-04
 ---
 
 ## Summary
@@ -72,7 +73,9 @@ The first sighting was in this task's own test run: three `cli_doc` tests that d
 3. **Hypothesis:** a warm refresh fails too. **Test:** N=2 and N=5 after one edit, 12 runs. **Verdict:** rejected in this data (the refresh holds the lock only for its deletes and inserts and is short). Not shown for a refresh after a rebase or checkout.
 
 ## Fix
-Not started. A remedy changes the lock design, the busy timeout or the build, which is an operator ruling.
+Landed (build lock, chosen by the operator 2026-12-04): `open_fresh_body` (`src/librarian/derived/reader.rs`) takes an `flock` on `.codescout/derived.db.build-lock` (`src/librarian/derived/build_lock.rs`) when the index is not current, looks again, and builds only if it is still not current; the others wait up to 60 s and find it built. A process that cannot lock builds as before. The kernel frees the lock when its holder dies. The lock name is under the `derived.db*` ignore glob, and a link at it is refused by the guard. Test `concurrent_cold_opens_build_the_index_once` (six threads): without the lock all six report `Updated`; with it exactly one does. Not measured: the probe `probe-cli-derived-timing.py` rows `concurrent cold` against a release build at N=5 and N=8, which is the check that the failure is gone in the case the entry measured. Run it to verify.
+
+History: not started; a remedy changes the lock design, the busy timeout or the build, which is an operator ruling.
 
 ## Tests added
 None. A test would need N processes and a cold index of a repository big enough that the writes of N processes together outlast the 5 s timeout of one that is passed over; the probe script is the instrument.
