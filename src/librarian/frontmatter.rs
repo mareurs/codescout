@@ -554,6 +554,52 @@ fn splice_key_block(
     reads_back(fm.extra.get(key)).then_some(out)
 }
 
+/// Set the top-level key `key` to `value`, a list or a map (`null` removes the key), touching no
+/// other line of the document. The block is rendered by `serde_yml` as block style, replaces the
+/// key's old block in place, and is inserted above the closing delimiter when the key is absent.
+/// Comments inside the replaced block go with it; comments, quotes and key order elsewhere survive,
+/// which the normalizing writer does not guarantee.
+///
+/// `None` (the caller falls back to [`rewrite_frontmatter_normalizing`]) when there is no
+/// frontmatter, when `value` is a scalar (that is [`replace_scalar_line`]), when the old value is a
+/// scalar or a flow collection over several lines, or when YAML does not read the result as exactly
+/// `value` under `key`.
+pub fn splice_value_key(doc: &str, key: &str, value: &serde_json::Value) -> Option<String> {
+    if !(value.is_array() || value.is_object() || value.is_null()) {
+        return None;
+    }
+    splice_key_block(
+        doc,
+        key,
+        // The old value is empty (a block follows) or a flow collection on one line.
+        |old| {
+            old.is_empty()
+                || (old.starts_with('[') && old.ends_with(']'))
+                || (old.starts_with('{') && old.ends_with('}'))
+        },
+        |eol| {
+            if value.is_null() {
+                return String::new();
+            }
+            let mut pair = serde_json::Map::new();
+            pair.insert(key.to_string(), value.clone());
+            let yaml = serde_yml::to_string(&serde_json::Value::Object(pair)).unwrap_or_default();
+            if eol == "\n" {
+                yaml
+            } else {
+                yaml.replace('\n', eol)
+            }
+        },
+        |got| {
+            if value.is_null() {
+                got.is_none()
+            } else {
+                got == Some(value)
+            }
+        },
+    )
+}
+
 /// Swap the document's body, leaving the frontmatter block byte-identical.
 ///
 /// The twin of [`replace_scalar_line`] for the other half of the file. A body
@@ -1346,6 +1392,87 @@ mod tests {
                 "{key_line}"
             );
         }
+    }
+
+    /// A hand-written readme as `add --kind memory` meets it: a flow list, a block map, comments and
+    /// quoting that the normalizing writer would reflow. The assertion is byte equality outside the
+    /// two keys that change.
+    const HAND_WRITTEN_README: &str = concat!(
+        "---\n",
+        "# hand-written\n",
+        "kind: collection\n",
+        "title: \"Quoted: title\"\n",
+        "entry_kinds: [bug]\n",
+        "statuses:\n",
+        "  open: open   # keep me\n",
+        "  done: terminal\n",
+        "stale_after: 30d\n",
+        "---\n",
+        "\n# Body\n\nentry_kinds: [not, this]\n",
+    );
+
+    #[test]
+    fn splice_value_key_changes_only_the_blocks_of_the_keys_it_is_given() {
+        let kinds = serde_json::json!(["bug", "memory"]);
+        let once = splice_value_key(HAND_WRITTEN_README, "entry_kinds", &kinds).unwrap();
+        assert_eq!(
+            once,
+            HAND_WRITTEN_README.replace("entry_kinds: [bug]\n", "entry_kinds:\n- bug\n- memory\n"),
+            "a one-line flow list becomes a block list; no other byte changes"
+        );
+        let statuses = serde_json::json!({"open": "open", "done": "terminal", "kept": "deferred"});
+        let twice = splice_value_key(&once, "statuses", &statuses).unwrap();
+        assert_eq!(
+            twice,
+            once.replace("  done: terminal\n", "  done: terminal\n  kept: deferred\n")
+                .replace("  open: open   # keep me\n", "  open: open\n"),
+            "the map block is re-rendered whole, and nothing outside it changes"
+        );
+    }
+
+    #[test]
+    fn splice_value_key_inserts_an_absent_key_and_removes_one_given_null() {
+        let doc = "---\ntitle: T   # c\n---\nbody\n";
+        let list = serde_json::json!(["a", "b"]);
+        let added = splice_value_key(doc, "memory_kinds", &list).unwrap();
+        assert_eq!(
+            added,
+            "---\ntitle: T   # c\nmemory_kinds:\n- a\n- b\n---\nbody\n"
+        );
+        assert_eq!(
+            splice_value_key(&added, "memory_kinds", &serde_json::Value::Null).unwrap(),
+            doc,
+            "null removes the key and restores the original bytes"
+        );
+    }
+
+    #[test]
+    fn splice_value_key_keeps_the_line_ending_of_the_opening_delimiter() {
+        let doc = "---\r\ntitle: T\r\n---\r\nbody\r\n";
+        let map = serde_json::json!({"a": "b"});
+        assert_eq!(
+            splice_value_key(doc, "fields", &map).unwrap(),
+            "---\r\ntitle: T\r\nfields:\r\n  a: b\r\n---\r\nbody\r\n"
+        );
+    }
+
+    #[test]
+    fn splice_value_key_declines_what_it_cannot_bound_or_read_back() {
+        let list = serde_json::json!(["x"]);
+        // A scalar under the key, a flow list over two lines, a comment inside the old block.
+        for doc in [
+            "---\nentry_kinds: bug\n---\n",
+            "---\nentry_kinds: [a,\n  b]\n---\n",
+            "---\nentry_kinds:\n- a\n# note\n- b\n---\n",
+        ] {
+            assert_eq!(splice_value_key(doc, "entry_kinds", &list), None, "{doc}");
+        }
+        // A scalar value is for `replace_scalar_line`, and no frontmatter means nothing to splice.
+        assert_eq!(
+            splice_value_key("---\na: b\n---\n", "a", &serde_json::json!("c")),
+            None
+        );
+        assert_eq!(splice_value_key("body\n", "a", &list), None);
     }
 
     #[test]
