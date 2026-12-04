@@ -1593,13 +1593,12 @@ fn cli_with_project_naming_another_repository_reads_that_repository() {
     );
 }
 
-/// R7: the CLI's project takes umbrellas from the global registry only. A project that declares
-/// an umbrella in its own `.codescout/workspace.toml` has one in a server call (the lib test
-/// `a_project_local_umbrella_is_the_servers_and_not_the_clis` pins that side) and none here, so
-/// scope `umbrella` is refused. The server's umbrella is only a name: it cannot serve it either
-/// (docs/boxes/quality/bugs/2026-12-01-scope-umbrella-refuses-a-project-that-declares-its-umbrella.md).
+/// R7: the CLI reads the project's own `.codescout/workspace.toml` umbrellas before the global
+/// registry, as a server call does (the lib test `a_project_local_umbrella_is_the_servers_and_the_clis`
+/// pins the name; this pins the members), so scope `umbrella` serves the project's own umbrella.
+// mutation: build the CLI's `current_project` and workspace from the global registry only.
 #[test]
-fn cli_ignores_a_project_local_umbrella_and_refuses_scope_umbrella() {
+fn cli_serves_a_project_local_umbrella_at_scope_umbrella() {
     let tmp = TempDir::new().unwrap();
     let root = opted_in_repo(&tmp, &[("docs/plan.md", PLAN)]);
     std::fs::create_dir_all(root.join(".codescout")).unwrap();
@@ -1612,12 +1611,8 @@ fn cli_ignores_a_project_local_umbrella_and_refuses_scope_umbrella() {
     )
     .unwrap();
 
-    let out = doc_in(&tmp, &root, &["find", "--scope", "umbrella"]).failure();
-    let err = stderr_of(&out);
-    assert!(
-        err.contains("scope=umbrella but no umbrella declared"),
-        "{err}"
-    );
+    let found = doc_json(&tmp, &root, &["find", "--scope", "umbrella"]);
+    assert_eq!(rel_paths(&found), ["docs/plan.md"], "{found}");
 }
 
 #[test]

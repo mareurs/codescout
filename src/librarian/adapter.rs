@@ -514,10 +514,9 @@ impl LibrarianAdapter {
         tool_timeout_secs: u64,
         write_lock_timeout_secs: u64,
     ) -> LibToolContext {
-        // The umbrellas this call reads: the project's own, then the machine-global ones. The one
-        // list serves both the name (`resolve_umbrella`) and the members (`umbrella_of`), so a
-        // name the project file alone declares has members too.
-        let mut umbrellas: Vec<crate::librarian::workspace::Umbrella> = Vec::new();
+        // The workspace this call reads umbrellas from: the project's own umbrellas, then the
+        // machine-global ones (`workspace_with_project_umbrellas`).
+        let mut workspace = Arc::clone(&self.ctx.workspace);
         let current_project = active.and_then(|p| match std::fs::canonicalize(p) {
             Ok(abs_path) => {
                 let git_root = crate::librarian::current_project::lookup_git_root(&abs_path)
@@ -529,14 +528,16 @@ impl LibrarianAdapter {
                 } else {
                     None
                 };
-                umbrellas = crate::librarian::current_project::load_project_umbrellas(&abs_path);
+                workspace = crate::librarian::current_project::workspace_with_project_umbrellas(
+                    &abs_path,
+                    &self.ctx.workspace,
+                );
                 // Umbrella membership is a property of the PROJECT, not the
                 // checkout — resolve it against the main root (when present)
                 // so worktree sessions keep umbrella scope.
-                let umbrella = crate::librarian::current_project::resolve_umbrella(
+                let umbrella = crate::librarian::current_project::lookup_umbrella(
                     main_root.as_deref().unwrap_or(&abs_path),
-                    &umbrellas,
-                    &self.ctx.workspace.umbrellas,
+                    &workspace,
                 );
                 Some(Arc::new(
                     crate::librarian::current_project::CurrentProject {
@@ -552,15 +553,6 @@ impl LibrarianAdapter {
                 None
             }
         });
-
-        let workspace = if umbrellas.is_empty() {
-            Arc::clone(&self.ctx.workspace)
-        } else {
-            let mut merged = (*self.ctx.workspace).clone();
-            umbrellas.extend(merged.umbrellas);
-            merged.umbrellas = umbrellas;
-            Arc::new(merged)
-        };
 
         LibToolContext {
             catalog: Arc::clone(&self.ctx.catalog),
@@ -2689,16 +2681,15 @@ mod tests {
         );
     }
 
-    /// R7: the CLI's `current_project` takes umbrellas from the global registry only, while the
-    /// server's `derive_ctx` also reads the project's own `.codescout/workspace.toml`
-    /// (`load_project_umbrellas`). A project that declares an umbrella only locally therefore has
-    /// one in a server call and none in a CLI call. Both are pinned so that changing either is a
-    /// decision.
-    ///
-    /// This pins the NAME only; the server serves the umbrella's members too
-    /// ([`a_project_local_umbrella_is_served_at_scope_umbrella`]), the CLI does not.
+    /// R7: the CLI's `current_project` and the server's `derive_ctx` both read the project's own
+    /// `.codescout/workspace.toml` (`workspace_with_project_umbrellas`) before the global registry,
+    /// so a project that declares an umbrella only locally has it in a server call and in a CLI
+    /// call. The server serves its members
+    /// ([`a_project_local_umbrella_is_served_at_scope_umbrella`]); the CLI's is pinned in
+    /// `tests/cli_doc.rs::cli_serves_a_project_local_umbrella_at_scope_umbrella`.
+    // mutation: build the CLI's `current_project` from the global registry only.
     #[tokio::test]
-    async fn a_project_local_umbrella_is_the_servers_and_not_the_clis() {
+    async fn a_project_local_umbrella_is_the_servers_and_the_clis() {
         use crate::librarian::derived::testkit::opted_in;
 
         let (tmp, root) = opted_in(&[]);
@@ -2742,8 +2733,13 @@ mod tests {
         let project = cli.current_project.as_deref().unwrap();
         assert_eq!(project.git_root, root);
         assert_eq!(
-            project.umbrella, None,
-            "the CLI reads umbrellas from the global registry only"
+            project.umbrella.as_deref(),
+            Some("local"),
+            "the CLI reads the project's own umbrella too"
+        );
+        assert!(
+            cli.workspace.umbrellas.iter().any(|u| u.name == "local"),
+            "and its members come from the same list"
         );
     }
 

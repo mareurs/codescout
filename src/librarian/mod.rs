@@ -455,8 +455,29 @@ pub async fn build_tool_context_with(
         env.cwd.clone(),
         std::env::current_dir().ok(),
         &ws_arc,
-    )
-    .map(std::sync::Arc::new);
+    );
+    // The umbrellas of the project's own `.codescout/workspace.toml` come before the global ones,
+    // as in a server call (`LibrarianAdapter::derive_ctx`): the project's umbrella name and its
+    // members come from one list. Membership is resolved against the main root of a linked
+    // worktree, as `current_project::resolve` does.
+    let (current_project, workspace) = match current_project {
+        Some(cp) => {
+            let workspace =
+                current_project::workspace_with_project_umbrellas(&cp.abs_path, &ws_arc);
+            let umbrella = current_project::lookup_umbrella(
+                cp.main_root.as_deref().unwrap_or(&cp.abs_path),
+                &workspace,
+            );
+            (
+                Some(std::sync::Arc::new(current_project::CurrentProject {
+                    umbrella,
+                    ..cp
+                })),
+                workspace,
+            )
+        }
+        None => (None, std::sync::Arc::clone(&ws_arc)),
+    };
     if let Some(cp) = current_project.as_deref() {
         tracing::debug!(
             "current project resolved: abs_path={} git_root={} umbrella={:?}",
@@ -489,7 +510,7 @@ pub async fn build_tool_context_with(
 
     Ok(tools::ToolContext {
         catalog,
-        workspace: ws_arc,
+        workspace,
         rules: std::sync::Arc::new(rules),
         embedding,
         // Always `Some`. Nothing is opened or connected here: each checkout's backend is

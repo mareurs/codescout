@@ -125,6 +125,25 @@ pub fn resolve_umbrella(
     lookup_umbrella_in(abs_path, project_local).or_else(|| lookup_umbrella_in(abs_path, global))
 }
 
+/// The workspace a call reads umbrellas from: `global` with the umbrellas of the project's own
+/// `.codescout/workspace.toml` (`project_root`) in front of the global ones. One list serves both
+/// the umbrella's name ([`lookup_umbrella`]) and its members (`umbrella_of`), so a name the project
+/// file alone declares has members too. `global` itself when the project declares none. The server
+/// (`derive_ctx`) and the CLI (`build_tool_context_with`) both build their context from it.
+pub fn workspace_with_project_umbrellas(
+    project_root: &Path,
+    global: &std::sync::Arc<WorkspaceConfig>,
+) -> std::sync::Arc<WorkspaceConfig> {
+    let mut umbrellas = load_project_umbrellas(project_root);
+    if umbrellas.is_empty() {
+        return std::sync::Arc::clone(global);
+    }
+    let mut merged = (**global).clone();
+    umbrellas.extend(merged.umbrellas);
+    merged.umbrellas = umbrellas;
+    std::sync::Arc::new(merged)
+}
+
 /// Load project-local umbrellas from a project's own `.codescout/workspace.toml`.
 /// Only the `[[umbrella]]` array is read; codescout's own sections (`[workspace]`,
 /// `[[project]]`, ...) are ignored. A missing or unparseable file yields an empty
