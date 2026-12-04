@@ -39,6 +39,12 @@ const AUGMENTATION_CHECKS: [&str; 3] = [
 const PENDING: &str = "the derived index of this checkout was not ready by the fan-out deadline; \
                        retry the call";
 
+/// Why a member whose opt-in read ended in a panic is `failed`.
+const COULD_NOT_PLAN: &str = "could not read the opt-in of this checkout";
+
+/// Why the key checks of a member whose opt-in git had not answered for by the deadline did not run.
+const LATE: &str = "git had not read the opt-in of this checkout by the deadline; retry the call";
+
 /// What doctor reads from one member's derived index, in one open: its documents, its `problem`
 /// rows and its citations of other repositories.
 struct MemberIndex {
@@ -316,6 +322,9 @@ enum OptIn {
     /// Not opted in, or no git repository (`no_git`): nothing serves it, and it is not checked
     /// (E7e-1).
     NotOptedIn { no_git: bool },
+    /// Git had not answered for its opt-in by the planning deadline: nothing serves it, and it is
+    /// named `pending`.
+    Late,
     /// Its opt-in could not be read: nothing serves it, for this reason.
     Failed(String),
 }
@@ -368,45 +377,93 @@ fn opt_in_state(root: &Path) -> OptIn {
     }
 }
 
+/// What git says of one candidate member: how its opt-in serves it, and the name it is shown by.
+struct Facts {
+    state: OptIn,
+    repo: String,
+}
+
+/// Ask git about the checkout at `root`: the one [`FactsOf`] production runs.
+fn git_facts(root: &Path) -> Facts {
+    Facts {
+        state: opt_in_state(root),
+        repo: checkout_name(root),
+    }
+}
+
+/// How [`plan_members`] reads [`Facts`]; a test hands it a slow one.
+type FactsOf = fn(&Path) -> Facts;
+
+/// A member before git has been asked about it: what the scope makes of it, and the facts it
+/// already holds (`None`: only git can say).
+struct Candidate {
+    root: PathBuf,
+    report: bool,
+    whole: bool,
+    session: bool,
+    session_repository: bool,
+    /// The main checkout of a linked-worktree session ([`plan`]'s `main`).
+    main: bool,
+    state: Option<OptIn>,
+    repo: Option<String>,
+}
+
+impl Candidate {
+    fn new(root: PathBuf, report: bool, whole: bool) -> Candidate {
+        Candidate {
+            root,
+            report,
+            whole,
+            session: false,
+            session_repository: false,
+            main: false,
+            state: None,
+            repo: None,
+        }
+    }
+
+    /// Whether git has something to say of it.
+    fn needs_git(&self) -> bool {
+        self.state.is_none() || self.repo.is_none()
+    }
+}
+
 /// The checkouts the derived path covers for the session `cp` at `scope` (E4d-R4), in report order:
 /// the session's own (`session_opt_in`, what `derived_checkout` said), the main checkout of a
 /// linked-worktree session, every linked worktree of the repository at `scope=repo`, and every
 /// member of the project's umbrella (at every scope, for the exposure corpus; a checkout of the
-/// report only at `scope=umbrella`). Each member's opt-in is read here, one at a time, so a member
-/// whose opt-in git cannot read is `failed` and the others are still read (E4d-P16), where
-/// `members_of` refuses the whole call.
-fn plan_members(
+/// report only at `scope=umbrella`). Each member's opt-in and name are read with git, all members
+/// at once and each off the async worker, so a member whose opt-in git cannot read is `failed` and
+/// the others are still read (E4d-P16), where `members_of` refuses the whole call. A member git
+/// has not answered for by `deadline` is planned as [`OptIn::Late`]: served by nothing, and named
+/// `pending`.
+async fn plan_members(
     ctx: &ToolContext,
     cp: &CurrentProject,
     scope: Scope,
     session_opt_in: Result<OptIn>,
+    deadline: tokio::time::Instant,
+    facts_of: FactsOf,
 ) -> Vec<Planned> {
     let repo_scope = scope == Scope::Repo;
     let umbrella_scope = matches!(scope, Scope::Umbrella | Scope::All);
-    let mut members = Vec::new();
+    let mut candidates = Vec::new();
     let state = match session_opt_in {
         Ok(state) => state,
         Err(e) => OptIn::Failed(failure_text(&e, &cp.git_root)),
     };
-    let session = Planned {
+    candidates.push(Candidate {
         session: true,
         session_repository: true,
-        ..planned(
-            cp.git_root.clone(),
-            checkout_name(&cp.git_root),
-            true,
-            repo_scope,
-            state,
-        )
-    };
-    plan(&mut members, session, false);
+        state: Some(state),
+        ..Candidate::new(cp.git_root.clone(), true, repo_scope)
+    });
     if let Some(main) = &cp.main_root {
-        let state = opt_in_state(main);
-        let main_checkout = Planned {
+        candidates.push(Candidate {
             session_repository: true,
-            ..planned(main.clone(), checkout_name(main), true, repo_scope, state)
-        };
-        plan(&mut members, main_checkout, true);
+            main: true,
+            ..Candidate::new(main.clone(), true, repo_scope)
+        });
     }
     if repo_scope {
         let main = cp.main_root.as_deref().unwrap_or(&cp.git_root);
@@ -414,34 +471,61 @@ fn plan_members(
             let Ok(worktree) = std::fs::canonicalize(&worktree) else {
                 continue; // a registered worktree whose directory is gone
             };
-            let state = opt_in_state(&worktree);
-            let repo = checkout_name(&worktree);
-            let worktree = Planned {
+            candidates.push(Candidate {
                 session_repository: true,
-                ..planned(worktree, repo, true, true, state)
-            };
-            plan(&mut members, worktree, false);
+                ..Candidate::new(worktree, true, true)
+            });
         }
     }
     if cp.umbrella.is_some() {
         for member in super::scope::umbrella_member_roots(ctx) {
             let path = std::fs::canonicalize(&member).unwrap_or_else(|_| member.clone());
-            let new = match lookup_git_root(&path) {
-                Some(git_root) => {
-                    let state = opt_in_state(&git_root);
-                    let repo = checkout_name(&git_root);
-                    planned(git_root, repo, umbrella_scope, false, state)
-                }
-                None => planned(
-                    path,
-                    dir_name(&member),
-                    umbrella_scope,
-                    false,
-                    OptIn::NotOptedIn { no_git: true },
-                ),
-            };
-            plan(&mut members, new, false);
+            candidates.push(match lookup_git_root(&path) {
+                Some(git_root) => Candidate::new(git_root, umbrella_scope, false),
+                None => Candidate {
+                    state: Some(OptIn::NotOptedIn { no_git: true }),
+                    repo: Some(dir_name(&member)),
+                    ..Candidate::new(path, umbrella_scope, false)
+                },
+            });
         }
+    }
+
+    // One blocking read per candidate git must be asked about, all started before the first is
+    // awaited, so the reads overlap and the wait is bounded by one deadline.
+    let reads: Vec<_> = candidates
+        .iter()
+        .map(|c| {
+            c.needs_git().then(|| {
+                let root = c.root.clone();
+                tokio::task::spawn_blocking(move || facts_of(&root))
+            })
+        })
+        .collect();
+
+    let mut members = Vec::new();
+    for (c, read) in candidates.into_iter().zip(reads) {
+        // What git gave for the opt-in and the name, or what stands in for them: a member nothing
+        // answered for is `Late`, one whose read panicked is `Failed`; both are named by directory.
+        let (asked_state, asked_repo) = match read {
+            None => (None, None),
+            Some(handle) => match tokio::time::timeout_at(deadline, handle).await {
+                Ok(Ok(facts)) => (Some(facts.state), Some(facts.repo)),
+                Ok(Err(_panicked)) => (Some(OptIn::Failed(COULD_NOT_PLAN.to_string())), None),
+                Err(_deadline) => (Some(OptIn::Late), None),
+            },
+        };
+        let repo = c.repo.or(asked_repo).unwrap_or_else(|| dir_name(&c.root));
+        let state = c
+            .state
+            .or(asked_state)
+            .expect("a candidate git was not asked about holds its state");
+        let new = Planned {
+            session: c.session,
+            session_repository: c.session_repository,
+            ..planned(c.root, repo, c.report, c.whole, state)
+        };
+        plan(&mut members, new, c.main);
     }
     members
 }
@@ -528,7 +612,9 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Resu
         // `derived_checkout` refused: the session's own member cannot be judged, and is named.
         Err(e) => (session_cp, Err(e)),
     };
-    let planned = plan_members(ctx, cp, scope, session_opt_in);
+    // One deadline for the planning and the fan-out: the git reads of the plan are part of the budget.
+    let deadline = tokio::time::Instant::now() + fanout_budget(ctx.tool_timeout_secs);
+    let planned = plan_members(ctx, cp, scope, session_opt_in, deadline, git_facts).await;
 
     // Every member that opted in, read concurrently against one deadline: one `read_members` per
     // root, so each answer is known by its root, whatever two members are named.
@@ -537,7 +623,6 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Resu
         .filter(|p| matches!(p.state, OptIn::Read))
         .map(|p| p.root.clone())
         .collect();
-    let deadline = tokio::time::Instant::now() + fanout_budget(ctx.tool_timeout_secs);
     let opener = crate::librarian::tools::find_derived::member_opener();
     let mut reads = futures::future::join_all(roots.iter().map(|root| {
         read_members(
@@ -572,6 +657,7 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Resu
                 }
             }
             OptIn::NotOptedIn { .. } => Err((Source::NotOptedIn, String::new())),
+            OptIn::Late => Err((Source::Pending, LATE.to_string())),
             OptIn::Failed(reason) => Err((Source::Failed, reason)),
         };
         // The session's old ids are rooted at its main checkout in a linked worktree (`old_ids`,
@@ -784,5 +870,68 @@ impl DocSource {
             docs,
             cross_repo: Vec::new(),
         }])
+    }
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+    use crate::librarian::tools::find_derived::find_derived_tests::{
+        base_of, in_umbrella, member, umbrella_ctx,
+    };
+
+    /// Git is slow for `sib` and quick for every other checkout.
+    fn slow_for_sib(root: &Path) -> Facts {
+        if root.ends_with("sib") {
+            std::thread::sleep(Duration::from_millis(1500));
+        }
+        git_facts(root)
+    }
+
+    /// A member whose git read outlasts the deadline is planned `Late`, and the plan returns at the
+    /// deadline, not when the slow read ends: the report names the member `pending` where the call
+    /// would have timed out (the bug `2026-12-01-doctor-scope-repo-has-no-total-time-bound-the-per-member-git`).
+    // mutation: await the reads with no deadline; read the members one after another; plan a late
+    // member as `Read`.
+    #[tokio::test]
+    async fn a_member_git_has_not_read_by_the_deadline_is_planned_late() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = base_of(&tmp);
+        let alpha = member(&base, "alpha", "alpha", &[]);
+        let sib = member(&base, "sib", "sib", &[]);
+        let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[]);
+        let cp = ctx.current_project.as_deref().unwrap();
+
+        let start = Instant::now();
+        let planned = plan_members(
+            &ctx,
+            cp,
+            Scope::Umbrella,
+            Ok(OptIn::Read),
+            tokio::time::Instant::now() + Duration::from_millis(300),
+            slow_for_sib,
+        )
+        .await;
+
+        assert!(
+            start.elapsed() < Duration::from_millis(1200),
+            "the plan waits for the deadline, not for the slow read: {:?}",
+            start.elapsed()
+        );
+        let state_of = |dir: &str| {
+            planned
+                .iter()
+                .find(|p| p.root.ends_with(dir))
+                .unwrap_or_else(|| panic!("{dir} is planned"))
+        };
+        assert!(matches!(state_of("alpha").state, OptIn::Read));
+        assert!(matches!(state_of("sib").state, OptIn::Late));
+        assert_eq!(
+            state_of("sib").repo,
+            "sib",
+            "a late member is named by its directory"
+        );
     }
 }
