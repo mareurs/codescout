@@ -41,8 +41,7 @@ impl Tool for Librarian {
          write=true is refused. \
          link_scan: citation report (dangling, ambiguous, cross-repo, malformed; legacy forms); \
          write=true is refused. \
-         doctor: health checks, read-only; `fix` repairs. \
-         audit_log: the catalog audit trail, newest first; prune_before_ms + confirm prunes."
+         doctor: health checks, read-only; `fix` repairs."
     }
     fn description_cap(&self) -> usize {
         1_800
@@ -55,7 +54,7 @@ impl Tool for Librarian {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["context", "reindex", "status", "tracker_design", "workspace_state_at", "audit_doc_refs", "legibility_scan", "link_scan", "doctor", "audit_log"],
+                    "enum": ["context", "reindex", "status", "tracker_design", "workspace_state_at", "audit_doc_refs", "legibility_scan", "link_scan", "doctor"],
                     "description": "Operation to perform"
                 },
                 "topic": { "type": "string", "description": "context: subject for semantic/LIKE search across titles and topics" },
@@ -103,16 +102,8 @@ impl Tool for Librarian {
                 "findings_limit": { "type": "integer", "description": "link_scan: findings per array (default 50)." },
                 "fix": { "type": "string", "enum": ["export_augmentations"], "description": "doctor: repair; omit for a read-only scan. export_augmentations writes each augmentation's shape (not its params) to a committed sidecar and stamps `expects_augmentation:`; scoped to root= or the active project; a dry run until confirm=true." },
                 "root": { "type": "string", "description": "doctor: with fix=export_augmentations, the repo root to export (default: the active project's)." },
-                "tbl": { "type": "string", "description": "audit_log: filter to one audited table name (e.g. 'artifact', 'commits')." },
-                "row_id": { "type": "string", "description": "audit_log: filter to one row's flattened key (e.g. an artifact id)." },
-                "actor": { "type": "string", "description": "audit_log: filter to one actor string ('codescout:<session-id>', 'codescout:anonymous', or 'unknown' for an unidentified foreign writer)." },
-                "op": { "type": "string", "enum": ["insert", "update", "delete"], "description": "audit_log: filter to one operation kind." },
-                "since": { "type": "integer", "format": "int64", "description": "audit_log: only rows at_ms >= this epoch-ms UTC timestamp." },
-                "until": { "type": "integer", "format": "int64", "description": "audit_log: only rows at_ms <= this epoch-ms UTC timestamp." },
-                "limit": { "type": "integer", "description": "legibility_scan/audit_log: legibility_scan: max candidates. audit_log: max rows, newest first (default 50, max 500)." },
-                "prune_before_ms": { "type": "integer", "format": "int64", "description": "audit_log: delete audit rows with at_ms strictly less than this epoch-ms UTC cutoff. Dry-run by default (returns would_delete); pass confirm=true to apply — the apply always leaves one self-describing marker row explaining the resulting seq gap." },
-                "confirm": { "type": "boolean", "description": "doctor/audit_log: with fix / prune_before_ms, pass true to apply; omitted/false = dry-run." },
-                "export": { "type": "boolean", "description": "audit_log: export unexported rows to this host's shard." }
+                "limit": { "type": "integer", "description": "legibility_scan: max candidates." },
+                "confirm": { "type": "boolean", "description": "doctor: with fix, pass true to apply; omitted/false = dry-run." }
             }
         })
     }
@@ -141,7 +132,6 @@ impl Tool for Librarian {
             "legibility_scan" => super::legibility_scan::call(ctx, args).await,
             "link_scan" => super::link_scan::call(ctx, args).await,
             "doctor" => super::doctor::call(ctx, args).await,
-            "audit_log" => super::audit_log::call(ctx, args).await,
             other => Err(super::unknown_action_error(other, callable_actions())),
         }?;
         if let (false, Some(obj)) = (
@@ -326,7 +316,7 @@ mod tests {
         assert!(err.downcast_ref::<LibrarianRecoverableError>().is_some());
         let text = format!("{err:#}");
         assert!(text.contains("unknown action 'merge_worktree'"), "{text}");
-        for real in ["context", "doctor", "audit_log"] {
+        for real in ["context", "doctor", "link_scan"] {
             assert!(text.contains(real), "must list `{real}`: {text}");
         }
         assert!(!is_unknown_action("doctor"));
@@ -353,7 +343,7 @@ mod tests {
     fn an_unknown_action_is_told_apart_from_every_advertised_one_and_both_answers_list_them() {
         let advertised = crate::librarian::tools::schema_actions(&Librarian.input_schema());
         assert!(
-            advertised.len() >= 10,
+            advertised.len() >= 9,
             "anti-vacuity floor: got {advertised:?}"
         );
         for action in &advertised {
@@ -362,7 +352,7 @@ mod tests {
                 "`{action}` is advertised, so it is not unknown: it would lose its write guard"
             );
         }
-        for action in ["frobnicate", "read", "write", ""] {
+        for action in ["frobnicate", "read", "write", "audit_log", ""] {
             assert!(is_unknown_action(action), "`{action}` is not advertised");
         }
 
@@ -430,7 +420,7 @@ mod tests {
             // 2026-12-03 from the sweep's own coverage line (with the floor raised past it the
             // assertion reports `covered 28`). Was 30 before `emit_tracker` and `tracker_id` left
             // `audit_doc_refs`; 32 before `offset` and the `limit` label left `doctor`; 34 before `old_root` and `new_root` left `doctor`; 35 before `force` left `reindex`; 36 before `limit` left `link_scan` (its
-            // label is `legibility_scan/audit_log` now); 39 before `merge_worktree` left the
+            // label is `legibility_scan` now); 39 before `merge_worktree` left the
             // schema; 30 before five prose-labelled keys were re-labelled (`write`, `root`,
             // `old_root`, `new_root`, `confirm`) and `limit` was labelled for all four actions that
             // read it; 28 on 2026-09-09, and 15 before that, a figure derived when `sweep` probed
@@ -438,27 +428,8 @@ mod tests {
             // `crate::tools::param_probe::assert_all_honored` for why the margin between floor and
             // count is the number of labels that can go missing in silence.
             28,
-            // Pinned from `sweep`'s own `unlabelled`, read 2026-10-10: EIGHT keys are not probed,
-            // all labelled `audit_log:` while `audit_log` is NOT in `spec.actions`, on purpose.
-            // This generic sweep decides "honored" by whether a call's outcome changes when the
-            // key is ill-typed, and every librarian call writes an audit row, so an `audit_log`
-            // response (`table_total`, `entries`) differs between ANY two calls: the comparison
-            // is true whether or not the key was read. Adding the action turned the eight keys
-            // green with the argument validation removed, which is a pass that cannot fail. The
-            // keys are covered instead by
-            // `audit_log::tests::a_wrong_typed_argument_is_refused_by_name_and_never_read_as_absent`,
-            // which fails when the validation is removed. (`confirm` and `limit` are also
-            // labelled `audit_log` and are swept through their other actions.)
-            &[
-                "actor",
-                "export",
-                "op",
-                "prune_before_ms",
-                "row_id",
-                "since",
-                "tbl",
-                "until",
-            ],
+            // Every key is labelled for an action in `spec.actions`, so none is left unprobed.
+            &[],
             |args| async move {
                 // `doctor` reports a per-context random host id, so two fresh-context calls
                 // differ whether or not the key was read: mask it (ab99663291a364a0).
@@ -581,6 +552,38 @@ mod tests {
         );
     }
 
+    /// `audit_log` is no action and its eight filter/prune/export keys are no parameters. A
+    /// caller that still sends one to another action gets `ignored_params`, not a refusal.
+    // mutation: put `audit_log` back in the enum, or `tbl` back in `properties`.
+    #[tokio::test]
+    async fn librarian_schema_has_no_audit_log() {
+        let schema = Librarian.input_schema();
+        assert!(
+            !crate::librarian::tools::schema_actions(&schema).contains(&"audit_log".to_string()),
+            "actions: {:?}",
+            crate::librarian::tools::schema_actions(&schema)
+        );
+        let props = schema["properties"].as_object().unwrap();
+        for key in [
+            "tbl",
+            "row_id",
+            "actor",
+            "op",
+            "since",
+            "until",
+            "prune_before_ms",
+            "export",
+        ] {
+            assert!(!props.contains_key(key), "`{key}` is still declared");
+        }
+        let (_tmp, ctx) = mk_checkout_ctx();
+        let out = Librarian
+            .call(&ctx, json!({"action": "doctor", "tbl": "x"}))
+            .await
+            .unwrap();
+        assert_eq!(out["ignored_params"]["keys"], json!(["tbl"]), "{out}");
+    }
+
     #[test]
     fn a_key_named_for_the_action_or_for_no_action_is_not_reported() {
         let schema = Librarian.input_schema();
@@ -604,12 +607,6 @@ mod tests {
     /// ignored on the strength of a description, so a description missing an action that
     /// does read the key would turn the report into a false claim. Sends each key to every
     /// action its description does NOT name, ill-typed, and fails when the outcome changes.
-    ///
-    /// `audit_log` is not swept for the reason its forward probe is not: every librarian
-    /// call writes an audit row, so two `audit_log` responses always differ and the
-    /// comparison would pass whether or not the key was read. It reads only keys that name it
-    /// (`audit_log::call`: `export`, `prune_before_ms`, `confirm`, `limit`, `tbl`, `row_id`,
-    /// `actor`, `op`, `since`, `until`).
     #[tokio::test]
     async fn no_action_reads_a_key_its_description_does_not_name() {
         use crate::tools::param_probe::{ill_typed, outcome};
@@ -620,7 +617,6 @@ mod tests {
             .unwrap()
             .iter()
             .filter_map(Value::as_str)
-            .filter(|a| *a != "audit_log")
             .collect();
         let mut read = Vec::new();
         let mut checked = 0usize;

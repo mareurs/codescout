@@ -2607,8 +2607,8 @@ impl CodeScoutServer {
 /// - `librarian(action="reindex")`: also an embedding loop — `reembed=true` awaits
 ///   `embed_artifact` once per queued chunk and can run well past the default budget
 ///   on a large corpus (measured 2026-09-03: 12m10s for 27,762 vectors). Scoped to
-///   this one action, not the whole tool: `librarian` multiplexes ten actions, and
-///   `doctor` / `link_scan` / `context` / `audit_log` are ordinary calls that must
+///   this one action, not the whole tool: `librarian` multiplexes nine actions, and
+///   `doctor` / `link_scan` / `context` are ordinary calls that must
 ///   keep their runaway-protection — exempting the tool wholesale would let a hung
 ///   one of those park forever instead of returning a timeout error.
 ///   docs/issues/archive/2026-09-03-librarian-is-an-embedding-loop-omitted-from-the-embedding-loop-exemption.md
@@ -6581,7 +6581,7 @@ mod tests {
     /// measured audit keeps has its own guard: `augment_schema_does_not_restate_the_merge_rule_per_field`
     /// and `injected_workspace_description_keeps_the_routing_clause`.
     // cap-class: NOT_A_CAP — test-only ratchet on the advertised tool surface; it bounds no runtime path
-    const TOOL_SURFACE_CHAR_BUDGET: usize = 42_950;
+    const TOOL_SURFACE_CHAR_BUDGET: usize = 41_567;
 
     #[tokio::test]
     async fn tool_surface_under_budget() {
@@ -8496,7 +8496,7 @@ mod tests {
     /// declarations on other topics.
     ///
     /// Blind to any shape the census does not hold: it was recorded before
-    /// `doc.rekey_prefix`, `doc.state_at`, `doc.graft` and `librarian.audit_log` existed.
+    /// `doc.rekey_prefix`, `doc.state_at` and `doc.graft` existed.
     #[tokio::test]
     async fn every_observed_shape_of_a_declaring_topic_has_a_section() {
         // Gate 2. Finite because call shapes are: 88 distinct across 170,465 observed
@@ -9080,7 +9080,7 @@ mod tests {
     /// The oracle is the tool REGISTRY plus each tool's `input_schema()` action enum,
     /// and deliberately **not** `shape_census.txt`. The census records what has been
     /// *called*, so it rejects every genuinely new action: measured 2026-09-01,
-    /// `librarian.audit_log` is declared, real, and absent from the census. A
+    /// `librarian.audit_log` was declared, real, and absent from the census. A
     /// census-based gate would have demanded a waiver for a correct declaration, which
     /// trains authors to waive rather than to fix.
     #[tokio::test]
@@ -10584,7 +10584,7 @@ mod tests {
             "librarian(action=\"reindex\") is an embedding loop that can run for minutes, \
              the same shape as index"
         );
-        for action in &["doctor", "link_scan", "context", "audit_log"] {
+        for action in &["doctor", "link_scan", "context", "audit_doc_refs"] {
             assert!(
                 !tool_skips_server_timeout("librarian", &serde_json::json!({"action": action})),
                 "librarian(action=\"{action}\") is an ordinary call and must keep its \
@@ -12982,7 +12982,7 @@ mod tests {
         let (_dir, server) = make_server().await;
 
         // Each tool's CLOSED read set — the only actions permitted to classify as
-        // reads WHEN CALLED BARE. `link_scan`, `doctor`, `audit_log` and `audit_doc_refs` are here
+        // reads WHEN CALLED BARE. `link_scan`, `doctor` and `audit_doc_refs` are here
         // because their flagless forms read; each also has a write form, and both
         // polarities are asserted below. An entry here is therefore not a claim
         // that the action never writes — only that its no-argument call does not.
@@ -13006,7 +13006,6 @@ mod tests {
                     "legibility_scan",
                     "link_scan",
                     "doctor",
-                    "audit_log",
                     "audit_doc_refs",
                 ],
             ),
@@ -13069,7 +13068,7 @@ mod tests {
         // structurally cannot reach, and the half that stops the read sets above
         // from reading as "these actions never write".
         //
-        // The polarities are not all the same: link_scan, doctor and audit_log READ unless a
+        // The polarities are not all the same: link_scan and doctor READ unless a
         // flag says otherwise, and legibility_scan and audit_doc_refs never write (an explicit
         // write=true or emit_tracker=true is no write). Copying one
         // arm's polarity onto another inverts a guard silently, so each is pinned
@@ -13086,20 +13085,13 @@ mod tests {
             assert!(w(json!({"action": "link_scan", "write": true})));
             // doctor guards on `fix` ALONE, dry run included — the guard has to
             // cover the run that decides whether to write, not only the one that
-            // does. audit_log has two independent write keys and neither implies
-            // the other: `export` appends to the committed shard, `confirm` (with
-            // prune_before_ms) runs DELETE FROM catalog_audit.
+            // does.
             assert!(!w(json!({"action": "doctor"})));
             assert!(w(
                 json!({"action": "doctor", "fix": "export_augmentations"})
             ));
             assert!(w(
                 json!({"action": "doctor", "fix": "export_augmentations", "confirm": true})
-            ));
-            assert!(!w(json!({"action": "audit_log"})));
-            assert!(w(json!({"action": "audit_log", "export": true})));
-            assert!(w(
-                json!({"action": "audit_log", "prune_before_ms": 1, "confirm": true})
             ));
         }
 

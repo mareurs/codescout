@@ -23,6 +23,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 pub(crate) const WATERMARK_KEY: &str = "audit_exported_through_seq";
 
 /// The write-dedup / doctor-count cursor — DISTINCT from `WATERMARK_KEY`.
@@ -60,6 +62,8 @@ pub(crate) const WRITTEN_KEY: &str = "audit_written_through_seq";
 const CHURN_KEYS: &[&str] = &["file_mtime", "file_sha256", "updated_at", "missing_since"];
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 pub(crate) struct ShardLine {
     // `#[serde(default)]` on every field below except `host` and `seq`: this
     // file's entire purpose is being read by binaries of OTHER vintages (a
@@ -96,6 +100,8 @@ pub(crate) struct ShardLine {
 }
 
 #[derive(Debug, Default, serde::Serialize)]
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 pub(crate) struct ExportReport {
     pub exported: usize,
     pub skipped_commits: usize,
@@ -143,6 +149,8 @@ fn is_pure_churn(op: &str, payload: Option<&str>) -> bool {
     };
     !map.is_empty() && map.keys().all(|k| CHURN_KEYS.contains(&k.as_str()))
 }
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 fn watermark_key(repo_root: &Path) -> String {
     // `RepoPath` gives a stable, forward-slash-normalized string so the same
     // repo keys the same way on every platform; two repos never collide
@@ -158,6 +166,8 @@ fn watermark_key(repo_root: &Path) -> String {
 /// deliberately never read here — every repo starts at 0 and re-derives its
 /// own true position from scratch. See the module-level note on why the old
 /// key is left inert rather than deleted.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 fn watermark(conn: &Connection, repo_root: &Path) -> Result<i64> {
     Ok(gc::get_meta(conn, &watermark_key(repo_root))?
         .and_then(|v| v.parse::<i64>().ok())
@@ -205,8 +215,12 @@ fn written_through(conn: &Connection, repo_root: &Path) -> Result<i64> {
 /// set gains one entry and then never shrinks for that row, which is
 /// exactly correct: it costs one `HashSet` lookup per export, forever,
 /// not a re-scan of the file).
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 const GAPS_KEY: &str = "audit_open_gaps";
 
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 fn gaps_key(repo_root: &Path) -> String {
     format!(
         "{GAPS_KEY}:{}",
@@ -214,6 +228,8 @@ fn gaps_key(repo_root: &Path) -> String {
     )
 }
 
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 fn open_gaps(conn: &Connection, repo_root: &Path) -> Result<BTreeSet<i64>> {
     // Same root cause, same fix family, as the atomicity note on `export`'s
     // tail (task-6 final review, Important): a malformed persisted gap set is
@@ -452,6 +468,8 @@ pub(crate) fn gitattributes_declares_shard_union(repo_root: &Path) -> bool {
     })
 }
 
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 pub(crate) fn export(conn: &Connection, repo_root: &Path) -> Result<ExportReport> {
     let host_id = host::resolve_host_id(conn)?;
     let from = watermark(conn, repo_root)?;
@@ -726,6 +744,8 @@ pub(crate) fn export(conn: &Connection, repo_root: &Path) -> Result<ExportReport
 }
 
 #[derive(Debug, Default)]
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 pub(crate) struct ShardRead {
     pub rows: Vec<ShardLine>,
     pub malformed: usize,
@@ -762,6 +782,8 @@ pub(crate) struct ShardRead {
 /// `filtered_total`. The exhaustive destructure below is the parity guard: a
 /// new `AuditFilter` field added to `filter_where` and forgotten here fails
 /// the build instead of silently producing a wrong total.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 fn matches(l: &ShardLine, f: &super::AuditFilter) -> bool {
     let super::AuditFilter {
         tbl,
@@ -782,6 +804,8 @@ fn matches(l: &ShardLine, f: &super::AuditFilter) -> bool {
 /// `self_host`'s own shard is skipped: those rows are already in the local
 /// table, and counting them twice would produce a wrong `filtered_total` —
 /// a plausible number rather than an error, which nothing downstream catches.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 pub(crate) fn read_shards(
     repo_root: &Path,
     f: &super::AuditFilter,
@@ -867,6 +891,8 @@ pub(crate) fn read_shards(
 /// deliberately coarse — a month that straddles the boundary is opened and its
 /// rows filtered per-line. Being generous here is the safe direction: a file
 /// wrongly skipped is a silently missing row.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 fn month_in_window(month: &str, f: &super::AuditFilter) -> bool {
     let in_bound = |ms: i64, keep_if_ge: bool| -> bool {
         let bound = host::month_key(ms);

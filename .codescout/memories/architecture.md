@@ -65,7 +65,7 @@ separate modules declared in `src/lib.rs` (`src/usage/` is the MCP-call-only usa
                        schema_validate.rs, constitution_check.rs,
                        worktree.rs, scope.rs,
                        doctor/ (scope.rs)
-                       (also present, not previously listed: audit_log.rs, librarian.rs, status.rs)
+                       (also present, not previously listed: librarian.rs, status.rs)
     augmentation_sidecar.rs, classify.rs, filter.rs, freshness.rs, frontmatter.rs,
     ids.rs, statements.rs, workspace.rs, preview/, prompts/,
     adapter.rs (`adapters_for` wraps the tools as the registered `doc` and `librarian`),

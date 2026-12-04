@@ -134,7 +134,7 @@ or lines is refused, naming which, until you pass `force=true`. `patch` takes on
 the schema lists; an unknown key is refused with the valid ones.
 
 ## librarian(action=...) — Reference
-<!-- serves: librarian.reindex, librarian.link_scan, librarian.doctor, librarian.audit_doc_refs, librarian.context, librarian.tracker_design, librarian.legibility_scan, librarian.audit_log -->
+<!-- serves: librarian.reindex, librarian.link_scan, librarian.doctor, librarian.audit_doc_refs, librarian.context, librarian.tracker_design, librarian.legibility_scan -->
 
 A derived-index checkout commits `/.codescout/derived.db*` in its root `.gitignore`.
 On a checkout that has not, `find`, `get`, `state_at`, `graph`, `event_list`,
@@ -155,7 +155,6 @@ At `umbrella` and `all` scope `find`, `context` and `workspace_state_at` read th
 | `audit_doc_refs` | Lints markdown for stale code refs (paths, symbols, links, line refs); writes no tracker. |
 | `legibility_scan` | Ranks refactor candidates from tool-call friction and the symbol index. `write=true` is refused. |
 | `doctor` | Read-only checks over each checkout's derived index: keys, augmentation sidecars, statement validity, bug records. `fix=export_augmentations` writes sidecars. |
-| `audit_log` | Who changed which catalog row, and when (`unknown` is an unidentified writer). It also reads other hosts' committed shards in `.codescout/audit/`; `export=true` writes this host's shard, which you commit. |
 
 ### doctor repairs — the one `fix=` mode, and the report's scope
 <!-- serves: librarian.doctor -->

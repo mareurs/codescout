@@ -46,7 +46,11 @@ use rusqlite::Connection;
 /// asserted by `audit_dir_parts_carry_no_separator` — that no *part* contains a separator
 /// — which is checkable everywhere precisely because it is about the input rather than
 /// the result.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 pub(crate) const AUDIT_DIR_PARTS: [&str; 2] = [".codescout", "audit"];
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 pub(crate) const HOST_META_KEY: &str = "audit_host_id";
 
 /// Set by [`resolve_host_id`] when it detects that the stored id was minted by a DIFFERENT
@@ -66,11 +70,15 @@ pub(crate) const PREV_HOST_META_KEY: &str = "audit_host_id_previous";
 /// Named rather than inlined because [`resolve_host_id`] must be able to RECOGNISE it: every
 /// machine that cannot name itself sanitizes to this same string, so it is exactly the value
 /// the transport check cannot discriminate on.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 const FALLBACK_NAME: &str = "host";
 
 /// Sources tried in order, first non-empty wins. No `gethostname` crate: the
 /// value must be persisted anyway, so a dependency would buy only the readable
 /// prefix — and the prefix is a courtesy, not the correctness.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 fn candidate_name() -> String {
     for key in ["CODESCOUT_AUDIT_HOST", "COMPUTERNAME", "HOSTNAME"] {
         if let Ok(v) = std::env::var(key) {
@@ -83,6 +91,8 @@ fn candidate_name() -> String {
 }
 
 /// The audit-shard directory under `repo_root`, joined one component at a time.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 pub(crate) fn audit_dir(repo_root: &std::path::Path) -> std::path::PathBuf {
     AUDIT_DIR_PARTS
         .iter()
@@ -96,6 +106,8 @@ pub(crate) fn audit_dir(repo_root: &std::path::Path) -> std::path::PathBuf {
 /// [`AUDIT_DIR_PARTS`] rather than written out again, so the two cannot drift: the old
 /// code carried the literal twice, and a fix applied to only the joined copy would have
 /// left the displayed one correct-looking and unrelated.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 pub(crate) fn audit_dir_display() -> String {
     AUDIT_DIR_PARTS.join("/")
 }
@@ -107,6 +119,8 @@ pub(crate) fn audit_dir_display() -> String {
 /// audit directory. Allowlist, never a denylist — a denylist over a filename is
 /// the addressing-without-an-escape-hatch class (CLAUDE.md § Parsers Over a
 /// Namespace).
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 fn sanitize(raw: &str) -> String {
     let mut out = String::new();
     for ch in raw.to_ascii_lowercase().chars() {
@@ -131,6 +145,8 @@ fn sanitize(raw: &str) -> String {
 /// process share the pid and can share the nanosecond on a coarse clock —
 /// that is both a flaky test and a real collision — so a monotonically
 /// increasing counter is mixed in as a third, always-distinct source.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 static MINT_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Captured once per process, not once per call: `suffix()`'s uniqueness
@@ -139,6 +155,8 @@ static MINT_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 /// is held constant across calls being compared. Re-reading the clock per
 /// call would make it merely probabilistic — a nanosecond term could in
 /// principle vary in exactly the bits the counter also touches.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 static SUFFIX_NANOS: std::sync::LazyLock<u64> = std::sync::LazyLock::new(|| {
     use std::time::{SystemTime, UNIX_EPOCH};
     SystemTime::now()
@@ -154,6 +172,8 @@ static SUFFIX_NANOS: std::sync::LazyLock<u64> = std::sync::LazyLock::new(|| {
 /// Deliberately not `RandomState`: its per-call variation is documented as
 /// unspecified rather than guaranteed, and an unverified claim is not a
 /// foundation for a collision guard.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 fn suffix() -> String {
     use std::sync::atomic::Ordering;
     const K1: u64 = 0x9E37_79B9_7F4A_7C15;
@@ -168,6 +188,8 @@ fn suffix() -> String {
 /// suffix. Split out from `resolve_host_id` so sanitization, path-traversal
 /// escape, and the fallback behavior are all testable without touching the
 /// environment or a catalog connection.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 pub(crate) fn mint_host_id(candidate: &str) -> String {
     format!("{}-{}", sanitize(candidate), suffix())
 }
@@ -190,6 +212,8 @@ pub(crate) fn mint_host_id(candidate: &str) -> String {
 /// [`suffix`] emits (`{:06x}` over a value masked to 24 bits). Accepting uppercase or a
 /// variable length would widen this to match names that merely end in something hex-ish,
 /// and `-cafe` is a plausible tail for a real host name.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 fn minted_name(id: &str) -> Option<&str> {
     let (name, tail) = id.rsplit_once('-')?;
     let looks_minted = !name.is_empty()
@@ -212,6 +236,8 @@ fn minted_name(id: &str) -> Option<&str> {
 /// and both deliberately resolve to *leave it alone*. Adopting silently is the defect this
 /// exists to fix — but re-minting on a machine that cannot discriminate would churn a fresh
 /// shard on every open, which is the same defect with the sign flipped.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 fn foreign_mint<'a>(stored: &'a str, this_name: &str) -> Option<&'a str> {
     if this_name == FALLBACK_NAME {
         return None;
@@ -255,6 +281,8 @@ fn foreign_mint<'a>(stored: &'a str, this_name: &str) -> Option<&'a str> {
 /// A renamed-but-not-transported host also trips this, and that is correct rather than
 /// tolerated: for audit purposes a machine answering to a new name is a new identity, and a
 /// fresh shard is the honest record of the change.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 pub(crate) fn resolve_host_id(conn: &Connection) -> Result<String> {
     resolve_host_id_for(conn, &candidate_name())
 }
@@ -267,6 +295,8 @@ pub(crate) fn resolve_host_id(conn: &Connection) -> Result<String> {
 /// and this repo already carries bug files about load-sensitive flakes. With the name as a
 /// parameter the interesting cases — foreign, native, unparseable, unnameable — are ordinary
 /// deterministic calls.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 fn resolve_host_id_for(conn: &Connection, candidate: &str) -> Result<String> {
     let this_name = sanitize(candidate);
 
@@ -351,6 +381,8 @@ pub(crate) fn previous_host_ids(conn: &Connection) -> Result<Vec<String>> {
 /// because it discards every id already in the chain. Dedupes by removing any existing
 /// occurrence of `id` before prepending it, so the invariant "each id appears at most once,
 /// newest first" holds after every call.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 fn record_previous_host_id(conn: &Connection, id: &str) -> Result<()> {
     let mut chain = previous_host_ids(conn)?;
     chain.retain(|existing| existing != id);
@@ -360,12 +392,16 @@ fn record_previous_host_id(conn: &Connection, id: &str) -> Result<()> {
 
 /// `<host>-<YYYYMM>.jsonl`. One file per host per month: month bounds the file
 /// size, and host keeps two machines off each other's lines entirely.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 pub(crate) fn shard_file_name(host: &str, at_ms: i64) -> String {
     format!("{host}-{}.jsonl", month_key(at_ms))
 }
 
 /// `YYYYMM` for an epoch-ms UTC instant, computed from the SQLite-free civil
 /// calendar so it agrees with `at_ms` on every platform.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 pub(crate) fn month_key(at_ms: i64) -> String {
     let days = at_ms.div_euclid(86_400_000);
     let (y, m, _d) = civil_from_days(days);
@@ -374,6 +410,8 @@ pub(crate) fn month_key(at_ms: i64) -> String {
 
 /// Howard Hinnant's days-from-civil, inverted. Public-domain algorithm; keeps
 /// this crate free of a chrono dependency for one date field.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -400,6 +438,8 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 /// the allowlist is `None` (not-a-shard), never an error: it may simply be
 /// a stray committed file, and this parser owes that escape the same way
 /// it owes one for READMEs.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 pub(crate) fn parse_shard_file_name(name: &str) -> Option<(String, String)> {
     let stem = name.strip_suffix(".jsonl")?;
     let (host, month) = stem.rsplit_once('-')?;

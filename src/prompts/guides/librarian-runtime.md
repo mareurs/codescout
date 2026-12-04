@@ -36,9 +36,8 @@ whole call.
 
 Each opted-in checkout's derived index and vectors sidecar sit under its `.codescout/`, are
 gitignored, and are rebuilt from the committed files. The old machine-local catalog,
-`librarian/catalog.db` under the platform data directory or wherever `LIBRARIAN_DB` points, holds
-the audit trail (`librarian(action="audit_log")`) and is read by
-`librarian(action="doctor", fix="export_augmentations")`.
+`librarian/catalog.db` under the platform data directory or wherever `LIBRARIAN_DB` points, is
+read by `librarian(action="doctor", fix="export_augmentations")`.
 
 | State | Source of truth | Rebuilt from disk? |
 |---|---|---|

@@ -91,7 +91,7 @@ fn gated_reads(id: &str) -> Vec<(&'static str, Value)> {
 }
 
 /// The read verbs this gate leaves out, each with why.
-const EXCLUDED: [(&str, &str); 5] = [
+const EXCLUDED: [(&str, &str); 4] = [
     (
         "librarian.legibility_scan",
         "ranks candidates from the symbol index and the usage db; it reads no catalog",
@@ -107,10 +107,6 @@ const EXCLUDED: [(&str, &str); 5] = [
     (
         "librarian.reindex",
         "refuses when no target has opted in (reindex_refusal); an umbrella skips the unopted targets",
-    ),
-    (
-        "librarian.audit_log",
-        "reads the machine catalog's audit trail, not a document of a checkout",
     ),
 ];
 
@@ -673,14 +669,14 @@ async fn link_scan_write_true_with_no_project_writes_no_old_edge() {
     assert_eq!(catalog_snapshot(&ctx, tmp.path()), snapshot, "the catalog");
 }
 
-/// `status`, `reindex` and `audit_log` report the state: a context with no project does
-/// not get the no-project read refusal from any of them. `doctor` reads the checkout's documents
+/// `status` and `reindex` report the state: a context with no project does
+/// not get the no-project read refusal from either. `doctor` reads the checkout's documents
 /// and is refused (`doctor_with_no_current_project_refuses_in_one_line`).
 #[tokio::test]
-async fn status_reindex_and_audit_log_with_no_project_are_not_gated() {
+async fn status_and_reindex_with_no_project_are_not_gated() {
     let (_tmp, ctx) = no_project_ctx();
 
-    for action in ["status", "reindex", "audit_log"] {
+    for action in ["status", "reindex"] {
         let result = super::librarian::Librarian
             .call(&ctx, json!({"action": action}))
             .await;

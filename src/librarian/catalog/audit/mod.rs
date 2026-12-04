@@ -367,6 +367,8 @@ pub(crate) fn install_session(conn: &Connection, actor: &str) -> Result<()> {
 
 /// Query filters for `query()`. `Default::default()` matches everything.
 #[derive(Default)]
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 pub(crate) struct AuditFilter {
     pub tbl: Option<String>,
     pub row_id: Option<String>,
@@ -376,6 +378,8 @@ pub(crate) struct AuditFilter {
     pub until: Option<i64>,
 }
 
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 pub(crate) struct AuditRow {
     pub seq: i64,
     pub at_ms: i64,
@@ -398,6 +402,8 @@ pub(crate) struct AuditRow {
 /// forgotten there is a filter-drift bug that returns a plausible but wrong
 /// count rather than an error — `matches()` guards against it with an
 /// exhaustive `AuditFilter` destructure so the two cannot silently diverge.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 fn filter_where(f: &AuditFilter) -> (String, Vec<Box<dyn rusqlite::ToSql>>) {
     let mut sql = String::from(" WHERE 1=1");
     let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
@@ -431,6 +437,8 @@ fn filter_where(f: &AuditFilter) -> (String, Vec<Box<dyn rusqlite::ToSql>>) {
 /// Dynamic filter SQL: same pattern as `events::timeline_for_artifact`.
 /// Newest-first (`ORDER BY seq DESC`) so a capped `limit` always returns the
 /// most recent activity rather than the oldest.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 pub(crate) fn query(conn: &Connection, f: &AuditFilter, limit: usize) -> Result<Vec<AuditRow>> {
     let (where_sql, mut params) = filter_where(f);
     let mut sql =
@@ -460,6 +468,8 @@ pub(crate) fn query(conn: &Connection, f: &AuditFilter, limit: usize) -> Result<
 /// `audit_log`'s `filtered_total`/`truncated` (Task review Finding B,
 /// 2026-09-01), built from the exact same WHERE as `query()` via
 /// `filter_where` so the two can never disagree on which rows match.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 pub(crate) fn count_matching(conn: &Connection, f: &AuditFilter) -> Result<i64> {
     let (where_sql, params) = filter_where(f);
     let sql = format!("SELECT count(*) FROM catalog_audit{where_sql}");
@@ -472,6 +482,8 @@ pub(crate) fn count_matching(conn: &Connection, f: &AuditFilter) -> Result<i64> 
 /// Deletes audit rows older than the cutoff, then writes ONE marker row
 /// describing the prune — so the resulting seq gap explains itself instead of
 /// reading as tampering.
+// No reader outside its tests since E8-3 T2; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 pub(crate) fn prune_before(conn: &Connection, before_ms: i64) -> Result<usize> {
     let n = conn.execute("DELETE FROM catalog_audit WHERE at_ms < ?1", [before_ms])?;
     if n > 0 {

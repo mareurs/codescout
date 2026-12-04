@@ -144,11 +144,10 @@ const AUDIT_TRAIL: &[&str] = &[
     "catalog::audit",
 ];
 
-/// The files under `src/` that may still name the trail: the trail itself, its one reader
-/// (`audit_log`), the catalog that installs it, a migration test, and this file.
+/// The files under `src/` that may still name the trail: the trail itself, the catalog that
+/// installs it, a migration test, and this file.
 const AUDIT_TRAIL_HOLDERS: &[&str] = &[
     "src/librarian/catalog/audit/",
-    "src/librarian/tools/audit_log.rs",
     "src/librarian/catalog/mod.rs",
     "src/librarian/catalog/migrate_v6.rs",
     "src/librarian/writers_boundary_tests.rs",

@@ -775,21 +775,6 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
             cited_test: "existing_file_beyond_index_cap_is_not_reported_missing",
         },
     },
-    // -- src/librarian/tools/audit_log.rs --
-    ProbeRow {
-        id: "audit_log.default_limit",
-        coverage: Coverage::Untested(
-            "no test omits limit while seeding more rows than the default; the largest \
-             seeded corpus in any audit_log test is a handful of rows",
-        ),
-    },
-    ProbeRow {
-        id: "audit_log.max_limit",
-        coverage: Coverage::Untested(
-            "no test requests a limit anywhere near the max; limit-testing tests use \
-             small explicit overrides",
-        ),
-    },
     // -- src/librarian/tools/context.rs --
     ProbeRow {
         // The qualitative claim — "none of the omitting fixtures approach the ceiling" — does

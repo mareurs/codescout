@@ -15,8 +15,7 @@
 //!
 //! Not swept, because the whole action is outside E4c2-R1 (each one shows a 16-hex id on the
 //! derived path until its plan): semantic `find` and `librarian(context)` (E5); `delete` (E6);
-//! `move` and `rekey_prefix` (E7);
-//! `audit_log` (E8). `doctor` is swept for one row of a file-grain check (checks 25-44 of the E4d
+//! `move` and `rekey_prefix` (E7). `doctor` is swept for one row of a file-grain check (checks 25-44 of the E4d
 //! scout's table, which name their document by `key` and `rel_path` since E4d Task 3b): the rest
 //! of its report is not swept, because its catalog checks (1-24) keep `artifact_id` and absolute
 //! paths until E6-E8 (E4d-R9) and `catalog_health` holds maps keyed by absolute roots (E8).

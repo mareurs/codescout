@@ -217,8 +217,8 @@ pub(crate) fn librarian_param_aliases(tool_name: &str) -> crate::tools::param_al
 /// (`graft`, `append_entry`, `update_entry`), all unguarded; `append_entry`
 /// exists *because* concurrent sessions race on entry-id allocation. The bug
 /// report that found those three then missed `audit_log`, whose
-/// `prune_before_ms` + `confirm=true` runs `DELETE FROM catalog_audit` and
-/// whose `export=true` appends to a committed shard. Two independent
+/// `prune_before_ms` + `confirm=true` ran `DELETE FROM catalog_audit` and
+/// whose `export=true` appended to a committed shard. Two independent
 /// enumerations of one small set, both short.
 ///
 /// The asymmetry settles the direction. An unlisted **read** is merely
@@ -229,12 +229,12 @@ pub(crate) fn librarian_param_aliases(tool_name: &str) -> crate::tools::param_al
 /// deliberate edit to a read set right here.
 ///
 /// **The exception is a long read, and it is not a softening of the rule.**
-/// `doctor` and `audit_log` scan the whole catalog in their common form.
-/// Guarding them unconditionally would hold the write lock for the length of
-/// a diagnostic and block every other session's writes behind it — trading
-/// this bug for an availability one. They get a read-default arm each,
-/// keyed on their own schema-documented repair opt-in and over-approximated
-/// (`doctor` on `fix` being present at all, so a dry run is guarded too).
+/// `doctor` scans the whole catalog in its common form. Guarding it
+/// unconditionally would hold the write lock for the length of a diagnostic
+/// and block every other session's writes behind it — trading this bug for an
+/// availability one. It gets a read-default arm, keyed on its own
+/// schema-documented repair opt-in and over-approximated (on `fix` being
+/// present at all, so a dry run is guarded too).
 ///
 /// docs/issues/archive/2026-09-02-is-write-omits-five-mutating-actions-so-the-write-guard-never-fires.md
 ///
@@ -288,19 +288,14 @@ pub(crate) fn librarian_call_is_write(tool_name: &str, input: &Value) -> bool {
                 "context" | "tracker_design" | "workspace_state_at" | "status" | "audit_doc_refs",
             ) => false,
             // Conditional arms, and the polarities are NOT uniform — do not
-            // copy one onto another. link_scan, doctor and audit_log read by
+            // copy one onto another. link_scan and doctor read by
             // default and opt IN; legibility_scan never writes.
             Some("legibility_scan") => false,
             Some("link_scan") => input.get("write").and_then(Value::as_bool) == Some(true),
-            // Read-default because both are long full-catalog scans — see the
-            // doc comment. A write mode added to either that does not route
-            // through these keys must update this arm; `fix` and
-            // `export`/`confirm` are the schema's own repair opt-ins.
+            // Read-default because it is a long full-catalog scan — see the
+            // doc comment. A write mode added to it that does not route
+            // through `fix`, the schema's own repair opt-in, must update this arm.
             Some("doctor") => input.get("fix").is_some(),
-            Some("audit_log") => {
-                input.get("export").and_then(Value::as_bool) == Some(true)
-                    || input.get("confirm").and_then(Value::as_bool) == Some(true)
-            }
             // reindex, and anything added later.
             _ => true,
         },
@@ -1330,7 +1325,7 @@ mod tests {
         }
 
         // Each advertised action, called bare, with the answer it had before the fix.
-        let table: [(&str, bool); 10] = [
+        let table: [(&str, bool); 9] = [
             ("context", false),
             ("reindex", true),
             ("status", false),
@@ -1340,7 +1335,6 @@ mod tests {
             ("legibility_scan", false),
             ("link_scan", false),
             ("doctor", false),
-            ("audit_log", false),
         ];
         let schema = crate::librarian::tools::librarian::Librarian.input_schema();
         let mut advertised = crate::librarian::tools::schema_actions(&schema);
