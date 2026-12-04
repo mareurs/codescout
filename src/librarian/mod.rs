@@ -747,9 +747,11 @@ path = "/tmp/proj-b"
         }
     }
 
-    /// A server start in a machine whose catalog path already holds a file leaves it byte-identical
-    /// and puts no SQLite side file beside it (E8-4 review M3). The bytes are not a database: an
-    /// open of any kind would refuse them or rewrite them, so either shows here.
+    /// A server start in a machine whose catalog path already holds an old catalog leaves it
+    /// byte-identical and puts no SQLite side file beside it while the context lives (E8-4
+    /// review M3). The file is a real SQLite database in WAL mode, closed cleanly: a startup that
+    /// opened it and kept the connection would leave `-wal`/`-shm` beside it, and one that wrote
+    /// to it (a migration) would change its bytes.
     #[tokio::test]
     async fn a_server_start_leaves_an_existing_catalog_file_untouched() {
         let tmp = tempfile::TempDir::new().unwrap();
@@ -757,8 +759,24 @@ path = "/tmp/proj-b"
         std::fs::write(&workspace, "").unwrap();
         let catalog = tmp.path().join("machine").join("catalog.db");
         std::fs::create_dir_all(catalog.parent().unwrap()).unwrap();
-        let bytes = b"an operator's catalog: these bytes are only read by an export".to_vec();
-        std::fs::write(&catalog, &bytes).unwrap();
+        {
+            let conn = rusqlite::Connection::open(&catalog).unwrap();
+            let mode: String = conn
+                .query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(mode, "wal", "precondition: the catalog is in WAL mode");
+            conn.execute_batch(
+                "CREATE TABLE artifact (id TEXT PRIMARY KEY, abs_path TEXT);
+                 INSERT INTO artifact VALUES ('0123456789abcdef', '/r/docs/a.md');",
+            )
+            .unwrap();
+        }
+        let side = |suffix: &str| catalog.with_file_name(format!("catalog.db-{suffix}"));
+        assert!(
+            !side("wal").exists() && !side("shm").exists(),
+            "precondition: a clean close leaves no side file"
+        );
+        let bytes = std::fs::read(&catalog).unwrap();
         let env = LibrarianEnv {
             workspace: Some(workspace),
             db: Some(catalog.clone()),
@@ -776,11 +794,17 @@ path = "/tmp/proj-b"
             bytes,
             "a server start changed the catalog file"
         );
-        for side in ["catalog.db-wal", "catalog.db-shm", "catalog.db-journal"] {
-            let path = catalog.with_file_name(side);
-            assert!(!path.exists(), "a server start created {}", path.display());
+        for suffix in ["wal", "shm", "journal"] {
+            assert!(
+                !side(suffix).exists(),
+                "a server start created {}",
+                side(suffix).display()
+            );
         }
+        drop(ctx);
     }
+    // mutation: open `paths.catalog` in `build_tool_context_with` and keep the connection (as the
+    // context's old `Catalog` did) -> `catalog.db-shm` exists while the context lives.
 
     #[test]
     fn a_malformed_workspace_file_is_not_told_to_be_created() {

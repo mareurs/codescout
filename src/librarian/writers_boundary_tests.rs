@@ -329,3 +329,123 @@ fn no_catalog_module_exists() {
         );
     }
 }
+
+/// Every `.rs` file under `src/librarian/` but this one, which names the guarded words.
+fn librarian_rust_files() -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    files_under(&repo_file("src/librarian"), &mut files);
+    files.retain(|f| {
+        f.extension().is_some_and(|e| e == "rs") && !f.ends_with("writers_boundary_tests.rs")
+    });
+    assert!(
+        !files.is_empty(),
+        "no `.rs` file found under src/librarian/: the guard would pass for nothing"
+    );
+    files
+}
+
+/// A definition line of `kind_and_name` (`enum ArtifactBackend`): `pub`, `pub(crate)` or
+/// `pub(super)`, then the kind and the name.
+fn definition_pattern(kind_and_name: &str) -> regex::Regex {
+    let (kind, name) = kind_and_name
+        .split_once(' ')
+        .expect("an item is `<kind> <name>`");
+    regex::Regex::new(&format!(
+        r"(?m)^\s*pub(\([a-z]+\))?\s+(async\s+)?{}\s+{}\b",
+        regex::escape(kind),
+        regex::escape(name)
+    ))
+    .expect("the definition pattern compiles")
+}
+
+/// The artifact vector backend selector is defined once under `src/librarian/`, in
+/// `derived_vectors.rs`: a second definition of any of its items would let two readers of
+/// `CODESCOUT_ARTIFACT_BACKEND` disagree about the backend or the collection name.
+#[test]
+fn the_vector_backend_selector_is_defined_in_derived_vectors() {
+    const SELECTOR: &[&str] = &[
+        "enum ArtifactBackend",
+        "const BACKEND_ENV",
+        "const ARTIFACT_COLLECTION_PREFIX",
+        "fn artifact_collection_name",
+        "const UPSERT_BATCH",
+    ];
+    const HOME: &str = "src/librarian/derived_vectors.rs";
+    let mut failures = Vec::new();
+    for kind_and_name in SELECTOR {
+        let pattern = definition_pattern(kind_and_name);
+        for file in librarian_rust_files() {
+            let text = std::fs::read_to_string(&file).expect("a librarian file reads");
+            let count = pattern.find_iter(&text).count();
+            let expected = usize::from(file.ends_with(HOME));
+            if count != expected {
+                failures.push(format!(
+                    "`{kind_and_name}`: {} holds {count} definition lines, expected {expected}",
+                    file.display()
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+// mutation: add `pub const UPSERT_BATCH: usize = 1;` to derived/vectors.rs, or drop the one in
+// derived_vectors.rs -> red.
+
+/// The old write side is gone: `indexer.rs` (the walk) and `artifact_store.rs` (the vector store
+/// of the old catalog) do not exist, and no file under `src/librarian/` names the store trait
+/// `ArtifactVectorStore`. A file or a name that comes back would bring the old write path back.
+#[test]
+fn the_old_write_side_files_are_gone() {
+    let mut failures = Vec::new();
+    for gone in ["indexer.rs", "artifact_store.rs"] {
+        if repo_file("src/librarian").join(gone).exists() {
+            failures.push(format!("src/librarian/{gone} exists; it is deleted"));
+        }
+    }
+    for file in librarian_rust_files() {
+        let text = std::fs::read_to_string(&file).expect("a librarian file reads");
+        for (number, line) in text.lines().enumerate() {
+            if line.contains("ArtifactVectorStore") {
+                failures.push(format!(
+                    "{}:{}: names `ArtifactVectorStore`",
+                    file.display(),
+                    number + 1
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+// mutation: create src/librarian/indexer.rs, or name `ArtifactVectorStore` in a comment of
+// derived/vectors.rs -> red.
+
+/// `src/librarian/text/`, `derived/chunk.rs` and `preview/row.rs` hold no database: their texts
+/// name no `rusqlite` (their module docs say they read and write no database).
+#[test]
+fn the_text_module_holds_no_database() {
+    let mut files = Vec::new();
+    files_under(&repo_file("src/librarian/text"), &mut files);
+    files.retain(|f| f.extension().is_some_and(|e| e == "rs"));
+    assert!(
+        !files.is_empty(),
+        "no `.rs` file found under src/librarian/text/: the guard would pass for nothing"
+    );
+    files.push(repo_file("src/librarian/derived/chunk.rs"));
+    files.push(repo_file("src/librarian/preview/row.rs"));
+    let mut failures = Vec::new();
+    for file in &files {
+        let text = std::fs::read_to_string(file).expect("a text file reads");
+        for (number, line) in text.lines().enumerate() {
+            if line.contains("rusqlite") {
+                failures.push(format!(
+                    "{}:{}: `rusqlite` in `{}`",
+                    file.display(),
+                    number + 1,
+                    line.trim()
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+// mutation: add `use rusqlite::Connection;` to text/entry_section.rs -> red.
