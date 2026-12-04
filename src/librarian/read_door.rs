@@ -997,7 +997,6 @@ mod tests {
             1,
             "session JSON files under the Claude profile directories, machine state",
         ),
-        ("catalog/audit/host.rs", "/etc/hostname", 1, "the host name"),
         (
             "tools/context_derived_tests.rs",
             "std::fs::read_to_string(root.join(rel))",
@@ -1005,19 +1004,6 @@ mod tests {
             "a test helper reads a fixture file the test wrote itself into a temp directory; the \
              file is declared with `#[path]`, which the scan's `#[cfg(test)] mod x;` pass does not \
              follow, so it is scanned as production",
-        ),        (
-            "catalog/audit/shard.rs",
-            "std::fs::OpenOptions::new()",
-            1,
-            "the export's append-mode open of a shard (write side; `.read(true)` is only for the \
-             Windows lock, no content is read); writing through a committed link is tracked in \
-             docs/issues/2026-10-17-doc-update-writes-through-a-catalogued-symlink-and-rewrites-a-file-outside-the-root.md",
-        ),
-        (
-            "catalog/audit/shard.rs",
-            "std::fs::File::open(&dir)",
-            1,
-            "audit shard I/O is out of this fix's scope: an fsync of a directory, no content",
         ),
         (
             "derived/seed.rs",

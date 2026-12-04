@@ -144,14 +144,8 @@ const AUDIT_TRAIL: &[&str] = &[
     "catalog::audit",
 ];
 
-/// The files under `src/` that may still name the trail: the trail itself, the catalog that
-/// installs it, a migration test, and this file.
-const AUDIT_TRAIL_HOLDERS: &[&str] = &[
-    "src/librarian/catalog/audit/",
-    "src/librarian/catalog/mod.rs",
-    "src/librarian/catalog/migrate_v6.rs",
-    "src/librarian/writers_boundary_tests.rs",
-];
+/// The files under `src/` that may name the trail: this file, which holds its names.
+const AUDIT_TRAIL_HOLDERS: &[&str] = &["src/librarian/writers_boundary_tests.rs"];
 
 /// Every file under `dir`, recursively.
 fn files_under(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
@@ -172,6 +166,12 @@ fn files_under(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
 #[test]
 fn the_live_code_names_no_audit_trail() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for holder in AUDIT_TRAIL_HOLDERS {
+        assert!(
+            root.join(holder).exists(),
+            "{holder} does not exist: drop it from AUDIT_TRAIL_HOLDERS"
+        );
+    }
     let mut files = Vec::new();
     files_under(&root.join("src"), &mut files);
     let mut found = Vec::new();

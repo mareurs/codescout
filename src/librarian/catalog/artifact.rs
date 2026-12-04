@@ -424,7 +424,7 @@ pub fn mint_missing_slugs(conn: &rusqlite::Connection, confirm: bool) -> Result<
     Ok(minted)
 }
 
-/// `(with_slug, without_slug)` — the backfill's progress, for `catalog_health`.
+/// `(with_slug, without_slug)` — the slug backfill's progress.
 pub fn slug_coverage(conn: &rusqlite::Connection) -> Result<(usize, usize)> {
     let with: i64 = conn.query_row(
         "SELECT COUNT(*) FROM artifact WHERE slug IS NOT NULL",

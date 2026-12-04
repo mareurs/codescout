@@ -3,7 +3,7 @@
 //! existing `-shm`, see "The read-only open" below).
 //!
 //! [`open_old_read_only`] opens the old `catalog.db` with `SQLITE_OPEN_READ_ONLY` (never through
-//! `Catalog::open`, which migrates; never `apply_schema`, `run_migrations` or `audit::install`)
+//! `Catalog::open`, which migrates; never `apply_schema` or `run_migrations`)
 //! and [`diff`] / [`diff_with_rules`] compare it with a derived index built from one commit. Both
 //! are plain SQL through `rusqlite`: no file of a repository is read by path, and a failing
 //! query is an error and never a panic (`schema::dump_all` panics, so it is not used here).

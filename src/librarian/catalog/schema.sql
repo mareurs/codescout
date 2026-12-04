@@ -168,7 +168,5 @@ CREATE TABLE IF NOT EXISTS catalog_meta (
     value TEXT
 );
 
--- catalog_audit + its triggers are NOT created here: audit::install (audit.rs)
--- creates them on every open, AFTER migrations, rebuilding triggers from live
--- PRAGMA table_info so table-copy migrations can never orphan them. See
--- docs/superpowers/specs/2026-09-01-catalog-audit-trail-design.md.
+-- No audit table: a catalog file an older build opened may still hold `catalog_audit` and its
+-- `audit_*` triggers. Nothing reads them, and E8-5 deletes the catalog.

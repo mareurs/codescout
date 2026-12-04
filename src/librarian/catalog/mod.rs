@@ -5,7 +5,6 @@ use std::path::Path;
 use crate::librarian::workspace::WorkspaceConfig;
 
 pub mod artifact;
-pub(crate) mod audit;
 pub mod augmentation;
 pub mod chunk;
 pub(crate) mod cite_text;
@@ -790,9 +789,6 @@ impl Catalog {
         configure_connection(&conn)?;
         apply_schema(&conn)?;
         run_migrations(&conn, None).context("running migrations")?;
-        audit::install(&conn).context("installing audit triggers")?;
-        audit::install_session(&conn, &crate::tools::session_key::resolve_actor())
-            .context("installing audit session")?;
         Ok(Self::from_conn(conn))
     }
 
@@ -802,9 +798,6 @@ impl Catalog {
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         apply_schema(&conn)?;
         run_migrations(&conn, None).context("running migrations")?;
-        audit::install(&conn).context("installing audit triggers")?;
-        audit::install_session(&conn, &crate::tools::session_key::resolve_actor())
-            .context("installing audit session")?;
         Ok(Self::from_conn(conn))
     }
 
@@ -828,9 +821,6 @@ impl Catalog {
         if needs_v6 {
             migrate_v6::drop_legacy_and_stamp(&conn).context("dropping legacy columns")?;
         }
-        audit::install(&conn).context("installing audit triggers")?;
-        audit::install_session(&conn, &crate::tools::session_key::resolve_actor())
-            .context("installing audit session")?;
         Ok(Self::from_conn(conn))
     }
 }
@@ -1719,6 +1709,118 @@ mod tests {
             );
         }
     }
+
+    /// Every audit object a connection sees, as `type name`: the `catalog_audit` table and each
+    /// table, index or trigger named `audit…` or `idx_audit…`, in the main and the temp schema.
+    fn audit_objects(conn: &Connection) -> Vec<String> {
+        let mut stmt = conn
+            .prepare(
+                "SELECT type || ' ' || name FROM sqlite_master \
+                 WHERE name = 'catalog_audit' OR name LIKE 'audit%' OR name LIKE 'idx_audit%' \
+                 UNION ALL \
+                 SELECT 'temp ' || type || ' ' || name FROM sqlite_temp_master \
+                 WHERE name LIKE 'audit%'",
+            )
+            .unwrap();
+        stmt.query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    /// A fresh catalog has no audit trail, whichever constructor makes it: no `catalog_audit`
+    /// table, no capture trigger, and no per-connection audit object.
+    #[test]
+    fn a_fresh_catalog_has_no_audit_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = WorkspaceConfig::default();
+        for (how, cat) in [
+            ("open_in_memory", Catalog::open_in_memory().unwrap()),
+            ("open", Catalog::open(&dir.path().join("a.sqlite")).unwrap()),
+            (
+                "open_with_workspace",
+                Catalog::open_with_workspace(&dir.path().join("b.sqlite"), &ws).unwrap(),
+            ),
+        ] {
+            assert_eq!(audit_objects(&cat.conn), Vec::<String>::new(), "{how}");
+        }
+    }
+
+    /// A catalog file an older build left with its `catalog_audit` table and capture triggers
+    /// (the shape that build created on every open) still opens, keeps them, and takes a write to
+    /// an audited table: the old triggers write their row with the default actor and need no
+    /// per-connection object.
+    #[test]
+    fn a_catalog_that_holds_the_old_audit_trail_still_opens_and_takes_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cat.sqlite");
+        drop(Catalog::open(&path).unwrap());
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE catalog_audit (
+                   seq     INTEGER PRIMARY KEY AUTOINCREMENT,
+                   at_ms   INTEGER NOT NULL,
+                   tbl     TEXT NOT NULL,
+                   op      TEXT NOT NULL CHECK (op IN ('insert','update','delete')),
+                   row_id  TEXT NOT NULL,
+                   actor   TEXT NOT NULL DEFAULT 'unknown',
+                   verb    TEXT,
+                   payload TEXT
+                 );
+                 CREATE INDEX idx_audit_tbl_row ON catalog_audit(tbl, row_id, seq);
+                 CREATE TRIGGER audit_artifact_insert AFTER INSERT ON \"artifact\" BEGIN
+                   INSERT INTO catalog_audit(at_ms, tbl, op, row_id)
+                   VALUES(0, 'artifact', 'insert', NEW.id);
+                 END;
+                 CREATE TRIGGER audit_artifact_delete AFTER DELETE ON \"artifact\" BEGIN
+                   INSERT INTO catalog_audit(at_ms, tbl, op, row_id, payload)
+                   VALUES(0, 'artifact', 'delete', OLD.id, json_object('title', OLD.\"title\"));
+                 END;",
+            )
+            .unwrap();
+
+        let cat = Catalog::open_with_workspace(&path, &WorkspaceConfig::default()).unwrap();
+        assert_eq!(
+            audit_objects(&cat.conn),
+            [
+                "table catalog_audit",
+                "index idx_audit_tbl_row",
+                "trigger audit_artifact_insert",
+                "trigger audit_artifact_delete",
+            ],
+            "the open keeps the old trail and adds nothing to it"
+        );
+        cat.conn
+            .execute(
+                "INSERT INTO artifact(id, abs_path, kind, status, title,
+                                      owners, tags, created_at, updated_at,
+                                      file_mtime, file_sha256)
+                 VALUES ('old', '/r/x.md', 'tracker', 'active', 't',
+                         '[]', '[]', 0, 0, 0, 'sha')",
+                [],
+            )
+            .unwrap();
+        cat.conn
+            .execute("DELETE FROM artifact WHERE id = 'old'", [])
+            .unwrap();
+        let rows: Vec<(String, String)> = cat
+            .conn
+            .prepare("SELECT op, actor FROM catalog_audit WHERE row_id = 'old' ORDER BY seq")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            [
+                ("insert".to_string(), "unknown".to_string()),
+                ("delete".to_string(), "unknown".to_string()),
+            ]
+        );
+    }
+
     /// `migrations_current` only knows the stamps in `BASELINE_VERSIONS` and
     /// `MIGRATION_VERSIONS`. A migration added later that stamps a new version
     /// but is not added to those lists would be skipped as "already current" on

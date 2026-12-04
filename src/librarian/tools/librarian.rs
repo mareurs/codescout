@@ -289,20 +289,6 @@ mod tests {
         m
     }
 
-    /// Remove every `host` key. `doctor` reports the host name, and each fresh test context
-    /// mints a random one (`ripper-2b775b` against `ripper-ff9c14`), so two otherwise
-    /// identical `doctor` calls never compare equal.
-    fn drop_host(v: &mut Value) {
-        match v {
-            Value::Object(o) => {
-                o.remove("host");
-                o.values_mut().for_each(drop_host);
-            }
-            Value::Array(a) => a.iter_mut().for_each(drop_host),
-            _ => {}
-        }
-    }
-
     /// `merge_worktree` is not an action: the refusal names it and lists the real actions.
     #[tokio::test]
     async fn merge_worktree_is_an_unknown_action() {
@@ -430,14 +416,7 @@ mod tests {
             28,
             // Every key is labelled for an action in `spec.actions`, so none is left unprobed.
             &[],
-            |args| async move {
-                // `doctor` reports a per-context random host id, so two fresh-context calls
-                // differ whether or not the key was read: mask it (ab99663291a364a0).
-                Librarian.call(&mk_ctx(), args).await.map(|mut v| {
-                    drop_host(&mut v);
-                    v
-                })
-            },
+            |args| async move { Librarian.call(&mk_ctx(), args).await },
         )
         .await;
 
@@ -642,7 +621,6 @@ mod tests {
                         if let Some(o) = v.as_object_mut() {
                             o.remove("ignored_params");
                         }
-                        drop_host(&mut v);
                         Ok(v)
                     }
                     Err(e) => Err(anyhow::anyhow!("{e}")),
