@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: Onboarding writes .gitignore at the project root, not the git root, and hands a commit line that fails outside a git repository
+closed: 2026-12-04
 created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 open created codescout:648b7f33-a105-4903-aafc-63966f8241ed'
+- '2026-12-04 open -> fixed codescout:af8b5f36-00af-4fbe-a91b-9d57902ffc79'
 severity: low
-status_since: 2026-12-01
+status_since: 2026-12-04
 ---
 
 ## Summary
@@ -35,3 +37,7 @@ Final review of the generated-map branch (item M8). The onboarding prompt now te
 Resolve the git root of the project root; write the lines there, or return no `gitignore_commit` and say so in `gitignore_note` when there is no repository.
 
 ## Tests added
+
+## Closed
+
+Fixed in 92b88252f: ensure_gitignore_lines writes only at the root of a git repository (the rule guard::opted_in uses: Repository::open, no upward search). A member or a directory outside any repository gets no file and no gitignore_commit; gitignore_note says which repository root holds the opt-in, or that there is none. Three tests; disabling the guard turns exactly them red. Not covered: a member onboarding does not add its lines to the root .gitignore; the note tells the agent to.
