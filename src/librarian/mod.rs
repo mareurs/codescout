@@ -15,6 +15,8 @@ mod catalog_boundary_tests;
 
 pub mod frontmatter;
 pub mod ids;
+#[cfg(test)]
+pub(crate) mod old_fixture;
 pub mod statements;
 pub mod util;
 
