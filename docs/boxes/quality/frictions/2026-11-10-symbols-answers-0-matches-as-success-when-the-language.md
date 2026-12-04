@@ -52,4 +52,12 @@ Of 13,708 `symbols` rows, 325 answer `0 matches`: 96 carry the warning, 229 are 
 
 **Recording gap:** every one of these rows has `outcome=success`, `err_family` NULL and `error_msg` NULL. The delivered text of `symbols`, `references`, `call_graph`, `grep`, `tree` and `symbol_at` is `OutputForm::Text`, so `result_facts` (`src/usage/mod.rs`) cannot read `completeness_warning`. `record_content` already scopes three task-local sinks per call (`DELIVERY_SINK`, `OBSERVED_SINK`, `ATTRIBUTION_SINK`); a fourth for the cause fits that shape ([[2026-12-03-completeness-cause-the-usage-recorder-already-has-a-per-call]]).
 
-**Open decision:** for a path that does not exist, error, search the directory of the same name, or name the file where the symbol lives.
+**Landed 2026-12-04 (not pushed; `./scripts/gate.sh` green, exit 0 on all lanes):**
+- `18fbdb293`: a name search on a path that does not exist is refused with a hint that names the neighbour (missing-path, 36 of 96 warned zeros).
+- `2f415f1a5`: a language with no server (`NoServerConfigured`) is no longer told to retry; its advice is `grep` or `read_file`. A single-file overview of a language with no server and no grammar gets the same advice (no-server, 25 of 96).
+
+**Still open:**
+- A zero for an existing `path` that holds no match does not say where the symbol lives (75 bare zeros, upper bound). Recommended: name the file ("found in X"). Not built.
+- No `completeness_cause` column in `usage.db`, so the effect of the two fixes shows only as a change in the warning text of new rows, not as a field. Not built.
+- `references` (66 of 523) and `call_graph` (4 of 21) keep free-text warnings and the same recording gap.
+- Not measured after the fixes: the missing-path and no-server counts in new rows.
