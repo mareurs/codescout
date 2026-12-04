@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: mitigated
 title: the language server a linked worktree gets answers its first call after 23 s, and runs a full cargo check into a fresh target/ on top of 4 to 5 GB
+closed: 2026-12-04
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-12-04 open -> mitigated codescout:5f8d3884-e23f-4ddc-961d-95e530f2e259'
 severity: medium
-status_since: 2026-11-22
+status_since: 2026-12-04
 unverified: The 23 s was one measurement on one worktree at load 54 with swap full. The probe rounds (two per arm, loads 39 to 70) cannot separate the options from load noise, and they stop at the first answer. The cost after the first answer is not measured. The telemetry rows mix calls from before and after the routing fix.
 ---
 
@@ -133,3 +135,7 @@ The first call to a new worktree is slow, the next ones are not. Removing a work
 - `docs/issues/archive/2026-11-18-documentsymbol-is-null-for-a-file-in-a-linked-worktree-because-the-main-rust-analyzer-excludes-dot-worktrees.md` (`e0e36385bef18e11`)
 - `docs/issues/archive/2026-11-18-rename-and-references-sweep-the-project-root-so-an-edit-in-a-linked-worktree-meets-the-main-checkouts-copy-of-the-file.md` (`1e05f4a3bb804f98`)
 - `src/lsp/init_options.rs`, `src/lsp/manager.rs`
+
+## Closed
+
+Mitigated by 27af4712c: rust-analyzer is pre-warmed at activation, which cut the first-call wait from about 25 s to 8-10 s. The rest is rust-analyzer's own workspace load (about 16 s); check-on-save off gives no first-answer gain. Remaining idea (a cap on worktree servers) is filed as its own entry.
