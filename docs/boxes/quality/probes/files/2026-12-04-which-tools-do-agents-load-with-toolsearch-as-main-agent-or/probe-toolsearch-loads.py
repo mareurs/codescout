@@ -57,6 +57,7 @@ def main() -> None:
     loads: collections.Counter = collections.Counter()  # (who, tool)
     days: collections.Counter = collections.Counter()  # (day, who)
     keyword: collections.Counter = collections.Counter()
+    per_file: collections.Counter = collections.Counter()  # (who, file) -> distinct ToolSearch calls
     for f in files:
         who = "sub" if "/subagents/" in f else "main"
         with open(f, errors="ignore") as fh:
@@ -78,6 +79,7 @@ def main() -> None:
                         continue
                     seen.add(b["id"])
                     days[(day, who)] += 1
+                    per_file[(who, f)] += 1
                     q = b["input"].get("query", "")
                     if not q.startswith("select:"):
                         keyword[who] += 1
@@ -90,6 +92,11 @@ def main() -> None:
     print("\nloads per tool (who tool count):")
     for (who, tool), n in loads.most_common(a.top):
         print(f"  {who:5} {tool:24} {n}")
+    for who in ("main", "sub"):
+        counts = [n for (w, _), n in per_file.items() if w == who]
+        if counts:
+            print(f"\n{who}: {len(counts)} transcripts with a ToolSearch call; {sum(n >= 2 for n in counts)} with 2 or more "
+                  f"(the extra round trips after the preload); {sum(counts) / len(counts):.2f} calls per transcript")
     print("\nToolSearch calls per day (day main sub):")
     for day in sorted({d for d, _ in days}):
         print(f"  {day} {days[(day, 'main')]:5} {days[(day, 'sub')]:5}")
