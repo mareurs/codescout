@@ -58,6 +58,7 @@ Of 13,708 `symbols` rows, 325 answer `0 matches`: 96 carry the warning, 229 are 
 
 **Still open:**
 - A zero for an existing `path` that holds no match does not say where the symbol lives (75 bare zeros, upper bound). Recommended: name the file ("found in X"). Not built.
-- No `completeness_cause` column in `usage.db`, so the effect of the two fixes shows only as a change in the warning text of new rows, not as a field. Not built.
-- `references` (66 of 523) and `call_graph` (4 of 21) keep free-text warnings and the same recording gap.
-- Not measured after the fixes: the missing-path and no-server counts in new rows.
+- `call_graph` (4 of 21), `edit_code`, `grep` and `tree` keep free-text warnings and write no `completeness_cause`.
+- Not measured after the fixes: the missing-path and no-server counts in new rows. They need rows written by a build that holds the fixes.
+
+**Cause recorded 2026-12-04 (not pushed):** `tool_calls.completeness_cause` (`6084c4086`, `47466bba8`) holds the cause a tool gave for its warning, through a fourth task-local sink beside `observed` and `attribution_outcome` (`src/usage/completeness_cause.rs`). `symbols` writes `no_server`, `server_failed`, `walk_incomplete`, `search_cut`. `references` writes `index_cold`, `lsp_sparse`, `scan_incomplete`, `call_sites_exceed_refs`. NULL is no warning, a tool that names no cause yet, or a row from before the column. Query: `SELECT completeness_cause, COUNT(*) FROM tool_calls WHERE tool_name IN ('symbols','references') AND completeness_cause IS NOT NULL GROUP BY 1`. The gate of that state: clippy 0, default features 0, `--no-default-features` 100 on two tests of a peer's `librarian::adapter` change; both pass on HEAD when run alone.
