@@ -22,23 +22,17 @@ use serde_json::json;
 use tempfile::TempDir;
 
 fn mk_ctx(tmp_root: std::path::PathBuf) -> ToolContext {
-    ctx_over(
-        Arc::new(parking_lot::Mutex::new(Catalog::open_in_memory().unwrap())),
-        tmp_root,
-        None,
-        vec![],
-    )
+    ctx_over(tmp_root, None, vec![])
 }
 
-/// A context over `catalog` with the one catalog root `r` at `tmp_root`.
+/// A context with the one catalog root `r` at `tmp_root`.
 fn ctx_over(
-    catalog: Arc<parking_lot::Mutex<Catalog>>,
     tmp_root: std::path::PathBuf,
     current_project: Option<Arc<codescout::librarian::current_project::CurrentProject>>,
     umbrellas: Vec<codescout::librarian::workspace::Umbrella>,
 ) -> ToolContext {
     ToolContext {
-        catalog,
+        catalog: Arc::new(parking_lot::Mutex::new(Catalog::open_in_memory().unwrap())),
         // A path in a temporary directory removed at once: no old catalog lies there.
         old_catalog_path: tempfile::tempdir().unwrap().path().join("catalog.db"),
         workspace: Arc::new(WorkspaceConfig {
@@ -69,13 +63,10 @@ fn ctx_over(
 
 /// Opt the checkout at `root` in to the derived index: a git repository whose committed root
 /// `.gitignore` holds the derived catalog's line, with the files made so far committed. Returns a
-/// session of that checkout over `ctx`'s catalog, as production builds one
-/// (a current project): what `create`, `event_create` and `link`
-/// need to write (E7c-1). Its workspace holds an umbrella with a member that has no git
-/// repository, so the checkout's old-catalog rows are kept and a
-/// `create` rows its document, which the reads below find. They stay on `ctx`, which has no
-/// project and whose old catalog this test asserts on.
-fn opted_in_session(ctx: &ToolContext, root: &std::path::Path) -> ToolContext {
+/// session of that checkout, as production builds one (a current project): what `create`,
+/// `event_create` and `link` need to write (E7c-1). Its workspace holds an umbrella with a member
+/// that has no git repository.
+fn opted_in_session(root: &std::path::Path) -> ToolContext {
     let git = |args: &[&str]| {
         let out = std::process::Command::new("git")
             .arg("-C")
@@ -105,7 +96,6 @@ fn opted_in_session(ctx: &ToolContext, root: &std::path::Path) -> ToolContext {
         "opt in",
     ]);
     ctx_over(
-        ctx.catalog.clone(),
         root.to_path_buf(),
         Some(Arc::new(
             codescout::librarian::current_project::CurrentProject {
@@ -167,7 +157,7 @@ async fn timemachine_full_chain() {
     // document the twin of an event is written after the event's timestamp, so the file can be
     // newer than the `reviewed` event written with it and the document read `stale`. The test
     // `a_plain_document_reads_stale_after_its_review_known_wrong` below pins that answer.
-    let writer = opted_in_session(&ctx, &root);
+    let writer = opted_in_session(&root);
     let tracker_id = create_artifact(&writer, "CLAUDE.md", "tracker", "Pivot Tracker").await;
     let spec_id = create_artifact(&writer, "spec.md", "spec", "Design Spec").await;
 
@@ -694,8 +684,7 @@ async fn timemachine_full_chain() {
 async fn a_plain_document_reads_stale_after_its_review_known_wrong() {
     let tmp = TempDir::new().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
-    let ctx = mk_ctx(root.clone());
-    let writer = opted_in_session(&ctx, &root);
+    let writer = opted_in_session(&root);
     let id = create_artifact(&writer, "plain.md", "spec", "Plain Spec").await;
 
     event_create::call(
