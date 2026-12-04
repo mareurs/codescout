@@ -69,10 +69,10 @@ After cloning, or after pulling a large batch of changes someone else made:
 
 1. Read `docs/conventions/cross-machine-catalog-resume.md` and follow it. Seriously — it exists
    because a real pull once left 21 of 23 memories invisible with zero error messages.
-2. Minimum repair: `librarian(action="reindex")`, then `librarian(action="link_scan",
-   write=true)`.
-3. `librarian(action="doctor")` tells you what is still off; read its `missing_file` list after
-   any pull that moved or archived files.
+2. Minimum repair: `librarian(action="reindex")`, which embeds each opted-in checkout's derived
+   index.
+3. `librarian(action="doctor")` tells you what is still off; `librarian(action="link_scan")` lists
+   the citations a pull that moved or archived files left dangling.
 
 Build/verify commands, release flow, and the pre-commit gate live in `CLAUDE.md`
 § *Development Commands* — the four commands and **their order** are load-bearing; the file

@@ -1,5 +1,5 @@
 //! `doc(get)` over the checkout's derived index (E4a Task 5): identity and metadata from the
-//! index, the body from the working tree, the old catalog's facts by the old id (E4a-R8).
+//! index, the body from the working tree, the augmentation from the committed sidecar.
 //!
 //! Every test builds a temp project that is its own opted-in git repository
 //! (`derived::testkit::opted_in`), so a derived read never touches the developer's checkout.
@@ -107,19 +107,6 @@ async fn get_derived_shows_key_and_rel_path_for_a_keyed_document() {
     }
 }
 
-/// E4c1-R4, Review Focus 1: a file name that gives no key shows `key: null`, and the path.
-// mutation: omit the `key` of a document that has none; show the path only for a keyed one.
-#[tokio::test]
-async fn get_derived_shows_a_null_key_and_a_rel_path_when_the_name_gives_no_key() {
-    let (_tmp, root) = opted_in(&[("docs/Bad_Name.md", PLAN)]);
-    let ctx = derived_ctx(plain(&root), &[]);
-
-    let v = got(&ctx, json!({"id": id_at(&root, "docs/Bad_Name.md")})).await;
-    assert!(v["key"].is_null(), "{v}");
-    assert!(v.as_object().unwrap().contains_key("key"), "{v}");
-    assert_eq!(v["rel_path"], "docs/Bad_Name.md", "{v}");
-}
-
 /// The key set of the JSON object `v`.
 fn key_set(v: &Value) -> std::collections::BTreeSet<&str> {
     v.as_object()
@@ -137,12 +124,8 @@ async fn get_derived_of_a_uniquely_keyed_document_shows_key_and_rel_path_and_no_
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
     let ctx = derived_ctx(plain(&root), &[]);
 
-    for text in ["plan".to_owned(), id_at(&root, "docs/plan.md")] {
-        let mut v = got(&ctx, json!({"id": text})).await;
-        if let Some(obj) = v.as_object_mut() {
-            // A hex input adds its note (E4a-R11); the rest is the same answer.
-            obj.remove("id_note");
-        }
+    for text in ["plan", "[[plan]]"] {
+        let v = got(&ctx, json!({"id": text})).await;
         assert_eq!(
             key_set(&v),
             std::collections::BTreeSet::from([
@@ -171,68 +154,6 @@ async fn get_derived_of_a_uniquely_keyed_document_shows_key_and_rel_path_and_no_
             (&json!("plan"), &json!("docs/plan.md"))
         );
     }
-}
-
-/// E4c2-R3 (b), M7: a document whose key another document of the checkout holds keeps `id`, and a
-/// hex input gets no `id_note`, which would send the caller to a `[[key]]` that names two
-/// documents.
-// mutation: `shared` ignores `holders`; show the `id_note` whatever `needs_id`.
-#[tokio::test]
-async fn get_derived_of_a_shared_key_document_keeps_id_and_gives_no_id_note() {
-    let (_tmp, root) = opted_in(&[
-        ("docs/agents/cursor.md", PLAN),
-        ("docs/manual/src/agents/cursor.md", PLAN),
-    ]);
-    let ctx = derived_ctx(plain(&root), &[]);
-
-    for rel in ["docs/agents/cursor.md", "docs/manual/src/agents/cursor.md"] {
-        let hex = id_at(&root, rel);
-        let v = got(&ctx, json!({"id": hex})).await;
-        assert_eq!(
-            (&v["id"], &v["key"], &v["rel_path"]),
-            (&json!(hex), &json!("cursor"), &json!(rel)),
-            "{v}"
-        );
-        assert!(v.get("id_note").is_none(), "{v}");
-        assert!(v.get("abs_path").is_none(), "{v}");
-    }
-}
-
-/// E4c2-R3 (a): a document whose name gives no key keeps `id` beside `key: null`.
-// mutation: `new` leaves `needs_id` false for a `None` key.
-#[tokio::test]
-async fn get_derived_of_a_keyless_document_keeps_id() {
-    let (_tmp, root) = opted_in(&[("docs/PROGRESSIVE_DISCOVERABILITY.md", PLAN)]);
-    let ctx = derived_ctx(plain(&root), &[]);
-
-    let hex = id_at(&root, "docs/PROGRESSIVE_DISCOVERABILITY.md");
-    let v = got(&ctx, json!({"id": hex})).await;
-    assert_eq!(v["id"], json!(hex), "{v}");
-    assert_eq!(v.get("key"), Some(&Value::Null), "{v}");
-    assert_eq!(v["rel_path"], "docs/PROGRESSIVE_DISCOVERABILITY.md", "{v}");
-    assert!(v.get("abs_path").is_none(), "{v}");
-}
-
-/// Review Focus 3, M1: a hex-shaped file name gives no key (`KeyError::HexShaped`), so its
-/// document is keyless and keeps `id` by condition (a); there is no separate condition.
-#[tokio::test]
-async fn get_derived_of_a_hex_named_file_has_a_null_key_and_keeps_id() {
-    let (_tmp, root) = opted_in(&[("docs/DEADBEEFCAFE1234.md", PLAN)]);
-    let ctx = derived_ctx(plain(&root), &[]);
-
-    let hex = id_at(&root, "docs/DEADBEEFCAFE1234.md");
-    let v = got(&ctx, json!({"id": hex})).await;
-    assert_eq!(
-        (v.get("key"), &v["id"], &v["rel_path"]),
-        (
-            Some(&Value::Null),
-            &json!(hex),
-            &json!("docs/DEADBEEFCAFE1234.md")
-        ),
-        "{v}"
-    );
-    assert!(v.get("abs_path").is_none(), "{v}");
-    assert!(v.get("id_note").is_none(), "no key, no note: {v}");
 }
 
 #[tokio::test]
@@ -295,28 +216,6 @@ async fn a_document_made_by_doc_create_is_got_by_its_key_before_any_commit() {
 }
 
 #[tokio::test]
-async fn a_hex_id_gets_the_same_document_with_an_id_note() {
-    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
-    let hex = id_at(&root, "docs/plan.md");
-    let ctx = derived_ctx(
-        plain(&root),
-        &[old_row(&hex, &root, "docs/plan.md", "Stale title")],
-    );
-
-    let by_key = got(&ctx, json!({"id": "plan"})).await;
-    let mut by_hex = got(&ctx, json!({"id": hex})).await;
-    assert_eq!(
-        by_hex["id_note"],
-        json!(format!(
-            "`{hex}` is a 16-hex id; this document's key is `plan`, so pass id=\"[[plan]]\""
-        ))
-    );
-    by_hex.as_object_mut().unwrap().remove("id_note");
-    assert_eq!(by_hex, by_key, "apart from the note, the same answer");
-    assert_eq!(by_key["title"], "Plan A", "the head comes from the index");
-}
-
-#[tokio::test]
 async fn an_unknown_key_is_refused_without_naming_reindex() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
     let ctx = derived_ctx(plain(&root), &[]);
@@ -367,17 +266,10 @@ async fn a_worktree_session_reads_its_own_checkout() {
     assert_eq!(v["title"], "Worktree", "the worktree's title: {v}");
     assert_eq!(v["uncommitted"], json!(true));
     assert_eq!(v["rel_path"], "docs/plan.md", "{v}");
-    // E4c2-R3: the key `plan` names one document of the worktree's index, so the head drops the
-    // old id; that id is still the main row's (E4a-R8): it reads the same document.
+    // K3: the head names the document by its key and path, never by a 16-hex id.
     assert!(v.get("id").is_none(), "{v}");
-    let by_old = got(&ctx, json!({"id": id_at(&main, "docs/plan.md")})).await;
-    assert_eq!(
-        (&by_old["title"], &by_old["rel_path"]),
-        (&json!("Worktree"), &json!("docs/plan.md")),
-        "the main row's old id reads the worktree's document: {by_old}"
-    );
 
-    for text in ["gone".to_string(), id_at(&main, "docs/gone.md")] {
+    for text in ["gone"] {
         let msg = refusal(get(&ctx, json!({"id": text})).await.unwrap_err());
         assert!(
             msg.contains("`id`") && !msg.contains("reindex"),
@@ -390,8 +282,38 @@ async fn a_worktree_session_reads_its_own_checkout() {
     }
 }
 
+/// Review Focus (E8-2 T2 fix round 1): a `get` and a `find` in a linked-worktree session read no
+/// old catalog. The catalog's `artifact` table is dropped, so any read of it fails the call.
+// mutation: build the old ids from the old catalog's worktree rows again.
 #[tokio::test]
-async fn old_catalog_facts_still_come_by_the_old_id() {
+async fn a_worktree_session_get_and_find_read_no_catalog() {
+    let (_tmp, main, _wt, project) = linked_worktree(&[("docs/plan.md", PLAN)]);
+    let ctx = derived_ctx(
+        project,
+        &[old_row(
+            &id_at(&main, "docs/plan.md"),
+            &main,
+            "docs/plan.md",
+            "Main row",
+        )],
+    );
+    ctx.catalog
+        .lock()
+        .conn
+        .execute_batch("PRAGMA foreign_keys = OFF; DROP TABLE artifact;")
+        .unwrap();
+
+    let v = got(&ctx, json!({"id": "plan"})).await;
+    assert_eq!(v["rel_path"], "docs/plan.md", "{v}");
+    let found = Artifact
+        .call(&ctx, json!({"action": "find", "kind": "spec"}))
+        .await
+        .unwrap_or_else(|e| panic!("find: {e:#}"));
+    assert_eq!(found["count"], 1, "{found}");
+}
+
+#[tokio::test]
+async fn old_catalog_rows_add_nothing_to_a_get() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN), ("docs/other.md", "# Other\n")]);
     let old = id_at(&root, "docs/plan.md");
     let other = id_at(&root, "docs/other.md");
@@ -454,16 +376,16 @@ async fn old_catalog_facts_still_come_by_the_old_id() {
         json!({"id": "plan", "include_observations": true, "include_links": true}),
     )
     .await;
-    // E4c2-R3: the head names the document by its unique key; the old catalog's facts below are
-    // still read by its old id.
+    // E4c2-R3: the head names the document by its unique key. K4, K5: no old-catalog fact is read,
+    // by any id: no augmentation, no observations.
     assert!(v.get("id").is_none(), "{v}");
     assert_eq!(v["key"], "plan", "{v}");
     assert_eq!(
         v["title"], "Plan A",
         "the head is the index's, not the row's"
     );
-    assert_eq!(v["augmentation"]["prompt"], "Keep updated", "{v}");
-    assert_eq!(v["observations"].as_array().map(Vec::len), Some(1), "{v}");
+    assert!(v["augmentation"].is_null(), "{v}");
+    assert!(v.get("observations").is_none(), "{v}");
     // Links are not an old-catalog fact on the derived path (E4d-R6): they are the index's edges,
     // and the file writes none, so the catalog-only `implements` link is not shown.
     assert_eq!(v["links"], json!({"outgoing": [], "incoming": []}), "{v}");
@@ -474,72 +396,9 @@ async fn old_catalog_facts_still_come_by_the_old_id() {
     assert_eq!(v["freshness"], "unknown", "{v}");
 }
 
-/// The augmentation block of `doc get` holds the standing instruction, the shape fields and the
-/// two timestamps, and nothing the refresh workflow wrote: no `params`, `last_refreshed_at`,
-/// `refresh_count` or `refreshed_at_commit`. A document with no old row has `augmentation: null`
-/// and is read all the same.
-// mutation: put `params`, `last_refreshed_at` or `refresh_count` back into the block.
-#[tokio::test]
-async fn an_augmentation_block_holds_the_prompt_the_shape_fields_and_the_timestamps_only() {
-    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN), ("docs/bare.md", "# Bare\n")]);
-    let old = id_at(&root, "docs/plan.md");
-    let ctx = derived_ctx(
-        plain(&root),
-        &[old_row(&old, &root, "docs/plan.md", "Plan A")],
-    );
-    {
-        let cat = ctx.catalog.lock();
-        augmentation::upsert(
-            &cat,
-            &AugmentationRow {
-                artifact_id: old.clone(),
-                prompt: "Keep updated".to_string(),
-                params: r#"{"rows":[]}"#.to_string(),
-                created_at: "2026-01-01T00:00:00.000Z".to_string(),
-                updated_at: "2026-01-03T00:00:00.000Z".to_string(),
-                params_schema: None,
-                append_mode: true,
-                history_cap: Some(10),
-                entry_collection: Some("rows".to_string()),
-            },
-        )
-        .unwrap();
-    }
-
-    let v = got(&ctx, json!({"id": "plan"})).await;
-    let keys: Vec<&str> = v["augmentation"]
-        .as_object()
-        .unwrap_or_else(|| panic!("augmentation is an object: {v}"))
-        .keys()
-        .map(String::as_str)
-        .collect();
-    let mut want = vec![
-        "append_mode",
-        "created_at",
-        "entry_collection",
-        "history_cap",
-        "params_schema",
-        "prompt",
-        "updated_at",
-    ];
-    let mut have = keys.clone();
-    have.sort_unstable();
-    want.sort_unstable();
-    assert_eq!(have, want, "{v}");
-    assert_eq!(v["augmentation"]["prompt"], "Keep updated", "{v}");
-    assert_eq!(v["augmentation"]["entry_collection"], "rows", "{v}");
-    assert_eq!(
-        v["augmentation"]["updated_at"], "2026-01-03T00:00:00.000Z",
-        "{v}"
-    );
-
-    let bare = got(&ctx, json!({"id": "bare"})).await;
-    assert!(bare["augmentation"].is_null(), "{bare}");
-}
-
 /// A document whose committed sidecar gives a prompt and shape fields, and which has no old
 /// catalog row (a fresh clone), is got with that shape: the same standing instruction `context`
-/// shows. The two timestamps only an old row holds are left out; with a row they come from it.
+/// shows.
 // mutation: read the augmentation from the old catalog row only.
 #[tokio::test]
 async fn a_get_of_an_augmented_file_with_no_row_keeps_its_shape_fields() {
@@ -556,41 +415,77 @@ async fn a_get_of_an_augmented_file_with_no_row_keeps_its_shape_fields() {
     assert_eq!(aug["entry_collection"], "rows", "{v}");
     assert_eq!(aug["append_mode"], true, "{v}");
     assert_eq!(aug["history_cap"], 5, "{v}");
-    assert!(
-        aug.get("created_at").is_none(),
-        "no row, no timestamps: {v}"
-    );
-    assert!(
-        aug.get("updated_at").is_none(),
-        "no row, no timestamps: {v}"
-    );
+}
 
-    // With an old row, the shape stays the sidecar's and the timestamps are the row's.
-    let old = id_at(&root, "docs/z.md");
-    let ctx = derived_ctx(plain(&root), &[old_row(&old, &root, "docs/z.md", "Z")]);
+/// K4, K5, Review Focus: a document whose committed sidecar gives a shape is got with exactly that
+/// shape, whatever an old row and an old augmentation row say; a document with an old augmentation
+/// row and no sidecar has `augmentation: null`. The answer reads no observation, no commit distance
+/// and no old timestamp: `provenance` carries neither `head_commit` nor `commits_behind_head`.
+// mutation: merge the old row's timestamps into the block; serve the old row when no sidecar.
+#[tokio::test]
+async fn get_of_a_sidecar_only_document_returns_its_augmentation() {
+    let doc = "---\nkind: tracker\nstatus: active\ntitle: Z\n\
+               expects_augmentation: docs/augmentations/z.yaml\n---\n# Z\n";
+    let sidecar = "prompt: P\nentry_collection: rows\nappend_mode: true\nhistory_cap: 5\n";
+    let (_tmp, root) = opted_in(&[
+        ("docs/z.md", doc),
+        ("docs/augmentations/z.yaml", sidecar),
+        ("docs/plan.md", PLAN),
+    ]);
+    let (z, plan) = (id_at(&root, "docs/z.md"), id_at(&root, "docs/plan.md"));
+    let ctx = derived_ctx(
+        plain(&root),
+        &[
+            old_row(&z, &root, "docs/z.md", "Z"),
+            old_row(&plan, &root, "docs/plan.md", "Plan A"),
+        ],
+    );
     {
         let cat = ctx.catalog.lock();
-        augmentation::upsert(
-            &cat,
-            &AugmentationRow {
-                artifact_id: old.clone(),
-                prompt: "OLD".to_string(),
-                params: "{}".to_string(),
-                created_at: "2026-01-01T00:00:00.000Z".to_string(),
-                updated_at: "2026-01-03T00:00:00.000Z".to_string(),
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: None,
-            },
-        )
-        .unwrap();
+        for id in [&z, &plan] {
+            augmentation::upsert(
+                &cat,
+                &AugmentationRow {
+                    artifact_id: id.clone(),
+                    prompt: "OLD".to_string(),
+                    params: "{}".to_string(),
+                    created_at: "2026-01-01T00:00:00.000Z".to_string(),
+                    updated_at: "2026-01-03T00:00:00.000Z".to_string(),
+                    params_schema: None,
+                    append_mode: false,
+                    history_cap: None,
+                    entry_collection: None,
+                },
+            )
+            .unwrap();
+        }
     }
-    let v = got(&ctx, json!({"id": "z"})).await;
-    assert_eq!(v["augmentation"]["prompt"], "P", "{v}");
+
+    let v = got(&ctx, json!({"id": "z", "include_observations": true})).await;
     assert_eq!(
-        v["augmentation"]["updated_at"], "2026-01-03T00:00:00.000Z",
+        key_set(&v["augmentation"]),
+        std::collections::BTreeSet::from([
+            "append_mode",
+            "entry_collection",
+            "history_cap",
+            "params_schema",
+            "prompt",
+        ]),
         "{v}"
+    );
+    assert_eq!(v["augmentation"]["prompt"], "P", "{v}");
+    assert_eq!(v["augmentation"]["entry_collection"], "rows", "{v}");
+    assert!(v.get("observations").is_none(), "{v}");
+    let provenance = v["provenance"].as_object().unwrap_or_else(|| panic!("{v}"));
+    assert!(
+        !provenance.contains_key("head_commit") && !provenance.contains_key("commits_behind_head"),
+        "{v}"
+    );
+
+    let plain_doc = got(&ctx, json!({"id": "plan"})).await;
+    assert!(
+        plain_doc["augmentation"].is_null(),
+        "an old augmentation row alone gives no augmentation: {plain_doc}"
     );
 }
 
@@ -656,39 +551,6 @@ async fn provenance_comes_from_the_newest_reviewed_event_only() {
     );
 }
 
-/// In a worktree session that has forked a main document (a worktree row linked `worktree_of` to
-/// the main row), the main row's hex id reads the worktree's document by the worktree row's id
-/// (E4a-R8). The document is keyless, so the head shows the subject's id (E4c2-R3 (a)).
-#[tokio::test]
-async fn a_forked_main_id_reads_the_worktree_row() {
-    use crate::librarian::tools::worktree::LINEAGE_REL;
-
-    let (_tmp, main, wt, project) = linked_worktree(&[("docs/Plan_Doc.md", PLAN)]);
-    let main_id = id_at(&main, "docs/Plan_Doc.md");
-    let shadow_id = id_at(&wt, "docs/Plan_Doc.md");
-    let ctx = derived_ctx(
-        project,
-        &[
-            old_row(&main_id, &main, "docs/Plan_Doc.md", "Main row"),
-            old_row(&shadow_id, &wt, "docs/Plan_Doc.md", "Shadow row"),
-        ],
-    );
-    links::insert(
-        &ctx.catalog.lock(),
-        &LinkRow {
-            src_id: shadow_id.clone(),
-            dst_id: main_id.clone(),
-            rel: LINEAGE_REL.into(),
-            created_at: 0,
-        },
-    )
-    .unwrap();
-
-    let v = got(&ctx, json!({"id": main_id})).await;
-    assert_eq!(v["id"], json!(shadow_id), "{v}");
-    assert_eq!(v["title"], "Plan A");
-}
-
 #[tokio::test]
 async fn full_returns_the_working_tree_body() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
@@ -709,32 +571,8 @@ async fn full_returns_the_working_tree_body() {
     assert_eq!(v["body"], "working-tree line", "{v}");
 }
 
-/// A hex id with no old row, the old id a derived `find` lists, is got; a document without a key
-/// has no id note.
-#[tokio::test]
-async fn a_hex_id_copied_from_a_derived_find_is_got() {
-    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN), ("docs/Bad_Name.md", "# Bad\n")]);
-    let ctx = derived_ctx(plain(&root), &[]);
-
-    let hex = id_at(&root, "docs/plan.md");
-    let v = got(&ctx, json!({"id": hex})).await;
-    // E4c2-R3: the key `plan` names one document, so the head drops the id and the note names
-    // the key.
-    assert_eq!((v.get("id"), &v["key"]), (None, &json!("plan")), "{v}");
-    assert_eq!(v["title"], "Plan A");
-    assert!(v["id_note"].is_string(), "{v}");
-
-    let keyless = id_at(&root, "docs/Bad_Name.md");
-    let v = got(&ctx, json!({"id": keyless})).await;
-    assert_eq!(v["id"], json!(keyless));
-    assert!(v["key"].is_null(), "{v}");
-    assert_eq!(v["title"], "Bad");
-    assert!(v.get("id_note").is_none(), "no key, no note: {v}");
-}
-
-/// An id from `scope=umbrella|all` (a row of another repository) is refused: it is not in this
-/// checkout's derived index.
-/// Mutation: return the old catalog for the outside row in `read_by_hex`.
+/// An id from `scope=umbrella|all` (a row of another repository) is refused with the one hex
+/// refusal (H1).
 #[tokio::test]
 async fn a_hex_id_from_an_umbrella_find_is_refused_by_a_derived_read() {
     const FAR: &str = "fedcba9876543210";
@@ -752,10 +590,7 @@ async fn a_hex_id_from_an_umbrella_find_is_refused_by_a_derived_read() {
         .expect_err("a row of another repository is not in this checkout's index");
     assert_eq!(
         refusal(err),
-        crate::librarian::tools::doc_ref::hex_not_in_index_refusal(
-            FAR,
-            &crate::librarian::tools::doc_ref::hex_not_held_where_instead()
-        )
+        crate::librarian::tools::doc_ref::hex_refusal("id").message
     );
 }
 
@@ -958,7 +793,7 @@ async fn get_links_on_the_derived_path_come_from_the_index() {
                        "kind": "file", "line": 3});
     let ledger = json!({"key": "ledger", "rel_path": "docs/ledger.md", "rel": "cites",
                         "kind": "entry", "line": 5});
-    let bad = json!({"id": id_at(&root, "docs/Bad_Name.md"), "key": null,
+    let bad = json!({"key": null,
                      "rel_path": "docs/Bad_Name.md", "rel": "cites", "kind": "file", "line": 4});
     assert_eq!(
         v["links"],
@@ -1006,11 +841,11 @@ async fn get_links_on_the_derived_path_come_from_the_index() {
     );
 }
 
-/// E4d-R6: the derived `links` carry a `links_note` that names what the index does not hold until
-/// the cutover writes it into files.
+/// E4d-R6: the derived `links` carry a `links_note` that names the forms the index reads as links
+/// and the forms that are no link, and names no catalog.
 // mutation: drop the note; name only the scanner's forms; put the note on the old path.
 #[tokio::test]
-async fn get_links_carry_a_note_that_names_the_unexported_forms() {
+async fn get_links_carry_a_note_that_names_what_is_and_is_not_a_link() {
     let (_tmp, root, rows) = links_fixture();
     let ctx = derived_ctx(plain(&root), &rows);
 
@@ -1019,24 +854,20 @@ async fn get_links_carry_a_note_that_names_the_unexported_forms() {
         .as_str()
         .unwrap_or_else(|| panic!("a links_note: {v}"));
     for named in [
-        "doc(link)",
-        "supersedes",
-        "implements",
-        "relates",
-        "related",
-        "peer_of",
-        "worktree_of",
-        "append_entry",
+        "[[key]]",
+        "[[key:TOKEN]]",
+        "relation line",
+        "Cites line",
         "16-hex id",
         "markdown path link",
         "<stem>:TOKEN",
-        "cutover",
-        // Final review m4: `doc(link)` writes a relation line, which the index shows; the note
-        // names the links the catalog alone holds.
-        "recorded in the catalog alone",
     ] {
         assert!(note.contains(named), "the note names {named:?}: {note}");
     }
+    assert!(
+        !note.contains("catalog") && !note.contains("cutover"),
+        "the note states the current forms only: {note}"
+    );
     let without = got(&ctx, json!({"id": "plan"})).await;
     assert!(
         without.get("links_note").is_none(),

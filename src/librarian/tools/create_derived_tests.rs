@@ -15,7 +15,6 @@ use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::testkit::{linked_worktree, opted_in};
 use crate::librarian::lifecycle::testkit::BOX;
 use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
-use crate::librarian::tools::row_upkeep::old_rows_maintained;
 use crate::librarian::tools::testfixture::{
     break_derived_index, catalog_snapshot, derived_ctx, id_at, mixed_umbrella, plain,
 };
@@ -108,13 +107,13 @@ fn assert_names_no_path(texts: &[String], paths: &[&Path]) {
     }
 }
 
-/// The stopped twin of
+/// The solo-checkout twin of
 /// [`a_derived_create_in_a_worktree_writes_the_worktree_file_and_leaves_the_main_row_byte_identical`]
 /// (Task 12): in a linked worktree of a solo opted-in checkout the create writes the worktree's file
 /// and no row, forks nothing, and leaves the main checkout's row byte-identical.
 #[tokio::test]
-async fn a_derived_create_in_a_stopped_worktree_writes_no_row_and_leaves_the_main_row_byte_identical(
-) {
+async fn a_derived_create_in_a_solo_worktree_writes_no_row_and_leaves_the_main_row_byte_identical()
+{
     let (_tmp, main, wt, project) = linked_worktree(&[(ALPHA, ALPHA_TEXT)]);
     let main_row = TestArtifactRowBuilder::new(&id_at(&main, ALPHA))
         .with_abs_path(main.join(ALPHA))
@@ -123,7 +122,6 @@ async fn a_derived_create_in_a_stopped_worktree_writes_no_row_and_leaves_the_mai
         .with_title("Alpha")
         .build();
     let ctx = derived_ctx(project, std::slice::from_ref(&main_row));
-    assert!(!old_rows_maintained(&ctx, &wt), "precondition");
     let main_before = raw_row(&ctx, &main_row.id);
 
     let out = create(&ctx, plain_args("docs/new.md", "New"))
@@ -138,85 +136,6 @@ async fn a_derived_create_in_a_stopped_worktree_writes_no_row_and_leaves_the_mai
     assert_eq!(count(&ctx, "artifact"), 1, "no row at the worktree path");
     assert_eq!(count(&ctx, "events"), 0, "no worktree_fork");
     assert_eq!(count(&ctx, "artifact_link"), 0, "no worktree_of");
-}
-
-/// T12-I1: in a stopped linked worktree a create writes no row, and where the key cannot address
-/// the file its answer carries `id`, the hash of the session's path (R19). That id resolves in the
-/// same session: `doc(get)` names the file before any row exists, a typed write by that id writes
-/// its section into the file and no row, and the id still names the file after. With a
-/// main-checkout row at `<main_root>/<rel>` the typed write still rows nothing.
-// mutation: drop the session-path match of `read_by_hex`'s no-row branch.
-#[tokio::test]
-async fn a_stopped_worktree_resolves_the_id_its_rowless_create_answers() {
-    const KEYLESS: &str = "docs/Spec Notes.md";
-    for with_main_row in [false, true] {
-        let label = if with_main_row {
-            "with a main row"
-        } else {
-            "without a main row"
-        };
-        let (_tmp, main, wt, project) = linked_worktree(&[]);
-        let main_row = TestArtifactRowBuilder::new(&id_at(&main, KEYLESS))
-            .with_abs_path(main.join(KEYLESS))
-            .with_kind("spec")
-            .with_status("draft")
-            .with_title("Spec Notes")
-            .build();
-        let rows: &[ArtifactRow] = if with_main_row {
-            std::slice::from_ref(&main_row)
-        } else {
-            &[]
-        };
-        let ctx = derived_ctx(project, rows);
-        assert!(!old_rows_maintained(&ctx, &wt), "{label}: precondition");
-
-        let out = create(&ctx, plain_args(KEYLESS, "Spec Notes"))
-            .await
-            .unwrap_or_else(|e| panic!("{label}: create: {e:#}"));
-        let id = out["id"]
-            .as_str()
-            .unwrap_or_else(|| panic!("{label}: a keyless file is answered by id: {out}"))
-            .to_string();
-        assert_eq!(id, id_at(&wt, KEYLESS), "{label}: the session path's id");
-        assert!(row_of(&ctx, &wt, KEYLESS).is_none(), "{label}: no row yet");
-
-        let get = |id: String| {
-            let ctx = &ctx;
-            async move {
-                Artifact
-                    .call(ctx, json!({"action": "get", "id": id}))
-                    .await
-                    .unwrap_or_else(|e| panic!("{label}: get by the answered id: {e:#}"))
-            }
-        };
-        assert_eq!(get(id.clone()).await["rel_path"], json!(KEYLESS), "{label}");
-
-        Artifact
-            .call(
-                &ctx,
-                json!({"action": "event_create", "id": id,
-                       "event": {"kind": "note", "payload": {"text": "hello"}}}),
-            )
-            .await
-            .unwrap_or_else(|e| panic!("{label}: event_create by the answered id: {e:#}"));
-        assert!(
-            row_of(&ctx, &wt, KEYLESS).is_none(),
-            "{label}: the typed write rows nothing"
-        );
-        let text = std::fs::read_to_string(wt.join(KEYLESS)).unwrap();
-        assert_eq!(
-            text.matches("<!-- event ").count(),
-            1,
-            "{label}: the note is written into the file: {text}"
-        );
-        assert_eq!(
-            count(&ctx, "artifact"),
-            i64::from(with_main_row),
-            "{label}: only the main row, if any"
-        );
-        assert_eq!(count(&ctx, "events"), 0, "{label}: no fork, no event row");
-        assert_eq!(get(id.clone()).await["rel_path"], json!(KEYLESS), "{label}");
-    }
 }
 
 /// Every column of the row `id`, unmasked.
@@ -235,12 +154,12 @@ fn raw_row(ctx: &ToolContext, id: &str) -> Vec<String> {
     .unwrap()
 }
 
-/// The stopped twin of [`two_derived_creates_on_one_path_leave_one_file_and_one_row`] (Task 12): on
+/// The solo-checkout twin of [`two_derived_creates_on_one_path_leave_one_file_and_one_row`] (Task 12): on
 /// a solo opted-in checkout the first writer still wins by the file, the loser answers
 /// `path exists: <rel_path>`, the winner's bytes stay, and neither writes a row. Plain and entry
 /// create alike.
 #[tokio::test]
-async fn two_derived_creates_on_one_path_on_a_stopped_checkout_leave_one_file() {
+async fn two_derived_creates_on_one_path_on_a_solo_checkout_leave_one_file() {
     for (label, rel, winner, loser) in [
         (
             "plain",
@@ -252,7 +171,6 @@ async fn two_derived_creates_on_one_path_on_a_stopped_checkout_leave_one_file() 
     ] {
         let (tmp, root) = opted_in(&[(BOX_README, BOX), (LEDGER_README, LEDGER)]);
         let ctx = derived_ctx(plain(&root), &[]);
-        assert!(!old_rows_maintained(&ctx, &root), "precondition");
         create(&ctx, winner)
             .await
             .unwrap_or_else(|e| panic!("{label}: the winner: {e:#}"));
@@ -280,17 +198,16 @@ async fn two_derived_creates_on_one_path_on_a_stopped_checkout_leave_one_file() 
     }
 }
 
-/// The stopped twin of [`a_derived_create_refused_inside_ensure_old_row_removes_its_file`] (Task
+/// The solo-checkout twin of [`a_derived_create_refused_inside_ensure_old_row_removes_its_file`] (Task
 /// 12): a create that writes no row never asks `ensure_old_row`, so the id another path's row holds
 /// refuses nothing: the file is written, no row is added and the holder is unchanged.
 #[tokio::test]
-async fn a_stopped_checkout_create_never_reaches_ensure_old_row() {
+async fn a_solo_checkout_create_never_reaches_ensure_old_row() {
     let (_tmp, root) = opted_in(&[("docs/old.md", ALPHA_TEXT)]);
     let holder = TestArtifactRowBuilder::new(&id_at(&root, "docs/x.md"))
         .with_abs_path(root.join("docs/old.md"))
         .build();
     let ctx = derived_ctx(plain(&root), std::slice::from_ref(&holder));
-    assert!(!old_rows_maintained(&ctx, &root), "precondition");
 
     create(&ctx, plain_args("docs/x.md", "X")).await.unwrap();
 
@@ -464,20 +381,16 @@ async fn refusals_through_links_and_modes_name_no_absolute_path() {
 /// catalog is as it was. Each answer names the file by key and `rel_path`, and keeps `id` (the hash
 /// of the file's path) only where the key cannot address it. A create in a linked worktree of such a
 /// checkout writes no row either.
-// mutation: call `ensure_old_row` whatever `old_rows_maintained` answers; answer a rowless create
+// mutation: call `ensure_old_row` on every create; answer a rowless create
 // with an `id` the key can address.
 #[tokio::test]
-async fn a_derived_create_on_a_stopped_checkout_writes_no_row() {
+async fn a_derived_create_on_a_solo_checkout_writes_no_row() {
     let (_tmp, root) = opted_in(&[
         ("docs/a/dup.md", "# A\n"),
         (BOX_README, BOX),
         (LEDGER_README, LEDGER),
     ]);
     let ctx = derived_ctx(plain(&root), &[]);
-    assert!(
-        !old_rows_maintained(&ctx, &root),
-        "precondition: the checkout's rows are not kept"
-    );
     let before = catalog_snapshot(&ctx, &root);
 
     let answers = [
@@ -495,7 +408,7 @@ async fn a_derived_create_on_a_stopped_checkout_writes_no_row() {
         ),
         (
             create(&ctx, plain_args("docs/b/dup.md", "Dup")).await,
-            json!({"key": "dup", "rel_path": "docs/b/dup.md", "id": id_at(&root, "docs/b/dup.md")}),
+            json!({"key": "dup", "rel_path": "docs/b/dup.md"}),
         ),
     ];
     for (out, expected) in answers {
@@ -515,7 +428,6 @@ async fn a_derived_create_on_a_stopped_checkout_writes_no_row() {
 
     let (_tmp, _main, wt, project) = linked_worktree(&[]);
     let ctx = derived_ctx(project, &[]);
-    assert!(!old_rows_maintained(&ctx, &wt), "precondition (worktree)");
     create(&ctx, plain_args("docs/x.md", "X")).await.unwrap();
     assert!(wt.join("docs/x.md").is_file());
     assert_eq!(
@@ -526,7 +438,7 @@ async fn a_derived_create_on_a_stopped_checkout_writes_no_row() {
     assert_eq!(count(&ctx, "artifact"), 0, "no row in the worktree");
 }
 
-/// R19, R25 (Task 12), E8-1a: documents a stopped checkout's create wrote with no row stay rowless
+/// R19, R25 (Task 12), E8-1a: documents a create wrote with no row stay rowless
 /// under the typed writes: `event_create`, `append_entry` with a cite and `link` by key succeed and
 /// write no row.
 #[tokio::test]
@@ -534,7 +446,6 @@ async fn a_typed_write_after_a_rowless_create_writes_no_row() {
     const LOG: &str = "docs/trackers/log.md";
     let (_tmp, root) = opted_in(&[]);
     let ctx = derived_ctx(plain(&root), &[]);
-    assert!(!old_rows_maintained(&ctx, &root), "precondition");
     for (rel, args) in [
         ("docs/made.md", plain_args("docs/made.md", "made")),
         ("docs/other.md", plain_args("docs/other.md", "other")),
@@ -605,7 +516,6 @@ async fn a_derived_create_in_a_mixed_umbrella_writes_no_row() {
         (BOX_README, BOX),
         (LEDGER_README, LEDGER),
     ]);
-    assert!(old_rows_maintained(&ctx, &root), "precondition: rows kept");
     let before = catalog_snapshot(&ctx, &root);
 
     let out = create(&ctx, plain_args("docs/x.md", "X")).await.unwrap();
@@ -615,7 +525,7 @@ async fn a_derived_create_in_a_mixed_umbrella_writes_no_row() {
         .unwrap();
     assert_eq!(
         out,
-        json!({"key": "dup", "rel_path": "docs/b/dup.md", "id": id_at(&root, "docs/b/dup.md")}),
+        json!({"key": "dup", "rel_path": "docs/b/dup.md"}),
         "{out}"
     );
     create(&ctx, entry_args()).await.unwrap();

@@ -1,9 +1,8 @@
 //! The derived arm of `doc(append_entry)` (E6b Task 9: R9, R16, R21, R22, R23, O-2). On an
 //! opted-in checkout a prose ledger allocates from its file alone (the body's ids and the committed
 //! mark), writes the section, its index row and the mark in one file write, and touches no
-//! old-catalog row, whatever its cites. Cites resolve over the index: a 16-hex id of a document the
-//! index holds or a path; a `<slug>:<local>` is refused as unresolved. No refusal names an
-//! absolute path or `reindex`.
+//! old-catalog row, whatever its cites. Cites resolve over the index (K6): a key, `<key>:<TOKEN>`
+//! or a path; a 16-hex id is refused (H1). No refusal names an absolute path or `reindex`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -408,24 +407,22 @@ async fn the_refusals_before_any_write_leave_the_file_unchanged() {
     }
 }
 
-/// R23: a 16-hex id of a document the index holds is cited as its key. On a checkout whose old rows
-/// are kept the call still writes no row and no `entry_cite` row.
+/// R23, K6: a key of a document the index holds, bare or bracketed, is cited as `[[key]]`. On a
+/// checkout whose old rows are kept the call still writes no row and no `entry_cite` row.
 #[tokio::test]
-async fn a_hex_cite_of_a_document_the_index_holds_renders_its_key() {
+async fn a_key_cite_of_a_document_the_index_holds_renders_its_key() {
     let (_tmp, root, ctx) = super::testfixture::mixed_umbrella(&[
         (LEDGER, &plain_ledger()),
         (CONVENTIONS, CONVENTIONS_TEXT),
     ]);
-    assert!(
-        super::row_upkeep::old_rows_maintained(&ctx, &root),
-        "precondition: rows kept"
-    );
-    let hex = id_at(&root, CONVENTIONS);
     let before = catalog_snapshot(&ctx, &root);
 
-    let out = append(&ctx, with_cites(section_args("Cited"), &[&hex]))
-        .await
-        .unwrap();
+    let out = append(
+        &ctx,
+        with_cites(section_args("Cited"), &["conventions", "[[conventions]]"]),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(out["cites"], json!(["[[conventions]]"]), "{out}");
     assert!(
@@ -445,10 +442,6 @@ async fn an_append_with_a_cite_writes_the_line_and_no_old_row() {
         (LEDGER, &plain_ledger()),
         (CONVENTIONS, CONVENTIONS_TEXT),
     ]);
-    assert!(
-        super::row_upkeep::old_rows_maintained(&ctx, &root),
-        "precondition: rows kept"
-    );
     let before = catalog_snapshot(&ctx, &root);
 
     let out = append(&ctx, with_cites(section_args("Cited"), &[CONVENTIONS]))
@@ -466,9 +459,8 @@ async fn an_append_with_a_cite_writes_the_line_and_no_old_row() {
     assert!(cite_rows(&ctx).is_empty(), "no entry_cite row");
 }
 
-/// R2 (E7c-1): an id only the old catalog holds (a document of another repository) is not a cite
-/// the index can name: it is refused as an id the index does not hold (never as an unresolved
-/// path), and nothing is written.
+/// H1: an id only the old catalog holds (a document of another repository) is refused with the one
+/// hex refusal (never as an unresolved path), and nothing is written.
 #[tokio::test]
 async fn a_hex_cite_only_the_old_catalog_holds_is_refused() {
     let (tmp, root) = opted_in(&[(LEDGER, &plain_ledger())]);
@@ -501,33 +493,20 @@ async fn a_hex_cite_only_the_old_catalog_holds_is_refused() {
     assert!(cite_rows(&ctx).is_empty(), "no cite row");
 }
 
-/// What every refusal of a 16-hex cite the index cannot reach says: it is led by the field, names
-/// the id, and says what to cite instead, a path of this checkout (a key is not a cite form). It
-/// never tells a caller who passed a 16-hex id to use one.
-fn assert_cite_refusal(msg: &str, id: &str) {
-    assert!(msg.contains("`cites`"), "led by the field: {msg}");
-    assert!(msg.contains(id), "names the id: {msg}");
-    assert!(
-        msg.contains("repo-relative path"),
-        "says what to cite instead: {msg}"
-    );
-    assert!(
-        !msg.contains("Use a 16-hex"),
-        "it must not tell a caller who passed a 16-hex id to use one: {msg}"
-    );
-    assert!(!msg.contains("did not resolve"), "{msg}");
-    assert!(msg.contains("so it cannot be cited"), "{msg}");
-    assert!(
-        !msg.contains("workspace=") && !msg.contains("by its key"),
-        "a cite is repeated in no other checkout and has no key form: {msg}"
+/// What every refusal of a 16-hex cite says: the one hex refusal of `cites` (H1), which names the
+/// key remedy, never an unresolved path.
+fn assert_cite_refusal(msg: &str, _id: &str) {
+    assert_eq!(
+        msg,
+        super::doc_ref::hex_refusal("cites").message,
+        "the one hex refusal"
     );
 }
 
-/// A 16-hex cite that names nothing the index holds is refused as such, whatever the old catalog
-/// says of it: no row (an id nothing made), a row inside this checkout whose file the index has
-/// no document for (a file the working tree never held) and a row for a file the key space keeps
-/// out. Never as an unresolved path, which answers a caller who passed a 16-hex id with "use a
-/// 16-hex id". Nothing is written.
+/// A 16-hex cite is refused with the one hex refusal, whatever the old catalog says of it: no row
+/// (an id nothing made), a row inside this checkout whose file the index has no document for (a
+/// file the working tree never held) and a row for a file the key space keeps out. Nothing is
+/// written.
 #[tokio::test]
 async fn a_hex_cite_the_index_cannot_reach_is_refused_and_says_what_to_cite() {
     let vendor = "contrib/vendor.md";
@@ -611,46 +590,63 @@ async fn an_ambiguous_path_cite_is_refused_with_the_old_text() {
     assert_eq!(take_file_writes(), 0);
 }
 
-/// A cite in the `<slug>:<local>` form is a path to the append: it finds no document and is
-/// refused as unresolved, though the old catalog holds the params ledger's row and entry. The
-/// ledger is byte-identical afterwards and the old catalog is untouched.
+/// K6: a cite `<key>:<TOKEN>` (bare or bracketed) names the entry `TOKEN` of the document with that
+/// key and is written `[[key:TOKEN]]`; the old catalog is untouched.
+// mutation: drop the `Reference::Entry` arm of `cite_by_key` (the entry form is tried as a path).
 #[tokio::test]
-async fn a_slug_local_cite_is_refused_as_unresolved() {
-    let (_tmp, root, ctx, slug) = cite_checkout();
-    let before = std::fs::read(root.join(LEDGER)).unwrap();
+async fn an_entry_cite_resolves_to_its_grammar_form() {
+    let tasks = "---\nkind: tracker\ntitle: Tasks\nstatus: active\nentry_prefix: T\n---\n\n\
+                 # Tasks\n\n## T-1 — first task\n\nDo it.\n\n## Archive\n";
+    let (_tmp, root, ctx) = derived(&[(LEDGER, &plain_ledger()), (TASKS, tasks)]);
     let snapshot = catalog_snapshot(&ctx, &root);
-    let entry = format!("{slug}:T-1");
 
-    let msg = refusal(append(&ctx, with_cites(section_args("Entry"), &[&entry])).await);
+    let out = append(
+        &ctx,
+        with_cites(section_args("Entry"), &["tasks:T-1", "[[tasks:T-1]]"]),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("an entry cite: {e:#}"));
 
+    assert_eq!(out["cites"], json!(["[[tasks:T-1]]"]), "{out}");
     assert_eq!(
-        msg,
-        format!(
-            "append_entry: cite `{entry}` did not resolve (hint: Cite a document of this \
-             checkout by its repo-relative path; a unique suffix of it is enough.)"
-        )
+        cites_line(&read(&root.join(LEDGER))),
+        "**Cites:** [[tasks:T-1]]"
     );
-    assert_eq!(std::fs::read(root.join(LEDGER)).unwrap(), before);
-    assert_eq!(take_file_writes(), 0);
     assert_eq!(catalog_snapshot(&ctx, &root), snapshot);
 }
 
-/// R23: a document of the index with no key has no citation that names it: refused by path and by
-/// id, before anything is written.
+/// K6: a cite `<key>:<TOKEN>` whose document holds no entry `TOKEN` is refused naming the key and
+/// the token, and nothing is written.
+#[tokio::test]
+async fn an_entry_cite_of_an_entry_the_document_lacks_is_refused() {
+    let tasks = "---\nkind: tracker\ntitle: Tasks\nstatus: active\nentry_prefix: T\n---\n\n\
+                 # Tasks\n\n## T-1 — first task\n\nDo it.\n\n## Archive\n";
+    let (_tmp, root, ctx) = derived(&[(LEDGER, &plain_ledger()), (TASKS, tasks)]);
+    let before = std::fs::read(root.join(LEDGER)).unwrap();
+
+    let msg = refusal(append(&ctx, with_cites(section_args("Entry"), &["tasks:T-9"])).await);
+
+    assert_eq!(msg, "cite refused: `tasks` has no entry `T-9`");
+    assert_eq!(std::fs::read(root.join(LEDGER)).unwrap(), before);
+    assert_eq!(take_file_writes(), 0);
+}
+
+/// R23: a document of the index with no key has no citation that names it: refused by path (and its
+/// hex id by the hex refusal), before anything is written.
 #[tokio::test]
 async fn a_cite_of_a_keyless_document_is_refused_before_any_write() {
     let (_tmp, root, ctx) = derived(&[(LEDGER, &plain_ledger()), ("docs/Bad_Name.md", "# Bad\n")]);
     let before = std::fs::read(root.join(LEDGER)).unwrap();
     let hex = id_at(&root, "docs/Bad_Name.md");
 
-    for cite in ["docs/Bad_Name.md", hex.as_str()] {
-        let msg = refusal(append(&ctx, with_cites(section_args("Bad"), &[cite])).await);
-        assert!(
-            msg.contains("cite refused: `docs/Bad_Name.md` has no key"),
-            "{cite}: {msg}"
-        );
-        assert_eq!(std::fs::read(root.join(LEDGER)).unwrap(), before, "{cite}");
-    }
+    let msg = refusal(append(&ctx, with_cites(section_args("Bad"), &["docs/Bad_Name.md"])).await);
+    assert!(
+        msg.contains("cite refused: `docs/Bad_Name.md` has no key"),
+        "{msg}"
+    );
+    let msg = refusal(append(&ctx, with_cites(section_args("Bad"), &[hex.as_str()])).await);
+    assert_cite_refusal(&msg, &hex);
+    assert_eq!(std::fs::read(root.join(LEDGER)).unwrap(), before);
     assert_eq!(take_file_writes(), 0);
     assert_eq!(count(&ctx, "artifact"), 0);
 }
@@ -665,15 +661,15 @@ async fn an_unresolvable_path_cite_is_refused_with_the_cite_by_path_hint() {
     assert_eq!(
         msg,
         "append_entry: cite `docs/nothing.md` did not resolve (hint: Cite a document of this \
-         checkout by its repo-relative path; a unique suffix of it is enough.)"
+         checkout by its key or its repo-relative path (a unique suffix of it is enough), or an \
+         entry as <key>:<TOKEN>.)"
     );
     assert_eq!(std::fs::read(root.join(LEDGER)).unwrap(), before);
 }
 
 /// An opted-in checkout whose old catalog holds the row the indexer makes for each file, the params
-/// ledger augmented. Returns the temp dir, the root, the context, the slug of `tasks` and its
-/// `entry_cite` source.
-fn cite_checkout() -> (tempfile::TempDir, PathBuf, ToolContext, String) {
+/// ledger augmented. Returns the temp dir, the root and the context.
+fn cite_checkout() -> (tempfile::TempDir, PathBuf, ToolContext) {
     let tasks = tasks_text(false);
     let files = [
         (LEDGER, plain_ledger()),
@@ -684,12 +680,8 @@ fn cite_checkout() -> (tempfile::TempDir, PathBuf, ToolContext, String) {
     let borrowed: Vec<(&str, &str)> = files.iter().map(|(r, t)| (*r, t.as_str())).collect();
     let (tmp, root) = opted_in(&borrowed);
     let cat = Catalog::open_in_memory().unwrap();
-    let mut slug = String::new();
     for (rel, _) in &files {
-        let s = index_row(&cat, &root, rel);
-        if *rel == TASKS {
-            slug = s;
-        }
+        index_row(&cat, &root, rel);
     }
     augmentation::upsert(
         &cat,
@@ -707,21 +699,19 @@ fn cite_checkout() -> (tempfile::TempDir, PathBuf, ToolContext, String) {
         super::derived_checkout_for_write(&ctx).is_ok(),
         "precondition: the checkout has opted in"
     );
-    (tmp, root, ctx, slug)
+    (tmp, root, ctx)
 }
 
-/// R23: on a checkout whose old rows are all there, each accepted cite form (the hex id of a
-/// document of the index, a path suffix) gives its grammar text in the `**Cites:**` line and the
-/// call leaves the old catalog as it was.
+/// R23: on a checkout whose old rows are all there, each accepted cite form (a key, a path suffix)
+/// gives its grammar text in the `**Cites:**` line and the call leaves the old catalog as it was.
 #[tokio::test]
 async fn each_accepted_cite_form_gives_its_grammar_text_and_writes_no_row() {
-    let (_tmp, root, ctx, _slug) = cite_checkout();
-    let hex = id_at(&root, CONVENTIONS);
+    let (_tmp, root, ctx) = cite_checkout();
     let snapshot = catalog_snapshot(&ctx, &root);
 
     let out = append(
         &ctx,
-        with_cites(section_args("Cites"), &[&hex, "specs/beta.md"]),
+        with_cites(section_args("Cites"), &["conventions", "specs/beta.md"]),
     )
     .await
     .unwrap();
@@ -1252,38 +1242,4 @@ async fn a_write_with_no_project_is_refused() {
 
     assert!(msg.contains("no project is active"), "{msg}");
     assert_eq!(count(&ctx, "artifact"), 0);
-}
-
-/// The cite door recognises a refusal of a hex id the index does not hold by its kind, not its
-/// words: any hex kind is told to cite by path; a refusal of no kind keeps its own words and gets
-/// the cite-by-path hint.
-/// Mutation: ignore `kind` in the door and match nothing (the first assertion goes red).
-#[test]
-fn a_hex_cite_refusal_is_recognised_by_its_kind_not_its_text() {
-    use super::{LibrarianRecoverableError, RefusalKind};
-    let id = "0123456789abcdef";
-    for kind in [RefusalKind::HexNotHeld, RefusalKind::HexNotInIndex] {
-        let e = anyhow::Error::new(
-            LibrarianRecoverableError {
-                message: "other words".into(),
-                hint: None,
-                kind: None,
-            }
-            .with_kind(kind),
-        );
-        let msg = refusal(Err(super::append_entry_derived::cite_refusal(id, e)));
-        assert_cite_refusal(&msg, id);
-    }
-
-    let untyped = anyhow::Error::new(LibrarianRecoverableError {
-        message: "is not in this checkout's derived index".into(),
-        hint: None,
-        kind: None,
-    });
-    let msg = refusal(Err(super::append_entry_derived::cite_refusal(id, untyped)));
-    assert!(
-        msg.contains("is not in this checkout's derived index")
-            && !msg.contains("so it cannot be cited"),
-        "{msg}"
-    );
 }

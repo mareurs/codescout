@@ -117,8 +117,8 @@ Wikipedia pages carried at least one `{{citation needed}}`; a checker that emits
 
 ### Exposure is cross-repo; the worklist is not
 
-The catalog spans every repo on the machine, and these two facts are treated
-differently on purpose:
+Exposure counts the citations of every checkout the report reads, and these two facts
+are treated differently on purpose:
 
 - **The metric stays global.** A codescout entry cited from another repo is
   genuinely depended upon — that is what a cross-repo citation *is*. Scoping the

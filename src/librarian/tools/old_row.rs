@@ -1,25 +1,19 @@
-//! The old catalog's row of a document.
+//! The old catalog's row of a document, for tests only.
 //!
-//! No live writer reads or writes it: a write edits the file and leaves the old catalog alone.
-//! [`row_id_at`] serves `delete` of a document whose file is gone; [`ensure_old_row`] and
-//! [`OldRowFacts`] exist for tests, which seed the row of a document the subject under test
-//! still reads.
+//! No live code reads or writes it: a write edits the file and leaves the old catalog alone.
+//! [`ensure_old_row`] and [`OldRowFacts`] seed the row of a document the subject under test still
+//! reads.
 
 use std::path::Path;
-#[cfg(test)]
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use rusqlite::{params, OptionalExtension};
 
-#[cfg(test)]
 use super::{LibrarianRecoverableError, ToolContext};
-#[cfg(test)]
 use crate::librarian::catalog::artifact::{self, InsertError};
 use crate::librarian::catalog::Catalog;
-#[cfg(test)]
 use crate::librarian::derived::build::DocMetadata;
-#[cfg(test)]
 use crate::librarian::preview::row::ArtifactRow;
 
 /// The id of the old catalog's row whose `abs_path` is `abs_path`, if the catalog has one. Takes
@@ -38,7 +32,6 @@ pub(crate) fn row_id_at(cat: &Catalog, abs_path: &Path) -> Result<Option<String>
 /// What the old catalog's row of the file at `abs_path` holds, read from the file as it is on disk
 /// with no lock held ([`OldRowFacts::read`]); [`ensure_old_row`] and [`refresh_old_row_at`] write
 /// it under the lock.
-#[cfg(test)]
 #[derive(Debug, Clone)]
 pub(crate) struct OldRowFacts {
     /// The file, in the session's own checkout.
@@ -55,7 +48,6 @@ pub(crate) struct OldRowFacts {
     pub source: &'static str,
 }
 
-#[cfg(test)]
 impl OldRowFacts {
     /// Read the facts of the file at `abs_path` (`rel_path` below its git root) through the read
     /// door, with no catalog lock: its bytes, `derive_metadata`, hash and mtime.
@@ -120,7 +112,6 @@ impl OldRowFacts {
 /// The `UPDATE` on the catalog the caller holds: the row whose
 /// `abs_path` is `facts.abs_path` takes the facts' `status`, `title`, `owners`, `tags`, hash and
 /// mtime, `updated_at` now. `true` when a row was there and was updated; nothing is inserted.
-#[cfg(test)]
 pub(crate) fn refresh_old_row_at(cat: &Catalog, facts: &OldRowFacts) -> Result<bool> {
     let Some(id) = row_id_at(cat, &facts.abs_path)? else {
         return Ok(false);
@@ -144,7 +135,6 @@ pub(crate) fn refresh_old_row_at(cat: &Catalog, facts: &OldRowFacts) -> Result<b
 }
 
 /// How [`ensure_old_row`] came by the row it names.
-#[cfg(test)]
 // One value lives per call and is matched at once, so the size of the variant costs nothing worth
 // a `Box` in every caller's pattern (as `DeleteResolution`).
 #[allow(clippy::large_enum_variant)]
@@ -157,7 +147,6 @@ pub(crate) enum RowMade {
 }
 
 /// The row [`ensure_old_row`] names: its id and how it came by it.
-#[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct EnsuredRow {
     pub id: String,
@@ -169,13 +158,12 @@ pub(crate) struct EnsuredRow {
 /// open: it commits its own row work. Two cases, in a main checkout and in a linked worktree alike:
 ///
 /// 1. A row at `facts.abs_path`: it keeps its id and is refreshed ([`refresh_old_row_at`]).
-/// 2. Otherwise `guard_temp_workspace_write` first, then one transaction: `artifact::insert_new`
+/// 2. Otherwise one transaction: `artifact::insert_new`
 ///    (never `upsert`) of [`OldRowFacts::new_row`] (the hash of the session's path), its slug
 ///    minted. A worktree session's row is a row of its own at the worktree's path: the id is the
 ///    hash of that path, so it never meets the main checkout's row, which is not changed. An id another
 ///    path's row holds is refused naming both paths below the session's checkout, and nothing is
 ///    written.
-#[cfg(test)]
 pub(crate) fn ensure_old_row(
     cat: &mut Catalog,
     ctx: &ToolContext,
@@ -195,11 +183,6 @@ pub(crate) fn ensure_old_row(
         });
     }
 
-    super::temp_write_guard::guard_temp_workspace_write(
-        &project.git_root,
-        &cat.conn,
-        &ctx.temp_guard,
-    )?;
     let row = facts.new_row();
     let tx = cat.conn.unchecked_transaction()?;
     match artifact::insert_new(cat, &row) {
@@ -217,7 +200,6 @@ pub(crate) fn ensure_old_row(
 
 /// The refusal of an insert whose id (the hash of the session's path) a row at another path holds:
 /// both paths named below the session's checkout, or the other as outside it.
-#[cfg(test)]
 fn id_held_elsewhere(
     cat: &Catalog,
     project: &crate::librarian::current_project::CurrentProject,
@@ -658,32 +640,6 @@ mod tests {
     }
 
     #[test]
-    fn ensure_old_row_refuses_a_temp_checkout_on_the_shared_catalog() {
-        let (_scratch, env, inside, outside) =
-            crate::librarian::tools::temp_write_guard::synthetic_temp();
-        let root = inside.join("checkout");
-        committed_checkout(&root, &[(PLAN, SPEC)]);
-        let ctx = TestToolContextBuilder::new(Catalog::open(&outside.join("catalog.db")).unwrap())
-            .with_current_project(Arc::new(plain(&root)))
-            .with_temp_guard(env)
-            .build();
-
-        let err = ensure(&ctx, PLAN).expect_err("a temp checkout on the shared catalog");
-
-        let refusal = err
-            .downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
-            .unwrap_or_else(|| panic!("a recoverable refusal: {err:#}"));
-        assert!(
-            refusal
-                .message
-                .contains("refusing to write an artifact rooted under the system temp dir"),
-            "{}",
-            refusal.message
-        );
-        assert_eq!(count(&ctx, "SELECT count(*) FROM artifact"), 0);
-    }
-
-    #[test]
     fn ensure_old_row_refuses_an_id_held_at_another_path_naming_rel_paths_only() {
         let (tmp, root) = checkout(&[(PLAN, SPEC), ("docs/old.md", SPEC)]);
         let holder = TestArtifactRowBuilder::new(&id_at(&root, PLAN))
@@ -715,9 +671,8 @@ mod tests {
         );
     }
 
-    /// E6b-R25 (E4a-R10): no text names an absolute path or a temp directory: the hex-id refusals
-    /// of `move` and `rekey_prefix` and the by-key refusal of `move`, all over the derived index,
-    /// and the refusal of a delete with nothing to delete.
+    /// E4a-R10: no text names an absolute path or a temp directory: the hex-id refusals of `move`
+    /// and `rekey_prefix` and the by-key refusal of `move`, all over the derived index.
     #[tokio::test]
     async fn refusals_name_no_absolute_path() {
         use crate::librarian::derived::testkit::opted_in;
@@ -725,8 +680,7 @@ mod tests {
         use crate::librarian::tools::Tool;
         use serde_json::json;
 
-        let (tmp, root) = opted_in(&[(PLAN, SPEC), ("docs/gone.md", "# Gone\n")]);
-        std::fs::remove_file(root.join("docs/gone.md")).unwrap();
+        let (tmp, root) = opted_in(&[(PLAN, SPEC)]);
         let hex = "0123456789abcdef";
         let ctx = derived_ctx(plain(&root), &[]);
         let doc = |args: serde_json::Value| {
@@ -743,8 +697,6 @@ mod tests {
             json!({"action": "move", "id": hex, "new_rel_path": "docs/x.md"}),
             json!({"action": "rekey_prefix", "id": hex, "from": "T", "to": "U"}),
             json!({"action": "move", "id": "nothing-has-this", "new_rel_path": "docs/x.md"}),
-            json!({"action": "delete", "id": "gone", "force": true}),
-            json!({"action": "delete", "id": "gone"}),
         ] {
             let err = doc(args.clone()).await.expect_err("refused");
             let rec = err

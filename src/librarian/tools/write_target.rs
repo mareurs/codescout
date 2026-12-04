@@ -1,34 +1,31 @@
 //! The write-key resolver of the `doc` writes that address an existing document (E6a-R2, R3).
 //!
-//! [`resolve_for_write`] turns the text of a key field (a key, `[[repo/key]]` or a 16-hex id) into
-//! the document a write changes, over the derived index of the session's checkout: it is
-//! [`resolve_for_read`] over an index just refreshed by [`read_fresh`], plus the checks a write
-//! needs that a read does not. It never reads an old-catalog row for a key, a path, a kind or a
-//! status; the one old-catalog read it makes is the row a hex id names, as the read resolver does.
+//! [`resolve_for_write`] turns the text of a key field (a key or `[[repo/key]]`) into the document a
+//! write changes, over the derived index of the session's checkout: it is [`resolve_for_read`] over
+//! an index just refreshed by [`read_fresh`], plus the checks a write needs that a read does not. It
+//! never reads an old-catalog row for a key, a path, a kind or a status.
 //!
 //! The answer is a [`WriteTarget`] for a document the index holds, whose file is
 //! `<git root>/<rel_path>` in the session's own checkout (a linked-worktree session resolves in its
-//! worktree and forks nothing, E6a-R3). A hex id that the index does not hold, whatever the old
-//! catalog says of it, is refused (E7c-1, R2): the index is the one store a write resolves over.
-//! A refusal is a [`LibrarianRecoverableError`] led by the field that names no absolute path and
-//! never names `reindex` (E4a-R10): a shared key, a key no document of the checkout has, a
-//! document the working tree deleted, a link or a file that is not UTF-8, a file that is not a
-//! regular file, an id the index does not hold. A derived index that cannot be read is a refusal
+//! worktree and forks nothing, E6a-R3). A 16-hex id is refused in every field
+//! ([`hex_refusal`](super::doc_ref::hex_refusal), H1): the index is the one store a write resolves
+//! over, and a key names its documents. A refusal is a [`LibrarianRecoverableError`] led by the
+//! field that names no absolute path and never names `reindex` (E4a-R10): a hex id, a shared key, a
+//! key no document of the checkout has, a document the working tree deleted, a link or a file that
+//! is not UTF-8, a file that is not a regular file. A derived index that cannot be read is a refusal
 //! too and never a fallback to another store (E6a-R1): a fallback would mix stores.
 //!
-//! A document the index holds with no key (its file name gives none) is `Derived` like any other:
-//! its [`WriteTarget::key`] is `None`, and only its hex id and its `rel_path` name it.
+//! A document the index holds with no key (its file name gives none) has no input that names it
+//! (K2): the refusal of its path says to rename the file.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
-use super::doc_ref::{classify, resolve_for_read, Input, ReadResolution};
+use super::doc_ref::{classify, resolve_for_read, ReadResolution};
 use super::get_derived::read_fresh;
-use super::{LibrarianRecoverableError, RefusalKind, ToolContext};
-use crate::librarian::catalog::artifact;
+use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::current_project::CurrentProject;
-use crate::librarian::derived::diff::{scope_of, Scope};
 use crate::librarian::derived::query;
 use crate::librarian::derived::reader::Fresh;
 use crate::librarian::identity::grammar::Reference;
@@ -42,13 +39,12 @@ pub(crate) struct WriteTarget {
     /// linked-worktree session the worktree's file and never the main checkout's (E6a-R3).
     pub abs_path: PathBuf,
     /// The document's key, `None` when its file name gives none (the index holds such a
-    /// document; only its hex id and its `rel_path` name it). Mirrors `row.key`.
+    /// document, and no input names it). Mirrors `row.key`.
     pub key: Option<String>,
     /// The index's row of the document, as of the refresh the resolver ran.
     pub row: query::DocumentRow,
-    /// The id by which the old catalog's facts about the document are read ([`old_id_for`]
-    /// semantics, E4a-R8): in a worktree session the id of the path under the main checkout, unless
-    /// the old catalog holds a row under the worktree.
+    /// The old id of the document ([`old_id_for`], E4a-R8): the hash of its path, under the main
+    /// checkout in a worktree session.
     ///
     /// [`old_id_for`]: super::doc_ref::old_id_for
     pub old_id: String,
@@ -56,26 +52,20 @@ pub(crate) struct WriteTarget {
 
 impl WriteTarget {
     /// The names a derived write's answer gives this document (E4c2-R3, R6, E6b-R26): its `key`
-    /// and `rel_path`, and whether the answer keeps its 16-hex id ([`super::written_names`],
-    /// asked with no catalog lock held: it may run git); the index's names when no managed root
-    /// holds the file.
-    pub(crate) fn names(
-        &self,
-        ctx: &ToolContext,
-        project: &CurrentProject,
-    ) -> super::derived_read::DocNames {
-        super::written_names(ctx, project, &self.abs_path, false).unwrap_or_else(|| {
+    /// and `rel_path` ([`super::written_names`]); the index's names when no managed root holds the
+    /// file.
+    pub(crate) fn names(&self, ctx: &ToolContext) -> super::derived_read::DocNames {
+        super::written_names(ctx, &self.abs_path).unwrap_or_else(|| {
             super::derived_read::DocNames::new(self.rel_path.clone(), self.key.clone())
         })
     }
 }
 
-/// `out`, the answer of a derived write to the document named `names` whose row is `id`: a bare
-/// status string becomes `{"status": …}`, then `key` and `rel_path` are added, and `id` where the
-/// key cannot address the file. A plain `link` hands it the bare `"ok"` of a no-echo write.
+/// `out`, the answer of a derived write to the document named `names`: a bare status string
+/// becomes `{"status": …}`, then `key` and `rel_path` are added (K3: never a 16-hex `id`). A plain
+/// `link` hands it the bare `"ok"` of a no-echo write.
 pub(crate) fn name_answer(
     names: &super::derived_read::DocNames,
-    id: &str,
     out: serde_json::Value,
 ) -> serde_json::Value {
     let mut out = match out {
@@ -83,7 +73,6 @@ pub(crate) fn name_answer(
         other => other,
     };
     if let Some(obj) = out.as_object_mut() {
-        obj.insert("id".to_string(), serde_json::json!(id));
         names.put(obj);
     }
     out
@@ -97,78 +86,52 @@ pub(crate) fn name_answer(
 ///
 /// - a document of the index resolves to its [`WriteTarget`] once its file is a regular file on
 ///   disk, with or without a key;
-/// - a hex id that the index does not hold is refused, led by the field, with the text of its case
-///   ([`resolve_for_read`]): a row under neither root, or no row, says to repeat the call in the
-///   checkout that holds it (the field names the call's own document: this resolves as
-///   [`FieldRole::Subject`], and every caller passes `id`); a file the key space keeps out, a link
-///   or a file that is not UTF-8 says the index holds no document for it;
+/// - a 16-hex id is refused ([`classify`]);
 /// - a key that names no document of the checkout, several, or a document the working tree
 ///   deleted is refused naming the cause.
 ///
 /// A derived index that cannot be opened or refreshed is a refusal (E6a-R1): a fallback would mix
 /// stores.
 pub(crate) async fn resolve_for_write(
-    ctx: &ToolContext,
     project: &CurrentProject,
     field: &str,
     text: &str,
 ) -> Result<WriteTarget> {
     classify(field, text)?;
     let fresh = read_fresh(project, Ok).await?;
-    resolve_in(ctx, project, &fresh, field, FieldRole::Subject, text)
+    resolve_in(project, &fresh, field, text)
 }
 
-/// What a field of a write names: the document the call writes, or one it only refers to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FieldRole {
-    /// The call's own document (`id` of `update`, `delete`, `augment`, `move`, `append_entry` and
-    /// `event_create`; `src_id` of `link`): repeating the call in the checkout that holds the
-    /// document works for it.
-    Subject,
-    /// A document the call only refers to (`dst_id`, `event.also_mutates[i]`,
-    /// `event.payload.target_artifact_id`).
-    Reference,
-}
-
-/// Resolve each `(field, role, text)` of `refs` as [`resolve_in`] does, over one index read, and
-/// hand that read back for the caller's further lookups. Every text is classified before
-/// the index is read; a refusal is the first refused ref's, led by its field (a refusal of the
-/// classification comes before one of the index).
+/// Resolve each `(field, text)` of `refs` as [`resolve_in`] does, over one index read, and hand that
+/// read back for the caller's further lookups. Every text is classified before the index is read;
+/// a refusal is the first refused ref's, led by its field (a refusal of the classification comes
+/// before one of the index).
 pub(crate) async fn resolve_many(
-    ctx: &ToolContext,
     project: &CurrentProject,
-    refs: &[(&str, FieldRole, &str)],
+    refs: &[(&str, &str)],
 ) -> Result<(Fresh, Vec<WriteTarget>)> {
-    for (field, _, text) in refs {
+    for (field, text) in refs {
         classify(field, text)?;
     }
     let fresh = read_fresh(project, Ok).await?;
     let resolutions = refs
         .iter()
-        .map(|(field, role, text)| resolve_in(ctx, project, &fresh, field, *role, text))
+        .map(|(field, text)| resolve_in(project, &fresh, field, text))
         .collect::<Result<Vec<_>>>()?;
     Ok((fresh, resolutions))
 }
 
 /// [`resolve_for_write`] over the index read `fresh` the caller holds: the text of `field` is
-/// classified and resolved by [`resolve_for_read`], plus the checks a write needs. A hex id that
-/// only the old catalog holds is refused (E7c-1, R2): the index of this checkout holds no such
-/// document.
+/// classified and resolved by [`resolve_for_read`], plus the checks a write needs.
 pub(crate) fn resolve_in(
-    ctx: &ToolContext,
     project: &CurrentProject,
     fresh: &Fresh,
     field: &str,
-    role: FieldRole,
     text: &str,
 ) -> Result<WriteTarget> {
-    let input = classify(field, text)?;
-    let resolution = resolve_for_read(ctx, project, fresh, field, text)
-        .map_err(|e| name_a_deleted_document(field, &input, fresh, e))
-        .map_err(|e| match &input {
-            Input::Hex(id) => a_field_that_is_not_the_subject_cannot_name_it(field, role, id, e),
-            Input::Document(_) => e,
-        })?;
+    let reference = classify(field, text)?;
+    let resolution = resolve_for_read(project, fresh, field, text)
+        .map_err(|e| name_a_deleted_document(field, &reference, fresh, e))?;
     let ReadResolution::Checkout(target) = resolution;
     let Some(row) = query::document_at(&fresh.conn, &target.rel_path)? else {
         anyhow::bail!(
@@ -197,9 +160,7 @@ pub(crate) enum DeleteResolution {
     /// What [`resolve_for_write`] answers.
     Write(WriteTarget),
     /// A document of the session's checkout whose file is not on disk: a committed document the
-    /// working tree deleted (named by its key), or the file of an old-catalog row inside the
-    /// checkout (named by its hex id). `delete` drops the row at `<git root>/<rel_path>`, the stale-row
-    /// repair (E6b-R25).
+    /// working tree deleted, named by its key. `delete` answers that nothing is left to delete.
     Gone {
         rel_path: String,
         key: Option<String>,
@@ -208,21 +169,19 @@ pub(crate) enum DeleteResolution {
 
 /// Resolve the text of the key field `field` for a `delete` of the session's checkout: what
 /// [`resolve_for_write`] answers, except that a refusal for a document whose working-tree file is
-/// gone is [`DeleteResolution::Gone`] (E6b-R25), so `delete` can drop its stale row. Gone means the
-/// file at `<git root>/<rel_path>` is not on disk and either an unqualified key names exactly one
-/// document (a committed document the working tree deleted, or the one holder the index saw before
-/// its file went), or a hex id names an old-catalog row whose path lies below the session's git
-/// root or its main checkout. Every other refusal is [`resolve_for_write`]'s, unchanged. A key is
-/// never resolved from an old row.
+/// gone is [`DeleteResolution::Gone`], so `delete` can answer that nothing is left to delete. Gone
+/// means the file at `<git root>/<rel_path>` is not on disk and an unqualified key names exactly
+/// one document (a committed document the working tree deleted, or the one holder the index saw
+/// before its file went). Every other refusal is [`resolve_for_write`]'s, unchanged. A key is never
+/// resolved from an old row.
 pub(crate) async fn resolve_for_delete(
-    ctx: &ToolContext,
     project: &CurrentProject,
     field: &str,
     text: &str,
 ) -> Result<DeleteResolution> {
-    let input = classify(field, text)?;
+    let reference = classify(field, text)?;
     let fresh = read_fresh(project, Ok).await?;
-    let refusal = match resolve_in(ctx, project, &fresh, field, FieldRole::Subject, text) {
+    let refusal = match resolve_in(project, &fresh, field, text) {
         Ok(resolution) => return Ok(DeleteResolution::Write(resolution)),
         Err(e) if e.downcast_ref::<LibrarianRecoverableError>().is_some() => e,
         Err(e) => return Err(e),
@@ -233,8 +192,8 @@ pub(crate) async fn resolve_for_delete(
             Err(e) if e.kind() == std::io::ErrorKind::NotFound
         )
     };
-    let candidate: Option<(String, Option<String>)> = match &input {
-        Input::Document(Reference::File { repo: None, key }) => {
+    let candidate: Option<(String, Option<String>)> = match &reference {
+        Reference::File { repo: None, key } => {
             let live = query::documents_with_key(&fresh.conn, key.as_str())?;
             let deleted = query::deleted_with_key(&fresh.conn, key.as_str())?;
             match (live.as_slice(), deleted.as_slice()) {
@@ -242,64 +201,13 @@ pub(crate) async fn resolve_for_delete(
                 _ => None,
             }
         }
-        Input::Document(_) => None,
-        Input::Hex(id) => {
-            let stored = {
-                let cat = ctx.catalog.lock();
-                artifact::get(&cat, id)?.map(|row| row.abs_path)
-            };
-            stored
-                .as_deref()
-                .and_then(Path::to_str)
-                .and_then(|abs_path| {
-                    std::iter::once(project.git_root.as_path())
-                        .chain(project.main_root.as_deref())
-                        .find_map(|root| match scope_of(root, abs_path) {
-                            Scope::Inside(rel) => Some(rel),
-                            Scope::OtherRoot | Scope::Worktree => None,
-                        })
-                })
-                .map(|rel| {
-                    let key = crate::librarian::identity::key::key_of(&rel)
-                        .ok()
-                        .map(|k| k.as_str().to_string());
-                    (rel, key)
-                })
-        }
+        _ => None,
     };
     match candidate {
         Some((rel_path, key)) if gone_file(&rel_path) => {
             Ok(DeleteResolution::Gone { rel_path, key })
         }
         _ => Err(refusal),
-    }
-}
-
-/// The refusal `e` of a hex id the index does not hold, for a field that is not the call's subject:
-/// the read text says to repeat the call with `workspace=<the checkout that holds it>`, which cannot
-/// work when the field is not the call's own document, so it says the field cannot name it. Any
-/// other refusal (matched by its [`RefusalKind`], never by its words), and any refusal of the
-/// subject, is `e` unchanged.
-fn a_field_that_is_not_the_subject_cannot_name_it(
-    field: &str,
-    role: FieldRole,
-    id: &str,
-    e: anyhow::Error,
-) -> anyhow::Error {
-    if role == FieldRole::Subject {
-        return e;
-    }
-    match e.downcast::<LibrarianRecoverableError>() {
-        Ok(refusal) if refusal.kind == Some(RefusalKind::HexNotHeld) => refused(
-            field,
-            format!(
-                "the document with id `{id}` is not a document of this checkout's derived index, \
-                 so this call cannot name it; name the document by its key (`doc(find)` lists \
-                 the keys)"
-            ),
-        ),
-        Ok(refusal) => anyhow::Error::new(refusal),
-        Err(e) => e,
     }
 }
 
@@ -314,11 +222,11 @@ fn refused(field: &str, message: String) -> anyhow::Error {
 /// of the extra reads, is `e` unchanged.
 fn name_a_deleted_document(
     field: &str,
-    input: &Input,
+    reference: &Reference,
     fresh: &Fresh,
     e: anyhow::Error,
 ) -> anyhow::Error {
-    let Input::Document(Reference::File { key, .. }) = input else {
+    let Reference::File { key, .. } = reference else {
         return e;
     };
     if e.downcast_ref::<LibrarianRecoverableError>().is_none() {
@@ -384,7 +292,7 @@ mod tests {
 
     async fn resolve(ctx: &ToolContext, text: &str) -> Result<WriteTarget> {
         let project = ctx.current_project.as_deref().unwrap();
-        resolve_for_write(ctx, project, "id", text).await
+        resolve_for_write(project, "id", text).await
     }
 
     async fn target_of(ctx: &ToolContext, text: &str) -> WriteTarget {
@@ -419,26 +327,34 @@ mod tests {
         }
     }
 
+    /// H1: the hex id of a document of the index is refused with the one hex refusal, with the old
+    /// catalog's row and without it, before the index is read.
+    // mutation: resolve a hex id through the old row again.
     #[tokio::test]
-    async fn a_hex_id_resolves_to_the_same_target() {
+    async fn a_hex_id_is_refused_with_its_row_and_without() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
         let hex = id_at(&root, "docs/plan.md");
-        let by_key = target_of(&ctx_in(&root), "[[plan]]").await;
-
-        // The old catalog holds a row for the file, and holds none (an id copied from a derived
-        // find): both give the target the key gives.
         let with_row = derived_ctx(plain(&root), &[row_at(&root, "docs/plan.md")]);
-        assert_eq!(target_of(&with_row, &hex).await, by_key);
-        assert_eq!(target_of(&ctx_in(&root), &hex).await, by_key);
+        for ctx in [&with_row, &ctx_in(&root)] {
+            let err = resolve(ctx, &hex).await.expect_err("a hex id is refused");
+            let refusal = err
+                .downcast::<LibrarianRecoverableError>()
+                .expect("a recoverable refusal");
+            assert_eq!(refusal.kind, Some(crate::tools::RefusalKind::HexId));
+            assert_eq!(
+                refusal.message,
+                crate::librarian::tools::doc_ref::hex_refusal("id").message
+            );
+        }
     }
 
-    /// A document the index holds whose file name gives no key is a derived target like any other
-    /// (R2): it is reached by its hex id, with the old catalog's row and without it (a document
-    /// added after the last reindex), and the target carries no key.
+    /// K2: a document the index holds whose file name gives no key has no input that names it: its
+    /// hex id is refused with the hex refusal, and its path with the path refusal, which names the
+    /// path and says to rename the file.
+    // mutation: drop "rename the file" from `classify`'s path refusal.
     #[tokio::test]
-    async fn a_keyless_document_the_index_holds_resolves_to_derived() {
+    async fn a_keyless_document_refusal_says_rename_the_file() {
         let (_tmp, root) = opted_in(&[("docs/Bad_Name.md", "# Bad\n"), ("docs/plan.md", "# P\n")]);
-        let hex = id_at(&root, "docs/Bad_Name.md");
         let fresh = crate::librarian::derived::reader::open_fresh(&root).unwrap();
         assert_eq!(
             query::document_at(&fresh.conn, "docs/Bad_Name.md")
@@ -448,16 +364,25 @@ mod tests {
             None,
             "precondition: it has no key"
         );
+        let ctx = ctx_in(&root);
 
-        let with_row = derived_ctx(plain(&root), &[row_at(&root, "docs/Bad_Name.md")]);
-        for ctx in [&with_row, &ctx_in(&root)] {
-            let target = target_of(ctx, &hex).await;
-            assert_eq!(target.key, None);
-            assert_eq!(target.rel_path, "docs/Bad_Name.md");
-            assert_eq!(target.abs_path, root.join("docs/Bad_Name.md"));
-            assert_eq!(target.old_id, hex);
-            assert_eq!(target.row.key, None);
-        }
+        let by_path = refusal(&ctx, "docs/Bad_Name.md").await;
+        assert!(
+            by_path.starts_with("`id`") && by_path.contains("\"docs/Bad_Name.md\""),
+            "names the path: {by_path}"
+        );
+        assert!(by_path.contains("rename the file"), "{by_path}");
+        assert!(!by_path.contains('\n'), "one line: {by_path}");
+        let by_stem = refusal(&ctx, "Bad_Name").await;
+        assert!(
+            by_stem.contains("`Bad_Name.md` has no key until it is renamed"),
+            "{by_stem}"
+        );
+        let by_hex = refusal(&ctx, &id_at(&root, "docs/Bad_Name.md")).await;
+        assert_eq!(
+            by_hex,
+            crate::librarian::tools::doc_ref::hex_refusal("id").message
+        );
     }
 
     #[tokio::test]
@@ -472,22 +397,14 @@ mod tests {
             msg.contains("`docs/plan.md`") && msg.contains("`notes/plan.md`"),
             "{msg}"
         );
+        assert!(msg.contains("rename one of them"), "{msg}");
         assert_eq!(std::fs::read(root.join("docs/plan.md")).unwrap(), before);
-
-        // The hex id of either holder still addresses it alone.
-        let hex = id_at(&root, "docs/plan.md");
-        assert_eq!(
-            target_of(&ctx, &hex).await.rel_path,
-            "docs/plan.md",
-            "a hex id names one document of a shared key"
-        );
     }
 
     #[tokio::test]
     async fn a_deleted_working_tree_file_is_refused() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n"), ("docs/other.md", "# O\n")]);
         std::fs::remove_file(root.join("docs/plan.md")).unwrap();
-        let hex = id_at(&root, "docs/plan.md");
         let ctx = derived_ctx(plain(&root), &[row_at(&root, "docs/plan.md")]);
 
         let by_key = refusal(&ctx, "[[plan]]").await;
@@ -496,17 +413,6 @@ mod tests {
             "{by_key}"
         );
         assert!(by_key.contains("`docs/plan.md`"), "{by_key}");
-        // A hex id, with the old row and without it, is refused too.
-        let by_hex = refusal(&ctx, &hex).await;
-        assert!(
-            by_hex.contains("not in this checkout's derived index"),
-            "{by_hex}"
-        );
-        let no_row = refusal(&ctx_in(&root), &hex).await;
-        assert!(
-            no_row.contains("not in this checkout's derived index"),
-            "{no_row}"
-        );
     }
 
     #[cfg(unix)]
@@ -546,18 +452,6 @@ mod tests {
                 "{key}: {msg}"
             );
         }
-        // By hex id with an old row: the ignored file is not among the checkout's files, the link
-        // is refused naming its kind, and neither resolves through the old row.
-        let ignored = refusal(&ctx, &id_at(&root, "docs/secret.md")).await;
-        assert!(
-            ignored.contains("not in this checkout's derived index"),
-            "{ignored}"
-        );
-        let link = refusal(&ctx, &id_at(&root, "docs/linked.md")).await;
-        assert!(
-            link.contains("a link or a file that is not UTF-8"),
-            "{link}"
-        );
     }
 
     #[tokio::test]
@@ -578,79 +472,20 @@ mod tests {
         );
     }
 
-    /// R2 (E7c-1): a 16-hex id that only the old catalog holds (a row of another member's
-    /// document, a file the key space keeps out) is refused like a key the index does not hold:
-    /// the index is the one store a write resolves over. The refusal is led by the field: the
-    /// outside row gets the not-held remedy (`workspace=` and `--project`), the key-space file the
-    /// outside-the-key-space text. A document of the index still resolves.
-    #[tokio::test]
-    async fn a_hex_id_only_the_old_catalog_holds_is_refused() {
-        let (_tmp, root) = opted_in(&[
-            (".codescout/key-space.toml", "exclude = [\"contrib\"]\n"),
-            ("contrib/vendor.md", "# Vendor\n"),
-            ("docs/plan.md", "# Plan\n"),
-        ]);
-        // A row of another umbrella member's document, and a row of a file the key space keeps out.
-        let other = TestArtifactRowBuilder::new("0123456789abcdef")
-            .with_abs_path("/elsewhere/member/docs/a.md".to_string())
-            .build();
-        let ctx = derived_ctx(plain(&root), &[other, row_at(&root, "contrib/vendor.md")]);
-
-        for (text, what) in [
-            (
-                "0123456789abcdef".to_string(),
-                "a row outside this checkout",
-            ),
-            (
-                id_at(&root, "contrib/vendor.md"),
-                "a document outside the key space that has a row",
-            ),
-        ] {
-            let msg = refusal(&ctx, &text).await;
-            assert!(msg.starts_with("`id`: "), "{what}: {msg}");
-            assert!(msg.contains(&text), "{what}: names the id: {msg}");
-            let expected = if text == "0123456789abcdef" {
-                crate::librarian::tools::doc_ref::hex_not_held_where_instead()
-            } else {
-                crate::librarian::tools::doc_ref::outside_key_space_where_instead()
-            };
-            assert!(msg.contains(&expected), "{what}: {msg}");
-            assert!(
-                !msg.contains(&root.display().to_string()),
-                "{what}: names an absolute path: {msg}"
-            );
-        }
-        // A document of the index is not refused.
-        assert_eq!(
-            target_of(&ctx, &id_at(&root, "docs/plan.md"))
-                .await
-                .rel_path,
-            "docs/plan.md"
-        );
-    }
-
-    /// One index read answers each ref as `resolve_for_write` answers it alone: a key and a hex id
-    /// of the index; the index read is handed back. An id only the old catalog holds refuses the
-    /// whole call, led by its field (R2).
+    /// One index read answers each ref as `resolve_for_write` answers it alone; the index read is
+    /// handed back. A 16-hex id among the refs refuses the whole call, led by its field (H1).
     #[tokio::test]
     async fn resolve_many_answers_what_resolve_for_write_answers_for_each_ref() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n"), ("docs/other.md", "# O\n")]);
-        let other = TestArtifactRowBuilder::new("0123456789abcdef")
-            .with_abs_path("/elsewhere/member/docs/a.md".to_string())
-            .build();
-        let ctx = derived_ctx(plain(&root), &[other]);
+        let ctx = ctx_in(&root);
         let project = ctx.current_project.as_deref().unwrap();
-        let hex = id_at(&root, "docs/other.md");
-        let refs = [
-            ("src_id", FieldRole::Subject, "plan"),
-            ("dst_id", FieldRole::Reference, hex.as_str()),
-        ];
+        let refs = [("src_id", "plan"), ("dst_id", "[[other]]")];
 
-        let (fresh, many) = resolve_many(&ctx, project, &refs).await.unwrap();
+        let (fresh, many) = resolve_many(project, &refs).await.unwrap();
 
         let mut alone = Vec::new();
-        for (field, _, text) in refs {
-            alone.push(resolve_for_write(&ctx, project, field, text).await.unwrap());
+        for (field, text) in refs {
+            alone.push(resolve_for_write(project, field, text).await.unwrap());
         }
         assert_eq!(many, alone);
         assert_eq!(many[0].rel_path, "docs/plan.md");
@@ -661,161 +496,22 @@ mod tests {
             "the index read is handed back for further lookups"
         );
 
-        let with_old_only = [
-            ("src_id", FieldRole::Subject, "plan"),
-            ("dst_id", FieldRole::Reference, hex.as_str()),
-            ("id", FieldRole::Subject, "0123456789abcdef"),
+        let with_hex = [
+            ("src_id", "plan"),
+            ("dst_id", "[[other]]"),
+            ("id", "0123456789abcdef"),
         ];
-        let Err(err) = resolve_many(&ctx, project, &with_old_only).await else {
-            panic!("an id only the old catalog holds is refused");
+        let Err(err) = resolve_many(project, &with_hex).await else {
+            panic!("a hex id is refused");
         };
         let msg = err
             .downcast::<LibrarianRecoverableError>()
             .expect("a recoverable refusal")
             .message;
-        assert!(msg.starts_with("`id`: "), "{msg}");
-        assert!(
-            msg.contains(&crate::librarian::tools::doc_ref::hex_not_held_where_instead()),
-            "{msg}"
+        assert_eq!(
+            msg,
+            crate::librarian::tools::doc_ref::hex_refusal("id").message
         );
-    }
-
-    /// A hex id the index does not hold is told the remedy its field can use. The call's own
-    /// document (`id`, `src_id`) may be repeated in the checkout that holds it (`workspace=` over
-    /// MCP, `--project` from the CLI); a field the call only refers to (`dst_id`, `also_mutates`,
-    /// `target_artifact_id`) cannot, so it says the call cannot name the id.
-    /// Mutation: make the door treat every role as the subject (the second class goes red) or as a
-    /// reference (the first goes red).
-    #[tokio::test]
-    async fn a_hex_id_the_index_does_not_hold_is_told_the_remedy_its_field_can_use() {
-        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-        let ctx = ctx_in(&root);
-        let project = ctx.current_project.as_deref().unwrap();
-        let unknown = "0123456789abcdef";
-
-        for field in ["id", "src_id"] {
-            let msg = field_refusal(&ctx, project, field, FieldRole::Subject, unknown).await;
-            let repeat = crate::librarian::tools::doc_ref::hex_not_held_where_instead();
-            assert!(msg.starts_with(&format!("`{field}`: ")), "{msg}");
-            assert!(msg.contains(&repeat), "{field}: {msg}");
-            assert!(
-                msg.contains("workspace=") && msg.contains("--project"),
-                "{msg}"
-            );
-        }
-        for field in [
-            "dst_id",
-            "event.also_mutates[0]",
-            "event.payload.target_artifact_id",
-        ] {
-            let msg = field_refusal(&ctx, project, field, FieldRole::Reference, unknown).await;
-            assert!(msg.starts_with(&format!("`{field}`: ")), "{msg}");
-            assert!(
-                msg.contains("so this call cannot name it"),
-                "{field}: {msg}"
-            );
-            assert!(
-                !msg.contains("workspace=") && !msg.contains("--project"),
-                "{field}: {msg}"
-            );
-        }
-    }
-
-    /// The door recognises the refusal of a hex id the checkout does not hold by its kind, not by
-    /// its words: other words with the kind are rewritten for a field the call only refers to; the
-    /// where-instead words without the kind are not.
-    /// Mutation: ignore `kind` in the door and match nothing (the first assertion goes red).
-    #[test]
-    fn a_hex_refusal_is_recognised_by_its_kind_not_its_text() {
-        let id = "0123456789abcdef";
-        let refusal = |message: String, kind: Option<RefusalKind>| {
-            anyhow::Error::new(LibrarianRecoverableError {
-                message,
-                hint: None,
-                kind,
-            })
-        };
-        let text_of = |e: anyhow::Error| e.downcast::<LibrarianRecoverableError>().unwrap().message;
-
-        let rewritten = a_field_that_is_not_the_subject_cannot_name_it(
-            "dst_id",
-            FieldRole::Reference,
-            id,
-            refusal("other words".into(), Some(RefusalKind::HexNotHeld)),
-        );
-        let msg = text_of(rewritten);
-        assert!(
-            msg.starts_with("`dst_id`: ") && msg.contains("so this call cannot name it"),
-            "{msg}"
-        );
-
-        // The same words without the kind are another refusal: unchanged.
-        let words = crate::librarian::tools::doc_ref::hex_not_held_where_instead();
-        let untouched = a_field_that_is_not_the_subject_cannot_name_it(
-            "dst_id",
-            FieldRole::Reference,
-            id,
-            refusal(words.clone(), None),
-        );
-        assert_eq!(text_of(untouched), words);
-
-        // Another kind is another refusal: unchanged.
-        let other_kind = a_field_that_is_not_the_subject_cannot_name_it(
-            "dst_id",
-            FieldRole::Reference,
-            id,
-            refusal("other words".into(), Some(RefusalKind::HexNotInIndex)),
-        );
-        assert_eq!(text_of(other_kind), "other words");
-    }
-
-    /// The role the caller passes decides whether a field is the call's own document, not the
-    /// field's name: a field named `id` that only refers is rewritten; a field named `dst_id` that
-    /// is the subject is not.
-    /// Mutation: decide by the field name again (`id` subject, `dst_id` not): both assertions go
-    /// red.
-    #[test]
-    fn a_field_role_not_a_field_name_decides_the_subject() {
-        let id = "0123456789abcdef";
-        let held = || {
-            anyhow::Error::new(
-                LibrarianRecoverableError {
-                    message: "repeat elsewhere".into(),
-                    hint: None,
-                    kind: None,
-                }
-                .with_kind(RefusalKind::HexNotHeld),
-            )
-        };
-        let text_of = |e: anyhow::Error| e.downcast::<LibrarianRecoverableError>().unwrap().message;
-
-        let reference =
-            a_field_that_is_not_the_subject_cannot_name_it("id", FieldRole::Reference, id, held());
-        assert!(text_of(reference).contains("so this call cannot name it"));
-
-        let subject = a_field_that_is_not_the_subject_cannot_name_it(
-            "dst_id",
-            FieldRole::Subject,
-            id,
-            held(),
-        );
-        assert_eq!(text_of(subject), "repeat elsewhere");
-    }
-
-    /// The refusal text of `text` named by `field`.
-    async fn field_refusal(
-        ctx: &ToolContext,
-        project: &CurrentProject,
-        field: &str,
-        role: FieldRole,
-        text: &str,
-    ) -> String {
-        let Err(err) = resolve_many(ctx, project, &[(field, role, text)]).await else {
-            panic!("{field}: an id the index does not hold is refused");
-        };
-        err.downcast::<LibrarianRecoverableError>()
-            .expect("a recoverable refusal")
-            .message
     }
 
     #[tokio::test]
@@ -826,17 +522,17 @@ mod tests {
 
         for refs in [
             [
-                ("src_id", FieldRole::Subject, "plan"),
-                ("dst_id", FieldRole::Reference, "nothing-has-this"),
-                ("also", FieldRole::Reference, "nor-this"),
+                ("src_id", "plan"),
+                ("dst_id", "nothing-has-this"),
+                ("also", "nor-this"),
             ],
             [
-                ("src_id", FieldRole::Subject, "plan"),
-                ("dst_id", FieldRole::Reference, "0123456789ABCDEF"),
-                ("also", FieldRole::Reference, "nothing-has-this"),
+                ("src_id", "plan"),
+                ("dst_id", "0123456789ABCDEF"),
+                ("also", "nothing-has-this"),
             ],
         ] {
-            let Err(err) = resolve_many(&ctx, project, &refs).await else {
+            let Err(err) = resolve_many(project, &refs).await else {
                 panic!("{refs:?}: a ref is refused");
             };
             let msg = err
@@ -906,9 +602,8 @@ mod tests {
         assert_eq!(plan.abs_path, wt.join("docs/plan.md"));
         assert_ne!(plan.abs_path, main.join("docs/plan.md"));
         assert_eq!(plan.rel_path, "docs/plan.md");
-        // The old id is the main checkout's (E4a-R8), and a hex id of it gives the same target.
+        // The old id is the main checkout's (E4a-R8).
         assert_eq!(plan.old_id, id_at(&main, "docs/plan.md"));
-        assert_eq!(target_of(&ctx, &plan.old_id).await, plan);
         // A file only the worktree holds resolves in the worktree.
         let draft = target_of(&ctx, "draft").await;
         assert_eq!(draft.abs_path, wt.join("docs/draft.md"));
@@ -949,7 +644,7 @@ mod tests {
         use crate::librarian::tools::testfixture::{break_derived_index, BROKEN_INDEX_REFUSAL};
 
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-        // The old catalog could answer the hex id: a fallback would write through it.
+        // The old catalog holds the document's row: a fallback would write through it.
         let ctx = derived_ctx(plain(&root), &[row_at(&root, "docs/plan.md")]);
         break_derived_index(&root);
 
@@ -957,10 +652,8 @@ mod tests {
             derived_checkout_for_write(&ctx).is_ok(),
             "the guard reads the opt-in, not the index"
         );
-        for text in ["[[plan]]".to_string(), id_at(&root, "docs/plan.md")] {
-            let msg = refusal(&ctx, &text).await;
-            assert!(msg.contains(BROKEN_INDEX_REFUSAL), "{text}: {msg}");
-        }
+        let msg = refusal(&ctx, "[[plan]]").await;
+        assert!(msg.contains(BROKEN_INDEX_REFUSAL), "{msg}");
     }
 
     #[test]

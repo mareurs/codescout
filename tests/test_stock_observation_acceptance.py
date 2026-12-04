@@ -78,7 +78,7 @@ def native(tmp_path):
     home=tmp_path/"home";home.mkdir()
     env={k:v for k,v in os.environ.items() if not k.startswith(("GIT_","CLAUDE_CODE_SESSION","CODEX_SESSION","CODEX_THREAD","CODESCOUT_CONTEXT"))}
     env.update(HOME=str(home),XDG_STATE_HOME=str(home/"state"),XDG_CONFIG_HOME=str(home/"config"),
-               CODESCOUT_SQLITE_DIR=str(tmp_path/"db"),CODESCOUT_ALLOW_TEMP_WORKSPACE="1",
+               CODESCOUT_SQLITE_DIR=str(tmp_path/"db"),
                CODESCOUT_VECTOR_BACKEND="sqlite-vec",CODESCOUT_EMBEDDER_URL="http://127.0.0.1:1",
                CODEX_SESSION_ID="ambient-wrong-root")
     server=Server(root,env)

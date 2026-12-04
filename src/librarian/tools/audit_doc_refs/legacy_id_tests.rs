@@ -1,6 +1,5 @@
-//! The hex lint on the derived path (E4d-R7): a 16-hex citation in a repository that has opted in to
-//! the derived index is a form to migrate to `[[key]]`, never a gate, unless the old catalog is
-//! non-empty and does not resolve it.
+//! The hex lint on the derived path (E4d-R7, K7): a 16-hex citation in a repository that has opted
+//! in to the derived index is a form to migrate to `[[key]]`, never a gate.
 //!
 //! Every test drives `call`, the entry the CLI and the MCP tool share, so what is asserted is the
 //! answer a caller reads: the finding's `verdict`, `severity` and `notes`, and the `exit_code`.
@@ -15,7 +14,7 @@ use tempfile::TempDir;
 /// A committed document whose key is `plan` (the file stem).
 const PLAN: &str = "---\nkind: spec\nstatus: active\ntitle: Plan A\n---\n# Plan A\n\nbody\n";
 
-/// An id no catalog here holds.
+/// An id no path of the fixtures gives.
 const DEAD_ID: &str = "0123456789abcdef";
 
 /// An opted-in checkout holding `docs/plan.md`.
@@ -56,13 +55,13 @@ fn id_findings(answer: &Value) -> Vec<&Value> {
         .collect()
 }
 
-// mutation: the catalog-resolved branch returns `Resolved`, or leaves `notes` without the key.
+// mutation: the named branch returns `Resolved`, or leaves `notes` without the key.
 #[tokio::test]
-async fn a_hex_id_the_catalog_resolves_is_lint_with_the_grammar_form_on_the_derived_path() {
+async fn a_hex_id_of_a_document_of_the_checkout_is_lint_with_the_grammar_form() {
     let (_tmp, root) = checkout();
     let plan_id = id_at(&root, "docs/plan.md");
     write(&root, "docs/notes.md", &format!("See `{plan_id}`.\n"));
-    let ctx = derived_ctx(plain(&root), &[row(&root, "docs/plan.md")]);
+    let ctx = derived_ctx(plain(&root), &[]);
 
     let answer = audit(&ctx, &["docs/notes.md"], "high").await;
     let found = id_findings(&answer);
@@ -81,10 +80,10 @@ async fn a_hex_id_the_catalog_resolves_is_lint_with_the_grammar_form_on_the_deri
     assert_eq!(answer["n_refs_resolved"], 1, "{answer}");
 }
 
-// mutation: the empty-catalog branch returns `ArtifactMissing` (this is the CI case: no row, no
-// gate) or `Resolved`; open the derived index for an id that needs no key.
+// mutation: an id no path gives returns `Resolved` or a gating verdict; open the derived index for
+// an id that names no document.
 #[tokio::test]
-async fn a_hex_id_with_an_empty_catalog_is_lint_low_and_exits_0_at_fail_on_high() {
+async fn a_hex_id_no_document_holds_is_lint_low_and_opens_no_index() {
     let (_tmp, root) = checkout();
     write(&root, "docs/notes.md", &format!("See `{DEAD_ID}`.\n"));
     let ctx = derived_ctx(plain(&root), &[]);
@@ -105,29 +104,48 @@ async fn a_hex_id_with_an_empty_catalog_is_lint_low_and_exits_0_at_fail_on_high(
     );
     assert!(
         !index.exists(),
-        "an id with no catalog row needs no key, so the derived index is not opened"
+        "an id that names no document needs no key, so the derived index is not opened"
     );
 }
 
-// mutation: the non-empty-catalog miss is classified `LegacyId`.
+/// K7: every 16-hex citation that is not the document's own id is a legacy form (`legacy_id`, low),
+/// whatever an old catalog holds; no id is called dead. Its note names the `[[key]]` of the
+/// document of this checkout whose path the id is the hash of, with no old catalog row at all.
+// mutation: call an id dead when a populated old catalog lacks it; name the key from catalog rows.
 #[tokio::test]
-async fn a_dead_hex_id_keeps_artifact_missing_on_the_derived_path() {
+async fn a_hex_id_is_a_legacy_form_named_by_the_checkouts_own_paths() {
     let (_tmp, root) = checkout();
-    write(&root, "docs/notes.md", &format!("See `{DEAD_ID}`.\n"));
-    let ctx = derived_ctx(plain(&root), &[row(&root, "docs/plan.md")]);
+    let plan_id = id_at(&root, "docs/plan.md");
+    write(
+        &root,
+        "docs/notes.md",
+        &format!("Gone `{DEAD_ID}`.\n\nPlan `{plan_id}`.\n"),
+    );
+    let populated = derived_ctx(plain(&root), &[row(&root, "docs/other.md")]);
 
-    let answer = audit(&ctx, &["docs/notes.md"], "high").await;
+    let answer = audit(&populated, &["docs/notes.md"], "high").await;
     let found = id_findings(&answer);
 
-    assert_eq!(found.len(), 1, "{answer}");
-    assert_eq!(found[0]["verdict"], "artifact_missing", "{answer}");
-    assert_eq!(found[0]["severity"], "high", "{answer}");
-    assert_eq!(answer["exit_code"], 1, "a dead id still gates: {answer}");
+    assert_eq!(found.len(), 2, "{answer}");
+    for f in &found {
+        assert_eq!(f["verdict"], "legacy_id", "{answer}");
+        assert_eq!(f["severity"], "low", "{answer}");
+    }
+    assert_eq!(answer["exit_code"], 0, "no hex id gates: {answer}");
+    let note_of = |raw: &str| {
+        found
+            .iter()
+            .find(|f| f["raw_ref"] == raw)
+            .and_then(|f| f["notes"].as_str())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    assert!(note_of(&plan_id).contains("[[plan]]"), "{answer}");
+    assert!(!note_of(DEAD_ID).contains("[[plan]]"), "{answer}");
 }
 
-/// E4d Task 5 (t1m2): the self-citation carve-out holds on the derived path. A document the
-/// non-empty catalog does not hold yet (a new file) that quotes its own id stays `Resolved`; without
-/// the carve-out the id is one the catalog lacks, so `ArtifactMissing` at High would gate it.
+/// E4d Task 5 (t1m2): the self-citation carve-out holds on the derived path. A document that
+/// quotes its own id stays `Resolved`, not a legacy form to migrate.
 // mutation: remove the own-id branch of `legacy_id_verdict`.
 #[tokio::test]
 async fn a_document_quoting_its_own_id_stays_resolved_on_the_derived_path() {
@@ -147,7 +165,7 @@ async fn a_document_quoting_its_own_id_stays_resolved_on_the_derived_path() {
 }
 
 // mutation: drop `labelled_as_patch_id` from the inline arm of `parse_refs`; classify the control
-// token as `ArtifactMissing` or `Resolved`.
+// token as `Resolved`.
 #[tokio::test]
 async fn a_patch_id_span_is_skipped_while_an_unlabelled_control_token_is_reported() {
     let (_tmp, root) = checkout();

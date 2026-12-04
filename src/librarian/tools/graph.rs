@@ -48,12 +48,12 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 /// The graph of the document at `subject` over the derived index `conn` (E4b2-R12): breadth-first
 /// along its resolved edges to `depth`, outgoing only, a document visited once whatever the cycle.
 ///
-/// A node is a document, `{node_type, key, id?}`: its `key` (`null` when it has none), and its old
-/// id only where the key cannot address it (E4c2-R3: no key, or a key another document of the
-/// checkout holds). An edge's `src` and `dst` name each end by the reference that end's node shows
-/// ([`DocNames::reference`], E4c2-R7), and its `rel` is the stored one (`cites` for an unlabelled
-/// citation), which `rels` filters; the same (src, dst, rel) is listed once, however often the
-/// document cites it. The walk joins on the old ids; only what is emitted is a reference.
+/// A node is a document, `{node_type, key}`: its `key` (`null` when it has none), never a 16-hex id
+/// (K3). An edge's `src` and `dst` name each end by [`DocNames::reference`] (E4c2-R7: the key where
+/// it names the document alone in its checkout, else the `rel_path`), and its `rel` is the stored
+/// one (`cites` for an unlabelled citation), which `rels` filters; the same (src, dst, rel) is
+/// listed once, however often the document cites it. The walk joins on the old ids; only what is
+/// emitted is a reference.
 /// `unresolved` totals the citations that did not resolve in the documents whose edges the walk
 /// read, so a document at the frontier (a node whose edges were not followed) adds nothing.
 /// With `include_events` each visited document adds its event sections as nodes, whose
@@ -67,7 +67,7 @@ fn derived_graph(
     rels: Option<&[String]>,
     include_events: bool,
 ) -> Result<Value> {
-    let mut names = NodeNames::new(conn, ids)?;
+    let mut names = NodeNames::new(conn)?;
     let mut visited: HashSet<String> = HashSet::from([subject.to_owned()]);
     let mut order: Vec<String> = vec![subject.to_owned()];
     let mut queue: VecDeque<(String, usize)> = VecDeque::from([(subject.to_owned(), 0)]);
@@ -109,11 +109,7 @@ fn derived_graph(
     let mut nodes: Vec<Value> = Vec::with_capacity(order.len());
     for rel_path in &order {
         let doc = names.names(rel_path)?;
-        let mut node = json!({"node_type": "artifact", "key": doc.key});
-        if doc.needs_id {
-            node["id"] = json!(ids.id_for(rel_path));
-        }
-        nodes.push(node);
+        nodes.push(json!({"node_type": "artifact", "key": doc.key}));
     }
 
     if include_events {
@@ -216,7 +212,7 @@ mod tests {
     #[tokio::test]
     async fn graph_includes_event_nodes_when_requested() {
         // A write needs an opted-in checkout: the document is a committed file, the events go in by
-        // its key, and the graph is read by the id of the row the first event made.
+        // its key, and the graph is read by that key.
         const REL: &str = "docs/a.md";
         let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[(
             REL,
@@ -226,7 +222,7 @@ mod tests {
             crate::librarian::tools::testfixture::plain(&root),
             &[],
         );
-        let id = crate::librarian::tools::testfixture::id_at(&root, REL);
+        let id = "a";
 
         let intent_res = crate::librarian::tools::event_create::call(
             &ctx,
@@ -284,7 +280,7 @@ mod tests {
     #[tokio::test]
     async fn graph_excludes_events_by_default() {
         // A write needs an opted-in checkout: the document is a committed file, the events go in by
-        // its key, and the graph is read by the id of the row the first event made.
+        // its key, and the graph is read by that key.
         const REL: &str = "docs/a.md";
         let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[(
             REL,
@@ -294,7 +290,7 @@ mod tests {
             crate::librarian::tools::testfixture::plain(&root),
             &[],
         );
-        let id = crate::librarian::tools::testfixture::id_at(&root, REL);
+        let id = "a";
 
         crate::librarian::tools::event_create::call(
             &ctx,
@@ -331,7 +327,7 @@ mod derived_tests {
     use crate::librarian::text::event_text::{render_event_section, EventSource, EventText};
     use crate::librarian::tools::artifact::Artifact;
     use crate::librarian::tools::derived_read::reference_of;
-    use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+    use crate::librarian::tools::testfixture::{derived_ctx, plain};
     use crate::librarian::tools::{LibrarianRecoverableError, Tool};
     use std::path::PathBuf;
     use tempfile::TempDir;
@@ -440,7 +436,7 @@ mod derived_tests {
     #[tokio::test]
     async fn graph_on_a_derived_checkout_follows_resolved_edges_to_depth() {
         let files = chain();
-        let (_tmp, root, ctx) = checkout(&files_of(&files));
+        let (_tmp, _root, ctx) = checkout(&files_of(&files));
         // E4c2-R3: every document of the chain has a key no other holds, so each node (and each
         // edge end) is named by its key.
         let id = |name: &str| name.to_owned();
@@ -476,10 +472,8 @@ mod derived_tests {
         assert_eq!(node_refs(&tail, "artifact"), [id("d")]);
         assert!(edge_triples(&tail).is_empty());
 
-        // The key, a `[[key]]` form and the hex id name the same subject.
-        let by_hex = graphed(&ctx, json!({"id": id_at(&root, "docs/a.md"), "depth": 1})).await;
+        // The key and a `[[key]]` form name the same subject.
         let by_form = graphed(&ctx, json!({"id": " [[a]] ", "depth": 1})).await;
-        assert_eq!(by_hex, one);
         assert_eq!(by_form, one);
     }
 
@@ -511,10 +505,9 @@ mod derived_tests {
         );
     }
 
-    // E4c2-R3, R7: an artifact node is `{node_type, key, id?}`: its key (`null` for none) always,
-    // and its old id only where the key cannot address it; never `rel_path` or `abs_path`.
-    // mutation: give the node the key of its neighbour, or leave the key out, or omit a `null` key,
-    // or keep `id` on a node whose key addresses it, or drop `id` from a keyless node.
+    // E4c2-R3, R7, K3: an artifact node is `{node_type, key}`: never an `id`, `rel_path` or
+    // `abs_path` for a document its key addresses (the only kind a walk from a key reaches).
+    // mutation: give the node the key of its neighbour, or leave the key out, or keep `id`.
     #[tokio::test]
     async fn graph_derived_nodes_carry_key_and_no_id_when_the_key_addresses_them() {
         let files = [
@@ -523,7 +516,7 @@ mod derived_tests {
             // `Bad_Name` is no key: the document has none (and cites a document).
             ("docs/Bad_Name.md", doc("Bad", "See [[b]].", &[])),
         ];
-        let (_tmp, root, ctx) = checkout(&files_of(&files));
+        let (_tmp, _root, ctx) = checkout(&files_of(&files));
         {
             let cat = ctx.catalog.lock();
             let count: i64 = cat
@@ -544,89 +537,6 @@ mod derived_tests {
                 {"node_type": "artifact", "key": "b"},
             ])
         );
-
-        let keyless = graphed(
-            &ctx,
-            json!({"id": id_at(&root, "docs/Bad_Name.md"), "depth": 1}),
-        )
-        .await;
-        assert_eq!(
-            keyless["nodes"],
-            json!([
-                {"node_type": "artifact", "key": null, "id": id_at(&root, "docs/Bad_Name.md")},
-                {"node_type": "artifact", "key": "b"},
-            ]),
-            "a document with no key keeps its old id and shows `key: null`"
-        );
-    }
-
-    // E4c2-R7: an edge names each end by the reference the node of that end shows: the old id of
-    // a node that keeps `id`, else its key.
-    // mutation: edges keep the old id while the node drops it; edges use the key of a keyless node.
-    #[tokio::test]
-    async fn graph_derived_edges_name_each_node_by_the_reference_the_node_shows() {
-        let files = [
-            ("docs/Bad_Name.md", doc("Bad", "See [[b]].", &[])),
-            ("docs/b.md", doc("B", "See [[c]].", &[])),
-            ("docs/c.md", doc("C", "Fin.", &[])),
-        ];
-        let (_tmp, root, ctx) = checkout(&files_of(&files));
-        let bad = id_at(&root, "docs/Bad_Name.md");
-
-        let v = graphed(&ctx, json!({"id": &bad, "depth": 2})).await;
-
-        assert_eq!(
-            node_refs(&v, "artifact"),
-            [bad.clone(), "b".to_owned(), "c".to_owned()],
-            "{v}"
-        );
-        assert_eq!(
-            edge_triples(&v),
-            [triple(&bad, "b", "cites"), triple("b", "c", "cites")],
-            "{v}"
-        );
-        let shown: HashSet<String> = node_refs(&v, "artifact").into_iter().collect();
-        for (src, dst, _) in edge_triples(&v) {
-            assert!(
-                shown.contains(&src) && shown.contains(&dst),
-                "each end of an edge is the reference a node shows: {v}"
-            );
-        }
-    }
-
-    // E4c2-R3 (b), R7: a node whose key another document of the checkout holds keeps its old id,
-    // and every edge and event node that names it uses that id.
-    // mutation: count the holders as 1 (drop the shared-key set); name the shared node by key on
-    // its edges or in its events' `artifact_id`.
-    #[tokio::test]
-    async fn graph_derived_keeps_id_on_a_shared_key_node_and_its_edges_use_it() {
-        let files = [
-            (
-                "docs/x/same.md",
-                doc("Same X", "See [[b]].", &[event("e1", "note", 0)]),
-            ),
-            ("docs/y/same.md", doc("Same Y", "Fin.", &[])),
-            ("docs/b.md", doc("B", "Fin.", &[])),
-        ];
-        let (_tmp, root, ctx) = checkout(&files_of(&files));
-        let same = id_at(&root, "docs/x/same.md");
-
-        let v = graphed(
-            &ctx,
-            json!({"id": &same, "depth": 1, "include_events": true}),
-        )
-        .await;
-
-        assert_eq!(
-            v["nodes"],
-            json!([
-                {"node_type": "artifact", "key": "same", "id": &same},
-                {"node_type": "artifact", "key": "b"},
-                {"node_type": "event", "id": "e1", "artifact_id": &same, "kind": "note"},
-            ]),
-            "{v}"
-        );
-        assert_eq!(edge_triples(&v), [triple(&same, "b", "cites")], "{v}");
     }
 
     // E4c2-R7: an event node's `artifact_id` is the reference its document's node shows, and a
@@ -643,7 +553,7 @@ mod derived_tests {
             "[[plan:X-1]]".to_owned(),
         ];
         let files = [
-            ("docs/Bad_Name.md", doc("Bad", "Fin.", &[m1])),
+            ("docs/m.md", doc("M", "Fin.", &[m1])),
             (
                 "docs/plan.md",
                 doc("Plan", "Fin.", &[event("pe", "note", 0)]),
@@ -651,8 +561,8 @@ mod derived_tests {
             ("docs/x/same.md", doc("Same X", "Fin.", &[])),
             ("docs/y/same.md", doc("Same Y", "Fin.", &[])),
         ];
-        let (_tmp, root, ctx) = checkout(&files_of(&files));
-        let bad = id_at(&root, "docs/Bad_Name.md");
+        let (_tmp, _root, ctx) = checkout(&files_of(&files));
+        let bad = "m".to_owned();
 
         let v = graphed(
             &ctx,
@@ -669,11 +579,7 @@ mod derived_tests {
                 .unwrap_or_else(|| panic!("event node {id} missing: {v}"))
                 .clone()
         };
-        assert_eq!(
-            event_node("m1")["artifact_id"],
-            json!(bad),
-            "a keyless document"
-        );
+        assert_eq!(event_node("m1")["artifact_id"], json!(bad), "the subject");
         assert_eq!(
             event_node("pe")["artifact_id"],
             "plan",

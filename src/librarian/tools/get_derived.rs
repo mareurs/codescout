@@ -3,18 +3,17 @@
 //! [`subject`] resolves `get`'s `id` itself (`refuse_read_with_no_index` leaves it as given there,
 //! E4a-R14). A document of the index gives the answer's head block and an [`ArtifactRow`] built
 //! from the index, so the rest of `get::call` (the body through the read door, `freshness`,
-//! `preview::extract`, `readme_table`) runs unchanged; the old catalog's facts (augmentation,
-//! observations, provenance, `entry_filter`) are read by the subject's old id
-//! (E4a-R8). The events are not among them: the two event facts of the answer (`latest_event` and
+//! `preview::extract`, `readme_table`) runs unchanged; it reads nothing of the old catalog. The
+//! two event facts of the answer (`latest_event` and
 //! the freshness inputs) are read from the index's `event` table, the store `event_list` reads
-//! (E4b2-R5). Neither are the links: `links` and `entry_links` are the index's `edge` rows from
+//! (E4b2-R5). So are the links: `links` and `entry_links` are the index's `edge` rows from
 //! and to the document ([`links_of`], E4d-R6), with [`LINKS_NOTE`] saying what they leave out.
 
 use anyhow::Result;
 use serde_json::{json, Value};
 
 use super::derived_read::{DocNames, NodeNames};
-use super::doc_ref::{old_ids, resolve_for_read, OldIds, ReadResolution};
+use super::doc_ref::{resolve_for_read, ReadResolution};
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::query::{self, EdgeRecord, EventRecord};
@@ -63,19 +62,16 @@ pub(super) struct DerivedLinks {
 }
 
 /// The hint a derived `get` with links carries (E4d-R6): the index holds the citations the files
-/// write, so what lives only in the old catalog, or is written in a form the grammar does not take,
-/// is not a link here until the cutover writes it into the files.
+/// write in the grammar, and a form the grammar does not take is no link.
 pub(super) const LINKS_NOTE: &str = "links come from this checkout's derived index: the \
      citations its files write ([[key]], [[key:TOKEN]], a bare token of the document, a relation \
-     line). Not shown until the cutover writes them into files: links recorded in the catalog \
-     alone (by doc(link) before it wrote relation lines, or where it skipped the line: \
-     supersedes, implements, relates, related, peer_of, worktree_of), entry cites written by \
-     append_entry, and citations by a 16-hex id, a markdown path link or <stem>:TOKEN";
+     line, an entry's Cites line). A citation by a 16-hex id, a markdown path link or \
+     <stem>:TOKEN is no link";
 
 /// The links of the document at `rel_path`, whose key is `key`, over the index `conn`: outgoing
 /// from [`query::edges_from`], incoming from [`query::edges_to`] (none for a keyless document,
 /// which no citation can name). Each item names the document at the edge's other end by `key` and
-/// `rel_path`, its old `id` only where the key cannot address it ([`NodeNames`], E4c2-R3), with
+/// `rel_path`, never a 16-hex `id` ([`NodeNames`], E4c2-R3, K3), with
 /// the edge's `rel`, `kind` and `line`; `entry_links` keeps the `entry` edges and adds `token`.
 /// `links_direction` and `links_rel` narrow both. A direction other than `out`, `in` and `both` is
 /// refused as the old path refuses it.
@@ -84,7 +80,6 @@ fn links_of(
     rel_path: &str,
     key: Option<&str>,
     q: &LinkQuery,
-    ids: &OldIds,
 ) -> Result<DerivedLinks> {
     let direction = super::get::checked_links_direction(q.direction.as_deref())?;
     let keep = |e: &EdgeRecord| q.rel.as_deref().is_none_or(|r| e.rel == r);
@@ -104,7 +99,7 @@ fn links_of(
             .filter(keep)
             .collect(),
     };
-    let mut names = NodeNames::new(conn, ids)?;
+    let mut names = NodeNames::new(conn)?;
     let mut item = |other: &str, e: &EdgeRecord, with_token: bool| -> Result<Value> {
         let mut obj = names.object(other)?;
         obj.insert("rel".into(), json!(e.rel));
@@ -156,7 +151,7 @@ pub(super) async fn subject(
 ) -> Result<Derived> {
     let project = super::derived_checkout_for_read(ctx)?;
     let fresh = read_fresh(project, Ok).await?;
-    let ReadResolution::Checkout(target) = resolve_for_read(ctx, project, &fresh, "id", id)?;
+    let ReadResolution::Checkout(target) = resolve_for_read(project, &fresh, "id", id)?;
     let Some(document) = query::document_at(&fresh.conn, &target.rel_path)? else {
         anyhow::bail!(
             "internal: the read target `{}` is not a document of the derived index",
@@ -171,7 +166,6 @@ pub(super) async fn subject(
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_millis() as i64);
     let mut head = json!({
-        "id": target.old_id,
         "abs_path": abs_path.display().to_string(),
         "kind": document.kind,
         "status": document.status,
@@ -190,27 +184,13 @@ pub(super) async fn subject(
         "created_at": document.created_at_ms,
         "updated_at": document.updated_at_ms,
     });
-    // `key` (or `null`) and the git-root-relative `rel_path` (E4c1-R4); `abs_path` goes, and `id`
-    // goes when the key addresses the document: one document of the index holds it (E4c2-R3).
-    let holders = match document.key.as_deref() {
-        Some(key) => query::documents_with_key(&fresh.conn, key)?.len(),
-        None => 0,
-    };
-    let names = DocNames::from_row(&document).shared(holders);
+    // `key` and the git-root-relative `rel_path` (E4c1-R4); `abs_path` goes, and no 16-hex `id`
+    // is offered (K3).
     if let Some(obj) = head.as_object_mut() {
-        names.put(obj);
+        DocNames::from_row(&document).put(obj);
     }
     if document.uncommitted {
         head["uncommitted"] = json!(true);
-    }
-    // The note sends the caller to `[[key]]`, so only where that key names this document alone
-    // (M7): a keyless or shared-key document keeps its `id` and gets no note.
-    if let (true, Some(key), false) = (target.hex_input, document.key.as_deref(), names.needs_id) {
-        // E4a-R11: the input as given, without its outer whitespace (`classify` trims it so).
-        let hex = id.trim_matches(|c: char| c.is_ascii_whitespace());
-        head["id_note"] = json!(format!(
-            "`{hex}` is a 16-hex id; this document's key is `{key}`, so pass id=\"[[{key}]]\""
-        ));
     }
     let latest_event = query::events_of(&fresh.conn, &target.rel_path, None, None, None, 1)?
         .into_iter()
@@ -241,16 +221,12 @@ pub(super) async fn subject(
         .is_empty();
     let augmentation = query::augmentation_of(&fresh.conn, &target.rel_path)?;
     let links = match links {
-        Some(q) => {
-            let ids = old_ids(ctx, project)?;
-            Some(links_of(
-                &fresh.conn,
-                &target.rel_path,
-                document.key.as_deref(),
-                q,
-                &ids,
-            )?)
-        }
+        Some(q) => Some(links_of(
+            &fresh.conn,
+            &target.rel_path,
+            document.key.as_deref(),
+            q,
+        )?),
         None => None,
     };
     let row = ArtifactRow {

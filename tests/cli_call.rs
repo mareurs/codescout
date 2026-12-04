@@ -2079,7 +2079,7 @@ fn short_form_get_equals_the_door_answer() {
 }
 
 // Pins that the `find` verb prints the door's answer. It does NOT pin the pipe-means-JSON rule:
-// a find answer carries `catalog.total`, not a top-level `total`, so `infer_shape` never returns
+// a find answer carries `index.total`, not a top-level `total`, so `infer_shape` never returns
 // `FindResult` and `write_value` falls back to JSON either way. That the verb goes through the
 // recorded path is pinned by `short_form_rows_name_their_form`, the pipe rule by
 // `short_form_get_equals_the_door_answer` and the unit test `short_form_json_table`.

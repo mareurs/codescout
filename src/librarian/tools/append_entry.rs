@@ -576,40 +576,6 @@ mod tests {
         );
     }
 
-    // mutation: drop the `out["key_note"]` assignment in `append_entry_derived::append_prose` →
-    // `expect` panics.
-
-    /// The prose branch of the tool returns the note by file name: a ledger whose name is not a key
-    /// gets it, and one whose name is a key gets none. A keyless document is named by its hex id.
-    #[tokio::test]
-    async fn the_prose_response_carries_a_key_note_when_the_ledger_name_is_not_a_key() {
-        for (name, expect_note) in [("Ledger_One.md", true), ("ledger-one.md", false)] {
-            let rel = format!("docs/trackers/{name}");
-            let (_tmp, root, ctx) = checkout(&[(
-                rel.as_str(),
-                "---\nkind: tracker\nentry_prefix: R\n---\n\n# Ledger\n\n## Template\n",
-            )]);
-
-            let out = call(
-                &ctx,
-                json!({"id": id_at(&root, &rel), "id_prefix": "R", "anchor_heading": "## Template",
-                       "title": "t", "body": "b"}),
-            )
-            .await
-            .unwrap();
-
-            assert_eq!(out["id"], "R-1", "{name}: {out}");
-            if expect_note {
-                let note = out["key_note"]
-                    .as_str()
-                    .expect("the prose response carries a key_note");
-                assert!(note.contains(name), "{note}");
-            } else {
-                assert!(out.get("key_note").is_none(), "{name}: {out}");
-            }
-        }
-    }
-
     /// An opted-in checkout holding the ledger `text` whose branch tracks a bare origin, and which
     /// then commits `text` in a commit that origin has not got.
     fn ledger_with_an_unpushed_commit(text: &str) -> (tempfile::TempDir, PathBuf, ToolContext) {

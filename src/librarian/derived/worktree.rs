@@ -167,7 +167,11 @@ pub(crate) fn changed_markdown(
             continue;
         };
         // The pathspec is a glob, and a case-insensitive file system matches `.MD` with it too.
-        if !rel_path.ends_with(".md") {
+        // A box's `files/` and hidden folders hold no document, committed or not (as the committed
+        // layer reads them, `scan::scanned`).
+        if !rel_path.ends_with(".md")
+            || crate::librarian::lifecycle::layout::is_box_support_path(rel_path)
+        {
             continue;
         }
         let state = if entry.status().contains(git2::Status::CONFLICTED) {
@@ -598,6 +602,29 @@ mod tests {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap()
+    }
+
+    /// A box's entry files (`files/` and `.hidden/` below a collection) are no document: the
+    /// status step leaves them out, untracked or not, and keeps a plain new markdown file.
+    // mutation: drop the `is_box_support_path` clause of `changed_markdown`.
+    #[test]
+    fn the_status_step_leaves_out_a_boxs_entry_files() {
+        let c = clone_of(&corpus());
+        for rel in [
+            "docs/boxes/q/b/files/k/note.md",
+            "docs/boxes/q/b/.hidden/k/secret.md",
+            "docs/untracked-plain.md",
+        ] {
+            write(&c.path, rel, b"# Note\n");
+        }
+        let repo = git2::Repository::open(&c.path).unwrap();
+        let commit = open_commit(&repo, "HEAD").unwrap();
+        let paths: Vec<(String, &str)> = changed_markdown(&repo, &commit)
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.rel_path, p.state.as_str()))
+            .collect();
+        assert_eq!(paths, [("docs/untracked-plain.md".to_owned(), "added")]);
     }
 
     // mutation: skip `LayerState::Deleted` (drop the removal): `docs/b.md` stays a document and

@@ -327,7 +327,7 @@ async fn a_hex_id_only_the_old_catalog_holds_is_refused() {
     let text = refusal(mv(&ctx, "00000000000000a1", "docs/archive/x.md").await);
 
     assert!(text.contains("`id`"), "names the field: {text}");
-    assert!(text.contains("derived index"), "says why: {text}");
+    assert!(text.contains("is a 16-hex id"), "says why: {text}");
     assert!(text.contains("key"), "says where instead: {text}");
     assert_names_no_path(&[text], &[root.as_path()]);
     assert_eq!(read(&root, PLAN), PLAN_TEXT);

@@ -177,7 +177,6 @@ pub(crate) fn tally(rows: &[ProbeRow]) -> Tally {
 // prompts.client_instructions_chars       | prompts/mod.rs:422 trim_note      | prompts/mod.rs:1284
 // grep.match_bytes                        | grep.rs:825 "truncated:"          | grep.rs:2031
 // preview.default_headings                | headings.rs:93 headings_truncated | preview/default.rs:87
-// preview.observation_text                | preview/memory.rs:50 "…"          | preview/memory.rs:148
 // tracker_design.existing_trackers        | tracker_design.rs:665-669 hint    | tracker_design.rs:975
 // index_state.skipped_sample              | NOT KILLED — see that row         | (n/a)
 // command_summary.buffer_query_lines      | run_command/output.rs:269         | run_command/tests.rs:2262
@@ -210,6 +209,10 @@ pub(crate) fn tally(rows: &[ProbeRow]) -> Tally {
 //   observed `left: Null / right: Number(4)`, message "14 roots seeded, 10 shown, 4 elided".
 //   The truncation itself was left standing — the mutated tree still `take(10)`s and simply
 //   stops saying that it did, which is `IC-13` exactly.
+//
+// STRUCK 2026-12-03 (E8-2 T3): `doctor.outside_roots_display` and `doctor.listed_roots` left
+// with `abs_path_outside_managed_roots`; both constants and both rows are gone. The record
+// above stays as a fact about that sweep.
 //
 // ---- AMENDED 2026-10-16 (floor/ceiling classification) ----
 //
@@ -619,14 +622,6 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
     },
     // -- src/librarian/tools/doctor.rs --
     ProbeRow {
-        id: "doctor.listed_roots",
-        coverage: Coverage::Untested(
-            "none of the outside_managed_roots_* tests seed more than the 5-root \
-             MAX_LISTED cap; the closest fixture seeds a single no-root row, an \
-             unrelated case",
-        ),
-    },
-    ProbeRow {
         // A suppression FLOOR that drops ROWS OF THE RESULT (doctor's worklist entries below
         // it), which is what makes it a `RESULT_CAP` at all: a floor that merely gates an
         // advisory beside a whole result withholds nothing from it (see
@@ -654,24 +649,6 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
             marker: Marker::TextContains("…"),
             mutation: Mutation::Killed,
             cited_test: "a_long_caveat_is_truncated_without_splitting_a_character",
-        },
-    },
-    ProbeRow {
-        // Added 2026-09-10 with the `doctor` per-project isolation merge, which is what
-        // introduced the constant: `OUTSIDE_ROOTS_DISPLAY_LIMIT` collapses
-        // `outside_roots_by_project` to its ten highest-count roots at every scope below
-        // `all`. The cited test seeds FOURTEEN roots against that ten-root cap, so the
-        // bound is genuinely crossed rather than merely configured.
-        //
-        // The marker is the elision COUNT beside the capped map, not the map itself — the
-        // distinction `index_state.skipped_sample` records as a finding. And
-        // `catalog_health.outside_roots_total` stays exact and unconditional at every
-        // scope, so a caller is handed both the total and the shortfall.
-        id: "doctor.outside_roots_display",
-        coverage: Coverage::Probed {
-            marker: Marker::JsonPath("$.catalog_health.outside_roots_elided"),
-            mutation: Mutation::Killed,
-            cited_test: "outside_roots_by_project_collapses_to_the_top_ten_by_count",
         },
     },
     // -- src/tools/format.rs --
@@ -1074,18 +1051,6 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
             marker: Marker::JsonPath("$.headings_truncated"),
             mutation: Mutation::Killed,
             cited_test: "a_truncated_preview_still_names_its_final_heading",
-        },
-    },
-    // -- src/librarian/preview/memory.rs --
-    ProbeRow {
-        // BOUND (the condition `probed_rows_cite_a_real_test` cannot check): the cited
-        // test seeds 300 chars against `OBSERVATION_TEXT_MAX` 200. Marker written by
-        // production at `src/librarian/preview/memory.rs:50`.
-        id: "preview.observation_text",
-        coverage: Coverage::Probed {
-            marker: Marker::TextContains("…"),
-            mutation: Mutation::Killed,
-            cited_test: "observation_text_truncated_to_limit",
         },
     },
     // -- src/librarian/preview/spec.rs --

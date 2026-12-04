@@ -284,14 +284,12 @@ pub(crate) fn librarian_call_is_write(tool_name: &str, input: &Value) -> bool {
             // instrument reproducing the exact non-discrimination the bug it
             // fixes is about. Pinned by
             // `librarian_status_is_a_read_or_it_cannot_observe_a_running_reindex`.
-            Some("context" | "tracker_design" | "workspace_state_at" | "status") => false,
+            Some(
+                "context" | "tracker_design" | "workspace_state_at" | "status" | "audit_doc_refs",
+            ) => false,
             // Conditional arms, and the polarities are NOT uniform — do not
-            // copy one onto another. audit_doc_refs writes
-            // by default and opts out on an explicit flag; legibility_scan never writes; link_scan, doctor
-            // and audit_log read by default and opt IN.
-            Some("audit_doc_refs") => {
-                input.get("emit_tracker").and_then(Value::as_bool) != Some(false)
-            }
+            // copy one onto another. link_scan, doctor and audit_log read by
+            // default and opt IN; legibility_scan never writes.
             Some("legibility_scan") => false,
             Some("link_scan") => input.get("write").and_then(Value::as_bool) == Some(true),
             // Read-default because both are long full-catalog scans — see the
@@ -366,17 +364,6 @@ impl crate::tools::Tool for LibrarianAdapter {
             ctx.progress.clone(),
             call_tool_timeout_secs(ctx).await,
             call_write_lock_timeout_secs(ctx).await,
-        );
-        // Best-effort, throttled (24h) catalog GC reconcile — piggybacks on the
-        // first librarian call per session/interval rather than the literal
-        // `workspace(activate)` call, since the shared catalog handle only
-        // exists here (inside the librarian adapter), not on the core
-        // `ToolContext` that `ActivateProject`/`Workspace` receive. Uses a
-        // non-blocking try_lock and swallows all errors — see
-        // `gc::maybe_reconcile` for the full contract.
-        crate::librarian::catalog::gc::maybe_reconcile(
-            &lib_ctx.catalog,
-            chrono::Utc::now().timestamp_millis(),
         );
         self.inner
             .call(&lib_ctx, input)
@@ -576,10 +563,6 @@ impl LibrarianAdapter {
             derived_vectors: self.ctx.derived_vectors.clone(),
             current_project,
             lsp: Arc::clone(&self.ctx.lsp),
-            // Carried over rather than re-resolved: this rebuilds a per-call context from
-            // the long-lived one, and re-reading the environment here would reintroduce
-            // the ambient dependency the field exists to remove.
-            temp_guard: self.ctx.temp_guard.clone(),
             // Comes from the CORE context, not `self.ctx` — this is the one place the two
             // context types meet, and the progress reporter is per-call state that only
             // the core side receives. `None` when the client sent no progress token.
@@ -649,8 +632,8 @@ fn names_tracker_path(result: &Value) -> bool {
 ///
 /// 1. **Incompleteness.** First any **cut finding array** (`counts.truncated`), named as
 ///    `name[shown of total]` — see [`finding_truncation_summary`] for why the warning
-///    cannot live in the emitting tool's own `hint`. Then `doctor`'s elided rows
-///    ([`elided_rows_summary`]), the checks it did not run ([`not_run_summary`]) and the
+///    cannot live in the emitting tool's own `hint`. Then the checks `doctor` did not run
+///    ([`not_run_summary`]) and the
 ///    checkouts it served from another store than their derived index ([`served_summary`]).
 ///    Then the `doc(get)` body cap
 ///    (`$.overflow.shown_lines`), then any other action's own `$.overflow.hint`. A body large enough to trip the cap also
@@ -684,9 +667,6 @@ fn librarian_compact_summary(inner_name: &str, result: &Value) -> Option<String>
     // Keyed on shape, not tool, so it is inert for artifact-shaped results.
     if let Some(cut) = finding_truncation_summary(result) {
         lines.push(cut);
-    }
-    if let Some(elided) = elided_rows_summary(result) {
-        lines.push(elided);
     }
     if let Some(not_run) = not_run_summary(result) {
         lines.push(not_run);
@@ -861,45 +841,6 @@ fn finding_truncation_summary(result: &Value) -> Option<String> {
     Some(format!(
         "TRUNCATED: {} — absence from a cut list is not evidence.",
         cut.join(", ")
-    ))
-}
-
-/// The same incompleteness signal under `doctor`'s shape: `summary.shown` against
-/// `summary.total`, with no per-array `counts.truncated` map.
-///
-/// Kept separate from [`finding_truncation_summary`] rather than folded into it, because
-/// the two answer different questions. That one reports **which** arrays were cut, from a
-/// map that names them; this one reports **how many** rows a single set lost, from a pair
-/// of totals. Merging them would need a union shape that fits neither and would make each
-/// branch harder to read than the two functions are.
-///
-/// **Latent, not live, and that is the argument for it.** Measured 2026-08-31 on this
-/// repo: `total: 136, shown: 136` — nothing elided, because only 5 `abs_path_outside_
-/// managed_roots` rows existed against a window of 10. Both of `doctor`'s `retain` passes
-/// are deliberate and both can cut. When one does, the envelope will read `violations[N]`
-/// exactly as it does on a complete run, so nothing prompts anyone to look; the bug file
-/// records `417 of 1314` on another machine.
-///
-/// Names the array whose length matches `shown` so the reader knows which set shrank,
-/// falling back to `rows` when no array matches — a wrong name would be worse than none,
-/// and `shown`/`total` alone still carry the finding.
-fn elided_rows_summary(result: &Value) -> Option<String> {
-    let summary = result.get("summary")?.as_object()?;
-    let total = summary.get("total")?.as_u64()?;
-    let shown = summary.get("shown")?.as_u64()?;
-    if shown >= total {
-        return None;
-    }
-
-    let name = result
-        .as_object()
-        .into_iter()
-        .flatten()
-        .find(|(_, v)| v.as_array().is_some_and(|a| a.len() as u64 == shown))
-        .map_or("rows", |(k, _)| k.as_str());
-
-    Some(format!(
-        "TRUNCATED: {name}[{shown} of {total}] — absence from a cut list is not evidence."
     ))
 }
 
@@ -1161,14 +1102,18 @@ fn doc_call_can_write(input: &Value) -> bool {
 /// exists to prevent. See
 /// docs/issues/archive/2026-07-10-librarian-recoverable-error-downcast-never-matches.md.
 ///
-/// `codescout call` (`src/cli/call.rs`) applies it too, so a script sees the body the MCP
-/// caller sees.
+/// `codescout call` (`src/cli/call.rs`) applies it too, so a script sees the body the MCP caller
+/// sees. The refusal's `kind` crosses with it, so a caller of the command-line door (the box
+/// verbs) matches a refusal by class.
 pub(crate) fn bridge_recoverable_error(e: anyhow::Error) -> anyhow::Error {
     match e.downcast::<crate::librarian::tools::LibrarianRecoverableError>() {
-        Ok(lib) => match lib.hint {
-            Some(h) => crate::tools::RecoverableError::with_hint(lib.message, h).into(),
-            None => crate::tools::RecoverableError::new(lib.message).into(),
-        },
+        Ok(lib) => {
+            let bridged = match lib.hint {
+                Some(h) => crate::tools::RecoverableError::with_hint(lib.message, h),
+                None => crate::tools::RecoverableError::new(lib.message),
+            };
+            bridged.with_kind(lib.kind).into()
+        }
         Err(orig) => orig,
     }
 }
@@ -1391,7 +1336,7 @@ mod tests {
             ("status", false),
             ("tracker_design", false),
             ("workspace_state_at", false),
-            ("audit_doc_refs", true),
+            ("audit_doc_refs", false),
             ("legibility_scan", false),
             ("link_scan", false),
             ("doctor", false),
@@ -2280,52 +2225,9 @@ mod tests {
         );
     }
 
-    /// `doctor` elides rows too, by a different mechanism and under a different key:
-    /// `summary.shown` against `summary.total`, with no `counts.truncated` map. Two
-    /// `retain` passes can cut rows — scoped rows belonging to another project, and the
-    /// `abs_path_outside_managed_roots` window (default 10) — and both are deliberate.
-    ///
-    /// It is **latent rather than live** on this corpus: a real run measured
-    /// `total: 136, shown: 136`, because only 5 outside-root rows existed and the window
-    /// is 10. That is precisely why it needs the guard now. When the window does bite the
-    /// envelope will read `violations[N]` exactly as it does today, so there is no moment
-    /// at which anyone is prompted to look — the bug file records `417 of 1314` on another
-    /// machine.
-    #[test]
-    fn compact_summary_names_the_real_total_when_rows_were_elided() {
-        let result = json!({
-            "violations": (0..136).map(|i| json!({ "check": format!("c{i}") })).collect::<Vec<_>>(),
-            "summary": { "total": 1314, "shown": 136, "by_check": { "missing_file": 18 } },
-            "catalog_health": {},
-        });
-
-        let summary = librarian_compact_summary("librarian", &result)
-            .expect("an elided row set is an incompleteness signal and must surface");
-
-        assert!(
-            summary.contains("136 of 1314"),
-            "the shown count is worthless without the total it is a fraction of: {summary}"
-        );
-        // Scoped to the TRUNCATED line, not the whole summary: the generic shape
-        // description appended below it already prints `arrays: violations[136]`, so a
-        // whole-summary `contains` passes whatever this line says. That is the same
-        // vacuous shape the sibling test's exclusion assertion hit, caught the same way
-        // — by a mutation that makes the name lookup miss.
-        let warning = summary
-            .lines()
-            .find(|l| l.contains("TRUNCATED"))
-            .unwrap_or_else(|| panic!("no truncation line at all: {summary}"));
-        assert!(
-            warning.contains("violations["),
-            "the SET that shrank must be named — a report carrying several arrays leaves \
-             the reader unable to tell which one they are seeing a fraction of: {warning}"
-        );
-    }
-
-    /// The sibling direction. `shown == total` is the overwhelmingly common case — the
-    /// live run that motivated this test was one — so a summary that announced itself
-    /// whenever `summary` merely *carried* the two keys would cry wolf on every clean
-    /// report, and the one that mattered would read as routine.
+    /// A complete `doctor` report (every check ran, every row listed) adds no line: a summary that
+    /// announced itself whenever `summary` merely *carried* `shown` and `total` would cry wolf on
+    /// every clean report.
     #[test]
     fn compact_summary_is_silent_when_every_row_was_shown() {
         let result = json!({
@@ -2613,6 +2515,20 @@ mod tests {
             .expect("must downcast to the host RecoverableError route_tool_error looks for");
         assert_eq!(host.message, "artifact not found");
         assert!(host.guidance.is_some(), "hint must map to guidance");
+        assert_eq!(host.kind, None, "an unclassed refusal stays unclassed");
+    }
+
+    /// A classed refusal keeps its class across the bridge, so a box verb on the command-line door
+    /// matches it by kind, never by its words.
+    // mutation: build the host error without `with_kind`.
+    #[test]
+    fn bridge_keeps_the_refusal_kind() {
+        let e = anyhow::Error::new(crate::librarian::tools::doc_ref::hex_refusal("id"));
+        let bridged = bridge_recoverable_error(e);
+        let host = bridged
+            .downcast_ref::<crate::tools::RecoverableError>()
+            .expect("a librarian refusal bridges to the host type");
+        assert_eq!(host.kind, Some(crate::tools::RefusalKind::HexId));
     }
 
     #[test]
@@ -2929,6 +2845,37 @@ mod tests {
             )),
             workspace_override: None,
         }
+    }
+
+    /// A librarian call runs no old-catalog upkeep: the adapter writes no `last_reconcile_at` stamp
+    /// (the throttled GC reconcile is gone from the call path).
+    // mutation: call `gc::maybe_reconcile` before the inner call again.
+    #[tokio::test]
+    async fn a_librarian_call_runs_no_catalog_reconcile() {
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("docs/a.md", "# A\n")]);
+        let core = core_ctx_for_guard(&root).await;
+        let lib_ctx = Arc::new(crate::librarian::tools::testfixture::derived_ctx(
+            crate::librarian::tools::testfixture::plain(&root),
+            &[],
+        ));
+        let adapter = LibrarianAdapter {
+            inner: lib_all_tools()
+                .into_iter()
+                .find(|t| t.name() == "doc")
+                .expect("the `doc` tool must be registered"),
+            ctx: Arc::clone(&lib_ctx),
+        };
+
+        crate::tools::Tool::call(&adapter, json!({ "action": "find" }), &core)
+            .await
+            .unwrap();
+
+        let stamp = crate::librarian::catalog::gc::get_meta(
+            &lib_ctx.catalog.lock().conn,
+            "last_reconcile_at",
+        )
+        .unwrap();
+        assert_eq!(stamp, None, "the call ran the catalog reconcile");
     }
 
     /// E4b2-R10: a librarian call carries the `tool_timeout_secs` of the project it resolves to,
@@ -3330,20 +3277,12 @@ mod tests {
         let desc = schema["properties"]["fix"]["description"]
             .as_str()
             .expect("fix must carry a description");
-        for mode in [
-            "prune_missing",
-            "rehome",
-            "repair_frontmatter_id",
-            "mint_slugs",
-            "export_augmentations",
-        ] {
-            assert!(
-                desc.contains(mode),
-                "`{mode}` must be explained in the fix description, not only listed in \
-                 the enum — the enum names the modes, the description is what says what \
-                 each DOES, and a doctor caller reaches no guide that carries it"
-            );
-        }
+        assert!(
+            desc.contains("export_augmentations") && desc.contains("sidecar"),
+            "`export_augmentations` must be explained in the fix description, not only \
+             listed in the enum — the enum names the mode, the description is what says what \
+             it DOES, and a doctor caller reaches no guide that carries it: {desc}"
+        );
     }
 
     /// The two free functions the door (`codescout call`) uses are the adapter's own

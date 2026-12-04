@@ -617,7 +617,7 @@ async fn a_file_grain_anchor_packs_its_derived_neighbours() {
         id_at(&root, "docs/c.md"),
     ];
 
-    for anchor in ["a".to_string(), id_at(&root, "docs/a.md")] {
+    for anchor in ["a".to_string(), "[[a]]".to_string()] {
         let v = call(&ctx, json!({"anchor_id": anchor, "max_tokens": 5000}))
             .await
             .unwrap();

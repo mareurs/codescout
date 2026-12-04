@@ -8,7 +8,7 @@ use codescout::librarian::{
     current_project::CurrentProject,
     derived_vectors::{DerivedVector, DerivedVectorStore, DerivedVectorsFactory, DistanceMetric},
     embedding::EmbeddingService,
-    tools::{reindex, TempGuardEnv, ToolContext},
+    tools::{reindex, ToolContext},
     workspace::{Root, WorkspaceConfig},
 };
 use codescout_embed::Embedder;
@@ -204,7 +204,6 @@ async fn assert_reindex_concurrency(set_to: Option<usize>, expected_peak: usize)
             umbrella: None,
         })),
         lsp: codescout::lsp::MockLspProvider::with_client(codescout::lsp::MockLspClient::default()),
-        temp_guard: TempGuardEnv::from_env(),
         progress: None,
         tool_timeout_secs: codescout::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
         write_lock_timeout_secs: codescout::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,

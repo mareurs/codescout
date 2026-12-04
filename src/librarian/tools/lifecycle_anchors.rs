@@ -87,7 +87,7 @@ fn ensure_box_anchors(root: Option<&Path>, rel_path: &str, kind: &str) -> Result
 /// repair it (each starts from the parsed entry).
 pub async fn write_anchors(ctx: &ToolContext, doc: &str, anchors: &[Anchor]) -> Result<Value> {
     let project = derived_checkout_for_write(ctx)?;
-    let target = resolve_for_write(ctx, project, "id", doc).await?;
+    let target = resolve_for_write(project, "id", doc).await?;
     write_derived(ctx, target, anchors)
 }
 
@@ -144,11 +144,7 @@ fn write_derived(ctx: &ToolContext, target: WriteTarget, anchors: &[Anchor]) -> 
     })?;
     // A leaf link and a path outside the repository are refused here.
     crate::librarian::util::write_catalogued_file(&roots, &target.abs_path, &text)?;
-    let mut out = json!({"key": target.key, "rel_path": target.rel_path, "anchors": anchors.len()});
-    if target.key.is_none() {
-        out["id"] = json!(target.old_id);
-    }
-    Ok(out)
+    Ok(json!({"key": target.key, "rel_path": target.rel_path, "anchors": anchors.len()}))
 }
 
 #[cfg(test)]
@@ -497,11 +493,7 @@ mod tests {
         let (_tmp, root) = opted_in(&as_refs(&files));
         let ctx = derived_ctx(plain(&root), &[]);
 
-        for handle in [
-            KEY.to_string(),
-            format!("[[{KEY}]]"),
-            id_at(&root, DECISION),
-        ] {
+        for handle in [KEY.to_string(), format!("[[{KEY}]]")] {
             // Each round starts from a file with no anchors.
             std::fs::write(root.join(DECISION), entry("decision", "")).unwrap();
             let done = write_anchors(&ctx, &handle, &anchors())
@@ -536,10 +528,6 @@ mod tests {
         let files: Vec<(&str, &str)> =
             vec![(README, LEDGER), (DECISION, &decision), (FINDING, &finding)];
         let (_tmp, root, ctx) = crate::librarian::tools::testfixture::mixed_umbrella(&files);
-        assert!(
-            crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &root),
-            "precondition: a checkout whose old rows are kept"
-        );
         let (mine, other) = (stale_row(&root, DECISION), stale_row(&root, FINDING));
         for row in [&mine, &other] {
             artifact::upsert(&ctx.catalog.lock(), row).unwrap();
@@ -616,7 +604,7 @@ mod tests {
         };
         let before = tables(&ctx);
 
-        for handle in [KEY.to_string(), id_at(&main, DECISION)] {
+        for handle in [KEY.to_string(), format!("[[{KEY}]]")] {
             std::fs::write(wt.join(DECISION), entry("decision", "")).unwrap();
             let done = write_anchors(&ctx, &handle, &anchors())
                 .await
@@ -752,9 +740,8 @@ mod tests {
 
         let msg = format!("{err:#}");
         assert!(
-            msg.contains(&crate::librarian::tools::doc_ref::outside_key_space_where_instead())
-                && !msg.contains("workspace="),
-            "the not-indexed remedy, with no workspace= remedy: {msg}"
+            msg.contains("is a 16-hex id, which names no document"),
+            "the hex refusal: {msg}"
         );
         assert_eq!(read(&root, kept_out), before, "the file is unchanged");
         assert_eq!(

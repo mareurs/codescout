@@ -646,34 +646,33 @@ parameter of `link_scan`.
 
 The report reads the edges of the index:
 
-- `dangling`: `unknown_key` and `undefined_token` edges, and 16-hex ids that a
-  non-empty old catalog does not hold (`counts.dangling_dead_ids` gives their share);
+- `dangling`: `unknown_key` and `undefined_token` edges;
 - `ambiguous`: `ambiguous_token` and `key_collision` edges;
 - `cross_repo`: `[[repo/key]]` citations;
 - `malformed`: citations the grammar refuses.
 
 Each finding names its citing document by `key` and `rel_path`. `legacy_forms` counts
-the citation forms the grammar does not take: `hex_id` (a 16-hex id the old catalog
-holds; `cite_as` gives its `[[key]]` where one document holds that key), `dead_id`,
-`path_link` (a Markdown link to a document of the index), `stem_token`
-(`<stem>:TOKEN`) and `double_qualified` (`<a>:<b>:TOKEN`). An empty or unreadable old
-catalog calls no id dead.
+the citation forms the grammar does not take: `hex_id` (any 16-hex id but the document's
+own; `cite_as` gives the `[[key]]` of the document of this checkout whose path the id is
+the hash of, where one document holds that key), `path_link` (a Markdown link to a
+document of the index), `stem_token` (`<stem>:TOKEN`) and `double_qualified`
+(`<a>:<b>:TOKEN`). No 16-hex id is called dead.
 
 The old report's fields for writing are not given: `edges_missing`, `edges_stale`,
 `edges_added`, `edges_pruned` and `prefix_conflicts`. Do not compare `counts.dangling`
 across a run before and a run after the repository opted in: the two count different
-things. Both count a dead 16-hex id; the old scanner also counts a bare token whose prefix
-is known but that no document defines, and with an empty catalog every 16-hex id, while
-here a bare token is never dangling and an empty catalog calls no id dead.
+things. The old scanner counts a bare token whose prefix is known but that no document
+defines, and every 16-hex id its catalog does not hold; here a bare token is never
+dangling and no 16-hex id is.
 
 ### Hex ids in `audit_doc_refs`
 
-On a repository that has opted in, a 16-hex id is the old identity of a document. When
-the old catalog holds it, or the old catalog is empty or cannot be read, the finding is
+On a repository that has opted in, a 16-hex id is the old identity of a document: a hash
+of its absolute path. Every 16-hex citation but the citing document's own id is
 `legacy_id` at `Low`: `--fail-on` does not count it, and the tracker opens no issue for
-it. Its `notes` give the `[[key]]` to cite where the document has a key. An id that a
-non-empty old catalog does not hold stays `artifact_missing` at `High`. A document that
-quotes its own id is not a finding.
+it. Its `notes` give the `[[key]]` to cite where the id is the hash of the path of a
+document of this checkout that holds its key alone. No 16-hex id is called dead. A
+document that quotes its own id is not a finding.
 
 ### Links in `doc(get)`
 
@@ -706,8 +705,8 @@ the call. `move` renames the document's file and rewrites the citations of its k
 `rekey_prefix` rewrites the ledger and its declared sidecar: neither reads or writes an
 old-catalog row.
 (`codescout box new` copies the scripts of its template first and removes the copy when the
-door refuses.) `delete` of a document whose file is gone drops its old-catalog row at that
-path, and is refused when there is none.
+door refuses.) `delete` of a committed document whose file is already gone answers that nothing
+is left to delete.
 
 `doc(create)` writes the new file in the session's own checkout: from a linked worktree that is
 the worktree's folder, and the main checkout's files and rows are not touched. It answers
@@ -734,8 +733,8 @@ checkout's file is a plain document.
 
 No `doc` write makes an old-catalog row: not `create`, `update`, `link`,
 `append_entry`, `event_create` or `delete`, in a worktree too. `delete` removes the file and
-nothing else: no old-catalog row, event, link or vector goes. A `delete` of a document whose file
-is already gone is the repair above, and drops the old-catalog row. A body write records no
+nothing else: no old-catalog row, event, link or vector goes. A `delete` of a committed document
+whose file is already gone answers that nothing is left to delete. A body write records no
 `field_patch` event. `append_entry` allocates its id from the file. `update` checks an
 entry-prefix claim against the documents of its checkout's index, in a worktree too. A `params`
 write is refused in every checkout. Every `doc` write on an opted-in checkout holds the checkout

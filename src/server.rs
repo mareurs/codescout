@@ -5308,21 +5308,19 @@ mod tests {
                         .call(
                             json!({
                                 "action":"create","kind":"spec","title":"Runtime probe",
-                                "rel_path":"docs/runtime-probe.md","body":original
+                                "rel_path":"docs/runtime-doc-probe.md","body":original
                             }),
                             &ctx,
                         )
                         .await
                         .unwrap();
-                    // A derived create names the document by its key.
-                    let id = seeded["id"]
-                        .as_str()
-                        .or(seeded["key"].as_str())
-                        .expect("creation must return an id or a key");
+                    // A derived create names the document by its key, one no other file holds (the
+                    // memory arm's private topic has the key `runtime-probe`).
+                    let id = seeded["key"].as_str().expect("creation must return a key");
                     (
                         json!({"action":"update","id":id,"patch":{"body":"tiny"}}),
                         json!({"action":"update","id":id,"patch":{"body":original.replace("original", "modified")}}),
-                        Some(root.join("docs/runtime-probe.md")),
+                        Some(root.join("docs/runtime-doc-probe.md")),
                     )
                 }
                 _ => panic!("content-bearing tool {name} has no runtime shrink fixture"),
@@ -5527,8 +5525,7 @@ mod tests {
     /// because it would have red against `symbols` — code that batch did not touch —
     /// rather than against a regression. `read_file`'s `offset`/`limit` say
     /// "Native-Read-style alias" and are still deliberately not matched: they are a
-    /// second calling convention, not a rename, and remain advertised on purpose. So is
-    /// `librarian.old_root`'s "Preferred alias of root", which carries no open paren.
+    /// second calling convention, not a rename, and remain advertised on purpose.
     ///
     /// **Uncovered residue, named rather than silently left:** a schema-only alias
     /// resolved inside `call()` and never declared via `param_aliases()` reds nothing
@@ -5569,7 +5566,7 @@ mod tests {
     /// `read_file.output_id` description (`git log -p -S '"output_id"' --
     /// src/tools/read_file.rs`) for the `"Alias for "` arm, and the exact deleted
     /// `symbols.name` description for the parenthetical arm. Negatives: `read_file`'s
-    /// LIVE `limit` description and `librarian`'s LIVE `old_root` description — both
+    /// LIVE `limit` description and a former `librarian.old_root` description — both
     /// contain the word "alias" and neither is this prose form, which is the
     /// discriminating case a blind `contains("alias")` would get wrong.
     #[test]
@@ -6584,7 +6581,7 @@ mod tests {
     /// measured audit keeps has its own guard: `augment_schema_does_not_restate_the_merge_rule_per_field`
     /// and `injected_workspace_description_keeps_the_routing_clause`.
     // cap-class: NOT_A_CAP — test-only ratchet on the advertised tool surface; it bounds no runtime path
-    const TOOL_SURFACE_CHAR_BUDGET: usize = 44_710;
+    const TOOL_SURFACE_CHAR_BUDGET: usize = 42_950;
 
     #[tokio::test]
     async fn tool_surface_under_budget() {
@@ -12985,7 +12982,7 @@ mod tests {
         let (_dir, server) = make_server().await;
 
         // Each tool's CLOSED read set — the only actions permitted to classify as
-        // reads WHEN CALLED BARE. `link_scan`, `doctor` and `audit_log` are here
+        // reads WHEN CALLED BARE. `link_scan`, `doctor`, `audit_log` and `audit_doc_refs` are here
         // because their flagless forms read; each also has a write form, and both
         // polarities are asserted below. An entry here is therefore not a claim
         // that the action never writes — only that its no-argument call does not.
@@ -12997,7 +12994,8 @@ mod tests {
                     "context",
                     "tracker_design",
                     "workspace_state_at",
-                    // Reads one `catalog_meta` row and resolves each holder's
+                    // Reads the progress rows of the checkout's vectors sidecar and resolves
+                    // each holder's
                     // liveness. Writing nothing is necessary but not the reason
                     // it is here: `status` answers "is a reindex running?", and a
                     // running reindex HOLDS the cross-process write lock — so
@@ -13009,6 +13007,7 @@ mod tests {
                     "link_scan",
                     "doctor",
                     "audit_log",
+                    "audit_doc_refs",
                 ],
             ),
         ];
@@ -13070,17 +13069,16 @@ mod tests {
         // structurally cannot reach, and the half that stops the read sets above
         // from reading as "these actions never write".
         //
-        // The defaults are NOT uniform, and that is the trap: audit_doc_refs
-        // WRITES unless a flag says otherwise, while link_scan, doctor and
-        // audit_log READ unless a flag says otherwise, and legibility_scan
-        // never writes (an explicit write=true is refused). Copying one
+        // The polarities are not all the same: link_scan, doctor and audit_log READ unless a
+        // flag says otherwise, and legibility_scan and audit_doc_refs never write (an explicit
+        // write=true or emit_tracker=true is no write). Copying one
         // arm's polarity onto another inverts a guard silently, so each is pinned
         // in both directions rather than by family.
         if server.tools.iter().any(|t| t.name() == "librarian") {
             let w = |v: Value| server.is_write_call("librarian", &v);
-            assert!(w(json!({"action": "audit_doc_refs"})));
+            assert!(!w(json!({"action": "audit_doc_refs"})));
             assert!(!w(
-                json!({"action": "audit_doc_refs", "emit_tracker": false})
+                json!({"action": "audit_doc_refs", "emit_tracker": true})
             ));
             assert!(!w(json!({"action": "legibility_scan"})));
             assert!(!w(json!({"action": "legibility_scan", "write": true})));
@@ -13092,9 +13090,11 @@ mod tests {
             // the other: `export` appends to the committed shard, `confirm` (with
             // prune_before_ms) runs DELETE FROM catalog_audit.
             assert!(!w(json!({"action": "doctor"})));
-            assert!(w(json!({"action": "doctor", "fix": "prune_missing"})));
             assert!(w(
-                json!({"action": "doctor", "fix": "prune_missing", "confirm": true})
+                json!({"action": "doctor", "fix": "export_augmentations"})
+            ));
+            assert!(w(
+                json!({"action": "doctor", "fix": "export_augmentations", "confirm": true})
             ));
             assert!(!w(json!({"action": "audit_log"})));
             assert!(w(json!({"action": "audit_log", "export": true})));
@@ -13300,8 +13300,8 @@ mod tests {
             ("state_at", "supply exactly one of `commit` or `timestamp`"),
             ("rekey_prefix", "has not opted in to the derived index"),
             ("link", "has not opted in to the derived index"),
-            ("graph", "is not in this checkout's derived index"),
-            ("event_list", "is not in this checkout's derived index"),
+            ("graph", "is a 16-hex id, which names no document"),
+            ("event_list", "is a 16-hex id, which names no document"),
             ("augment", "has not opted in to the derived index"),
         ];
         let (_dir, server) = make_server().await;
@@ -13583,9 +13583,7 @@ pub(crate) mod test_support {
         make_server_in_root_with(None, None, true, false).await
     }
 
-    /// [`make_opted_in_server`] in an umbrella with a member that has not opted in, so the
-    /// checkout's old-catalog rows are kept: a `doc(create)` rows its file, which the row-based
-    /// verbs (`move`) need.
+    /// [`make_opted_in_server`] in an umbrella with a member that has no git repository.
     pub(crate) async fn make_rowed_server() -> (tempfile::TempDir, CodeScoutServer) {
         make_server_in_root_with(None, None, true, true).await
     }
@@ -13594,7 +13592,7 @@ pub(crate) mod test_support {
         project_toml: Option<&str>,
         root_name: Option<&str>,
         opted_in: bool,
-        rows_kept: bool,
+        in_umbrella: bool,
     ) -> (tempfile::TempDir, CodeScoutServer) {
         let dir = tempdir().unwrap();
         let root = match root_name {
@@ -13615,8 +13613,8 @@ pub(crate) mod test_support {
         let ws_path = codescout_dir.join("librarian-workspace.toml");
         std::fs::write(
             &ws_path,
-            if rows_kept {
-                rows_kept_workspace(&root)
+            if in_umbrella {
+                workspace_with_a_missing_member(&root)
             } else {
                 String::new()
             },
@@ -13642,9 +13640,8 @@ pub(crate) mod test_support {
     }
 
     /// The workspace file of an umbrella `u` over the checkout at `root` and a second member that
-    /// has no git repository (a path that does not exist), so the checkout's old-catalog rows are
-    /// kept (`old_rows_maintained`: a member with no repository keeps them, E6b-R18).
-    pub(crate) fn rows_kept_workspace(root: &std::path::Path) -> String {
+    /// has no git repository (a path that does not exist).
+    pub(crate) fn workspace_with_a_missing_member(root: &std::path::Path) -> String {
         format!(
             "[[umbrella]]\nname = \"u\"\nmembers = [{:?}, \"/no-such-member-of-an-umbrella\"]\n",
             root.display().to_string()
@@ -13841,9 +13838,8 @@ mod guide_hint_tests {
         (dir, server)
     }
 
-    /// [`make_server`] over an opted-in checkout in an umbrella with a member that has not opted
-    /// in, so the checkout's old-catalog rows are kept: a `doc(create)` rows its file, which
-    /// `doc(move)` needs (E7c-1).
+    /// [`make_server`] over an opted-in checkout in an umbrella with a member that has no git
+    /// repository.
     async fn make_keyed_rowed_server() -> (tempfile::TempDir, CodeScoutServer) {
         let dir = tempfile::Builder::new().prefix(".tmp").tempdir().unwrap();
         opt_in(dir.path());
@@ -13851,7 +13847,7 @@ mod guide_hint_tests {
         let ws_path = dir.path().join("librarian-workspace.toml");
         std::fs::write(
             &ws_path,
-            crate::server::test_support::rows_kept_workspace(dir.path()),
+            crate::server::test_support::workspace_with_a_missing_member(dir.path()),
         )
         .unwrap();
         let env = ServerEnv {
@@ -15592,12 +15588,12 @@ mod guide_hint_tests {
         // doc(action="augment") is classed a write (it has no read form), though the call is
         // refused with the line that names the sidecar file.
         assert!(server.is_write_call("doc", &json!({"action": "augment", "id": "x"})));
-        // librarian: reindex + (default) audit_doc_refs write; the rest read.
+        // librarian: reindex writes; the rest read, audit_doc_refs whatever its arguments.
         assert!(server.is_write_call("librarian", &json!({"action": "reindex"})));
-        assert!(server.is_write_call("librarian", &json!({"action": "audit_doc_refs"})));
+        assert!(!server.is_write_call("librarian", &json!({"action": "audit_doc_refs"})));
         assert!(!server.is_write_call(
             "librarian",
-            &json!({"action": "audit_doc_refs", "emit_tracker": false})
+            &json!({"action": "audit_doc_refs", "emit_tracker": true})
         ));
         assert!(!server.is_write_call("librarian", &json!({"action": "context"})));
         assert!(!server.is_write_call("librarian", &json!({"action": "doctor"})));
@@ -17418,9 +17414,8 @@ mod guide_hint_tests {
         (dir, server)
     }
 
-    /// [`gate_server`] over an opted-in checkout in an umbrella with a member that has not opted
-    /// in, so the checkout's old-catalog rows are kept: a `doc(create)` rows its file, which
-    /// `doc(move)` needs (E7c-1).
+    /// [`gate_server`] over an opted-in checkout in an umbrella with a member that has no git
+    /// repository.
     async fn gate_server_rowed() -> (tempfile::TempDir, CodeScoutServer) {
         let dir = tempfile::tempdir().unwrap();
         opt_in(dir.path());
@@ -17428,7 +17423,7 @@ mod guide_hint_tests {
         let librarian = crate::server::test_support::librarian_env(dir.path());
         std::fs::write(
             dir.path().join("librarian-workspace.toml"),
-            crate::server::test_support::rows_kept_workspace(dir.path()),
+            crate::server::test_support::workspace_with_a_missing_member(dir.path()),
         )
         .unwrap();
         let env = ServerEnv {
@@ -19197,17 +19192,14 @@ mod guide_hint_tests {
 
     #[tokio::test]
     async fn an_unmatched_shape_receives_the_preamble_not_the_whole_topic() {
-        // Rows are kept: `state_at` reads the old catalog's history of a row.
         let (_dir, server) = make_keyed_rowed_server().await;
         // `state_at` is a real, low-volume action that genuinely succeeds
-        // against a real artifact id; Task 6 declares nothing for it (`state_at` is an
-        // undeclared action on `artifact`, and needs only one artifact plus a bare
-        // timestamp, since a missing `commit`/`timestamp` short-circuits before the
+        // against a real document; Task 6 declares nothing for it (`state_at` is an
+        // undeclared action on `artifact`, and needs only one document, named by its key, plus a
+        // bare timestamp, since a missing `commit`/`timestamp` short-circuits before the
         // guide logic runs).
         create_tracker(&server, "docs/trackers/fixture-c.md").await;
-        let id = crate::librarian::ids::artifact_id_from_abs(
-            &_dir.path().join("docs/trackers/fixture-c.md"),
-        );
+        let id = "fixture-c";
         // The checkout is a git repository, and `state_at` reads the document's history: commit it.
         let root = _dir.path();
         crate::librarian::derived::testkit::git(root, &["add", "-A"]);

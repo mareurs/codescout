@@ -116,7 +116,7 @@ git rebase master
 #    Verify doc refs still resolve — bug-file Resume sections cite paths that
 #    src refactors may have moved (F-1 friction, multiple datapoints).
 #    Run from any active project:
-#      mcp call codescout librarian '{"action":"audit_doc_refs","emit_tracker":true}'
+#      mcp call codescout librarian '{"action":"audit_doc_refs"}'
 #    Inspect findings JSON. Per-finding actions:
 #      - verdict=missing, severity=high → real drift; fix the doc OR archive the bug
 #      - verdict=ambiguous_basename → doc cites a basename matching multiple files;
@@ -323,7 +323,7 @@ git status --short
 #      - each new subsystem page carries the unreleased-cohort callout. These
 #        STAY through the merge and come off at release (step 1b of the Release
 #        Cycle above) — master is not crates.io.
-mcp call codescout librarian '{"action":"audit_doc_refs","emit_tracker":true}'
+mcp call codescout librarian '{"action":"audit_doc_refs"}'
 #    Then re-run it against a fresh clone before trusting the result — see
 #    "Run the audit against a fresh clone" under Standard Ship Sequence for why a
 #    local green can be blind to a whole class of finding.

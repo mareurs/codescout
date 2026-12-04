@@ -58,14 +58,10 @@ fn catalog_row(ctx: &ToolContext, path: &Path) -> String {
     id
 }
 
-/// The refusal of a hex id whose row lies below a link out of the repository: the path is this
-/// checkout's own and the index holds no document for it, so the text names a key and no other
-/// checkout.
-fn not_indexed_refusal(id: &str) -> String {
-    crate::librarian::tools::doc_ref::hex_not_in_index_refusal(
-        id,
-        crate::librarian::tools::doc_ref::HEX_FILE_NOT_INDEXED_WHERE_INSTEAD,
-    )
+/// The refusal of a hex id whose row lies below a link out of the repository: every 16-hex id is
+/// refused with the one hex refusal (H1), before the index or the file is touched.
+fn not_indexed_refusal(_id: &str) -> String {
+    crate::librarian::tools::doc_ref::hex_refusal("id").message
 }
 
 /// A context over the opted-in checkout at `root` (a path, possibly reached through a link), its old
@@ -218,13 +214,13 @@ async fn doc_delete_force_refuses_a_leaf_link_and_leaves_it_and_its_target() {
     std::fs::remove_file(&link).unwrap();
     std::os::unix::fs::symlink(&victim, &link).unwrap();
 
-    // By key the index holds no such document; by the id of its old row the file is named as a link.
+    // By key the index holds no such document; the id of its old row is a hex id, refused (H1).
     for (id, refusal) in [
         (
             "outward".to_string(),
             "no committed or working-tree document of this checkout has the key `outward`",
         ),
-        (hex.clone(), "is a link or a file that is not UTF-8"),
+        (hex.clone(), "is a 16-hex id, which names no document"),
     ] {
         let err = delete::call(&ctx, json!({"id": id, "force": true}))
             .await
@@ -583,7 +579,7 @@ async fn doc_augment_refuses_before_the_upsert_when_the_artifact_lives_behind_a_
             "{handle}: {err:?}"
         );
         assert!(
-            msg(&err).contains("not in this checkout's derived index")
+            msg(&err).contains("is a 16-hex id, which names no document")
                 || msg(&err).contains("has the key `t`"),
             "{handle}: the resolver's refusal: {}",
             msg(&err)
@@ -1512,10 +1508,7 @@ mod door_table {
         let mvd = mv::call(&ctx, json!({"id": id, "new_rel_path": "moved.md"})).await;
 
         let e = mvd.expect_err("move must refuse");
-        let want = format!(
-            "`id`: the document with id `{id}` is not in this checkout's derived index: the file at \
-             its path may be deleted, git-ignored or behind a link out of the repository"
-        );
+        let want = crate::librarian::tools::doc_ref::hex_refusal("id").message;
         assert!(
             msg(&e).starts_with(&want),
             "the refusal is the resolver's, not the opt-in guard's: {}",
@@ -1847,7 +1840,7 @@ mod door_table {
 
         let e = mvd.expect_err("move must refuse");
         assert!(
-            msg(&e).contains("derived index"),
+            msg(&e).contains("is a 16-hex id"),
             "the refusal is the resolver's, not the opt-in guard's: {}",
             msg(&e)
         );
@@ -2296,6 +2289,6 @@ mod door_table {
             "{}",
             msg(&e)
         );
-        assert!(msg(&e).contains("derived index"), "{}", msg(&e));
+        assert!(msg(&e).contains("is a 16-hex id"), "{}", msg(&e));
     }
 }

@@ -174,9 +174,10 @@ struct KeyRewrite {
 /// rewritten.
 ///
 /// **A key is not unique** (`rel_path_for` is not injective). The rewrite is withheld, with the
-/// reason, when another document still holds the old key (its citers name THAT document and are
-/// right as they stand) or already holds the new one (every converted citation would become
-/// ambiguous). The two paths of the move itself are not "another document".
+/// reason, when another document already holds the new key (every converted citation would become
+/// ambiguous). The old key cannot be held by another document: the move resolved it to one (K2);
+/// another listed file with it is a link or a file that is not UTF-8, which no citation reaches.
+/// The two paths of the move itself are not "another document".
 ///
 /// **Candidates are every markdown file of the checkout that lies in the key space**, whatever its
 /// name: a file whose name is no valid key holds no key but can still cite one. A committed entry
@@ -192,7 +193,7 @@ struct KeyRewrite {
 /// qualified with a repository name is not touched.
 ///
 /// Each rewritten file's old-catalog row, where one exists, keeps its old `file_sha256`: no
-/// reindex rewrites it (`doctor` reports `row_behind_file` for it).
+/// reindex rewrites it.
 fn rewrite_key_citations(
     roots: &[std::path::PathBuf],
     root: &std::path::Path,
@@ -282,14 +283,10 @@ fn rewrite_key_citations(
         {
             continue;
         }
+        // Another listed file with the old key is no document of the index: the move resolved the
+        // old key to one document (K2), so it is a link or a file that is not UTF-8, which no
+        // citation resolves to. It withholds nothing.
         match key_of(path) {
-            Ok(k) if k.as_str() == old => {
-                out.skipped = Some(format!(
-                    "the old key `{old}` still names `{path}`, so `[[{old}]]` citations resolve \
-                     there and none was rewritten"
-                ));
-                return out;
-            }
             Ok(k) if k.as_str() == new => {
                 out.skipped = Some(format!(
                     "the new key `{new}` already names `{path}`, so a citation re-pointed to it \
@@ -431,7 +428,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     }
 
     let project = super::derived_checkout_for_write(ctx)?;
-    let target = super::write_target::resolve_for_write(ctx, project, "id", &a.id).await?;
+    let target = super::write_target::resolve_for_write(project, "id", &a.id).await?;
 
     // `new_rel_path` is relative to the repository root, the same root the index's `rel_path` is.
     let root_path = project.git_root.clone();
@@ -673,92 +670,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                        undoes the archive without reporting anything.",
         "moved": true
     }))
-}
-
-/// Rewrite a file's frontmatter `id:` to `new_id` (the row's id), and return the file's
-/// post-repair content. `doctor`'s `fix=repair_frontmatter_id` is the caller; `doc(move)` leaves
-/// the frontmatter alone.
-///
-/// **Only a present 16-hex CATALOG id is rewritten**, and both halves of that matter.
-/// A file carrying no `id:` is not asserting anything false, and
-/// `frontmatter::rewrite_frontmatter_normalizing` would *insert* a block rather than
-/// skip — stamping an `id:` is exactly what subjects a file to the librarian guard, so
-/// repairing a prose tracker like `docs/trackers/archive/skill-frictions.md` would quietly make
-/// `edit_file` refuse the workflow CLAUDE.md documents for it.
-///
-/// A file carrying a value that is *not* a catalog id — `id: ADR-{NUMBER}` in a template,
-/// a hand-written slug — is the **same harm reached by a different route**, and the gate
-/// missed it until 2026-08-18 because it tested "is there an `id:` value?" rather than "is
-/// there a catalog id?". Splicing such a value to a 16-hex id destroys the placeholder AND
-/// newly guards every copy of the template, since `is_librarian_id` is false for it today.
-/// Reproduced before the fix by
-/// `doctor::tests::repair_frontmatter_id_never_rewrites_a_value_that_was_never_a_catalog_id`.
-/// The skip is silent here, as befits a best-effort step; `doctor` reports the
-/// condition as `frontmatter_id_is_not_a_catalog_id`.
-///
-/// **Best-effort for the PARSE, an error for the WRITE.** Unparseable frontmatter is logged and the
-/// original content returned (the file is left exactly as it was). A failure to READ or WRITE is
-/// returned as an error: `doctor`'s `repair_frontmatter_id` fix reports it as failed.
-///
-/// BL-23 / `docs/issues/archive/2026-08-16-a-moved-artifacts-frontmatter-asserts-its-pre-move-id.md`
-pub(super) fn repair_frontmatter_id(
-    roots: &[std::path::PathBuf],
-    path: &std::path::Path,
-    new_id: &str,
-    already_read: Option<String>,
-) -> anyhow::Result<String> {
-    let content = match already_read {
-        Some(c) => c,
-        // The repair rewrites the file, so the write door's refusal comes before the read.
-        None => crate::librarian::read_door::ReadDoor::new(roots.to_vec())
-            .text_for_write(path)
-            .map_err(crate::librarian::read_door::ReadError::into_anyhow)?,
-    };
-
-    // READ through the parser — it is authoritative about what YAML actually sees,
-    // including quoting and type coercion. WRITE through a line splice: re-emitting
-    // the block would reformat every other key, and a `{Placeholder}` would stop
-    // being one. BL-34.
-    let needs_repair = match crate::librarian::frontmatter::parse(&content) {
-        Ok((Some(fm), _)) => fm
-            .id
-            .as_deref()
-            .is_some_and(|id| id != new_id && crate::util::librarian_guard::is_librarian_id(id)),
-        Ok((None, _)) => false,
-        Err(err) => {
-            tracing::warn!(
-                "repair_frontmatter_id: frontmatter unparseable at {}, leaving its id alone: {err:#}",
-                path.display()
-            );
-            false
-        }
-    };
-    if !needs_repair {
-        return Ok(content);
-    }
-
-    match crate::librarian::frontmatter::replace_scalar_line(&content, "id", new_id) {
-        Some(rewritten) => {
-            // A link is NOT repaired: a write here would follow it to whatever it points at,
-            // possibly a file outside the repository whose `id:` it would overwrite (measured
-            // 2026-10-17 on a catalogued outward link). `write_catalogued_file`'s leaf rule
-            // refuses it, and that refusal is RETURNED, not swallowed: `doctor` lists it as
-            // failed, and the stale `id:` stays `frontmatter_id_mismatch`.
-            crate::librarian::util::write_catalogued_file(roots, path, &rewritten)?;
-            Ok(rewritten)
-        }
-        // The parser found an id the line scan could not: a shape neither anticipated
-        // (a folded or flow-mapped `id`, say). Leave the file alone rather than fall
-        // back to a whole-block rewrite.
-        None => {
-            tracing::warn!(
-                "repair_frontmatter_id: frontmatter declares an id at {} that is not on a plain `id:` line \
-                 — left unrepaired",
-                path.display()
-            );
-            Ok(content)
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1389,17 +1300,17 @@ mod tests {
         let local = format!("{box_dir}/.hidden/2026-01-01-k/local.md");
         write_citer(&tmp, &notes, "See [[2026-09-13-example-bug]].\n");
         write_citer(&tmp, &local, "See [[2026-09-13-example-bug]].\n");
+        // A capture of the box named like the key: no document of the index (a box support path),
+        // so it neither blocks the move by key nor withholds the rewrite.
         write_citer(
             &tmp,
             &format!("{box_dir}/files/2026-01-01-k/2026-09-13-example-bug.md"),
             "A capture named like the key.\n",
         );
 
-        // The capture named like the key holds that key in the index too, so the key names two
-        // documents: the 16-hex id of the old catalog's row names the one to move.
         let result = move_to(
             &ctx,
-            "aabbccdd11223399",
+            "2026-09-13-example-bug",
             "docs/issues/archive/2026-09-13-renamed-bug.md",
         )
         .await;
@@ -1475,41 +1386,6 @@ mod tests {
                 "path": "docs/issues/archive/2026-09-13-renamed-bug.md",
                 "count": 1
             }]),
-        );
-    }
-
-    /// Keys are not unique (`rel_path_for` is not injective). When another document still holds the
-    /// old key, `[[oldkey]]` names THAT document and the citers are right as they stand, so a
-    /// rewrite would redirect them to the wrong file. The move says why it withheld the rewrite.
-    #[tokio::test]
-    async fn a_key_another_document_still_holds_is_not_rewritten() {
-        let (tmp, ctx) = cleared_fixture().await;
-        write_citer(&tmp, "docs/other/2026-09-13-example-bug.md", "# Other\n");
-        let text = "See [[2026-09-13-example-bug]].\n";
-        write_citer(&tmp, "docs/a.md", text);
-
-        // Two documents hold the key, so the key names neither: the 16-hex id of the old catalog's
-        // row (its path is the document's) names the one to move.
-        let result = move_to(
-            &ctx,
-            "aabbccdd11223399",
-            "docs/issues/archive/2026-09-13-renamed-bug.md",
-        )
-        .await;
-
-        assert_eq!(result["key_changed"], true);
-        assert_eq!(
-            read_rel(&tmp, "docs/a.md"),
-            text,
-            "the old key still names another document, so its citers are not ours to redirect"
-        );
-        assert_eq!(result["key_citations_rewritten"], serde_json::json!([]));
-        let why = result["key_rewrite_skipped"]
-            .as_str()
-            .unwrap_or_else(|| panic!("a withheld rewrite must say why: {result}"));
-        assert!(
-            why.contains("2026-09-13-example-bug") && why.contains("docs/other/"),
-            "the reason must name the key and the document that holds it: {why}"
         );
     }
 
@@ -2433,7 +2309,7 @@ mod tests {
         );
         let text = format!("{err:#}");
         assert!(
-            text.contains("`id`") && text.contains("derived index"),
+            text.contains("`id`") && text.contains("is a 16-hex id"),
             "{text}"
         );
         assert!(tmp.path().join("docs/trackers/foo.md").exists());

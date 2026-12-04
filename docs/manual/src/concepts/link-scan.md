@@ -21,11 +21,11 @@ Each finding names its citing document by `key` and `rel_path`, with the `line`,
 
 | Array | Edge kinds it reads |
 |---|---|
-| `dangling` | `unknown_key`, `undefined_token`, and a 16-hex id the old catalog does not hold (`dead_id`) |
+| `dangling` | `unknown_key`, `undefined_token` |
 | `ambiguous` | `ambiguous_token`, `key_collision` |
 | `cross_repo` | `cross_repo` |
 | `malformed` | `malformed` |
-| `legacy_forms` | per form: `hex_id`, `dead_id`, `path_link`, `stem_token`, `double_qualified`, each item with the grammar form to use (`cite_as`) where the form names a keyed document |
+| `legacy_forms` | per form: `hex_id`, `path_link`, `stem_token`, `double_qualified`, each item with the grammar form to use (`cite_as`) where the form names a keyed document; a `hex_id` names the document of this checkout whose path it is the hash of |
 
 `counts` gives each total, `by_kind` (every citation the index holds, by edge kind) and
 `truncated` per array. Each array carries up to 50 findings: page with

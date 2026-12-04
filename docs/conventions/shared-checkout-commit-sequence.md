@@ -227,11 +227,6 @@ of the region. HEAD serves when their change is uncommitted on top of it. **If t
 overlap yours in the same lines, this is a merge and not a split** — wait, or ask them, and do
 not reach for this.
 
-**One guard will decline, and that is correct behaviour rather than a failure.**
-`dead-artifact-ids` prints `NOT CHECKED — staged bytes differ from the worktree … It declines
-rather than guessing. Passing open.` It is the only guard in the chain that can see the split at
-all. Note what you are accepting: that check does not run for that commit.
-
 **Tell the other session.** Their work is still uncommitted in a tree you have been writing to,
 and they may not know you touched the file.
 

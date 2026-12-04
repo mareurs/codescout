@@ -190,7 +190,7 @@ impl Tool for Artifact {
     }
 
     fn description(&self) -> &'static str {
-        "Document catalog: find/get/create/update/move/delete markdown documents (specs, plans, ADRs, trackers, bug files) with YAML frontmatter. Defaults: scope=project; archived/superseded hidden unless the filter names status; kind/status shortcuts AND with filter. A tracker is a kind=tracker document that may carry an augmentation (a persistent prompt); call librarian(tracker_design) before creating one. append_entry assigns the next PREFIX-N id atomically and writes its `## PREFIX-N — title` section into a prose ledger. Codescout writes no augmentation params: append_entry with entry_collection, update_entry and any `params` field are refused; keep records in a box (codescout box <key> add). event_create appends an immutable event (kind inside `event`). `augment` is refused: an augmentation is the sidecar file a document declares with `expects_augmentation:`."
+        "Documents: find/get/create/update/move/delete markdown documents (specs, plans, ADRs, trackers, bug files) with YAML frontmatter. Defaults: scope=project; archived/superseded hidden unless the filter names status; kind/status shortcuts AND with filter. A tracker is a kind=tracker document that may carry an augmentation (a persistent prompt); call librarian(tracker_design) before creating one. append_entry assigns the next PREFIX-N id atomically and writes its `## PREFIX-N — title` section into a prose ledger. Codescout writes no augmentation params: append_entry with entry_collection, update_entry and any `params` field are refused; keep records in a box (codescout box <key> add). event_create appends an immutable event (kind inside `event`). `augment` is refused: an augmentation is the sidecar file a document declares with `expects_augmentation:`."
     }
     fn description_cap(&self) -> usize {
         1_800
@@ -263,7 +263,7 @@ impl Tool for Artifact {
                 },
                 "id": {
                     "type": "string",
-                    "description": "get/update/move/delete/graph/state_at/append_entry/update_entry/rekey_prefix/event_create/event_list/augment: key, [[key]] or 16-hex id. No path: find(rel_path=…) returns it."
+                    "description": "get/update/move/delete/graph/state_at/append_entry/update_entry/rekey_prefix/event_create/event_list/augment: key or [[key]]. No path: find(rel_path=…) returns the key."
                 },
                 "include_links": { "type": "boolean", "default": false, "description": "get: include link edges" },
                 "links_direction": {
@@ -272,11 +272,6 @@ impl Tool for Artifact {
                     "description": "get: filter links by direction (default: both)"
                 },
                 "links_rel": { "type": "string", "description": "get: filter links to this rel type" },
-                "include_observations": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "get: include observation rows recorded against the document (default false)."
-                },
                 "full": { "type": "boolean", "default": false, "description": "get: include full body" },
                 "heading": { "type": "string", "description": "get: fetch one section by heading" },
                 "occurrence": { "type": "integer", "minimum": 1, "description": "get: 1-indexed selector when `heading` matches several sections. Omitted, an ambiguous heading returns body_meta.heading_ambiguous naming each match's line." },
@@ -357,8 +352,8 @@ impl Tool for Artifact {
                     "default": false,
                     "description": "update/delete/rekey_prefix: apply rather than preview. update — bypass the body-shrink guard, required when a body write would cut the file by >50% in bytes or lines; see get_guide(\"librarian\") § Body Editing Surfaces. delete and rekey_prefix are DRY RUNS by default and return what WOULD change: delete removes the file (git-restorable when committed) and rekey_prefix rewrites the ledger's markdown and the sidecar it declares. Default false."
                 },
-                "src_id": { "type": "string", "description": "link: source key or id" },
-                "dst_id": { "type": "string", "description": "link: destination key or id" },
+                "src_id": { "type": "string", "description": "link: source key" },
+                "dst_id": { "type": "string", "description": "link: destination key" },
                 "rel": { "type": "string", "description": "link: relation type (supersedes, implements, ...)" },
                 "depth": {
                     "type": "integer",
@@ -405,7 +400,7 @@ impl Tool for Artifact {
                 "cites": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "append_entry: citations (16-hex id of a document of this checkout, or unique rel_path), each written into the entry as grammar text and recorded as an edge. Unresolvable, ambiguous or shared-key refs abort the call; another repository's 16-hex id is refused."
+                    "description": "append_entry: citations (a key, <key>:<TOKEN> or a unique rel_path of this checkout), each written into the entry as grammar text and recorded as an edge. Unresolvable, ambiguous or shared-key refs abort the call."
                 },
                 "anchor_heading": {
                     "type": "string",
@@ -433,7 +428,7 @@ impl Tool for Artifact {
                         "head_commit": { "type": "string", "description": "HEAD commit at write time — pass it explicitly when the task produces no commit of its own" },
                         "parent_event_id": { "type": "string", "description": "parent event id for threading" },
                         "resolves_intent_event_id": { "type": "string", "description": "an intent event id of this same document that this verdict resolves, once" },
-                        "also_mutates": { "type": "array", "items": { "type": "string" }, "description": "additional documents mutated by this event, each a key or 16-hex id" },
+                        "also_mutates": { "type": "array", "items": { "type": "string" }, "description": "additional documents mutated by this event, each a key" },
                         "source": {
                             "type": "object",
                             "description": "external signal source",
@@ -563,9 +558,9 @@ pub(crate) mod tests {
         .unwrap_or_else(|e| panic!("the test takes the free lock: {}", e.message))
     }
 
-    fn update_args(root: &std::path::Path) -> Value {
+    fn update_args(_root: &std::path::Path) -> Value {
         json!({"action": "update",
-               "id": crate::librarian::tools::testfixture::id_at(root, LOCKED_REL),
+               "id": crate::librarian::identity::key::key_of(LOCKED_REL).unwrap().as_str(),
                "patch": {"status": "fixed"}})
     }
 
@@ -957,9 +952,8 @@ pub(crate) mod tests {
         // dispatcher's `action` field, which breaks every doc(update) call through
         // the Tool surface. Unit tests of update::call directly miss this because
         // they pass args without `action`. Going through Artifact.call exercises the
-        // dispatcher pass-through. The id is a 16-hex id the index does not hold: a key would
-        // be refused by the key resolver before update::call runs, and so would pass
-        // whatever update::Args does with `action`.
+        // dispatcher pass-through. The id is a 16-hex id, which update::call's own resolver
+        // refuses (H1) only after its Args parse, so the refusal proves the parse passed.
         // See docs/issues/archive/2026-05-25-augmented-artifact-body-overwrite.md.
         use crate::librarian::derived::testkit::opted_in;
         use crate::librarian::tools::testfixture::{derived_ctx, plain};
@@ -982,8 +976,8 @@ pub(crate) mod tests {
             "outer dispatcher's `action` must pass through to update::call; got: {msg}"
         );
         assert!(
-            msg.contains("not in this checkout's derived index"),
-            "expected update::call's refusal of an id no document holds after the dispatcher passes; got: {msg}"
+            msg.contains("is a 16-hex id, which names no document"),
+            "expected update::call's refusal of a hex id after the dispatcher passes; got: {msg}"
         );
     }
 
@@ -1040,9 +1034,9 @@ pub(crate) mod tests {
              expect it needs `id`: {augment_desc}"
         );
     }
-    /// `id`, `src_id` and `dst_id` accept a key (`conventions`, `[[conventions]]`) as well as a
-    /// 16-hex id (`doc_ref`), and the schema is the only text every session reads. A
-    /// description that still said "id (16-hex)" alone would tell an agent a key is refused.
+    /// `id`, `src_id`, `dst_id`, `cites` and `event.also_mutates` take a key (`conventions`,
+    /// `[[conventions]]`; `doc_ref`), never a 16-hex id (H1), and the schema is the only text every
+    /// session reads: no description offers a 16-hex id as an input.
     #[test]
     fn doc_schema_names_the_key_forms() {
         let schema = Artifact.input_schema();
@@ -1053,17 +1047,27 @@ pub(crate) mod tests {
                 .to_string()
         };
         let id = desc("id");
-        for needle in ["[[key]]", "16-hex"] {
-            assert!(
-                id.contains(needle),
-                "`id` description must name {needle}: {id}"
-            );
-        }
+        assert!(
+            id.contains("[[key]]"),
+            "`id` description must name [[key]]: {id}"
+        );
         for name in ["src_id", "dst_id"] {
             let d = desc(name);
             assert!(
                 d.contains("key"),
                 "`{name}` description must name a key: {d}"
+            );
+        }
+        let cites = desc("cites");
+        assert!(
+            cites.contains("<key>:<TOKEN>"),
+            "`cites` description must name the entry form: {cites}"
+        );
+        for name in ["id", "src_id", "dst_id", "cites"] {
+            let d = desc(name);
+            assert!(
+                !d.contains("16-hex") && !d.contains(" or id"),
+                "`{name}` description must not offer a 16-hex id: {d}"
             );
         }
         // E4c2-R8: `event.also_mutates` takes a key too.
@@ -1072,8 +1076,8 @@ pub(crate) mod tests {
             .as_str()
             .expect("`event.also_mutates` must have a description");
         assert!(
-            also_mutates.contains("key"),
-            "`event.also_mutates` description must name a key: {also_mutates}"
+            also_mutates.contains("key") && !also_mutates.contains("16-hex"),
+            "`event.also_mutates` description must name a key and no 16-hex id: {also_mutates}"
         );
     }
 
@@ -1114,7 +1118,8 @@ pub(crate) mod tests {
             // refusal names, `graft`'s three (`from_id`, `into_id`, `force`) left with the
             // action, and `gather`, `list_stale` and `commit_refresh` took four more with them.
             // `augment.render_template` took one more on 2026-11-28, and the read is 89.
-            89,
+            // `get.include_observations` left on 2026-12-03 (K5): 88.
+            88,
             // Pinned from `sweep`'s own `unlabelled`, read 2026-10-05: nothing is skipped for want
             // of a label here, so a key that loses its `<action>:` prefix reds this call.
             &[],

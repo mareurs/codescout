@@ -73,13 +73,13 @@ impl ReadError {
     pub(crate) fn into_anyhow(self) -> anyhow::Error {
         match self {
             ReadError::Refused(e) => e,
-            // A row can outlive its file (a removed worktree, a move outside the librarian), and
-            // the caller then holds a stale id: an expected failure, so it stays recoverable and
-            // says how to find the live row. Other OS failures stay hard errors.
+            // A name can outlive its file (a removed worktree, a move outside the librarian): an
+            // expected failure, so it stays recoverable and says how to find the document now.
+            // Other OS failures stay hard errors.
             ReadError::Io(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 LibrarianRecoverableError::with_hint(
                     e.to_string(),
-                    "the catalog row points at a file that is not on disk. Find the live row with \
+                    "the file is not on disk. Find the document with \
                      doc(action=\"find\", filter={\"rel_path\": {\"contains\": \"<file name>\"}}, \
                      include_archived=true)",
                 )

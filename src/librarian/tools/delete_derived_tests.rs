@@ -1,8 +1,8 @@
 //! The derived arm of `doc(delete)` (E6a Task 3): on an opted-in checkout the call resolves its key
 //! over the derived index and removes the file in the session's own checkout. It writes no
 //! old-catalog row and no vector (E8-1a): every old row and its history stay as they were, in a
-//! worktree session too. The stale-row repair of a document whose file is gone
-//! (`call_gone`) is the one path that still drops a row.
+//! worktree session too. A committed document whose file is already gone has nothing left to
+//! delete (`call_gone`).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -151,12 +151,6 @@ fn count_events(cat: &Catalog, id: &str) -> i64 {
         .unwrap()
 }
 
-/// `history_of` for a document whose row and cascade are gone.
-fn no_history() -> Value {
-    json!({"row": false, "augmentation": false, "events": 0, "links_out": 0,
-           "links_in": 0, "observations": 0, "entry_cite_out": 0})
-}
-
 /// R6: a delete by key (bare or bracketed) removes the file and names the document by `key` and
 /// `rel_path`, never by an absolute path; an old row is not needed.
 #[tokio::test]
@@ -179,49 +173,6 @@ async fn delete_by_key_removes_the_file_and_names_key_and_rel_path() {
     assert_eq!(out["key"], json!("beta"), "{out}");
     assert_eq!(out["rel_path"], json!(BETA), "{out}");
     assert!(!root.join(BETA).exists());
-}
-
-/// A hex id the index holds names the same document as its key does.
-#[tokio::test]
-async fn delete_by_hex_id_resolves_over_the_index() {
-    let alpha = spec_text("Alpha");
-    let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[]);
-    let out = delete(&ctx, &id_at(&root, ALPHA), true).await.unwrap();
-    assert_eq!(out["key"], json!("alpha"), "{out}");
-    assert_eq!(out["rel_path"], json!(ALPHA), "{out}");
-    assert!(
-        out.get("id").is_none(),
-        "a keyed document drops `id`: {out}"
-    );
-    assert!(!root.join(ALPHA).exists());
-}
-
-/// A document whose file name gives no key is named by `rel_path` and by `id`, the handle the next
-/// call can address it by; `key` is null.
-#[tokio::test]
-async fn a_keyless_document_is_named_by_rel_path_and_id() {
-    let rel = "docs/Spec Notes.md";
-    let text = spec_text("Notes");
-    let (_tmp, root) = opted_in(&[(rel, text.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[]);
-    let hex = id_at(&root, rel);
-
-    let dry = delete(&ctx, &hex, false).await.unwrap();
-    assert_eq!(dry["rel_path"], json!(rel), "{dry}");
-    assert_eq!(dry["id"], json!(hex), "{dry}");
-    assert!(
-        dry["hint"].as_str().unwrap().contains(&hex),
-        "the hint names the handle that works: {dry}"
-    );
-
-    let out = delete(&ctx, &hex, true).await.unwrap();
-    assert_eq!(
-        out,
-        json!({"key": null, "rel_path": rel, "id": hex, "deleted": true}),
-        "{out}"
-    );
-    assert!(!root.join(rel).exists());
 }
 
 /// E8-1a: a forced delete removes the file and nothing else. The answer is exactly the file's
@@ -292,7 +243,7 @@ async fn delete_in_a_worktree_leaves_the_main_row_its_events_and_params() {
     let dry = delete(&ctx, "alpha", false).await.unwrap();
     assert!(dry.get("old_catalog_row").is_none(), "{dry}");
     assert!(dry.get("cascades").is_none(), "{dry}");
-    for text in ["alpha".to_string(), id_at(&main, ALPHA)] {
+    for text in ["alpha".to_string(), "[[alpha]]".to_string()] {
         // Restore the worktree file for the second round.
         if !wt.join(ALPHA).exists() {
             std::fs::write(wt.join(ALPHA), &alpha).unwrap();
@@ -446,13 +397,13 @@ async fn delete_refuses_a_file_outside_the_managed_roots_and_a_directory() {
         }
     }
 
-    // A row outside every managed root is not a document of the index: refused (R2), the file stays.
+    // A row outside every managed root is named by a hex id, which is refused (H1); the file stays.
     let ctx = derived_ctx(plain(&root), &[outside_row]);
     for force in [false, true] {
         let msg = refusal(delete(&ctx, "eeee11112222ffff", force).await);
         assert!(
-            msg.contains(&crate::librarian::tools::doc_ref::hex_not_held_where_instead()),
-            "the subject keeps workspace= and the CLI remedy: {msg}"
+            msg.contains(&crate::librarian::tools::doc_ref::hex_refusal("id").message),
+            "{msg}"
         );
         assert!(outside_file.exists());
     }
@@ -488,14 +439,13 @@ async fn a_document_behind_a_link_out_of_the_repository_is_not_deleted() {
 async fn a_broken_index_refuses_the_delete_and_keeps_the_file() {
     let alpha = spec_text("Alpha");
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str())]);
-    let a = id_at(&root, ALPHA);
     let ctx = derived_ctx(plain(&root), &[row(&root, ALPHA)]);
     let before = std::fs::read(root.join(ALPHA)).unwrap();
     break_derived_index(&root);
 
-    for text in ["alpha".to_string(), a.clone()] {
+    for text in ["alpha", "[[alpha]]"] {
         for force in [false, true] {
-            let msg = refusal(delete(&ctx, &text, force).await);
+            let msg = refusal(delete(&ctx, text, force).await);
             assert!(msg.contains(BROKEN_INDEX_REFUSAL), "{text} {force}: {msg}");
         }
     }
@@ -510,13 +460,11 @@ async fn refusals_name_no_absolute_path() {
         ("docs/solo.md", "# Solo\n"),
         ("docs/a/x.md", "# A\n"),
         ("docs/b/x.md", "# B\n"),
-        ("docs/gone.md", "# Gone\n"),
     ]);
-    std::fs::remove_file(wt.join("docs/gone.md")).unwrap();
     let ctx = derived_ctx(project, &[]);
 
     let mut texts = Vec::new();
-    for id in ["x", "nothing-has-this", "0123456789abcdef", "gone"] {
+    for id in ["x", "nothing-has-this", "0123456789abcdef"] {
         for force in [false, true] {
             texts.push(refusal(delete(&ctx, id, force).await));
         }
@@ -546,9 +494,9 @@ async fn refusals_name_no_absolute_path() {
     }
 }
 
-/// The derived arm leaves no ghost: the next call by key refuses (the index drops the document
-/// when it next opens fresh), and no row went from the old catalog. The document has no old row:
-/// one at its path would make the next delete the stale-row repair (`call_gone`), which drops it.
+/// The derived arm leaves no ghost: `get` by key refuses (the index drops the document when it
+/// next opens fresh), a second delete answers that nothing is left to delete, and no row went from
+/// the old catalog.
 #[tokio::test]
 async fn a_deleted_document_is_not_found_by_key_afterwards() {
     let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
@@ -564,8 +512,9 @@ async fn a_deleted_document_is_not_found_by_key_afterwards() {
         .await;
     let msg = refusal(get);
     assert!(msg.contains("alpha"), "{msg}");
-    let again = refusal(delete(&ctx, "alpha", true).await);
-    assert!(again.contains("alpha"), "{again}");
+    let again = delete(&ctx, "alpha", true).await.unwrap();
+    assert_eq!(again["deleted"], json!(false), "{again}");
+    assert_eq!(count(&ctx, "artifact"), 1, "no row went");
     assert!(root.join(BETA).exists());
     assert!(Artifact
         .call(&ctx, json!({"action": "get", "id": "beta"}))
@@ -573,8 +522,8 @@ async fn a_deleted_document_is_not_found_by_key_afterwards() {
         .is_ok());
 }
 
-/// R2 (E7c-1): a hex id only the old catalog holds (a document the key space keeps out, with a
-/// row) is refused like a key the index does not hold: the file and its row stay.
+/// H1: a hex id of a document only the old catalog holds (one the key space keeps out, with a
+/// row) is refused with the one hex refusal: the file and its row stay.
 #[tokio::test]
 async fn a_hex_id_the_index_does_not_hold_is_refused() {
     let (_tmp, root) = opted_in(&[
@@ -590,10 +539,9 @@ async fn a_hex_id_the_index_does_not_hold_is_refused() {
 
     for force in [false, true] {
         let msg = refusal(delete(&ctx, &format!("  {hex} "), force).await);
-        assert!(
-            msg.contains(&crate::librarian::tools::doc_ref::outside_key_space_where_instead())
-                && !msg.contains("workspace="),
-            "the not-indexed remedy, with no workspace= remedy: {msg}"
+        assert_eq!(
+            msg,
+            crate::librarian::tools::doc_ref::hex_refusal("id").message
         );
     }
     assert!(root.join("contrib/vendor.md").exists());
@@ -681,99 +629,45 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
     assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
 }
 
-/// E6b-R25, the stale-row repair: a committed document the working tree deleted, whose old row is
-/// still at its path, is deleted again by key and by hex id. The row goes with its cascade, the
-/// answer says the file was already gone, names no absolute path and has no `vectors_deleted`, and
-/// the other document's row stays. A dry run first drops nothing and names the row.
-// mutation: answer `Write(refusal)` for every resolver refusal in `resolve_for_delete` (no `Gone`).
+/// A committed document the working tree deleted, named by its key bare or bracketed: by dry run
+/// and by force the call answers that nothing is left to delete, removes no file and reads no old
+/// catalog (its `artifact` table is dropped, so any read of it fails the call).
+// mutation: refuse the gone document again, or read the old catalog's row at its path.
 #[tokio::test]
-async fn delete_of_a_document_deleted_from_the_working_tree_drops_its_row() {
-    let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
-    for by in ["key", "hex"] {
-        let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str()), (BETA, beta.as_str())]);
-        std::fs::remove_file(root.join(ALPHA)).unwrap();
-        let (a, b) = (id_at(&root, ALPHA), id_at(&root, BETA));
-        let ctx = derived_ctx(plain(&root), &[row(&root, ALPHA), row(&root, BETA)]);
-        give_history(&ctx, &a, "alpha-slug", &b);
-        let id = if by == "key" {
-            "alpha".to_string()
-        } else {
-            a.clone()
-        };
-
-        let dry = delete(&ctx, &id, false).await.unwrap();
-        assert_eq!(dry["dry_run"], json!(true), "{by}: {dry}");
-        assert_eq!(dry["file"], json!("already gone"), "{by}: {dry}");
-        assert_eq!(dry["old_catalog_row"], json!(true), "{by}: {dry}");
-        assert_eq!(dry["cascades"]["has_events"], json!(true), "{by}: {dry}");
-        assert!(history_of(&ctx, &a, "alpha-slug")["row"] == json!(true));
-
-        let out = delete(&ctx, &id, true).await.unwrap();
-        assert_eq!(
-            out,
-            json!({"key": "alpha", "rel_path": ALPHA, "deleted": true,
-                   "file": "already gone"}),
-            "{by}: {out}"
-        );
-        assert!(!out.to_string().contains(&root.display().to_string()));
-        assert_eq!(history_of(&ctx, &a, "alpha-slug"), no_history(), "{by}");
-        assert!(old_row(&ctx, &root, BETA).is_some(), "{by}");
-        assert!(root.join(BETA).exists(), "{by}");
-    }
-}
-
-/// E6b-R25: a document whose working-tree file is gone and whose path holds no old row has nothing
-/// to delete: by key and by hex, dry run and force, the call is refused, names the file by its
-/// `rel_path`, and writes nothing.
-// mutation: answer `{"deleted": false}` instead of refusing when `call_gone` finds no row.
-#[tokio::test]
-async fn delete_of_a_gone_document_with_no_row_refuses_and_writes_nothing() {
+async fn delete_of_a_file_already_gone_leaves_nothing_and_needs_no_catalog() {
     let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str()), (BETA, beta.as_str())]);
     std::fs::remove_file(root.join(ALPHA)).unwrap();
-    let ctx = derived_ctx(plain(&root), &[row(&root, BETA)]);
-    let before = catalog_snapshot(&ctx, &root);
+    let ctx = derived_ctx(plain(&root), &[]);
+    ctx.catalog
+        .lock()
+        .conn
+        .execute_batch("PRAGMA foreign_keys = OFF; DROP TABLE artifact;")
+        .unwrap();
 
-    for id in ["alpha".to_string(), id_at(&root, ALPHA)] {
+    for id in ["alpha", "[[alpha]]"] {
         for force in [false, true] {
-            let err = delete(&ctx, &id, force)
+            let out = delete(&ctx, id, force)
                 .await
-                .expect_err("nothing to delete");
-            let rec = err
-                .downcast_ref::<super::LibrarianRecoverableError>()
-                .unwrap_or_else(|| panic!("{id}: not recoverable: {err:#}"));
-            if id == "alpha" {
-                assert_eq!(
-                    rec.message,
-                    format!(
-                        "`id`: the file `{ALPHA}` is deleted in this checkout's working tree, and \
-                         the old catalog has no row at its path, so there is nothing to delete"
-                    ),
-                    "{id} {force}"
-                );
-            } else {
-                // A hex id with no row names nothing the index or the old catalog holds: the
-                // resolver's refusal, unchanged.
-                assert!(
-                    rec.message.contains("not in this checkout's derived index"),
-                    "{}",
-                    rec.message
-                );
-            }
-            assert!(!rec.message.contains(&root.display().to_string()));
+                .unwrap_or_else(|e| panic!("{id} {force}: {e:#}"));
+            assert_eq!(
+                out,
+                json!({"key": "alpha", "rel_path": ALPHA, "deleted": false,
+                       "note": format!("`{ALPHA}` is already deleted in this checkout's \
+                                        working tree: nothing is left to delete")}),
+                "{id} {force}"
+            );
         }
     }
-    assert_eq!(catalog_snapshot(&ctx, &root), before, "nothing is written");
     assert!(root.join(BETA).exists());
 }
 
-/// E6b final review m-C: the retry the failed-catalog-delete text names reaches the row. An
-/// uncommitted document whose file is gone and whose row is still at its path (the state a delete
-/// whose catalog write failed leaves): a retry by key is refused, because the index no longer lists
-/// the file and git never held it, while a retry by the row's hex id drops the row.
-// mutation: answer `Write(refusal)` for a hex id in `resolve_for_delete` (no `Gone` by hex).
+/// An uncommitted document whose file is gone and whose row is still at its path (the state a
+/// delete whose catalog write failed leaves): a retry by key is refused, because the index no
+/// longer lists the file and git never held it, and a retry by the row's hex id is refused with
+/// the one hex refusal (H1). Neither drops the row.
 #[tokio::test]
-async fn an_uncommitted_document_whose_file_is_gone_is_reached_by_its_row_id() {
+async fn an_uncommitted_document_whose_file_is_gone_is_refused_by_key_and_by_hex() {
     let beta = spec_text("Beta");
     let (_tmp, root) = opted_in(&[(BETA, beta.as_str())]);
     std::fs::write(root.join(ALPHA), spec_text("Alpha")).unwrap();
@@ -794,9 +688,11 @@ async fn an_uncommitted_document_whose_file_is_gone_is_reached_by_its_row_id() {
         "a refused retry drops nothing"
     );
 
-    let out = delete(&ctx, &a, true).await.unwrap();
-    assert_eq!(out["deleted"], json!(true), "{out}");
-    assert_eq!(out["file"], json!("already gone"), "{out}");
-    assert!(old_row(&ctx, &root, ALPHA).is_none(), "the row is dropped");
+    let by_hex = refusal(delete(&ctx, &a, true).await);
+    assert_eq!(
+        by_hex,
+        crate::librarian::tools::doc_ref::hex_refusal("id").message
+    );
+    assert!(old_row(&ctx, &root, ALPHA).is_some(), "the row stays");
     assert!(old_row(&ctx, &root, BETA).is_some());
 }

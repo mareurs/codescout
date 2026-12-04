@@ -1,6 +1,6 @@
 # Librarian & Artifact Guide
 
-Artifacts are Markdown files indexed by the librarian catalog. Use `get_guide("box")`
+Artifacts are Markdown files indexed by each checkout's derived index. Use `get_guide("box")`
 for box workflows and citation syntax.
 
 ---
@@ -11,12 +11,12 @@ for box workflows and citation syntax.
 
 Every artifact is a markdown file with YAML frontmatter: `id`, `kind` (`spec`, `plan`,
 `adr`, `tracker` or any custom value), `status`, `title`, `owners`, `tags`, `topic`. The file
-is the source of truth and the catalog an index rebuilt from it; a link or an event is a line or
+is the source of truth and the derived index is rebuilt from it; a link or an event is a line or
 a section of the file.
 
-- Name a document by its `key` (or `[[key]]`). Responses give `key` and `rel_path`, and the
-  16-hex `id` only where no key names the document. `id` derives from the absolute path, so a
-  file at another path has another one.
+- Name a document by its `key` (or `[[key]]`); a 16-hex id is refused. Responses give `key` and
+  `rel_path`. A file whose name gives no key, or whose key another file holds, has no name until
+  you rename it.
 - `create` needs `kind`, `title` and `rel_path`, and the file must not exist: `find` first,
   so you do not make a duplicate.
 - `rel_path` is not a frontmatter field and `update` cannot change it: use `move`.
@@ -148,40 +148,37 @@ At `umbrella` and `all` scope `find`, `context` and `workspace_state_at` read th
 | Action | What it does |
 |--------|-------------|
 | `context` | A bundle around a `topic`, or the link-graph neighbourhood of `anchor_id`; call it before artifact work. An augmented artifact arrives under a `<!-- [LIVE] -->` header with its prompt as a blockquote: a standing instruction. |
-| `reindex` | Embeds a checkout's derived index (`reembed=true`: every chunk again) and backfills its commits for `state_at`. |
+| `reindex` | Embeds a checkout's derived index (`reembed=true`: every chunk again). |
 | `link_scan` | Reports the citations that do not resolve (dangling, ambiguous, cross-repo), `malformed` and `legacy_forms`, with edge counts by kind. On a derived-index checkout every edge is derived from the files, so `write=true` is refused. |
 | `tracker_design` | Archetypes for a new tracker; call it before you create one. |
 | `workspace_state_at` | Every artifact as of a commit or timestamp. |
-| `audit_doc_refs` | Lints markdown for stale code refs (paths, symbols, links, line refs) into an `audit_issues` tracker. |
+| `audit_doc_refs` | Lints markdown for stale code refs (paths, symbols, links, line refs); writes no tracker. |
 | `legibility_scan` | Ranks refactor candidates from tool-call friction and the symbol index. `write=true` is refused. |
-| `doctor` | Read-only checks: catalog drift, statement validity, bug records, augmentation drift and, on a derived-index checkout, keys. `fix=` repairs. |
+| `doctor` | Read-only checks over each checkout's derived index: keys, augmentation sidecars, statement validity, bug records. `fix=export_augmentations` writes sidecars. |
 | `audit_log` | Who changed which catalog row, and when (`unknown` is an unidentified writer). It also reads other hosts' committed shards in `.codescout/audit/`; `export=true` writes this host's shard, which you commit. |
 
-### doctor repairs — what each `fix=` mode does
+### doctor repairs — the one `fix=` mode, and the report's scope
 <!-- serves: librarian.doctor -->
 
 What the `fix` schema does not say:
 
-- `repair_frontmatter_id` stamps no id into a file that has none, because that would put
-  the file under the librarian guard.
-- `mint_slugs` is the one mode `scope` and `root` do not narrow. It writes only
-  machine-local catalog rows, so its dry run names other repositories' artifacts. A slug
-  cannot change once minted.
-- `export_augmentations` writes a sidecar only from an augmentation this catalog still holds: run
+- `export_augmentations` writes a sidecar only from an augmentation this machine still holds: run
   it on the machine that has one.
 
-The report is project-scoped too; a foreign finding appears only when a local artifact
-cites it. On a derived-index checkout, file checks read each scope checkout (`project` adds a
-worktree's main checkout, `repo` every checkout, `umbrella` every member) from its own store;
-catalog-row checks read old rows. `summary.served` names each checkout's source (`derived`,
+The report is project-scoped too; a foreign finding appears only when a local document
+cites it. File checks read each scope checkout (`project` adds a worktree's main checkout, `repo`
+every checkout, `umbrella` every member) from its own derived index; no other checkout is read.
+`summary.served` names each checkout's source (`derived`,
 `not_opted_in`, `pending`, `failed`); `pending` and `failed` are checked by nothing: no row of
-their checkout is read. A `not_opted_in` checkout contributes no old-catalog row to any check, and
+their checkout is read. A `not_opted_in` checkout gets no check, and
 `summary.not_opted_in_remedy` names the line to commit. Rows
-name documents by `key`, relative `path` (+ `checkout`). `duplicate_key` (one row per holder:
-`by_check` counts holders) and `invalid_key` run per `derived` checkout and are `by_check` keys
+name documents by `key`, relative `path` (+ `checkout`). The key checks `duplicate_key` (one row
+per holder: `by_check` counts holders) and `invalid_key` judge a checkout's keys whole, not by
+project; the augmentation checks `augmentation_declaration_unparseable`,
+`augmentation_declared_but_absent` and `sidecar_unparseable` are project-scoped like the rest.
+All five run per `derived` checkout and are `by_check` keys
 once they ran on at least one checkout; `summary.not_run` lists the `pending` and `failed`
-checkouts, not `not_opted_in`, under the key checks, and a checkout whose rows are not kept under
-the catalog-row checks.
+checkouts, not `not_opted_in`, under these checks.
 
 ## doc — Event Log
 <!-- serves: doc.event_create, doc.event_list -->
@@ -245,15 +242,13 @@ worktrees can issue one id: the merge of their branches shows it, as a conflict 
 or as `entry_defined_twice` at two. `create`, `update`, `move`, `delete`, `augment`,
 `append_entry`, `event_create`, `link` and `rekey_prefix` in a checkout that has not opted in
 are refused, with the line to commit;
-so is an `id`, a link end, an event target or a 16-hex cite that only the old catalog
-holds, which is named instead by its key (a cite by its path); a file the key space keeps out
-has neither. A `create` writes the session's own
+so is a 16-hex id in any field (an `id`, a link end, an event target, a cite): name the
+document by its key (a cite by its key, `<key>:<TOKEN>` or path); a file the key space keeps out
+has no key. A `create` writes the session's own
 checkout.
-No `doc` write makes an old-catalog row (`create`, `update`, `link`, `append_entry`
+No `doc` write makes or drops an old-catalog row (`create`, `update`, `link`, `append_entry`
 with or without `cites`, `event_create`, `delete`), in a worktree or the main checkout. `update`
-checks an entry-prefix claim against the documents of the checkout, in a worktree too. `delete` of a
-document whose file is gone drops its old-catalog row at that path, and is refused when there is no
-row there.
+checks an entry-prefix claim against the documents of the checkout, in a worktree too.
 
 Box writes run from a linked worktree of an opted-in checkout too, in its own folder, whatever
 the box's `commit` mode, but not `add` or `edit` with `--attach --hidden` or a `promote` of an
@@ -287,15 +282,15 @@ Two consequences:
 - Do not cache a key across a move that changes it (`key_changed`): the old key stops
   resolving at once.
 
-`doc(action="delete", id=…)` needs a checkout that has opted in and names a document of it
-(a key, or the id of a document the index holds). When the file is already gone it drops only
-the row at that path. Prefer `move`: a delete of a file git never held destroys its only copy.
+`doc(action="delete", id=…)` needs a checkout that has opted in and names a document of it by its
+key. When the file is already gone it answers that nothing is left to delete. Prefer `move`: a
+delete of a file git never held destroys its only copy.
 
 ## Common Mistakes
 
 | Mistake | Fix |
 |---------|-----|
-| `librarian(action="find")` | `doc(action="find")`: `doc` acts on documents, `librarian` on the whole catalog |
+| `librarian(action="find")` | `doc(action="find")`: `doc` acts on documents, `librarian` on the whole workspace |
 | `doc(...)` without `action` | Every `doc` call names its `action` |
 | `filter={"eq":{"field":"kind","value":"tracker"}}` | `filter={"kind":{"eq":"tracker"}}`: a leaf is `{field:{op:value}}` |
 | `read_file` or `git mv` on a tracker | `doc(action="get")`, `doc(action="move")` |

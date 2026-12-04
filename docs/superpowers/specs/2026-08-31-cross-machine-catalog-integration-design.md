@@ -13,8 +13,8 @@ tags:
 topic: cross-machine catalog integration
 anchors:
 - src/librarian/augmentation_sidecar.rs#AugmentationSidecar sha256:9c177366323207c65c57f59026c436e849cb82b3683bc75ae23620ca829f36d8
-- src/librarian/tools/doctor.rs#scan_sidecar_shape_drift sha256:a231c228ba60cfeb1dc3898916d2ead34994a94986657140e6c947698b89052b
-- src/librarian/tools/doctor.rs#scan_augmentation_declared_but_absent sha256:fec8e086fb6135ad8b15e29376129e7cba0e71efa1f13a24c81b77731824c2e3
+- src/librarian/tools/doctor/population.rs#key_violations sha256:4a21915efba9980e0556fe3d68a3695127a06eff8eafd067fb75d229191d8fd1
+- src/librarian/tools/doctor.rs#export_augmentation_sidecars sha256:4c6aeb0a5fce24761d95888921a5ef7dbadc275c3990809fd647da5a7af95622
 ---
 
 # Cross-Machine Catalog Integration

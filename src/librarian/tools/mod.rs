@@ -51,17 +51,10 @@ pub struct LibrarianRecoverableError {
     pub kind: Option<RefusalKind>,
 }
 
-/// The refusals of a hex id that a door recognises by class ([`LibrarianRecoverableError::kind`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RefusalKind {
-    /// The id names no document of this checkout's derived index, and the document may be held by
-    /// another checkout: the remedy is to repeat the call there
-    /// (`doc_ref::hex_not_held_where_instead`).
-    HexNotHeld,
-    /// The id names no document of this checkout's derived index, and no other checkout is the
-    /// remedy (a file the index skips, or one it does not hold).
-    HexNotInIndex,
-}
+/// The refusals a door recognises by class ([`LibrarianRecoverableError::kind`]): the host's
+/// [`crate::tools::RefusalKind`], which [`crate::librarian::adapter::bridge_recoverable_error`]
+/// carries across.
+pub use crate::tools::RefusalKind;
 
 impl std::fmt::Display for LibrarianRecoverableError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -126,18 +119,6 @@ pub struct ToolContext {
     /// docs/issues/archive/2026-07-05-audit-doc-refs-lsp-stubbed-off.md for why this
     /// field exists and why reuse (not duplication) is load-bearing.
     pub lsp: Arc<dyn crate::lsp::LspProvider>,
-    /// What the temp-write guard treats as "the OS temp dir", plus the opt-out —
-    /// resolved from the environment once, here, and never re-read inside the
-    /// decision.
-    ///
-    /// A field rather than an ambient read because the guard's premise is
-    /// otherwise inherited from the machine: a test could not construct an
-    /// "outside-temp" catalog without a writable directory outside
-    /// `std::env::temp_dir()`, and no such directory is guaranteed to exist.
-    /// Deriving one from `current_dir()` inverts silently when the cwd is itself
-    /// under temp. See
-    /// `docs/issues/archive/2026-08-30-temp-guard-tests-fail-from-a-tmp-checkout.md`.
-    pub temp_guard: crate::librarian::tools::temp_write_guard::TempGuardEnv,
     /// The caller's MCP progress reporter, carried across the adapter boundary by
     /// `LibrarianAdapter::derive_ctx`.
     ///
@@ -207,10 +188,6 @@ pub(crate) struct TestToolContextBuilder {
     embedding: Option<Arc<crate::librarian::embedding::EmbeddingService>>,
     derived_vectors: Option<Arc<dyn crate::librarian::derived_vectors::DerivedVectorsFactory>>,
     current_project: Option<Arc<crate::librarian::current_project::CurrentProject>>,
-    /// `None` means "inherit the machine's", which is right for the ~100 tests that
-    /// do not care. The temp-guard wiring tests set it, because inheriting is
-    /// exactly what made them fail from a cwd under `/tmp`.
-    temp_guard: Option<crate::librarian::tools::temp_write_guard::TempGuardEnv>,
     tool_timeout_secs: u64,
     write_lock_timeout_secs: u64,
 }
@@ -226,25 +203,9 @@ impl TestToolContextBuilder {
             embedding: None,
             derived_vectors: None,
             current_project: None,
-            temp_guard: None,
             tool_timeout_secs: crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
             write_lock_timeout_secs: crate::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
         }
-    }
-
-    /// State what counts as "temp" for the write guard instead of inheriting it.
-    ///
-    /// Needed by any test that must produce a REFUSAL, because a refusal requires a
-    /// catalog the guard classifies as outside-temp — and there is no directory
-    /// guaranteed to be outside `std::env::temp_dir()` on disk. Injecting a synthetic
-    /// temp root makes "inside" and "outside" properties of the fixture rather than of
-    /// the machine the suite happens to run on.
-    pub(crate) fn with_temp_guard(
-        mut self,
-        temp_guard: crate::librarian::tools::temp_write_guard::TempGuardEnv,
-    ) -> Self {
-        self.temp_guard = Some(temp_guard);
-        self
     }
 
     pub(crate) fn with_root(mut self, root: Root) -> Self {
@@ -273,16 +234,14 @@ impl TestToolContextBuilder {
         self
     }
 
-    /// Run the test as a checkout that reads its derived index and keeps its old-catalog rows:
-    /// every root and the session's git root (the ones already set, so call this after them)
-    /// becomes a git checkout that has opted in (`opt_in_in_place`), in an umbrella whose other
-    /// member has no git repository (`rows_kept_umbrella`, so `old_rows_maintained` holds), and the
-    /// context reads derived. For a test of the old catalog's writers, which a checkout whose rows
-    /// are not kept does not run.
+    /// Run the test as a checkout that reads its derived index: every root and the session's git
+    /// root (the ones already set, so call this after them) becomes a git checkout that has opted
+    /// in (`opt_in_in_place`), in an umbrella whose other member has no git repository
+    /// (`umbrella_with_a_missing_member`), and the context reads derived.
     ///
     /// Precondition: every root is a temporary directory outside any other listed root, since
     /// `opt_in_in_place` tests the root's own `.git` and would `git init` a root nested in another.
-    pub(crate) fn with_kept_checkouts(mut self) -> Self {
+    pub(crate) fn with_opted_in_checkouts(mut self) -> Self {
         let mut checkouts: Vec<std::path::PathBuf> =
             self.roots.iter().map(|r| r.path.clone()).collect();
         if let Some(cp) = &self.current_project {
@@ -293,7 +252,7 @@ impl TestToolContextBuilder {
         for root in checkouts {
             testfixture::opt_in_in_place(&root);
             self.umbrellas
-                .extend(testfixture::rows_kept_umbrella(&root));
+                .extend(testfixture::umbrella_with_a_missing_member(&root));
         }
         self
     }
@@ -352,9 +311,6 @@ impl TestToolContextBuilder {
             embedding: self.embedding,
             derived_vectors: self.derived_vectors,
             current_project: self.current_project,
-            temp_guard: self
-                .temp_guard
-                .unwrap_or_else(crate::librarian::tools::temp_write_guard::TempGuardEnv::from_env),
             // Tests that want to observe progress build the reporter themselves with
             // `ProgressReporter::with_sink` and set this field; the ~100 that do not
             // care get the production shape for a client that sent no token.
@@ -428,9 +384,8 @@ pub(crate) fn entry_status_refusal(remedy: &str) -> anyhow::Error {
 /// A path reduced to a form that can be compared across the two spellings
 /// Windows hands us for the same location.
 ///
-/// The catalog stores `abs_path` forward-slash-normalized and verbatim-prefixed
-/// (`//?/C:/Users/...`) — `doctor`'s `check_backslash` actively enforces the
-/// forward slashes. `current_project`, canonicalized at the adapter boundary,
+/// A stored path can be forward-slash-normalized and verbatim-prefixed (`//?/C:/Users/...`,
+/// [`crate::util::fs::RepoPath`]), while `current_project`, canonicalized at the adapter boundary,
 /// holds the native spelling (`\\?\C:\Users\...`). Rust's Windows prefix parser
 /// only recognizes the backslash form, so the first path has no prefix
 /// component at all while the second parses as `VerbatimDisk('C')` — and
@@ -890,91 +845,17 @@ fn project_has_no_repository(ctx: &ToolContext) -> bool {
     })
 }
 
-/// The names a write result shows on the derived path of `project` for the document it wrote at
-/// `full` (E4c2-R3, R6): its `rel_path` below the first managed root that holds it
-/// ([`written_location`]), the key the scanner gives it ([`key_below`]), and whether the result
-/// keeps `id`. It does when the key is null (a); when the file lies outside the session's git root,
-/// so it belongs to another repository (c); and otherwise by one listing of the key's holders over
-/// `project.git_root` ([`key_holders_in_checkout`], never the project folder, which git refuses to
-/// list from). The result drops `id` only when the written file, by its path below the git root,
-/// is the one holder: another holder (b), a listing that fails, or a listing the written file is
-/// not in (git ignores it, or it lies in a nested repository, so no read finds it by its key and
-/// the key names another document or none) keeps it (d).
-///
-/// `key_is_unique`: the caller has already refused every other listed holder of the key (the
-/// lifecycle entry and collection creates, `check_key`; a parallel create can pass the same check,
-/// docs/issues/2026-11-14-lifecycle-create-checks-key-uniqueness-then-writes-so-parallel-creates-can-share-a-key.md),
-/// so nothing is listed; the one question
-/// left, whether git lists the new file at all, is asked of the ignore rules in process
-/// ([`git_ignores`]), and an ignored file keeps `id`. `None` when no managed root holds `full`; the
-/// result then keeps its old names.
-///
-/// [`key_holders_in_checkout`]: crate::librarian::lifecycle::scan::key_holders_in_checkout
+/// The names a write result shows on the derived path for the document it wrote at `full`
+/// (E4c2-R3, R6, K3): its `rel_path` below the first managed root that holds it
+/// ([`written_location`]) and the key the scanner gives it ([`key_below`]). Reads no index and
+/// runs no git. `None` when no managed root holds `full`; the result then keeps its old names.
 pub(crate) fn written_names(
     ctx: &ToolContext,
-    project: &crate::librarian::current_project::CurrentProject,
     full: &std::path::Path,
-    key_is_unique: bool,
 ) -> Option<derived_read::DocNames> {
-    use crate::librarian::identity::key::{components, Key};
-    use crate::librarian::lifecycle::scan::key_holders_in_checkout;
     let (root, rel_path) = written_location(ctx, full)?;
     let key = key_below(&root, &rel_path);
-    let names =
-        derived_read::DocNames::new(rel_path, key).foreign(!full.starts_with(&project.git_root));
-    if names.needs_id {
-        return Some(names);
-    }
-    let Some(key) = names.key.as_deref().and_then(|k| Key::parse(k).ok()) else {
-        return Some(names.unsure());
-    };
-    // The path git lists the written file under: relative to the git root, `/`-separated. The
-    // managed-root-relative `rel_path` is not it when a workspace root sits below the git root.
-    let Some(own) = full
-        .strip_prefix(&project.git_root)
-        .ok()
-        .and_then(std::path::Path::to_str)
-        .map(|rel| components(rel).join("/"))
-    else {
-        return Some(names.unsure());
-    };
-    if key_is_unique {
-        return Some(match git_ignores(&project.git_root, &own) {
-            Some(false) => names,
-            _ => names.unsure(),
-        });
-    }
-    Some(match key_holders_in_checkout(&project.git_root, &key) {
-        Ok(holders) if holders.contains(&own) => names.shared(holders.len()),
-        Ok(_) => names.unsure(),
-        Err(e) => {
-            tracing::warn!(
-                "a write result keeps `id`: the holders of the key `{key}` cannot be listed: {e:#}"
-            );
-            names.unsure()
-        }
-    })
-}
-
-/// Whether the repository at `git_root` ignores the untracked file at `rel_path` (below the git
-/// root, `/`-separated), by libgit2's ignore rules: the `.gitignore` files, `info/exclude` and the
-/// configured excludes file, as `git ls-files --exclude-standard` reads them. In process: no git
-/// child and no listing. `None` when the repository cannot be opened or the rules cannot be read,
-/// with the error logged. For a file a write has just created (so untracked), "not ignored" is
-/// "git lists it", except inside a nested repository, which git does not descend into and this
-/// does not see (docs/issues/2026-11-20-a-lifecycle-create-in-a-nested-repository-drops-id-so-its-key-addresses-nothing.md).
-fn git_ignores(git_root: &std::path::Path, rel_path: &str) -> Option<bool> {
-    let ignored = git2::Repository::open(git_root)
-        .and_then(|repo| repo.is_path_ignored(std::path::Path::new(rel_path)));
-    match ignored {
-        Ok(ignored) => Some(ignored),
-        Err(e) => {
-            tracing::warn!(
-                "a write result keeps `id`: the ignore rules for `{rel_path}` cannot be read: {e}"
-            );
-            None
-        }
-    }
+    Some(derived_read::DocNames::new(rel_path, key))
 }
 
 /// The actions a tool's callable schema accepts: its `action` enum (the full callable list,
@@ -1217,24 +1098,15 @@ pub(crate) mod worktree;
 // Not a registered `Tool`: the write-key resolver of the derived write arm (E6a-R2, R3), called by
 // each verb that writes once `derived_checkout_for_write` has passed.
 pub(crate) mod write_target;
-// Not a registered `Tool`: the old-catalog row of a document a derived write touches: refreshed
-// in step with the file (E6a-R4), or made on demand for typed state (E6b-R19).
-pub(crate) mod old_row;
-// Not a registered `Tool`: whether a checkout's old-catalog rows are still kept (E6b-R18).
-pub(crate) mod row_upkeep;
-
-// Not a registered `Tool` — an internal prevention guard (refuse
-// temp-workspace writes into the real catalog) consumed by `create`/`reindex`.
-pub(crate) mod temp_write_guard;
-/// Re-exported because `ToolContext::temp_guard` is a public field of a public
-/// struct, so any out-of-crate test constructing a context must be able to name
-/// its type. The module itself stays crate-private — the guard function is not
-/// public API, only the resolved inputs are.
-pub use temp_write_guard::TempGuardEnv;
 
 pub fn all_tools() -> Vec<Arc<dyn Tool>> {
     vec![Arc::new(artifact::Artifact), Arc::new(librarian::Librarian)]
 }
+
+/// Test-only: the old-catalog row of a document, which tests seed for a subject that still reads
+/// it.
+#[cfg(test)]
+pub(crate) mod old_row;
 
 /// A catalogued path that is a symbolic link is never written through (see the module doc).
 #[cfg(test)]
@@ -1438,6 +1310,19 @@ mod containing_root_tests {
 
         let roots = vec![nested.clone(), ancestor];
         assert_eq!(containing_root(&roots, &stored), Some(&nested));
+    }
+
+    /// The Windows rule of `comparable_path`, checked on every host through the function
+    /// production runs there: one location in its native verbatim spelling (`\\?\C:\x`) and in
+    /// its forward-slash spelling (`//?/C:/x`) compares equal, a trailing separator included, and
+    /// a sibling sharing its prefix does not.
+    // mutation: drop the `\` to `/` rewrite, or the trailing-separator trim.
+    #[test]
+    fn the_windows_rule_reads_one_location_in_either_spelling() {
+        let w = |p: &str| super::windows_comparable_bytes(std::path::Path::new(p));
+        assert_eq!(w(r"\\?\C:\x"), w("//?/C:/x"));
+        assert_eq!(w(r"\\?\C:\x\"), w("//?/C:/x"));
+        assert_ne!(w(r"\\?\C:\x"), w("//?/C:/x2"));
     }
 }
 

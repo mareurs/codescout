@@ -1945,10 +1945,8 @@ fn an_augmentation_prompt_names_only_live_tools() {
          citations, {} call site(s) suppressed by an ignore marker).\n\n{}\n\n\
          An augmentation `prompt:` is EXECUTABLE PROSE: `doc(action=\"get\")` returns it to \
          the model in its `augmentation` block and `librarian(action=\"context\")` renders it as a standing instruction, so \
-         a dead call here is delivered and acted on. Repair the prompt with \
-         `doc(action=\"augment\", id=…, merge=true, augment={{prompt: \"…\"}})` and re-export \
-         the sidecar — editing the YAML alone leaves the live catalog row stale, and \
-         `librarian(action=\"doctor\")`'s `sidecar_shape_drift` is what would then red.\n\n\
+         a dead call here is delivered and acted on. Repair the prompt in the sidecar file \
+         the document declares and commit it: every use reads the committed sidecar.\n\n\
          If the name is dead ON PURPOSE — a historical note, or a worked example of the form a \
          rename replaced — the escape is a marker on that line, scoped to the name:\n    \
          <!-- {} `old_tool_name` -->\n  \

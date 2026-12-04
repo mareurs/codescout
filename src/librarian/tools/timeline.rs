@@ -127,7 +127,7 @@ mod derived_tests {
     use crate::librarian::derived::testkit::opted_in;
     use crate::librarian::text::event_text::{render_event_section, EventSource, EventText};
     use crate::librarian::tools::artifact::Artifact;
-    use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+    use crate::librarian::tools::testfixture::{derived_ctx, plain};
     use crate::librarian::tools::{LibrarianRecoverableError, Tool, ToolContext};
     use std::path::PathBuf;
     use tempfile::TempDir;
@@ -381,9 +381,9 @@ mod derived_tests {
 
     // mutation: resolve the key through the old catalog, or give the hex id its own path.
     #[tokio::test]
-    async fn event_list_by_key_and_by_hex_id_agree() {
+    async fn event_list_by_key_and_by_its_form_agree() {
         let events = [event("a", "note", 0), event("b", "note", 1)];
-        let (_tmp, root, ctx) = checkout(&events);
+        let (_tmp, _root, ctx) = checkout(&events);
         {
             let cat = ctx.catalog.lock();
             let count: i64 = cat
@@ -395,11 +395,9 @@ mod derived_tests {
 
         let by_key = listed(&ctx, json!({"id": "notes"})).await;
         let by_form = listed(&ctx, json!({"id": " [[notes]] "})).await;
-        let by_hex = listed(&ctx, json!({"id": id_at(&root, NOTES)})).await;
 
         assert_eq!(ids(&by_key), ["b", "a"], "{by_key}");
         assert_eq!(by_form, by_key);
-        assert_eq!(by_hex, by_key);
     }
 
     // mutation: refuse a document with no event, or leave out `truncated`.

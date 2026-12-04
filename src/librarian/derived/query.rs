@@ -191,14 +191,17 @@ pub(crate) fn skipped_with_key(conn: &Connection, key: &str) -> rusqlite::Result
 }
 
 /// Whether `skipped` holds `rel_path`, for any reason: a file of the checkout (committed, or in
-/// the working tree) that the index keeps no document for.
+/// the working tree) that the index keeps no document for. The tests' precondition reader.
+#[cfg(test)]
 pub(crate) fn is_skipped(conn: &Connection, rel_path: &str) -> rusqlite::Result<bool> {
     conn.prepare_cached("SELECT EXISTS (SELECT 1 FROM skipped WHERE rel_path = ?1)")?
         .query_row(params![rel_path], |r| r.get(0))
 }
 
 /// Whether `skipped` holds `rel_path` with reason `outside_key_space`: a file the key space keeps
-/// out of the index, as opposed to a symlink or a file that is not UTF-8.
+/// out of the index, as opposed to a symlink or a file that is not UTF-8. The tests' precondition
+/// reader.
+#[cfg(test)]
 pub(crate) fn is_outside_key_space(conn: &Connection, rel_path: &str) -> rusqlite::Result<bool> {
     conn.prepare_cached(
         "SELECT EXISTS (SELECT 1 FROM skipped WHERE rel_path = ?1 AND reason = ?2)",
@@ -517,10 +520,12 @@ pub(crate) fn document_keys(conn: &Connection) -> rusqlite::Result<Vec<(String, 
         .collect()
 }
 
-/// What a document's committed sidecar says of its augmentation: the standing instruction.
+/// What a document's committed sidecar says of its augmentation: the standing instruction, and the
+/// entry collection a `find` item shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AugmentationShape {
     pub prompt: String,
+    pub entry_collection: Option<String>,
 }
 
 /// The whole augmentation shape of the document at `rel_path`: the standing instruction and the
@@ -561,14 +566,19 @@ pub(crate) fn augmentation_of(
 pub(crate) fn augmentation_shapes(
     conn: &Connection,
 ) -> rusqlite::Result<std::collections::HashMap<String, AugmentationShape>> {
-    conn.prepare_cached("SELECT rel_path, prompt FROM augmentation WHERE prompt IS NOT NULL")?
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                AugmentationShape { prompt: r.get(1)? },
-            ))
-        })?
-        .collect()
+    conn.prepare_cached(
+        "SELECT rel_path, prompt, entry_collection FROM augmentation WHERE prompt IS NOT NULL",
+    )?
+    .query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            AugmentationShape {
+                prompt: r.get(1)?,
+                entry_collection: r.get(2)?,
+            },
+        ))
+    })?
+    .collect()
 }
 
 /// One commit of a document's first-parent history (`doc_history`), a cache of what git holds.

@@ -7625,9 +7625,7 @@ fn hand_written_entry(fx: &Fixture) -> String {
 }
 
 // E7e-1: an entry file of a checkout that has not opted in is read through the derived index only,
-// so `now`, `edit` and `close` on it are refused with the line to commit and write nothing. (The
-// `without_a_catalog_row` mapping of `rewrite` in `src/memory/intent/boxes.rs` answers an
-// `unknown artifact id`, which no `doc(get)` gives.)
+// so `now`, `edit` and `close` on it are refused with the line to commit and write nothing.
 // mutation: drop the `derived_checkout_for_read` call of `doc_ref::refuse_read_with_no_index` and
 // of `get_derived::subject`: the door refuses first, so only both together bring the old read back.
 #[test]
@@ -10123,7 +10121,7 @@ fn regression_box_receipt_keeps_a_failing_commit_hook_past_passing_checks() {
             "printf '%s\\n' 'Unrelated check {check}............................................Passed'\n"
         ));
     }
-    script.push_str("printf '%s\\n' 'artifact ids resolve...............................................Failed' '- hook id: dead-artifact-ids' 'dead-artifact-ids: REFUSED — fix reference missing-id-123'\nexit 1\n");
+    script.push_str("printf '%s\\n' 'example check......................................................Failed' '- hook id: example-check' 'example-check: REFUSED — fix reference missing-id-123'\nexit 1\n");
     std::fs::write(&hook, script).unwrap();
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();

@@ -36,8 +36,8 @@ pub(super) async fn with_subject<T: Send + 'static>(
 ) -> Result<T> {
     let project = super::derived_checkout_for_read(ctx)?;
     let fresh = read_fresh(project, Ok).await?;
-    let ReadResolution::Checkout(target) = resolve_for_read(ctx, project, &fresh, "id", id)?;
-    let ids = old_ids(ctx, project)?;
+    let ReadResolution::Checkout(target) = resolve_for_read(project, &fresh, "id", id)?;
+    let ids = old_ids(project);
     tokio::task::spawn_blocking(move || read(&fresh, &target, &ids))
         .await
         .map_err(|e| anyhow::anyhow!("reading the derived index of this checkout failed: {e}"))?
@@ -69,12 +69,10 @@ fn sole_holder(conn: &Connection, form: &str) -> Result<Option<String>> {
 /// stands for, in the one string a follow-up call takes as `id` (E4c2-R3): the item's `id` when it
 /// is a non-empty string, else its `key` when that is a non-empty string, else `None`.
 ///
-/// An object a derived read emits carries `id` only where the key cannot address the document
-/// ([`DocNames`]), and one of the old path carries `id` always, so this gives the key wherever a
-/// derived read let the key address the document, and the id elsewhere. A consumer that names a
-/// document reads this and keeps no `["id"]` of its own. It applies to an object that names a
-/// document, not to an `id` that is an entry token, an event id or an observation id (E4c2 Global
-/// Constraints).
+/// A derived read carries no 16-hex `id` (K3), so for its objects this gives the key. A consumer
+/// that names a document reads this and keeps no `["id"]` of its own. It applies to an object that
+/// names a document, not to an `id` that is an entry token, an event id or an observation id (E4c2
+/// Global Constraints).
 pub(crate) fn reference_of(item: &serde_json::Value) -> Option<String> {
     ["id", "key"]
         .iter()
@@ -88,9 +86,8 @@ pub(crate) fn reference_of(item: &serde_json::Value) -> Option<String> {
 /// document at its `rel_path` ([`old_id_for`], E4c2-R4). `None` when it has neither an `id` nor a
 /// `rel_path`, or the session has no project.
 ///
-/// For a caller that reads or writes the old catalog (`audit_doc_refs`: a
-/// tracker's augmentation lives there) and so needs the hex id even when the item names the
-/// document by its key. [`reference_of`] is for a caller that only passes the name on.
+/// For `audit_doc_refs`, whose tracker handle is that id even when the item names the document by
+/// its key. [`reference_of`] is for a caller that only passes the name on.
 pub(crate) fn old_id_of_item(
     ctx: &ToolContext,
     item: &serde_json::Value,
@@ -104,40 +101,41 @@ pub(crate) fn old_id_of_item(
         return Ok(Some(id.to_owned()));
     }
     match (named("rel_path"), ctx.current_project.as_deref()) {
-        (Some(rel_path), Some(project)) => old_id_for(ctx, project, rel_path).map(Some),
+        (Some(rel_path), Some(project)) => Ok(Some(old_id_for(project, rel_path))),
         _ => Ok(None),
     }
 }
 
 /// The names a derived read shows for one document: its `key` (`None` when the file name gives
 /// none) and its `rel_path`, relative to the document's own git root with forward slashes
-/// (E4c1-R4), and whether the output also carries the old `id` (E4c2-R3). `get`, `find` and
-/// `workspace_state_at` put them in their items through [`DocNames::put`], so the fields have one
-/// shape in every derived read.
+/// (E4c1-R4). `get`, `find` and `workspace_state_at` put them in their items through
+/// [`DocNames::put`], so the fields have one shape in every derived read; no output carries a
+/// 16-hex `id` (K3).
 ///
-/// The reference rule (E4c2-R3, R4): an object that names a document carries `key` and `rel_path`,
-/// never `abs_path`, and carries `id` exactly when the key cannot address the document: (a) the key
-/// is `None` ([`DocNames::new`]); (b) another document of the same checkout holds it
-/// ([`DocNames::shared`]); (c) the document belongs to another repository than the session's
-/// ([`DocNames::foreign`]); (d) the check could not run, or could not tell that the key addresses
-/// this document ([`DocNames::unsure`]). "Addressable" is judged against the derived index, which
-/// the reads resolve over.
+/// Whether the key names the document alone in its own checkout: not when (a) the key is `None`
+/// ([`DocNames::new`]) or (b) another document of that checkout holds it ([`DocNames::shared`]).
+/// A key that names it alone addresses it from the session only when the document is the
+/// session's own repository's ([`DocNames::foreign`]). "Addressable" is judged against the
+/// derived index, which the reads resolve over.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DocNames {
     pub key: Option<String>,
     pub rel_path: String,
-    /// The output keeps `id`: the key cannot address the document.
-    pub needs_id: bool,
+    /// The key does not name this one document of its checkout: none, or shared.
+    ambiguous: bool,
+    /// The document belongs to another repository than the session's.
+    foreign: bool,
 }
 
 impl DocNames {
-    /// The names of the document at `rel_path` with `key`; it needs its `id` when `key` is `None`.
+    /// The names of the document at `rel_path` with `key`.
     pub(crate) fn new(rel_path: String, key: Option<String>) -> DocNames {
-        let needs_id = key.is_none();
+        let ambiguous = key.is_none();
         DocNames {
             key,
             rel_path,
-            needs_id,
+            ambiguous,
+            foreign: false,
         }
     }
 
@@ -146,46 +144,46 @@ impl DocNames {
     }
 
     /// `holders` documents of the checkout hold the key (this one among them): with more than
-    /// one, the key names none of them alone, so the output keeps `id` (E4c2-R3 (b)).
+    /// one, the key names none of them alone (E4c2-R3 (b)).
     pub(crate) fn shared(mut self, holders: usize) -> DocNames {
-        self.needs_id |= holders > 1;
+        self.ambiguous |= holders > 1;
         self
     }
 
-    /// The document belongs to another repository than the session's (`yes`): a key of another
-    /// repository addresses nothing, so the output keeps `id` (E4c2-R3 (c)).
+    /// The document belongs to another repository than the session's (`yes`): its key names it
+    /// in its own checkout, not in the session's (E4c2-R3 (c)).
     pub(crate) fn foreign(mut self, yes: bool) -> DocNames {
-        self.needs_id |= yes;
+        self.foreign |= yes;
         self
     }
 
-    /// Whether the key addresses the document could not be told: the check could not run, or it
-    /// ran and the index the key resolves over holds no document at this path under this key (a
-    /// path of a past tree deleted or renamed since: the key names no document, or another one).
-    /// The output keeps `id` (E4c2-R3 (d)).
-    pub(crate) fn unsure(mut self) -> DocNames {
-        self.needs_id = true;
-        self
+    /// The key, when a call in the session's checkout reaches this one document by it: a key
+    /// that names it alone, of the session's own repository. A hint that names a follow-up call
+    /// (`retrieve`) gives one only then.
+    pub(crate) fn session_key(&self) -> Option<&str> {
+        self.key
+            .as_deref()
+            .filter(|_| !self.ambiguous && !self.foreign)
     }
 
-    /// Insert `"key"` (the key, or `null`) and `"rel_path"` into `obj`, remove its `"abs_path"`,
-    /// and remove its `"id"` unless the key cannot address the document ([`DocNames::needs_id`]).
+    /// Insert `"key"` (the key, or `null`) and `"rel_path"` into `obj`, and remove its
+    /// `"abs_path"` and its `"id"` (K3): no input takes a 16-hex id, so no answer offers one.
     pub(crate) fn put(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
         obj.insert("key".into(), serde_json::json!(self.key));
         obj.insert("rel_path".into(), serde_json::json!(self.rel_path));
         obj.remove("abs_path");
-        if !self.needs_id {
-            obj.remove("id");
-        }
+        obj.remove("id");
     }
 
-    /// The one string that names the document where a field holds references (E4c2-R7): the key
-    /// when the output drops `id` for it, else `old_id`. `graph` fills its edges and event nodes
-    /// with it, `state_at` and `workspace_state_at` their `supersession_chain`.
-    pub(crate) fn reference(&self, old_id: &str) -> String {
-        match (&self.key, self.needs_id) {
-            (Some(key), false) => key.clone(),
-            _ => old_id.to_owned(),
+    /// The one string that names the document where a field holds references (E4c2-R7, K3): its
+    /// key where the key names it alone in its own checkout, else its `rel_path`; never a 16-hex
+    /// id. A document of another repository is named in the terms of its own checkout, which the
+    /// item that holds the reference names (`repo`). `graph` fills its edges and event nodes with
+    /// it, `state_at` and `workspace_state_at` their `supersession_chain`.
+    pub(crate) fn reference(&self) -> String {
+        match &self.key {
+            Some(key) if !self.ambiguous => key.clone(),
+            _ => self.rel_path.clone(),
         }
     }
 
@@ -204,23 +202,20 @@ impl DocNames {
 /// R7). `graph` names its nodes and edges with it, `get` its links and `link_scan` its findings.
 pub(super) struct NodeNames<'c> {
     conn: &'c Connection,
-    ids: &'c OldIds,
     shared: std::collections::BTreeSet<String>,
     seen: std::collections::HashMap<String, DocNames>,
 }
 
 impl<'c> NodeNames<'c> {
-    pub(super) fn new(conn: &'c Connection, ids: &'c OldIds) -> Result<Self> {
+    pub(super) fn new(conn: &'c Connection) -> Result<Self> {
         Ok(NodeNames {
             conn,
-            ids,
             shared: query::shared_keys(conn)?,
             seen: std::collections::HashMap::new(),
         })
     }
 
-    /// The names of the document at `rel_path`. A path the index does not hold has no key, so it
-    /// keeps its old id.
+    /// The names of the document at `rel_path`. A path the index does not hold has no key.
     pub(super) fn names(&mut self, rel_path: &str) -> Result<&DocNames> {
         if !self.seen.contains_key(rel_path) {
             let doc = match query::document_at(self.conn, rel_path)? {
@@ -243,22 +238,17 @@ impl<'c> NodeNames<'c> {
     /// The one string that names the document at `rel_path` where a field holds references: the
     /// one its node shows.
     pub(super) fn reference(&mut self, rel_path: &str) -> Result<String> {
-        let old_id = self.ids.id_for(rel_path);
-        Ok(self.names(rel_path)?.reference(&old_id))
+        Ok(self.names(rel_path)?.reference())
     }
 
-    /// An object that names the document at `rel_path` (E4c2-R3): its `key` (or `null`) and
-    /// `rel_path`, and its old `id` only where the key cannot address it.
+    /// An object that names the document at `rel_path` (E4c2-R3, K3): its `key` (or `null`) and
+    /// `rel_path`.
     pub(super) fn object(
         &mut self,
         rel_path: &str,
     ) -> Result<serde_json::Map<String, serde_json::Value>> {
-        let old_id = self.ids.id_for(rel_path);
         let names = self.names(rel_path)?;
         let mut obj = serde_json::Map::new();
-        if names.needs_id {
-            obj.insert("id".into(), serde_json::json!(old_id));
-        }
         names.put(&mut obj);
         Ok(obj)
     }
@@ -314,42 +304,45 @@ mod tests {
         }
     }
 
-    /// E4c2-R3: `id` is needed exactly when the key cannot address the document: a `None` key, more
-    /// than one holder, another repository, or an unsure check; each condition only adds.
+    /// E4c2-R3: the session reaches the document by its key exactly when the key names it alone
+    /// and it is the session's own repository's: not for a `None` key, more than one holder,
+    /// or another repository; each condition only takes away.
     // mutation: `new` ignores a `None` key; `shared` ignores `holders` or counts `>= 1`; `foreign`
     // ignores `yes`; `shared`/`foreign` assign instead of or-ing.
     #[test]
-    fn doc_names_needs_id_exactly_when_the_key_cannot_address_the_document() {
+    fn session_key_only_where_the_key_names_the_document_in_the_session() {
         let keyed = || DocNames::new("docs/plan.md".into(), Some("plan".into()));
-        assert!(!keyed().needs_id);
-        assert!(DocNames::new("docs/Bad.md".into(), None).needs_id);
-        assert!(!keyed().shared(0).needs_id, "no holder is not two");
-        assert!(!keyed().shared(1).needs_id);
-        assert!(keyed().shared(2).needs_id);
-        assert!(!keyed().foreign(false).needs_id);
-        assert!(keyed().foreign(true).needs_id);
-        assert!(keyed().unsure().needs_id);
-        assert!(
-            keyed().shared(2).foreign(false).needs_id,
+        assert_eq!(keyed().session_key(), Some("plan"));
+        assert_eq!(
+            DocNames::new("docs/Bad.md".into(), None).session_key(),
+            None
+        );
+        assert_eq!(
+            keyed().shared(0).session_key(),
+            Some("plan"),
+            "no holder is not two"
+        );
+        assert_eq!(keyed().shared(1).session_key(), Some("plan"));
+        assert_eq!(keyed().shared(2).session_key(), None);
+        assert_eq!(keyed().foreign(false).session_key(), Some("plan"));
+        assert_eq!(keyed().foreign(true).session_key(), None);
+        assert_eq!(
+            keyed().shared(2).foreign(false).session_key(),
+            None,
             "foreign(false) clears nothing"
         );
-        assert!(
-            keyed().foreign(true).shared(1).needs_id,
+        assert_eq!(
+            keyed().foreign(true).shared(1).session_key(),
+            None,
             "shared(1) clears nothing"
-        );
-        assert!(
-            DocNames::new("docs/Bad.md".into(), None)
-                .shared(1)
-                .foreign(false)
-                .needs_id
         );
     }
 
-    /// `put` inserts `key` and `rel_path`, removes `abs_path` always and `id` unless it is needed;
-    /// every other field stays.
-    // mutation: `put` keeps `abs_path`; `put` drops `id` whatever `needs_id`.
+    /// `put` inserts `key` and `rel_path` and removes `abs_path` and `id` (K3), shared or keyless
+    /// alike; every other field stays.
+    // mutation: `put` keeps `abs_path`; `put` keeps `id` for a shared or keyless document.
     #[test]
-    fn put_drops_abs_path_and_drops_id_unless_it_is_needed() {
+    fn put_drops_abs_path_and_id_whatever_the_key() {
         use serde_json::json;
         let item = || {
             json!({"id": "0123456789abcdef", "abs_path": "/r/docs/plan.md", "kind": "spec"})
@@ -369,35 +362,29 @@ mod tests {
             .put(&mut shared);
         assert_eq!(
             serde_json::Value::Object(shared),
-            json!({"id": "0123456789abcdef", "key": "plan", "rel_path": "docs/plan.md",
-                   "kind": "spec"})
+            json!({"key": "plan", "rel_path": "docs/plan.md", "kind": "spec"})
         );
         let mut keyless = item();
         DocNames::new("docs/Bad.md".into(), None).put(&mut keyless);
         assert_eq!(
             serde_json::Value::Object(keyless),
-            json!({"id": "0123456789abcdef", "key": null, "rel_path": "docs/Bad.md",
-                   "kind": "spec"})
+            json!({"key": null, "rel_path": "docs/Bad.md", "kind": "spec"})
         );
     }
 
-    /// E4c2-R7: the reference is the key when the output drops `id`, else the old id.
-    // mutation: `reference` returns the key whatever `needs_id`.
+    /// E4c2-R7, K3: the reference is the key where it names the document alone in its own
+    /// checkout (another repository's document too: the item names its repo), else the
+    /// `rel_path`; never a 16-hex id.
+    // mutation: `reference` returns the key whatever `ambiguous`; returns an old id.
     #[test]
-    fn reference_is_the_key_unless_the_id_is_needed() {
+    fn reference_is_the_key_else_the_rel_path() {
         let keyed = || DocNames::new("docs/plan.md".into(), Some("plan".into()));
-        assert_eq!(keyed().reference("0123456789abcdef"), "plan");
+        assert_eq!(keyed().reference(), "plan");
+        assert_eq!(keyed().foreign(true).reference(), "plan");
+        assert_eq!(keyed().shared(2).reference(), "docs/plan.md");
         assert_eq!(
-            keyed().shared(2).reference("0123456789abcdef"),
-            "0123456789abcdef"
-        );
-        assert_eq!(
-            keyed().foreign(true).reference("0123456789abcdef"),
-            "0123456789abcdef"
-        );
-        assert_eq!(
-            DocNames::new("docs/Bad.md".into(), None).reference("0123456789abcdef"),
-            "0123456789abcdef"
+            DocNames::new("docs/Bad.md".into(), None).reference(),
+            "docs/Bad.md"
         );
     }
 
@@ -455,7 +442,6 @@ mod tests {
                 ReadTarget {
                     rel_path: "docs/plan.md".to_string(),
                     old_id: id_at(&root, "docs/plan.md"),
-                    hex_input: false,
                 },
             )
         );
@@ -467,8 +453,8 @@ mod tests {
         assert_eq!(opens_of(&root), 2, "the next call opens its own");
     }
 
-    /// The closure gets the old ids of the session, read once: in a linked-worktree session the
-    /// worktree's row where the old catalog holds one, else the main checkout's id.
+    /// The closure gets the old ids of the session: in a linked-worktree session the main
+    /// checkout's path ids, whatever row an old catalog holds for the worktree's path.
     #[tokio::test]
     async fn with_subject_hands_the_closure_the_old_ids() {
         let (_tmp, main, wt, project) =
@@ -491,10 +477,10 @@ mod tests {
             (
                 id_at(&main, "docs/plan.md"),
                 id_at(&main, "docs/plan.md"),
-                b_wt,
+                id_at(&main, "docs/b.md"),
                 "docs/plan.md".to_string(),
             ),
-            "the worktree's row for a forked document, the main checkout's id for the rest"
+            "the main checkout's id, no old catalog row read"
         );
     }
 
@@ -537,72 +523,33 @@ mod tests {
         );
     }
 
-    /// A 16-hex id follows `resolve_for_read`: over the index a hex id with no old row and no
-    /// derived match, a row inside the checkout the index neither holds nor skips, or a row outside
-    /// both roots is refused naming the checkout; a row of a document of the index resolves with
-    /// `hex_input` set.
+    /// H1: a 16-hex id is refused by `with_subject` with the one hex refusal, whatever the old
+    /// catalog holds for it: a row of a document of the index, a row outside both roots, no row.
+    // mutation: resolve a hex id through its old row in `resolve_for_read`.
     #[tokio::test]
-    async fn a_hex_id_follows_resolve_for_read() {
+    async fn a_hex_id_is_refused_whatever_its_row() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
         let plan = id_at(&root, "docs/plan.md");
-        let gone = id_at(&root, "docs/gone.md");
         let elsewhere = tempfile::tempdir().unwrap();
         let outside = id_at(elsewhere.path(), "docs/x.md");
-        let unknown = "0123456789abcdef";
         let ctx = derived_ctx(
             plain(&root),
             &[
                 row(&plan, abs(&root, "docs/plan.md")),
-                row(&gone, abs(&root, "docs/gone.md")),
                 row(&outside, abs(elsewhere.path(), "docs/x.md")),
             ],
         );
-
-        let target = with_subject(&ctx, &plan, |_, target, _| Ok(target.clone()))
-            .await
-            .expect("a hex id of a document of the index reads the index");
-        assert_eq!(target.rel_path, "docs/plan.md");
-        assert!(target.hex_input);
-        assert_eq!(target.old_id, plan);
-        let outside_err = with_subject(&ctx, &outside, |_, _, _| Ok(()))
-            .await
-            .expect_err("a row outside both roots is not in this checkout's index");
-        assert_eq!(
-            outside_err
-                .downcast_ref::<LibrarianRecoverableError>()
-                .unwrap_or_else(|| panic!("a recoverable refusal, got: {outside_err:#}"))
-                .message,
-            crate::librarian::tools::doc_ref::hex_not_in_index_refusal(
-                &outside,
-                &crate::librarian::tools::doc_ref::hex_not_held_where_instead()
-            ),
-        );
-        for (hex, instead) in [
-            (
-                gone.as_str(),
-                crate::librarian::tools::doc_ref::HEX_FILE_NOT_INDEXED_WHERE_INSTEAD.to_string(),
-            ),
-            (
-                unknown,
-                crate::librarian::tools::doc_ref::hex_not_held_where_instead(),
-            ),
-        ] {
+        for hex in [plan.as_str(), outside.as_str(), "0123456789abcdef"] {
             let err = with_subject(&ctx, hex, |_, _, _| Ok(()))
                 .await
-                .expect_err("the checkout does not hold it");
+                .expect_err("a hex id is refused");
             let refusal = err
                 .downcast_ref::<LibrarianRecoverableError>()
                 .unwrap_or_else(|| panic!("a recoverable refusal, got: {err:#}"));
             assert_eq!(
                 refusal.message,
-                crate::librarian::tools::doc_ref::hex_not_in_index_refusal(hex, &instead)
-            );
-            // A row for a file of this checkout names no other checkout that could hold it.
-            assert_eq!(
-                refusal.message.contains("workspace="),
-                hex == unknown,
-                "{}",
-                refusal.message
+                crate::librarian::tools::doc_ref::hex_refusal("id").message,
+                "{hex}"
             );
         }
     }

@@ -9,14 +9,13 @@
 //! checkouts of scope `umbrella` (which `all` aliases) the same way, merged into one order, under
 //! the fan-out deadline (E4b2-R10). A `semantic` call at `project` or `repo` reads the checkout's
 //! vector store beside this index ([`super::find_semantic_derived`], E5a-R6), filtered by the same
-//! [`match_checkout`]. Of the old catalog `find` still reads the `augmented` id list (E4a-R8) and the
-//! entry collection of an augmented row. An umbrella with a
-//! member that has not opted in answers from the other members and names it
-//! (`mark_skipped_members`). The page's ids are the old ids (E4a-R8), so those facts are read by
-//! them.
+//! [`match_checkout`]. `find`'s `augmented` selection and each item's `entry_collection` come from
+//! the same index read: its committed sidecars ([`query::augmentation_shapes`]), by `rel_path`. An
+//! umbrella with a member that has not opted in answers from the other members and names it
+//! (`mark_skipped_members`).
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -27,11 +26,10 @@ use super::find::PageItem;
 use super::get_derived::read_fresh;
 use super::scope::{Members, Scope};
 use super::ToolContext;
-use crate::librarian::catalog::{augmentation, Catalog};
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::build::NAME_COMMITTED;
 use crate::librarian::derived::fanout::{dir_name, fanout_budget, read_members};
-use crate::librarian::derived::query::{self, DocumentRow};
+use crate::librarian::derived::query::{self, AugmentationShape, DocumentRow};
 use crate::librarian::derived::reader::{open_fresh, Fresh};
 use crate::librarian::filter::{self, FilterNode};
 use crate::librarian::preview::row::ArtifactRow;
@@ -58,6 +56,9 @@ pub(super) struct DerivedFacts {
     /// (E4c2-R3 (c)). Decided by the roots, not by `repo`, which an item of the session's own
     /// checkout also carries at scope `umbrella`.
     pub foreign: bool,
+    /// The document's committed sidecar gives a prompt: `Some` with the entry collection it names
+    /// (`None` inside when it names none). `None` for a document that is not augmented.
+    pub entry_collection: Option<Option<String>>,
 }
 
 /// One page of the derived documents that match, with what the rest of `find` needs of the whole
@@ -67,10 +68,13 @@ pub(super) struct DerivedPage {
     pub items: Vec<PageItem>,
     /// What `find`'s hints read of the whole match set.
     pub counts: DerivedCounts,
-    /// The matches by kind (the cold-call `catalog` summary).
+    /// The matches by kind (the cold-call `index` summary).
     pub by_kind: BTreeMap<String, usize>,
-    /// The old ids of every match (the summary's `augmented` count).
-    pub matched_ids: Vec<String>,
+    /// How many matches are augmented (the summary's `augmented` count).
+    pub augmented: usize,
+    /// How many documents of the checkouts read are augmented, whatever the scope and the filter:
+    /// what an `augmented=true` page that matched nothing names.
+    pub augmented_total: usize,
 }
 
 /// The counts of the derived path that `find`'s hints of this scope are measured from.
@@ -107,32 +111,43 @@ impl<'a> ArchivedCount<'a> {
 }
 
 impl DerivedPage {
-    /// The cold-call `catalog` summary on the derived path: the derived documents in scope
-    /// (`total`, `by_kind`), and the old catalog's augmentation rows among their old ids
-    /// (`augmented`, E4a-R8).
-    pub(super) fn catalog_summary(&self, cat: &Catalog) -> Result<Value> {
-        let augmented_ids: HashSet<String> = augmentation::list_all_ids(cat)?.into_iter().collect();
-        let augmented = self
-            .matched_ids
-            .iter()
-            .filter(|id| augmented_ids.contains(*id))
-            .count();
-        Ok(json!({
+    /// The cold-call `index` summary: the documents in scope that match (`total`, `by_kind`) and
+    /// how many of them are augmented.
+    pub(super) fn index_summary(&self) -> Value {
+        json!({
             "total": self.counts.total,
             "by_kind": self.by_kind,
-            "augmented": augmented,
-        }))
+            "augmented": self.augmented,
+        })
     }
 }
 
-/// The documents of `project`'s checkout in `scope` that `filter` matches, the page
+/// `find`'s `augmented` selection over one checkout: the documents to which its committed sidecars
+/// give a prompt, by `rel_path` ([`query::augmentation_shapes`]), and whether the call keeps those
+/// (`Some(true)`), the others (`Some(false)`) or every document (`None`).
+#[derive(Clone, Copy)]
+pub(super) struct Augmented<'a> {
+    pub want: Option<bool>,
+    pub shapes: &'a HashMap<String, AugmentationShape>,
+}
+
+impl Augmented<'_> {
+    /// Does the selection keep the document at `rel_path`?
+    fn keeps(&self, rel_path: &str) -> bool {
+        self.want
+            .is_none_or(|want| self.shapes.contains_key(rel_path) == want)
+    }
+}
+
+/// The documents of `project`'s checkout in `scope` that `filter` and `augmented` keep, the page
 /// `offset..offset + limit` of them, and their counts.
 ///
 /// `filter` is `find`'s `base`: the caller's AST with the `kind`/`status` shortcuts, the
-/// `rel_path` lift, the archived-hide and the `augmented` id list merged in, before `apply_scope`
-/// (whose `abs_path` prefixes and worktree exclusion describe the old catalog's rows). It is
-/// refused as `compile` refuses it, with `key` accepted too ([`filter::check_allowed`]), whatever
-/// the documents in scope, and each document is matched as [`document_json`] shapes it.
+/// `rel_path` lift and the archived-hide merged in, before `apply_scope` (whose `abs_path`
+/// prefixes and worktree exclusion describe the old catalog's rows). It is refused as `compile`
+/// refuses it, with `key` accepted too ([`filter::check_allowed`]), whatever the documents in
+/// scope, and each document is matched as [`document_json`] shapes it. `augmented` is `find`'s
+/// `augmented` parameter, matched against the checkout's committed sidecars ([`Augmented`]).
 ///
 /// `scope` is [`Scope::Project`] or [`Scope::Repo`] (E4b2-R9). At `project`, a project that is a
 /// subdirectory of its git root keeps the documents under it only; `rel_path` stays relative to
@@ -149,12 +164,13 @@ impl DerivedPage {
 /// (a document with no history after every dated one), then `rel_path` ascending.
 ///
 /// The index is opened, refreshed and read on a blocking thread with no catalog lock held
-/// ([`read_fresh`]); the old ids come from one read of the old catalog after it ([`old_ids`]).
+/// ([`read_fresh`]), its documents and its sidecar shapes in one read; the old ids come from
+/// [`old_ids`] after it.
 pub(super) async fn derived_page(
-    ctx: &ToolContext,
     project: &CurrentProject,
     scope: Scope,
     filter: Option<&FilterNode>,
+    augmented: Option<bool>,
     archived: ArchivedCount<'_>,
     limit: usize,
     offset: usize,
@@ -170,8 +186,14 @@ pub(super) async fn derived_page(
             anyhow::bail!("internal: the derived page reads one checkout, at scope project or repo")
         }
     };
-    let documents = read_fresh(project, |fresh| Ok(query::documents(&fresh.conn)?)).await?;
-    let ids = old_ids(ctx, project)?;
+    let (documents, shapes) = read_fresh(project, |fresh| {
+        Ok((
+            query::documents(&fresh.conn)?,
+            query::augmentation_shapes(&fresh.conn)?,
+        ))
+    })
+    .await?;
+    let ids = old_ids(project);
     let holders = key_holders(&documents);
     let CheckoutMatches {
         mut matched,
@@ -188,6 +210,10 @@ pub(super) async fn derived_page(
         },
         filter,
         unhidden,
+        Augmented {
+            want: augmented,
+            shapes: &shapes,
+        },
     )?;
     matched.sort_by(|(a, _), (b, _)| by_recency(a, b).then_with(|| a.rel_path.cmp(&b.rel_path)));
 
@@ -201,19 +227,34 @@ pub(super) async fn derived_page(
     for (document, _) in &matched {
         *by_kind.entry(document.kind.clone()).or_insert(0) += 1;
     }
-    let matched_ids = matched.iter().map(|(_, id)| id.clone()).collect();
+    let augmented_matches = matched
+        .iter()
+        .filter(|(document, _)| shapes.contains_key(&document.rel_path))
+        .count();
     let items = matched
         .into_iter()
         .skip(offset)
         .take(limit)
         // The session's own checkout: never foreign (E4c2-R3 (c)).
-        .map(|(document, id)| page_item(&project.git_root, document, id, None, &holders, false))
+        .map(|(document, id)| {
+            let shape = shapes.get(&document.rel_path);
+            page_item(
+                &project.git_root,
+                document,
+                id,
+                None,
+                &holders,
+                false,
+                shape,
+            )
+        })
         .collect();
     Ok(DerivedPage {
         items,
         counts,
         by_kind,
-        matched_ids,
+        augmented: augmented_matches,
+        augmented_total: shapes.len(),
     })
 }
 /// What the fan-out of a scoped page left out (E4b2-R10): the members still opening at the
@@ -229,7 +270,7 @@ impl FanoutNotes {
     /// counts `find` gives.
     pub(super) fn partial_hints(&self) -> Option<Map<String, Value>> {
         self.partial_hints_covering(
-            "`count`, the items, `more_in_scope`, `hidden_archived` and `catalog`",
+            "`count`, the items, `more_in_scope`, `hidden_archived` and `index`",
         )
     }
 
@@ -294,18 +335,18 @@ pub(super) fn mark_partial(response: &mut Value, partial: Map<String, Value>) {
 }
 
 /// The documents of the member checkouts of `members` (scope `umbrella`, which `all` aliases) that
-/// `filter` matches, merged into one order, the page `offset..offset + limit` of them, their counts,
-/// and what the fan-out left out (E4b2-R9 to R11).
+/// `filter` and `augmented` keep, merged into one order, the page `offset..offset + limit` of them,
+/// their counts, and what the fan-out left out (E4b2-R9 to R11).
 ///
 /// Every checkout of `members` has opted in (the caller passes the opted-in members only and
 /// names the others, `mark_skipped_members`). Their indexes are opened concurrently against
 /// one deadline, half of the project's `tool_timeout_secs` ([`fanout_budget`], [`read_members`]); a
 /// member not finished by then is named in [`FanoutNotes::pending`], one whose open fails in
 /// [`FanoutNotes::failed`], and neither has a document on the page or in a count: `total`,
-/// `hidden_archived`, `by_kind` and `matched_ids` cover the answering members only.
+/// `hidden_archived`, `by_kind`, `augmented` and `augmented_total` cover the answering members only.
 ///
 /// Each answering member keeps the documents under its prefixes ([`Member::prefixes`]), is matched
-/// as [`derived_page`] matches one checkout, and names its items' `repo` by the name its index was
+/// as [`derived_page`] matches one checkout, against its own sidecars, and names its items' `repo` by the name its index was
 /// built with (the `checkout` row: the committed `.codescout/repo.toml`, else the directory name,
 /// the rule [`checkout_name`] follows). Its old ids are the session's own rule ([`old_ids`]) for
 /// the session's own checkout (in a linked worktree, the worktree, whose ids are the main
@@ -323,6 +364,7 @@ pub(super) async fn derived_page_scoped(
     ctx: &ToolContext,
     members: &Members,
     filter: Option<&FilterNode>,
+    augmented: Option<bool>,
     archived: ArchivedCount<'_>,
     limit: usize,
     offset: usize,
@@ -339,13 +381,14 @@ pub(super) async fn derived_page_scoped(
     let deadline = tokio::time::Instant::now() + fanout_budget(ctx.tool_timeout_secs);
     let fanout = read_members(&roots, deadline, member_opener(), |fresh| {
         let documents = query::documents(&fresh.conn)?;
+        let shapes = query::augmentation_shapes(&fresh.conn)?;
         let (name, source) = query::checkout_name(&fresh.conn)?;
         let repo = if source == NAME_COMMITTED {
             name
         } else {
             dir_name(&fresh.root)
         };
-        Ok((documents, repo))
+        Ok((documents, repo, shapes))
     })
     .await;
 
@@ -366,10 +409,10 @@ pub(super) async fn derived_page_scoped(
         // linked worktree the worktree, which the scope gives for its main checkout's member).
         let own = current.filter(|cp| cp.git_root == member.git_root);
         let ids = match own {
-            Some(cp) => old_ids(ctx, cp)?,
+            Some(cp) => old_ids(cp),
             None => OldIds::for_root(&member.git_root),
         };
-        let (documents, repo) = answered.value;
+        let (documents, repo, shapes) = answered.value;
         let holders = key_holders(&documents);
         let found = match_checkout(
             documents,
@@ -383,6 +426,10 @@ pub(super) async fn derived_page_scoped(
             },
             filter,
             unhidden,
+            Augmented {
+                want: augmented,
+                shapes: &shapes,
+            },
         )?;
         let at = answering.len();
         answering.push(Answering {
@@ -390,6 +437,7 @@ pub(super) async fn derived_page_scoped(
             repo,
             holders,
             foreign: own.is_none(),
+            shapes,
         });
         unhidden_matches += found.unhidden;
         matched.extend(
@@ -417,13 +465,18 @@ pub(super) async fn derived_page_scoped(
     for (document, _, _) in &matched {
         *by_kind.entry(document.kind.clone()).or_insert(0) += 1;
     }
-    let matched_ids = matched.iter().map(|(_, id, _)| id.clone()).collect();
+    let augmented_matches = matched
+        .iter()
+        .filter(|(document, _, at)| answering[*at].shapes.contains_key(&document.rel_path))
+        .count();
+    let augmented_total = answering.iter().map(|member| member.shapes.len()).sum();
     let items = matched
         .into_iter()
         .skip(offset)
         .take(limit)
         .map(|(document, id, at)| {
             let member = &answering[at];
+            let shape = member.shapes.get(&document.rel_path);
             page_item(
                 &member.root,
                 document,
@@ -431,6 +484,7 @@ pub(super) async fn derived_page_scoped(
                 Some(member.repo.clone()),
                 &member.holders,
                 member.foreign,
+                shape,
             )
         })
         .collect();
@@ -444,7 +498,8 @@ pub(super) async fn derived_page_scoped(
             items,
             counts,
             by_kind,
-            matched_ids,
+            augmented: augmented_matches,
+            augmented_total,
         },
         notes,
     ))
@@ -460,6 +515,8 @@ struct Answering {
     holders: HashMap<String, usize>,
     /// Its root is not the session's git root (E4c2-R3 (c)).
     foreign: bool,
+    /// Its committed sidecars' shapes, by `rel_path` ([`query::augmentation_shapes`]).
+    shapes: HashMap<String, AugmentationShape>,
 }
 
 /// The opener of a scoped page's fan-out: [`open_fresh`], or in a test the opener the test scoped
@@ -484,9 +541,9 @@ pub(super) struct CheckoutMatches {
 }
 
 /// Match `documents` of the checkout at `root` against `filter` (and `unhidden`, the caller's
-/// filter without the archived-hide, when the page hides archived documents), each shaped by
-/// [`document_json`] with its old id from `ids`; `in_scope` keeps the documents of the scope. The
-/// one filter evaluation of the derived `find` pages, structured and semantic alike.
+/// filter without the archived-hide, when the page hides archived documents) and `augmented`, each
+/// shaped by [`document_json`] with its old id from `ids`; `in_scope` keeps the documents of the
+/// scope. The one filter evaluation of the derived `find` pages, structured and semantic alike.
 pub(super) fn match_checkout(
     documents: Vec<DocumentRow>,
     root: &Path,
@@ -494,6 +551,7 @@ pub(super) fn match_checkout(
     in_scope: impl Fn(&str) -> bool,
     filter: Option<&FilterNode>,
     unhidden: Option<Option<&FilterNode>>,
+    augmented: Augmented<'_>,
 ) -> Result<CheckoutMatches> {
     let mut found = CheckoutMatches {
         matched: Vec::new(),
@@ -501,6 +559,9 @@ pub(super) fn match_checkout(
         in_repo: 0,
     };
     for document in documents {
+        if !augmented.keeps(&document.rel_path) {
+            continue;
+        }
         let in_scope = in_scope(&document.rel_path);
         let id = ids.id_for(&document.rel_path);
         let abs_path = root.join(&document.rel_path);
@@ -592,7 +653,7 @@ fn document_json(document: &DocumentRow, id: &str, abs_path: &Path) -> Map<Strin
 /// the absolute path and the index's metadata (the row's two times are 0: rendering reads
 /// [`DerivedFacts`] instead); `repo` names its checkout on a page of several (E4b2-R11). `holders`
 /// counts the keys of every document of that checkout ([`key_holders`]); `foreign` says that the
-/// checkout is not the session's.
+/// checkout is not the session's; `shape` is the document's sidecar shape, when it has one.
 pub(super) fn page_item(
     root: &Path,
     document: DocumentRow,
@@ -600,6 +661,7 @@ pub(super) fn page_item(
     repo: Option<String>,
     holders: &HashMap<String, usize>,
     foreign: bool,
+    shape: Option<&AugmentationShape>,
 ) -> PageItem {
     let shared = document
         .key
@@ -613,6 +675,7 @@ pub(super) fn page_item(
         repo,
         shared,
         foreign,
+        entry_collection: shape.map(|s| s.entry_collection.clone()),
     };
     PageItem {
         row: ArtifactRow {

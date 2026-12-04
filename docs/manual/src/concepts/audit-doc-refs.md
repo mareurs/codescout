@@ -1,8 +1,7 @@
 # Audit Doc Refs
 
 `librarian(action="audit_doc_refs", …)` scans markdown files for stale code
-references and emits findings as an `audit_issues` tracker at
-`docs/trackers/doc-ref-audit.md` (auto-created on first run).
+references and returns the findings. It writes no tracker.
 
 ## When to use
 
@@ -60,8 +59,8 @@ Override via `severity_overrides.memory_globs`.
 
 ## Suppression
 
-Set an issue's `status` to `wontfix` in the tracker. The merger never
-auto-flips wontfix back to open.
+Accept known findings in a baseline file with the CLI's `--baseline <file>` (`--write-baseline`
+writes it): `--fail-on` then trips only on a finding the file does not hold.
 
 ## v1 limitations
 
@@ -72,8 +71,8 @@ auto-flips wontfix back to open.
 - **Classifier overfires on absolute Unix paths** like `/mcp`, `/proc/...`,
   `/tmp/...` when they appear inside code spans. These show up as `missing`
   findings; suppress with `wontfix` if surfacing them is more noise than signal.
-- **OutputGuard cap of 50 findings inline.** The full set always lives in the
-  tracker; the inline response is capped to keep the LLM-visible payload sane.
+- **OutputGuard cap of 50 findings inline.** The inline response is capped to keep the
+  LLM-visible payload sane.
 
 ## Example
 
@@ -82,13 +81,11 @@ librarian({
   "action": "audit_doc_refs",
   "scope": "project",
   "paths": ["docs/**/*.md", "CLAUDE.md"],
-  "emit_tracker": true,
   "fail_on": "never"
 })
 ```
 
 Default behavior: scans `docs/**/*.md`, `CLAUDE.md`, `**/CLAUDE.md`,
-`**/README.md` (`audit_doc_refs::DEFAULT_AUDIT_GLOBS`). Auto-creates
-`docs/trackers/doc-ref-audit.md` if absent. `fail_on=never` keeps the action
+`**/README.md` (`audit_doc_refs::DEFAULT_AUDIT_GLOBS`). `fail_on=never` keeps the action
 diagnostic (exit 0); set `fail_on=high` to exit nonzero on any high-severity
 non-resolved finding.

@@ -234,9 +234,8 @@ fn doc_get_missing_id_errors_and_names_both_recovery_paths() {
     // This test previously asserted `.success()` and carried a comment stating the
     // null return as the contract, so it went red when 9a71357e fixed the tool.
     // That is the CLI-side half of the same fix, not a separate regression.
-    // `doc get <id>`: a 16-hex id that no row holds. (A key-shaped text such as
-    // `definitely-not-a-real-id` is now resolved as a key by the dispatcher and refused with the
-    // key resolver's text; the unknown-id text below is the one a 16-hex id reaches.)
+    // `doc get <id>`: a 16-hex id, which no input takes (H1): refused in one line that names the
+    // key remedy.
     let assert = run_cmd(&tmp)
         .current_dir(&work)
         .args(["doc", "get", "0123456789abcdef", "--json"])
@@ -244,19 +243,12 @@ fn doc_get_missing_id_errors_and_names_both_recovery_paths() {
         .failure();
     let err = String::from_utf8(assert.get_output().stderr.clone()).unwrap();
     assert!(
-        err.contains("0123456789abcdef"),
-        "the error must name the id it could not resolve; got: {err}"
+        err.contains("`id` is a 16-hex id, which names no document"),
+        "the error must say the id is refused; got: {err}"
     );
-    // Both recovery paths, deliberately: the id may name a document of another checkout (repeat
-    // the call there), or it may be a document of this one (name it by its key, which
-    // `doc(find)` lists).
     assert!(
-        err.contains("`doc(find)` lists them"),
+        err.contains("by its key (doc(action=\"find\") lists the keys)"),
         "must name how to find the key; got: {err}"
-    );
-    assert!(
-        err.contains("workspace="),
-        "must name the other-checkout repair; got: {err}"
     );
 }
 
@@ -946,10 +938,8 @@ fn a_shared_key_is_refused_by_the_cli_naming_both_holders() {
     let tmp = TempDir::new().unwrap();
     let work = keyed_project(&tmp);
     opt_in(&work);
-    let a = seeded_note(&tmp, &work, "docs/a/notes.md");
+    seeded_note(&tmp, &work, "docs/a/notes.md");
     seeded_note(&tmp, &work, "docs/b/notes.md");
-    let a_id = id_at(&work, "docs/a/notes.md");
-    let a_id = a_id.as_str();
 
     // Each case: the verb's arguments and the field the refusal must name.
     for (args, field) in [
@@ -963,7 +953,9 @@ fn a_shared_key_is_refused_by_the_cli_naming_both_holders() {
         let out = doc_in(&tmp, &work, &args).failure();
         let err = stderr_of(&out);
         assert!(
-            err.contains("docs/a/notes.md") && err.contains("docs/b/notes.md"),
+            err.contains("docs/a/notes.md")
+                && err.contains("docs/b/notes.md")
+                && err.contains("rename one of them"),
             "`doc {}` must name both holders; got: {err}",
             args.join(" ")
         );
@@ -973,9 +965,6 @@ fn a_shared_key_is_refused_by_the_cli_naming_both_holders() {
             args.join(" ")
         );
     }
-    // The id of one of them is not ambiguous.
-    let got = doc_json(&tmp, &work, &["get", a_id]);
-    assert_eq!(got["id"], a_id, "{got} (made as {a})");
     // And nothing the refused verbs name was written: the file is not moved.
     assert!(work.join("docs/a/notes.md").is_file());
     assert!(work.join("docs/b/notes.md").is_file());
@@ -1047,10 +1036,7 @@ fn input_that_is_neither_hex_nor_a_key_is_refused_with_the_resolve_text() {
     opt_in(&work);
     let out = doc_in(&tmp, &work, &["event", "list", "--id", "docs/x.md"]).failure();
     let err = stderr_of(&out);
-    assert!(
-        err.contains("neither a document key nor a 16-hex id"),
-        "got: {err}"
-    );
+    assert!(err.contains("which is not a document key"), "got: {err}");
 }
 
 /// `link` names its source by `key` and `rel_path`. The human view prints `ok` and `--json` shows
@@ -1108,8 +1094,7 @@ fn doc_and_call_doc_give_the_same_key_set_and_values_for_get_and_find() {
     let work = keyed_project(&tmp);
     opt_in(&work);
     let created = create_note(&tmp, &work, "docs/twin.md");
-    let id = id_at(&work, "docs/twin.md");
-    let id = id.as_str();
+    let id = "twin";
 
     let call = |input: serde_json::Value| -> serde_json::Value {
         let out = run_cmd(&tmp)
@@ -1375,15 +1360,9 @@ fn cli_get_and_find_read_the_derived_index_in_an_opted_in_repository() {
     assert_eq!(names_of(&by_key), names_of(&found["items"][0]), "{by_key}");
     let by_form = doc_json(&tmp, &root, &["get", "[[plan]]"]);
     assert_eq!(names_of(&by_form), names_of(&by_key), "{by_form}");
-    // The old id, computed from the path, reaches the same document, and an output that carries
-    // an `id` carries that one.
-    let old_id = id_at(&root, "docs/plan.md");
-    let by_id = doc_json(&tmp, &root, &["get", old_id.as_str()]);
-    assert_eq!(names_of(&by_id), names_of(&by_key), "{by_id}");
+    // No output names the document by a 16-hex id (K3).
     for named in [&by_key, &by_form, &found["items"][0]] {
-        if let Some(id) = named.get("id") {
-            assert_eq!(id, &serde_json::json!(old_id), "{named}");
-        }
+        assert!(named.get("id").is_none(), "{named}");
     }
 }
 
@@ -1583,27 +1562,19 @@ async fn cli_in_a_linked_worktree_gives_the_keys_the_server_context_gives() {
         (serde_json::json!("plan"), serde_json::json!("docs/plan.md")),
         "{cli_get}"
     );
-    // A worktree document is addressed by the main checkout's id (E4a-R8): the CLI run in the
-    // main checkout names plan the same way, and the main checkout's id, computed from the path,
-    // reaches it from the worktree. An output that carries an `id` carries that one.
+    // The CLI run in the main checkout names plan the same way, and no output names a document
+    // by a 16-hex id (K3).
     let main_get = doc_json(&tmp, &main, &["get", "plan"]);
     assert_eq!(
         names_of(&cli_get),
         names_of(&main_get),
         "{cli_get} vs {main_get}"
     );
-    let main_id = id_at(&main, "docs/plan.md");
-    let by_main_id = doc_json(&tmp, &wt, &["get", main_id.as_str()]);
-    assert_eq!(names_of(&by_main_id), names_of(&cli_get), "{by_main_id}");
     for named in [&cli_get, &server_get, &main_get] {
-        if let Some(id) = named.get("id") {
-            assert_eq!(id, &serde_json::json!(main_id), "{named}");
-        }
+        assert!(named.get("id").is_none(), "{named}");
     }
-    for (item, (_, rel)) in items_of(&cli_find).iter().zip(&cli_names) {
-        if let Some(id) = item.get("id") {
-            assert_eq!(id, &serde_json::json!(id_at(&main, rel)), "{rel}: {item}");
-        }
+    for item in items_of(&cli_find).iter() {
+        assert!(item.get("id").is_none(), "{item}");
     }
 }
 
@@ -1699,151 +1670,6 @@ fn cli_first_read_of_an_opted_in_repository_builds_the_index_and_logs_only_the_r
             .unwrap_or_else(|e| panic!("stdout is the JSON and nothing else ({e}): {stdout}"));
     }
     assert!(derived_db(&root).is_file());
-}
-
-/// `scripts/pre-commit-dead-artifact-ids.sh` on an opted-in repository, with the real binary and a real
-/// old-catalog row (E4d-R8): a staged citation of an id the non-empty catalog does not resolve is
-/// refused, and the remedy teaches the `[[key]]` form; a staged citation of an id it does resolve is a
-/// legacy form (`legacy_id`, `low`), which the hook's filter never matches, so the commit passes.
-///
-/// The hook passes open and says so on stderr (`SKIPPED`, `NOT CHECKED`) whenever it cannot ask its
-/// question, and that is also exit 0: the control asserts neither word, so a pass is the audit's.
-/// `tests/pre-commit-dead-artifact-ids.sh` drives the hook's filter and wording through a stub.
-///
-/// The row is seeded into the test's own catalog file for `docs/evt.md` only, not for
-/// `docs/plan.md` (`seeded_note`): a solo
-/// opted-in checkout keeps no old-catalog rows, so a `create` there makes none (E6b Task 12); the
-/// stopped twin is
-/// `the_dead_id_hook_cannot_call_an_id_dead_over_a_stopped_checkouts_empty_catalog`.
-#[test]
-fn the_dead_id_hook_refuses_a_dead_id_on_an_opted_in_fixture() {
-    let tmp = TempDir::new().unwrap();
-    let root = opted_in_repo(&tmp, &[("docs/plan.md", PLAN)]);
-    // The hook below runs the binary without `run_cmd`, which makes the workspace file.
-    std::fs::write(tmp.path().join("workspace.toml"), "").unwrap();
-    // A row in the old catalog: only a non-empty catalog can call an id dead.
-    let seeded = seeded_note(&tmp, &root, "docs/evt.md");
-    let live = id_at(&root, "docs/evt.md");
-    assert_eq!(seeded["id"], live, "{seeded}");
-    let dead = "0123456789abcdef";
-    assert_ne!(live, dead);
-
-    let hook = |text: &str| -> std::process::Output {
-        std::fs::write(root.join("docs/cite.md"), text).unwrap();
-        git(&root, &["add", "docs/cite.md"]);
-        let mut cmd = std::process::Command::new("bash");
-        cmd.arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/scripts/pre-commit-dead-artifact-ids.sh"
-        ))
-        .current_dir(&root)
-        .env("CODESCOUT_BIN", pinned_binary())
-        .env("LIBRARIAN_DB", tmp.path().join("cat.db"))
-        .env("LIBRARIAN_WORKSPACE", tmp.path().join("workspace.toml"))
-        .env("CODESCOUT_ENV_FILE", tmp.path().join("no-startup.env"))
-        .env("CODESCOUT_QDRANT_URL", "http://127.0.0.1:1")
-        .env_remove("CLAUDE_CODE_SESSION_ID")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("LIBRARIAN_EMBED_MODEL")
-        .env_remove("LIBRARIAN_EMBED_URL")
-        .env_remove("LIBRARIAN_EMBED_API_KEY");
-        for name in codescout::config::embedding_env::all_names() {
-            cmd.env_remove(name);
-        }
-        cmd.output().expect("bash runs the hook")
-    };
-    let stderr_of = |out: &std::process::Output| String::from_utf8_lossy(&out.stderr).into_owned();
-
-    let refused = hook(&format!("# Cite\n\nSee `{dead}`.\n"));
-    let stderr = stderr_of(&refused);
-    assert_eq!(refused.status.code(), Some(1), "{stderr}");
-    assert!(stderr.contains("REFUSED"), "{stderr}");
-    assert!(
-        stderr.contains(&format!("docs/cite.md:3  {dead}")),
-        "{stderr}"
-    );
-    assert!(
-        stderr.contains("[[key]]"),
-        "the remedy teaches the key form: {stderr}"
-    );
-    // A dead id has no document to name, so no key is read: the index is not opened for it.
-    assert!(
-        !derived_db(&root).exists(),
-        "a dead id needs no key, so the audit builds no derived index"
-    );
-
-    let passed = hook(&format!("# Cite\n\nSee `{live}`.\n"));
-    let stderr = stderr_of(&passed);
-    assert_eq!(passed.status.code(), Some(0), "{stderr}");
-    for word in ["REFUSED", "SKIPPED", "NOT CHECKED"] {
-        assert!(!stderr.contains(word), "{word}: {stderr}");
-    }
-    assert!(
-        derived_db(&root).is_file(),
-        "a legacy id the catalog resolves needs its document's key, read from the derived index"
-    );
-}
-
-/// The stopped twin of [`the_dead_id_hook_refuses_a_dead_id_on_an_opted_in_fixture`] (E6b Task 12):
-/// on a solo opted-in checkout with writes on, `create` writes the file and no old-catalog row, so
-/// the catalog stays empty, and an empty catalog cannot call an id dead: the hook does not refuse
-/// the citation and the commit passes.
-#[test]
-fn the_dead_id_hook_cannot_call_an_id_dead_over_a_stopped_checkouts_empty_catalog() {
-    let tmp = TempDir::new().unwrap();
-    let root = opted_in_repo(&tmp, &[("docs/plan.md", PLAN)]);
-    let created = doc_json(
-        &tmp,
-        &root,
-        &[
-            "create",
-            "--kind",
-            "note",
-            "--title",
-            "evt",
-            "--rel-path",
-            "docs/evt.md",
-            "--body",
-            "body",
-        ],
-    );
-    assert_eq!(created["key"], "evt", "{created}");
-    assert!(root.join("docs/evt.md").is_file());
-    let dead = "0123456789abcdef";
-
-    std::fs::write(
-        root.join("docs/cite.md"),
-        format!("# Cite\n\nSee `{dead}`.\n"),
-    )
-    .unwrap();
-    git(&root, &["add", "docs/cite.md"]);
-    let mut cmd = std::process::Command::new("bash");
-    cmd.arg(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/scripts/pre-commit-dead-artifact-ids.sh"
-    ))
-    .current_dir(&root)
-    .env("CODESCOUT_BIN", pinned_binary())
-    .env("LIBRARIAN_DB", tmp.path().join("cat.db"))
-    .env("LIBRARIAN_WORKSPACE", tmp.path().join("workspace.toml"))
-    .env("CODESCOUT_ENV_FILE", tmp.path().join("no-startup.env"))
-    .env("CODESCOUT_QDRANT_URL", "http://127.0.0.1:1")
-    .env_remove("CLAUDE_CODE_SESSION_ID")
-    .env_remove("GIT_DIR")
-    .env_remove("GIT_WORK_TREE")
-    .env_remove("GIT_INDEX_FILE")
-    .env_remove("LIBRARIAN_EMBED_MODEL")
-    .env_remove("LIBRARIAN_EMBED_URL")
-    .env_remove("LIBRARIAN_EMBED_API_KEY");
-    for name in codescout::config::embedding_env::all_names() {
-        cmd.env_remove(name);
-    }
-    let out = cmd.output().expect("bash runs the hook");
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    assert_eq!(out.status.code(), Some(0), "{stderr}");
-    assert!(!stderr.contains("REFUSED"), "{stderr}");
 }
 
 #[test]

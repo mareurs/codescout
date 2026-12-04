@@ -3125,6 +3125,37 @@ mod tests {
         assert_eq!(report.problems, 0);
     }
 
+    /// Every spelling YAML authors write for "yes" arms the declaration: a quoted `"true"`, `yes`,
+    /// `on`, `1`, and the case-folded `True`. Each gives a shape-less augmentation row and no
+    /// problem; a quoted `"true"` read as unparseable would drop the document from
+    /// `find(augmented=true)`.
+    // mutation: drop `"true" | "yes"` (or any other spelling) from `parse_declaration`'s string arm.
+    #[test]
+    fn every_truthy_spelling_arms_the_declaration() {
+        for decl in ["\"true\"", "'true'", "yes", "on", "1", "True", "\"yes\""] {
+            let (_dir, repo) = fixture(&[("docs/t.md", &declaring(decl))]);
+
+            let (conn, report) = built(&repo);
+
+            assert_eq!(
+                augmentation_rows(&conn),
+                [(
+                    "docs/t.md".to_owned(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None
+                )],
+                "{decl}"
+            );
+            assert_eq!(problem_rows(&conn), [], "{decl}");
+            assert_eq!(report.problems, 0, "{decl}");
+        }
+    }
+
     // mutation: drop the `refuse_lexical_escape` call (the absolute case then gives a row).
     #[test]
     fn a_bad_sidecar_is_a_problem_and_no_shape() {

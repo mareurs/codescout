@@ -39,15 +39,10 @@ pub struct AuditArgs {
     )]
     pub fail_on: String,
 
-    /// Skip writing the `audit_issues` tracker artifact. By default a tracker
-    /// is upserted at `docs/trackers/audit-issues.md`.
-    #[arg(long = "no-emit-tracker")]
+    /// Accepted and ignored: the audit writes no tracker. Kept because the CI `audit-doc-refs`
+    /// job passes it.
+    #[arg(long = "no-emit-tracker", hide = true)]
     pub no_emit_tracker: bool,
-
-    /// Existing tracker id to update (creates new if omitted and
-    /// `--no-emit-tracker` is unset).
-    #[arg(long = "tracker-id")]
-    pub tracker_id: Option<String>,
 
     /// File of accepted findings: `--fail-on` then trips on a finding that the file does not
     /// list. Lines are `<md file><TAB><reference>`; the line number is not part of the key.
@@ -58,47 +53,17 @@ pub struct AuditArgs {
     #[arg(long = "write-baseline", requires = "baseline")]
     pub write_baseline: bool,
 
-    // THERE IS DELIBERATELY NO `--reindex`, AND ADDING ONE IS THE TRAP THIS NOTE EXISTS
-    // TO CLOSE. It was built, measured, and removed on 2026-09-14.
-    //
-    // The reasoning looks airtight until you run it: the `ArtifactId` check resolves cited
-    // 16-hex ids against the librarian catalog, CI's catalog is empty, so seed it first.
-    // What that misses is that `id = sha256(ABSOLUTE path)`. A citation written on a
-    // developer machine names an id that exists only where the checkout sits at the SAME
-    // absolute path, and a CI runner never does —
-    // `/home/runner/work/codescout/codescout/docs/TAXONOMY.md` hashes to a different id
-    // than the same file under any author's home.
-    //
-    // Measured, by cloning this repo to a second path and auditing it there:
-    //   same path as the citing authors:  1683 artifacts indexed ->   9 high findings
-    //   a clone at a DIFFERENT path:      1682 artifacts indexed -> 50+ (the display cap)
-    // and all 9 of the first set were cross-repo ids — live on the machine, absent from
-    // any single-repo catalog. So reindexing in CI moves the job from vacuous-green to
-    // capped-red, and there are no true positives on either side of that trade.
-    //
-    // The guard belongs where the ids were minted. See
-    // `docs/boxes/knowledge/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md`.
+    // There is no `--reindex`: the audit reads no catalog. A cited 16-hex id is a `legacy_id`
+    // (low, never gating) whatever any catalog holds, so there is nothing for a reindex to seed.
     #[command(flatten)]
     pub common: CommonOpts,
-}
-
-/// Whether this invocation writes, and so takes the project write lock. Mirrors the MCP
-/// `librarian(audit_doc_refs)` arm of `LibrarianAdapter::is_write`: the audit writes unless it is
-/// told to emit no tracker, and the CLI sends `emit_tracker` as `!no_emit_tracker`.
-pub(crate) fn takes_the_write_lock(args: &AuditArgs) -> bool {
-    !args.no_emit_tracker
 }
 
 pub async fn run(args: AuditArgs) -> Result<()> {
     let common = args.common.clone();
     let output = common.output();
+    // A read, like the MCP `librarian(audit_doc_refs)`: it takes no write lock.
     let ctx = open_ctx(&common).await?;
-
-    let _lock = if takes_the_write_lock(&args) {
-        Some(crate::cli::write_lock::take(&ctx, "audit-doc-refs").await?)
-    } else {
-        None
-    };
     let v = run_with_ctx(&ctx, &args).await?;
 
     let exit_code = v.get("exit_code").and_then(|x| x.as_i64()).unwrap_or(0) as i32;
@@ -126,10 +91,6 @@ async fn run_with_ctx(
             .collect();
         tool_args.insert("paths".into(), Value::Array(list));
     }
-    tool_args.insert("emit_tracker".into(), Value::Bool(!args.no_emit_tracker));
-    if let Some(id) = &args.tracker_id {
-        tool_args.insert("tracker_id".into(), Value::String(id.clone()));
-    }
     tool_args.insert("fail_on".into(), Value::String(args.fail_on.clone()));
     if let Some(b) = &args.baseline {
         tool_args.insert("baseline".into(), Value::String(b.clone()));
@@ -151,7 +112,6 @@ mod tests {
             paths: Vec::new(),
             fail_on: "never".into(),
             no_emit_tracker: true,
-            tracker_id: None,
             baseline: None,
             write_baseline: false,
             common: CommonOpts::default(),

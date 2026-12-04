@@ -6,7 +6,6 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use super::derived_read::DocNames;
-use super::doc_ref::{old_ids, OldIds};
 use super::find_derived::{
     mark_partial, mark_skipped_members, member_opener, subdirectory_prefix, FanoutNotes,
 };
@@ -182,12 +181,6 @@ struct CheckoutPlan {
     /// The `rel_path` prefixes of the scope there, each `""` (the whole checkout) or `"<dir>/"`;
     /// none starts with another ([`Member::prefixes`](super::scope::Member::prefixes)).
     prefixes: Vec<String>,
-    /// The old ids of the checkout's documents: the session's own rule for its own checkout,
-    /// [`OldIds::for_root`] for every other member.
-    ids: OldIds,
-    /// The checkout is not the session's (its root differs from the session's git root): its
-    /// artifacts keep `id` (E4c2-R3 (c)).
-    foreign: bool,
 }
 
 /// What one checkout's tree at its cutoff gives the answer.
@@ -235,12 +228,6 @@ fn read_checkout(fresh: &Fresh, plan: &CheckoutPlan, filters: &Filters) -> Resul
         .into_iter()
         .map(|row| (row.rel_path.clone(), row))
         .collect();
-    // How many documents of the CURRENT index hold each key: what a key resolves over (E4c2-R3,
-    // I3). The cutoff's listing is cut to the scope's prefixes and is the past, so it is not it.
-    let mut holders: HashMap<&str, usize> = HashMap::new();
-    for key in current.values().filter_map(|row| row.key.as_deref()) {
-        *holders.entry(key).or_insert(0) += 1;
-    }
     let keys = SupersedesKeys::new(&fresh.conn)?;
 
     let mut total = 0usize;
@@ -261,15 +248,10 @@ fn read_checkout(fresh: &Fresh, plan: &CheckoutPlan, filters: &Filters) -> Resul
             .map(Vec::as_slice)
             .unwrap_or_default();
         let history = history_at(rows, bounded, cutoff_pos, &cutoff);
-        let derived = state_from_parsed(
-            &parsed,
-            entry_log.as_deref(),
-            &cutoff,
-            &history,
-            &plan.ids,
-            &|form| keys.resolve(form),
-            plan.foreign,
-        );
+        let derived =
+            state_from_parsed(&parsed, entry_log.as_deref(), &cutoff, &history, &|form| {
+                keys.resolve(form)
+            });
         let state = &derived.state;
         // The status the item reports: an entry's log status at the cutoff, else the frontmatter.
         if !filters.include_archived
@@ -295,26 +277,10 @@ fn read_checkout(fresh: &Fresh, plan: &CheckoutPlan, filters: &Filters) -> Resul
             None => None,
         };
         let mut item = Map::new();
-        item.insert("id".into(), json!(plan.ids.id_for(&rel_path)));
-        // The path of the CUTOFF's tree, and the key its name gives (`null` for none). `id` stays
-        // where that key cannot address the document now (E4c2-R3): a null key, a key several
-        // current documents hold, another repository's checkout, or a document the current index
-        // does not hold under that key (deleted since the cutoff, or keyed otherwise now), whose key
-        // names no document or another one.
+        // The path of the CUTOFF's tree, and the key its name gives (`null` for none); never a
+        // 16-hex `id` (K3).
         let key = key_of(&rel_path).ok().map(|k| k.as_str().to_owned());
-        let held_now = key
-            .as_deref()
-            .map_or(0, |key| holders.get(key).copied().unwrap_or(0));
-        let mut names = DocNames::new(rel_path.clone(), key)
-            .shared(held_now)
-            .foreign(plan.foreign);
-        if !current
-            .get(&rel_path)
-            .is_some_and(|row| row.key == names.key)
-        {
-            names = names.unsure();
-        }
-        names.put(&mut item);
+        DocNames::new(rel_path.clone(), key).put(&mut item);
         item.insert("kind".into(), json!(meta.kind));
         item.insert("status_at_as_of".into(), state.status.clone());
         // Always `false` (the bug
@@ -401,8 +367,6 @@ async fn derived_checkout_state(
         root: project.git_root.clone(),
         cutoff: CheckoutCutoff::of(a),
         prefixes: vec![under.unwrap_or_default()],
-        ids: old_ids(ctx, project)?,
-        foreign: false,
     };
     let filters = Filters::of(a);
     let read = read_fresh(project, move |fresh| read_checkout(&fresh, &plan, &filters)).await?;
@@ -480,12 +444,6 @@ async fn derived_members_state(
                 others.clone()
             },
             prefixes: member.prefixes.clone(),
-            ids: if own {
-                old_ids(ctx, current)?
-            } else {
-                OldIds::for_root(&member.git_root)
-            },
-            foreign: !own,
         };
         let canonical =
             std::fs::canonicalize(&member.git_root).unwrap_or_else(|_| member.git_root.clone());
@@ -627,7 +585,7 @@ mod tests {
     use crate::librarian::text::event_text::{render_event_section, EventText};
     use crate::librarian::tools::find_derived::find_derived_tests as fdt;
     use crate::librarian::tools::find_derived::MEMBER_OPENER;
-    use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+    use crate::librarian::tools::testfixture::{derived_ctx, plain};
     use crate::librarian::tools::LibrarianRecoverableError;
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
@@ -937,14 +895,12 @@ mod tests {
         }
     }
 
-    // E4c2-R3, I3: an artifact carries `id` exactly when its key cannot address the document, judged
-    // against the CURRENT index: a null key; a key another current document holds, though the cutoff
-    // tree in scope holds it once (the other holder is outside the project, or was added since the
-    // cutoff); a document the current index no longer holds under that key (deleted since).
-    // mutation: count the holders in the cutoff listing; `shared` ignores `holders`.
+    // K3: no artifact carries a 16-hex `id`, whatever its key: unique, a null key, a key another
+    // current document holds (outside the project, or added since the cutoff), or a document the
+    // current index no longer holds (deleted since).
+    // mutation: put the old `id` back where the key cannot address the document.
     #[tokio::test]
-    async fn workspace_state_at_items_follow_the_reference_rule_with_holders_counted_in_the_current_index(
-    ) {
+    async fn workspace_state_at_items_carry_no_id_whatever_their_key() {
         let text = doc("spec", "active");
         let (_tmp, root) = opted_in(&[
             ("sub/solo.md", &text),
@@ -988,41 +944,10 @@ mod tests {
         ] {
             assert_eq!(
                 artifact(&v, &root, rel)["id"],
-                json!(id_at(&root, rel)),
+                serde_json::Value::Null,
                 "{why}: {v}"
             );
         }
-    }
-
-    // E4c2-R3, Task 3 review M2: a path of the cutoff tree whose key ONE current document holds,
-    // but another one (the document moved and a new one took the key), keeps `id`: the key now
-    // names that other document.
-    // mutation: keep `id` only when no current document holds the key (`held_now == 0`).
-    #[tokio::test]
-    async fn workspace_state_at_keeps_id_on_a_path_whose_key_another_document_holds_now() {
-        let text = doc("spec", "active");
-        let (_tmp, root) = opted_in(&[("docs/moved.md", &text), ("docs/solo.md", &text)]);
-        let c1 = head_of(&root);
-        git(&root, &["rm", "--quiet", "docs/moved.md"]);
-        fdt::commit_at(&root, &[("other/moved.md", &text)], fdt::LATE);
-        let ctx = derived_ctx(plain(&root), &[]);
-
-        let v = state(&ctx, json!({"commit": &c1[..10]})).await;
-        let moved = artifact(&v, &root, "docs/moved.md");
-        assert_eq!(
-            (&moved["key"], &moved["present_now"]),
-            (&json!("moved"), &json!(false)),
-            "precondition: the cutoff's path, gone from the current index: {v}"
-        );
-        assert_eq!(
-            moved["id"],
-            json!(id_at(&root, "docs/moved.md")),
-            "one current holder, but not this document: {v}"
-        );
-        assert!(
-            artifact(&v, &root, "docs/solo.md").get("id").is_none(),
-            "{v}"
-        );
     }
 
     // E4c2-R3: no derived artifact carries `abs_path`, at scope `project` or `umbrella`.
@@ -1045,11 +970,12 @@ mod tests {
         }
     }
 
-    // E4c2-R3 (c): at scope `umbrella` an artifact of another repository keeps `id`; one of the
-    // session's own repository drops it, though both carry `repo`.
-    // mutation: never mark another member's artifacts foreign; mark the own member's foreign.
+    // E4c2-R3 (c), K3: at scope `umbrella` an artifact of another repository and one of the
+    // session's own are named alike: `repo`, `key` and `rel_path`, never `id` or `abs_path`.
+    // mutation: put the old `id` back on another member's artifacts.
     #[tokio::test]
-    async fn workspace_state_at_at_scope_umbrella_keeps_id_only_on_items_of_another_repository() {
+    async fn workspace_state_at_at_scope_umbrella_names_every_repositorys_items_by_repo_key_and_rel_path(
+    ) {
         let tmp = TempDir::new().unwrap();
         let base = fdt::base_of(&tmp);
         let text = doc("spec", "active");
@@ -1061,13 +987,17 @@ mod tests {
         let a = artifact(&v, &alpha, "docs/a.md");
         assert_eq!(a["repo"], "alpha", "{v}");
         assert!(a.get("id").is_none() && a.get("abs_path").is_none(), "{a}");
+        assert_eq!(
+            (&a["key"], &a["rel_path"]),
+            (&json!("a"), &json!("docs/a.md"))
+        );
         let b = artifact(&v, &beta, "notes/b.md");
         assert_eq!(
-            (&b["repo"], &b["id"]),
-            (&json!("beta"), &json!(id_at(&beta, "notes/b.md"))),
+            (&b["repo"], &b["key"], &b["rel_path"]),
+            (&json!("beta"), &json!("b"), &json!("notes/b.md")),
             "{v}"
         );
-        assert!(b.get("abs_path").is_none(), "{b}");
+        assert!(b.get("id").is_none() && b.get("abs_path").is_none(), "{b}");
     }
 
     // E4b2-R6, R13: `include_archived` reads the status an item REPORTS, an entry's log status at the
@@ -1151,7 +1081,7 @@ mod tests {
         let deleted = artifact(&v, &p.root, "docs/deleted.md");
         assert_eq!(
             deleted["id"],
-            json!(id_at(&p.root, "docs/deleted.md")),
+            serde_json::Value::Null,
             "the old id of its path: {v}"
         );
         assert_eq!(deleted["key"], "deleted", "{v}");
@@ -1362,8 +1292,8 @@ mod tests {
         );
         assert_eq!(
             artifact(&v, &beta, "notes/b.md")["supersession_chain"],
-            json!([id_at(&beta, "notes/b2.md")]),
-            "another repository: {v}"
+            json!(["b2"]),
+            "another repository: its key, in the terms of the checkout the item's `repo` names: {v}"
         );
     }
 
@@ -1533,7 +1463,7 @@ mod tests {
         );
         assert_eq!(
             artifact(&v, &beta, "docs/a.md")["id"],
-            json!(id_at(&beta, "docs/a.md")),
+            serde_json::Value::Null,
             "a member's artifact carries its own checkout's old id: {v}"
         );
         assert_eq!(v["scope"]["applied"], "umbrella", "{v}");
@@ -1751,12 +1681,11 @@ mod tests {
         );
     }
 
-    // The session's document is keyless, so its artifact keeps `id` (E4c2-R3 (a)) and shows which
-    // rule gave it; a keyed one drops it at scope `umbrella` too.
-    // mutation: give the session's own checkout `OldIds::for_root` (the worktree's own ids); mark the
-    // session's own checkout foreign at scope `umbrella`.
+    // A linked worktree session lists its own checkout, at scope `project` and `umbrella`, keyless
+    // or keyed, and names no artifact by a 16-hex `id` (K3).
+    // mutation: put the old `id` back on a keyless artifact.
     #[tokio::test]
-    async fn a_linked_worktree_session_lists_its_own_checkout_with_the_main_checkouts_ids() {
+    async fn a_linked_worktree_session_lists_its_own_checkout_and_names_no_id() {
         let (tmp, main, wt, project) = linked_worktree(&[
             (".codescout/repo.toml", "name = \"alpha\"\n"),
             ("docs/A_Doc.md", fdt::PLAN),
@@ -1767,8 +1696,8 @@ mod tests {
         let v = state(&derived_ctx(project.clone(), &[]), head.clone()).await;
         assert_eq!(
             artifact(&v, &wt, "docs/A_Doc.md")["id"],
-            json!(id_at(&main, "docs/A_Doc.md")),
-            "the session's own rule: the main checkout's id: {v}"
+            serde_json::Value::Null,
+            "a keyless artifact has no id: {v}"
         );
 
         let beta = fdt::member(
@@ -1785,7 +1714,7 @@ mod tests {
         let v = state(&ctx, json!({"scope": "umbrella", "timestamp": i64::MAX})).await;
         assert_eq!(
             artifact(&v, &wt, "docs/A_Doc.md")["id"],
-            json!(id_at(&main, "docs/A_Doc.md")),
+            serde_json::Value::Null,
             "{v}"
         );
         assert!(
@@ -1794,7 +1723,7 @@ mod tests {
         );
         assert_eq!(
             artifact(&v, &beta, "docs/b.md")["id"],
-            json!(id_at(&beta, "docs/b.md")),
+            serde_json::Value::Null,
             "{v}"
         );
     }

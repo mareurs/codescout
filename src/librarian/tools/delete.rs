@@ -3,7 +3,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::ToolContext;
-use crate::librarian::catalog::artifact;
 use crate::util::git_env::GIT_REDIRECTING_ENV;
 
 #[derive(Deserialize)]
@@ -34,17 +33,14 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
     parse_args(args.clone()).map(|_| ())
 }
 
-/// Delete a document: remove its file from the session's checkout. The old catalog is not touched,
-/// except by the stale-row repair of a document whose file is already gone ([`call_gone`]).
+/// Delete a document: remove its file from the session's checkout. The old catalog is not touched.
 ///
 /// The checkout must have opted in to the derived index ([`super::derived_checkout_for_write`]
 /// refuses one that has not, before any change). `id` is the text the caller typed (the door leaves
-/// it, E6a-R2) and the derived index names the document: a key, or the 16-hex id of a document the
-/// index holds; a hex id only the old catalog holds is refused (E7c-1, R2). The target must live
-/// under a managed root, and out-of-tree paths are refused ([`call_derived`]). A document whose
-/// working-tree file is gone has its row at that path dropped (the stale-row repair, E6b-R25,
-/// [`call_gone`]), and one with no row there is refused. A file that vanishes between the
-/// resolution and the removal is tolerated.
+/// it, E6a-R2) and the derived index names the document by its key; a 16-hex id is refused (H1).
+/// The target must live under a managed root, and out-of-tree paths are refused ([`call_derived`]).
+/// A committed document whose working-tree file is gone has nothing left to delete ([`call_gone`]).
+/// A file that vanishes between the resolution and the removal is tolerated.
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let a = parse_args(args)?;
     let force = a.force.unwrap_or(false);
@@ -53,75 +49,14 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // the document. A refusal of the guard or the resolver is the answer: the write goes to the
     // checkout's files and its derived index, and nowhere else (E7c-1, R1, R2).
     let project = super::derived_checkout_for_write(ctx)?;
-    match super::write_target::resolve_for_delete(ctx, project, "id", &a.id).await? {
+    match super::write_target::resolve_for_delete(project, "id", &a.id).await? {
         super::write_target::DeleteResolution::Write(target) => {
             call_derived(ctx, force, target).await
         }
         super::write_target::DeleteResolution::Gone { rel_path, key } => {
-            call_gone(ctx, project, force, &rel_path, key).await
+            Ok(call_gone(&rel_path, key))
         }
     }
-}
-
-/// What the catalog delete of the row `id` cascades through, as the stale-row repair's dry run
-/// reports it; `None` (no row) is a document the old catalog holds nothing about, which reports
-/// every cascade empty.
-///
-/// `entry_cite` is keyed by the artifact's SLUG, not its id, and only the outgoing side cascades:
-/// `src_slug REFERENCES artifact(slug) ON DELETE CASCADE`, while `dst_ref` is plain text with no
-/// FK, so rows citing this artifact survive it. A NULL slug holds no outgoing rows. Read directly
-/// rather than through `ensure_slug`, which MINTS one: a write this dry run must not make.
-///
-/// `origin='scan'` rows are re-derived from prose by a write-mode `link_scan`; every other origin
-/// (`append_entry(cites=…)` writes `write`) is rebuilt by nothing, which makes it the one
-/// irreversible casualty a caller must see. On a checkout that reads its derived index `link_scan`
-/// writes nothing (E4d-R5): the index reads the citations from the files, so no scan row comes back.
-fn cascades_of(cat: &crate::librarian::catalog::Catalog, id: Option<&str>) -> Result<Value> {
-    use crate::librarian::catalog::{augmentation, entry_cite, events, links, observations};
-    let Some(id) = id else {
-        return Ok(json!({
-            "augmentation": false,
-            "links_out": 0,
-            "links_in": 0,
-            "observations": 0,
-            "has_events": false,
-            "entry_cite_out": 0,
-            "entry_cite_out_unrebuildable": 0,
-        }));
-    };
-    let slug: Option<String> =
-        cat.conn
-            .query_row("SELECT slug FROM artifact WHERE id = ?1", [id], |r| {
-                r.get(0)
-            })?;
-    let cites_out = match slug.as_deref() {
-        Some(s) => entry_cite::outgoing(cat, s)?,
-        None => Vec::new(),
-    };
-    let cites_unrebuildable = cites_out
-        .iter()
-        .filter(|c| c.origin != entry_cite::ORIGIN_SCAN)
-        .count();
-    Ok(json!({
-        "augmentation": augmentation::get(cat, id)?.is_some(),
-        "links_out": links::outgoing(cat, id)?.len(),
-        "links_in": links::incoming(cat, id)?.len(),
-        "observations": observations::list_for_artifact(cat, id)?.len(),
-        "has_events": events::latest_for_artifact(cat, id)?.is_some(),
-        "entry_cite_out": cites_out.len(),
-        "entry_cite_out_unrebuildable": cites_unrebuildable,
-    }))
-}
-
-/// The stale-row repair's dry-run `recoverable` sentence, from the file half and the sentence
-/// about the `origin='scan'` citations.
-fn recoverable_sentence(file_half: &str, scan_half: &str) -> String {
-    format!(
-        "{file_half}; the augmentation, events, links and observations are \
-         catalog-only and are not recoverable. Of the outgoing entry citations, \
-         {scan_half}; the \
-         entry_cite_out_unrebuildable ones are rebuilt by nothing"
-    )
 }
 
 /// The derived arm of `delete` (E6a-R6): the document is a [`WriteTarget`] of the checkout's derived
@@ -160,12 +95,12 @@ async fn call_derived(
         crate::librarian::util::refuse_catalogued_dir_outside_repo(&roots, parent, "delete from")?;
     }
 
-    // `key` and `rel_path` name the document; `id` only where no key does.
-    let handle = target.key.clone().unwrap_or_else(|| target.old_id.clone());
+    // `key` and `rel_path` name the document (K3: never a 16-hex `id`).
+    let handle = target
+        .key
+        .clone()
+        .unwrap_or_else(|| target.rel_path.clone());
     let mut out = json!({"key": target.key, "rel_path": target.rel_path});
-    if target.key.is_none() {
-        out["id"] = json!(target.old_id);
-    }
 
     if !force {
         let git_state = file_git_state(abs_path);
@@ -189,72 +124,19 @@ async fn call_derived(
     Ok(out)
 }
 
-/// The stale-row repair of the derived arm (E6b-R25): the document's working-tree file is gone
-/// (`DeleteResolution::Gone`), so `delete` drops the old-catalog row at `<git root>/<rel>` (in a
-/// linked worktree the worktree's own path, never the main checkout's row) with its cascade.
-/// No file is removed. A dry run reports the row's cascades and drops nothing.
-/// With no row at that path there is nothing to delete: the call is refused and writes nothing.
-/// The answer names the document by `key` and `rel_path`, and by the row's `id` only when no key
-/// names it; no text names an absolute path or `reindex`.
-async fn call_gone(
-    ctx: &ToolContext,
-    project: &crate::librarian::current_project::CurrentProject,
-    force: bool,
-    rel: &str,
-    key: Option<String>,
-) -> Result<Value> {
-    use super::old_row::row_id_at;
-    let abs_path = project.git_root.join(rel);
-    let nothing_to_delete = || {
-        super::LibrarianRecoverableError::new(format!(
-            "`id`: the file `{rel}` is deleted in this checkout's working tree, and the old \
-             catalog has no row at its path, so there is nothing to delete"
-        ))
-    };
-    let mut out = json!({"key": key, "rel_path": rel, "file": "already gone"});
-
-    if !force {
-        let (id, cascades) = {
-            let cat = ctx.catalog.lock();
-            let Some(id) = row_id_at(&cat, &abs_path)? else {
-                return Err(nothing_to_delete());
-            };
-            let cascades = cascades_of(&cat, Some(&id))?;
-            (id, cascades)
-        };
-        if key.is_none() {
-            out["id"] = json!(id);
-        }
-        let handle = key.unwrap_or(id);
-        out["dry_run"] = json!(true);
-        out["deleted"] = json!(false);
-        out["old_catalog_row"] = json!(true);
-        out["cascades"] = cascades;
-        out["recoverable"] = json!(recoverable_sentence(
-            "the file is already gone from the working tree, so this delete drops only its \
-             catalog row",
-            "origin='scan' rows are not rebuilt on this checkout, whose derived index reads \
-             citations from the files",
-        ));
-        out["hint"] = json!(format!(
-            "re-run with force=true to apply: doc(action=\"delete\", id=\"{handle}\", force=true)"
-        ));
-        return Ok(out);
-    }
-
-    let (id, existed) = {
-        let cat = ctx.catalog.lock();
-        let Some(id) = row_id_at(&cat, &abs_path)? else {
-            return Err(nothing_to_delete());
-        };
-        let existed = artifact::delete(&cat, &id)?;
-        (id, existed)
-    };
-    if key.is_none() {
-        out["id"] = json!(id);
-    }
-    out["deleted"] = json!(existed);
-    Ok(out)
+/// The arm of a document whose working-tree file is gone (`DeleteResolution::Gone`): a committed
+/// document the working tree deleted. Nothing is left to delete, so a dry run and a forced call
+/// answer the same one line and change nothing. The answer names the document by `key` and
+/// `rel_path`; no text names an absolute path or `reindex`.
+fn call_gone(rel: &str, key: Option<String>) -> Value {
+    json!({
+        "key": key,
+        "rel_path": rel,
+        "deleted": false,
+        "note": format!(
+            "`{rel}` is already deleted in this checkout's working tree: nothing is left to delete"
+        ),
+    })
 }
 
 /// The file half of the dry run's `recoverable` sentence for a `file_git_state` value.
@@ -328,9 +210,6 @@ fn git_command(dir: &std::path::Path) -> std::process::Command {
 /// rather than from the file's state. For a scratch artifact that was never committed, which is
 /// the modal caller of `delete`, it was false, and the force-delete that followed destroyed the
 /// only copy. docs/issues/archive/2026-09-21-the-delete-preview-calls-an-untracked-file-git-restorable.md
-///
-/// Synchronous on purpose: the dry run calls this while holding the catalog's
-/// `parking_lot::MutexGuard` (see `call`), which must not cross an `.await`.
 fn file_git_state(path: &std::path::Path) -> &'static str {
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
         return "unknown";

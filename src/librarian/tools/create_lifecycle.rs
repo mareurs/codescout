@@ -329,9 +329,6 @@ pub(super) async fn entry_mode(
         time_scope: None,
         extra: &a.extra,
         body_for_checks: body,
-        // `check_key` above refused every other holder of the document's key. Not across a
-        // parallel create, which can pass the same check: docs/issues/2026-11-14-lifecycle-create-checks-key-uniqueness-then-writes-so-parallel-creates-can-share-a-key.md
-        key_is_unique: true,
     };
     let mut result = write_new(ctx, project, art).await?;
     result["key"] = json!(entry.key.as_str());
@@ -672,9 +669,6 @@ pub(super) async fn collection_mode(
         time_scope: None,
         extra: &a.extra,
         body_for_checks: a.body.as_deref().unwrap_or(""),
-        // `check_key` above refused every other holder of the document's key. Not across a
-        // parallel create, which can pass the same check: docs/issues/2026-11-14-lifecycle-create-checks-key-uniqueness-then-writes-so-parallel-creates-can-share-a-key.md
-        key_is_unique: true,
     };
     let mut result = write_new(ctx, project, art).await?;
     result["key"] = json!(placement.address.readme_key().as_str());
@@ -746,9 +740,6 @@ pub(super) async fn box_mode(
         time_scope: None,
         extra: &a.extra,
         body_for_checks: body,
-        // `check_key` above refused every other holder of the document's key (not across a
-        // parallel create, as for a collection).
-        key_is_unique: true,
     };
     let mut result = write_new(ctx, project, art).await?;
     result["box"] = json!(key.as_str());

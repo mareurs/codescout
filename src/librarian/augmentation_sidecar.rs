@@ -326,7 +326,7 @@ pub fn write(path: &Path, sidecar: &AugmentationSidecar) -> Result<()> {
 /// **The destructure below is exhaustive on purpose, and is the point of the function's
 /// shape.** Adding a field to `AugmentationSidecar` breaks compilation here until that field
 /// is compared. Without it a new shape field would travel in the sidecar, restore correctly,
-/// and silently never be drift-checked — `sidecar_shape_drift` would report healthy on the
+/// and silently never be drift-checked — the cutover's sidecar plan would report healthy on the
 /// one field nobody wired up, which is the exact class of silent-clean-report this whole
 /// mechanism exists to end. The compiler is the only reviewer guaranteed to be present on the
 /// day that field is added.

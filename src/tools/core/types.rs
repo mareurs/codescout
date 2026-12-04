@@ -1008,6 +1008,10 @@ impl Guidance {
 pub struct RecoverableError {
     /// Human-readable description of what went wrong.
     pub message: String,
+    /// The class of a refusal that a caller must tell apart from its siblings, set by the code
+    /// that builds it and never shown to the agent. A caller matches this, never the words of
+    /// `message`.
+    pub kind: Option<RefusalKind>,
     /// Optional severity-tagged guidance for how to correct the call.
     pub guidance: Option<Guidance>,
     /// Structured payload spliced into the response body at the top level
@@ -1016,10 +1020,18 @@ pub struct RecoverableError {
     pub extra: Box<serde_json::Map<String, serde_json::Value>>,
 }
 
+/// The refusals a caller recognises by class ([`RecoverableError::kind`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusalKind {
+    /// A document field held a 16-hex id, which no input takes: a document is named by its key.
+    HexId,
+}
+
 impl RecoverableError {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            kind: None,
             guidance: None,
             extra: Box::new(serde_json::Map::new()),
         }
@@ -1028,6 +1040,7 @@ impl RecoverableError {
     pub fn with_hint(message: impl Into<String>, hint: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            kind: None,
             guidance: Some(Guidance::Hint(hint.into())),
             extra: Box::new(serde_json::Map::new()),
         }
@@ -1036,6 +1049,7 @@ impl RecoverableError {
     pub fn with_warning(message: impl Into<String>, warning: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            kind: None,
             guidance: Some(Guidance::Warning(warning.into())),
             extra: Box::new(serde_json::Map::new()),
         }
@@ -1044,9 +1058,16 @@ impl RecoverableError {
     pub fn with_must_follow(message: impl Into<String>, must_follow: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            kind: None,
             guidance: Some(Guidance::MustFollow(must_follow.into())),
             extra: Box::new(serde_json::Map::new()),
         }
+    }
+
+    /// This refusal, classed as `kind`. Chainable.
+    pub fn with_kind(mut self, kind: Option<RefusalKind>) -> Self {
+        self.kind = kind;
+        self
     }
 
     /// Attach a structured field to the response body. Chainable.

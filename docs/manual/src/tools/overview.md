@@ -102,15 +102,15 @@ Project setup, shell execution, and server configuration.
 
 ## Knowledge & Guides
 
-Just-in-time guidance, and the document catalog the librarian maintains.
+Just-in-time guidance, and the documents the librarian indexes.
 `doc` and `librarian` are compiled into every build and registered unless the librarian is
 opted out at runtime (`LIBRARIAN_ENABLED=0`); the base server is 19 tools without them.
 
 | Tool | Description |
 |------|-------------|
 | `get_guide` | Deep guidance for a topic (`librarian`, `error-handling`, `progressive-disclosure`, …); call with no arguments to list every topic with a one-line summary |
-| `doc` | Document catalog: find, read, create, update, move and link markdown documents — specs, plans, ADRs, trackers and bug files — plus their events, augmentations and entries |
-| `librarian` | Workspace-level operations over that catalog: context packing, reindex, staleness and reference audits, link scans, and the `doctor` consistency checks |
+| `doc` | Documents: find, read, create, update, move and link markdown documents — specs, plans, ADRs, trackers and bug files — plus their events, augmentations and entries |
+| `librarian` | Workspace-level operations over those documents: context packing, reindex, staleness and reference audits, link scans, and the `doctor` consistency checks |
 
 ---
 

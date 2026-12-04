@@ -395,11 +395,10 @@ pub struct MintedSlug {
 /// a hand-written "what would happen" pass is a second implementation with the same
 /// drift risk as above.
 ///
-/// Not scoped to a project, unlike `fix=repair_frontmatter_id`: that one WRITES FILES in
-/// whatever repo it sweeps, while this writes only machine-local catalog rows. Minting
-/// the whole corpus in one deterministic pass also makes assignment a pure function of
-/// (corpus, already-minted slugs) instead of depending on which repo happened to run it
-/// first.
+/// Not scoped to a project: it writes only machine-local catalog rows. Minting the whole corpus
+/// in one deterministic pass also makes assignment a pure function of (corpus, already-minted
+/// slugs) instead of depending on which repo happened to run it first. No live path calls it;
+/// it leaves with the catalog (E8-5).
 pub fn mint_missing_slugs(conn: &rusqlite::Connection, confirm: bool) -> Result<Vec<MintedSlug>> {
     let pending: Vec<(String, String)> = {
         let mut stmt = conn.prepare(

@@ -267,9 +267,6 @@ pub struct GetArgs {
     /// Filter links to this rel type.
     #[arg(long = "links-rel")]
     pub links_rel: Option<String>,
-    /// Include observations in the response.
-    #[arg(long = "include-observations")]
-    pub include_observations: bool,
     /// Include events in the response.
     #[arg(long = "include-events")]
     pub include_events: bool,
@@ -312,9 +309,6 @@ fn build_get_tool_args(args: &GetArgs) -> Value {
     }
     if let Some(r) = &args.links_rel {
         tool_args.insert("links_rel".into(), Value::String(r.clone()));
-    }
-    if args.include_observations {
-        tool_args.insert("include_observations".into(), Value::Bool(true));
     }
     if args.include_events {
         tool_args.insert("include_events".into(), Value::Bool(true));
@@ -865,7 +859,6 @@ mod tests {
             include_links: false,
             links_direction: None,
             links_rel: None,
-            include_observations: false,
             include_events: false,
             common: CommonOpts::default(),
         }
@@ -883,14 +876,13 @@ mod tests {
         a.include_links = true;
         a.links_direction = Some("out".into());
         a.links_rel = Some("supersedes".into());
-        a.include_observations = true;
         a.include_events = true;
         assert_eq!(
             build_get_tool_args(&a),
             json!({
                 "id": "abc", "full": true, "heading": "## A", "start_line": 3, "end_line": 9,
                 "include_links": true, "links_direction": "out", "links_rel": "supersedes",
-                "include_observations": true, "include_events": true
+                "include_events": true
             })
         );
     }
@@ -1055,8 +1047,8 @@ mod tests {
         refused("event_list", out, &ctx);
     }
 
-    // `doc event list --id x`: text that is neither a 16-hex id nor a key is refused with the
-    // dispatcher's own text, which names the field and says what is accepted.
+    // `doc event list --id x`: text that is not a key is refused with the dispatcher's own text,
+    // which names the field and says what is accepted.
     #[tokio::test]
     #[ignore = "bug 2026-11-29-a-read-verb-resolves-or-classifies-its-key-after-the-audit: a refused input stamps `doc.event_list`"]
     async fn input_that_is_neither_hex_nor_a_key_is_refused_with_the_resolve_text() {
@@ -1066,7 +1058,7 @@ mod tests {
             .expect_err("a path is neither a key nor an id");
         let msg = format!("{err:#}");
         assert!(
-            msg.contains("`id`") && msg.contains("neither a document key nor a 16-hex id"),
+            msg.contains("`id`") && msg.contains("which is not a document key"),
             "got: {msg}"
         );
         assert_eq!(audit_ctx_verb(&ctx), None, "a refused input stamped");
@@ -1232,7 +1224,6 @@ mod tests {
             include_links: false,
             links_direction: None,
             links_rel: None,
-            include_observations: false,
             include_events: false,
             common: CommonOpts {
                 project: Some(std::path::PathBuf::from("/tmp/proj")),

@@ -22,52 +22,6 @@ struct Args {
     scope: Option<super::scope::Scope>,
 }
 
-fn backfill_commits(
-    catalog: &crate::librarian::catalog::Catalog,
-    repo_path: &std::path::Path,
-) -> anyhow::Result<()> {
-    use git2::{Repository, Sort};
-
-    // `discover`, not `open`: a project reindex runs from the sub-project directory, which is
-    // not a repository root, and `open` does not search the parents. The rows are keyed by the
-    // repository's own root, the key `get` reads (`current_project.git_root`).
-    let repo = match Repository::discover(repo_path) {
-        Ok(r) => r,
-        Err(e) => {
-            tracing::debug!("skipping {}: not a git repo ({})", repo_path.display(), e);
-            return Ok(());
-        }
-    };
-    let repo_root: std::path::PathBuf = repo.workdir().unwrap_or(repo_path).components().collect();
-    let mut walk = repo.revwalk()?;
-    walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)?;
-    if let Err(e) = walk.push_head() {
-        tracing::debug!(
-            "revwalk push_head failed for {}: {}",
-            repo_path.display(),
-            e
-        );
-        return Ok(());
-    }
-
-    let git_root_str = crate::util::fs::RepoPath::from(&repo_root).into_string();
-    let rows: anyhow::Result<Vec<_>> = walk
-        .enumerate()
-        .map(|(order, oid_result)| {
-            let oid = oid_result?;
-            let commit = repo.find_commit(oid)?;
-            Ok(crate::librarian::catalog::commits::CommitRow {
-                hash: oid.to_string(),
-                git_root: git_root_str.clone(),
-                authored_at: Some(commit.time().seconds() * 1000),
-                subject: commit.summary().map(String::from),
-                topo_order: Some(order as i64),
-            })
-        })
-        .collect();
-    crate::librarian::catalog::commits::upsert_many(catalog, &rows?)?;
-    Ok(())
-}
 // Ruling 1/2 (Task 4 brief): `ctx.project_root()` does not exist — `project_root()`
 // lives on the *agent* and is async. Duplicated from gather.rs:294 rather than made
 // `pub` mid-run. A shard is a per-REPO committed artifact, so export runs once
@@ -153,11 +107,10 @@ fn reindex_refusal(
     ))
 }
 
-/// `reindex`: fill the derived index of the checkouts that have opted in, and the housekeeping
-/// beside it. Per call: resolve the targets, refuse when none has opted in, guard against a temp
-/// root, sweep the old catalog's orphan repos (scope `all`), backfill each target's `commits`,
-/// run the derived phase when an embedder and a derived store are configured, and export the
-/// audit shard. No old-catalog row of an artifact is written.
+/// `reindex`: fill the derived index of the checkouts that have opted in, and export the audit
+/// shard. Per call: resolve the targets, refuse when none has opted in, run the derived phase when
+/// an embedder and a derived store are configured, and export the audit shard. Nothing is written
+/// to the old catalog's documents or commits.
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     use super::scope::Scope;
 
@@ -180,7 +133,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         }
     });
 
-    // targets: abs_root paths to backfill.
+    // targets: the abs roots this reindex covers.
     let targets: Vec<std::path::PathBuf> = match effective_scope {
         Scope::All => {
             if let Some(ref repo_name) = a.repo {
@@ -236,63 +189,12 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     };
 
     // E7e-1: a reindex fills the derived index of a checkout that has opted in. When no target
-    // has (a checkout without the committed line, or no git repository), it is refused here,
-    // before anything is written to the old catalog; a target that has not, among others that
-    // have, is left out of the commit backfill, and the derived phase of an umbrella names it in
+    // has (a checkout without the committed line, or no git repository), it is refused here; a
+    // target that has not, among others that have, is named by the derived phase of an umbrella in
     // `not_opted_in`.
     let unopted = unopted_targets(&targets);
     if !targets.is_empty() && unopted.iter().all(Option::is_some) {
         return Err(reindex_refusal(effective_scope, &unopted));
-    }
-
-    // Prevention: refuse backfilling a temp-dir root into the real shared catalog.
-    {
-        let cat = ctx.catalog.lock();
-        for target in &targets {
-            super::temp_write_guard::guard_temp_workspace_write(
-                target,
-                &cat.conn,
-                &ctx.temp_guard,
-            )?;
-        }
-    }
-
-    let mut orphan_removed = 0usize;
-    if effective_scope == Scope::All && a.repo.is_none() {
-        let cat = ctx.catalog.lock();
-        let active: Vec<&std::path::Path> = ctx
-            .workspace
-            .roots
-            .iter()
-            .map(|r| r.path.as_path())
-            .collect();
-        // Bound the orphan sweep to THIS workspace's own roots (scope == the
-        // targets): the catalog is a single machine-global DB, so an
-        // unbounded "delete rows not under the active roots" would wipe other
-        // workspaces' rows (3ea49090). Pruning a de-registered
-        // root or a renamed repo is the job of an explicit scoped prune
-        // (7ca71bf7), not this reindex side-effect.
-        orphan_removed =
-            crate::librarian::catalog::artifact::delete_orphan_repos(&cat, &active, &active)?;
-    }
-
-    let mut backfill_errors: Vec<String> = Vec::new();
-    // The `commits` table backs `state_at(commit=)` and the derived `update`'s provenance, so it
-    // is filled for every target that has opted in.
-    for (abs_root, unopted) in targets.iter().zip(&unopted) {
-        if unopted.is_some() {
-            continue; // nothing is written to the old catalog for it, the commit backfill included
-        }
-        let cat = ctx.catalog.lock();
-        if let Err(e) = backfill_commits(&cat, abs_root) {
-            // F-5 fix: surface the failure instead of swallowing it. The
-            // backfill populates the `commits` table that `state_at(commit=)`
-            // depends on; silent failure produced the "commit not indexed"
-            // error that misleads callers into running reindex over and over.
-            let msg = format!("{}: {}", abs_root.display(), e);
-            tracing::warn!("backfill_commits failed for {}", msg);
-            backfill_errors.push(msg);
-        }
     }
 
     // The derived phase (E5a): it runs for a checkout that has opted in to the derived index, at a
@@ -301,8 +203,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // `{members, not_opted_in}`), and scope `all` has none (its targets are the workspace roots,
     // not checkouts); otherwise `derived_embed` is absent. A phase that cannot start, and an
     // opt-in that cannot be read (git cannot open the repository, or read its `HEAD` or committed
-    // `.gitignore`), are reported in `derived_embed.errors`, never as a failed reindex: the commit
-    // backfill is written by now, and its outcome must reach the caller.
+    // `.gitignore`), are reported in `derived_embed.errors`, never as a failed reindex.
     let derived_embed = match (
         effective_scope,
         ctx.embedding.as_ref(),
@@ -366,9 +267,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     };
 
     let mut out = json!({
-        "orphans_removed": orphan_removed,
-        "backfill_error_count": backfill_errors.len(),
-        "backfill_errors": backfill_errors,
         "audit_export": audit_export,
         "scope": match effective_scope {
             Scope::Project => "project",
@@ -546,174 +444,8 @@ mod tests {
         let v = call(&ctx, json!({})).await.unwrap();
         assert_eq!(v["scope"].as_str().unwrap(), "all");
         assert_eq!(v["targets"].as_array().unwrap().len(), 1, "{v}");
-        assert_eq!(v["orphans_removed"], json!(0), "{v}");
-        assert_eq!(v["backfill_error_count"], json!(0), "{v}");
     }
 
-    #[tokio::test]
-    async fn reindex_refuses_temp_root_into_real_catalog() {
-        // Catalog outside the guard's temp root; workspace root under it. With no current
-        // project, reindex defaults to scope=All over the workspace roots, so the guard fires
-        // on the temp root before anything is written.
-        //
-        // Both dirs are physically under the OS temp dir; `synthetic_temp` explains why the
-        // guard's notion of temp is injected rather than inherited.
-        let (_scratch, env, inside, outside) =
-            crate::librarian::tools::temp_write_guard::synthetic_temp();
-        let cat = Catalog::open(&outside.join("catalog.db")).unwrap();
-        let ws = inside.join("ws");
-        std::fs::create_dir_all(&ws).unwrap();
-        opt_in_in_place(&ws);
-        let ctx = TestToolContextBuilder::new(cat)
-            .with_root(Root {
-                name: "r".into(),
-                path: ws,
-            })
-            .with_temp_guard(env)
-            .build();
-
-        let err = call(&ctx, json!({})).await.expect_err(
-            "reindexing a temp root into a real (outside-temp) catalog must be refused",
-        );
-        assert!(
-            err.to_string().contains("temp dir"),
-            "unexpected error: {err}"
-        );
-    }
-
-    /// A project reindex from a sub-project directory that is not a git root still fills the
-    /// commit history of the repository around it, under the repository's root: `get` reads
-    /// the `commits` table by `current_project.git_root`. `Repository::open(abs_path)` fails on
-    /// such a directory, and the backfill used to skip it without a word
-    /// (bug `2026-12-02-reindex-at-scope-project-backfills-no-commit-history-from-a`).
-    #[tokio::test]
-    async fn a_project_reindex_from_a_sub_project_backfills_the_commits_of_its_repository() {
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.path();
-        std::fs::create_dir_all(root.join("p1/docs")).unwrap();
-        std::fs::write(root.join("p1/docs/a.md"), "# A\n").unwrap();
-
-        let ctx = mk_ctx_with_project(root.to_path_buf(), "p1");
-        let v = call(&ctx, json!({"scope": "project"})).await.unwrap();
-
-        assert_eq!(v["backfill_error_count"], json!(0), "{v}");
-        let by_root: i64 = ctx
-            .catalog
-            .lock()
-            .conn
-            .query_row(
-                "SELECT COUNT(*) FROM commits WHERE git_root=?1",
-                rusqlite::params![crate::util::fs::RepoPath::from(root)],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert!(
-            by_root >= 1,
-            "the sub-project's repository has commits and none reached the table: {v}"
-        );
-        let by_sub: i64 = ctx
-            .catalog
-            .lock()
-            .conn
-            .query_row(
-                "SELECT COUNT(*) FROM commits WHERE git_root=?1",
-                rusqlite::params![crate::util::fs::RepoPath::from(&root.join("p1"))],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(
-            by_sub, 0,
-            "rows are keyed by the repository root, not the sub-project"
-        );
-    }
-
-    #[tokio::test]
-    async fn reindex_backfills_commits_table() {
-        use std::process::Command;
-
-        let tmp = TempDir::new().unwrap();
-        let repo_path = tmp.path().join("r1");
-        std::fs::create_dir_all(&repo_path).unwrap();
-
-        let run = |args: &[&str], cwd: &std::path::Path| {
-            Command::new("git")
-                .args(args)
-                .current_dir(cwd)
-                .output()
-                .unwrap()
-        };
-
-        // git init (plain — avoid -b flag for older git compatibility)
-        run(&["init", "-q"], &repo_path);
-        run(&["config", "user.email", "test@test.com"], &repo_path);
-        run(&["config", "user.name", "Test User"], &repo_path);
-
-        // 3 commits
-        // The first commit carries the opt-in line, so the repository is a checkout that has opted
-        // in and the commit count stays three.
-        std::fs::write(
-            repo_path.join(".gitignore"),
-            format!("{}\n", crate::librarian::derived::guard::IGNORE_LINE),
-        )
-        .unwrap();
-        for i in 1..=3u32 {
-            std::fs::write(repo_path.join("f.md"), format!("v{i}")).unwrap();
-            run(&["add", "."], &repo_path);
-            run(&["commit", "-q", "-m", &format!("c{i}")], &repo_path);
-        }
-
-        // Build a ToolContext pointing at this repo as "r1"
-        let rules = crate::librarian::classify::load_rules("").unwrap();
-        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-            .with_root(Root {
-                name: "r1".into(),
-                path: repo_path.clone(),
-            })
-            .with_rules(rules)
-            .build();
-
-        // Run reindex — this should backfill the commits table
-        call(&ctx, json!({})).await.unwrap();
-
-        // Assert 3 rows in commits table for "r1"
-        let n: i64 = {
-            let cat = ctx.catalog.lock();
-            cat.conn
-                .query_row(
-                    "SELECT COUNT(*) FROM commits WHERE git_root=?1",
-                    rusqlite::params![crate::util::fs::RepoPath::from(&repo_path)],
-                    |r| r.get(0),
-                )
-                .unwrap()
-        };
-        assert_eq!(n, 3, "should have 3 commit rows");
-
-        // newest commit = highest topo_order = 2 (0-indexed: c1=0, c2=1, c3=2)
-        let max_order: i64 = {
-            let cat = ctx.catalog.lock();
-            cat.conn
-                .query_row(
-                    "SELECT MAX(topo_order) FROM commits WHERE git_root=?1",
-                    rusqlite::params![crate::util::fs::RepoPath::from(&repo_path)],
-                    |r| r.get(0),
-                )
-                .unwrap()
-        };
-        assert_eq!(max_order, 2, "newest commit should have topo_order=2");
-
-        // topo_order is monotonically increasing (all distinct 0,1,2)
-        let min_order: i64 = {
-            let cat = ctx.catalog.lock();
-            cat.conn
-                .query_row(
-                    "SELECT MIN(topo_order) FROM commits WHERE git_root=?1",
-                    rusqlite::params![crate::util::fs::RepoPath::from(&repo_path)],
-                    |r| r.get(0),
-                )
-                .unwrap()
-        };
-        assert_eq!(min_order, 0, "oldest commit should have topo_order=0");
-    }
     // ---------------------------------------------------------------------------------------------
     // E5c Task 3: `reindex` at scope `umbrella` runs the derived phase per opted-in member (R4).
     // ---------------------------------------------------------------------------------------------

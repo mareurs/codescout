@@ -3,8 +3,8 @@
 //! topic substring or the goal trackers) or semantic page (a topic with an embedder and derived
 //! vectors); a file-grain anchor reads the index's edges; an entry anchor `<key>:<token>` reads its
 //! entry edges and `reviewed` events. The rows are the index's, the bodies are read from the
-//! checkout's own files through the read door, and the old catalog is read for the old ids that
-//! name the documents in the answer only.
+//! checkout's own files through the read door. The old ids that identify the documents inside the
+//! pack are the hashes of their paths (`old_ids`); no old catalog is read.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -131,9 +131,9 @@ pub(super) async fn call(
         )? {
             return Ok(v);
         }
-        let ids = old_ids(ctx, project)?;
+        let ids = old_ids(project);
         let ReadResolution::Checkout(target) =
-            resolve_for_read(ctx, project, &fresh, "anchor_id", anchor)?;
+            resolve_for_read(project, &fresh, "anchor_id", anchor)?;
         let mut paths: Vec<String> = vec![target.rel_path.clone()];
         let (outgoing, _) = query::edges_from(&fresh.conn, &target.rel_path)?;
         for edge in outgoing {
@@ -291,6 +291,7 @@ async fn substring_topic(
         ctx,
         members,
         Some(&topic_filter(topic, include_archived)),
+        None,
         ArchivedCount::NotHidden,
         51,
         0,
@@ -314,6 +315,7 @@ async fn discover_members(
                 ctx,
                 members,
                 Some(&goal_filter(a.include_archived)),
+                None,
                 ArchivedCount::NotHidden,
                 11,
                 0,
@@ -330,7 +332,9 @@ async fn discover_members(
             let archived = (!a.include_archived).then(hidden_clause);
             if let (Some(svc), Some(_)) = (&ctx.embedding, &ctx.derived_vectors) {
                 let vec = svc.embedder.embed_query(topic).await?;
-                match semantic_page_scoped(ctx, members, &vec, archived.as_ref(), 1, 51, 0).await {
+                match semantic_page_scoped(ctx, members, &vec, archived.as_ref(), None, 1, 51, 0)
+                    .await
+                {
                     Ok((page, notes, _)) => {
                         let capped = page.items.len() > 50 || page.candidates_capped;
                         (page.items.into_iter().take(50).collect(), capped, notes)
@@ -375,10 +379,10 @@ async fn discover(
     let Some(topic) = a.topic.as_deref() else {
         // No anchor, no topic: the active goal trackers, 10 and one more to see the cap.
         let page = derived_page(
-            ctx,
             project,
             scope,
             Some(&goal_filter(a.include_archived)),
+            None,
             ArchivedCount::NotHidden,
             11,
             0,
@@ -399,7 +403,7 @@ async fn discover(
         let vec = svc.embedder.embed_query(topic).await?;
         // One chunk per document and 51 to see whether the 50 are capped: `context` packs a
         // neighbourhood, and several chunks of one document would crowd the others out.
-        match semantic_page(ctx, project, scope, &vec, archived.as_ref(), 1, 51, 0).await {
+        match semantic_page(ctx, project, scope, &vec, archived.as_ref(), None, 1, 51, 0).await {
             Ok(page) => {
                 let capped = page.items.len() > 50 || page.candidates_capped;
                 let docs = page
@@ -418,10 +422,10 @@ async fn discover(
     }
 
     let page = derived_page(
-        ctx,
         project,
         scope,
         Some(&topic_filter(topic, a.include_archived)),
+        None,
         ArchivedCount::NotHidden,
         51,
         0,

@@ -20,14 +20,19 @@
 use anyhow::Result;
 use serde_json::{json, Value};
 
-use super::doc_ref::{resolve_for_read, ReadResolution};
-use super::write_target::{resolve_many, FieldRole, WriteTarget};
-use super::{LibrarianRecoverableError, RefusalKind, ToolContext};
+use super::doc_ref::hex_refusal;
+use super::link_scan::extract::entry_sections;
+use super::write_target::{resolve_many, WriteTarget};
+use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::current_project::CurrentProject;
+use crate::librarian::derived::build::NAME_COMMITTED;
 use crate::librarian::derived::query;
 use crate::librarian::derived::reader::Fresh;
 use crate::librarian::entry_alloc;
-use crate::librarian::text::cites::with_cites;
+use crate::librarian::identity::grammar::{parse_target, Reference};
+use crate::librarian::identity::repo_name::is_hex16;
+use crate::librarian::read_door::ReadDoor;
+use crate::librarian::text::cites::{another_repository_refusal, with_cites};
 use crate::librarian::text::entry_section::{self, PendingSection};
 use crate::librarian::text::twin_write::{
     document_label, entry_text, entry_write_failed, without_path,
@@ -55,33 +60,42 @@ pub(super) async fn call(
     project: &CurrentProject,
     req: Request<'_>,
 ) -> Result<Value> {
-    let (fresh, mut resolved) =
-        resolve_many(ctx, project, &[("id", FieldRole::Subject, req.id)]).await?;
+    let (fresh, mut resolved) = resolve_many(project, &[("id", req.id)]).await?;
     let target = resolved
         .pop()
         .ok_or_else(|| anyhow::anyhow!("internal: the resolver answered no ledger"))?;
     append_prose(ctx, project, fresh, &target, req)
 }
 
-/// Resolve the cite `raw` over the index read `fresh` (R23) to the grammar text its `**Cites:**`
-/// line carries, trying two forms:
+/// Resolve the cite `raw` over the index read `fresh` (R23, K6) to the grammar text its `**Cites:**`
+/// line carries. One `[[` ... `]]` pair is removed first if there is one. A cite takes three forms:
 ///
-/// 1. a 16-hex id ([`cite_by_id`]): a document the index holds; any other id is refused, led by
-///    the field, with what to cite instead (R2) and never falls through to the path form;
-/// 2. a path: the one document of the index whose path is `raw` or ends in `/<raw>`, byte-exact;
-///    none is `did not resolve`, several are `is ambiguous`. A value with a `:` (`<slug>:<local>`
-///    included) is a path here and finds no document.
+/// 1. a key (`<key>`): the one document of the index with that key, cited `[[key]]`;
+/// 2. an entry (`<key>:<TOKEN>`): the entry `TOKEN` of that document, cited `[[key:TOKEN]]`; an
+///    entry the document does not hold is refused;
+/// 3. a path: the one document of the index whose path is `raw` or ends in `/<raw>`, byte-exact;
+///    none is `did not resolve`, several are `is ambiguous`.
 ///
-/// A document of the index is cited as `[[key]]`; one with no key, or a key another document holds,
-/// is refused.
+/// A 16-hex id is refused ([`hex_refusal`]), and a key of another repository is refused as
+/// report-only. A key form that no document of the index holds is tried as a path. A document with
+/// no key, or a key another document holds, has no citation that names it alone and is refused.
 pub(crate) fn resolve_cite(
     ctx: &ToolContext,
     project: &CurrentProject,
     fresh: &Fresh,
     raw: &str,
 ) -> Result<String> {
-    if raw.len() == 16 && raw.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return cite_by_id(ctx, project, fresh, raw);
+    let text = raw.trim();
+    let inner = text
+        .strip_prefix("[[")
+        .and_then(|rest| rest.strip_suffix("]]"))
+        .unwrap_or(text)
+        .trim();
+    if is_hex16(&inner.to_ascii_lowercase()) {
+        return Err(anyhow::Error::new(hex_refusal("cites")));
+    }
+    if let Some(form) = cite_by_key(ctx, project, fresh, inner)? {
+        return Ok(form);
     }
     let root = crate::util::fs::to_forward_slash(&project.git_root);
     let suffix = format!("/{raw}");
@@ -99,59 +113,47 @@ pub(crate) fn resolve_cite(
     }
 }
 
-/// What a caller whose 16-hex cite the index cannot reach cites instead. A key is not a cite
-/// form: a document of this checkout is cited by its path ([`resolve_cite`]'s second form).
-const CITE_BY_PATH: &str = "Cite a document of this checkout by its repo-relative path (a unique \
-                            suffix of it is enough): a 16-hex id names a document only while \
-                            this checkout's derived index holds it.";
-
-/// The refusal `e` of the 16-hex cite `raw` ([`cite_by_id`]): a refusal of a hex id the index does
-/// not hold (matched by its [`RefusalKind`], never by its words) says the id cannot be cited and
-/// gets [`CITE_BY_PATH`]; any other keeps its words and gets [`CITE_BY_PATH`] where it has no hint.
-pub(super) fn cite_refusal(raw: &str, e: anyhow::Error) -> anyhow::Error {
-    match e.downcast::<LibrarianRecoverableError>() {
-        Ok(refusal)
-            if matches!(
-                refusal.kind,
-                Some(RefusalKind::HexNotHeld | RefusalKind::HexNotInIndex)
-            ) =>
-        {
-            LibrarianRecoverableError::with_hint(
-                format!(
-                    "`cites`: the document with id `{raw}` is not a document of this \
-                     checkout's derived index, so it cannot be cited"
-                ),
-                CITE_BY_PATH,
-            )
-        }
-        Ok(refusal) => anyhow::Error::new(LibrarianRecoverableError {
-            hint: refusal.hint.or_else(|| Some(CITE_BY_PATH.to_string())),
-            ..refusal
-        }),
-        Err(e) => e,
-    }
-}
-
-/// A 16-hex cite: the id of a document the index holds ([`resolve_for_read`]). A
-/// refusal is led by `cites` and carries [`CITE_BY_PATH`] where it has no hint of its own: an id
-/// only the old catalog holds (R2: a row outside this checkout, or a file the index keeps out) and
-/// an id that names no document of this checkout alike.
-fn cite_by_id(
+/// The key forms of a cite, `inner` without its brackets: `<key>` cited `[[key]]` and
+/// `<key>:<TOKEN>` cited `[[key:TOKEN]]`, over the index read `fresh` (the shape of the entry
+/// anchor of `context_derived::entry_pack`). `Ok(None)` when `inner` is no key form, or names a key
+/// no document of the index holds, so the caller tries it as a path.
+fn cite_by_key(
     ctx: &ToolContext,
     project: &CurrentProject,
     fresh: &Fresh,
-    raw: &str,
-) -> Result<String> {
-    let resolution =
-        resolve_for_read(ctx, project, fresh, "cites", raw).map_err(|e| cite_refusal(raw, e))?;
-    let ReadResolution::Checkout(target) = resolution;
-    let Some(doc) = query::document_at(&fresh.conn, &target.rel_path)? else {
-        anyhow::bail!(
-            "internal: the cited document `{}` is not a document of the derived index",
-            target.rel_path
-        );
+    inner: &str,
+) -> Result<Option<String>> {
+    let (repo, key, token) = match parse_target(inner) {
+        Reference::File { repo, key } => (repo, key, None),
+        Reference::Entry { repo, key, token } => (repo, key, Some(token)),
+        Reference::Bare { .. } | Reference::Malformed { .. } => return Ok(None),
     };
-    index_form(fresh, &doc.rel_path, doc.key.as_deref())
+    if let Some(qualifier) = &repo {
+        let (name, source) = query::checkout_name(&fresh.conn)?;
+        if source != NAME_COMMITTED || name != qualifier.as_str() {
+            return Err(another_repository_refusal(qualifier, &key));
+        }
+    }
+    let holders = query::documents_with_key(&fresh.conn, key.as_str())?;
+    let Some(rel) = holders.first() else {
+        return Ok(None);
+    };
+    let form = index_form(fresh, rel, Some(key.as_str()))?;
+    let Some(token) = token else {
+        return Ok(Some(form));
+    };
+    let door = ReadDoor::new(super::managed_roots(ctx));
+    let text = door.text(&project.git_root.join(rel)).map_err(|_| {
+        LibrarianRecoverableError::new(format!(
+            "cite refused: the file of `{key}` cannot be read, so it names no entry"
+        ))
+    })?;
+    if !entry_sections(&text).iter().any(|s| s.id == token) {
+        return Err(LibrarianRecoverableError::new(format!(
+            "cite refused: `{key}` has no entry `{token}`"
+        )));
+    }
+    Ok(Some(format!("[[{key}:{token}]]")))
 }
 
 /// `[[key]]` of the document of the index at `rel` whose key is `key`; a document with no key, or
@@ -197,8 +199,12 @@ fn append_prose(
     drop(fresh);
 
     let label = document_label(&target.abs_path);
-    // The id the declaration hint's `doc(update)` reaches the ledger by: its key, else its hex id.
-    let address = target.key.clone().unwrap_or_else(|| target.old_id.clone());
+    // The id the declaration hint's `doc(update)` reaches the ledger by: its key (the call named
+    // it so), else its path.
+    let address = target
+        .key
+        .clone()
+        .unwrap_or_else(|| target.rel_path.clone());
     let doc = read_ledger(ctx, &target.abs_path, &label)?;
     let rendered = req.section.map(|s| with_cites(s, &forms));
     let alloc = entry_alloc::allocate(&doc, &label, &address, req.id_prefix, rendered.as_ref())?;
@@ -239,15 +245,7 @@ fn append_prose(
     if !forms.is_empty() {
         out["cites"] = json!(forms);
     }
-    if section_written {
-        if let Some(note) = entry_section::ledger_key_note(
-            &crate::util::fs::to_forward_slash(&target.abs_path),
-            &token,
-        ) {
-            out["key_note"] = json!(note);
-        }
-    }
-    name_ledger(ctx, project, target, &target.old_id, &mut out);
+    name_ledger(ctx, target, &mut out);
     Ok(out)
 }
 
@@ -312,19 +310,10 @@ fn write_ledger(ctx: &ToolContext, path: &std::path::Path, label: &str, text: &s
         .map_err(|e| entry_write_failed(e, path, label, true, ALLOCATOR))
 }
 
-/// Name the ledger in `out` by `key` and `rel_path`, and by `artifact_id` (`id`) only where the key
-/// cannot address it ([`WriteTarget::names`]; asked with no catalog lock held, it may run git).
-pub(super) fn name_ledger(
-    ctx: &ToolContext,
-    project: &CurrentProject,
-    target: &WriteTarget,
-    id: &str,
-    out: &mut Value,
-) {
-    let names = target.names(ctx, project);
+/// Name the ledger in `out` by `key` and `rel_path` ([`WriteTarget::names`]). K3: never by a
+/// 16-hex id.
+pub(super) fn name_ledger(ctx: &ToolContext, target: &WriteTarget, out: &mut Value) {
+    let names = target.names(ctx);
     out["key"] = json!(names.key);
     out["rel_path"] = json!(names.rel_path);
-    if names.needs_id {
-        out["artifact_id"] = json!(id);
-    }
 }

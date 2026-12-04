@@ -218,10 +218,8 @@ fn classify(s: &str, in_code_context: bool, syntax: PathSyntax) -> Option<RefKin
 /// of the token itself can separate them: the discriminator is the label the author already
 /// wrote, and it was sitting in the text unused.
 ///
-/// Measured 2026-09-14 over `docs/**.md`: 26 such labelled tokens, and the real audit
-/// reported 10 of the work queue's 28 `ArtifactMissing` findings against records written
-/// exactly as the project requires. Tightening the band without this would red CI on
-/// compliance.
+/// Measured 2026-09-14 over `docs/**.md`: 26 such labelled tokens, which the audit reported
+/// as dead artifact-id citations against records written exactly as the project requires.
 ///
 /// **The gap between label and token must contain no letters**, which is the whole
 /// precision of the rule and not a detail. The corpus writes `, patch-id `, `(patch-id `

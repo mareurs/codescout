@@ -1,5 +1,5 @@
-//! `cargo run -- doctor` — invoke the librarian's catalog-drift, statement-validity,
-//! bug-record and augmentation checks.
+//! `cargo run -- doctor` — invoke the librarian's key, statement-validity, bug-record and
+//! augmentation checks.
 //!
 //! Thin CLI wrapper over `crate::librarian::tools::doctor::call`. Shared discovery surface
 //! (project override, --json, --no-color) plus the scanner's own params, marshalled by
@@ -35,13 +35,11 @@ pub struct DoctorArgs {
     #[arg(long = "fail-on-violations")]
     pub fail_on_violations: bool,
 
-    /// Run a repair instead of the read-only scan: `prune_missing`,
-    /// `rehome`, `repair_frontmatter_id`, `mint_slugs`, `export_augmentations`.
+    /// Run a repair instead of the read-only scan: `export_augmentations`, the one fix.
     ///
-    /// Every fix is a DRY RUN until `--confirm`. `export_augmentations` is the reason
-    /// this flag matters most from a command line: it exists to run on the machine that
-    /// still holds the augmentation rows, which is often not the one you are developing
-    /// on.
+    /// A DRY RUN until `--confirm`. It is why this flag matters from a command line: it
+    /// exists to run on the machine that still holds the augmentation rows, which is often
+    /// not the one you are developing on.
     #[arg(long)]
     pub fix: Option<String>,
 
@@ -49,28 +47,9 @@ pub struct DoctorArgs {
     #[arg(long)]
     pub confirm: bool,
 
-    /// `--fix=prune_missing`: the root to operate on. Omit on
-    /// `prune_missing` for batch mode over every dead root.
+    /// `--fix=export_augmentations`: the repo root to export. Omit for the active project's.
     #[arg(long)]
     pub root: Option<String>,
-
-    /// `--fix=rehome`: the absolute path the repo USED TO live at.
-    #[arg(long = "old-root")]
-    pub old_root: Option<String>,
-
-    /// `--fix=rehome`: the absolute path the repo lives at now.
-    #[arg(long = "new-root")]
-    pub new_root: Option<String>,
-
-    /// Window size for the `abs_path_outside_managed_roots` sample. Raise it to reach
-    /// rows the report counts but elides.
-    #[arg(long)]
-    pub limit: Option<usize>,
-
-    /// Skip this many `abs_path_outside_managed_roots` rows before the window. Ordered by
-    /// `abs_path`, so pages are stable and disjoint.
-    #[arg(long)]
-    pub offset: Option<usize>,
 
     /// How wide the scan runs: `project`, `repo` (the enclosing git repo), `umbrella` (every
     /// repo in the configured umbrella) or `all`. `umbrella` and `all` are refused by the scanner
@@ -139,23 +118,8 @@ fn to_tool_args(args: &DoctorArgs) -> Map<String, Value> {
     if let Some(v) = &args.root {
         out.insert("root".into(), json!(v));
     }
-    if let Some(v) = &args.old_root {
-        out.insert("old_root".into(), json!(v));
-    }
-    if let Some(v) = &args.new_root {
-        out.insert("new_root".into(), json!(v));
-    }
-    // `limit: 0` suppresses the whole sample and `limit: null` overrides nothing, so an
-    // unset flag must be ABSENT rather than defaulted at this layer — the scanner owns the
-    // default.
-    if let Some(v) = args.limit {
-        out.insert("limit".into(), json!(v));
-    }
-    if let Some(v) = args.offset {
-        out.insert("offset".into(), json!(v));
-    }
-    // Only when set, for the same reason as `limit`: the scanner owns its default, and a value
-    // sent here would assert a scope the caller never chose.
+    // Only when set: the scanner owns its default, and a value sent here would assert a scope
+    // the caller never chose.
     if let Some(v) = &args.scope {
         out.insert("scope".into(), json!(v));
     }
@@ -282,7 +246,7 @@ mod tests {
     fn the_scanner_field_scan_is_not_vacuous() {
         let found = scanner_param_names();
         assert!(
-            found.len() >= 5,
+            found.len() >= 4,
             "the `struct Args` scan found {} fields — it has gone blind (struct renamed, \
              or its shape changed), and every coverage claim built on it is now vacuous: \
              {found:?}",
@@ -299,13 +263,9 @@ mod tests {
         let all = DoctorArgs {
             common: CommonOpts::default(),
             fail_on_violations: false,
-            fix: Some("prune_missing".into()),
+            fix: Some("export_augmentations".into()),
             confirm: true,
             root: Some("/tmp/a".into()),
-            old_root: Some("/tmp/b".into()),
-            new_root: Some("/tmp/c".into()),
-            limit: Some(10),
-            offset: Some(20),
             scope: Some("umbrella".into()),
         };
         let emitted = to_tool_args(&all);
@@ -352,28 +312,18 @@ mod tests {
         let args = DoctorArgs {
             common: CommonOpts::default(),
             fail_on_violations: false,
-            fix: Some("rehome".into()),
+            fix: Some("export_augmentations".into()),
             confirm: false,
-            root: None,
-            old_root: Some("/old".into()),
-            new_root: Some("/new".into()),
-            limit: None,
-            offset: Some(7),
+            root: Some("/repo".into()),
             scope: Some("repo".into()),
         };
         let out = to_tool_args(&args);
 
         assert_eq!(out.get("scope"), Some(&json!("repo")));
-        assert_eq!(out.get("fix"), Some(&json!("rehome")));
-        assert_eq!(out.get("old_root"), Some(&json!("/old")));
-        assert_eq!(out.get("new_root"), Some(&json!("/new")));
-        assert_eq!(out.get("offset"), Some(&json!(7)));
+        assert_eq!(out.get("fix"), Some(&json!("export_augmentations")));
+        assert_eq!(out.get("root"), Some(&json!("/repo")));
 
-        // Unset flags must be ABSENT, not null or a default: the scanner's `confirm` is a
-        // bare `bool`, so emitting `false` is harmless, but emitting `limit: null` would
-        // override nothing while `limit: 0` would suppress the whole sample.
-        assert!(!out.contains_key("limit"), "unset `limit` must not be sent");
-        assert!(!out.contains_key("root"), "unset `root` must not be sent");
+        // Unset flags must be ABSENT, not null or a default.
         assert!(
             !out.contains_key("confirm"),
             "`--confirm` unset must not send `confirm: false` — a fix is a dry run by \
@@ -442,47 +392,40 @@ mod tests {
     #[tokio::test]
     async fn scope_flag_changes_the_scanner_population() {
         let tmp = tempfile::tempdir().unwrap();
-        let repo_root = tmp.path().join("repo");
+        let repo_root = std::fs::canonicalize(tmp.path()).unwrap().join("repo");
         // `project_root` is a child of this root, so `repo` (unlike `project`) admits
         // the sibling below; making them equal removes the population distinction.
         let project_root = repo_root.join("mine");
         let foreign_root = repo_root.join("sibling-project");
-        let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
 
-        for (id, path, body) in [
-            ("mine", project_root.join("docs/mine.md"), "# mine\n"),
-            // This frontmatter id deliberately differs from its catalog id (`theirs`),
-            // arming the scoped `frontmatter_id_mismatch` finding the assertions select.
+        for (path, body) in [
+            (project_root.join("docs/mine.md"), "# mine\n"),
+            // A fence opened and never closed arms the scoped `unterminated_fence` finding the
+            // assertions select.
             (
-                "theirs",
                 foreign_root.join("docs/theirs.md"),
-                "---\nid: 0000000000000000\nkind: bug\nstatus: open\n---\n\n# theirs\n",
+                "# theirs\n\n```\nnever closed\n",
             ),
         ] {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, body).unwrap();
-            let row = crate::librarian::preview::row::TestArtifactRowBuilder::new(id)
-                .with_abs_path(&path)
-                .build();
-            crate::librarian::catalog::artifact::upsert(&cat, &row).unwrap();
         }
 
-        // `doctor` reads a checkout: the repository root is a real opted-in repository, in an
-        // umbrella that keeps its old rows, so the row-grain scan the assertions select runs.
+        // `doctor` reads a checkout: the repository root is a real opted-in repository whose
+        // derived index lays the working tree over `HEAD`.
         crate::librarian::tools::testfixture::opt_in_in_place(&repo_root);
-        let ctx = crate::librarian::tools::TestToolContextBuilder::new(cat)
-            .with_umbrellas(crate::librarian::tools::testfixture::rows_kept_umbrella(
-                &repo_root,
-            ))
-            .with_current_project(std::sync::Arc::new(
-                crate::librarian::current_project::CurrentProject {
-                    abs_path: project_root.clone(),
-                    git_root: repo_root,
-                    main_root: None,
-                    umbrella: None,
-                },
-            ))
-            .build();
+        let ctx = crate::librarian::tools::TestToolContextBuilder::new(
+            crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
+        )
+        .with_current_project(std::sync::Arc::new(
+            crate::librarian::current_project::CurrentProject {
+                abs_path: project_root.clone(),
+                git_root: repo_root,
+                main_root: None,
+                umbrella: None,
+            },
+        ))
+        .build();
         let project_args = parse(&["--scope", "project"]).expect("accepted scope parses");
         let project =
             crate::librarian::tools::doctor::call(&ctx, Value::Object(to_tool_args(&project_args)))
@@ -493,61 +436,45 @@ mod tests {
             crate::librarian::tools::doctor::call(&ctx, Value::Object(to_tool_args(&repo_args)))
                 .await
                 .expect("doctor runs");
-        // The catalog (and so the report) holds forward-slash paths on every platform.
-        let foreign_path = crate::util::fs::to_forward_slash(&foreign_root.join("docs/theirs.md"));
-        let has_foreign_id_mismatch = |report: &Value| {
+        // A row about a derived document names it by its repo-relative path.
+        let foreign_path = "sibling-project/docs/theirs.md";
+        let has_foreign_fence = |report: &Value| {
             report["violations"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .any(|violation| {
-                    violation["check"] == "frontmatter_id_mismatch"
-                        && violation["path"].as_str() == Some(foreign_path.as_str())
+                    violation["check"] == "unterminated_fence"
+                        && violation["path"].as_str() == Some(foreign_path)
                 })
         };
 
         assert_eq!(project["scope"]["applied"], "project");
         assert!(
-            !has_foreign_id_mismatch(&project),
+            !has_foreign_fence(&project),
             "project scope must exclude the sibling project's finding: {project:#?}"
         );
         assert_eq!(repo["scope"]["applied"], "repo");
         assert!(
-            has_foreign_id_mismatch(&repo),
+            has_foreign_fence(&repo),
             "--scope repo must widen the scanner population to the sibling project's finding: {repo:#?}"
         );
     }
 
-    fn doctor_args(fix: Option<&str>, confirm: bool, root: Option<&str>) -> DoctorArgs {
+    fn doctor_args() -> DoctorArgs {
         DoctorArgs {
             common: CommonOpts::default(),
             fail_on_violations: false,
-            fix: fix.map(String::from),
-            confirm,
-            root: root.map(String::from),
-            old_root: None,
-            new_root: None,
-            limit: None,
-            offset: None,
+            fix: None,
+            confirm: false,
+            root: None,
             scope: None,
         }
     }
 
-    fn seed_dead_artifact(cat: &crate::librarian::catalog::Catalog, id: &str, abs_path: &str) {
-        cat.conn
-            .execute(
-                "INSERT INTO artifact \
-                 (id, abs_path, kind, status, created_at, updated_at, file_mtime, file_sha256) \
-                 VALUES (?1, ?2, 'spec', 'active', 0, 0, 0, '')",
-                rusqlite::params![id, abs_path],
-            )
-            .unwrap();
-    }
-
     // The MCP path stamps `librarian.doctor` before it dispatches. The CLI reaches the same tool
     // without `Librarian::call`, so its seam must stamp the same value, or a CLI `--fix` writes
-    // audit rows with a NULL verb. Asserted on the stamp, with a NULL control, and on the row a
-    // real fix leaves in `catalog_audit`.
+    // audit rows with a NULL verb. Asserted on the stamp, with a NULL control.
     #[tokio::test]
     async fn cli_path_stamps_the_same_audit_verb_as_the_mcp_path() {
         let ctx = crate::librarian::tools::TestToolContextBuilder::new(
@@ -562,42 +489,7 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(verb(&ctx), None, "control: a fresh context carries no verb");
-        let _ = run_with_ctx(&ctx, &doctor_args(None, false, None)).await;
+        let _ = run_with_ctx(&ctx, &doctor_args()).await;
         assert_eq!(verb(&ctx).as_deref(), Some("librarian.doctor"));
-    }
-
-    #[tokio::test]
-    async fn fix_prune_missing_leaves_delete_rows_stamped_librarian_doctor() {
-        let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
-        let gone = std::env::temp_dir().join("codescout-cli-doctor-audit-verb-gone");
-        assert!(!gone.exists(), "fixture root must not exist on disk");
-        let root = crate::util::fs::RepoPath::from_path(&gone).into_string();
-        seed_dead_artifact(&cat, "a1", &format!("{root}/docs/x.md"));
-        let ctx = crate::librarian::tools::TestToolContextBuilder::new(cat).build();
-
-        let v = run_with_ctx(&ctx, &doctor_args(Some("prune_missing"), true, Some(&root)))
-            .await
-            .expect("the fix runs");
-        assert_eq!(v["mode"], "applied", "{v}");
-
-        let verbs: Vec<Option<String>> = {
-            let cat = ctx.catalog.lock();
-            let mut stmt = cat
-                .conn
-                .prepare(
-                    "SELECT verb FROM catalog_audit \
-                     WHERE tbl = 'artifact' AND op = 'delete' AND row_id = 'a1'",
-                )
-                .unwrap();
-            stmt.query_map([], |r| r.get(0))
-                .unwrap()
-                .collect::<Result<_, _>>()
-                .unwrap()
-        };
-        assert_eq!(
-            verbs,
-            vec![Some("librarian.doctor".to_string())],
-            "the delete of the pruned artifact must carry the doctor verb"
-        );
     }
 }

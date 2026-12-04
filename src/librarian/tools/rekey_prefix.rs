@@ -61,7 +61,7 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let a = parse_args(args)?;
     let project = super::derived_checkout_for_write(ctx)?;
-    let target = super::write_target::resolve_for_write(ctx, project, "id", &a.id).await?;
+    let target = super::write_target::resolve_for_write(project, "id", &a.id).await?;
     if a.from == a.to {
         return Err(LibrarianRecoverableError::new(
             "rekey_prefix: `from` and `to` are the same prefix — nothing to move",

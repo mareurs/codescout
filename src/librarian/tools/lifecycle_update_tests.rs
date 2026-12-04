@@ -71,11 +71,14 @@ fn project(files: &[(&str, &str)]) -> TempDir {
     tmp
 }
 
-/// Write `text` at `rel` under `root`. Returns the document's 16-hex id; no old-catalog row is made
-/// (an update reads none).
+/// Write `text` at `rel` under `root`. Returns the document's key; no old-catalog row is made (an
+/// update reads none).
 fn seed(root: &Path, rel: &str, text: &str) -> String {
     write(root, rel, text);
-    crate::librarian::ids::artifact_id_from_abs(&root.join(rel))
+    crate::librarian::identity::key::key_of(rel)
+        .expect("a seeded file has a key")
+        .as_str()
+        .to_string()
 }
 
 async fn update(ctx: &ToolContext, id: &str, patch: Value) -> anyhow::Result<Value> {
@@ -89,7 +92,7 @@ async fn refusal(ctx: &ToolContext, id: &str, patch: Value) -> String {
 /// The document the index of the checkout holds for `id`, after the update under test.
 async fn row(ctx: &ToolContext, id: &str) -> crate::librarian::derived::query::DocumentRow {
     let project = super::derived_checkout_for_write(ctx).unwrap();
-    super::write_target::resolve_for_write(ctx, project, "id", id)
+    super::write_target::resolve_for_write(project, "id", id)
         .await
         .unwrap()
         .row

@@ -11,7 +11,7 @@
 # have no key) and in src/librarian/identity/.
 #
 # SCOPE, narrower than the invariant on purpose — the reasoning `pre-commit-run.sh` already
-# applies to the ledger check and `pre-commit-dead-artifact-ids.sh` to the citation check.
+# applies to the ledger check.
 # Only the committer whose own commit ADDS a problem is refused. A file already in a
 # collision can be edited freely, and a collision between two files this commit does not
 # touch blocks nobody: that state cannot be committed by anyone it would falsify, and a hook

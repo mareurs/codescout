@@ -64,7 +64,7 @@ async fn create_result_of_a_file_without_a_key_has_a_null_key_and_has_rel_path()
     let v = create::call(&ctx, spec("docs/Spec Notes.md"))
         .await
         .unwrap();
-    assert_eq!(sorted_keys(&v), ["id", "key", "rel_path"], "{v}");
+    assert_eq!(sorted_keys(&v), ["key", "rel_path"], "{v}");
     assert_eq!(v["key"], Value::Null, "{v}");
     assert_eq!(v["rel_path"], json!("docs/Spec Notes.md"));
 
@@ -72,7 +72,7 @@ async fn create_result_of_a_file_without_a_key_has_a_null_key_and_has_rel_path()
     let v = create::call(&ctx, spec("docs/0123456789abcdef.md"))
         .await
         .unwrap();
-    assert_eq!(sorted_keys(&v), ["id", "key", "rel_path"], "{v}");
+    assert_eq!(sorted_keys(&v), ["key", "rel_path"], "{v}");
     assert_eq!(v["key"], Value::Null, "{v}");
 }
 
@@ -102,7 +102,7 @@ async fn create_outside_the_key_space_reports_a_null_key() {
     let ctx = derived_ctx(plain(&root), &[]);
 
     let v = create::call(&ctx, spec("contrib/x.md")).await.unwrap();
-    assert_eq!(sorted_keys(&v), ["id", "key", "rel_path"], "{v}");
+    assert_eq!(sorted_keys(&v), ["key", "rel_path"], "{v}");
     assert_eq!(v["key"], Value::Null, "{v}");
     assert_eq!(v["rel_path"], json!("contrib/x.md"));
 

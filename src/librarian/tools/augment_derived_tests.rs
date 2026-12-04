@@ -73,9 +73,7 @@ fn rowed_checkout(files: &[(&str, &str)]) -> (tempfile::TempDir, std::path::Path
             name: "r".into(),
             path: root.clone(),
         })
-        .with_umbrellas(crate::librarian::tools::testfixture::rows_kept_umbrella(
-            &root,
-        ))
+        .with_umbrellas(crate::librarian::tools::testfixture::umbrella_with_a_missing_member(&root))
         .with_current_project(Arc::new(project))
         .build();
     (tmp, root, ctx)
@@ -139,7 +137,7 @@ fn declared_line(path: &str) -> String {
 /// A replace and a merge of a document with no sidecar are refused naming the document and the
 /// sidecar it would declare; no sidecar appears and no row is written. Mutation: restore the old
 /// `call_derived` (ensure a row, upsert the augmentation) -> the replace succeeds and writes a row
-/// in this rows-kept checkout.
+/// in this checkout.
 #[tokio::test]
 async fn augment_is_refused_naming_the_document_and_the_sidecar() {
     let plain_text = tracker_text(false);
@@ -166,9 +164,7 @@ async fn augment_of_a_document_with_a_declared_sidecar_is_refused_and_leaves_the
             name: "r".into(),
             path: root.clone(),
         })
-        .with_umbrellas(crate::librarian::tools::testfixture::rows_kept_umbrella(
-            &root,
-        ))
+        .with_umbrellas(crate::librarian::tools::testfixture::umbrella_with_a_missing_member(&root))
         .with_current_project(Arc::new(project))
         .build();
 
@@ -263,9 +259,8 @@ async fn a_hex_id_the_index_does_not_hold_is_refused() {
             .await,
         );
         assert!(
-            msg.contains(&crate::librarian::tools::doc_ref::outside_key_space_where_instead())
-                && !msg.contains("workspace="),
-            "the not-indexed remedy, with no workspace= remedy: {msg}"
+            msg.contains("is a 16-hex id, which names no document"),
+            "the hex refusal: {msg}"
         );
     }
 

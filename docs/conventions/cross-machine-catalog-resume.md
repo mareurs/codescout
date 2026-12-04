@@ -13,7 +13,7 @@ tags:
 # Cross-Machine Catalog Resume
 
 **Run this when you pull codescout onto a machine that has not been building it,
-or after any catalog loss.** It is a normal, expected process — not an incident.
+or after any loss of its machine-local state.** It is a normal, expected process — not an incident.
 A clone is *supposed* to arrive with layers missing; this page is how you
 put them back and how you tell the difference between "missing" and "broken".
 
@@ -22,26 +22,20 @@ desktop work stream. Every number below came from that pass.
 
 ## Why a clone is never enough
 
-codescout splits its state across two stores with **opposite** durability:
+codescout keeps its state in stores with **opposite** durability:
 
 | Layer | Lives in | Travels with `git pull`? |
 |---|---|---|
-| Markdown bodies, frontmatter, `entry_prefix`, `entry_high_water_*` | the repo | **yes** |
+| Markdown bodies, frontmatter, `entry_prefix`, `entry_high_water_*`, augmentation sidecars (`docs/augmentations/`) | the repo | **yes** |
+| Derived index of the checkout (documents, keys, links, events) and its vectors sidecar | the checkout's `.codescout/`, gitignored | **no** — the index is rebuilt from the files on the next read; its vectors by `reindex` |
 | Semantic index (code chunks + memory vectors) | Qdrant / local store | **no** |
-| Artifact **augmentations** — `prompt`, `params_schema` | `catalog.db` | **no** |
-| Event log, observations | `catalog.db` | **no** |
-| Audit trail (`catalog_audit`) | `catalog.db` | **partial** — see below |
-
-`~/.local/share/librarian/catalog.db` is machine-local and gitignored, and it is
-**machine-global** — one DB spanning every repo on the host, not one per project.
-Both facts matter below.
+| Audit trail (`catalog_audit`) | `catalog.db`, machine-local | **partial** — see below |
 
 **Each missing layer is silent, and silent in a different way.** That is the whole
 reason this page exists:
 
-- `reindex` **preserves** augmentation keyed by id rather than regenerating it — so
-  it reports success and repairs nothing.
-- `doc(get)` returns `augmentation: null` with no comment.
+- A semantic `doc(find)` over a checkout whose vectors are not built answers from fewer
+  chunks; its `semantic_coverage: {embedded, chunks}` is the tell (`embedded < chunks`).
 - Memory points missing from the store make `recall` return *fewer* results, never
   an error.
 
@@ -64,37 +58,17 @@ And the reverse gap is silent in the usual way: a host that never calls
 host that made no catalog changes at all — freshness is bounded by each host's
 *last export*, not by its actual activity.
 
-**A fourth mode has the OPPOSITE shape, and it is not on the table above.** The three
-above are state that fails to arrive. This one is state that arrives *without* its
-catalog counterpart: **an artifact moved on the other host.** Because
-`id = sha256(abs_path)`, `doc(action="move")` re-keys the row *there* and drops the
-old one — but git carries only a file rename, so your catalog keeps a row keyed on a path
-that no longer exists. Archiving a bug file is the routine case, and it happens constantly.
-
-The symptom is reported, but you have to look at the right field:
+**A document moved on the other host arrives as a rename.** The derived index follows the
+file on the next read, so `doc(find)` and `doc(get)` by key see the new path. What can be left
+behind is a *citation* of the old path, and the semantic index's points for the old path:
 
 ```
-librarian(action="doctor")
-  → "missing_file": 2    ← THIS is the check. It names the artifact and its dead path.
-librarian(action="link_scan")
-  → "unreadable": 2      ← corroborating, but only ARTIFACT IDS — resolve them yourself
-index(action="verify")
-  → "orphan_count": 2    ← the semantic index holds point-sets for the vanished paths
+librarian(action="link_scan")   → the dangling citations, by document
+index(action="verify")          → "orphan_count": points for paths that are gone
 ```
 
-`reindex` repairs the catalog side (`removed: N`) and `index(action="build")` clears the
-orphans. Measured 2026-08-31: the other host archived two bug files it had fixed; the pull
-brought both renames, and this host held both stale rows until a reindex.
-
-**None of the three says "your catalog is stale after a pull" — and that is enough to miss
-it.** `missing_file` is one row among ~30 checks in a 127-violation report, and it reads as
-a local-hygiene problem rather than a sync consequence. On the 2026-08-31 pass the value
-went 0 → 2 across the pull, and the session carried the earlier `0` forward and only
-noticed via `link_scan`'s `unreadable` — then nearly wrote *"doctor stays clean, it has no
-such check"* into this very page. It has the check. Re-read it after every pull rather than
-trusting a reading taken before one.
-
-
+`index(action="build")` clears the orphans; a dangling citation is repointed by hand (or by
+the `doc(action="move")` that should have moved it).
 
 ## The sequence
 
@@ -110,37 +84,17 @@ git pull --ff-only
 `--ff-only` is the point: if the branch diverged you want to know before any
 repair runs against a tree you did not expect.
 
-### 2. Reindex the catalog
+### 2. Embed the derived index
 
 ```
 librarian(action="reindex")
 ```
 
-Adds rows for files the catalog has never seen. **Do this before any `doc(find)`
-query** — a `find` against a stale catalog returns a confidently wrong empty set. The
-response's `unindexed_hint` on a prior call is the tell you skipped it.
-
-*2026-08-28: 99 added, 67 updated, 23 removed, 165 embedded.*
-
-**Reindex is also the repair for a move made on the other host.** Any artifact the other
-machine archived or renamed leaves this catalog holding a row keyed on the pre-move path
-(`id = sha256(abs_path)`); the pull brings the rename, not the re-key. The `removed:` count
-(for a row that carries history, `vanished_kept_ids`) is where that shows up. Skip this step and `doctor`'s `missing_file` is what names it —
-re-read that field after every pull, because a reading taken *before* the pull says 0. See
-§ *Why a clone is never enough*, fourth mode.
-
-*2026-08-31: 4 added, 8 updated, **2 removed**, 12 embedded — the two removals were bug
-files the other host had fixed and archived the same day.*
-
-**A moved artifact that carries local history is kept, not removed.** `removed:` counts only
-rows with no events and no augmentation. A pulled move of an artifact that carries either
-leaves its old row in the catalog, cleared of everything its file supplied (title, fields,
-chunks, vectors), with its events and augmentation intact. The response lists it in
-`vanished_kept_ids` and `vanished_kept_paths` and does not count it in `removed:`; read those
-two fields after every pull. The kept row stays in the catalog and is reported on every
-reindex while its file stays gone; no `doc` action carries its history to the file's new path.
-Before 2026-11-12 reindex deleted such a row, and its events and augmentation survived only as
-`catalog_audit` images.
+The derived index itself needs no step: every read refreshes it from the files, so a
+`doc(find)` right after the pull already lists what the pull brought. `reindex` fills its
+vectors for semantic `find`; its `derived_embed` block reports `chunks`, `embedded` (made by
+the embedder), `from_cache` and `errors`. A checkout that has not opted in (no
+`/.codescout/derived.db*` line in its root `.gitignore`) is refused with the line to commit.
 
 ### 3. Repair memory vectors
 
@@ -175,34 +129,20 @@ how stale it was.
 librarian(action="doctor")
 ```
 
-Then **partition the violations three ways before touching anything** — they need
+Then **partition the findings two ways before touching anything** — they need
 opposite responses, and the report does not separate them for you:
 
-1. **Machine-local drift** — `augmentation_declared_but_absent`. This is your work.
-2. **Pre-existing content debt** — `terminal_status_with_caveat`,
-   `cited_prefix_with_no_definer`, `entry_dated_stale`,
-   `entry_cited_from_outside_but_undeclared`. These travel in git and are
-   *identical on every machine*. They are not caused by the move and are not
-   yours to fix as part of a resume.
-3. **Other repos** — `abs_path_outside_managed_roots`, and most `missing_file`.
-   The catalog is machine-global, so it holds rows for every repo on the host.
+1. **Machine-local** — `claim_held_by_live_session`, `claim_held_by_dead_session`,
+   `claim_unresolvable_here`, `declared_root_missing`, `unregistered_worktree_dir`. They
+   depend on the sessions, paths and worktrees of this host. `claim_unresolvable_here` for a
+   claim made on the other host is not evidence the claim is dead.
+2. **Content debt** — every other check (keys, augmentation sidecars, bug records,
+   statement validity). It reads the committed and working-tree files, so it is *identical on
+   every machine* with the same tree. It is not caused by the move and is not yours to fix as
+   part of a resume.
 
-**`missing_file` has TWO populations and this triage used to collapse them.** Most rows are
-category 3 and correctly ignorable. But a row whose path is **inside this project** means an
-artifact moved on the other host and your catalog never re-keyed — category 1, your work,
-and repaired by `reindex`. Read the paths, not just the count: project-internal paths render
-*relative*, foreign repos stay absolute (§ *Traps*, second trap), so the leading `/` is the
-discriminator. Measured 2026-08-31: this page's own "most `missing_file`" line is why a
-session skipped the field entirely and found the stale rows only via `link_scan`'s
-`unreadable` — the guidance was right about the majority and wrong about the case the
-reader was in.
-
-**Never run `fix=prune_missing` as part of a resume.** Those rows may be perfectly
-valid for a repo that is simply in a different state on this machine. Pruning is
-destructive and the resume is not the moment to decide.
-
-*2026-08-28: 125 violations — 22 machine-local, 65 content debt, ~23 other repos.
-Only the 22 were in scope.*
+`summary.served` names each checkout the report read and how; a checkout `pending` or
+`failed` was checked by nothing.
 
 ## Verify the resume
 
@@ -245,7 +185,7 @@ another repo. See `get_guide("progressive-disclosure")` § Path-relative annotat
 ## You are probably not alone in the checkout
 
 A resume pass shares two things with any concurrent session: the **working tree**
-and the **catalog**. Both bit during the 2026-08-28 pass.
+and the **machine-local stores**. Both bit during the 2026-08-28 pass.
 
 - **Untracked files appeared mid-session** — two `resume-*.md` trackers, written by
   a peer at 12:45. `git add -A docs/` would have swept them into a commit that had

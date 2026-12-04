@@ -34,7 +34,7 @@ use super::event_create::{
     refuse_resolves_on_another_kind, refuse_unresolvable_intent, splice_refusal, write_locks, Args,
 };
 use super::get_derived::read_fresh;
-use super::write_target::{resolve_many, FieldRole, WriteTarget};
+use super::write_target::{resolve_many, WriteTarget};
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::query;
@@ -44,32 +44,25 @@ use crate::librarian::text::event_text::{
 };
 use crate::librarian::text::twin_write::without_path;
 
-/// A ref of the call, as typed, with the field that carries it and the role it plays.
+/// A ref of the call, as typed, with the field that carries it.
 struct Ref<'a> {
     field: String,
-    role: FieldRole,
     text: &'a str,
 }
 
-/// `event_create` on `project`'s checkout. Every ref is a document of the index: an id only the old
-/// catalog holds is refused by the resolver (R2).
+/// `event_create` on `project`'s checkout. Every ref is a document of the index, named by key.
 pub(super) async fn call(ctx: &ToolContext, project: &CurrentProject, a: &Args) -> Result<Value> {
     let mutates: &[String] = a.also_mutates.as_deref().unwrap_or_default();
     let mut refs = vec![Ref {
         field: "id".to_string(),
-        role: FieldRole::Subject,
         text: &a.artifact_id,
     }];
     refs.extend(mutates.iter().enumerate().map(|(i, text)| Ref {
         field: format!("event.also_mutates[{i}]"),
-        role: FieldRole::Reference,
         text,
     }));
-    let pairs: Vec<(&str, FieldRole, &str)> = refs
-        .iter()
-        .map(|r| (r.field.as_str(), r.role, r.text))
-        .collect();
-    let (fresh, resolved) = resolve_many(ctx, project, &pairs).await?;
+    let pairs: Vec<(&str, &str)> = refs.iter().map(|r| (r.field.as_str(), r.text)).collect();
+    let (fresh, resolved) = resolve_many(project, &pairs).await?;
     let mut resolved = resolved.into_iter();
     let target = resolved
         .next()
