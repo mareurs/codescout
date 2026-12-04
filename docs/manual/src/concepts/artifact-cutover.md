@@ -360,7 +360,7 @@ of the markdown file.
 markdown. It skips these files, because they name documents as data:
 
 - data and log files: `.jsonl`, `.json`, `.txt`, `.csv` and `.log`;
-- files under `.codescout/audit/`, where older builds wrote logs of catalog writes;
+- the committed audit shards under `.codescout/audit/`, read-only history that nothing reads;
 - every subtree that the key space excludes.
 
 Every other text file counts as code: source files, scripts and configuration, such

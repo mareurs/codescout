@@ -9,8 +9,9 @@
 /.mcp.json
 # codescout data dir: ignore generated/personal files, track shareable ones
 # NOT ignored, deliberately: /.codescout/ holds committed, shareable files (memories/,
-# box/templates/, measurements/). Adding a blanket `.codescout/` rule would silently stop sharing
-# them, with no error anywhere — the same shape as the projects/ note above.
+# box/templates/, measurements/, and the audit/*.jsonl shards kept as read-only history). Adding a
+# blanket `.codescout/` rule would silently stop sharing them, with no error anywhere — the same
+# shape as the projects/ note above.
 /.codescout/project.toml
 /.codescout/index-state.json
 # mutation-probe markers: per-session, transient, removed on revert by the

@@ -659,8 +659,8 @@ fn the_ignore_verdict_helper_discriminates() {
 //
 // WHY THE PER-CRATE RULES ARE AN ENUMERATION AND NOT A DIRECTORY RULE.
 // The root block is deliberately file-by-file because `/.codescout/` holds COMMITTED shareable
-// files (`memories/`, `box/templates/`, `measurements/`); a blanket `.codescout/` rule would
-// silently stop sharing them. The same holds
+// files (`memories/`, `box/templates/`, `measurements/`, the read-only `audit/*.jsonl` shards); a
+// blanket `.codescout/` rule would silently stop sharing them. The same holds
 // per crate — a crate activated as its own project generates the same runtime files and would
 // generate the same shareable ones — so the repair for a missing twin is another enumerated
 // line, never `crates/*/.codescout/`.
