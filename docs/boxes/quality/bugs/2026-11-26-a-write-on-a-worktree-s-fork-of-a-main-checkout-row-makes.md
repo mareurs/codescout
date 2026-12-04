@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: superseded
 title: A write on a worktree's fork of a main-checkout row makes the shadow row without the temp-directory guard
 anchors:
 - src/librarian/tools/old_row.rs#ensure_old_row sha256:33b0f8355d29730297768cddb40e6a37f3c2ab7df519e00278cb7581d72ea734
+closed: 2026-12-04
 created: 2026-11-26
 entry_kind: bug
 log:
 - '2026-11-26 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
-status_since: 2026-11-26
+- '2026-12-04 open -> superseded codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
+status_since: 2026-12-04
 ---
 
 ## Summary
@@ -34,3 +36,7 @@ None.
 
 ## Resume
 Decide with E7d, which rewrites the row upkeep: the guard may belong in the one place that inserts any row.
+
+## Closed
+
+The write it described, a temp-write guard and a live ensure_old_row, is gone: E8-2 (68147066f, merged as 6f0d4e8b1) deleted the temp guard, and reindex writes no old-catalog row.
