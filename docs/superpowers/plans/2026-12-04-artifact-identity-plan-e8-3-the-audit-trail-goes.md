@@ -100,5 +100,5 @@
 ## Rulings (to ratify)
 
 - **Ruling A:** the tracked `.codescout/audit/*.jsonl` shards are deleted, not archived. They are derived replicas of a catalog that dies in E8-5, and O1 says the trail is deleted. Cost if wrong: the history of who changed which old row is lost; git history keeps the files.
-- **Ruling B:** a fresh `Catalog` has no audit table; old machine files keep theirs (T3). Cost if wrong: a stale table in old files, harmless until E8-5.
+- **Ruling B:** a fresh `Catalog` has no audit table; old machine files keep theirs (T3). Cost if wrong: in old files the `catalog_audit` table keeps growing with every write to the seven audited tables until E8-5 deletes the catalog (no prune verb remains); nothing reads it.
 - **Ruling C:** `action=audit_log` gets the plain unknown-action refusal. Cost if wrong: a caller sees a generic error; no live caller exists (checked in T2 Step 2).

@@ -2,13 +2,16 @@
 kind: entry
 status: accepted
 title: The catalog audit trail is deleted with the old catalog; git history, commit trailers and the usage log answer who changed what
+anchors:
+- src/librarian/writers_boundary_tests.rs#the_live_code_names_no_audit_trail sha256:219b227c58f4610f84f6cdf71e61ea4ffece220bc5c7e444757579e6c4258aeb
 confidence: high
 created: 2026-11-29
 entry_kind: decision
 log:
 - '2026-11-29 accepted created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
+- '2026-12-04 accepted confirmed codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
 source: operator, 2026-11-30
-status_since: 2026-11-29
+status_since: 2026-12-04
 ---
 
 **Decision:** The catalog audit trail is deleted in E8: the `catalog_audit` triggers, the host id and shard writer, the `librarian(action="audit_log")` action and doctor's audit block. The committed shards in `.codescout/audit/*.jsonl` stay in git as read-only history that no code reads.
@@ -34,3 +37,7 @@ status_since: 2026-11-29
 **Unanchored:** This decision removes code that has not been deleted yet. It has no code to anchor until the deletion slice lands; the slice that deletes `src/librarian/catalog/audit/` closes this gap (reaffirm with an anchor then, or leave it unanchored as a decision not to build).
 
 **Evidence:** `src/librarian/catalog/audit/mod.rs` (`AUDITED_TABLES`, the seven audited tables), `src/librarian/catalog/audit/shard.rs` (the export reads the database), `docs/superpowers/specs/2026-09-01-catalog-audit-trail-design.md`, and the measurements above (`.codescout/usage.db`, read-only, 2026-11-30).
+
+## Reaffirmed
+
+2026-12-04: E8-3 deleted the trail's code: src/librarian/catalog/audit/, tools/audit_log.rs, the audit_log action, the trigger installs and doctor's audit block. A fresh catalog has no audit table. The anchored guard fails when code outside its holders names the trail.

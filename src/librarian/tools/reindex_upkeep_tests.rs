@@ -97,8 +97,7 @@ fn bare(kept: bool) -> (tempfile::TempDir, PathBuf, ToolContext) {
 
 /// A reindex of an opted-in checkout with no embedder runs no derived phase and writes no
 /// `artifact` or `commits` row of the old catalog, and the answer carries no backfill or orphan
-/// counter, in or out of an umbrella. (The audit shard export, which writes `catalog_meta` keys when
-/// the repository declares the shard union, is the audit trail's, E8-3; this layout declares none.)
+/// counter, in or out of an umbrella.
 // mutation: backfill the commits of a target again; make `reindex` write an `artifact` row.
 #[tokio::test]
 async fn a_reindex_with_no_embedder_writes_no_artifact_or_commits_row() {

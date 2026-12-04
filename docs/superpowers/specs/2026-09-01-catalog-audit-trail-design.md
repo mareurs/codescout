@@ -1,4 +1,5 @@
 ---
+status: archived
 anchors:
 - src/librarian/catalog/audit/mod.rs#install sha256:db857b1e2b81df57b3464eba134be91c0438f7d5e24cbdee20baca1fac9f8c40
 - src/librarian/catalog/audit/mod.rs#install_session sha256:fbbe385d199e0201d4c1d485f948cf533c32f07efd59451445e8fc696c7d8977
@@ -9,7 +10,7 @@ anchors:
 
 # Catalog Audit Trail — Design
 
-**Date:** 2026-09-01 · **Status:** approved-pending-review · **Tracker:** `system-retrospective-improvements` [[2026-11-25-sri-1-catalog-append-only-audit-trail-wal-of-mutations:SRI-1]] (local WAL) + export phase (committed shards)
+**Date:** 2026-09-01 · **Status:** archived: E8-3 deleted the trail this design describes (ADR `2026-11-29-the-catalog-audit-trail-is-deleted-with-the-old-catalog-git`) · **Tracker:** `system-retrospective-improvements` [[2026-11-25-sri-1-catalog-append-only-audit-trail-wal-of-mutations:SRI-1]] (local WAL) + export phase (committed shards)
 
 ## Problem
 

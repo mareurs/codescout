@@ -29,7 +29,6 @@ codescout keeps its state in stores with **opposite** durability:
 | Markdown bodies, frontmatter, `entry_prefix`, `entry_high_water_*`, augmentation sidecars (`docs/augmentations/`) | the repo | **yes** |
 | Derived index of the checkout (documents, keys, links, events) and its vectors sidecar | the checkout's `.codescout/`, gitignored | **no** — the index is rebuilt from the files on the next read; its vectors by `reindex` |
 | Semantic index (code chunks + memory vectors) | Qdrant / local store | **no** |
-| Audit trail (`catalog_audit`) | `catalog.db`, machine-local | **partial** — see below |
 
 **Each missing layer is silent, and silent in a different way.** That is the whole
 reason this page exists:
@@ -41,22 +40,10 @@ reason this page exists:
 
 Nothing fails. You just quietly get less.
 
-**The audit trail is "partial," not "no," and the partiality runs in the direction
-you don't expect.** `catalog_audit` itself — the live, per-row insert/update/delete
-log — is machine-local like everything else in `catalog.db` and does not travel.
-What *does* travel is a curated export: `librarian(action="audit_log",
-export=true)` writes this host's own new rows, scoped to the repo being queried,
-into a per-host-per-month file under `.codescout/audit/*.jsonl`; committing that
-file is what lets `audit_log`'s query mode merge it back in on any host that has
-the repo checked out (`get_guide("librarian")`'s `audit_log` row). So after a bare
-`git pull`, a fresh clone's `audit_log` can answer "who deleted this, on the other
-machine" — the other host's shard arrived as a file — but knows **nothing about
-this host's own past** until this host runs its own `export=true` at least once;
-there is no bootstrap read of the local `catalog_audit` table backward in time.
-And the reverse gap is silent in the usual way: a host that never calls
-`export=true` (or exports but never commits the file) is indistinguishable from a
-host that made no catalog changes at all — freshness is bounded by each host's
-*last export*, not by its actual activity.
+**A `catalog.db` that an older build opened still holds a `catalog_audit` table and its
+triggers.** The triggers still fire, so the table keeps growing with every write to the seven
+tables they watch, until E8-5 deletes the catalog. Nothing reads it and no verb prunes it. A
+fresh machine's catalog has no such table, and nothing needs it to travel.
 
 **A document moved on the other host arrives as a rename.** The derived index follows the
 file on the next read, so `doc(find)` and `doc(get)` by key see the new path. What can be left

@@ -360,7 +360,7 @@ of the markdown file.
 markdown. It skips these files, because they name documents as data:
 
 - data and log files: `.jsonl`, `.json`, `.txt`, `.csv` and `.log`;
-- the audit trail under `.codescout/audit/`;
+- files under `.codescout/audit/`, where older builds wrote logs of catalog writes;
 - every subtree that the key space excludes.
 
 Every other text file counts as code: source files, scripts and configuration, such
@@ -916,7 +916,7 @@ that removes it:
 | `librarian(context)` and its `anchor_id` | E5 |
 | `doc(get)` `links` (`src_id`, `dst_id`) and the hex echo in `id_note` | E6 |
 | `move` results (absolute paths); `requested_id`; `shadow_id` | E7 |
-| `doctor` and `audit_log` ids | E8 |
+| `doctor` ids | E8 |
 | `tracker_id` in `constitution-check` | no plan names it |
 | the `scope` block of `doc(find)` and `librarian(workspace_state_at)`: the session's project folder and git root as absolute paths, a checkout and not a document | no plan names it |
 

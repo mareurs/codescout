@@ -1,7 +1,7 @@
 ---
 id: '4456f8d93eeced1c'
 kind: plan
-status: parked
+status: archived
 title: 'audit_log resume cursor: a forward read over the catalog audit trail'
 tags:
 - audit-log

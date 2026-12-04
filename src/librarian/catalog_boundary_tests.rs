@@ -168,7 +168,7 @@ const MOVED: &[(&str, &str)] = &[
         "struct TestArtifactRowBuilder",
         "src/librarian/preview/row.rs",
     ),
-    // `audit/mod.rs`: the actor is read from the environment, with no database in sight.
+    // The actor of an entry `log`: read from the environment, with no database in sight.
     ("fn resolve_actor", "src/tools/session_key.rs"),
 ];
 

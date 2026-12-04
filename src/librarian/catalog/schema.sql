@@ -169,4 +169,5 @@ CREATE TABLE IF NOT EXISTS catalog_meta (
 );
 
 -- No audit table: a catalog file an older build opened may still hold `catalog_audit` and its
--- `audit_*` triggers. Nothing reads them, and E8-5 deletes the catalog.
+-- `audit_*` triggers. The triggers still fire, so the table grows with every write to the seven
+-- tables they watch; nothing reads it, no verb prunes it, and E8-5 deletes the catalog.

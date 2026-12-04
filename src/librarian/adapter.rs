@@ -216,10 +216,10 @@ pub(crate) fn librarian_param_aliases(tool_name: &str) -> crate::tools::param_al
 /// listed five mutating actions while the dispatcher routed three more
 /// (`graft`, `append_entry`, `update_entry`), all unguarded; `append_entry`
 /// exists *because* concurrent sessions race on entry-id allocation. The bug
-/// report that found those three then missed `audit_log`, whose
-/// `prune_before_ms` + `confirm=true` ran `DELETE FROM catalog_audit` and
-/// whose `export=true` appended to a committed shard. Two independent
-/// enumerations of one small set, both short.
+/// report that found those three then missed a fourth, a `librarian` action
+/// whose prune mode ran a `DELETE` on the catalog and whose export mode
+/// appended to a committed file. Two independent enumerations of one small
+/// set, both short.
 ///
 /// The asymmetry settles the direction. An unlisted **read** is merely
 /// over-serialised — it takes a lock nobody was contending for. An unlisted

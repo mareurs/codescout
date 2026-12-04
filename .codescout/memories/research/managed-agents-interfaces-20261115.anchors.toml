@@ -10,13 +10,5 @@ path = "src/librarian/catalog/events.rs"
 hash = "22dcd4a250c5a78d1ca5042cbd21903007a21b5ba4bd09863f21d9cad5d28dce"
 
 [[anchors]]
-path = "src/librarian/catalog/audit/mod.rs"
-hash = "41ec4ba4df12bd2e3692aa4224417834a45e0f7dbc629661b011ca8935df6742"
-
-[[anchors]]
-path = "src/librarian/catalog/audit/shard.rs"
-hash = "bbbd08339e50afb5b818e18510702b722aa8534feb0122354d1bdf39c559258d"
-
-[[anchors]]
 path = "CLAUDE.md"
 hash = "c07ee404f54a66f0e254df079f1133c27262eacf8fba68dafb44acfd555eb89b"
