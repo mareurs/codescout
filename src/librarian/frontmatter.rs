@@ -461,7 +461,7 @@ pub fn splice_list_key(doc: &str, key: &str, items: &[String]) -> Option<String>
         key,
         // The old value is empty (a block sequence follows) or a flow list on one line.
         |old| old.is_empty() || (old.starts_with('[') && old.ends_with(']')),
-        |eol| {
+        |eol, _| {
             let mut block = String::new();
             if !items.is_empty() {
                 block.push_str(&format!("{key}:{eol}"));
@@ -490,8 +490,9 @@ pub fn splice_list_key(doc: &str, key: &str, items: &[String]) -> Option<String>
 ///
 /// - `bounds_old_inline` says whether this splice can bound the old block, given the text after the
 ///   colon on the key's own line (trimmed). When it says no, the result is `None`.
-/// - `render` gets the line ending of the opening delimiter and returns the new block, whole lines,
-///   or an empty string to remove the key.
+/// - `render` gets the line ending of the opening delimiter and the old text after the colon on the
+///   key's line (trimmed; empty when the key is absent or a block follows). It returns the new
+///   block, whole lines, or an empty string to remove the key.
 /// - `reads_back` gets what YAML reads under `key` in the result. The splice is kept only when it
 ///   says yes, so a blank line or a comment inside the old block, or a value YAML would read
 ///   otherwise, makes the result `None`.
@@ -499,7 +500,7 @@ fn splice_key_block(
     doc: &str,
     key: &str,
     bounds_old_inline: impl Fn(&str) -> bool,
-    render: impl FnOnce(&str) -> String,
+    render: impl FnOnce(&str, &str) -> String,
     reads_back: impl FnOnce(Option<&serde_json::Value>) -> bool,
 ) -> Option<String> {
     let (after_open, open_eol) = frontmatter_open(doc)?;
@@ -507,6 +508,7 @@ fn splice_key_block(
     let mut offset = after_open;
     let mut found: Option<(usize, usize)> = None; // byte range of the key's block
     let mut closing: Option<(usize, &str)> = None; // byte start and line ending of `---`
+    let mut old_inline = ""; // the text after the colon on the key's own line
     let mut i = 0;
     while i < lines.len() {
         let trimmed = lines[i].trim_end_matches(['\r', '\n']);
@@ -519,6 +521,7 @@ fn splice_key_block(
             if !bounds_old_inline(value) {
                 return None;
             }
+            old_inline = value;
             let start = offset;
             let mut end = offset + lines[i].len();
             let mut j = i + 1;
@@ -539,7 +542,7 @@ fn splice_key_block(
         i += 1;
     }
     let (closing_at, eol) = closing?;
-    let block = render(eol);
+    let block = render(eol, old_inline);
     let (start, end) = found.unwrap_or((closing_at, closing_at));
     let mut out = String::with_capacity(doc.len() + block.len());
     out.push_str(&doc[..start]);
@@ -554,8 +557,23 @@ fn splice_key_block(
     reads_back(fm.extra.get(key)).then_some(out)
 }
 
+/// `value` as a one-line flow list `[a, b]` when it is a list whose every item is a plain word a
+/// flow list can carry bare (no comma, bracket or brace, and [`scalar_can_be_bare`]); else `None`.
+fn flow_list(value: &serde_json::Value) -> Option<String> {
+    let items = value.as_array()?;
+    let words: Option<Vec<&str>> = items
+        .iter()
+        .map(|v| {
+            v.as_str()
+                .filter(|s| scalar_can_be_bare(s) && !s.contains([',', '[', ']', '{', '}']))
+        })
+        .collect();
+    Some(format!("[{}]", words?.join(", ")))
+}
+
 /// Set the top-level key `key` to `value`, a list or a map (`null` removes the key), touching no
-/// other line of the document. The block is rendered by `serde_yml` as block style, replaces the
+/// other line of the document. The block is rendered by `serde_yml` as block style (a list of plain
+/// words stays a one-line flow list when the old value was one), replaces the
 /// key's old block in place, and is inserted above the closing delimiter when the key is absent.
 /// Comments inside the replaced block go with it; comments, quotes and key order elsewhere survive,
 /// which the normalizing writer does not guarantee.
@@ -577,9 +595,18 @@ pub fn splice_value_key(doc: &str, key: &str, value: &serde_json::Value) -> Opti
                 || (old.starts_with('[') && old.ends_with(']'))
                 || (old.starts_with('{') && old.ends_with('}'))
         },
-        |eol| {
+        |eol, old_inline| {
             if value.is_null() {
                 return String::new();
+            }
+            // A flow list of plain words stays one: putting the old value back then restores the
+            // author's bytes, and a hand-written readme keeps its style.
+            if let Some(flow) = old_inline
+                .starts_with('[')
+                .then(|| flow_list(value))
+                .flatten()
+            {
+                return format!("{key}: {flow}{eol}");
             }
             let mut pair = serde_json::Map::new();
             pair.insert(key.to_string(), value.clone());
@@ -1417,8 +1444,8 @@ mod tests {
         let once = splice_value_key(HAND_WRITTEN_README, "entry_kinds", &kinds).unwrap();
         assert_eq!(
             once,
-            HAND_WRITTEN_README.replace("entry_kinds: [bug]\n", "entry_kinds:\n- bug\n- memory\n"),
-            "a one-line flow list becomes a block list; no other byte changes"
+            HAND_WRITTEN_README.replace("entry_kinds: [bug]\n", "entry_kinds: [bug, memory]\n"),
+            "a one-line flow list stays a flow list; no other byte changes"
         );
         let statuses = serde_json::json!({"open": "open", "done": "terminal", "kept": "deferred"});
         let twice = splice_value_key(&once, "statuses", &statuses).unwrap();
@@ -1427,6 +1454,28 @@ mod tests {
             once.replace("  done: terminal\n", "  done: terminal\n  kept: deferred\n")
                 .replace("  open: open   # keep me\n", "  open: open\n"),
             "the map block is re-rendered whole, and nothing outside it changes"
+        );
+    }
+
+    #[test]
+    fn splice_value_key_keeps_a_flow_list_a_flow_list_and_so_restores_the_bytes() {
+        let before = serde_json::json!(["bug"]);
+        let after = serde_json::json!(["bug", "memory"]);
+        let set = splice_value_key(HAND_WRITTEN_README, "entry_kinds", &after).unwrap();
+        assert!(set.contains("entry_kinds: [bug, memory]\n"), "{set}");
+        assert_eq!(
+            splice_value_key(&set, "entry_kinds", &before).unwrap(),
+            HAND_WRITTEN_README,
+            "putting the old value back restores the original bytes"
+        );
+        // An item that a flow list cannot carry bare (a comma, a colon, a number-like word) makes
+        // the block style the safe one; the read-back check still holds.
+        let odd = serde_json::json!(["a, b", "c: d", "12"]);
+        let out = splice_value_key(HAND_WRITTEN_README, "entry_kinds", &odd).unwrap();
+        assert!(out.contains("entry_kinds:\n- "), "{out}");
+        assert_eq!(
+            parse(&out).unwrap().0.unwrap().extra.get("entry_kinds"),
+            Some(&odd)
         );
     }
 
