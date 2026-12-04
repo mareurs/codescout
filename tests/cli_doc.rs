@@ -1671,9 +1671,8 @@ fn cli_first_read_of_an_opted_in_repository_builds_the_index_and_logs_only_the_r
 fn cli_event_list_on_an_opted_in_repository_lists_dual_written_notes() {
     let tmp = TempDir::new().unwrap();
     let root = opted_in_repo(&tmp, &[("docs/seed.md", PLAN)]);
-    // A single-writer document takes a note's text twin. `create` writes the file (on this
-    // checkout, whose old-catalog rows are not kept, no row); the event rows the document it needs
-    // through `ensure_old_row`; the derived index lists the file.
+    // A single-writer document takes a note's text twin. `create` writes the file and no
+    // old-catalog row; the derived index lists the file.
     let created = doc_json(
         &tmp,
         &root,

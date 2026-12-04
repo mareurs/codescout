@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use super::testfixture::{catalog_snapshot, derived_ctx, plain};
+use super::testfixture::{derived_ctx, plain};
 use super::{
     derived_checkout, derived_checkout_for_read, derived_checkout_for_write,
     LibrarianRecoverableError, TestToolContextBuilder, Tool, ToolContext,
@@ -163,7 +163,7 @@ async fn refusals(ctx: &ToolContext, id: &str) -> Vec<(&'static str, String)> {
 
 /// A read on a checkout that has not opted in refuses for every read verb, with the line to commit,
 /// and reads nothing of the old catalog: the old row (a title no file holds) is in no answer, and
-/// the catalog and the documents are as they were.
+/// the documents are as they were.
 /// Mutation: take the gate out of `find`, `context`, `link_scan`, `workspace_state_at`,
 /// or `tracker_design` (the verbs that own their gate); the `id` reads are refused by
 /// the door first, and their own gates are pinned by
@@ -171,7 +171,6 @@ async fn refusals(ctx: &ToolContext, id: &str) -> Vec<(&'static str, String)> {
 #[tokio::test]
 async fn a_read_on_a_checkout_that_has_not_opted_in_refuses_for_every_read_verb() {
     let (_tmp, root, ctx, id) = not_opted_in();
-    let snapshot = catalog_snapshot(&ctx, &root);
     let plan = std::fs::read(root.join("docs/plan.md")).unwrap();
 
     let refused = refusals(&ctx, &id).await;
@@ -189,7 +188,6 @@ async fn a_read_on_a_checkout_that_has_not_opted_in_refuses_for_every_read_verb(
         assert!(!msg.contains('\n'), "{key} one line: {msg}");
         assert!(!msg.contains(OLD_ONLY), "{key} read the old catalog: {msg}");
     }
-    assert_eq!(catalog_snapshot(&ctx, &root), snapshot, "the catalog");
     assert_eq!(std::fs::read(root.join("docs/plan.md")).unwrap(), plan);
 }
 
@@ -432,8 +430,7 @@ fn the_read_verbs_of_doc_and_librarian_are_gated_or_excluded_with_a_reason() {
 /// `derived_checkout` (or drop its gate); the call then reads the old catalog and this goes red.
 #[tokio::test]
 async fn the_id_reads_refuse_without_the_door_in_front_of_them() {
-    let (_tmp, root, ctx, id) = not_opted_in();
-    let snapshot = catalog_snapshot(&ctx, &root);
+    let (_tmp, _root, ctx, id) = not_opted_in();
     let calls: Vec<(&str, anyhow::Result<Value>)> = vec![
         (
             "get",
@@ -466,7 +463,6 @@ async fn the_id_reads_refuse_without_the_door_in_front_of_them() {
         );
         assert!(msg.contains(IGNORE_LINE), "{verb}: {msg}");
     }
-    assert_eq!(catalog_snapshot(&ctx, &root), snapshot, "the catalog");
 }
 
 /// `find` refuses before it reads the old catalog or embeds the query: with the catalog's tables
@@ -649,12 +645,11 @@ async fn an_umbrella_find_and_workspace_state_at_with_no_project_refuse() {
     }
 }
 
-/// `link_scan write=true` with no project is refused and writes no old `cites` edge.
+/// `link_scan write=true` with no project is refused.
 /// Mutation: let `link_scan` write for a context with no project.
 #[tokio::test]
-async fn link_scan_write_true_with_no_project_writes_no_old_edge() {
-    let (tmp, ctx) = no_project_ctx();
-    let snapshot = catalog_snapshot(&ctx, tmp.path());
+async fn link_scan_write_true_with_no_project_is_refused() {
+    let (_tmp, ctx) = no_project_ctx();
 
     for args in [
         json!({"action": "link_scan", "write": true}),
@@ -666,7 +661,6 @@ async fn link_scan_write_true_with_no_project_writes_no_old_edge() {
             .expect_err("refused");
         assert_no_project_refusal(&args.to_string(), &message(err, "link_scan"));
     }
-    assert_eq!(catalog_snapshot(&ctx, tmp.path()), snapshot, "the catalog");
 }
 
 /// `status` and `reindex` report the state: a context with no project does

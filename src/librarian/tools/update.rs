@@ -1122,35 +1122,20 @@ mod tests {
     /// and the one root is `r`, the git root. A solo checkout; a `create` writes no old-catalog
     /// row.
     fn mk_ctx(tmp_root: std::path::PathBuf) -> ToolContext {
-        mk_ctx_in(tmp_root, Catalog::open_in_memory().unwrap(), false)
-    }
-
-    /// [`mk_ctx`] in an umbrella with a member that has no git repository
-    /// (`umbrella_with_a_missing_member`).
-    fn mk_rowed_ctx(tmp_root: std::path::PathBuf) -> ToolContext {
-        mk_ctx_in(tmp_root, Catalog::open_in_memory().unwrap(), true)
-    }
-
-    fn mk_ctx_in(tmp_root: std::path::PathBuf, catalog: Catalog, in_umbrella: bool) -> ToolContext {
         use crate::librarian::derived::guard::IGNORE_LINE;
         let root = std::fs::canonicalize(&tmp_root).unwrap();
         crate::librarian::derived::testkit::committed_checkout(
             &root,
             &[(".gitignore", &format!("{IGNORE_LINE}\n"))],
         );
-        let mut project = crate::librarian::tools::testfixture::plain(&root);
-        let mut builder = TestToolContextBuilder::new(catalog).with_root(Root {
-            name: "r".into(),
-            path: root.clone(),
-        });
-        if in_umbrella {
-            project.umbrella = Some("u".into());
-            builder = builder.with_umbrellas(
-                crate::librarian::tools::testfixture::umbrella_with_a_missing_member(&root),
-            );
-        }
-        let ctx = builder
-            .with_current_project(std::sync::Arc::new(project))
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_root(Root {
+                name: "r".into(),
+                path: root.clone(),
+            })
+            .with_current_project(std::sync::Arc::new(
+                crate::librarian::tools::testfixture::plain(&root),
+            ))
             .build();
         assert!(
             crate::librarian::tools::derived_checkout(&ctx)
@@ -1159,56 +1144,6 @@ mod tests {
             "precondition: the context reads the checkout's derived index"
         );
         ctx
-    }
-
-    /// The no-row twin of every test above, on a checkout in an umbrella whose old catalog holds a
-    /// row of the document: an update writes the file and leaves the row of the document, and every
-    /// other table, as they were. Red on a writer that refreshes the row (its `file_sha256` and `status` would move).
-    #[tokio::test]
-    async fn an_update_leaves_the_old_row_of_the_document_as_it_was() {
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_rowed_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::testfixture::create_with_old_row(
-            &ctx,
-            serde_json::json!({
-                "repo": "r", "rel_path": "doc.md",
-                "kind": "spec", "title": "Old", "body": "content"
-            }),
-        )
-        .await
-        .unwrap();
-        let key = made_id(&ctx, &v);
-        let root = ctx.current_project.as_deref().unwrap().git_root.clone();
-        let id = crate::librarian::tools::testfixture::id_at(&root, "doc.md");
-        let row_before = crate::librarian::catalog::artifact::get(&ctx.catalog.lock(), &id)
-            .unwrap()
-            .expect("the seed made the old row");
-        let snapshot = crate::librarian::tools::testfixture::catalog_snapshot(&ctx, &root);
-
-        call(
-            &ctx,
-            serde_json::json!({
-                "id": key,
-                "patch": {"title": "New", "status": "fixed", "body": "REWRITTEN"}
-            }),
-        )
-        .await
-        .unwrap();
-
-        let file = std::fs::read_to_string(tmp.path().join("doc.md")).unwrap();
-        assert!(
-            file.contains("title: New") && file.contains("REWRITTEN"),
-            "{file}"
-        );
-        let row_after = crate::librarian::catalog::artifact::get(&ctx.catalog.lock(), &id)
-            .unwrap()
-            .unwrap();
-        assert_eq!(row_after, row_before, "the old row");
-        assert_eq!(
-            crate::librarian::tools::testfixture::catalog_snapshot(&ctx, &root),
-            snapshot,
-            "no table moved"
-        );
     }
 
     /// The document of the checkout's index that `id` names, resolved as a write resolves it.

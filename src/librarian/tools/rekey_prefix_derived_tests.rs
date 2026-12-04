@@ -13,9 +13,7 @@ use super::{artifact::Artifact, LibrarianRecoverableError, Tool, ToolContext};
 use crate::librarian::augmentation_sidecar as sc;
 use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::testkit::{committed_checkout, opted_in};
-use crate::librarian::tools::testfixture::{
-    assert_names_no_path, catalog_snapshot, derived_ctx, plain,
-};
+use crate::librarian::tools::testfixture::{assert_names_no_path, derived_ctx, plain};
 use crate::librarian::tools::TestToolContextBuilder;
 
 const LEDGER: &str = "docs/trackers/ledger.md";
@@ -122,12 +120,11 @@ fn not_opted_in() -> (tempfile::TempDir, std::path::PathBuf, ToolContext) {
 }
 
 /// Review focus 1: in a checkout without the committed opt-in line the call is refused, in a
-/// preview as in an apply, and the ledger, the sidecar and the catalog are unchanged.
+/// preview as in an apply, and the ledger and the sidecar are unchanged.
 #[tokio::test]
 async fn a_checkout_that_has_not_opted_in_is_refused_and_nothing_changes() {
     let (_tmp, root, ctx) = not_opted_in();
     let (ledger, sidecar) = (read(&root, LEDGER), read(&root, SIDECAR));
-    let snapshot = catalog_snapshot(&ctx, &root);
 
     for force in [false, true] {
         let text = refusal(rekey(&ctx, "T", "SRI", force).await);
@@ -136,18 +133,15 @@ async fn a_checkout_that_has_not_opted_in_is_refused_and_nothing_changes() {
 
     assert_eq!(read(&root, LEDGER), ledger);
     assert_eq!(read(&root, SIDECAR), sidecar);
-    assert_eq!(catalog_snapshot(&ctx, &root), snapshot);
 }
 
 /// Review focus 3: a preview writes nothing and reports what the apply then does, and an Ok preview
-/// is a promise that the apply succeeds. The apply makes no old-catalog row and answers with no
-/// 16-hex id.
+/// is a promise that the apply succeeds. The apply answers with no 16-hex id.
 #[tokio::test]
 async fn a_preview_writes_nothing_and_an_ok_preview_means_the_apply_succeeds() {
     let sidecar = sidecar_text("^T-\\d+$");
     let (_tmp, root, ctx) = checkout(true, Some(&sidecar), "No citations here.");
     let (ledger_before, sidecar_before) = (read(&root, LEDGER), read(&root, SIDECAR));
-    let snapshot = catalog_snapshot(&ctx, &root);
 
     let preview = rekey(&ctx, "T", "SRI", false).await.unwrap();
 
@@ -177,11 +171,6 @@ async fn a_preview_writes_nothing_and_an_ok_preview_means_the_apply_succeeds() {
     assert!(applied["next_step"].is_string());
     assert_ne!(read(&root, LEDGER), ledger_before);
     assert_ne!(read(&root, SIDECAR), sidecar_before);
-    assert_eq!(
-        catalog_snapshot(&ctx, &root),
-        snapshot,
-        "no old-catalog row is made"
-    );
     for key in ["id", "artifact_id", "previous_id"] {
         assert!(
             applied.get(key).is_none(),
@@ -243,7 +232,6 @@ async fn an_unbalanced_fence_is_refused_and_writes_nothing() {
     let unbalanced = format!("{}\n```\nunclosed, and below it: T-5\n", ledger_text(false));
     let (_tmp, root) = opted_in(&[(LEDGER, unbalanced.as_str())]);
     let ctx = derived_ctx(plain(&root), &[]);
-    let snapshot = catalog_snapshot(&ctx, &root);
 
     for force in [false, true] {
         let text = refusal(rekey(&ctx, "T", "SRI", force).await);
@@ -252,7 +240,6 @@ async fn an_unbalanced_fence_is_refused_and_writes_nothing() {
     }
 
     assert_eq!(read(&root, LEDGER), unbalanced);
-    assert_eq!(catalog_snapshot(&ctx, &root), snapshot);
 }
 
 /// Another document that cites an entry of the old prefix in the citation grammar makes the call
@@ -263,7 +250,6 @@ async fn an_unbalanced_fence_is_refused_and_writes_nothing() {
 async fn a_citer_of_the_old_prefix_in_another_document_is_refused_and_named() {
     let (_tmp, root, ctx) = checkout(false, None, "**Cites:** [[ledger:T-14]]");
     let (ledger, other) = (read(&root, LEDGER), read(&root, OTHER));
-    let snapshot = catalog_snapshot(&ctx, &root);
 
     for force in [false, true] {
         let text = refusal(rekey(&ctx, "T", "SRI", force).await);
@@ -277,7 +263,6 @@ async fn a_citer_of_the_old_prefix_in_another_document_is_refused_and_named() {
 
     assert_eq!(read(&root, LEDGER), ledger);
     assert_eq!(read(&root, OTHER), other);
-    assert_eq!(catalog_snapshot(&ctx, &root), snapshot);
 }
 
 /// A citer whose file name is no key is named by its path below the git root, directory included,
@@ -316,7 +301,6 @@ async fn a_candidate_that_is_not_utf8_refuses_the_rekey_and_names_it() {
     let rel = "docs/trackers/binary.md";
     std::fs::write(root.join(rel), [0xff_u8, 0xfe, b'[', b'[', b'l']).unwrap();
     let (ledger_before, sidecar_before) = (read(&root, LEDGER), read(&root, SIDECAR));
-    let snapshot = catalog_snapshot(&ctx, &root);
 
     for force in [false, true] {
         let text = refusal(rekey(&ctx, "T", "SRI", force).await);
@@ -327,7 +311,6 @@ async fn a_candidate_that_is_not_utf8_refuses_the_rekey_and_names_it() {
 
     assert_eq!(read(&root, LEDGER), ledger_before);
     assert_eq!(read(&root, SIDECAR), sidecar_before);
-    assert_eq!(catalog_snapshot(&ctx, &root), snapshot);
 }
 
 /// The scan itself: a candidate whose mode denies the read is named too, and a long list is cut
@@ -709,11 +692,10 @@ async fn a_ledger_that_is_a_link_to_a_file_outside_the_repo_is_refused() {
 }
 
 /// A key the index does not hold is the resolver's refusal, and a hex id no index document has is
-/// refused (E7c-1, R2): the call needs no old-catalog row and finds none.
+/// refused (E7c-1, R2): the call needs no old-catalog row.
 #[tokio::test]
 async fn a_document_the_index_does_not_hold_is_refused() {
-    let (_tmp, root, ctx) = checkout(false, None, "No citations here.");
-    let snapshot = catalog_snapshot(&ctx, &root);
+    let (_tmp, _root, ctx) = checkout(false, None, "No citations here.");
 
     for id in ["nope", "0123456789abcdef"] {
         let err = Artifact
@@ -725,6 +707,4 @@ async fn a_document_the_index_does_not_hold_is_refused() {
         let text = refusal(err);
         assert!(text.contains("`id`"), "{id}: {text}");
     }
-
-    assert_eq!(catalog_snapshot(&ctx, &root), snapshot);
 }

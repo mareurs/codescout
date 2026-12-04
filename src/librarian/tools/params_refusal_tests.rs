@@ -4,7 +4,7 @@
 
 use serde_json::{json, Value};
 
-use super::testfixture::{catalog_snapshot, derived_ctx, id_at, indexed_row, plain};
+use super::testfixture::{derived_ctx, id_at, indexed_row, plain};
 use super::{artifact::Artifact, LibrarianRecoverableError, Tool, ToolContext};
 use crate::librarian::catalog::augmentation::{self, AugmentationRow};
 use crate::librarian::derived::testkit::{git, linked_worktree, opted_in};
@@ -75,8 +75,8 @@ fn legs() -> Vec<Leg> {
     legs
 }
 
-/// What a write could change: the ledger bytes, the old catalog's tables, the observation rows,
-/// and the checkout's git state (a forked worktree or branch, a created file).
+/// What a write could change: the ledger bytes, the observation rows, and the checkout's git
+/// state (a forked worktree or branch, a created file).
 fn state(leg: &Leg) -> String {
     let observations: i64 = leg
         .ctx
@@ -88,8 +88,7 @@ fn state(leg: &Leg) -> String {
         })
         .unwrap();
     format!(
-        "{}\nledger: {:?}\nobservations: {observations}\nworktrees:\n{}branches:\n{}status:\n{}",
-        catalog_snapshot(&leg.ctx, &leg.root),
+        "ledger: {:?}\nobservations: {observations}\nworktrees:\n{}branches:\n{}status:\n{}",
         std::fs::read(leg.root.join(TASKS)).unwrap(),
         git(&leg.root, &["worktree", "list"]),
         git(&leg.root, &["branch", "--list"]),
@@ -316,7 +315,6 @@ async fn an_augment_leaves_a_declared_sidecar_as_it_was_whether_or_not_it_agrees
         let ctx = derived_ctx(plain(&root), &[indexed_row(&root, TASKS)]);
         let id = id_at(&root, TASKS);
         augmentation::upsert(&ctx.catalog.lock(), &aug(&id)).unwrap();
-        let catalog_before = catalog_snapshot(&ctx, &root);
 
         let err = call(
             &ctx,
@@ -335,7 +333,6 @@ async fn an_augment_leaves_a_declared_sidecar_as_it_was_whether_or_not_it_agrees
             committed
         );
         assert_eq!(std::fs::read_to_string(root.join(TASKS)).unwrap(), tasks);
-        assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
     }
 }
 

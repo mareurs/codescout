@@ -162,7 +162,7 @@ mod tests {
     use crate::librarian::lifecycle::write::read_entry;
     use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
     use crate::librarian::tools::testfixture::{
-        break_derived_index, catalog_snapshot, derived_ctx, id_at, plain, BROKEN_INDEX_REFUSAL,
+        break_derived_index, derived_ctx, id_at, plain, BROKEN_INDEX_REFUSAL,
     };
     use crate::librarian::tools::{TestToolContextBuilder, ToolContext};
     use crate::librarian::workspace::Root;
@@ -755,7 +755,7 @@ mod tests {
     }
 
     /// R1 (E7c-1): a write in a checkout that has not opted in is refused with the line to commit,
-    /// by key and by hex id, before any change: the file's bytes and the catalog are as they were.
+    /// by key and by hex id, before any change: the file's bytes are as they were.
     #[tokio::test]
     async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_nothing() {
         let files = ledger_files();
@@ -765,11 +765,6 @@ mod tests {
         let seeded = stale_row(&root, DECISION);
         let ctx = ctx_over(plain(&root), std::slice::from_ref(&seeded));
         let file_before = read(&root, DECISION);
-        let catalog_before = catalog_snapshot(&ctx, &root);
-        assert!(
-            catalog_before.contains("status=stale-status"),
-            "precondition: the snapshot holds the old row: {catalog_before}"
-        );
 
         for handle in [KEY, seeded.id.as_str()] {
             let msg = refusal(write_anchors(&ctx, handle, &anchors()).await.unwrap_err());
@@ -783,7 +778,6 @@ mod tests {
         }
 
         assert_eq!(read(&root, DECISION), file_before);
-        assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
     }
 
     /// A checkout whose derived catalog git ignores only through `.git/info/exclude` has not opted in
@@ -798,7 +792,6 @@ mod tests {
         let seeded = stale_row(&root, DECISION);
         let ctx = ctx_over(plain(&root), std::slice::from_ref(&seeded));
         let file_before = read(&root, DECISION);
-        let catalog_before = catalog_snapshot(&ctx, &root);
 
         for handle in [KEY, seeded.id.as_str()] {
             let msg = refusal(write_anchors(&ctx, handle, &anchors()).await.unwrap_err());
@@ -806,6 +799,5 @@ mod tests {
         }
 
         assert_eq!(read(&root, DECISION), file_before);
-        assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
     }
 }

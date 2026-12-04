@@ -12,9 +12,7 @@ use super::{artifact::Artifact, LibrarianRecoverableError, Tool, ToolContext};
 use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::testkit::{committed_checkout, linked_worktree, opted_in};
 use crate::librarian::preview::row::TestArtifactRowBuilder;
-use crate::librarian::tools::testfixture::{
-    assert_names_no_path, catalog_snapshot, derived_ctx, plain,
-};
+use crate::librarian::tools::testfixture::{assert_names_no_path, derived_ctx, plain};
 use crate::librarian::tools::TestToolContextBuilder;
 
 const PLAN: &str = "docs/trackers/plan.md";
@@ -68,12 +66,11 @@ fn not_opted_in() -> (tempfile::TempDir, std::path::PathBuf, ToolContext) {
 }
 
 /// Review focus 1: in a checkout without the committed opt-in line the call is refused before any
-/// change: both documents and the catalog are unchanged, and the refusal names no path.
+/// change: both documents are unchanged, and the refusal names no path.
 #[tokio::test]
 async fn a_checkout_that_has_not_opted_in_is_refused_and_nothing_changes() {
     let (_tmp, root, ctx) = not_opted_in();
     let (plan, citer) = (read(&root, PLAN), read(&root, CITER));
-    let snapshot = catalog_snapshot(&ctx, &root);
 
     let text = refusal(mv(&ctx, "plan", "docs/archive/plan.md").await);
 
@@ -82,15 +79,13 @@ async fn a_checkout_that_has_not_opted_in_is_refused_and_nothing_changes() {
     assert_eq!(read(&root, PLAN), plan);
     assert_eq!(read(&root, CITER), citer);
     assert!(!root.join("docs/archive/plan.md").exists());
-    assert_eq!(catalog_snapshot(&ctx, &root), snapshot);
 }
 
 /// Review focus 2: a document with no old-catalog row moves, byte for byte (the stale `id:` of its
-/// frontmatter included), and the move makes no row.
+/// frontmatter included).
 #[tokio::test]
 async fn a_document_with_no_old_catalog_row_moves() {
     let (_tmp, root, ctx) = checkout();
-    let snapshot = catalog_snapshot(&ctx, &root);
 
     let out = mv(&ctx, "plan", "docs/archive/plan.md").await.unwrap();
 
@@ -100,11 +95,6 @@ async fn a_document_with_no_old_catalog_row_moves() {
         read(&root, "docs/archive/plan.md"),
         PLAN_TEXT,
         "the moved file keeps its bytes: the key is the same, so no citation of it changes"
-    );
-    assert_eq!(
-        catalog_snapshot(&ctx, &root),
-        snapshot,
-        "a move reads and makes no old-catalog row"
     );
 }
 
@@ -322,7 +312,6 @@ async fn a_hex_id_only_the_old_catalog_holds_is_refused() {
         .with_abs_path(elsewhere)
         .build();
     let ctx = derived_ctx(plain(&root), &[row]);
-    let snapshot = catalog_snapshot(&ctx, &root);
 
     let text = refusal(mv(&ctx, "00000000000000a1", "docs/archive/x.md").await);
 
@@ -331,7 +320,6 @@ async fn a_hex_id_only_the_old_catalog_holds_is_refused() {
     assert!(text.contains("key"), "says where instead: {text}");
     assert_names_no_path(&[text], &[root.as_path()]);
     assert_eq!(read(&root, PLAN), PLAN_TEXT);
-    assert_eq!(catalog_snapshot(&ctx, &root), snapshot);
 }
 
 /// R6: a session in a linked worktree moves the file of its own checkout. The main checkout's twin

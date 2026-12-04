@@ -1120,11 +1120,6 @@ pub fn all_tools() -> Vec<Arc<dyn Tool>> {
     vec![Arc::new(artifact::Artifact), Arc::new(librarian::Librarian)]
 }
 
-/// Test-only: the old-catalog row of a document, which tests seed for a subject that still reads
-/// it.
-#[cfg(test)]
-pub(crate) mod old_row;
-
 /// A catalogued path that is a symbolic link is never written through (see the module doc).
 #[cfg(test)]
 mod link_write_tests;

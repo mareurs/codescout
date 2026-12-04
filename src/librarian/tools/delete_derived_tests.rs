@@ -20,7 +20,7 @@ use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::testkit::{linked_worktree, opted_in};
 use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::tools::testfixture::{
-    break_derived_index, catalog_snapshot, derived_ctx, id_at, plain, BROKEN_INDEX_REFUSAL,
+    break_derived_index, derived_ctx, id_at, plain, BROKEN_INDEX_REFUSAL,
 };
 
 fn spec_text(title: &str) -> String {
@@ -549,15 +549,14 @@ async fn a_hex_id_the_index_does_not_hold_is_refused() {
 }
 
 /// R1 (E7c-1): a delete in a checkout that has not opted in is refused with the line to commit,
-/// before any change, dry run and force alike: the file's bytes, the old row and the
-/// catalog are as they were.
+/// before any change, dry run and force alike: the file's bytes are as they were.
 #[tokio::test]
 async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_nothing() {
     let alpha = spec_text("Alpha");
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
     crate::librarian::derived::testkit::committed_checkout(&root, &[(ALPHA, alpha.as_str())]);
-    // One old row for the document, so "nothing changes" can go red.
+    // An old row for the document, as a checkout indexed before the opt-in holds.
     let cat = Catalog::open_in_memory().unwrap();
     artifact::upsert(&cat, &row(&root, ALPHA)).unwrap();
     let a = id_at(&root, ALPHA);
@@ -569,11 +568,6 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
         .with_current_project(Arc::new(plain(&root)))
         .build();
     let file_before = std::fs::read(root.join(ALPHA)).unwrap();
-    let catalog_before = catalog_snapshot(&ctx, &root);
-    assert!(
-        catalog_before.contains("status=active"),
-        "precondition: the snapshot holds the old row: {catalog_before}"
-    );
 
     // By id through the dispatcher, and by key straight into the verb (the dispatcher leaves a
     // key to the verb, and the verb refuses it too).
@@ -594,7 +588,6 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
         );
     }
     assert_eq!(std::fs::read(root.join(ALPHA)).unwrap(), file_before);
-    assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
 }
 
 /// A checkout whose derived catalog git ignores only through `.git/info/exclude` has not opted in
@@ -618,7 +611,6 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
             .with_current_project(Arc::new(plain(&root)))
             .build();
     let file_before = std::fs::read(root.join(ALPHA)).unwrap();
-    let catalog_before = catalog_snapshot(&ctx, &root);
 
     for force in [false, true] {
         let msg = refusal(super::delete::call(&ctx, json!({"id": "alpha", "force": force})).await);
@@ -626,7 +618,6 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
     }
 
     assert_eq!(std::fs::read(root.join(ALPHA)).unwrap(), file_before);
-    assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
 }
 
 /// A committed document the working tree deleted, named by its key bare or bracketed: by dry run

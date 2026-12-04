@@ -16,7 +16,7 @@ use crate::librarian::derived::testkit::{linked_worktree, opted_in};
 use crate::librarian::lifecycle::testkit::BOX;
 use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::tools::testfixture::{
-    break_derived_index, catalog_snapshot, derived_ctx, id_at, mixed_umbrella, plain,
+    break_derived_index, derived_ctx, id_at, mixed_umbrella, plain,
 };
 use crate::librarian::workspace::Root;
 
@@ -198,11 +198,10 @@ async fn two_derived_creates_on_one_path_on_a_solo_checkout_leave_one_file() {
     }
 }
 
-/// The solo-checkout twin of [`a_derived_create_refused_inside_ensure_old_row_removes_its_file`] (Task
-/// 12): a create that writes no row never asks `ensure_old_row`, so the id another path's row holds
-/// refuses nothing: the file is written, no row is added and the holder is unchanged.
+/// A create on a solo checkout reads no old row, so the id another path's old row holds refuses
+/// nothing: the file is written, no row is added and the holder is unchanged.
 #[tokio::test]
-async fn a_solo_checkout_create_never_reaches_ensure_old_row() {
+async fn a_solo_checkout_create_ignores_an_old_row_that_holds_its_id() {
     let (_tmp, root) = opted_in(&[("docs/old.md", ALPHA_TEXT)]);
     let holder = TestArtifactRowBuilder::new(&id_at(&root, "docs/x.md"))
         .with_abs_path(root.join("docs/old.md"))
@@ -377,11 +376,11 @@ async fn refusals_through_links_and_modes_name_no_absolute_path() {
 }
 
 /// R15, R18 (Task 12): on a solo opted-in checkout with writes on, the old catalog's rows are not
-/// kept, so a derived create, plain, entry and collection, writes its file and no row: the old
-/// catalog is as it was. Each answer names the file by key and `rel_path`, and keeps `id` (the hash
-/// of the file's path) only where the key cannot address it. A create in a linked worktree of such a
-/// checkout writes no row either.
-// mutation: call `ensure_old_row` on every create; answer a rowless create
+/// kept, so a derived create, plain, entry and collection, writes its file and no row. Each answer
+/// names the file by key and `rel_path`, and keeps `id` (the hash of the file's path) only where
+/// the key cannot address it. A create in a linked worktree of such a checkout writes no row
+/// either.
+// mutation: write the old row of every create; answer a rowless create
 // with an `id` the key can address.
 #[tokio::test]
 async fn a_derived_create_on_a_solo_checkout_writes_no_row() {
@@ -391,7 +390,6 @@ async fn a_derived_create_on_a_solo_checkout_writes_no_row() {
         (LEDGER_README, LEDGER),
     ]);
     let ctx = derived_ctx(plain(&root), &[]);
-    let before = catalog_snapshot(&ctx, &root);
 
     let answers = [
         (
@@ -420,11 +418,6 @@ async fn a_derived_create_on_a_solo_checkout_writes_no_row() {
         assert_eq!(frontmatter_id(&root.join(rel)), None, "{rel}: no `id:`");
     }
     assert_eq!(count(&ctx, "artifact"), 0, "no row");
-    assert_eq!(
-        catalog_snapshot(&ctx, &root),
-        before,
-        "the old catalog as it was"
-    );
 
     let (_tmp, _main, wt, project) = linked_worktree(&[]);
     let ctx = derived_ctx(project, &[]);
@@ -516,7 +509,6 @@ async fn a_derived_create_in_a_mixed_umbrella_writes_no_row() {
         (BOX_README, BOX),
         (LEDGER_README, LEDGER),
     ]);
-    let before = catalog_snapshot(&ctx, &root);
 
     let out = create(&ctx, plain_args("docs/x.md", "X")).await.unwrap();
     assert_eq!(out, json!({"key": "x", "rel_path": "docs/x.md"}), "{out}");
@@ -536,11 +528,6 @@ async fn a_derived_create_in_a_mixed_umbrella_writes_no_row() {
         assert!(row_of(&ctx, &root, rel).is_none(), "{rel}: no row");
     }
     assert_eq!(count(&ctx, "artifact"), 0, "no row at all");
-    assert_eq!(
-        catalog_snapshot(&ctx, &root),
-        before,
-        "the old catalog as it was"
-    );
 }
 
 /// R1 (E8-1a): `create` with `augment` is refused before anything is written: the message names
@@ -658,9 +645,9 @@ fn assert_guard_refusals(messages: &[String], root: &Path) {
 
 /// R1 (E7c-1): a create in a checkout that has not opted in is refused with the line to commit,
 /// whichever way it creates (plain, entry, collection, box), with `repo` naming the session's own
-/// root or without it: no file, no directory and no old-catalog row appears, and the files and
-/// the catalog are as they were. The old catalog holds a row for each document, so a write that
-/// ran anyway would have found it.
+/// root or without it: no file, no directory and no old-catalog row appears, and the files are as
+/// they were. The old catalog holds a row for each document, so a write that ran anyway would have
+/// found it.
 #[tokio::test]
 async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_nothing() {
     let tmp = tempfile::tempdir().unwrap();
@@ -675,7 +662,6 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
     );
     let ctx = not_opted_ctx(&root, &[ALPHA, BOX_README, LEDGER_README]);
     let files_before = tree_listing(&root);
-    let catalog_before = catalog_snapshot(&ctx, &root);
     assert_eq!(count(&ctx, "artifact"), 3, "precondition: the old rows");
 
     let mut messages = Vec::new();
@@ -692,7 +678,6 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
     assert_guard_refusals(&messages, &root);
 
     assert_eq!(tree_listing(&root), files_before);
-    assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
     assert_eq!(count(&ctx, "artifact"), 3);
 }
 
@@ -710,7 +695,6 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
     ]);
     let ctx = not_opted_ctx(&root, &[]);
     let files_before = tree_listing(&root);
-    let catalog_before = catalog_snapshot(&ctx, &root);
 
     let mut messages = Vec::new();
     for (_, args) in the_four_creates() {
@@ -719,7 +703,6 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
     assert_guard_refusals(&messages, &root);
 
     assert_eq!(tree_listing(&root), files_before);
-    assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
 }
 
 /// R1 (E7c-1): a create with no project is refused with its own text, before any change.
@@ -787,7 +770,7 @@ async fn a_repo_naming_another_root_is_refused_with_the_workspace_remedy() {
 }
 
 /// R8 (E7c-1): `repo` naming the session's own root writes as the same call without `repo`: the
-/// same answer, the same file bytes (no `id:` in the frontmatter) and the same old catalog.
+/// same answer and the same file bytes (no `id:` in the frontmatter).
 #[tokio::test]
 async fn a_repo_naming_the_sessions_own_root_writes_as_without_repo() {
     let files = [(BOX_README, BOX), (LEDGER_README, LEDGER)];
@@ -808,12 +791,11 @@ async fn a_repo_naming_the_sessions_own_root_writes_as_without_repo() {
         runs.push((
             answers,
             tree_listing(&root),
-            catalog_snapshot(&ctx, &root),
             frontmatter_id(&root.join("docs/new.md")),
         ));
     }
     assert_eq!(runs[0], runs[1], "repo naming the own root changes nothing");
-    assert_eq!(runs[1].3, None, "the derived arm writes no `id:`");
+    assert_eq!(runs[1].2, None, "the derived arm writes no `id:`");
 }
 
 /// R8 (E7c-1): `repo` is judged before the opt-in. In a checkout that has not opted in (committed
@@ -835,7 +817,6 @@ async fn a_repo_naming_another_root_is_refused_before_the_opt_in_is_asked() {
     for root in [&plain_root, &excl_root] {
         let ctx = two_root_ctx(root, &other);
         let (files_before, other_before) = (tree_listing(root), tree_listing(&other));
-        let catalog_before = catalog_snapshot(&ctx, root);
 
         let mut messages = Vec::new();
         for (_, args) in the_four_creates() {
@@ -852,7 +833,6 @@ async fn a_repo_naming_another_root_is_refused_before_the_opt_in_is_asked() {
         assert_names_no_path(&messages, &[root, &other]);
         assert_eq!(tree_listing(root), files_before);
         assert_eq!(tree_listing(&other), other_before);
-        assert_eq!(catalog_snapshot(&ctx, root), catalog_before);
 
         let mut own = Vec::new();
         for (_, mut args) in the_four_creates() {

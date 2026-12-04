@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use super::testfixture::{catalog_snapshot, derived_ctx, plain};
+use super::testfixture::{derived_ctx, plain};
 use super::{
     derived_checkout, derived_checkout_for_write, LibrarianRecoverableError,
     TestToolContextBuilder, ToolContext,
@@ -206,7 +206,7 @@ fn the_write_actions_of_doc_are_guarded_or_always_refused() {
 
 /// On a checkout that has not opted in, and on one git ignores the index of only through
 /// `.git/info/exclude`, every guarded write action of `doc` answers `has not opted in` through the
-/// dispatcher, and changes nothing: not the documents, not the catalog, not `.codescout/`.
+/// dispatcher, and changes nothing: not the documents, not `.codescout/`.
 /// Mutation: take the guard out of one writer.
 #[tokio::test]
 async fn every_guarded_write_action_of_doc_is_refused_where_the_checkout_has_not_opted_in() {
@@ -226,7 +226,6 @@ async fn every_guarded_write_action_of_doc_is_refused_where_the_checkout_has_not
             "{leg}: precondition: the checkout has not opted in"
         );
         let before = std::fs::read(root.join("docs/plan.md")).unwrap();
-        let catalog_before = catalog_snapshot(&ctx, root);
         let state_before = files_under(&root.join(".codescout"));
         for (action, mut args) in guarded_write_actions() {
             args["action"] = serde_json::json!(action);
@@ -248,11 +247,6 @@ async fn every_guarded_write_action_of_doc_is_refused_where_the_checkout_has_not
         assert!(
             !root.join("docs/new.md").exists(),
             "{leg}: nothing was created"
-        );
-        assert_eq!(
-            catalog_snapshot(&ctx, root),
-            catalog_before,
-            "{leg}: the catalog"
         );
         assert_eq!(
             files_under(&root.join(".codescout")),

@@ -373,7 +373,6 @@ mod tests {
         derived_checkout, LibrarianRecoverableError, TestToolContextBuilder,
     };
     use crate::librarian::tools::{Tool, ToolContext};
-    use crate::librarian::workspace::Root;
     use serde_json::json;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
@@ -670,53 +669,6 @@ mod tests {
 
     // ---- through `Artifact::call` -------------------------------------------------------
 
-    /// A plain session in `root`, which is also the one catalog root `r`.
-    fn session_ctx(root: &Path) -> ToolContext {
-        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-            .with_root(Root {
-                name: "r".into(),
-                path: root.to_path_buf(),
-            })
-            .with_current_project(Arc::new(plain(root)))
-            .build()
-    }
-
-    /// Write `rel` (kind note) in the session's checkout with the old-catalog row the old indexer
-    /// makes for it (`ensure_old_row`: in a linked-worktree session its own row at the worktree
-    /// path), and return its id. These sessions have not opted in, so the door resolves a key over
-    /// old-catalog rows; a `doc(create)` needs an opted-in checkout and writes no row there.
-    async fn make(ctx: &ToolContext, rel: &str, body: &str) -> String {
-        let root = ctx.current_project.as_deref().unwrap().git_root.clone();
-        let full = root.join(rel);
-        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
-        let fm = crate::librarian::frontmatter::Frontmatter {
-            kind: Some("note".into()),
-            status: Some("draft".into()),
-            title: Some(rel.into()),
-            ..Default::default()
-        };
-        std::fs::write(
-            &full,
-            crate::librarian::frontmatter::write(
-                &fm,
-                &crate::librarian::frontmatter::render_body(body),
-            ),
-        )
-        .unwrap_or_else(|e| panic!("write {rel}: {e}"));
-        let facts = super::super::old_row::OldRowFacts::read(ctx, &full, rel, "generated")
-            .unwrap_or_else(|e| panic!("read {rel}: {e:#}"));
-        super::super::old_row::ensure_old_row(&mut ctx.catalog.lock(), ctx, &facts)
-            .unwrap_or_else(|e| panic!("row of {rel}: {e:#}"))
-            .id
-    }
-
-    fn fixture() -> (tempfile::TempDir, PathBuf, ToolContext) {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = git_root(tmp.path(), "mine");
-        let ctx = session_ctx(&root);
-        (tmp, root, ctx)
-    }
-
     #[tokio::test]
     async fn get_by_key_equals_get_by_form() {
         let probe = note_text("probe.md", "## Probe\n\noriginal\n");
@@ -742,14 +694,6 @@ mod tests {
         assert_eq!(by_key["key"], json!("probe"));
     }
 
-    /// Two documents in a fresh directory; returns the context and both ids.
-    async fn two_docs() -> (tempfile::TempDir, PathBuf, ToolContext, String, String) {
-        let (tmp, root, ctx) = fixture();
-        let src = make(&ctx, "src.md", "## Src\n\nsource\n").await;
-        let dst = make(&ctx, "dst.md", "## Dst\n\ndestination\n").await;
-        (tmp, root, ctx, src, dst)
-    }
-
     /// An opted-in checkout holding the committed `files` and a session over its derived index, the
     /// state a write of E7c-1 needs: the door leaves the keys of a write for the verb (E6b-R26).
     fn derived_session(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolContext) {
@@ -766,7 +710,7 @@ mod tests {
         format!("---\nkind: note\ntitle: {rel}\nstatus: active\n---\n\n{body}")
     }
 
-    /// [`two_docs`] on an opted-in checkout: `src.md` and `dst.md`, and their keys.
+    /// Two documents on an opted-in checkout: `src.md` and `dst.md`, and their keys.
     fn derived_two_docs() -> (tempfile::TempDir, PathBuf, ToolContext, String, String) {
         let (src_text, dst_text) = (
             note_text("src.md", "## Src\n\nsource\n"),
@@ -971,7 +915,7 @@ mod tests {
         }
 
         // Through `doc`, the verb's own refusals answer.
-        let (_tmp, _root, ctx, _src, _dst) = two_docs().await;
+        let (_tmp, _root, ctx, _src, _dst) = derived_two_docs();
         let refusal_of = |e: anyhow::Error| e.to_string();
         let not_an_object = Artifact
             .call(

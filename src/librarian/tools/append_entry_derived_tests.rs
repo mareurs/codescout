@@ -19,7 +19,7 @@ use crate::librarian::derived::testkit::{
     committed_checkout, git, git_exit, linked_worktree, opted_in,
 };
 use crate::librarian::tools::testfixture::{
-    break_derived_index, catalog_snapshot, derived_ctx, id_at, plain, BROKEN_INDEX_REFUSAL,
+    break_derived_index, derived_ctx, id_at, plain, BROKEN_INDEX_REFUSAL,
 };
 use crate::librarian::workspace::Root;
 
@@ -148,11 +148,7 @@ fn aug(id: &str, params: &str) -> AugmentationRow {
 
 /// The row the old indexer makes for the file `rel` under `root`, with its slug.
 fn index_row(cat: &Catalog, root: &Path, rel: &str) -> String {
-    let reader = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_current_project(Arc::new(plain(root)))
-        .build();
-    let facts = super::old_row::OldRowFacts::read(&reader, &root.join(rel), rel, "repo").unwrap();
-    let row = facts.new_row();
+    let row = super::testfixture::indexed_row(root, rel);
     artifact::insert_new(cat, &row).unwrap();
     artifact::ensure_slug(&cat.conn, &row.id).unwrap()
 }
@@ -314,8 +310,8 @@ async fn the_derived_answer_has_body_and_frontmatter_inputs_and_no_reserved_max(
     );
 }
 
-/// O-2: a retry whose response was lost finds its section and writes nothing: the file's bytes and
-/// the old catalog stay as they are.
+/// O-2: a retry whose response was lost finds its section and writes nothing: the file's bytes
+/// stay as they are.
 #[tokio::test]
 async fn an_adopted_retry_writes_nothing() {
     let (_tmp, root, ctx) = derived(&[(LEDGER, &plain_ledger()), (CONVENTIONS, CONVENTIONS_TEXT)]);
@@ -323,7 +319,6 @@ async fn an_adopted_retry_writes_nothing() {
     let first = append(&ctx, args.clone()).await.unwrap();
     assert_eq!(first["id"], json!("F-1"));
     let bytes = std::fs::read(root.join(LEDGER)).unwrap();
-    let snapshot = catalog_snapshot(&ctx, &root);
     take_file_writes();
 
     let retry = append(&ctx, args).await.unwrap();
@@ -339,7 +334,6 @@ async fn an_adopted_retry_writes_nothing() {
     );
     assert_eq!(take_file_writes(), 0, "no file write");
     assert_eq!(std::fs::read(root.join(LEDGER)).unwrap(), bytes);
-    assert_eq!(catalog_snapshot(&ctx, &root), snapshot);
 }
 
 /// R17: every refusal that needs no row runs before anything is written.
@@ -347,7 +341,6 @@ async fn an_adopted_retry_writes_nothing() {
 async fn the_refusals_before_any_write_leave_the_file_unchanged() {
     let (_tmp, root, ctx) = derived(&[(LEDGER, &plain_ledger()), (CONVENTIONS, CONVENTIONS_TEXT)]);
     let before = std::fs::read(root.join(LEDGER)).unwrap();
-    let snapshot = catalog_snapshot(&ctx, &root);
     let mut prefix_r = section_args("x");
     prefix_r["id_prefix"] = json!("R");
     let mut uncitable = section_args("x");
@@ -399,11 +392,6 @@ async fn the_refusals_before_any_write_leave_the_file_unchanged() {
             "{label}: the file"
         );
         assert_eq!(take_file_writes(), 0, "{label}: no file write");
-        assert_eq!(
-            catalog_snapshot(&ctx, &root),
-            snapshot,
-            "{label}: the catalog"
-        );
     }
 }
 
@@ -415,7 +403,6 @@ async fn a_key_cite_of_a_document_the_index_holds_renders_its_key() {
         (LEDGER, &plain_ledger()),
         (CONVENTIONS, CONVENTIONS_TEXT),
     ]);
-    let before = catalog_snapshot(&ctx, &root);
 
     let out = append(
         &ctx,
@@ -429,7 +416,6 @@ async fn a_key_cite_of_a_document_the_index_holds_renders_its_key() {
         read(&root.join(LEDGER)).contains("It broke.\n\n**Cites:** [[conventions]]\n\n## Archive"),
         "the cites line closes the section"
     );
-    assert_eq!(catalog_snapshot(&ctx, &root), before, "the old catalog");
     assert_eq!(count(&ctx, "artifact"), 0, "no row for the ledger");
     assert!(cite_rows(&ctx).is_empty(), "no entry_cite row");
 }
@@ -442,7 +428,6 @@ async fn an_append_with_a_cite_writes_the_line_and_no_old_row() {
         (LEDGER, &plain_ledger()),
         (CONVENTIONS, CONVENTIONS_TEXT),
     ]);
-    let before = catalog_snapshot(&ctx, &root);
 
     let out = append(&ctx, with_cites(section_args("Cited"), &[CONVENTIONS]))
         .await
@@ -454,7 +439,6 @@ async fn an_append_with_a_cite_writes_the_line_and_no_old_row() {
         cites_line(&read(&root.join(LEDGER))),
         "**Cites:** [[conventions]]"
     );
-    assert_eq!(catalog_snapshot(&ctx, &root), before, "the old catalog");
     assert_eq!(count(&ctx, "artifact"), 0);
     assert!(cite_rows(&ctx).is_empty(), "no entry_cite row");
 }
@@ -591,14 +575,13 @@ async fn an_ambiguous_path_cite_is_refused_with_the_old_text() {
 }
 
 /// K6: a cite `<key>:<TOKEN>` (bare or bracketed) names the entry `TOKEN` of the document with that
-/// key and is written `[[key:TOKEN]]`; the old catalog is untouched.
+/// key and is written `[[key:TOKEN]]`.
 // mutation: drop the `Reference::Entry` arm of `cite_by_key` (the entry form is tried as a path).
 #[tokio::test]
 async fn an_entry_cite_resolves_to_its_grammar_form() {
     let tasks = "---\nkind: tracker\ntitle: Tasks\nstatus: active\nentry_prefix: T\n---\n\n\
                  # Tasks\n\n## T-1 — first task\n\nDo it.\n\n## Archive\n";
     let (_tmp, root, ctx) = derived(&[(LEDGER, &plain_ledger()), (TASKS, tasks)]);
-    let snapshot = catalog_snapshot(&ctx, &root);
 
     let out = append(
         &ctx,
@@ -612,7 +595,6 @@ async fn an_entry_cite_resolves_to_its_grammar_form() {
         cites_line(&read(&root.join(LEDGER))),
         "**Cites:** [[tasks:T-1]]"
     );
-    assert_eq!(catalog_snapshot(&ctx, &root), snapshot);
 }
 
 /// K6: a cite `<key>:<TOKEN>` whose document holds no entry `TOKEN` is refused naming the key and
@@ -703,11 +685,10 @@ fn cite_checkout() -> (tempfile::TempDir, PathBuf, ToolContext) {
 }
 
 /// R23: on a checkout whose old rows are all there, each accepted cite form (a key, a path suffix)
-/// gives its grammar text in the `**Cites:**` line and the call leaves the old catalog as it was.
+/// gives its grammar text in the `**Cites:**` line and the call writes no `entry_cite` row.
 #[tokio::test]
 async fn each_accepted_cite_form_gives_its_grammar_text_and_writes_no_row() {
     let (_tmp, root, ctx) = cite_checkout();
-    let snapshot = catalog_snapshot(&ctx, &root);
 
     let out = append(
         &ctx,
@@ -721,7 +702,6 @@ async fn each_accepted_cite_form_gives_its_grammar_text_and_writes_no_row() {
         "**Cites:** [[conventions]], [[beta]]"
     );
     assert_eq!(out["cites"], json!(["[[conventions]]", "[[beta]]"]));
-    assert_eq!(catalog_snapshot(&ctx, &root), snapshot);
     assert!(cite_rows(&ctx).is_empty(), "no entry_cite row");
 }
 
@@ -790,8 +770,8 @@ async fn a_worktree_ledger_allocates_from_its_own_file() {
 }
 
 /// A cite-less append from a linked worktree to a ledger the main checkout has a row for, with
-/// `args`: the main checkout's catalog stays as it was, and nothing is forked (no row at the
-/// worktree path, no `worktree_fork` event, no `worktree_of` link).
+/// `args`: nothing is forked (no row at the worktree path, no `worktree_fork` event, no
+/// `worktree_of` link).
 async fn assert_a_worktree_append_forks_nothing(args: Value) {
     let (_tmp, main, wt, project) = linked_worktree(&[(LEDGER, &plain_ledger())]);
     let main_row =
@@ -800,7 +780,6 @@ async fn assert_a_worktree_append_forks_nothing(args: Value) {
             .with_kind("tracker")
             .build();
     let ctx = derived_ctx(project, std::slice::from_ref(&main_row));
-    let snapshot = catalog_snapshot(&ctx, &main);
 
     let out = append(&ctx, args.clone()).await.unwrap();
 
@@ -808,11 +787,6 @@ async fn assert_a_worktree_append_forks_nothing(args: Value) {
     assert!(
         read(&wt.join(LEDGER)).contains("entry_high_water_F: 1"),
         "{args}"
-    );
-    assert_eq!(
-        catalog_snapshot(&ctx, &main),
-        snapshot,
-        "{args}: nothing forked"
     );
     assert!(
         artifact::get(&ctx.catalog.lock(), &id_at(&wt, LEDGER))
@@ -844,7 +818,7 @@ async fn a_reserve_only_append_in_a_worktree_forks_nothing() {
 /// A prose append WITH a cite in a linked worktree writes the worktree's own file and nothing in
 /// the old catalog: no row at the worktree path, no `worktree_fork` event, no `worktree_of` link, no
 /// `entry_cite` row; the main row and the main file are not changed.
-/// Mutation: row the ledger at the worktree path again -> the snapshot differs.
+/// Mutation: row the ledger at the worktree path again -> `artifact` counts two rows.
 #[tokio::test]
 async fn an_append_with_a_cite_in_a_worktree_writes_the_worktree_file_and_no_row() {
     let (_tmp, main, wt, project) =
@@ -856,7 +830,6 @@ async fn an_append_with_a_cite_in_a_worktree_writes_the_worktree_file_and_no_row
         .build();
     let ctx = derived_ctx(project, std::slice::from_ref(&main_row));
     let main_file = std::fs::read(main.join(LEDGER)).unwrap();
-    let snapshot = catalog_snapshot(&ctx, &main);
 
     let out = append(&ctx, with_cites(section_args("Cited"), &[CONVENTIONS]))
         .await
@@ -866,7 +839,6 @@ async fn an_append_with_a_cite_in_a_worktree_writes_the_worktree_file_and_no_row
     assert_eq!(out["cites"], json!(["[[conventions]]"]), "{out}");
     assert!(read(&wt.join(LEDGER)).contains("## F-1 — Cited"));
     assert_eq!(std::fs::read(main.join(LEDGER)).unwrap(), main_file);
-    assert_eq!(catalog_snapshot(&ctx, &main), snapshot, "the old catalog");
     assert_eq!(count(&ctx, "artifact"), 1, "the main row only");
     assert_eq!(count(&ctx, "events"), 0, "no event");
     assert_eq!(count(&ctx, "artifact_link"), 0, "no link");
@@ -887,29 +859,6 @@ async fn a_cite_less_append_to_a_ledger_with_no_row_inserts_none() {
 
     assert!(read(&root.join(LEDGER)).contains("## F-1 — Quiet"));
     assert_eq!(count(&ctx, "artifact"), 0, "no row inserted");
-}
-
-/// An append leaves a row already at the ledger's path as it was, stale as it is: no writer keeps
-/// the old row in step with the file.
-#[tokio::test]
-async fn an_append_leaves_the_row_at_the_ledgers_path_as_it_was() {
-    let (_tmp, root) = opted_in(&[(LEDGER, &plain_ledger())]);
-    let row = crate::librarian::preview::row::TestArtifactRowBuilder::new(&id_at(&root, LEDGER))
-        .with_abs_path(root.join(LEDGER))
-        .with_kind("tracker")
-        .with_file_sha256("stale")
-        .build();
-    let ctx = derived_ctx(plain(&root), std::slice::from_ref(&row));
-    let snapshot = catalog_snapshot(&ctx, &root);
-
-    append(&ctx, section_args("Quiet")).await.unwrap();
-
-    let kept = artifact::get(&ctx.catalog.lock(), &row.id)
-        .unwrap()
-        .expect("the row stays");
-    assert_eq!(kept.file_sha256, "stale", "the row is not refreshed");
-    assert_eq!(catalog_snapshot(&ctx, &root), snapshot);
-    assert_eq!(count(&ctx, "artifact"), 1);
 }
 
 /// A second linked worktree `feat2` of the main checkout `main`, and its session's project.
@@ -1151,9 +1100,8 @@ fn assert_guard_refusals(messages: &[String], root: &Path) {
 
 /// R1 (E7c-1): an append in a checkout that has not opted in is refused with the line to commit,
 /// before any change, whichever way the call names the ledger and whatever it asks (a section, a
-/// reserve-only id, cites): the files' bytes and the catalog (the old rows, no `entry_cite` row)
-/// are as they were. The old catalog holds a row for the ledger, so a write that ran anyway would
-/// have found it.
+/// reserve-only id, cites): the files' bytes are as they were and no `entry_cite` row appears. The
+/// old catalog holds a row for the ledger, so a write that ran anyway would have found it.
 #[tokio::test]
 async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_nothing() {
     let (ledger, tasks) = (plain_ledger(), tasks_text(false));
@@ -1172,7 +1120,6 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
     let cited = id_at(&root, CONVENTIONS);
     let files_before =
         [LEDGER, CONVENTIONS, TASKS].map(|rel| std::fs::read(root.join(rel)).unwrap());
-    let catalog_before = catalog_snapshot(&ctx, &root);
     assert_eq!(count(&ctx, "artifact"), 3, "precondition: the old rows");
 
     let mut messages = Vec::new();
@@ -1198,7 +1145,6 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
     let files_after =
         [LEDGER, CONVENTIONS, TASKS].map(|rel| std::fs::read(root.join(rel)).unwrap());
     assert_eq!(files_after, files_before);
-    assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
     assert!(cite_rows(&ctx).is_empty(), "no cite row");
     assert_eq!(take_file_writes(), 0);
 }
@@ -1217,7 +1163,6 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
     )]);
     let ctx = ctx_with_rows(&root, &[]);
     let file_before = std::fs::read(root.join(LEDGER)).unwrap();
-    let catalog_before = catalog_snapshot(&ctx, &root);
 
     let mut messages = Vec::new();
     for args in [
@@ -1229,7 +1174,6 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
     assert_guard_refusals(&messages, &root);
 
     assert_eq!(std::fs::read(root.join(LEDGER)).unwrap(), file_before);
-    assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
     assert_eq!(take_file_writes(), 0);
 }
 

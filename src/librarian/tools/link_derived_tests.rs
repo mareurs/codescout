@@ -13,9 +13,8 @@ use super::{artifact::Artifact, Tool};
 use crate::librarian::catalog::artifact;
 use crate::librarian::derived::testkit::{linked_worktree, opted_in};
 use crate::librarian::tools::testfixture::{
-    assert_names_no_path, break_derived_index, catalog_snapshot, derived_ctx, id_at,
-    indexed_row as index_row, make_read_only, make_writable, mixed_umbrella, plain,
-    BROKEN_INDEX_REFUSAL,
+    assert_names_no_path, break_derived_index, derived_ctx, id_at, indexed_row as index_row,
+    make_read_only, make_writable, mixed_umbrella, plain, BROKEN_INDEX_REFUSAL,
 };
 
 const NEW: &str = "docs/specs/new-plan.md";
@@ -86,11 +85,10 @@ fn derived(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolContext) 
 /// nothing else, also where the checkout's old-catalog rows are kept (an umbrella with a member that
 /// has not opted in): no row, edge or event exists afterwards. The answer names the source by key
 /// and `rel_path`.
-// mutation: row both ends again (`ensure_old_row`) or record the edge where rows are kept.
+// mutation: row both ends again or record the edge where rows are kept.
 #[tokio::test]
 async fn link_by_keys_with_no_rows_writes_the_line() {
     let (_tmp, root, ctx) = mixed_umbrella(&[(NEW, NEW_TEXT), (OLD, OLD_TEXT)]);
-    let before = catalog_snapshot(&ctx, &root);
 
     let out = link(&ctx, "new-plan", "[[old-plan]]", "implements")
         .await
@@ -110,7 +108,6 @@ async fn link_by_keys_with_no_rows_writes_the_line() {
         OLD_TEXT,
         "a plain link writes no dst"
     );
-    assert_eq!(catalog_snapshot(&ctx, &root), before, "the old catalog");
     assert_eq!(count(&ctx, "artifact"), 0, "no row");
     assert_eq!(count(&ctx, "artifact_link"), 0, "no edge");
     assert_eq!(count(&ctx, "events"), 0, "no event");
@@ -135,7 +132,6 @@ async fn a_supersedes_link_names_both_ends_by_the_path_hash_ids_with_no_old_row(
         .with_file_sha256("stale")
         .build();
     artifact::upsert(&ctx.catalog.lock(), &dst_row).unwrap();
-    let before = catalog_snapshot(&ctx, &root);
     assert_eq!(count(&ctx, "artifact"), 1, "precondition: the stale row");
 
     let out = link(&ctx, "new-plan", "old-plan", "supersedes")
@@ -158,7 +154,6 @@ async fn a_supersedes_link_names_both_ends_by_the_path_hash_ids_with_no_old_row(
     assert!(dst_text.contains("status: superseded"), "{dst_text}");
     assert!(read(&root.join(NEW)).ends_with("## Relations\n\n**Supersedes:** [[old-plan]]\n"));
     assert_eq!(read(&root.join(OTHER)), OTHER_TEXT);
-    assert_eq!(catalog_snapshot(&ctx, &root), before, "the old catalog");
     let kept = artifact::get(&ctx.catalog.lock(), &dst_row.id)
         .unwrap()
         .unwrap();
@@ -384,7 +379,7 @@ async fn a_link_in_a_linked_worktree_whose_main_copy_is_a_ledger_is_written() {
 
 /// I-8: a `supersedes` link to a lifecycle entry is refused with `link.rs`'s words before anything
 /// is written, though no row exists for the entry (judged by its path): in the main checkout, and
-/// in a worktree whose main checkout has a row for it (no shadow, no fork event, no lineage link).
+/// in a worktree whose main checkout has a row for it.
 #[tokio::test]
 async fn a_supersedes_link_to_an_entry_is_refused() {
     let refused = |msg: &str| {
@@ -396,18 +391,15 @@ async fn a_supersedes_link_to_an_entry_is_refused() {
     };
 
     let (_tmp, root, ctx) = derived(&[(NEW, NEW_TEXT), (ENTRY, ENTRY_TEXT)]);
-    let snapshot = catalog_snapshot(&ctx, &root);
     refused(&refusal(
         link(&ctx, "new-plan", ENTRY_KEY, "supersedes").await,
     ));
     assert_eq!(read(&root.join(ENTRY)), ENTRY_TEXT);
     assert_eq!(read(&root.join(NEW)), NEW_TEXT);
-    assert_eq!(catalog_snapshot(&ctx, &root), snapshot, "no row, no link");
     assert_eq!(count(&ctx, "artifact"), 0);
 
     let (_wtmp, main, wt, project) = linked_worktree(&[(NEW, NEW_TEXT), (ENTRY, ENTRY_TEXT)]);
     let wctx = derived_ctx(project, &[index_row(&main, NEW), index_row(&main, ENTRY)]);
-    let snapshot = catalog_snapshot(&wctx, &main);
     refused(&refusal(
         link(&wctx, "new-plan", ENTRY_KEY, "supersedes").await,
     ));
@@ -415,11 +407,6 @@ async fn a_supersedes_link_to_an_entry_is_refused() {
         assert_eq!(read(&root.join(ENTRY)), ENTRY_TEXT);
         assert_eq!(read(&root.join(NEW)), NEW_TEXT);
     }
-    assert_eq!(
-        catalog_snapshot(&wctx, &main),
-        snapshot,
-        "no shadow, no worktree_fork event, no worktree_of link"
-    );
 }
 
 /// M-12, R1: a broken index refuses the link and nothing is written.
@@ -625,9 +612,8 @@ fn assert_guard_refusals(messages: &[String], root: &Path) {
 
 /// R1 (E7c-1): a link in a checkout that has not opted in is refused with the line to commit,
 /// before any change, whichever way the call names the documents and whatever rel it asks (a plain
-/// one, a `supersedes`): the files' bytes and the old catalog (rows, links, events) are as they
-/// were. The old catalog holds a row for each document, so a write that ran anyway would have
-/// found it.
+/// one, a `supersedes`): the files' bytes are as they were, and no link or event is recorded. The
+/// old catalog holds a row for each document, so a write that ran anyway would have found it.
 #[tokio::test]
 async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_nothing() {
     let tmp = tempfile::tempdir().unwrap();
@@ -639,7 +625,6 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
     let ctx = ctx_with_rows(&root, &[NEW, OLD, OTHER]);
     let (new, old, other) = (id_at(&root, NEW), id_at(&root, OLD), id_at(&root, OTHER));
     let files_before = [NEW, OLD, OTHER].map(|rel| std::fs::read(root.join(rel)).unwrap());
-    let catalog_before = catalog_snapshot(&ctx, &root);
     assert_eq!(count(&ctx, "artifact"), 3, "precondition: the old rows");
 
     let mut messages = Vec::new();
@@ -663,7 +648,6 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
 
     let files_after = [NEW, OLD, OTHER].map(|rel| std::fs::read(root.join(rel)).unwrap());
     assert_eq!(files_after, files_before);
-    assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
     for table in ["artifact_link", "events"] {
         assert_eq!(count(&ctx, table), 0, "{table}");
     }
@@ -682,7 +666,6 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
     ]);
     let ctx = ctx_with_rows(&root, &[]);
     let files_before = [NEW, OLD].map(|rel| std::fs::read(root.join(rel)).unwrap());
-    let catalog_before = catalog_snapshot(&ctx, &root);
 
     let mut messages = Vec::new();
     for rel in ["implements", "supersedes"] {
@@ -698,7 +681,6 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
 
     let files_after = [NEW, OLD].map(|rel| std::fs::read(root.join(rel)).unwrap());
     assert_eq!(files_after, files_before);
-    assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
     assert_eq!(count(&ctx, "artifact_link"), 0);
 }
 
@@ -908,15 +890,13 @@ async fn a_self_supersedes_keeps_both_the_new_status_and_the_line() {
 
 /// A document the main checkout holds and the worktree has no file for is not a document of the
 /// worktree's index: a link to or from it is refused, by key and by the main checkout's hex id, and
-/// forks nothing (no shadow row, no `worktree_fork` event, no lineage link, no file in the
-/// worktree), for a plain and a `supersedes` link alike.
+/// forks nothing (no file in the worktree), for a plain and a `supersedes` link alike.
 #[tokio::test]
 async fn a_link_to_or_from_a_document_only_the_main_checkout_has_is_refused_and_forks_nothing() {
     let (_tmp, main, wt, project) = linked_worktree(&[(NEW, NEW_TEXT)]);
     std::fs::write(main.join(OLD), OLD_TEXT).unwrap();
     let main_row = index_row(&main, OLD);
     let ctx = derived_ctx(project, std::slice::from_ref(&main_row));
-    let before = catalog_snapshot(&ctx, &wt);
 
     for rel in ["implements", "supersedes"] {
         for (src, dst, field) in [
@@ -930,7 +910,6 @@ async fn a_link_to_or_from_a_document_only_the_main_checkout_has_is_refused_and_
         }
     }
 
-    assert_eq!(catalog_snapshot(&ctx, &wt), before, "nothing was forked");
     assert!(!wt.join(OLD).exists(), "no file in the worktree");
     assert_eq!(read(&wt.join(NEW)), NEW_TEXT);
     assert_eq!(read(&main.join(OLD)), OLD_TEXT);

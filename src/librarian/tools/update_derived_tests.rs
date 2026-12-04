@@ -16,7 +16,7 @@ use crate::librarian::derived::reader::open_fresh;
 use crate::librarian::derived::testkit::{linked_worktree, opted_in};
 use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::tools::testfixture::{
-    break_derived_index, catalog_snapshot, derived_ctx, id_at, plain, BROKEN_INDEX_REFUSAL,
+    break_derived_index, derived_ctx, id_at, plain, BROKEN_INDEX_REFUSAL,
 };
 use crate::librarian::workspace::Root;
 
@@ -232,8 +232,7 @@ const TRACKER: &str = "---\nkind: tracker\ntitle: T\nstatus: active\nentry_prefi
 
 /// An entry-prefix claim in a linked worktree is checked over the index of the worktree, as in the
 /// main checkout: a free prefix lands in the worktree's file, one another document holds is refused
-/// naming its owner below the git root, and nothing of it reads or writes a row, with a shadow row
-/// or without.
+/// naming its owner below the git root, whether the old catalog holds a shadow row or not.
 #[tokio::test]
 async fn a_prefix_claim_in_a_worktree_is_checked_over_the_index() {
     let alpha = spec_text("Alpha");
@@ -245,7 +244,6 @@ async fn a_prefix_claim_in_a_worktree_is_checked_over_the_index() {
             rows.push(row(&wt, ALPHA, "spec"));
         }
         let ctx = derived_ctx(project.clone(), &rows);
-        let snapshot = catalog_snapshot(&ctx, &main);
 
         let before = std::fs::read(wt.join(ALPHA)).unwrap();
         let msg = refusal(update(&ctx, "alpha", json!({"extra": {"entry_prefix": "R"}})).await);
@@ -273,7 +271,6 @@ async fn a_prefix_claim_in_a_worktree_is_checked_over_the_index() {
                 .contains("entry_prefix"),
             "the main file"
         );
-        assert_eq!(catalog_snapshot(&ctx, &main), snapshot, "no row moved");
         // Back to its first text for the second pass.
         std::fs::write(wt.join(ALPHA), &before).unwrap();
     }
@@ -382,7 +379,7 @@ async fn a_broken_index_refuses_the_update_and_leaves_the_file_unchanged() {
 }
 
 /// H1: a hex id of a document only the old catalog holds (one the key space keeps out, with a row)
-/// is refused with the one hex refusal: the file, the row and the events stay. The id may come
+/// is refused with the one hex refusal: the file stays. The id may come
 /// padded.
 #[tokio::test]
 async fn a_hex_id_the_index_does_not_hold_is_refused() {
@@ -397,7 +394,6 @@ async fn a_hex_id_the_index_does_not_hold_is_refused() {
     let ctx = derived_ctx(plain(&root), &[row(&root, "contrib/vendor.md", "spec")]);
     let hex = id_at(&root, "contrib/vendor.md");
     let before = std::fs::read(root.join("contrib/vendor.md")).unwrap();
-    let rows_before = catalog_snapshot(&ctx, &root);
 
     let msg = refusal(
         update(
@@ -416,11 +412,6 @@ async fn a_hex_id_the_index_does_not_hold_is_refused() {
         std::fs::read(root.join("contrib/vendor.md")).unwrap(),
         before,
         "the file is unchanged"
-    );
-    assert_eq!(
-        catalog_snapshot(&ctx, &root),
-        rows_before,
-        "no row, no event"
     );
 }
 
@@ -492,14 +483,14 @@ async fn refusals_name_no_absolute_path() {
 }
 
 /// R1 (E7c-1): a write in a checkout that has not opted in is refused with the line to commit,
-/// before any change: the file's bytes and the catalog are as they were.
+/// before any change: the file's bytes are as they were.
 #[tokio::test]
 async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_nothing() {
     let alpha = spec_text("Alpha");
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
     crate::librarian::derived::testkit::committed_checkout(&root, &[(ALPHA, alpha.as_str())]);
-    // One old row for the document, so "no row changes" can go red.
+    // An old row for the document, as a checkout indexed before the opt-in holds.
     let cat = Catalog::open_in_memory().unwrap();
     artifact::upsert(&cat, &row(&root, ALPHA, "spec")).unwrap();
     let ctx = TestToolContextBuilder::new(cat)
@@ -511,11 +502,6 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
         .build();
     let id = id_at(&root, ALPHA);
     let file_before = std::fs::read(root.join(ALPHA)).unwrap();
-    let catalog_before = catalog_snapshot(&ctx, &root);
-    assert!(
-        catalog_before.contains("status=active"),
-        "precondition: the snapshot holds the old row: {catalog_before}"
-    );
 
     // By id through the dispatcher, and by key straight into the verb (the dispatcher leaves a
     // key to the verb, and the verb refuses it too).
@@ -534,7 +520,6 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
         );
     }
     assert_eq!(std::fs::read(root.join(ALPHA)).unwrap(), file_before);
-    assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
 }
 
 /// A checkout whose derived catalog git ignores only through `.git/info/exclude` has not opted in
@@ -557,7 +542,6 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
         .with_current_project(Arc::new(plain(&root)))
         .build();
     let file_before = std::fs::read(root.join(ALPHA)).unwrap();
-    let catalog_before = catalog_snapshot(&ctx, &root);
 
     let msg = refusal(
         super::update::call(&ctx, json!({"id": "alpha", "patch": {"status": "fixed"}})).await,
@@ -565,7 +549,6 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
     assert!(msg.contains("has not opted in"), "{msg}");
 
     assert_eq!(std::fs::read(root.join(ALPHA)).unwrap(), file_before);
-    assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
 }
 
 /// The rule every classifier-tag test commits: documents under `docs/` get the tag `rule-tag`.

@@ -118,19 +118,43 @@ pub(crate) fn break_derived_index(root: &std::path::Path) -> Vec<u8> {
 /// The text every call over a [`break_derived_index`]-ed checkout is refused with.
 pub(crate) const BROKEN_INDEX_REFUSAL: &str = "the derived index of this checkout cannot be opened";
 
-/// The row the old indexer makes for the file `rel` under `root` (`OldRowFacts`), not inserted.
+/// The row the old indexer made for the file `rel` under `root`, not inserted: the id
+/// `artifact_id_from_abs` of its path, `derive_metadata` of its text under no rules, source
+/// `repo`, its hash and mtime, created and updated now.
 pub(crate) fn indexed_row(
     root: &std::path::Path,
     rel: &str,
 ) -> crate::librarian::preview::row::ArtifactRow {
-    let reader = super::TestToolContextBuilder::new(
-        crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
-    )
-    .with_current_project(std::sync::Arc::new(plain(root)))
-    .build();
-    super::old_row::OldRowFacts::read(&reader, &root.join(rel), rel, "repo")
+    let abs_path = root.join(rel);
+    let bytes = std::fs::read(&abs_path).unwrap_or_else(|e| panic!("read {rel}: {e}"));
+    let text = String::from_utf8_lossy(&bytes);
+    let (fm, body) = crate::librarian::frontmatter::parse(&text).unwrap_or((None, ""));
+    let meta = crate::librarian::derived::build::derive_metadata(rel, fm.as_ref(), body, &[]);
+    let file_mtime = std::fs::metadata(&abs_path)
         .unwrap()
-        .new_row()
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let now = chrono::Utc::now().timestamp_millis();
+    crate::librarian::preview::row::ArtifactRow {
+        id: crate::librarian::ids::artifact_id_from_abs(&abs_path),
+        abs_path,
+        kind: meta.kind,
+        status: meta.status,
+        title: meta.title,
+        owners: meta.owners,
+        tags: meta.tags,
+        topic: meta.topic,
+        time_scope: meta.time_scope,
+        source: Some("repo".to_string()),
+        created_at: now,
+        updated_at: now,
+        file_mtime,
+        file_sha256: crate::librarian::util::sha_of_bytes(&bytes),
+        confidence: meta.confidence,
+    }
 }
 
 /// No text names `reindex`, a temp directory, or any of `paths` in either spelling.
@@ -168,92 +192,6 @@ pub(crate) fn make_writable(path: &std::path::Path) {
     let mut perms = std::fs::metadata(path).unwrap().permissions();
     perms.set_readonly(false);
     std::fs::set_permissions(path, perms).unwrap();
-}
-
-/// The old-catalog tables a document write can touch.
-const SNAPSHOT_TABLES: [&str; 7] = [
-    "artifact",
-    "events",
-    "event_edges",
-    "artifact_link",
-    "artifact_augmentation",
-    "entry_reservation",
-    "entry_cite",
-];
-
-/// Every row of the tables a document write can touch, one line per row, sorted per table, so two
-/// checkouts' catalogs compare as text: `root` is `<root>`, a row id is `<id:path>` with the row's
-/// path (root replaced), a ULID is `<ulid>`, and a time column (`*_at`, `*_ms`, `*_since`,
-/// `file_mtime`) is `<t>`, whether it stores a number or text (`artifact_augmentation`'s times are
-/// ISO text).
-pub(crate) fn catalog_snapshot(ctx: &super::ToolContext, root: &std::path::Path) -> String {
-    let cat = ctx.catalog.lock();
-    let root_s = root.display().to_string();
-    let ids: Vec<(String, String)> = {
-        let mut stmt = cat
-            .conn
-            .prepare("SELECT id, abs_path FROM artifact")
-            .unwrap();
-        let rows = stmt
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-            .unwrap()
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap();
-        rows.into_iter()
-            .map(|(id, path)| (id, format!("<id:{}>", path.replace(&root_s, "<root>"))))
-            .collect()
-    };
-    let ulid = regex::Regex::new(r"\b[0-9A-HJKMNP-TV-Z]{26}\b").unwrap();
-    let mask = |text: &str| -> String {
-        let mut text = text.to_string();
-        for (id, label) in &ids {
-            text = text.replace(id, label);
-        }
-        let text = text.replace(&root_s, "<root>");
-        ulid.replace_all(&text, "<ulid>").into_owned()
-    };
-    let is_time = |name: &str| {
-        name.ends_with("_at")
-            || name.ends_with("_ms")
-            || name.ends_with("_since")
-            || name == "file_mtime"
-    };
-    let mut out = String::new();
-    for table in SNAPSHOT_TABLES {
-        let mut stmt = cat.conn.prepare(&format!("SELECT * FROM {table}")).unwrap();
-        let names: Vec<String> = stmt.column_names().iter().map(|n| n.to_string()).collect();
-        let mut rows = stmt
-            .query_map([], |r| {
-                let mut cells = Vec::with_capacity(names.len());
-                for (i, name) in names.iter().enumerate() {
-                    use rusqlite::types::ValueRef;
-                    let value = match r.get_ref(i)? {
-                        ValueRef::Null => "null".to_string(),
-                        ValueRef::Integer(_) | ValueRef::Real(_) | ValueRef::Text(_)
-                            if is_time(name) =>
-                        {
-                            "<t>".to_string()
-                        }
-                        ValueRef::Integer(n) => n.to_string(),
-                        ValueRef::Real(f) => f.to_string(),
-                        ValueRef::Text(t) => mask(&String::from_utf8_lossy(t)),
-                        ValueRef::Blob(b) => format!("<blob {}>", b.len()),
-                    };
-                    cells.push(format!("{name}={value}"));
-                }
-                Ok(cells.join(", "))
-            })
-            .unwrap()
-            .collect::<Result<Vec<String>, _>>()
-            .unwrap();
-        rows.sort();
-        out.push_str(&format!("[{table}]\n"));
-        for row in rows {
-            out.push_str(&row);
-            out.push('\n');
-        }
-    }
-    out
 }
 
 /// An umbrella of two checkouts under one temp dir: `checkout`, opted in with `files` committed,
@@ -307,62 +245,6 @@ pub(crate) fn umbrella_with_a_missing_member(
     }]
 }
 
-/// The old-catalog rows the old indexer made for every markdown file below `root` (the walk's
-/// standard filters, so hidden paths and ignored files get none), as a seed for a test whose
-/// subject is not the walk: each row has the id `artifact_id_from_abs` of the file's path and the
-/// kind, status, title, owners, tags, topic and time scope `derive_metadata` gives it under
-/// `rules` (the indexer's formula), source `repo`, the file's hash and mtime, and a minted slug.
-/// No chunks, as the walk made none with no embedder. A row already at the path keeps its
-/// `created_at` and is refreshed. Returns the number of rows that were new.
-///
-/// A seed, not a replica of the walk: the owners and tags are sorted, no `force_include` glob is
-/// read, a symlink is not skipped, and nothing is reclaimed or marked `missing_since`.
-pub(crate) fn seed_indexed_rows(
-    cat: &crate::librarian::catalog::Catalog,
-    rules: &[crate::librarian::classify::CompiledRule],
-    root: &std::path::Path,
-) -> usize {
-    use crate::librarian::catalog::artifact;
-    let mut added = 0;
-    for entry in ignore::WalkBuilder::new(root)
-        .standard_filters(true)
-        .build()
-        .flatten()
-    {
-        let path = entry.path();
-        if !path.is_file() || path.extension().and_then(|e| e.to_str()) != Some("md") {
-            continue;
-        }
-        let rel = crate::librarian::util::normalize_rel_path(
-            &path.strip_prefix(root).unwrap().to_string_lossy(),
-        );
-        let bytes = std::fs::read(path).unwrap();
-        let text = String::from_utf8_lossy(&bytes);
-        let (fm, body) = crate::librarian::frontmatter::parse(&text).unwrap_or((None, ""));
-        let facts = super::old_row::OldRowFacts {
-            abs_path: path.to_path_buf(),
-            rel_path: rel.clone(),
-            meta: crate::librarian::derived::build::derive_metadata(&rel, fm.as_ref(), body, rules),
-            sha256: crate::librarian::util::sha_of_bytes(&bytes),
-            mtime_ms: std::fs::metadata(path)
-                .unwrap()
-                .modified()
-                .unwrap()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_millis() as i64,
-            source: "repo",
-        };
-        let mut row = facts.new_row();
-        match artifact::get(cat, &row.id).unwrap() {
-            Some(existing) => row.created_at = existing.created_at,
-            None => added += 1,
-        }
-        artifact::upsert_and_mint_slug(cat, &row).unwrap();
-    }
-    added
-}
-
 /// An old catalog file (`catalog.db`, `VACUUM INTO`, no side file) filled by `fill`, alone in a
 /// new temporary directory: the file `doctor fix=export_augmentations` reads through
 /// `ToolContext::old_catalog_path`. Returns the directory (keep it alive) and the file's path.
@@ -373,27 +255,6 @@ pub(crate) fn old_catalog_seeded(
     let path = machine.path().join("catalog.db");
     crate::librarian::cutover::testkit::old_catalog_file(&path, fill);
     (machine, path)
-}
-
-/// `create`, then the old-catalog row of the file it wrote, as a typed write that needs one
-/// makes it: a seed for a test whose subject is a writer that still reads or writes that row.
-pub(crate) async fn create_with_old_row(
-    ctx: &super::ToolContext,
-    args: serde_json::Value,
-) -> anyhow::Result<serde_json::Value> {
-    let out = super::create::call(ctx, args).await?;
-    let project = ctx
-        .current_project
-        .as_deref()
-        .expect("a seed runs in a session with a project");
-    let rel = out["rel_path"]
-        .as_str()
-        .expect("a create names rel_path")
-        .to_string();
-    let facts =
-        super::old_row::OldRowFacts::read(ctx, &project.git_root.join(&rel), &rel, "generated")?;
-    super::old_row::ensure_old_row(&mut ctx.catalog.lock(), ctx, &facts)?;
-    Ok(out)
 }
 
 #[test]
@@ -417,45 +278,6 @@ fn repo_with_worktree_gives_a_worktree_git_has_registered() {
         worktree.join("a.txt").is_file(),
         "the worktree is checked out"
     );
-}
-
-#[test]
-fn catalog_snapshot_masks_a_time_column_stored_as_text() {
-    use crate::librarian::catalog::augmentation::{self, AugmentationRow};
-    use crate::librarian::catalog::{artifact, Catalog};
-
-    let root = std::path::Path::new("/checkout");
-    let snapshot_with = |created_at: &str| {
-        let cat = Catalog::open_in_memory().unwrap();
-        let row =
-            crate::librarian::preview::row::TestArtifactRowBuilder::new(&id_at(root, "docs/t.md"))
-                .with_abs_path(root.join("docs/t.md"))
-                .build();
-        artifact::upsert(&cat, &row).unwrap();
-        augmentation::upsert(
-            &cat,
-            &AugmentationRow {
-                artifact_id: row.id.clone(),
-                prompt: "p".into(),
-                params: "{}".into(),
-                created_at: created_at.into(),
-                updated_at: "2026-01-01T00:00:00.000Z".into(),
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: None,
-            },
-        )
-        .unwrap();
-        let ctx = super::TestToolContextBuilder::new(cat).build();
-        catalog_snapshot(&ctx, root)
-    };
-
-    let first = snapshot_with("2026-01-01T00:00:00.000Z");
-    let second = snapshot_with("2026-11-23T12:34:56.789Z");
-
-    assert!(first.contains("created_at=<t>"), "{first}");
-    assert_eq!(first, second);
 }
 
 /// Make `root` a git checkout that has opted in to the derived read, in place: when it is not

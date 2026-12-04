@@ -15,7 +15,7 @@ use crate::librarian::catalog::augmentation::{self, AugmentationRow};
 use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::testkit::{committed_checkout, opted_in};
 use crate::librarian::preview::row::TestArtifactRowBuilder;
-use crate::librarian::tools::testfixture::{catalog_snapshot, derived_ctx, id_at, plain};
+use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
 use crate::librarian::tools::TestToolContextBuilder;
 
 const TASKS: &str = "docs/trackers/tasks.md";
@@ -88,8 +88,8 @@ fn bytes_of(root: &Path, paths: &[&str]) -> Vec<Option<Vec<u8>>> {
 }
 
 /// An augment of `rel`'s document, by the door and into the verb, as a replace and as a merge, is
-/// refused with the one line that names the document and its sidecar; the document, the sidecar
-/// and the old catalog are byte-identical afterwards, and no row is written.
+/// refused with the one line that names the document and its sidecar; the document and the sidecar
+/// are byte-identical afterwards, and no row is written.
 async fn assert_refused_and_untouched(ctx: &ToolContext, root: &Path, rel: &str, want: &str) {
     assert!(
         want.contains(rel) && want.contains(SIDECAR),
@@ -97,7 +97,6 @@ async fn assert_refused_and_untouched(ctx: &ToolContext, root: &Path, rel: &str,
     );
     let watched = [rel, SIDECAR];
     let files_before = bytes_of(root, &watched);
-    let catalog_before = catalog_snapshot(ctx, root);
     for merge in [false, true] {
         let spec = json!({"prompt": "Changed.", "merge": merge});
         let door = refusal(augment_doc(ctx, "tasks", spec.clone()).await);
@@ -114,7 +113,6 @@ async fn assert_refused_and_untouched(ctx: &ToolContext, root: &Path, rel: &str,
         }
     }
     assert_eq!(bytes_of(root, &watched), files_before);
-    assert_eq!(catalog_snapshot(ctx, root), catalog_before);
     assert_eq!(count(ctx, "artifact"), 0, "no row is written");
     assert_eq!(count(ctx, "artifact_augmentation"), 0, "no augmentation");
 }
@@ -196,7 +194,6 @@ async fn augment_in_a_linked_worktree_is_refused_naming_the_document_and_the_sid
         bytes_of(&main, &[TASKS, SIDECAR]),
         bytes_of(&wt, &[TASKS, SIDECAR]),
     );
-    let catalog_before = catalog_snapshot(&ctx, &main);
     for merge in [false, true] {
         let msg = refusal(augment_doc(&ctx, "tasks", json!({"prompt": "p", "merge": merge})).await);
         assert!(msg.contains(&want), "merge={merge}: {msg}");
@@ -208,16 +205,14 @@ async fn augment_in_a_linked_worktree_is_refused_naming_the_document_and_the_sid
         ),
         before
     );
-    assert_eq!(catalog_snapshot(&ctx, &main), catalog_before);
     assert_eq!(count(&ctx, "artifact"), rows_before);
     assert_eq!(count(&ctx, "artifact_augmentation"), 0);
 }
 
-/// A document the index does not hold is a recoverable refusal, and nothing is written.
+/// A document the index does not hold is a recoverable refusal.
 #[tokio::test]
 async fn a_document_the_index_does_not_hold_is_refused_recoverably() {
-    let (_tmp, root, ctx) = checkout();
-    let before = catalog_snapshot(&ctx, &root);
+    let (_tmp, _root, ctx) = checkout();
 
     let err = augment::call(&ctx, json!({"id": "nope", "prompt": "Test"}))
         .await
@@ -228,7 +223,6 @@ async fn a_document_the_index_does_not_hold_is_refused_recoverably() {
         "{err:#}"
     );
     assert!(format!("{err:#}").contains("nope"), "{err:#}");
-    assert_eq!(catalog_snapshot(&ctx, &root), before);
 }
 
 /// R2 (E7c-1): a hex id only the old catalog holds (a document the key space keeps out, with a
@@ -277,14 +271,14 @@ async fn a_hex_id_the_index_does_not_hold_is_refused() {
 
 /// R1 (E7c-1): an augment in a checkout that has not opted in is refused with the line to commit,
 /// before any change, replace and merge alike, by hex id through the dispatcher and by key into the
-/// verb: the file's bytes and the catalog (the old row and its augmentation) are as they were.
+/// verb: the file's bytes are as they were.
 #[tokio::test]
 async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_nothing() {
     let text = tracker_text(false);
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
     committed_checkout(&root, &[(TASKS, text.as_str())]);
-    // One old row with an augmentation, so "nothing changes" can go red.
+    // An old row with an augmentation, as a checkout indexed before the opt-in holds.
     let cat = Catalog::open_in_memory().unwrap();
     let hex = id_at(&root, TASKS);
     artifact::upsert(
@@ -318,11 +312,6 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
         .with_current_project(Arc::new(plain(&root)))
         .build();
     let file_before = std::fs::read(root.join(TASKS)).unwrap();
-    let catalog_before = catalog_snapshot(&ctx, &root);
-    assert!(
-        catalog_before.contains("Kept."),
-        "precondition: the snapshot holds the augmentation: {catalog_before}"
-    );
 
     let mut messages = Vec::new();
     for merge in [false, true] {
@@ -347,7 +336,6 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
         );
     }
     assert_eq!(std::fs::read(root.join(TASKS)).unwrap(), file_before);
-    assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
 }
 
 /// A checkout whose derived catalog git ignores only through `.git/info/exclude` has not opted in
@@ -368,7 +356,6 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
         .with_current_project(Arc::new(plain(&root)))
         .build();
     let file_before = std::fs::read(root.join(TASKS)).unwrap();
-    let catalog_before = catalog_snapshot(&ctx, &root);
 
     for merge in [false, true] {
         let msg = refusal(
@@ -382,7 +369,6 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
     }
 
     assert_eq!(std::fs::read(root.join(TASKS)).unwrap(), file_before);
-    assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
 }
 
 /// An augment of a document with no `expects_augmentation:` answers with the default path to

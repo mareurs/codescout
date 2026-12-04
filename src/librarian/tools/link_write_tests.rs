@@ -24,11 +24,6 @@ use tempfile::TempDir;
 
 const VICTIM: &str = "---\nkind: spec\nstatus: draft\ntitle: T\n---\n\nbody\n";
 
-fn md_rules() -> Vec<crate::librarian::classify::CompiledRule> {
-    crate::librarian::classify::load_rules("[[rule]]\nglob = \"**/*.md\"\nkind = \"doc\"\n")
-        .unwrap()
-}
-
 /// A project root holding `outward.md`, catalogued (with an augmentation) in an old catalog while
 /// it was a regular file and THEN replaced by a link to a document in a SEPARATE directory: how
 /// such a row exists since the walk stopped cataloguing outward links (the read door refuses them;
@@ -44,10 +39,12 @@ fn catalogued_outward_link(victim_text: &str) -> (TempDir, TempDir, TempDir, Too
     std::fs::write(&link, victim_text).unwrap();
     let id = crate::librarian::ids::artifact_id_from_abs(&link);
     let (machine, old) = crate::librarian::tools::testfixture::old_catalog_seeded(|cat| {
-        let added =
-            crate::librarian::tools::testfixture::seed_indexed_rows(cat, &md_rules(), root.path());
+        artifact::upsert_and_mint_slug(
+            cat,
+            &crate::librarian::tools::testfixture::indexed_row(root.path(), "outward.md"),
+        )
+        .unwrap();
         // The precondition the whole file rests on: the row exists before the swap.
-        assert_eq!(added, 1, "the regular file must have a row");
         assert!(artifact::get(cat, &id).unwrap().is_some());
         crate::librarian::catalog::augmentation::upsert(
             cat,

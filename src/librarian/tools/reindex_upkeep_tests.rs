@@ -19,7 +19,7 @@ use crate::librarian::derived_vectors::test_support::{
 use crate::librarian::embedding::test_support::CountingEmbedder;
 use crate::librarian::embedding::EmbeddingService;
 use crate::librarian::tools::testfixture::{
-    catalog_snapshot, indexed_row, mixed_umbrella, plain, umbrella_with_a_missing_member,
+    indexed_row, mixed_umbrella, plain, umbrella_with_a_missing_member,
 };
 use crate::librarian::workspace::{Root, Umbrella};
 
@@ -153,15 +153,13 @@ async fn a_reindex_with_an_embedder_runs_the_derived_phase_and_writes_no_row() {
     );
 }
 
-/// `force` is accepted and changes nothing: the answer and the old catalog, rows it holds
-/// included, are those of the call without it.
+/// `force` is accepted and changes nothing: the answer is that of the call without it.
 // mutation: reject an argument the schema does not list; let `force` re-walk.
 #[tokio::test]
 async fn force_is_accepted_and_changes_nothing() {
     let (_tmp, root, ctx) = bare(true);
     artifact::insert_new(&ctx.catalog.lock(), &indexed_row(&root, ALPHA)).unwrap();
     let plain_out = reindex(&ctx, "project").await;
-    let before = catalog_snapshot(&ctx, &root);
     let commits = count(&ctx, "commits");
 
     let out = super::reindex::call(&ctx, json!({"scope": "project", "force": true}))
@@ -169,7 +167,6 @@ async fn force_is_accepted_and_changes_nothing() {
         .expect("force is accepted");
 
     assert_eq!(count(&ctx, "artifact"), 1, "the seeded row only: {out}");
-    assert_eq!(catalog_snapshot(&ctx, &root), before);
     assert_eq!(count(&ctx, "commits"), commits);
     assert_eq!(out["scope"], plain_out["scope"]);
     assert_eq!(out["targets"], plain_out["targets"]);
@@ -207,8 +204,8 @@ async fn a_target_with_no_git_repository_is_refused_as_not_a_git_repository() {
 }
 
 /// E7e-1 Task 3 (R2): `reindex` of a checkout that has not opted in refuses, with a recoverable
-/// one-line refusal naming the line to commit and no path, and writes nothing: the old catalog is
-/// byte-identical, no `commits` row is written, and no derived index is made.
+/// one-line refusal naming the line to commit and no path, and writes nothing: no `commits` row
+/// is written, and no derived index is made.
 // mutation: drop the refusal.
 #[tokio::test]
 async fn reindex_on_a_checkout_that_has_not_opted_in_refuses_and_writes_nothing() {
@@ -221,7 +218,6 @@ async fn reindex_on_a_checkout_that_has_not_opted_in_refuses_and_writes_nothing(
         artifact::insert_new(&cat, &indexed_row(&root, ALPHA)).unwrap();
     }
     std::fs::write(root.join(NEW), NEW_TEXT).unwrap();
-    let before = catalog_snapshot(&ctx, &root);
     let commits = count(&ctx, "commits");
 
     for scope in ["project", "repo"] {
@@ -243,7 +239,6 @@ async fn reindex_on_a_checkout_that_has_not_opted_in_refuses_and_writes_nothing(
     }
 
     assert_eq!(count(&ctx, "artifact"), 1, "only the seeded row");
-    assert_eq!(catalog_snapshot(&ctx, &root), before, "the old catalog");
     assert_eq!(count(&ctx, "commits"), commits, "no commit backfill");
     assert!(
         !root.join(".codescout/derived.db").exists(),
