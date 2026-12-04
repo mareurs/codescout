@@ -1,8 +1,9 @@
 //! An old catalog for tests: an in-memory database with the frozen old schema
 //! (`tests/fixtures/old-catalog-schema.sql`), filled by raw SQL that writes the same column values
 //! the old catalog's writers wrote. The readers of an old catalog (`derived::old_catalog`,
-//! `cutover::old_rows`, `doctor fix=export_augmentations`) are tested against it. It dies with
-//! `cutover/` in E8-6.
+//! `cutover::old_rows`, `doctor fix=export_augmentations`) are tested against it. The database has
+//! no `vec0` table: `vec0` is not registered here (`tests/cli_cutover.rs` adds the table). It dies
+//! with `cutover/` in E8-6.
 
 use std::path::Path;
 
@@ -12,7 +13,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::librarian::cutover::old_rows::{get_by_conn, AugmentationRow};
 use crate::librarian::preview::row::ArtifactRow;
 
-/// The old catalog's tables, frozen: the shape a current old catalog file has.
+/// The old catalog's full frozen schema: the tables, columns and indexes of a freshly migrated old
+/// catalog, without its `vec0` table and trigger (see the file's header).
 pub(crate) const OLD_CATALOG_SCHEMA: &str =
     include_str!("../../tests/fixtures/old-catalog-schema.sql");
 
@@ -615,10 +617,11 @@ mod tests {
         assert_eq!(row.history_cap, Some(3));
     }
 
-    /// `ensure_slug` mints the old catalog's slug: the slugified title, else the file stem; a
-    /// taken base gets `-2`; a base shaped like a 16-hex id is suffixed too; a second call returns
-    /// the stored slug.
-    // mutation: drop the `looks_like_artifact_id` check, or start the suffix at 1.
+    /// `ensure_slug` mints the old catalog's slug: the slugified title, else the file stem, else
+    /// `tracker`, cut to 50 bytes; a taken base gets `-2`; a base shaped like a 16-hex id is
+    /// suffixed too; a second call returns the stored slug.
+    // mutation: drop the `looks_like_artifact_id` check, start the suffix at 1, drop the
+    // `tracker` fallback, change `SLUG_BASE_MAX`, or drop either branch of `truncate_slug_base`.
     #[test]
     fn ensure_slug_mints_the_old_catalogs_slug() {
         let fx = OldFixture::new();
@@ -639,5 +642,26 @@ mod tests {
         );
         assert_eq!(fx.ensure_slug("t").unwrap(), "my-plan-a");
         assert!(fx.ensure_slug("nobody").is_err());
+
+        // The `tracker` fallback: neither the title nor the stem leaves a character.
+        assert_eq!(add("f", Some("!!!"), "/r/___.md"), "tracker");
+        // A title that slugifies to nothing falls back to the stem.
+        assert_eq!(add("g", Some("?"), "/r/Stem Name.md"), "stem-name");
+
+        // The 50-byte cut (63 bytes here), in its three cases: the cut lands on a `-` (kept as
+        // is), inside a word (back to the last `-`), and inside a first word longer than half the
+        // budget (a plain cut).
+        let words = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda";
+        assert_eq!(
+            add("c1", Some(words), "/r/c1.md"),
+            "alpha-beta-gamma-delta-epsilon-zeta-eta-theta-iota"
+        );
+        let mid_word = "alpha beta gamma delta epsilon zeta eta theta iotas kappa";
+        assert_eq!(
+            add("c2", Some(mid_word), "/r/c2.md"),
+            "alpha-beta-gamma-delta-epsilon-zeta-eta-theta"
+        );
+        let one_word = "x".repeat(60);
+        assert_eq!(add("c3", Some(&one_word), "/r/c3.md"), "x".repeat(50));
     }
 }

@@ -725,8 +725,9 @@ fn backup_db(db_path: &Path) -> Result<()> {
 /// the only thing between an operator and destroyed vectors, so the caller must not
 /// proceed on a backup that cannot restore.
 ///
-/// It serves `backup_db` and the cutover test kit until `catalog/` is deleted; the reader of an
-/// old catalog file (`derived::old_catalog`) holds its own copy.
+/// It serves `backup_db` and the doctor tests' `tools::testfixture::old_catalog_seeded` until
+/// `catalog/` is deleted; the reader of an old catalog file (`derived::old_catalog`) holds its own
+/// copy.
 pub(crate) fn snapshot_catalog(conn: &Connection, dest: &Path) -> Result<()> {
     conn.execute("VACUUM INTO ?1", rusqlite::params![dest.to_string_lossy()])
         .with_context(|| {
@@ -1987,5 +1988,79 @@ mod tests {
         );
         drop(a);
         assert!(cat.write_roots().is_empty());
+    }
+
+    /// Every row of `conn`'s `sqlite_master` as `type name ON table: sql`, the text with its `--`
+    /// comments dropped and its whitespace collapsed, in name order. The text holds every column,
+    /// type, default, `CHECK`, key and foreign key; an automatic index has no text and is named.
+    fn schema_shape(conn: &Connection) -> Vec<String> {
+        let text = |sql: &str| -> String {
+            sql.lines()
+                .map(|line| line.split("--").next().unwrap_or(""))
+                .collect::<Vec<_>>()
+                .join(" ")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        conn.prepare("SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name")
+            .unwrap()
+            .query_map([], |r| {
+                Ok(format!(
+                    "{} {} ON {}: {}",
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    text(&r.get::<_, Option<String>>(3)?.unwrap_or_default())
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    /// The frozen old schema (`tests/fixtures/old-catalog-schema.sql`, applied by `OldFixture`)
+    /// is what a freshly migrated `Catalog` holds, object for object, except the `vec0` table, its
+    /// shadow tables and its trigger; `tests/fixtures/old-catalog-vec.sql` applied after it, with
+    /// `vec0` registered, adds exactly those. This test dies with `catalog/` (E8-5 Task 4); the
+    /// fixture files stay frozen after it.
+    // mutation: drop a column, an index or a `CHECK` value from either fixture file, or add one.
+    #[test]
+    fn the_frozen_old_schema_is_a_migrated_catalogs_schema() {
+        let migrated = schema_shape(&Catalog::open_in_memory().unwrap().conn);
+        // An object named for the vec0 table, or one on a table of it (its shadow tables' indexes).
+        let is_vec = |line: &String| {
+            let mut words = line.split(' ');
+            let (name, table) = (words.nth(1).unwrap(), words.nth(1).unwrap());
+            name.starts_with("artifact_vec_v2") || table.starts_with("artifact_vec_v2")
+        };
+        let without_vec: Vec<String> = migrated.iter().filter(|l| !is_vec(l)).cloned().collect();
+        assert!(
+            migrated.len() > without_vec.len(),
+            "precondition: a migrated catalog holds the vec0 table"
+        );
+
+        let fixture = crate::librarian::old_fixture::OldFixture::new();
+        assert_same_schema("OldFixture", &schema_shape(&fixture.conn), &without_vec);
+
+        init_sqlite_vec();
+        let with_vec = Connection::open_in_memory().unwrap();
+        with_vec
+            .execute_batch(crate::librarian::old_fixture::OLD_CATALOG_SCHEMA)
+            .unwrap();
+        with_vec
+            .execute_batch(include_str!("../../../tests/fixtures/old-catalog-vec.sql"))
+            .unwrap();
+        assert_same_schema("schema + vec files", &schema_shape(&with_vec), &migrated);
+    }
+
+    /// `got` and `want` hold the same lines; a failure names only the lines one side lacks.
+    fn assert_same_schema(what: &str, got: &[String], want: &[String]) {
+        let only_got: Vec<&String> = got.iter().filter(|l| !want.contains(l)).collect();
+        let only_want: Vec<&String> = want.iter().filter(|l| !got.contains(l)).collect();
+        assert!(
+            only_got.is_empty() && only_want.is_empty() && got.len() == want.len(),
+            "{what}: only in the fixture {only_got:#?}\nonly in a migrated catalog {only_want:#?}"
+        );
     }
 }

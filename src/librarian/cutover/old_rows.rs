@@ -450,7 +450,7 @@ fn load_augmentations(
 mod tests {
     use super::*;
     use crate::librarian::cutover::testkit::*;
-    use crate::librarian::derived::testkit::{fill_old_catalog, OLD_CATALOG_SCHEMA};
+    use crate::librarian::derived::testkit::{fill_old_catalog, OLD_CATALOG_DIFF_TABLES};
     use crate::librarian::old_fixture::{
         EntryCiteRow, LinkRow, ObservationRow, OldFixture, SourceRow,
     };
@@ -680,7 +680,7 @@ mod tests {
     fn a_missing_table_is_named() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         fill_old_catalog(&conn, &[], &[], &[], &[]);
-        assert!(OLD_CATALOG_SCHEMA.contains("artifact_link"));
+        assert!(OLD_CATALOG_DIFF_TABLES.contains("artifact_link"));
         let old = OldCatalog::from_connection(conn).unwrap();
         let result = load(&old, &roots());
         let err = match result {

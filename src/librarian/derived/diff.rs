@@ -1087,7 +1087,7 @@ mod tests {
     use crate::librarian::derived::scan::open_commit;
     use crate::librarian::derived::schema::open_in_memory;
     use crate::librarian::derived::testkit::{
-        fill_old_catalog, old_row, repo_with, OldRow, FILE, OLD_CATALOG_SCHEMA,
+        fill_old_catalog, old_row, repo_with, OldRow, FILE, OLD_CATALOG_DIFF_TABLES,
     };
     use rusqlite::OpenFlags;
     use std::path::{Path, PathBuf};
@@ -2440,7 +2440,7 @@ mod tests {
     #[test]
     fn a_catalog_without_a_table_the_diff_reads_is_refused_by_name() {
         let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(OLD_CATALOG_SCHEMA).unwrap();
+        conn.execute_batch(OLD_CATALOG_DIFF_TABLES).unwrap();
         conn.execute_batch("DROP TABLE entry_cite").unwrap();
         let err = match OldCatalog::from_connection(conn) {
             Ok(_) => panic!("a catalog with no entry_cite must be refused"),

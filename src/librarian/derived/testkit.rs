@@ -281,10 +281,10 @@ pub(crate) fn delete_loose_object(repo: &git2::Repository, oid: git2::Oid) {
     std::fs::remove_file(&file).unwrap_or_else(|e| panic!("removing {}: {e}", file.display()));
 }
 
-/// The tables of a hand-built "old" catalog, with only the columns the shadow diff reads. The
-/// diff's tests never go through `Catalog::open`: it migrates, and a test that needed it would
-/// not show that the diff reads nothing else.
-pub(crate) const OLD_CATALOG_SCHEMA: &str = r#"
+/// The tables of a hand-built "old" catalog, with only the columns the shadow diff reads; the old
+/// catalog's full frozen shape is `old_fixture::OLD_CATALOG_SCHEMA`. The diff's tests never use
+/// the full shape: a test that needed more would not show that the diff reads nothing else.
+pub(crate) const OLD_CATALOG_DIFF_TABLES: &str = r#"
 CREATE TABLE artifact (
     id            TEXT PRIMARY KEY,
     abs_path      TEXT NOT NULL UNIQUE,
@@ -359,7 +359,7 @@ pub(crate) fn fill_old_catalog(
     cites: &[(&str, &str)],
     chunks: &[(String, usize)],
 ) {
-    conn.execute_batch(OLD_CATALOG_SCHEMA).unwrap();
+    conn.execute_batch(OLD_CATALOG_DIFF_TABLES).unwrap();
     for r in rows {
         conn.execute(
             "INSERT INTO artifact (id, abs_path, kind, status, title, owners, tags, file_sha256, \
