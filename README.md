@@ -79,7 +79,8 @@ librarian, "find every active spec touching the embedder" is a single tool call.
 **How it works.**
 - Every markdown file is classified by frontmatter or path-rule into a *kind*
   (spec / plan / adr / runbook / memory / tracker / doc / ...) and indexed
-  into a SQLite catalog at `~/.local/share/librarian/catalog.db`.
+  into a per-checkout SQLite derived index at `.codescout/derived.db` (rebuilt
+  automatically from tracked files; server startup opens no machine-wide `catalog.db`).
 - A typed link graph (`supersedes`, `implements`, `references`, ...) connects
   artifacts; walk it transitively with `doc(action="graph")`.
 - A 4-tier scope ladder (`project` → `repo` → `umbrella` → `all`) lets the
@@ -122,9 +123,10 @@ the edge, ambiguous tokens reported instead of guessed.
 
 ## Retrieval Stack
 
-`semantic_search` runs through an external Docker Compose stack (Qdrant +
-dense embedder + SPLADE sparse + cross-encoder rerank). Two profiles: `cpu`
-and `gpu`.
+`search_by_description` uses in-process `sqlite-vec` with a remote HTTP embedder by
+default (`--features local-embed` adds in-process ONNX), or an external Docker
+Compose stack (`--features server-stack`: Qdrant + dense embedder + SPLADE sparse
++ cross-encoder rerank). Two Compose profiles: `cpu` and `gpu`.
 
 ```bash
 docker compose --profile cpu --env-file .env.cpu up -d

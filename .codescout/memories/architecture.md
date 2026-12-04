@@ -91,15 +91,19 @@ a path source.
 
 ## Tool Registry / Count
 
-`CodeScoutServer::from_parts_with_env` (`src/server.rs`) builds the tool list. **19 tools
+`CodeScoutServer::from_parts_with_env` (`src/server.rs`) builds the tool list. **18 core tools
 are always registered** (`ReadFile`, `Tree`, `Grep`, `CreateFile`, `EditFile`, `RunCommand`,
 `Onboarding`, `ApproveWrite`, `Symbols`, `References`, `SymbolAt`, `CallGraph`, `EditCode`,
-`Memory`, `SemanticSearch`, `Index`, `Workspace`, `Library`, `GetGuide`), plus **`doc` and
-`librarian`** from `crate::librarian::adapters_for(lib_ctx)` when the librarian is enabled at
-runtime (it is compiled into every build) — bringing the default advertised surface to
-**21 tools**. Two more are runtime-conditional and NOT part of the baseline count: `peer`
-(Unix-only, opt-in via `CODESCOUT_PEER_ENABLED` or `[peer] enabled = true` in `project.toml`) and the debug-only `__probe_description_cap__`
-(`CODESCOUT_PROBE=1`). Re-verified 2026-10-19 against `src/server.rs` (the 19-entry `vec!`, then the `peer`, probe and librarian additions).
+`Memory`, `SemanticSearch` registered as `search_by_description`, `Index`, `Workspace`,
+`GetGuide`), plus **`doc` and `librarian`** from `crate::librarian::adapters_for(lib_ctx)` when
+librarian over MCP is enabled at runtime (it is compiled into every build; this checkout sets
+`[librarian] doc_over_mcp = false`, leaving 18 MCP tools) — bringing the default advertised
+surface on a repo without `doc_over_mcp = false` to **20 tools**. Two more are
+runtime-conditional and NOT part of the baseline count: `peer` (Unix-only, opt-in via
+`CODESCOUT_PEER_ENABLED` or `[peer] enabled = true` in `project.toml`) and the debug-only
+`__probe_description_cap__` (`CODESCOUT_PROBE=1`). Re-verified 2026-12-04 against
+`src/server.rs:424-485` (`Library` is no longer in the core `vec!`, and E8-4 removed
+`ToolContext.catalog` and the startup open of `catalog.db`).
 
 A 2026-09-02 "tool-surface collapse" retired several call forms that must never reappear in a
 prompt surface: `find_symbol`, `list_symbols`, `replace_symbol`, `insert_code`, `rename_symbol`,
