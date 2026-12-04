@@ -13,7 +13,6 @@
 //! correct, so a process that cannot lock (a refused path, a file it cannot open, a wait that ran
 //! out) builds anyway, as it did before.
 
-use std::fs::{File, OpenOptions};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -31,7 +30,7 @@ const POLL: Duration = Duration::from_millis(25);
 /// The held lock; released on drop, and by the kernel if the process dies.
 #[derive(Debug)]
 pub(super) struct BuildLock {
-    file: File,
+    file: std::fs::File,
 }
 
 impl Drop for BuildLock {
@@ -56,7 +55,7 @@ pub(super) fn acquire(repo: &git2::Repository, root: &Path, wait: Duration) -> O
 fn acquire_at(path: &Path, wait: Duration) -> Option<BuildLock> {
     // `truncate(false)`: the file is a lock token with no content, and a process that holds the
     // lock must not have it truncated by another one's open.
-    let file = match OpenOptions::new()
+    let file = match std::fs::OpenOptions::new()
         .create(true)
         .write(true)
         .truncate(false)

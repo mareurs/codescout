@@ -1019,6 +1019,13 @@ mod tests {
             "an fsync of the worktree's .codescout directory after the seed is linked; no content",
         ),
         (
+            "derived/build_lock.rs",
+            "std::fs::OpenOptions::new()",
+            1,
+            "creates and locks the build lock file beside the derived index (create, no truncate); \
+             the lock is an flock on a file with no content, and nothing is read from it",
+        ),
+        (
             "derived/old_catalog.rs",
             "std::fs::File::open(path)",
             1,
