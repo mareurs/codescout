@@ -1098,7 +1098,7 @@ fn export_augmentation_sidecars(
 
         // A row the read cannot decode (an old catalog that lacks a column) is reported with
         // SQLite's reason; a row that is gone is reported as gone.
-        let row = match crate::librarian::catalog::augmentation::get_by_conn(conn, &id) {
+        let row = match crate::librarian::cutover::old_rows::get_by_conn(conn, &id) {
             Ok(Some(row)) => row,
             Ok(None) => {
                 failed.push(
@@ -1120,7 +1120,7 @@ fn export_augmentation_sidecars(
             continue;
         }
 
-        let mut doc = sidecar::AugmentationSidecar::from_row(&row);
+        let mut doc = crate::librarian::cutover::sidecars::sidecar_from_row(&row);
         doc.owner = Some(sidecar::owner_for(scope_root, art));
         // BEFORE the sidecar is written: `stamp_augmentation_declaration` below rewrites the
         // artifact in place, and failing there would leave a sidecar nothing declares.
@@ -5412,7 +5412,7 @@ mod tests {
         if augmented {
             crate::librarian::catalog::augmentation::upsert(
                 cat,
-                &crate::librarian::catalog::augmentation::AugmentationRow {
+                &crate::librarian::cutover::old_rows::AugmentationRow {
                     artifact_id: name.to_string(),
                     prompt: "p".to_string(),
                     params: "{}".to_string(),

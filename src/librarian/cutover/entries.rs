@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 
-use crate::librarian::catalog::augmentation::AugmentationRow;
+use crate::librarian::cutover::old_rows::AugmentationRow;
 use crate::librarian::cutover::plan::{Class, Item, RewriteAdded, Status};
 use crate::librarian::frontmatter;
 use crate::librarian::preview::headings;

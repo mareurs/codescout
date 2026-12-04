@@ -499,8 +499,8 @@ async fn doctor_export_does_not_create_sidecars_through_a_directory_link_out_of_
 // a link.
 
 /// An augmentation row (a stand-in for "history that exists nowhere else").
-fn aug_row(id: &str) -> augmentation::AugmentationRow {
-    augmentation::AugmentationRow {
+fn aug_row(id: &str) -> crate::librarian::cutover::old_rows::AugmentationRow {
+    crate::librarian::cutover::old_rows::AugmentationRow {
         artifact_id: id.into(),
         prompt: "p".into(),
         params: r#"{"keep":"me"}"#.into(),

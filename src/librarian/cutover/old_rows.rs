@@ -13,10 +13,59 @@ use anyhow::{anyhow, Context};
 use rusqlite::{Connection, Statement};
 use serde::Serialize;
 
-use crate::librarian::catalog::augmentation::{
-    row_from_sql, AugmentationRow, AUGMENTATION_COLUMNS,
-};
 use crate::librarian::derived::diff::{OldCatalog, RootMap, Scope};
+
+/// A row of the old catalog's `artifact_augmentation` table, as [`row_from_sql`] reads it.
+#[derive(Debug, Clone)]
+pub struct AugmentationRow {
+    pub artifact_id: String,
+    pub prompt: String,
+    pub params: String, // raw JSON text
+    pub created_at: String,
+    pub updated_at: String,
+    /// Optional JSON Schema (draft-07+) validating `params` on every merge.
+    pub params_schema: Option<String>,
+    /// When true, artifact_update prepends a new dated section instead of replacing the body.
+    pub append_mode: bool,
+    /// Max number of dated `## YYYY-MM-DD` sections to retain. Oldest are dropped beyond cap.
+    pub history_cap: Option<i64>,
+    /// Names the params array whose objects are the tracker's filterable
+    /// entry rows (e.g. "failures", "children"). None = not entry-filterable.
+    pub entry_collection: Option<String>,
+}
+
+/// The columns of `artifact_augmentation`, in the order [`row_from_sql`] reads them.
+pub(crate) const AUGMENTATION_COLUMNS: &str =
+    "artifact_id, prompt, params, created_at, updated_at, \
+     params_schema, append_mode, history_cap, entry_collection";
+
+/// The augmentation row of `artifact_id`, read on a bare connection to an old catalog —
+/// notably `doctor`'s scan family, whose functions all take `&rusqlite::Connection`.
+pub fn get_by_conn(
+    conn: &rusqlite::Connection,
+    artifact_id: &str,
+) -> anyhow::Result<Option<AugmentationRow>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {AUGMENTATION_COLUMNS} FROM artifact_augmentation WHERE artifact_id = ?1"
+    ))?;
+    let mut rows = stmt.query_map([artifact_id], row_from_sql)?;
+    Ok(rows.next().transpose()?)
+}
+
+/// One row selected as [`AUGMENTATION_COLUMNS`].
+pub(crate) fn row_from_sql(row: &rusqlite::Row<'_>) -> rusqlite::Result<AugmentationRow> {
+    Ok(AugmentationRow {
+        artifact_id: row.get(0)?,
+        prompt: row.get(1)?,
+        params: row.get(2)?,
+        created_at: row.get(3)?,
+        updated_at: row.get(4)?,
+        params_schema: row.get(5)?,
+        append_mode: row.get::<_, i64>(6).map(|v| v != 0)?,
+        history_cap: row.get(7)?,
+        entry_collection: row.get(8)?,
+    })
+}
 
 /// An artifact row that lies under the repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -654,6 +703,81 @@ mod tests {
         assert!(
             format!("{err:#}").contains("events"),
             "the missing table is named: {err:#}"
+        );
+    }
+
+    /// The old `artifact_augmentation` table: the nine row columns in another order than
+    /// `AUGMENTATION_COLUMNS`, between the bookkeeping columns the row has no field for.
+    const AUGMENTATION_TABLE: &str = "CREATE TABLE artifact_augmentation (
+        refresh_count     INTEGER NOT NULL DEFAULT 0,
+        entry_collection  TEXT,
+        artifact_id       TEXT PRIMARY KEY,
+        history_cap       INTEGER,
+        last_refreshed_at TEXT,
+        prompt            TEXT NOT NULL,
+        append_mode       INTEGER NOT NULL DEFAULT 0,
+        params            TEXT NOT NULL DEFAULT '{}',
+        params_schema     TEXT,
+        updated_at        TEXT NOT NULL,
+        created_at        TEXT NOT NULL
+    );";
+
+    /// `get_by_conn` reads each of the nine columns into its own field, whatever the table's
+    /// column order: `append_mode` from an integer, the optional ones as `None` when NULL. An id
+    /// with no row is `None`.
+    #[test]
+    fn an_augmentation_row_reads_each_column_into_its_field() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(AUGMENTATION_TABLE).unwrap();
+        conn.execute_batch(
+            "INSERT INTO artifact_augmentation (artifact_id, prompt, params, created_at, \
+               updated_at, params_schema, append_mode, history_cap, entry_collection, \
+               refresh_count, last_refreshed_at) \
+             VALUES ('full', 'P', '{\"a\":1}', '2026-01-01T00:00:00.000Z', \
+               '2026-01-02T00:00:00.000Z', '{\"type\":\"object\"}', 1, 5, 'failures', 4, 'x');
+             INSERT INTO artifact_augmentation (artifact_id, prompt, created_at, updated_at) \
+             VALUES ('bare', 'Q', '2026-02-01T00:00:00.000Z', '2026-02-02T00:00:00.000Z');",
+        )
+        .unwrap();
+
+        let full = get_by_conn(&conn, "full").unwrap().expect("the row exists");
+        assert_eq!(full.artifact_id, "full");
+        assert_eq!(full.prompt, "P");
+        assert_eq!(full.params, r#"{"a":1}"#);
+        assert_eq!(full.created_at, "2026-01-01T00:00:00.000Z");
+        assert_eq!(full.updated_at, "2026-01-02T00:00:00.000Z");
+        assert_eq!(full.params_schema.as_deref(), Some(r#"{"type":"object"}"#));
+        assert!(full.append_mode);
+        assert_eq!(full.history_cap, Some(5));
+        assert_eq!(full.entry_collection.as_deref(), Some("failures"));
+
+        let bare = get_by_conn(&conn, "bare").unwrap().expect("the row exists");
+        assert_eq!(bare.prompt, "Q");
+        assert_eq!(bare.params, "{}");
+        assert_eq!(bare.params_schema, None);
+        assert!(!bare.append_mode);
+        assert_eq!(bare.history_cap, None);
+        assert_eq!(bare.entry_collection, None);
+
+        assert!(get_by_conn(&conn, "absent").unwrap().is_none());
+    }
+
+    /// An old table that lacks a row column is an error naming the column, never a row with a
+    /// default: `doctor fix=export_augmentations` reports SQLite's reason.
+    #[test]
+    fn an_augmentation_table_without_a_row_column_is_an_error() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE artifact_augmentation (artifact_id TEXT PRIMARY KEY, \
+               prompt TEXT NOT NULL, params TEXT NOT NULL, created_at TEXT NOT NULL, \
+               updated_at TEXT NOT NULL, params_schema TEXT, append_mode INTEGER, \
+               history_cap INTEGER);",
+        )
+        .unwrap();
+        let err = get_by_conn(&conn, "a").expect_err("a missing column is refused");
+        assert!(
+            format!("{err:#}").contains("entry_collection"),
+            "the missing column is named: {err:#}"
         );
     }
 }

@@ -170,6 +170,17 @@ const MOVED: &[(&str, &str)] = &[
     ),
     // The actor of an entry `log`: read from the environment, with no database in sight.
     ("fn resolve_actor", "src/tools/session_key.rs"),
+    // `augmentation.rs`: the old row and its reader, beside the other raw-SQL readers of an old
+    // catalog. (`row_from_sql` is not listed: `catalog/artifact.rs` defines its own.)
+    (
+        "struct AugmentationRow",
+        "src/librarian/cutover/old_rows.rs",
+    ),
+    (
+        "const AUGMENTATION_COLUMNS",
+        "src/librarian/cutover/old_rows.rs",
+    ),
+    ("fn get_by_conn", "src/librarian/cutover/old_rows.rs"),
 ];
 
 fn repo_root() -> PathBuf {

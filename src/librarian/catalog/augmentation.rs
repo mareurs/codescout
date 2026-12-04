@@ -3,6 +3,9 @@ use crate::librarian::catalog::dual_write::{
     commit_after_file_write, write_entry_into_ledger, FileWrite, RetryRule,
 };
 use crate::librarian::catalog::Catalog;
+use crate::librarian::cutover::old_rows::{
+    get_by_conn, row_from_sql, AugmentationRow, AUGMENTATION_COLUMNS,
+};
 use crate::librarian::text::cites::with_cites;
 use crate::librarian::text::entry_section::{
     body_claimed_indices, body_entry_heading_level, cite_did_not_resolve, cite_is_ambiguous,
@@ -17,24 +20,6 @@ use crate::librarian::tools::LibrarianRecoverableError;
 use anyhow::Result;
 use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
-
-#[derive(Debug, Clone)]
-pub struct AugmentationRow {
-    pub artifact_id: String,
-    pub prompt: String,
-    pub params: String, // raw JSON text
-    pub created_at: String,
-    pub updated_at: String,
-    /// Optional JSON Schema (draft-07+) validating `params` on every merge.
-    pub params_schema: Option<String>,
-    /// When true, artifact_update prepends a new dated section instead of replacing the body.
-    pub append_mode: bool,
-    /// Max number of dated `## YYYY-MM-DD` sections to retain. Oldest are dropped beyond cap.
-    pub history_cap: Option<i64>,
-    /// Names the params array whose objects are the tracker's filterable
-    /// entry rows (e.g. "failures", "children"). None = not entry-filterable.
-    pub entry_collection: Option<String>,
-}
 
 pub fn upsert(cat: &Catalog, row: &AugmentationRow) -> Result<()> {
     cat.conn.execute(
@@ -67,38 +52,6 @@ pub fn upsert(cat: &Catalog, row: &AugmentationRow) -> Result<()> {
 
 pub fn get(cat: &Catalog, artifact_id: &str) -> Result<Option<AugmentationRow>> {
     get_by_conn(&cat.conn, artifact_id)
-}
-
-/// The columns of `artifact_augmentation`, in the order [`row_from_sql`] reads them.
-pub(crate) const AUGMENTATION_COLUMNS: &str =
-    "artifact_id, prompt, params, created_at, updated_at, \
-     params_schema, append_mode, history_cap, entry_collection";
-
-/// `get` against a bare connection, for callers that hold one rather than a `Catalog` —
-/// notably `doctor`'s scan family, whose functions all take `&rusqlite::Connection`.
-pub fn get_by_conn(
-    conn: &rusqlite::Connection,
-    artifact_id: &str,
-) -> Result<Option<AugmentationRow>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {AUGMENTATION_COLUMNS} FROM artifact_augmentation WHERE artifact_id = ?1"
-    ))?;
-    let mut rows = stmt.query_map([artifact_id], row_from_sql)?;
-    Ok(rows.next().transpose()?)
-}
-
-pub(crate) fn row_from_sql(row: &rusqlite::Row<'_>) -> rusqlite::Result<AugmentationRow> {
-    Ok(AugmentationRow {
-        artifact_id: row.get(0)?,
-        prompt: row.get(1)?,
-        params: row.get(2)?,
-        created_at: row.get(3)?,
-        updated_at: row.get(4)?,
-        params_schema: row.get(5)?,
-        append_mode: row.get::<_, i64>(6).map(|v| v != 0)?,
-        history_cap: row.get(7)?,
-        entry_collection: row.get(8)?,
-    })
 }
 
 /// What a prose-ledger allocation assigned, and what it was derived from.

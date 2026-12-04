@@ -336,7 +336,7 @@ mod tests {
         .unwrap();
         augmentation::upsert(
             &cat,
-            &crate::librarian::catalog::augmentation::AugmentationRow {
+            &crate::librarian::cutover::old_rows::AugmentationRow {
                 artifact_id: "a1".into(),
                 prompt: "track".into(),
                 params: "{}".into(),
@@ -392,7 +392,7 @@ mod tests {
         // Augment the repo-b artifact — filter to repo-a must exclude it
         augmentation::upsert(
             &cat,
-            &crate::librarian::catalog::augmentation::AugmentationRow {
+            &crate::librarian::cutover::old_rows::AugmentationRow {
                 artifact_id: "a2".into(),
                 prompt: "track".into(),
                 params: "{}".into(),
@@ -520,7 +520,7 @@ mod tests {
             .unwrap();
         augmentation::upsert(
             &cat,
-            &crate::librarian::catalog::augmentation::AugmentationRow {
+            &crate::librarian::cutover::old_rows::AugmentationRow {
                 artifact_id: "old".into(),
                 prompt: "track".into(),
                 params: "{}".into(),

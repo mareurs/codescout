@@ -48,7 +48,7 @@ fn catalogued_outward_link(victim_text: &str) -> (TempDir, TempDir, TempDir, Too
         assert!(artifact::get(cat, &id).unwrap().is_some());
         crate::librarian::catalog::augmentation::upsert(
             cat,
-            &crate::librarian::catalog::augmentation::AugmentationRow {
+            &crate::librarian::cutover::old_rows::AugmentationRow {
                 artifact_id: id.clone(),
                 prompt: "p".into(),
                 params: "{}".into(),

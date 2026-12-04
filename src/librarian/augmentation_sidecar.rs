@@ -18,8 +18,6 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-use crate::librarian::catalog::augmentation::AugmentationRow;
-
 /// Bump when a field's MEANING changes, never merely when one is added — every field
 /// carries `#[serde(default)]` precisely so an older sidecar keeps parsing.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -60,8 +58,8 @@ pub struct AugmentationSidecar {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_cap: Option<i64>,
     /// The repo-relative path of the document that holds this sidecar, `/`-joined. Not part of the
-    /// shape: the catalog row has no such column, so `from_row` leaves it `None` and the writer
-    /// that knows the document sets it. [`rel_path_for`] is not injective, so two documents can
+    /// shape: an old catalog row has no such column, so its projection leaves it `None` and the
+    /// writer that knows the document sets it. [`rel_path_for`] is not injective, so two documents can
     /// map to one file, and this is how the next writer tells whose file it meets (see
     /// [`refuse_foreign_owner`]). A file written before the field existed has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -152,53 +150,6 @@ pub fn refuse_foreign_owner(repo_root: &Path, sidecar_abs: &Path, owner: &str) -
          name joins the components of a path with `-`, so the two documents share one file; \
          nothing was written or stamped for this one"
     )
-}
-
-impl AugmentationSidecar {
-    /// Project a catalog row onto its committable shape, dropping `params` and the
-    /// timestamps — those describe this machine's history with the artifact, not the
-    /// artifact.
-    pub fn from_row(row: &AugmentationRow) -> Self {
-        Self {
-            schema_version: SCHEMA_VERSION,
-            prompt: row.prompt.clone(),
-            entry_collection: row.entry_collection.clone(),
-            // Stored in the catalog as JSON text; parsed here so the sidecar carries a real
-            // YAML mapping a human can read and edit rather than an escaped one-line string.
-            params_schema: row
-                .params_schema
-                .as_deref()
-                .and_then(|s| serde_json::from_str(s).ok()),
-            append_mode: row.append_mode,
-            history_cap: row.history_cap,
-            owner: None,
-        }
-    }
-
-    /// Build a catalog row for a FRESH attach. `params` starts empty by construction — the
-    /// data half never travels, so a restore gives you a working tracker with no rows, not
-    /// a tracker with someone else's rows.
-    pub fn to_row(&self, artifact_id: &str) -> AugmentationRow {
-        // Same format the augment tool writes, so a restored row is indistinguishable from
-        // a hand-attached one in the column that dates it.
-        let now = chrono::Utc::now()
-            .format("%Y-%m-%dT%H:%M:%S%.3fZ")
-            .to_string();
-        AugmentationRow {
-            artifact_id: artifact_id.to_string(),
-            prompt: self.prompt.clone(),
-            params: "{}".to_string(),
-            created_at: now.clone(),
-            updated_at: now,
-            params_schema: self
-                .params_schema
-                .as_ref()
-                .map(|v| serde_json::to_string(v).unwrap_or_else(|_| "{}".to_string())),
-            append_mode: self.append_mode,
-            history_cap: self.history_cap,
-            entry_collection: self.entry_collection.clone(),
-        }
-    }
 }
 
 /// Read a sidecar. A malformed file is an ERROR, not a silent `None`.
@@ -313,57 +264,6 @@ pub fn write(path: &Path, sidecar: &AugmentationSidecar) -> Result<()> {
     Ok(())
 }
 
-/// The shape fields on which a committed sidecar disagrees with the catalog's live row.
-///
-/// Empty means they agree. Compared **structurally, never byte-wise**: a hand-formatted or
-/// comment-carrying sidecar that says the same thing is not drift, and reporting it as such
-/// would train readers to ignore the check.
-///
-/// `schema_version` is deliberately excluded. A sidecar written before a field existed still
-/// parses (every field carries `#[serde(default)]`), so a version difference is a statement
-/// about when the file was written, not about what it says.
-///
-/// **The destructure below is exhaustive on purpose, and is the point of the function's
-/// shape.** Adding a field to `AugmentationSidecar` breaks compilation here until that field
-/// is compared. Without it a new shape field would travel in the sidecar, restore correctly,
-/// and silently never be drift-checked — the cutover's sidecar plan would report healthy on the
-/// one field nobody wired up, which is the exact class of silent-clean-report this whole
-/// mechanism exists to end. The compiler is the only reviewer guaranteed to be present on the
-/// day that field is added.
-pub fn drifting_fields(
-    row: &AugmentationRow,
-    committed: &AugmentationSidecar,
-) -> Vec<&'static str> {
-    let AugmentationSidecar {
-        schema_version: _,
-        prompt,
-        entry_collection,
-        params_schema,
-        append_mode,
-        history_cap,
-        owner: _,
-    } = committed;
-
-    let live = AugmentationSidecar::from_row(row);
-    let mut out = Vec::new();
-    if &live.prompt != prompt {
-        out.push("prompt");
-    }
-    if &live.entry_collection != entry_collection {
-        out.push("entry_collection");
-    }
-    if &live.params_schema != params_schema {
-        out.push("params_schema");
-    }
-    if &live.append_mode != append_mode {
-        out.push("append_mode");
-    }
-    if &live.history_cap != history_cap {
-        out.push("history_cap");
-    }
-    out
-}
-
 /// What an artifact's `expects_augmentation:` frontmatter value actually says.
 ///
 /// Three states, not two, because the shape now travels: an artifact can declare that it
@@ -426,17 +326,16 @@ pub(crate) fn parse_declaration(v: &serde_json::Value) -> Declaration {
 mod tests {
     use super::*;
 
-    fn row() -> AugmentationRow {
-        AugmentationRow {
-            artifact_id: "abc123".into(),
+    /// A sidecar with every shape field set.
+    fn sidecar() -> AugmentationSidecar {
+        AugmentationSidecar {
+            schema_version: SCHEMA_VERSION,
             prompt: "Maintain the T-N table.".into(),
-            params: r#"{"observations":[{"id":"T-1"}]}"#.into(),
-            created_at: "2026-08-01T00:00:00Z".into(),
-            updated_at: "2026-08-30T00:00:00Z".into(),
-            params_schema: Some(r#"{"type":"object"}"#.into()),
+            entry_collection: Some("observations".into()),
+            params_schema: Some(serde_json::json!({"type": "object"})),
             append_mode: true,
             history_cap: Some(20),
-            entry_collection: Some("observations".into()),
+            owner: None,
         }
     }
     /// `render` is the one place a sidecar becomes text: the bytes `write` puts on disk are the
@@ -445,7 +344,7 @@ mod tests {
     fn render_is_what_write_puts_on_disk() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("x.yaml");
-        let sidecar = AugmentationSidecar::from_row(&row());
+        let sidecar = sidecar();
         write(&p, &sidecar).unwrap();
         let rendered = render(&sidecar).unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), rendered);
@@ -496,7 +395,7 @@ mod tests {
 
     #[test]
     fn round_trips_every_shape_field() {
-        let s = AugmentationSidecar::from_row(&row());
+        let s = sidecar();
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("x.yaml");
         write(&p, &s).unwrap();
@@ -521,7 +420,7 @@ mod tests {
         let to_missing = dir.path().join("b.yaml");
         std::os::unix::fs::symlink(&victim, &to_existing).unwrap();
         std::os::unix::fs::symlink(&never, &to_missing).unwrap();
-        let s = AugmentationSidecar::from_row(&row());
+        let s = sidecar();
 
         let e1 = write(&to_existing, &s).expect_err("a link to an existing file is refused");
         let e2 = write(&to_missing, &s).expect_err("a dangling link is refused");
@@ -546,7 +445,7 @@ mod tests {
     fn a_written_sidecar_carries_no_params_key() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("x.yaml");
-        write(&p, &AugmentationSidecar::from_row(&row())).unwrap();
+        write(&p, &sidecar()).unwrap();
 
         let raw = std::fs::read_to_string(&p).unwrap();
         let parsed: serde_json::Value = serde_yml::from_str(&raw).unwrap();
@@ -567,17 +466,6 @@ mod tests {
             keys.contains(&"params_schema"),
             "params_schema must survive; got {keys:?}"
         );
-    }
-
-    /// `params` is the data half and never travels: a restored row starts with none.
-    #[test]
-    fn to_row_starts_with_empty_params() {
-        let restored = AugmentationSidecar::from_row(&row()).to_row("other-id");
-        assert_eq!(restored.params, "{}");
-        // ...while every shape field survives the trip.
-        assert_eq!(restored.entry_collection.as_deref(), Some("observations"));
-        assert_eq!(restored.history_cap, Some(20));
-        assert!(restored.append_mode);
     }
 
     /// `index_state.rs`'s convention, inherited: a sidecar written before a field existed
@@ -645,7 +533,7 @@ mod tests {
     }
 
     /// Every sidecar this repo ships must parse through the same deserializer the restore
-    /// path uses. The tests above round-trip a *synthetic* row; this one is the corpus.
+    /// path uses. The tests above round-trip a *synthetic* sidecar; this one is the corpus.
     ///
     /// The export writes these files, so it is not the export this guards against — it is a
     /// HAND edit. A prompt reflowed, a schema pasted in, a `params:` block added by someone

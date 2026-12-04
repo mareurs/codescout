@@ -725,14 +725,8 @@ fn backup_db(db_path: &Path) -> Result<()> {
 /// the only thing between an operator and destroyed vectors, so the caller must not
 /// proceed on a backup that cannot restore.
 ///
-/// **It lives in `catalog` rather than beside either caller, and that placement is
-/// half the fix.** The two backup sites — `backup_db` above and the vector-table rebuild of the
-/// old indexer (since deleted) — shipped the *same* `fs::copy` defect
-/// and were repaired separately, because a mutation killed at one says nothing
-/// about the other (CLAUDE.md § *Testing Discipline*: mutate once per guarded
-/// SITE). One implementation is what stops a third site being written against the
-/// wrong model; `catalog` owns it because `catalog` is what sets `journal_mode =
-/// WAL` in the first place.
+/// It serves `backup_db` and the cutover test kit until `catalog/` is deleted; the reader of an
+/// old catalog file (`derived::old_catalog`) holds its own copy.
 pub(crate) fn snapshot_catalog(conn: &Connection, dest: &Path) -> Result<()> {
     conn.execute("VACUUM INTO ?1", rusqlite::params![dest.to_string_lossy()])
         .with_context(|| {

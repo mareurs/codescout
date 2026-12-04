@@ -376,7 +376,7 @@ pub struct OldSnapshot {
 /// Read a WAL catalog through a snapshot ([`can_snapshot_wal`]).
 ///
 /// A read-only connection to the live file writes the snapshot with `VACUUM INTO`
-/// ([`snapshot_catalog`](crate::librarian::catalog::snapshot_catalog)). That takes one read
+/// ([`snapshot_to`]). That takes one read
 /// transaction, so the snapshot holds every row committed when it began, the rows in the `-wal`
 /// included, and a server that writes meanwhile is not blocked. The snapshot is then opened with
 /// [`open_old_immutable`]. Rows that a server commits after the snapshot began are not in the
@@ -412,8 +412,8 @@ pub fn open_old_snapshot(path: &Path) -> anyhow::Result<OldSnapshot> {
         })?;
         live.busy_timeout(BUSY_TIMEOUT)
             .map_err(|e| anyhow!("the old catalog cannot be read: {}", sqlite_reason(&e)))?;
-        crate::librarian::catalog::snapshot_catalog(&live, &dest).map_err(|e| {
-            // The context of `snapshot_catalog` names the destination, an absolute path.
+        snapshot_to(&live, &dest).map_err(|e| {
+            // The context of `snapshot_to` names the destination, an absolute path.
             let why = e
                 .downcast_ref::<rusqlite::Error>()
                 .map_or_else(|| "the write failed".to_owned(), sqlite_reason);
@@ -422,6 +422,35 @@ pub fn open_old_snapshot(path: &Path) -> anyhow::Result<OldSnapshot> {
     }
     let catalog = open_old_immutable(&dest)?;
     Ok(OldSnapshot { catalog, _dir: dir })
+}
+
+/// Write a consistent snapshot of the catalog on `conn` to `dest`, with `VACUUM INTO`.
+///
+/// **Deliberately not `std::fs::copy`.** A WAL catalog's main `.db` file holds only what has
+/// been CHECKPOINTED; everything committed since lives in the `-wal` side file, which a
+/// single-file copy leaves behind. Measured 2026-09-15 against a WAL catalog: **51** rows
+/// visible to the live connection, **1** row in the copy.
+///
+/// **`PRAGMA wal_checkpoint(TRUNCATE)` before a copy is NOT the fix.** It reports `busy = 1`
+/// in its result row instead of failing when any other connection holds a read lock, and the
+/// machine's catalog is shared by every codescout process, so busy is the ordinary case
+/// (measured: one concurrent reader was enough). Checkpoint-then-copy returns the same stale
+/// file through a call that looks like it succeeded.
+///
+/// `VACUUM INTO` takes a read transaction and writes a snapshot that includes WAL content,
+/// unblocked by concurrent readers (verified 51/51 with a reader holding a transaction open).
+/// It refuses to run inside an open transaction, and that error is returned, never replaced
+/// by a copy.
+fn snapshot_to(conn: &Connection, dest: &Path) -> anyhow::Result<()> {
+    conn.execute("VACUUM INTO ?1", rusqlite::params![dest.to_string_lossy()])
+        .with_context(|| {
+            format!(
+                "VACUUM INTO {} — a WAL-mode catalog cannot be backed up by copying \
+                 the .db file alone",
+                dest.display()
+            )
+        })?;
+    Ok(())
 }
 
 /// Where an old `abs_path` lies relative to the git root.
@@ -481,6 +510,56 @@ pub(crate) fn resolve_old_catalog(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The snapshot holds a row that is only in the `-wal` side file, which a copy of the `.db`
+    /// file misses (the control), while another connection keeps the WAL open. Inside an open
+    /// transaction the snapshot is an error, not a copy.
+    #[test]
+    fn the_snapshot_holds_rows_still_in_the_wal() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("catalog.db");
+        // The table is created before WAL is on, so the `.db` file holds the schema either way.
+        let writer = Connection::open(&db).unwrap();
+        writer
+            .execute_batch("CREATE TABLE artifact (id TEXT PRIMARY KEY);")
+            .unwrap();
+        writer
+            .execute_batch(
+                "PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; \
+                 PRAGMA wal_checkpoint(TRUNCATE);",
+            )
+            .unwrap();
+        writer
+            .execute("INSERT INTO artifact (id) VALUES ('in-wal')", [])
+            .unwrap();
+        let count = |path: &Path| -> i64 {
+            Connection::open(path)
+                .unwrap()
+                .query_row(
+                    "SELECT COUNT(*) FROM artifact WHERE id = 'in-wal'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+
+        let copy = dir.path().join("copy.db");
+        std::fs::copy(&db, &copy).unwrap();
+        assert_eq!(count(&copy), 0, "control: the row is only in the WAL");
+
+        let live = Connection::open_with_flags(&db, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let dest = dir.path().join("snapshot.db");
+        snapshot_to(&live, &dest).unwrap();
+        assert_eq!(count(&dest), 1, "the snapshot holds the row in the WAL");
+
+        writer.execute_batch("BEGIN;").unwrap();
+        let refused = snapshot_to(&writer, &dir.path().join("in-tx.db"))
+            .expect_err("VACUUM INTO inside a transaction is refused");
+        assert!(
+            format!("{refused:#}").contains("VACUUM INTO"),
+            "{refused:#}"
+        );
+    }
 
     #[test]
     fn resolve_old_catalog_prefers_the_flag_then_librarian_db_then_the_data_dir() {

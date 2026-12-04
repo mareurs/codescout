@@ -7,11 +7,82 @@
 use std::path::Path;
 
 use crate::librarian::augmentation_sidecar::{
-    self as sidecar, declaration_stamped, drifting_fields, render, AugmentationSidecar,
+    self as sidecar, declaration_stamped, render, AugmentationSidecar, SCHEMA_VERSION,
 };
-use crate::librarian::catalog::augmentation::AugmentationRow;
+use crate::librarian::cutover::old_rows::AugmentationRow;
 use crate::librarian::frontmatter;
 use crate::librarian::tools::doctor::{parse_declaration, Declaration};
+
+/// Project an old catalog row onto its committable shape, dropping `params` and the
+/// timestamps — those describe one machine's history with the artifact, not the artifact.
+/// `owner` is `None`: the row has no such column, and the writer that knows the document sets it.
+pub fn sidecar_from_row(row: &AugmentationRow) -> AugmentationSidecar {
+    AugmentationSidecar {
+        schema_version: SCHEMA_VERSION,
+        prompt: row.prompt.clone(),
+        entry_collection: row.entry_collection.clone(),
+        // Stored in the catalog as JSON text; parsed here so the sidecar carries a real
+        // YAML mapping a human can read and edit rather than an escaped one-line string.
+        params_schema: row
+            .params_schema
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok()),
+        append_mode: row.append_mode,
+        history_cap: row.history_cap,
+        owner: None,
+    }
+}
+
+/// The shape fields on which a committed sidecar disagrees with the old catalog's row.
+///
+/// Empty means they agree. Compared **structurally, never byte-wise**: a hand-formatted or
+/// comment-carrying sidecar that says the same thing is not drift, and reporting it as such
+/// would train readers to ignore the check.
+///
+/// `schema_version` is deliberately excluded. A sidecar written before a field existed still
+/// parses (every field carries `#[serde(default)]`), so a version difference is a statement
+/// about when the file was written, not about what it says.
+///
+/// **The destructure below is exhaustive on purpose, and is the point of the function's
+/// shape.** Adding a field to `AugmentationSidecar` breaks compilation here until that field
+/// is compared. Without it a new shape field would travel in the sidecar, restore correctly,
+/// and silently never be drift-checked — the cutover's sidecar plan would report healthy on the
+/// one field nobody wired up, which is the exact class of silent-clean-report this whole
+/// mechanism exists to end. The compiler is the only reviewer guaranteed to be present on the
+/// day that field is added.
+pub fn drifting_fields(
+    row: &AugmentationRow,
+    committed: &AugmentationSidecar,
+) -> Vec<&'static str> {
+    let AugmentationSidecar {
+        schema_version: _,
+        prompt,
+        entry_collection,
+        params_schema,
+        append_mode,
+        history_cap,
+        owner: _,
+    } = committed;
+
+    let live = sidecar_from_row(row);
+    let mut out = Vec::new();
+    if &live.prompt != prompt {
+        out.push("prompt");
+    }
+    if &live.entry_collection != entry_collection {
+        out.push("entry_collection");
+    }
+    if &live.params_schema != params_schema {
+        out.push("params_schema");
+    }
+    if &live.append_mode != append_mode {
+        out.push("append_mode");
+    }
+    if &live.history_cap != history_cap {
+        out.push("history_cap");
+    }
+    out
+}
 
 /// What export does with one augmentation's shape.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,7 +126,7 @@ pub fn plan_shape(
             }),
     };
     let stamp = || declaration_stamped(doc_text, &rel);
-    let mut shape = AugmentationSidecar::from_row(row);
+    let mut shape = sidecar_from_row(row);
     shape.owner = Some(doc_rel.to_owned());
     let Some(committed) = head_sidecar else {
         return match (render(&shape), stamp()) {
@@ -144,7 +215,7 @@ mod tests {
     }
 
     fn sidecar_text(row: &AugmentationRow) -> String {
-        render(&AugmentationSidecar::from_row(row)).unwrap()
+        render(&sidecar_from_row(row)).unwrap()
     }
 
     /// The document's declaration, as `expects_augmentation` reads in its frontmatter.
@@ -153,6 +224,31 @@ mod tests {
         fm?.extra
             .get("expects_augmentation")
             .and_then(|v| v.as_str().map(str::to_owned))
+    }
+
+    /// The projection keeps every shape field, parses `params_schema` from its JSON text, and
+    /// drops `params`, the timestamps and the id; the owner is left to the writer.
+    #[test]
+    fn a_row_projects_onto_its_shape() {
+        let shape = sidecar_from_row(&row());
+        assert_eq!(
+            shape,
+            AugmentationSidecar {
+                schema_version: crate::librarian::augmentation_sidecar::SCHEMA_VERSION,
+                prompt: "Maintain the T-N table.".into(),
+                entry_collection: Some("observations".into()),
+                params_schema: Some(serde_json::json!({"type": "object"})),
+                append_mode: true,
+                history_cap: Some(20),
+                owner: None,
+            }
+        );
+        // A schema that is not JSON has no shape to carry.
+        let broken = AugmentationRow {
+            params_schema: Some("{not json".into()),
+            ..row()
+        };
+        assert_eq!(sidecar_from_row(&broken).params_schema, None);
     }
 
     #[test]
@@ -167,7 +263,7 @@ mod tests {
             panic!("no sidecar in HEAD: the shape is exported");
         };
         assert_eq!(sidecar_rel, SIDECAR_REL);
-        let mut owned = AugmentationSidecar::from_row(&row);
+        let mut owned = sidecar_from_row(&row);
         owned.owner = Some(DOC_REL.to_owned());
         assert_eq!(text, render(&owned).unwrap(), "the export names its owner");
         assert_eq!(declared(&stamped_doc).as_deref(), Some(SIDECAR_REL));

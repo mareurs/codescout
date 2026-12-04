@@ -3,10 +3,11 @@
 use std::path::Path;
 
 use crate::librarian::catalog::artifact;
-use crate::librarian::catalog::augmentation::{self, AugmentationRow};
+use crate::librarian::catalog::augmentation;
 use crate::librarian::catalog::event_edges::{self, EdgeRow};
 use crate::librarian::catalog::events::{self, EventRow};
 use crate::librarian::catalog::Catalog;
+use crate::librarian::cutover::old_rows::AugmentationRow;
 use crate::librarian::derived::diff::OldCatalog;
 use crate::librarian::preview::row::TestArtifactRowBuilder;
 

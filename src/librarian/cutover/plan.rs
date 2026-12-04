@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::librarian::catalog::augmentation::AugmentationRow;
 use crate::librarian::cutover::code_refs::{paths_named_in, CodeRefs, LINK_MODE};
 use crate::librarian::cutover::entries::{
     other_params, params_of, recover_params_entries, refuse_entries, Params,
@@ -17,6 +16,7 @@ use crate::librarian::cutover::entries::{
 use crate::librarian::cutover::events::{export_events, refuse_events};
 use crate::librarian::cutover::history::HistoryIds;
 use crate::librarian::cutover::links::{export_links, refuse_links};
+use crate::librarian::cutover::old_rows::AugmentationRow;
 use crate::librarian::cutover::old_rows::{OldEvent, OldObservation, OldRows, OutOfScope};
 use crate::librarian::cutover::rename::{
     applied_item, in_head_item, plan_renames_against, renames_already_in_head, RenameSet,
