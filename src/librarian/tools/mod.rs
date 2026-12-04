@@ -1108,10 +1108,6 @@ pub mod artifact;
 pub(crate) mod doc_ref;
 pub mod librarian;
 
-// Not a registered `Tool`: the read side of the worktree overlay (shadow rows an earlier session
-// left in a catalog), consumed by `find`, `get`, `context`, `link_scan` and `workspace_state_at`.
-pub(crate) mod worktree;
-
 // Not a registered `Tool`: the write-key resolver of the derived write arm (E6a-R2, R3), called by
 // each verb that writes once `derived_checkout_for_write` has passed.
 pub(crate) mod write_target;

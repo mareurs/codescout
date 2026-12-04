@@ -7,15 +7,13 @@
 //! or the holders of the key could not be counted. A write in a project that is not opted in is
 //! refused by the write guard (E7c-1, R1) and answers nothing of the kind.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
 use super::{artifact::Artifact, create, update, Tool, ToolContext};
-use crate::librarian::catalog::augmentation::{self, AugmentationRow};
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::testkit::{linked_worktree, opted_in};
-use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::tools::testfixture::{derived_ctx, id_at, mixed_umbrella, plain};
 
 fn spec(rel_path: &str) -> Value {
@@ -37,56 +35,27 @@ fn sorted_keys(v: &Value) -> Vec<&str> {
     keys
 }
 
-/// The old catalog's row of the file `rel` under `root`, at the id E3's rule gives it.
-fn row(root: &Path, rel: &str, kind: &str) -> ArtifactRow {
-    TestArtifactRowBuilder::new(&id_at(root, rel))
-        .with_abs_path(root.join(rel))
-        .with_kind(kind)
-        .build()
-}
-
 const TRACKER_REL: &str = "docs/trackers/t.md";
 const OTHER_REL: &str = "docs/specs/other.md";
 const TRACKER: &str = "---\nkind: tracker\ntitle: T\nstatus: active\nentry_prefix: R\n---\n\n# T\n\n## Template\n\n## R-1 — a\n\nfirst\n";
 
-/// An opted-in checkout holding a tracker (`docs/trackers/t.md`, a prose ledger with prefix `R`
-/// whose augmentation has the entry collection `items`), a spec and `extra`; the derived context
-/// of a plain session in it. Returns the temp dir, the root, the context and the tracker's key.
+/// An opted-in checkout holding a tracker (`docs/trackers/t.md`, a prose ledger with prefix `R`), a
+/// spec and `extra`; the derived context of a plain session in it. Returns the temp dir, the root,
+/// the context and the tracker's key.
 fn ledger_checkout(extra: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolContext, String) {
     let other = spec_text("Other");
     let mut files = vec![(TRACKER_REL, TRACKER), (OTHER_REL, other.as_str())];
     files.extend_from_slice(extra);
     let (tmp, root) = opted_in(&files);
-    let ctx = derived_ctx(
-        plain(&root),
-        &[
-            row(&root, TRACKER_REL, "tracker"),
-            row(&root, OTHER_REL, "spec"),
-        ],
-    );
-    augmentation::upsert(
-        &ctx.catalog.lock(),
-        &AugmentationRow {
-            artifact_id: id_at(&root, TRACKER_REL),
-            prompt: "p".into(),
-            params: r#"{"items":[{"id":"F-1","t":"a"}],"note":"base"}"#.into(),
-            created_at: "2026-01-01T00:00:00.000Z".into(),
-            updated_at: "2026-01-01T00:00:00.000Z".into(),
-            params_schema: None,
-            append_mode: false,
-            history_cap: None,
-            entry_collection: Some("items".into()),
-        },
-    )
-    .unwrap();
+    let ctx = derived_ctx(plain(&root), &[]);
     (tmp, root, ctx, "t".to_string())
 }
 
 /// E8-1a: in an umbrella with a member that has not opted in the answers are the same as on a
-/// solo checkout, `{key, rel_path}`, with
-/// a null key where the name gives none (K3: never an `id`), and no row is written.
+/// solo checkout, `{key, rel_path}`, with a null key where the name gives none (K3: never an
+/// `id`).
 #[tokio::test]
-async fn create_on_the_derived_path_returns_key_and_rel_path_and_writes_no_row() {
+async fn create_on_the_derived_path_returns_key_and_rel_path() {
     let (_tmp, root, ctx) = mixed_umbrella(&[]);
 
     let v = create::call(&ctx, spec("docs/specs/my-spec.md"))
@@ -102,20 +71,13 @@ async fn create_on_the_derived_path_returns_key_and_rel_path_and_writes_no_row()
         .unwrap();
     assert_eq!(sorted_keys(&v), ["key", "rel_path"], "{v}");
     assert_eq!(v["key"], Value::Null, "{v}");
-    let rows: i64 = ctx
-        .catalog
-        .lock()
-        .conn
-        .query_row("SELECT count(*) FROM artifact", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(rows, 0, "no row");
 }
 
-/// The solo-checkout twin of [`create_on_the_derived_path_returns_key_and_rel_path_without_id_or_abs_path`]
-/// (E6b Task 12): on a solo opted-in checkout the answers are the same, `{key, rel_path}`, with a
-/// null key where the name gives none, and no row is written.
+/// The solo-checkout twin of [`create_on_the_derived_path_returns_key_and_rel_path`] (E6b Task 12):
+/// on a solo opted-in checkout the answers are the same, `{key, rel_path}`, with a null key where
+/// the name gives none.
 #[tokio::test]
-async fn create_on_a_solo_checkout_answers_alike_and_writes_no_row() {
+async fn create_on_a_solo_checkout_answers_alike() {
     let (_tmp, root) = opted_in(&[]);
     let ctx = derived_ctx(plain(&root), &[]);
 
@@ -132,13 +94,6 @@ async fn create_on_a_solo_checkout_answers_alike_and_writes_no_row() {
         .unwrap();
     assert_eq!(sorted_keys(&v), ["key", "rel_path"], "{v}");
     assert_eq!(v["key"], Value::Null, "{v}");
-    let rows: i64 = ctx
-        .catalog
-        .lock()
-        .conn
-        .query_row("SELECT count(*) FROM artifact", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(rows, 0, "no row");
 }
 
 /// A sub-project's create resolves `rel_path` below the project and names the file relative to the
@@ -222,13 +177,7 @@ async fn update_on_the_derived_path_returns_key_and_updated_and_no_path() {
         ("docs/a/beta.md", beta.as_str()),
         ("docs/b/beta.md", beta.as_str()),
     ]);
-    let ctx = derived_ctx(
-        plain(&root),
-        &[
-            row(&root, "docs/alpha.md", "spec"),
-            row(&root, "docs/a/beta.md", "spec"),
-        ],
-    );
+    let ctx = derived_ctx(plain(&root), &[]);
 
     let out = update::call(&ctx, json!({"id": "alpha", "patch": {"title": "New"}}))
         .await
@@ -244,8 +193,8 @@ async fn update_on_the_derived_path_returns_key_and_updated_and_no_path() {
 #[tokio::test]
 async fn update_in_a_worktree_session_names_the_copy_by_key_without_requested_id_or_abs_path() {
     let alpha = spec_text("Alpha");
-    let (_tmp, main, wt, project) = linked_worktree(&[("docs/alpha.md", alpha.as_str())]);
-    let ctx = derived_ctx(project, &[row(&main, "docs/alpha.md", "spec")]);
+    let (_tmp, _main, wt, project) = linked_worktree(&[("docs/alpha.md", alpha.as_str())]);
+    let ctx = derived_ctx(project, &[]);
 
     let out = update::call(&ctx, json!({"id": "alpha", "patch": {"title": "New"}}))
         .await
@@ -334,13 +283,7 @@ async fn link_superseded_follows_the_reference_rule() {
             files.push(("docs/archive/old-plan.md", "# another old plan\n"));
         }
         let (_tmp, root) = opted_in(&files);
-        let ctx = derived_ctx(
-            plain(&root),
-            &[
-                row(&root, "docs/specs/new-plan.md", "spec"),
-                row(&root, "docs/specs/old-plan.md", "spec"),
-            ],
-        );
+        let ctx = derived_ctx(plain(&root), &[]);
         let result = Artifact
             .call(
                 &ctx,

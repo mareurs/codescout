@@ -29,7 +29,7 @@
 #![cfg(unix)]
 
 use super::{context, doctor, find, get, link_scan, TestToolContextBuilder, ToolContext};
-use crate::librarian::catalog::{artifact, augmentation, Catalog};
+use crate::librarian::catalog::Catalog;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -398,7 +398,7 @@ fn ctx_for(fx: &Fx) -> ToolContext {
         ));
     }
     // The layout's project becomes a real opted-in checkout (its empty `.git` marker directory
-    // makes way for one) that keeps its old rows, so a read site reads the checkout.
+    // makes way for one), so a read site reads the checkout.
     if let Some((_, g)) = &fx.project {
         let _ = std::fs::remove_dir(g.join(".git"));
         b = b.with_opted_in_checkouts();
@@ -406,42 +406,11 @@ fn ctx_for(fx: &Fx) -> ToolContext {
     b.build()
 }
 
-/// Seed a catalog row for `path` WITHOUT reading it: the state an older catalog, or a file
-/// replaced by a link after indexing, leaves behind.
-fn seed(ctx: &ToolContext, path: &Path, title: Option<&str>) -> String {
-    let id = crate::librarian::ids::artifact_id_from_abs(path);
-    let mut b = crate::librarian::preview::row::TestArtifactRowBuilder::new(&id)
-        .with_abs_path(path)
-        .with_kind("doc")
-        .with_status("draft");
-    if let Some(t) = title {
-        b = b.with_title(t);
-    }
-    artifact::upsert(&ctx.catalog.lock(), &b.build()).unwrap();
-    id
-}
-
-fn aug_row(id: &str, params: serde_json::Value) -> augmentation::AugmentationRow {
-    augmentation::AugmentationRow {
-        artifact_id: id.to_string(),
-        prompt: "p".to_string(),
-        params: params.to_string(),
-        created_at: "2026-01-01T00:00:00.000Z".to_string(),
-        updated_at: "2026-01-01T00:00:00.000Z".to_string(),
-        params_schema: None,
-        append_mode: false,
-        history_cap: None,
-        entry_collection: None,
-    }
-}
-
-/// A regular control document in the project, to carry an augmentation.
-fn control_row(ctx: &ToolContext, fx: &Fx, params: serde_json::Value) -> String {
+/// A regular control document in the project; its hex id.
+fn control_row(fx: &Fx) -> String {
     let c = fx.base_dir().join("control.md");
     std::fs::write(&c, "# control\n").unwrap();
-    let id = seed(ctx, &c, Some("control"));
-    augmentation::upsert(&ctx.catalog.lock(), &aug_row(&id, params)).unwrap();
-    id
+    crate::librarian::ids::artifact_id_from_abs(&c)
 }
 
 fn has(v: &impl std::fmt::Display) -> bool {
@@ -769,7 +738,7 @@ async fn read_door_deny_child() {
     }
     // `params_path` (#16): an agent-named path gets the deny list only (decision D5).
     let ctx = ctx_for(&fx);
-    let id = control_row(&ctx, &fx, json!({}));
+    let id = control_row(&fx);
     let r = super::augment::call(
         &ctx,
         json!({"id": id, "prompt": "p",

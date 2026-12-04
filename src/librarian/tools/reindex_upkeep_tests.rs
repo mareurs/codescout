@@ -1,7 +1,6 @@
-//! `reindex` runs no old phase. It refuses when no target has opted in, runs the derived phase when
-//! an embedder is configured, and writes no `artifact` or `commits` row, whether or not the
-//! checkout once kept its old-catalog rows. A target that has not opted in is refused, or left out
-//! when others have opted in (E7e-1). `force` is accepted and changes nothing.
+//! `reindex` runs no old phase. It refuses when no target has opted in and runs the derived phase
+//! when an embedder is configured. A target that has not opted in is refused, or left out when
+//! others have opted in (E7e-1). `force` is accepted and changes nothing.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -9,7 +8,7 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use super::{TestToolContextBuilder, ToolContext};
-use crate::librarian::catalog::{artifact, Catalog};
+use crate::librarian::catalog::Catalog;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::guard::IGNORE_LINE;
 use crate::librarian::derived::testkit::{committed_checkout, opted_in};
@@ -18,14 +17,12 @@ use crate::librarian::derived_vectors::test_support::{
 };
 use crate::librarian::embedding::test_support::CountingEmbedder;
 use crate::librarian::embedding::EmbeddingService;
-use crate::librarian::tools::testfixture::{
-    indexed_row, mixed_umbrella, plain, umbrella_with_a_missing_member,
-};
+use crate::librarian::tools::testfixture::{mixed_umbrella, plain, umbrella_with_a_missing_member};
 use crate::librarian::workspace::{Root, Umbrella};
 
 const ALPHA: &str = "docs/alpha.md";
 const ALPHA_TEXT: &str = "---\nkind: spec\ntitle: Alpha\nstatus: draft\n---\n\n# Alpha\n\nalpha\n";
-/// A file written after the commit: `reindex` makes no row for it.
+/// A file written after the commit.
 const NEW: &str = "docs/new.md";
 const NEW_TEXT: &str = "---\nkind: spec\ntitle: New\nstatus: draft\n---\n\n# New\n\nnew text\n";
 
@@ -33,14 +30,6 @@ async fn reindex(ctx: &ToolContext, scope: &str) -> Value {
     super::reindex::call(ctx, json!({"scope": scope}))
         .await
         .unwrap_or_else(|e| panic!("reindex scope={scope}: {e:#}"))
-}
-
-fn count(ctx: &ToolContext, table: &str) -> i64 {
-    ctx.catalog
-        .lock()
-        .conn
-        .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
-        .unwrap()
 }
 
 /// The rel paths the derived index of `root` holds a document for, read with SQL from `derived.db`.
@@ -74,8 +63,8 @@ fn session(project: CurrentProject, umbrellas: Vec<Umbrella>) -> ToolContext {
 }
 
 /// An opted-in checkout holding `ALPHA` (committed) and `NEW` (on disk), a session in it with
-/// no embedder and an empty old catalog. With `kept` the checkout sits in an umbrella whose other
-/// member has no git repository (`umbrella_with_a_missing_member`).
+/// no embedder. With `kept` the checkout sits in an umbrella whose other member has no git
+/// repository (`umbrella_with_a_missing_member`).
 fn bare(kept: bool) -> (tempfile::TempDir, PathBuf, ToolContext) {
     let (tmp, root) = opted_in(&[(ALPHA, ALPHA_TEXT)]);
     std::fs::write(root.join(NEW), NEW_TEXT).unwrap();
@@ -95,17 +84,15 @@ fn bare(kept: bool) -> (tempfile::TempDir, PathBuf, ToolContext) {
     (tmp, root, ctx)
 }
 
-/// A reindex of an opted-in checkout with no embedder runs no derived phase and writes no
-/// `artifact` or `commits` row of the old catalog, and the answer carries no backfill or orphan
-/// counter, in or out of an umbrella.
-// mutation: backfill the commits of a target again; make `reindex` write an `artifact` row.
+/// A reindex of an opted-in checkout with no embedder runs no derived phase and no old one: the
+/// answer carries no backfill or orphan counter and no derived index is made, in or out of an
+/// umbrella.
+// mutation: report a backfill or orphan counter again.
 #[tokio::test]
-async fn a_reindex_with_no_embedder_writes_no_artifact_or_commits_row() {
+async fn a_reindex_with_no_embedder_runs_no_derived_phase_and_no_old_one() {
     for kept in [true, false] {
         let (_tmp, root, ctx) = bare(kept);
         let out = reindex(&ctx, "project").await;
-        assert_eq!(count(&ctx, "artifact"), 0, "kept={kept}: {out}");
-        assert_eq!(count(&ctx, "commits"), 0, "kept={kept}: {out}");
         for gone in ["backfill_error_count", "backfill_errors", "orphans_removed"] {
             assert!(out.get(gone).is_none(), "kept={kept}: `{gone}`: {out}");
         }
@@ -117,17 +104,16 @@ async fn a_reindex_with_no_embedder_writes_no_artifact_or_commits_row() {
     }
 }
 
-/// With an embedder and a derived store the derived phase runs and holds the new file; the old
-/// catalog gets no row and the answer carries none of the old phase's counters.
+/// With an embedder and a derived store the derived phase runs and holds the new file; the answer
+/// carries none of the old phase's counters.
 #[tokio::test]
-async fn a_reindex_with_an_embedder_runs_the_derived_phase_and_writes_no_row() {
+async fn a_reindex_with_an_embedder_runs_the_derived_phase() {
     let (_tmp, root) = opted_in(&[(ALPHA, ALPHA_TEXT)]);
     std::fs::write(root.join(NEW), NEW_TEXT).unwrap();
     let ctx = session(plain(&root), umbrella_with_a_missing_member(&root));
 
     let out = reindex(&ctx, "project").await;
 
-    assert_eq!(count(&ctx, "artifact"), 0, "{out}");
     for gone in [
         "added",
         "updated",
@@ -157,23 +143,19 @@ async fn a_reindex_with_an_embedder_runs_the_derived_phase_and_writes_no_row() {
 // mutation: reject an argument the schema does not list; let `force` re-walk.
 #[tokio::test]
 async fn force_is_accepted_and_changes_nothing() {
-    let (_tmp, root, ctx) = bare(true);
-    artifact::insert_new(&ctx.catalog.lock(), &indexed_row(&root, ALPHA)).unwrap();
+    let (_tmp, _root, ctx) = bare(true);
     let plain_out = reindex(&ctx, "project").await;
-    let commits = count(&ctx, "commits");
 
     let out = super::reindex::call(&ctx, json!({"scope": "project", "force": true}))
         .await
         .expect("force is accepted");
 
-    assert_eq!(count(&ctx, "artifact"), 1, "the seeded row only: {out}");
-    assert_eq!(count(&ctx, "commits"), commits);
     assert_eq!(out["scope"], plain_out["scope"]);
     assert_eq!(out["targets"], plain_out["targets"]);
 }
 
 /// A target with no git repository has no checkout to opt in: the reindex refuses it as not a
-/// git repository with one `git init` clause (E7e-1), and writes no row.
+/// git repository with one `git init` clause (E7e-1).
 #[tokio::test]
 async fn a_target_with_no_git_repository_is_refused_as_not_a_git_repository() {
     let tmp = tempfile::tempdir().unwrap();
@@ -200,12 +182,10 @@ async fn a_target_with_no_git_repository_is_refused_as_not_a_git_repository() {
             && !msg.contains(IGNORE_LINE),
         "{msg}"
     );
-    assert_eq!(count(&ctx, "artifact"), 0);
 }
 
 /// E7e-1 Task 3 (R2): `reindex` of a checkout that has not opted in refuses, with a recoverable
-/// one-line refusal naming the line to commit and no path, and writes nothing: no `commits` row
-/// is written, and no derived index is made.
+/// one-line refusal naming the line to commit and no path, and makes no derived index.
 // mutation: drop the refusal.
 #[tokio::test]
 async fn reindex_on_a_checkout_that_has_not_opted_in_refuses_and_writes_nothing() {
@@ -213,12 +193,7 @@ async fn reindex_on_a_checkout_that_has_not_opted_in_refuses_and_writes_nothing(
     let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
     committed_checkout(&root, &[(ALPHA, ALPHA_TEXT)]);
     let ctx = session(plain(&root), vec![]);
-    {
-        let cat = ctx.catalog.lock();
-        artifact::insert_new(&cat, &indexed_row(&root, ALPHA)).unwrap();
-    }
     std::fs::write(root.join(NEW), NEW_TEXT).unwrap();
-    let commits = count(&ctx, "commits");
 
     for scope in ["project", "repo"] {
         let err = super::reindex::call(&ctx, json!({"scope": scope}))
@@ -238,25 +213,21 @@ async fn reindex_on_a_checkout_that_has_not_opted_in_refuses_and_writes_nothing(
         );
     }
 
-    assert_eq!(count(&ctx, "artifact"), 1, "only the seeded row");
-    assert_eq!(count(&ctx, "commits"), commits, "no commit backfill");
     assert!(
         !root.join(".codescout/derived.db").exists(),
         "no derived index is made"
     );
 }
 
-/// In an umbrella with a member that has not opted in, a reindex writes no row and no commit for
-/// any member; an umbrella none of whose members has opted in is refused, naming them.
+/// In an umbrella with a member that has not opted in, a reindex runs no old phase; an umbrella
+/// none of whose members has opted in is refused, naming them.
 // mutation: leave the all-unopted refusal out.
 #[tokio::test]
-async fn an_umbrella_reindex_writes_no_row_and_is_refused_when_no_member_has_opted_in() {
+async fn an_umbrella_reindex_is_refused_when_no_member_has_opted_in() {
     let (_tmp, _root, ctx) = mixed_umbrella(&[(ALPHA, ALPHA_TEXT)]);
 
     let out = reindex(&ctx, "umbrella").await;
 
-    assert_eq!(count(&ctx, "artifact"), 0, "no row for any member: {out}");
-    assert_eq!(count(&ctx, "commits"), 0, "no commit for any member: {out}");
     assert!(out.get("old_phase_skipped").is_none(), "{out}");
 
     let tmp = tempfile::tempdir().unwrap();
@@ -282,5 +253,4 @@ async fn an_umbrella_reindex_writes_no_row_and_is_refused_when_no_member_has_opt
         .message;
     assert!(msg.contains("`a`") && msg.contains("`b`"), "{msg}");
     assert!(msg.contains(IGNORE_LINE) && !msg.contains('\n'), "{msg}");
-    assert_eq!(count(&ctx, "artifact"), 0);
 }

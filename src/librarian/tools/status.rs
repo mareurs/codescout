@@ -190,7 +190,7 @@ mod tests {
         for r in rows {
             publish_derived(&root, r);
         }
-        (tmp, derived_ctx(&root, &[]))
+        (tmp, derived_ctx(&root))
     }
 
     /// A pid that is definitely not running — spawned, then reaped.
@@ -268,7 +268,7 @@ mod tests {
                 rusqlite::params![reindex_progress::key_for(4242), "{ not json"],
             )
             .unwrap();
-        let ctx = derived_ctx(&root, &[]);
+        let ctx = derived_ctx(&root);
 
         let v = call(&ctx, json!({})).await.unwrap();
         assert_eq!(v["running"].as_array().unwrap().len(), 0);
@@ -285,19 +285,9 @@ mod tests {
         assert_eq!(v["running"].as_array().unwrap()[0]["percent"], 0.0);
     }
 
-    /// A context whose session project is the checkout at `root` and that reads derived; `rows` go
-    /// into the old catalog's `catalog_meta`, where `status` must not read them.
-    fn derived_ctx(root: &std::path::Path, rows: &[ReindexProgress]) -> ToolContext {
-        let cat = Catalog::open_in_memory().unwrap();
-        for r in rows {
-            crate::librarian::catalog::gc::set_meta(
-                &cat.conn,
-                &reindex_progress::key_for(r.pid),
-                &serde_json::to_string(r).unwrap(),
-            )
-            .unwrap();
-        }
-        TestToolContextBuilder::new(cat)
+    /// A context whose session project is the checkout at `root` and that reads derived.
+    fn derived_ctx(root: &std::path::Path) -> ToolContext {
+        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_current_project(std::sync::Arc::new(
                 crate::librarian::tools::testfixture::plain(root),
             ))
@@ -310,14 +300,13 @@ mod tests {
         sidecar
     }
 
-    /// `status` reads the progress rows of the checkout's vectors sidecar only: an old catalog row is
-    /// not shown, a sidecar row needs no `store` mark, and no text names the catalog.
-    // mutation: read the old catalog's progress rows too.
+    /// `status` reads the progress rows of the checkout's vectors sidecar: a sidecar row needs no
+    /// `store` mark, no text names the catalog, and a checkout whose sidecar holds no row is idle.
     #[tokio::test]
     async fn status_reads_the_sidecar_progress_row() {
         let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("a.md", "x\n")]);
         let _sidecar = publish_derived(&root, &row(std::process::id(), 40, 80));
-        let ctx = derived_ctx(&root, &[row(std::process::id(), 5, 10)]);
+        let ctx = derived_ctx(&root);
 
         let v = call(&ctx, json!({})).await.unwrap();
         let running = v["running"].as_array().unwrap();
@@ -327,18 +316,13 @@ mod tests {
         assert!(!v.to_string().contains("catalog"), "{v:#}");
 
         let empty = crate::librarian::derived::testkit::opted_in(&[("a.md", "x\n")]);
-        let idle = call(
-            &derived_ctx(&empty.1, &[row(std::process::id(), 5, 10)]),
-            json!({}),
-        )
-        .await
-        .unwrap();
+        let idle = call(&derived_ctx(&empty.1), json!({})).await.unwrap();
         assert_eq!(idle["running"], json!([]), "{idle:#}");
     }
 
-    /// A checkout that has not opted in has no sidecar `status` reads: neither its sidecar's rows
-    /// nor the old catalog's are shown, and the note says why the list is empty.
-    // mutation: read the sidecar when the checkout has not opted in; read the old catalog's rows.
+    /// A checkout that has not opted in has no sidecar `status` reads: its sidecar's rows are not
+    /// shown, and the note says why the list is empty.
+    // mutation: read the sidecar when the checkout has not opted in.
     #[tokio::test]
     async fn status_on_a_checkout_that_has_not_opted_in_reads_no_progress_row() {
         let tmp = tempfile::tempdir().unwrap();
@@ -351,12 +335,8 @@ mod tests {
         )
         .unwrap();
         reindex_progress::publish(&sidecar, &row(std::process::id(), 1, 2)).unwrap();
-        let rows = [
-            row(std::process::id(), 25, 100),
-            row(a_reaped_pid(), 60, 100),
-        ];
 
-        let got = call(&derived_ctx(&root, &rows), json!({})).await.unwrap();
+        let got = call(&derived_ctx(&root), json!({})).await.unwrap();
         assert_eq!(got["running"], json!([]), "{got:#}");
         assert!(got.get("stale").is_none(), "{got:#}");
         assert!(got["not_opted_in_remedy"].is_string(), "{got:#}");
@@ -378,7 +358,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
         crate::librarian::derived::testkit::committed_checkout(&root, &[("a.md", "x\n")]);
-        let ctx = derived_ctx(&root, &[]);
+        let ctx = derived_ctx(&root);
         let name = crate::librarian::derived::fanout::checkout_name(&root);
 
         let v = call(&ctx, json!({})).await.unwrap();
@@ -396,9 +376,7 @@ mod tests {
         );
 
         let (_opted, opted_root) = crate::librarian::derived::testkit::opted_in(&[("a.md", "x\n")]);
-        let v = call(&derived_ctx(&opted_root, &[]), json!({}))
-            .await
-            .unwrap();
+        let v = call(&derived_ctx(&opted_root), json!({})).await.unwrap();
         assert!(v.get("not_opted_in_remedy").is_none(), "{v:#}");
     }
 
@@ -409,7 +387,7 @@ mod tests {
         derived.scope = "derived".into();
         let writer = publish_derived(&root, &derived);
         writer.execute_batch("BEGIN IMMEDIATE").unwrap();
-        let ctx = derived_ctx(&root, &[]);
+        let ctx = derived_ctx(&root);
 
         let started = std::time::Instant::now();
         let v = call(&ctx, json!({})).await.unwrap();
@@ -430,7 +408,7 @@ mod tests {
         std::fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
         let _ = std::fs::remove_file(&sidecar);
         std::fs::create_dir_all(&sidecar).unwrap();
-        let ctx = derived_ctx(&root, &[]);
+        let ctx = derived_ctx(&root);
 
         let v = call(&ctx, json!({})).await.unwrap();
         assert!(v["derived_progress_error"].is_string(), "{v:#}");
@@ -451,7 +429,7 @@ mod tests {
             &[("c1".to_string(), "h1".to_string())],
         )
         .unwrap();
-        let ctx = derived_ctx(&root, &[]);
+        let ctx = derived_ctx(&root);
         let v = call(&ctx, json!({})).await.unwrap();
         assert!(
             v["note"].as_str().unwrap().contains("vectors sidecar"),

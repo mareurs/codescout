@@ -11,7 +11,6 @@ use serde_json::{json, Value};
 use super::{artifact::Artifact, LibrarianRecoverableError, Tool, ToolContext};
 use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::testkit::{committed_checkout, linked_worktree, opted_in};
-use crate::librarian::preview::row::TestArtifactRowBuilder;
 use crate::librarian::tools::testfixture::{assert_names_no_path, derived_ctx, plain};
 use crate::librarian::tools::TestToolContextBuilder;
 
@@ -25,8 +24,7 @@ const PLAN_TEXT: &str =
 const CITER_TEXT: &str = "---\nkind: note\ntitle: Citer\nstatus: active\n---\n\n\
                           See [[plan]] and [[plan:F-1|the first]], not `[[plan]]`.\n";
 
-/// An opted-in checkout holding the plan and a document that cites it, and a context over it with
-/// an empty old catalog.
+/// An opted-in checkout holding the plan and a document that cites it, and a context over it.
 fn checkout() -> (tempfile::TempDir, std::path::PathBuf, ToolContext) {
     let (tmp, root) = opted_in(&[(PLAN, PLAN_TEXT), (CITER, CITER_TEXT)]);
     let ctx = derived_ctx(plain(&root), &[]);
@@ -299,19 +297,12 @@ async fn a_move_response_has_no_id_fields() {
     }
 }
 
-/// E7c-1 R2 for `move`: a 16-hex id that only the old catalog holds (its row names a file outside
-/// this checkout) is refused, naming the field and saying to name the document by its key, and
-/// nothing changes.
+/// E7c-1 R2 for `move`: a 16-hex id is refused, naming the field and saying to name the document
+/// by its key, and nothing changes.
 #[tokio::test]
-async fn a_hex_id_only_the_old_catalog_holds_is_refused() {
-    let (tmp, root) = opted_in(&[(PLAN, PLAN_TEXT)]);
-    let elsewhere = std::fs::canonicalize(tmp.path())
-        .unwrap()
-        .join("elsewhere/docs/x.md");
-    let row = TestArtifactRowBuilder::new("00000000000000a1")
-        .with_abs_path(elsewhere)
-        .build();
-    let ctx = derived_ctx(plain(&root), &[row]);
+async fn a_hex_id_is_refused_naming_the_field_and_the_key() {
+    let (_tmp, root) = opted_in(&[(PLAN, PLAN_TEXT)]);
+    let ctx = derived_ctx(plain(&root), &[]);
 
     let text = refusal(mv(&ctx, "00000000000000a1", "docs/archive/x.md").await);
 

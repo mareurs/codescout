@@ -529,17 +529,6 @@ pub(crate) mod tests {
     const LOCKED_TEXT: &str =
         "---\nkind: spec\ntitle: Alpha\nstatus: draft\n---\n\n# Alpha\n\ncontent\n";
 
-    /// The old catalog's row of `LOCKED_REL` under `root`, so the write finds its row.
-    fn locked_row(root: &std::path::Path) -> crate::librarian::preview::row::ArtifactRow {
-        crate::librarian::preview::row::TestArtifactRowBuilder::new(
-            &crate::librarian::tools::testfixture::id_at(root, LOCKED_REL),
-        )
-        .with_abs_path(root.join(LOCKED_REL))
-        .with_kind("spec")
-        .with_status("draft")
-        .build()
-    }
-
     /// The checkout lock of `root`, held by another open of `checkout.lock`, as another process
     /// holds it.
     async fn hold_checkout_lock(root: &std::path::Path) -> crate::agent::WriteGuard {
@@ -567,7 +556,7 @@ pub(crate) mod tests {
         use crate::librarian::tools::testfixture::{derived_ctx, plain};
 
         let (_tmp, root) = opted_in(&[(LOCKED_REL, LOCKED_TEXT)]);
-        let mut ctx = derived_ctx(plain(&root), &[locked_row(&root)]);
+        let mut ctx = derived_ctx(plain(&root), &[]);
         ctx.write_lock_timeout_secs = 10;
         let held = hold_checkout_lock(&root).await;
 
@@ -615,9 +604,7 @@ pub(crate) mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
         committed_checkout(&root, &[(LOCKED_REL, LOCKED_TEXT)]);
-        let cat = Catalog::open_in_memory().unwrap();
-        crate::librarian::catalog::artifact::upsert(&cat, &locked_row(&root)).unwrap();
-        let ctx = TestToolContextBuilder::new(cat)
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_current_project(std::sync::Arc::new(plain(&root)))
             .with_write_lock_timeout_secs(1)
             .build();
@@ -1464,7 +1451,7 @@ pub(crate) mod tests {
     /// names the sidecar (E8-1a), never a `prompt is required` or an `unknown field` line.
     #[tokio::test]
     async fn augment_prompt_requirement_is_enforced_at_runtime_not_schema() {
-        let (_tmp, ctx, _row_id) = augmentable();
+        let (_tmp, ctx) = augmentable();
         for augment in [
             json!({"prompt": "p"}),
             json!({"history_cap": 3}),
@@ -1589,30 +1576,22 @@ pub(crate) mod tests {
         );
     }
 
-    fn seed_row(ctx: &ToolContext, id: &str) {
-        use crate::librarian::catalog::artifact::upsert;
-        use crate::librarian::preview::row::TestArtifactRowBuilder;
-        let cat = ctx.catalog.lock();
-        upsert(&cat, &TestArtifactRowBuilder::new(id).build()).unwrap();
-    }
-
     /// An opted-in checkout holding the tracker `docs/trackers/t.md` (key `t`) and a context over
-    /// it whose old catalog is empty, with the old-catalog id the tracker's row takes.
-    fn augmentable() -> (tempfile::TempDir, ToolContext, String) {
-        use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+    /// it.
+    fn augmentable() -> (tempfile::TempDir, ToolContext) {
+        use crate::librarian::tools::testfixture::{derived_ctx, plain};
         const REL: &str = "docs/trackers/t.md";
         let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[(
             REL,
             "---\nkind: tracker\ntitle: T\nstatus: active\n---\n\n# T\n",
         )]);
         let ctx = derived_ctx(plain(&root), &[]);
-        let id = id_at(&root, REL);
-        (tmp, ctx, id)
+        (tmp, ctx)
     }
 
     #[tokio::test]
     async fn event_create_lifts_the_nested_event_and_event_list_reads_it_back() {
-        let (_tmp, ctx, _row_id) = augmentable();
+        let (_tmp, ctx) = augmentable();
         let id = "t";
         let created = Artifact
             .call(
@@ -1639,7 +1618,7 @@ pub(crate) mod tests {
     /// object's reds this test (2026-09-02).
     #[tokio::test]
     async fn event_create_nested_kind_wins_over_a_colliding_top_level_kind() {
-        let (_tmp, ctx, _row_id) = augmentable();
+        let (_tmp, ctx) = augmentable();
         let id = "t";
         let created = Artifact
             .call(
@@ -1679,7 +1658,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn augment_round_trips_through_the_nested_object_and_merge_preserves_prompt() {
-        let (_tmp, ctx, row_id) = augmentable();
+        let (_tmp, ctx) = augmentable();
         for augment in [
             json!({"prompt": "keep me"}),
             json!({"history_cap": 7, "merge": true}),
@@ -1696,13 +1675,6 @@ pub(crate) mod tests {
                 "{err:#}"
             );
         }
-        let cat = ctx.catalog.lock();
-        assert!(
-            crate::librarian::catalog::augmentation::get(&cat, &row_id)
-                .unwrap()
-                .is_none(),
-            "a refused augment writes no augmentation"
-        );
     }
 
     /// Inverted guard: pins the ABSENCE of a refuted intervention.
@@ -1891,7 +1863,6 @@ pub(crate) mod tests {
         for promise in &promises {
             let (args, typo) = refusal_probe(promise);
             let ctx = mk_ctx();
-            seed_row(&ctx, PROBE_ID);
             let err = Artifact
                 .call(&ctx, args)
                 .await
@@ -1935,7 +1906,7 @@ pub(crate) mod tests {
     /// which is where a rename actually lands.
     #[tokio::test]
     async fn every_schema_object_promising_refusal_still_accepts_its_declared_keys() {
-        let (_tmp, ctx, _row_id) = augmentable();
+        let (_tmp, ctx) = augmentable();
 
         // `event`, with every optional key the schema declares, plus a fully populated
         // nested `source` — which is also `event.source`'s positive case.
@@ -1986,7 +1957,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// One seeded artifact id, shared by the two gates above so a probe's args can be
+    /// One artifact id, shared by the two gates above so a probe's args can be
     /// built without a `ToolContext` in hand.
     const PROBE_ID: &str = "bbbbbbbbbbbbbbbb";
 

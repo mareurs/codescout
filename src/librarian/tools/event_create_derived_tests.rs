@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use super::ToolContext;
 use super::{artifact::Artifact, TestToolContextBuilder, Tool};
-use crate::librarian::catalog::{artifact, Catalog};
+use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::testkit::{linked_worktree, opted_in};
 use crate::librarian::tools::testfixture::{
     break_derived_index, derived_ctx, id_at, plain, BROKEN_INDEX_REFUSAL,
@@ -70,27 +70,11 @@ fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap()
 }
 
-fn count(ctx: &ToolContext, table: &str) -> i64 {
-    ctx.catalog
-        .lock()
-        .conn
-        .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
-        .unwrap()
-}
-
-/// An opted-in checkout holding `files`, and a session in it whose old catalog is empty.
+/// An opted-in checkout holding `files`, and a session in it.
 fn derived(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolContext) {
     let (tmp, root) = opted_in(files);
     let ctx = derived_ctx(plain(&root), &[]);
     (tmp, root, ctx)
-}
-
-/// The row the old indexer makes for the file `rel` under `root`, with its slug; its id.
-fn index_row(cat: &Catalog, root: &Path, rel: &str) -> String {
-    let row = super::testfixture::indexed_row(root, rel);
-    artifact::insert_new(cat, &row).unwrap();
-    artifact::ensure_slug(&cat.conn, &row.id).unwrap();
-    row.id
 }
 
 /// No text names `reindex` or any of `paths`.
@@ -129,14 +113,12 @@ fn make_writable(path: &Path) {
     std::fs::set_permissions(path, perms).unwrap();
 }
 
-/// E8-1a: an event with a text twin writes the section and no row, also where the checkout's
-/// old-catalog rows are kept (an umbrella with a member that has not opted in). The default parent
-/// is the newest event of the document in the derived index (`query::events_of`), an explicit
-/// `parent_event_id` wins, and the answer has `ANSWER_KEYS`.
-// mutation: write the old row of the document again, or take the default parent from the old
-// catalog's events.
+/// E8-1a: an event with a text twin writes the section, also in an umbrella with a member that has
+/// not opted in. The default parent is the newest event of the document in the derived index
+/// (`query::events_of`), an explicit `parent_event_id` wins, and the answer has `ANSWER_KEYS`.
+// mutation: take the default parent from anything but the document's events in the index.
 #[tokio::test]
-async fn an_event_with_a_twin_records_no_old_row_and_answers_the_parent_from_the_index() {
+async fn an_event_with_a_twin_writes_the_section_and_answers_the_parent_from_the_index() {
     let (_tmp, root, ctx) = super::testfixture::mixed_umbrella(&[(NOTES, NOTES_TEXT)]);
 
     let first = event(&ctx, "notes", note("first")).await.unwrap();
@@ -163,15 +145,12 @@ async fn an_event_with_a_twin_records_no_old_row_and_answers_the_parent_from_the
     assert_eq!(third["parent_event_id"], first["event_id"], "{third}");
 
     assert_eq!(read(&root.join(NOTES)).matches("<!-- event ").count(), 3);
-    assert_eq!(count(&ctx, "artifact"), 0, "no row for the document");
-    assert_eq!(count(&ctx, "events"), 0);
 }
 
 /// R2 (E8-1a): an event whose text twin would be skipped is refused before any byte is written,
 /// naming the document by its `rel_path`: a kind with no twin (`status_change`, `field_patch`,
 /// `superseded_by`) and a document that code or a harness reads (`CLAUDE.md`, a dot directory). The
-/// files stay as they were, and the old catalog of a checkout whose old-catalog rows are kept gets
-/// no `artifact` and no `events` row.
+/// files stay as they were.
 // mutation: record the event and skip the twin again, or judge the kind after the file is written.
 #[tokio::test]
 async fn an_event_whose_twin_would_be_skipped_is_refused_naming_the_document_and_writes_nothing() {
@@ -245,15 +224,11 @@ async fn an_event_whose_twin_would_be_skipped_is_refused_naming_the_document_and
     for (rel, text) in files {
         assert_eq!(read(&root.join(rel)), text, "{rel}: no byte changed");
     }
-    assert_eq!(count(&ctx, "artifact"), 0);
-    assert_eq!(count(&ctx, "events"), 0);
 }
 
-/// `also_mutates` targets are named by `[[key]]` in the section, and no document gets a row, on a
-/// checkout whose old-catalog rows are kept.
-// mutation: write the old row of each target again.
+/// `also_mutates` targets are named by `[[key]]` in the section.
 #[tokio::test]
-async fn also_mutates_keys_are_written_as_forms_and_no_target_gets_a_row() {
+async fn also_mutates_keys_are_written_as_forms() {
     use crate::librarian::text::event_text::parse_event_sections;
     let (_tmp, root, ctx) =
         super::testfixture::mixed_umbrella(&[(PLAN, PLAN_TEXT), (A, A_TEXT), (B, B_TEXT)]);
@@ -265,7 +240,6 @@ async fn also_mutates_keys_are_written_as_forms_and_no_target_gets_a_row() {
     assert_eq!(out["text_twin"], json!("written"), "{out}");
     let sections = parse_event_sections(&read(&root.join(PLAN)));
     assert_eq!(sections[0].mutates, ["[[a]]", "[[b]]"]);
-    assert_eq!(count(&ctx, "artifact"), 0, "no row for any of the three");
 }
 
 /// R10, R3, I-1: a note on a single-writer document writes its text twin into the session's own
@@ -282,15 +256,10 @@ async fn a_note_on_a_single_writer_document_writes_the_twin_in_the_session_check
         text.contains("## Events") && text.contains(out["event_id"].as_str().unwrap()),
         "{text}"
     );
-    assert_eq!(count(&ctx, "artifact"), 0, "no row is written");
 
-    // A linked worktree whose main checkout has a row for the document.
+    // A linked worktree.
     let (_wtmp, main, wt, project) = linked_worktree(&[(NOTES, NOTES_TEXT)]);
-    let main_id = id_at(&main, NOTES);
-    let main_row = crate::librarian::preview::row::TestArtifactRowBuilder::new(&main_id)
-        .with_abs_path(main.join(NOTES))
-        .build();
-    let wctx = derived_ctx(project, std::slice::from_ref(&main_row));
+    let wctx = derived_ctx(project, &[]);
     let main_before = std::fs::read(main.join(NOTES)).unwrap();
 
     let out = event(&wctx, "notes", note("in the worktree"))
@@ -311,9 +280,8 @@ async fn a_note_on_a_single_writer_document_writes_the_twin_in_the_session_check
 }
 
 /// I-8, N-1, R2: a `status_change`, or a `field_patch` of `title`, on a lifecycle entry is refused
-/// before anything is written (a kind with no text twin), whether or not any checkout has a row for
-/// it: in the main checkout (no row), and in a worktree whose main checkout has one (no
-/// `worktree_fork` event, no `worktree_of` link).
+/// before anything is written (a kind with no text twin), in the main checkout and in a worktree:
+/// neither copy of the file changes.
 #[tokio::test]
 async fn a_status_change_on_an_entry_is_refused() {
     let calls = [
@@ -334,25 +302,18 @@ async fn a_status_change_on_an_entry_is_refused() {
         refused(&refusal(event(&ctx, ENTRY_KEY, call.clone()).await));
     }
     assert_eq!(read(&root.join(ENTRY)), ENTRY_TEXT);
-    assert_eq!(count(&ctx, "artifact"), 0);
 
     let (_wtmp, main, wt, project) = linked_worktree(&[(ENTRY, ENTRY_TEXT)]);
-    let main_row =
-        crate::librarian::preview::row::TestArtifactRowBuilder::new(&id_at(&main, ENTRY))
-            .with_abs_path(main.join(ENTRY))
-            .build();
-    let wctx = derived_ctx(project, std::slice::from_ref(&main_row));
+    let wctx = derived_ctx(project, &[]);
     for call in &calls {
         refused(&refusal(event(&wctx, ENTRY_KEY, call.clone()).await));
     }
     assert_eq!(read(&wt.join(ENTRY)), ENTRY_TEXT);
     assert_eq!(read(&main.join(ENTRY)), ENTRY_TEXT);
-    assert_eq!(count(&wctx, "events"), 0);
-    assert_eq!(count(&wctx, "artifact_link"), 0);
 }
 
 /// E7b-1 R3: a note on a ledger (flagged or not) is refused before any write: the file keeps its
-/// bytes, no event row and no `artifact` row is made, and the refusal names the document and why.
+/// bytes, and the refusal names the document and why.
 #[tokio::test]
 async fn a_note_on_a_ledger_is_refused_and_writes_nothing() {
     let (_tmp, root, ctx) = derived(&[(LEDGER, LEDGER_TEXT)]);
@@ -363,8 +324,6 @@ async fn a_note_on_a_ledger_is_refused_and_writes_nothing() {
     assert!(msg.contains("a ledger"), "{msg}");
     assert!(msg.contains("codescout box <key> add"), "{msg}");
     assert_eq!(read(&root.join(LEDGER)), LEDGER_TEXT);
-    assert_eq!(count(&ctx, "events"), 0);
-    assert_eq!(count(&ctx, "artifact"), 0, "no row was ensured");
     assert_names_no_path(&[msg], &[&root]);
 }
 
@@ -380,8 +339,6 @@ async fn a_note_on_a_collection_index_is_refused_and_writes_nothing() {
     assert!(msg.contains(&format!("`{INDEX}`")), "{msg}");
     assert!(msg.contains("a collection index"), "{msg}");
     assert_eq!(read(&root.join(INDEX)), INDEX_TEXT);
-    assert_eq!(count(&ctx, "events"), 0);
-    assert_eq!(count(&ctx, "artifact"), 0, "no row was ensured");
 }
 
 /// A document whose frontmatter does not parse is not a home: the note is refused, as a recoverable
@@ -404,22 +361,19 @@ async fn a_note_on_a_document_whose_frontmatter_does_not_parse_is_refused_and_wr
     assert!(msg.contains("frontmatter does not parse"), "{msg}");
     assert!(msg.contains("fix the frontmatter of"), "{msg}");
     assert_eq!(read(&root.join(BROKEN)), BROKEN_TEXT);
-    assert_eq!(count(&ctx, "events"), 0);
-    assert_eq!(count(&ctx, "artifact"), 0, "no row was ensured");
 }
 
-/// H1: an `also_mutates` hex id of a document only the old catalog holds (outside the key space)
-/// is refused with the one hex refusal, before the twin is judged: nothing is written.
+/// H1: an `also_mutates` hex id of a file the key space keeps out of the index is refused with the
+/// one hex refusal, before the twin is judged: nothing is written.
 #[tokio::test]
-async fn an_also_mutates_id_only_the_old_catalog_holds_is_refused() {
+async fn an_also_mutates_id_of_a_file_the_key_space_keeps_out_is_refused() {
     let (_tmp, root) = opted_in(&[
         (".codescout/key-space.toml", "exclude = [\"contrib\"]\n"),
         ("contrib/vendor.md", "# Vendor\n"),
         (NOTES, NOTES_TEXT),
     ]);
     let ctx = derived_ctx(plain(&root), &[]);
-    let vendor = index_row(&ctx.catalog.lock(), &root, "contrib/vendor.md");
-    let artifacts = count(&ctx, "artifact");
+    let vendor = id_at(&root, "contrib/vendor.md");
     let mut ev = note("touches vendor");
     ev["also_mutates"] = json!([vendor]);
 
@@ -430,8 +384,6 @@ async fn an_also_mutates_id_only_the_old_catalog_holds_is_refused() {
         crate::librarian::tools::doc_ref::hex_refusal("event.also_mutates[0]").message
     );
     assert_eq!(read(&root.join(NOTES)), NOTES_TEXT);
-    assert_eq!(count(&ctx, "events"), 0);
-    assert_eq!(count(&ctx, "artifact"), artifacts, "no row was ensured");
 }
 
 /// H1: a 16-hex id is refused in `event.also_mutates` and in `id` alike, with the one hex refusal
@@ -506,28 +458,20 @@ async fn a_note_on_a_ledger_that_code_reads_is_refused_not_skipped() {
         "{msg}"
     );
     assert_eq!(read(&root.join(REL)), LEDGER_TEXT);
-    assert_eq!(count(&ctx, "events"), 0);
-    assert_eq!(count(&ctx, "artifact"), 0);
 }
 
-/// Review Focus 3: a refused note in a linked worktree, for a document the main checkout has a row
-/// for, forks nothing: no `worktree_fork` event, no file change.
+/// Review Focus 3: a refused note in a linked worktree forks nothing: no file changes, in the
+/// worktree or in the main checkout.
 #[tokio::test]
 async fn a_refused_note_in_a_linked_worktree_forks_nothing() {
     let (_wtmp, main, wt, project) = linked_worktree(&[(LEDGER, LEDGER_TEXT)]);
-    let main_row =
-        crate::librarian::preview::row::TestArtifactRowBuilder::new(&id_at(&main, LEDGER))
-            .with_abs_path(main.join(LEDGER))
-            .build();
-    let wctx = derived_ctx(project, std::slice::from_ref(&main_row));
+    let wctx = derived_ctx(project, &[]);
 
     let msg = refusal(event(&wctx, "log", note("x")).await);
 
     assert!(msg.contains("a ledger"), "{msg}");
     assert_eq!(read(&wt.join(LEDGER)), LEDGER_TEXT);
     assert_eq!(read(&main.join(LEDGER)), LEDGER_TEXT);
-    assert_eq!(count(&wctx, "events"), 0);
-    assert_eq!(count(&wctx, "artifact_link"), 0);
 }
 
 /// O2, R2: a note on a document that code or a harness reads by its content (a dot directory, a root
@@ -559,7 +503,6 @@ async fn a_note_on_a_document_a_harness_reads_is_refused_and_writes_nothing() {
                 "{rel}: {msg}"
             );
             assert_eq!(read(&root.join(rel)), plain_text, "{rel}");
-            assert_eq!(count(&ctx, "artifact"), 0, "{rel}: no row");
         } else {
             let out = event(&ctx, key.as_str(), note("a thought")).await.unwrap();
             assert_eq!(out["text_twin"], json!("written"), "{rel}: {out}");
@@ -596,7 +539,6 @@ async fn a_note_on_a_file_an_include_str_names_is_refused_and_writes_nothing() {
                 "{key}: {msg}"
             );
             assert_eq!(read(&root.join(&rel)), text, "{key}");
-            assert_eq!(count(&ctx, "artifact"), 0, "{key}: no row");
         } else {
             let out = event(&ctx, key, note("a thought")).await.unwrap();
             assert_eq!(out["text_twin"], json!("written"), "{key}: {out}");
@@ -668,10 +610,7 @@ async fn event_create_on_a_box_entry_writes_an_event_section() {
 #[tokio::test]
 async fn a_note_in_a_worktree_chains_off_the_worktrees_own_events() {
     let (_tmp, main, wt, project) = linked_worktree(&[(PLAN, PLAN_TEXT)]);
-    let main_row = crate::librarian::preview::row::TestArtifactRowBuilder::new(&id_at(&main, PLAN))
-        .with_abs_path(main.join(PLAN))
-        .build();
-    let ctx = derived_ctx(project, std::slice::from_ref(&main_row));
+    let ctx = derived_ctx(project, &[]);
     let main_before = std::fs::read(main.join(PLAN)).unwrap();
 
     let first = event(&ctx, "plan", note("first from the worktree"))
@@ -708,8 +647,6 @@ async fn a_broken_index_refuses_and_writes_nothing() {
     }
     assert_eq!(read(&root.join(PLAN)), PLAN_TEXT);
     assert_eq!(read(&root.join(NOTES)), NOTES_TEXT);
-    assert_eq!(count(&ctx, "artifact"), 0);
-    assert_eq!(count(&ctx, "events"), 0);
 }
 
 /// E4a-R10: no refusal names an absolute path or `reindex`.
@@ -761,13 +698,9 @@ async fn refusals_name_no_absolute_path() {
     // A broken index.
     break_derived_index(&root);
     texts.push(refusal(event(&ctx, "plan", note("x")).await));
-    // An entry from a worktree whose main checkout has a row for it.
+    // An entry from a worktree.
     let (wt_tmp, main, wt, project) = linked_worktree(&[(ENTRY, ENTRY_TEXT)]);
-    let main_row =
-        crate::librarian::preview::row::TestArtifactRowBuilder::new(&id_at(&main, ENTRY))
-            .with_abs_path(main.join(ENTRY))
-            .build();
-    let wctx = derived_ctx(project, std::slice::from_ref(&main_row));
+    let wctx = derived_ctx(project, &[]);
     texts.push(refusal(
         event(
             &wctx,
@@ -781,15 +714,10 @@ async fn refusals_name_no_absolute_path() {
     assert_names_no_path(&texts, &[tmp.path(), &root, wt_tmp.path(), &main, &wt]);
 }
 
-/// A context over `root` that reads its derived index, the old catalog holding the row the old
-/// indexer makes for each of `rows`. [`derived_ctx`] insists on an opted-in checkout; the guard
-/// tests below need one that has not opted in.
-fn ctx_with_rows(root: &Path, rows: &[&str]) -> ToolContext {
-    let cat = Catalog::open_in_memory().unwrap();
-    for rel in rows {
-        index_row(&cat, root, rel);
-    }
-    TestToolContextBuilder::new(cat)
+/// A context over `root` that reads its derived index. [`derived_ctx`] insists on an opted-in
+/// checkout; the guard tests below need one that has not opted in.
+fn ctx_at(root: &Path) -> ToolContext {
+    TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
         .with_root(crate::librarian::workspace::Root {
             name: "r".into(),
             path: root.to_path_buf(),
@@ -815,9 +743,7 @@ fn assert_guard_refusals(messages: &[String], root: &Path) {
 
 /// R1 (E7c-1): an event in a checkout that has not opted in is refused with the line to commit,
 /// before any change, whichever way the call names the document and whatever it asks (a note with
-/// `also_mutates`, a `superseded_by`, a `status_change`): the files' bytes are as they were, and the
-/// old catalog's `events`, `event_edges` and `artifact_link` tables stay empty. The old catalog
-/// holds a row for each document, so a write that ran anyway would have found it.
+/// `also_mutates`, a `superseded_by`, a `status_change`): the files' bytes are as they were.
 #[tokio::test]
 async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_nothing() {
     let tmp = tempfile::tempdir().unwrap();
@@ -826,10 +752,9 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
         &root,
         &[(PLAN, PLAN_TEXT), (A, A_TEXT), (NOTES, NOTES_TEXT)],
     );
-    let ctx = ctx_with_rows(&root, &[PLAN, A, NOTES]);
+    let ctx = ctx_at(&root);
     let (plan, a) = (id_at(&root, PLAN), id_at(&root, A));
     let files_before = [PLAN, A, NOTES].map(|rel| std::fs::read(root.join(rel)).unwrap());
-    assert_eq!(count(&ctx, "artifact"), 3, "precondition: the old rows");
 
     let mut with_mutates = note("touches one");
     with_mutates["also_mutates"] = json!([a]);
@@ -860,9 +785,6 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
 
     let files_after = [PLAN, A, NOTES].map(|rel| std::fs::read(root.join(rel)).unwrap());
     assert_eq!(files_after, files_before);
-    for table in ["events", "event_edges", "artifact_link"] {
-        assert_eq!(count(&ctx, table), 0, "{table}");
-    }
 }
 
 /// A checkout whose derived catalog git ignores only through `.git/info/exclude` has not opted in
@@ -876,7 +798,7 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
         (PLAN, PLAN_TEXT),
         (NOTES, NOTES_TEXT),
     ]);
-    let ctx = ctx_with_rows(&root, &[]);
+    let ctx = ctx_at(&root);
     let files_before = [PLAN, NOTES].map(|rel| std::fs::read(root.join(rel)).unwrap());
 
     let mut messages = Vec::new();
@@ -893,7 +815,6 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
 
     let files_after = [PLAN, NOTES].map(|rel| std::fs::read(root.join(rel)).unwrap());
     assert_eq!(files_after, files_before);
-    assert_eq!(count(&ctx, "events"), 0);
 }
 
 /// R1 (E7c-1): a call with no project is refused with its own text, before any change.
@@ -910,16 +831,13 @@ async fn a_write_with_no_project_is_refused() {
     );
 
     assert!(msg.contains("no project is active"), "{msg}");
-    assert_eq!(count(&ctx, "events"), 0);
-    assert_eq!(count(&ctx, "artifact"), 0);
 }
 
-/// H1: a hex id of a document only the old catalog holds (a file the key space keeps out of the
-/// index) is refused with the one hex refusal, and no row, event, edge or fork appears: here the
-/// `id` (an `also_mutates` item is pinned by
-/// `an_also_mutates_id_only_the_old_catalog_holds_is_refused`).
+/// H1: the hex id of a file the key space keeps out of the index is refused with the one hex
+/// refusal, and no file changes: here the `id` (an `also_mutates` item is pinned by
+/// `an_also_mutates_id_of_a_file_the_key_space_keeps_out_is_refused`).
 #[tokio::test]
-async fn a_hex_id_only_the_old_catalog_holds_is_refused_as_the_document() {
+async fn a_hex_id_of_a_file_the_key_space_keeps_out_is_refused_as_the_document() {
     const VENDOR: &str = "contrib/vendor.md";
     let vendor_text = "---\nkind: spec\ntitle: Vendor\nstatus: active\n---\n\n# Vendor\n";
     let (_tmp, root) = opted_in(&[
@@ -928,7 +846,7 @@ async fn a_hex_id_only_the_old_catalog_holds_is_refused_as_the_document() {
         (PLAN, PLAN_TEXT),
     ]);
     let ctx = derived_ctx(plain(&root), &[]);
-    let vendor = index_row(&ctx.catalog.lock(), &root, VENDOR);
+    let vendor = id_at(&root, VENDOR);
 
     let msg = refusal(event(&ctx, vendor.as_str(), note("by id")).await);
     assert_eq!(
@@ -938,18 +856,14 @@ async fn a_hex_id_only_the_old_catalog_holds_is_refused_as_the_document() {
 
     assert_eq!(read(&root.join(VENDOR)), vendor_text);
     assert_eq!(read(&root.join(PLAN)), PLAN_TEXT);
-    for table in ["events", "event_edges", "artifact_link"] {
-        assert_eq!(count(&ctx, table), 0, "{table}");
-    }
 }
 
-// ---- the behaviours every event shares: rows, edges, observations, the text twin ----
+// ---- the behaviours every event shares: edges, observations, the text twin ----
 
 /// R5: an `intent` of the same document is resolved by a `verdict`, and only once; the verdict's
 /// section carries its `resolves` id and chains off the intent's. A target that is no intent is
-/// refused. On a checkout whose old-catalog rows are kept the calls write no row.
-// mutation: read the intent's events from the old catalog, or leave out the `already resolved`
-// check.
+/// refused. The checkout is in an umbrella with a member that has not opted in.
+// mutation: leave out the `already resolved` check.
 #[tokio::test]
 async fn a_verdict_intent_in_the_same_document_resolves() {
     use crate::librarian::text::event_text::parse_event_sections;
@@ -1013,7 +927,6 @@ async fn a_verdict_intent_in_the_same_document_resolves() {
         msg.contains(&format!("target event {note_id} is kind=note, not intent")),
         "{msg}"
     );
-    assert_eq!(count(&ctx, "artifact"), 0, "no row for the document");
 }
 
 /// R5: an intent of another document is not found: the check reads the events of the target
@@ -1139,7 +1052,6 @@ async fn two_notes_keep_one_events_heading_and_call_order() {
     );
     assert_eq!(sections[1].payload, json!({"text": "second"}));
     assert_eq!(sections[1].parent.as_deref(), first["event_id"].as_str());
-    assert_eq!(count(&ctx, "artifact"), 0, "no row describes the bytes");
 }
 
 /// The source's payload is stored in the `sources` row; the section keeps it too, or after the rows
@@ -1209,7 +1121,6 @@ async fn a_source_uri_that_is_a_machine_path_is_refused_and_nothing_is_written()
             "{uri}: nothing is written"
         );
     }
-    assert_eq!(count(&ctx, "events"), 0);
     for uri in [
         "https://example.org/a",
         "gh:owner/repo#12",
@@ -1225,11 +1136,11 @@ async fn a_source_uri_that_is_a_machine_path_is_refused_and_nothing_is_written()
 }
 
 /// A document whose file the user cannot write: the I/O error of the write door reaches the caller
-/// by the document's `rel_path`, no row is recorded, the document keeps its bytes, and the error
-/// does not say it may be cut.
+/// by the document's `rel_path`, the document keeps its bytes, and the error does not say it may be
+/// cut.
 #[cfg(unix)]
 #[tokio::test]
-async fn a_failed_io_write_leaves_the_document_unchanged_and_records_no_row() {
+async fn a_failed_io_write_leaves_the_document_unchanged() {
     let (tmp, root, ctx) = derived(&[(PLAN, PLAN_TEXT)]);
     // A user a read-only file does not bind (root) cannot set this case up.
     if !make_read_only(&root.join(PLAN)) {
@@ -1249,7 +1160,6 @@ async fn a_failed_io_write_leaves_the_document_unchanged_and_records_no_row() {
     assert!(shown.contains("Permission denied"), "{shown}");
     assert!(!shown.contains("partly written"), "{shown}");
     assert_names_no_path(&[shown], &[tmp.path(), &root]);
-    assert_eq!(count(&ctx, "events"), 0, "no row remains");
     assert_eq!(read(&root.join(PLAN)), PLAN_TEXT);
 }
 
@@ -1264,7 +1174,6 @@ async fn an_unreadable_insertion_point_refuses_the_call_and_records_nothing() {
 
     assert!(msg.contains("nothing was added"), "{msg}");
     assert_eq!(read(&root.join(NOTES)), fenced);
-    assert_eq!(count(&ctx, "events"), 0);
 }
 
 /// A target of `also_mutates` is written into the section as its `[[key]]`, never as a path.
@@ -1288,9 +1197,9 @@ async fn a_mutates_target_is_written_into_the_section_as_its_key() {
 }
 
 /// A note in a linked worktree is judged on the file it is written into, the worktree's own copy:
-/// a copy that is a ledger refuses the note and forks nothing (no shadow row, event or lineage
-/// link), although the main checkout's file is a plain document; a copy that is a plain document
-/// takes it, although the main checkout's file is a ledger, and the main checkout's file stays.
+/// a copy that is a ledger refuses the note and changes no file, although the main checkout's file
+/// is a plain document; a copy that is a plain document takes it, although the main checkout's file
+/// is a ledger, and the main checkout's file stays.
 #[tokio::test]
 async fn a_note_in_a_linked_worktree_is_judged_on_the_worktrees_own_copy() {
     let ledger =
@@ -1298,11 +1207,7 @@ async fn a_note_in_a_linked_worktree_is_judged_on_the_worktrees_own_copy() {
 
     let (_tmp, main, wt, project) = linked_worktree(&[(NOTES, NOTES_TEXT)]);
     std::fs::write(wt.join(NOTES), ledger).unwrap();
-    let main_row =
-        crate::librarian::preview::row::TestArtifactRowBuilder::new(&id_at(&main, NOTES))
-            .with_abs_path(main.join(NOTES))
-            .build();
-    let ctx = derived_ctx(project, std::slice::from_ref(&main_row));
+    let ctx = derived_ctx(project, &[]);
     let msg = refusal(event(&ctx, "notes", note("x")).await);
     assert!(
         msg.contains("a ledger") && msg.contains("docs/notes.md"),
@@ -1313,11 +1218,7 @@ async fn a_note_in_a_linked_worktree_is_judged_on_the_worktrees_own_copy() {
 
     let (_tmp2, main2, wt2, project2) = linked_worktree(&[(NOTES, ledger)]);
     std::fs::write(wt2.join(NOTES), NOTES_TEXT).unwrap();
-    let main_row2 =
-        crate::librarian::preview::row::TestArtifactRowBuilder::new(&id_at(&main2, NOTES))
-            .with_abs_path(main2.join(NOTES))
-            .build();
-    let ctx2 = derived_ctx(project2, std::slice::from_ref(&main_row2));
+    let ctx2 = derived_ctx(project2, &[]);
     let out = event(&ctx2, "notes", note("x")).await.unwrap();
     assert_eq!(out["text_twin"], "written", "{out}");
     assert!(read(&wt2.join(NOTES)).contains("## Events"));
@@ -1331,11 +1232,11 @@ async fn a_note_in_a_linked_worktree_is_judged_on_the_worktrees_own_copy() {
 async fn a_note_on_a_document_only_the_main_checkout_has_is_refused_and_forks_nothing() {
     let (_tmp, main, wt, project) = linked_worktree(&[(PLAN, PLAN_TEXT)]);
     std::fs::write(main.join(A), A_TEXT).unwrap();
-    let main_row = super::testfixture::indexed_row(&main, A);
-    let ctx = derived_ctx(project, std::slice::from_ref(&main_row));
+    let main_id = id_at(&main, A);
+    let ctx = derived_ctx(project, &[]);
 
     let by_key = refusal(event(&ctx, "a", note("x")).await);
-    let by_id = refusal(event(&ctx, &main_row.id, note("x")).await);
+    let by_id = refusal(event(&ctx, &main_id, note("x")).await);
 
     assert!(by_key.starts_with("`id`: "), "{by_key}");
     assert_eq!(
@@ -1344,27 +1245,4 @@ async fn a_note_on_a_document_only_the_main_checkout_has_is_refused_and_forks_no
     );
     assert!(!wt.join(A).exists(), "no file in the worktree");
     assert_eq!(read(&main.join(A)), A_TEXT);
-}
-
-/// A worktree write makes no row for any document it names, whether or not the main checkout has a
-/// row for it: no fork, no `worktree_fork` event, no `worktree_of` link. The main checkout's row
-/// stays as it was.
-#[tokio::test]
-async fn a_worktree_event_writes_no_row_for_any_document_it_names() {
-    let (_tmp, main, wt, project) = linked_worktree(&[(PLAN, PLAN_TEXT), (A, A_TEXT)]);
-    let main_id = id_at(&main, PLAN);
-    let main_row = crate::librarian::preview::row::TestArtifactRowBuilder::new(&main_id)
-        .with_abs_path(main.join(PLAN))
-        .build();
-    let ctx = derived_ctx(project, std::slice::from_ref(&main_row));
-    let mut ev = note("touches a");
-    ev["also_mutates"] = json!(["a"]);
-
-    let out = event(&ctx, "plan", ev).await.unwrap();
-
-    assert_eq!(out["text_twin"], json!("written"), "{out}");
-    assert!(read(&wt.join(PLAN)).contains("[[a]]"));
-    assert_eq!(count(&ctx, "artifact"), 1, "only the seeded main row");
-    assert_eq!(count(&ctx, "events"), 0, "no event, no worktree_fork");
-    assert_eq!(count(&ctx, "artifact_link"), 0, "no `worktree_of` link");
 }

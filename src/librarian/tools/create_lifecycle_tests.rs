@@ -66,8 +66,7 @@ fn checkout(files: &[(&str, &str)]) -> TempDir {
     tmp
 }
 
-/// The session in the opted-in checkout `root`, reading its derived index. A create writes no
-/// old-catalog row.
+/// The session in the opted-in checkout `root`, reading its derived index.
 fn mk_ctx(root: &Path) -> ToolContext {
     derived_ctx(plain(root), &[])
 }
@@ -84,14 +83,6 @@ fn mk_ctx_below(root: &Path, sub: &Path) -> ToolContext {
     )
 }
 
-fn artifact_count(ctx: &ToolContext) -> i64 {
-    ctx.catalog
-        .lock()
-        .conn
-        .query_row("SELECT count(*) FROM artifact", [], |r| r.get(0))
-        .unwrap()
-}
-
 /// The files directly in the collection folder, sorted.
 fn collection_files(root: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(root.join(DIR))
@@ -102,10 +93,9 @@ fn collection_files(root: &Path) -> Vec<String> {
     names
 }
 
-/// The call nothing may have written for: the readme alone in the folder, and no row.
-fn assert_nothing_written(root: &Path, ctx: &ToolContext) {
+/// The call nothing may have written for: the readme alone in the folder.
+fn assert_nothing_written(root: &Path) {
     assert_eq!(collection_files(root), ["readme.md"]);
-    assert_eq!(artifact_count(ctx), 0);
 }
 
 fn pick_x(extra: Value) -> Value {
@@ -142,21 +132,16 @@ async fn creates_an_entry_from_the_schema_and_template() {
     assert_eq!(fm.title.as_deref(), Some("Pick X"));
     assert_eq!(fm.extra.get("entry_kind"), Some(&json!("decision")));
     assert_eq!(body.trim(), TEMPLATE);
-
-    assert_eq!(artifact_count(&ctx), 0, "the create writes no row");
 }
 
-/// E8-1a: where the checkout's old-catalog rows are kept (an umbrella with a member that has not
-/// opted in), an entry create still writes the file alone.
-// mutation: write the old row of the new entry where rows are kept.
+/// E8-1a: in an umbrella with a member that has not opted in, an entry create writes the file.
 #[tokio::test]
-async fn an_entry_create_where_rows_are_kept_writes_no_row() {
+async fn an_entry_create_in_a_mixed_umbrella_writes_the_file() {
     let (_tmp, root, ctx) = super::testfixture::mixed_umbrella(&[(README, &ledger())]);
 
     call(&ctx, pick_x(json!({}))).await.unwrap();
 
     assert!(root.join(pick_x_rel()).is_file());
-    assert_eq!(artifact_count(&ctx), 0, "the create writes no row");
 }
 
 // mutation: read `collection` as a bare key only, or let a bare name two boxes hold take one box.
@@ -167,7 +152,7 @@ async fn collection_takes_an_address_and_refuses_a_bare_name_two_boxes_hold() {
     let mut args = pick_x(json!({}));
     let why = refusal(&ctx, args.clone()).await;
     assert!(why.contains("d/d") && why.contains("e/d"), "{why}");
-    assert_nothing_written(tmp.path(), &ctx);
+    assert_nothing_written(tmp.path());
     args["collection"] = json!("d/d");
     let v = call(&ctx, args).await.unwrap();
     assert_eq!(v["rel_path"], pick_x_rel(), "{v}");
@@ -179,8 +164,7 @@ async fn collection_takes_an_address_and_refuses_a_bare_name_two_boxes_hold() {
 }
 
 /// The entry's result names it by `{collection, key, rel_path}` (E4c2-R6), with no `abs_path` and,
-/// no `id` (K3). No old-catalog row is
-/// written ([`creates_an_entry_from_the_schema_and_template`] has the row).
+/// no `id` (K3).
 #[tokio::test]
 async fn a_lifecycle_entry_create_on_the_derived_path_names_no_id() {
     use crate::librarian::derived::testkit::opted_in;
@@ -204,7 +188,6 @@ async fn a_lifecycle_entry_create_on_the_derived_path_names_no_id() {
     assert_eq!(fm.kind.as_deref(), Some("entry"));
     assert_eq!(fm.status.as_deref(), Some("open"), "the initial_status");
     assert_eq!(body.trim(), TEMPLATE);
-    assert_eq!(artifact_count(&ctx), 0, "a create writes no row");
 }
 /// A lifecycle create into a folder git ignores: nothing refuses it (`load_collection` walks the
 /// folder, `check_key` compares listed paths only), and the new file is not listed, so its key
@@ -263,7 +246,7 @@ async fn rel_path_and_collection_together_are_refused() {
     let text = refusal(&ctx, args.clone()).await;
     assert!(text.contains("rel_path"), "{text}");
     assert_eq!(text.matches("; ").count(), 1, "{text}");
-    assert_nothing_written(tmp.path(), &ctx);
+    assert_nothing_written(tmp.path());
 
     args["action"] = json!("create");
     let text = format!("{:#}", preflight(&args).unwrap_err());
@@ -280,7 +263,7 @@ async fn kind_collection_and_collection_together_are_refused() {
     let text = refusal(&ctx, args.clone()).await;
     assert!(text.contains("\"collection\""), "{text}");
     assert_eq!(text.matches("; ").count(), 1, "{text}");
-    assert_nothing_written(tmp.path(), &ctx);
+    assert_nothing_written(tmp.path());
     args["action"] = json!("create");
     assert!(preflight(&args).is_err());
 }
@@ -302,7 +285,7 @@ async fn kind_collection_with_collection_and_rel_path_names_the_working_shape() 
     assert!(text.contains("rel_path="), "{text}");
     assert!(!text.contains("remove rel_path"), "{text}");
     assert_eq!(text.matches("; ").count(), 1, "{text}");
-    assert_nothing_written(tmp.path(), &ctx);
+    assert_nothing_written(tmp.path());
 }
 
 /// A new collection whose readme key is the key of an old box readme: the refusal names that
@@ -357,7 +340,7 @@ async fn a_past_revisit_by_is_refused() {
 
     assert!(text.contains("is before today"), "{text}");
     assert_eq!(text.matches("; ").count(), 1, "{text}");
-    assert_nothing_written(tmp.path(), &ctx);
+    assert_nothing_written(tmp.path());
 }
 
 /// The second call is refused by the key check (the first file is listed), and, with the key
@@ -380,7 +363,6 @@ async fn a_second_create_of_the_same_title_on_the_same_day_is_refused_and_leaves
     assert!(ignored.contains("path exists"), "{ignored}");
 
     assert_eq!(std::fs::read(&full).unwrap(), bytes);
-    assert_eq!(artifact_count(&ctx), 0);
 }
 
 #[tokio::test]
@@ -394,7 +376,7 @@ async fn a_key_equal_to_a_docs_issues_stem_is_refused() {
     assert!(text.contains(&issue), "names the other path: {text}");
     assert!(text.contains(&pick_x_rel()), "names the new path: {text}");
     assert_eq!(text.matches("; ").count(), 1, "{text}");
-    assert_nothing_written(tmp.path(), &ctx);
+    assert_nothing_written(tmp.path());
 }
 
 #[tokio::test]
@@ -409,12 +391,12 @@ async fn a_key_equal_to_another_collections_readme_folder_is_refused() {
 
     assert!(text.contains(other), "names the other path: {text}");
     assert!(text.contains(&format!("{DIR}/pick-x.md")), "{text}");
-    assert_nothing_written(tmp.path(), &ctx);
+    assert_nothing_written(tmp.path());
 }
 
 #[cfg(unix)]
 #[tokio::test]
-async fn a_failed_file_write_leaves_no_row() {
+async fn a_failed_file_write_leaves_no_file() {
     use std::os::unix::fs::PermissionsExt;
     let tmp = checkout(&[(README, &ledger())]);
     let ctx = mk_ctx(tmp.path());
@@ -435,7 +417,7 @@ async fn a_failed_file_write_leaves_no_row() {
         format!("{err:#}").contains(&pick_x_key()),
         "names the file: {err:#}"
     );
-    assert_nothing_written(tmp.path(), &ctx);
+    assert_nothing_written(tmp.path());
 }
 
 #[tokio::test]
@@ -457,7 +439,7 @@ async fn owners_topic_time_scope_and_augment_are_refused_in_entry_mode() {
         let pre = format!("{:#}", preflight(&args).unwrap_err());
         assert_eq!(pre, text, "preflight gives the same refusal");
     }
-    assert_nothing_written(tmp.path(), &ctx);
+    assert_nothing_written(tmp.path());
 }
 
 /// A malformed entry call is refused by `preflight`, which runs before the call resolves,
@@ -505,7 +487,7 @@ async fn an_unknown_collection_names_the_remedy() {
         text.contains("pass the address or the name of an existing collection"),
         "{text}"
     );
-    assert_nothing_written(tmp.path(), &ctx);
+    assert_nothing_written(tmp.path());
 }
 
 #[tokio::test]
@@ -522,7 +504,7 @@ async fn a_requirements_toml_rule_is_enforced_on_entry_create() {
     let text = refusal(&ctx, pick_x(json!({}))).await;
 
     assert!(text.contains("## Decision"), "{text}");
-    assert_nothing_written(tmp.path(), &ctx);
+    assert_nothing_written(tmp.path());
 }
 
 /// The readme exists only in the worktree's checkout: the session reads the schema there and
@@ -563,7 +545,7 @@ async fn a_root_below_the_git_top_level_is_refused() {
 
     assert!(text.contains("top level"), "{text}");
     assert_eq!(text.matches("; ").count(), 1, "{text}");
-    assert_nothing_written(&sub, &ctx);
+    assert_nothing_written(&sub);
 }
 
 /// `doc`'s advertised surface takes `collection` for `create` and is no larger than before:
@@ -617,12 +599,11 @@ fn new_ledger(extra: Value) -> Value {
     collection_at(NEW_README, extra)
 }
 
-/// A refused collection call wrote nothing: none of `dirs` exists and the catalog has no row.
-fn assert_no_collection_written(root: &Path, ctx: &ToolContext, dirs: &[&str]) {
+/// A refused collection call wrote nothing: none of `dirs` exists.
+fn assert_no_collection_written(root: &Path, dirs: &[&str]) {
     for dir in dirs {
         assert!(!root.join(dir).exists(), "{dir} was made");
     }
-    assert_eq!(artifact_count(ctx), 0);
 }
 
 /// One `<problem>; <remedy>` text: exactly one `; `.
@@ -660,7 +641,6 @@ async fn creates_a_ledger_collection_that_load_collection_reads() {
     let loaded = load_collection_dir(tmp.path(), NEW_DIR).unwrap();
     assert_eq!(loaded.address.collection.as_str(), "frictions");
     assert_eq!(loaded.schema().entry_kinds, ["friction"]);
-    assert_eq!(artifact_count(&ctx), 0, "the create writes no row");
 
     // The collection takes an entry at once, by its key.
     let entry = call(
@@ -728,7 +708,6 @@ async fn creates_a_ledger_collection_that_load_collection_reads_on_the_derived_p
     let loaded = load_collection_dir(&root, NEW_DIR).unwrap();
     assert_eq!(loaded.address.collection.as_str(), "frictions");
     assert_eq!(loaded.schema().entry_kinds, ["friction"]);
-    assert_eq!(artifact_count(&ctx), 0, "a create writes no row");
 
     let entry = call(
         &ctx,
@@ -778,7 +757,6 @@ async fn a_non_canonical_rel_path_writes_the_canonical_path() {
         let canonical = tmp.path().join(NEW_README);
         assert!(canonical.is_file(), "{spelled}");
         assert_eq!(v["rel_path"], json!(NEW_README), "{spelled}: {v}");
-        assert_eq!(artifact_count(&ctx), 0, "{spelled}");
     }
 }
 
@@ -815,7 +793,7 @@ async fn a_stream_without_exit_when_is_refused_and_writes_nothing() {
 
     assert!(text.contains("exit_when"), "{text}");
     assert_one_remedy(&text);
-    assert_no_collection_written(tmp.path(), &ctx, &[dir]);
+    assert_no_collection_written(tmp.path(), &[dir]);
 
     // The same schema with its exit condition is a stream.
     schema["exit_when"] = json!("the campaign ships");
@@ -835,7 +813,7 @@ async fn an_unknown_status_class_is_refused() {
 
     assert!(text.contains("finished"), "{text}");
     assert_one_remedy(&text);
-    assert_no_collection_written(tmp.path(), &ctx, &[NEW_DIR]);
+    assert_no_collection_written(tmp.path(), &[NEW_DIR]);
 }
 
 #[tokio::test]
@@ -852,7 +830,7 @@ async fn several_schema_problems_are_joined_into_one_text() {
     assert!(text.contains("finished"), "{text}");
     assert!(text.contains(" | "), "{text}");
     assert_one_remedy(&text);
-    assert_no_collection_written(tmp.path(), &ctx, &[NEW_DIR]);
+    assert_no_collection_written(tmp.path(), &[NEW_DIR]);
 }
 
 #[tokio::test]
@@ -867,7 +845,7 @@ async fn a_nested_path_is_refused() {
         let text = refusal(&ctx, collection_at(rel, ledger_schema())).await;
         assert!(text.contains(rel), "{text}");
         assert_one_remedy(&text);
-        assert_no_collection_written(tmp.path(), &ctx, &[NEW_DIR]);
+        assert_no_collection_written(tmp.path(), &[NEW_DIR]);
     }
 }
 
@@ -886,7 +864,6 @@ async fn a_folder_that_already_holds_files_is_refused() {
         std::fs::read_to_string(tmp.path().join(&notes)).unwrap(),
         "# Notes\n"
     );
-    assert_eq!(artifact_count(&ctx), 0);
 }
 
 #[tokio::test]
@@ -918,7 +895,7 @@ async fn a_path_that_is_not_a_collection_readme_is_refused() {
         assert!(text.contains(rel), "{text}");
         assert!(text.contains(READMES_AT), "{text}");
         assert_one_remedy(&text);
-        assert_no_collection_written(tmp.path(), &ctx, &[dir]);
+        assert_no_collection_written(tmp.path(), &[dir]);
     }
 }
 
@@ -949,7 +926,6 @@ async fn a_collection_or_box_create_on_the_old_layout_is_refused_and_writes_noth
         !tmp.path().join("docs/boxes").exists(),
         "docs/boxes was made"
     );
-    assert_eq!(artifact_count(&ctx), 0);
 }
 
 // mutation: render the box readme with an id, another kind or no summary; skip the key check; set
@@ -974,7 +950,6 @@ async fn creates_a_box_readme_that_the_box_tree_reads() {
     assert_eq!(parsed.title, "Work");
     assert_eq!(parsed.summary.as_deref(), Some("What we do."));
     assert!(!text.contains("\nid:"), "{text}");
-    assert_eq!(artifact_count(&ctx), 0, "the create writes no row");
 }
 
 /// The box key is checked against every key of the checkout, as a collection's is.
@@ -990,7 +965,6 @@ async fn a_box_key_another_document_holds_is_refused() {
     assert!(text.contains(BOX_README), "names the new path: {text}");
     assert_one_remedy(&text);
     assert!(!tmp.path().join(BOX_README).exists());
-    assert_eq!(artifact_count(&ctx), 0);
 }
 
 #[tokio::test]
@@ -1014,7 +988,6 @@ async fn a_box_call_refuses_what_a_box_readme_has_no_place_for() {
         assert!(text.contains(says), "{args} -> {text}");
         assert_one_remedy(&text);
     }
-    assert_eq!(artifact_count(&ctx), 0);
     assert!(!tmp.path().join("docs").exists());
     // `body` is optional, and a call with no title is refused before anything is read.
     let pre = format!(
@@ -1060,7 +1033,7 @@ async fn a_path_with_a_parent_component_is_refused() {
     .await;
 
     assert!(text.contains(".."), "{text}");
-    assert_no_collection_written(tmp.path(), &ctx, &[NEW_DIR]);
+    assert_no_collection_written(tmp.path(), &[NEW_DIR]);
 }
 
 #[tokio::test]
@@ -1074,7 +1047,7 @@ async fn a_readme_key_equal_to_an_existing_stem_is_refused() {
     assert!(text.contains(issue), "names the other path: {text}");
     assert!(text.contains(NEW_README), "names the new path: {text}");
     assert_one_remedy(&text);
-    assert_no_collection_written(tmp.path(), &ctx, &[NEW_DIR]);
+    assert_no_collection_written(tmp.path(), &[NEW_DIR]);
 }
 
 const KEY_SPACE: &str = ".codescout/key-space.toml";
@@ -1111,7 +1084,7 @@ async fn the_same_stem_outside_the_excluded_subtree_is_still_refused() {
 
     assert!(text.contains(other), "names the holder: {text}");
     assert!(!text.contains(TEMPLATE_FILE), "{text}");
-    assert_no_collection_written(tmp.path(), &ctx, &[NEW_DIR]);
+    assert_no_collection_written(tmp.path(), &[NEW_DIR]);
 }
 
 /// With no `key-space.toml` nothing is outside the key space: the template file holds its key.
@@ -1124,7 +1097,7 @@ async fn without_a_key_space_file_a_template_stem_still_holds_its_key() {
 
     assert!(text.contains(TEMPLATE_FILE), "names the holder: {text}");
     assert_one_remedy(&text);
-    assert_no_collection_written(tmp.path(), &ctx, &[NEW_DIR]);
+    assert_no_collection_written(tmp.path(), &[NEW_DIR]);
 }
 
 /// A key-space file that does not parse is read as an empty key space (operator ruling
@@ -1159,7 +1132,7 @@ async fn a_malformed_key_space_file_names_itself_when_a_holder_stops_the_create(
         "names the unreadable file: {text}"
     );
     assert_one_remedy(&text);
-    assert_no_collection_written(tmp.path(), &ctx, &[NEW_DIR]);
+    assert_no_collection_written(tmp.path(), &[NEW_DIR]);
 }
 
 #[tokio::test]
@@ -1175,7 +1148,7 @@ async fn a_title_with_a_newline_or_no_text_is_refused() {
         args["action"] = json!("create");
         let pre = format!("{:#}", preflight(&args).unwrap_err());
         assert_eq!(pre, text, "preflight gives the same refusal");
-        assert_no_collection_written(tmp.path(), &ctx, &[NEW_DIR]);
+        assert_no_collection_written(tmp.path(), &[NEW_DIR]);
     }
 }
 
@@ -1189,7 +1162,7 @@ async fn title_id_and_kind_in_extra_name_their_own_remedy() {
         let text = refusal(&ctx, new_ledger(schema)).await;
         assert!(text.contains(&format!("extra.{key}")), "{key}: {text}");
         assert_one_remedy(&text);
-        assert_no_collection_written(tmp.path(), &ctx, &[NEW_DIR]);
+        assert_no_collection_written(tmp.path(), &[NEW_DIR]);
     }
 }
 
@@ -1214,7 +1187,7 @@ async fn a_collection_takes_no_owners_topic_time_scope_augment_status_or_tags() 
         let pre = format!("{:#}", preflight(&args).unwrap_err());
         assert_eq!(pre, text, "preflight gives the same refusal");
     }
-    assert_no_collection_written(tmp.path(), &ctx, &[NEW_DIR]);
+    assert_no_collection_written(tmp.path(), &[NEW_DIR]);
 }
 
 #[test]
@@ -1252,7 +1225,7 @@ async fn a_collection_create_obeys_requirements_toml() {
     let text = refusal(&ctx, new_ledger(ledger_schema())).await;
 
     assert!(text.contains("## Purpose"), "{text}");
-    assert_no_collection_written(tmp.path(), &ctx, &[NEW_DIR]);
+    assert_no_collection_written(tmp.path(), &[NEW_DIR]);
 }
 
 #[tokio::test]
@@ -1266,7 +1239,7 @@ async fn a_root_below_the_git_top_level_refuses_a_collection() {
 
     assert!(text.contains("top level"), "{text}");
     assert_one_remedy(&text);
-    assert_no_collection_written(&sub, &ctx, &[NEW_DIR]);
+    assert_no_collection_written(&sub, &[NEW_DIR]);
 }
 
 #[tokio::test]
@@ -1281,7 +1254,7 @@ async fn a_collection_with_tags_is_refused_and_names_doc_update() {
     assert!(text.contains("tags"), "{text}");
     assert!(text.contains("doc(update)"), "names the remedy: {text}");
     assert_one_remedy(&text);
-    assert_no_collection_written(tmp.path(), &ctx, &[NEW_DIR]);
+    assert_no_collection_written(tmp.path(), &[NEW_DIR]);
 }
 
 /// The remedy the tags refusal names works: `doc(update)` on a created collection's readme sets
@@ -1363,7 +1336,7 @@ async fn entry_mode_refuses_a_ref_that_names_no_entry_and_writes_nothing() {
     let text = refusal(&ctx, pick_x(json!({"case": "2026-11-09-nope"}))).await;
 
     assert_eq!(text, NO_ENTRY);
-    assert_nothing_written(tmp.path(), &ctx);
+    assert_nothing_written(tmp.path());
 }
 
 // mutation: store the value as sent instead of `Evaluated.fields`; leave `understood` out of the

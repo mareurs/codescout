@@ -1549,8 +1549,7 @@ mod tests {
         assert!(v["hints"].get("more_in_scope").is_none(), "{v}");
     }
 
-    // mutation: send the whole call to the old catalog when a member has not opted in; read the
-    // skipped member; drop `not_opted_in` or the hint; mark the answer `partial`.
+    // mutation: read the skipped member; drop `not_opted_in` or the hint; mark the answer `partial`.
     #[tokio::test]
     async fn a_scope_umbrella_state_skips_a_member_that_has_not_opted_in_and_names_it() {
         let tmp = TempDir::new().unwrap();
@@ -1563,11 +1562,10 @@ mod tests {
         fdt::commit_at(&beta, &[("docs/a.md", &text)], T1);
         let notes = base.join("notes");
         std::fs::create_dir_all(&notes).unwrap();
-        // The old catalog holds a row of the skipped member: it must not be replayed.
         let ctx = fdt::umbrella_ctx(
             fdt::in_umbrella(&alpha),
             &[&alpha, &beta, &gamma, &notes],
-            &[fdt::old_row(&gamma, "docs/old-only.md", "Old only")],
+            &[],
         );
 
         let v = state(
@@ -1578,7 +1576,7 @@ mod tests {
         assert_eq!(
             repo_paths(&v),
             [at("alpha", "docs/b.md"), at("beta", "docs/a.md")],
-            "the opted-in members' trees, no row of the old catalog: {v}"
+            "the opted-in members' trees: {v}"
         );
         assert_eq!(v["hints"]["not_opted_in"], json!(["gamma", "notes"]), "{v}");
         assert!(
@@ -1602,18 +1600,14 @@ mod tests {
         );
     }
 
-    // mutation: answer from the old catalog when no member has opted in; refuse with another text.
+    // mutation: refuse with another text.
     #[tokio::test]
     async fn an_umbrella_state_of_unopted_members_refuses() {
         let tmp = TempDir::new().unwrap();
         let base = fdt::base_of(&tmp);
         let beta = fdt::member_not_opted_in(&base, "beta-dir", "beta");
         let gamma = fdt::member_not_opted_in(&base, "gamma-dir", "gamma");
-        let ctx = fdt::umbrella_ctx(
-            fdt::in_umbrella(&beta),
-            &[&beta, &gamma],
-            &[fdt::old_row(&gamma, "docs/old-only.md", "Old only")],
-        );
+        let ctx = fdt::umbrella_ctx(fdt::in_umbrella(&beta), &[&beta, &gamma], &[]);
 
         let e = call(&ctx, json!({"scope": "umbrella", "timestamp": 12345}))
             .await

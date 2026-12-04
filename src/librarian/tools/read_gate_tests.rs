@@ -1,9 +1,6 @@
 //! The read gate `derived_checkout_for_read` (E7e-1, R1, R2): a librarian read in a checkout that
-//! has not opted in to the derived index is refused with what, why and where instead, before it
-//! reads the old catalog. Every test here builds a context over a git
-//! checkout that has not committed the ignore line, and seeds the old catalog with the one
-//! document the checkout's file also is, under a title only the old catalog holds: an old-catalog
-//! answer would carry that title, a refusal carries none.
+//! has not opted in to the derived index is refused with what, why and where instead. Every test
+//! here builds a context over a git checkout that has not committed the ignore line.
 
 use std::sync::Arc;
 
@@ -14,23 +11,14 @@ use super::{
     derived_checkout, derived_checkout_for_read, derived_checkout_for_write,
     LibrarianRecoverableError, TestToolContextBuilder, Tool, ToolContext,
 };
-use crate::librarian::catalog::{artifact, Catalog};
+use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::guard::IGNORE_LINE;
 use crate::librarian::derived::testkit::{committed_checkout, git, opted_in};
 use crate::librarian::workspace::Root;
 
-/// The title the old catalog holds for the one document; no file and no derived index has it.
-const OLD_ONLY: &str = "OLD-CATALOG-ONLY-TITLE";
-
-/// A context over `root`, its old catalog holding the row of `docs/plan.md`.
+/// A context over `root`.
 fn ctx_over(root: &std::path::Path) -> ToolContext {
-    let cat = Catalog::open_in_memory().unwrap();
-    artifact::upsert(
-        &cat,
-        &super::find_derived::find_derived_tests::old_row(root, "docs/plan.md", OLD_ONLY),
-    )
-    .unwrap();
-    TestToolContextBuilder::new(cat)
+    TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
         .with_root(Root {
             name: "r".into(),
             path: root.to_path_buf(),
@@ -110,31 +98,6 @@ const EXCLUDED: [(&str, &str); 4] = [
     ),
 ];
 
-/// Drop every table of the context's old catalog, so a read that touches the catalog before it
-/// refuses fails with "no such table" instead of refusing.
-pub(super) fn drop_every_table(ctx: &ToolContext) {
-    let cat = ctx.catalog.lock();
-    let tables: Vec<String> = cat
-        .conn
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    assert!(
-        tables.len() > 5,
-        "the catalog has tables to drop: {tables:?}"
-    );
-    cat.conn.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
-    for table in &tables {
-        // A virtual table's shadow tables go with it; a failed drop of one of those is fine.
-        let _ = cat
-            .conn
-            .execute_batch(&format!("DROP TABLE IF EXISTS \"{table}\""));
-    }
-}
-
 async fn run(ctx: &ToolContext, key: &str, args: Value) -> anyhow::Result<Value> {
     match key.split_once('.').unwrap().0 {
         "doc" => super::artifact::Artifact.call(ctx, args).await,
@@ -162,8 +125,7 @@ async fn refusals(ctx: &ToolContext, id: &str) -> Vec<(&'static str, String)> {
 }
 
 /// A read on a checkout that has not opted in refuses for every read verb, with the line to commit,
-/// and reads nothing of the old catalog: the old row (a title no file holds) is in no answer, and
-/// the documents are as they were.
+/// and the documents are as they were.
 /// Mutation: take the gate out of `find`, `context`, `link_scan`, `workspace_state_at`,
 /// or `tracker_design` (the verbs that own their gate); the `id` reads are refused by
 /// the door first, and their own gates are pinned by
@@ -186,7 +148,6 @@ async fn a_read_on_a_checkout_that_has_not_opted_in_refuses_for_every_read_verb(
             "{key} where instead: {msg}"
         );
         assert!(!msg.contains('\n'), "{key} one line: {msg}");
-        assert!(!msg.contains(OLD_ONLY), "{key} read the old catalog: {msg}");
     }
     assert_eq!(std::fs::read(root.join("docs/plan.md")).unwrap(), plan);
 }
@@ -223,9 +184,9 @@ fn the_read_and_the_write_refusal_differ_only_in_the_verb() {
     assert_ne!(write, read);
 }
 
-/// A checkout whose `HEAD` is unborn has not opted in: refusal, not the old catalog.
+/// A checkout whose `HEAD` is unborn has not opted in: refusal.
 #[tokio::test]
-async fn an_unborn_head_refuses_instead_of_reading_the_old_catalog() {
+async fn an_unborn_head_refuses() {
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap().join("plain");
     std::fs::create_dir_all(root.join("docs")).unwrap();
@@ -238,14 +199,12 @@ async fn an_unborn_head_refuses_instead_of_reading_the_old_catalog() {
 
     for (key, msg) in &refused {
         assert!(msg.contains(IGNORE_LINE), "{key}: {msg}");
-        assert!(!msg.contains(OLD_ONLY), "{key}: {msg}");
     }
 }
 
-/// A committed `.gitignore` that is not UTF-8 is no opt-in: refusal, not a panic and not the old
-/// catalog.
+/// A committed `.gitignore` that is not UTF-8 is no opt-in: refusal, not a panic.
 #[tokio::test]
-async fn a_gitignore_that_is_not_utf8_refuses_instead_of_reading_the_old_catalog() {
+async fn a_gitignore_that_is_not_utf8_refuses() {
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap().join("plain");
     committed_checkout(&root, &[("docs/plan.md", "# Plan\n")]);
@@ -269,12 +228,11 @@ async fn a_gitignore_that_is_not_utf8_refuses_instead_of_reading_the_old_catalog
 
     for (key, msg) in refusals(&ctx, &id).await {
         assert!(msg.contains(IGNORE_LINE), "{key}: {msg}");
-        assert!(!msg.contains(OLD_ONLY), "{key}: {msg}");
     }
 }
 
 /// An opt-in that git cannot read is the refusal of `derived_checkout` itself for a structured and
-/// for a semantic `find`: neither takes the old catalog's path.
+/// for a semantic `find`.
 #[tokio::test]
 async fn an_opt_in_git_cannot_read_refuses_a_structured_and_a_semantic_find() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
@@ -297,7 +255,6 @@ async fn an_opt_in_git_cannot_read_refuses_a_structured_and_a_semantic_find() {
             .expect_err("an unreadable opt-in is refused");
         let msg = message(err, &args.to_string());
         assert_eq!(msg, opt_in_refusal, "{args}");
-        assert!(!msg.contains(OLD_ONLY), "{args}: {msg}");
     }
 }
 
@@ -465,19 +422,11 @@ async fn the_id_reads_refuse_without_the_door_in_front_of_them() {
     }
 }
 
-/// `find` refuses before it reads the old catalog or embeds the query: with the catalog's tables
-/// gone, every project-scope `find` still answers with the refusal, not a catalog error.
-/// Mutation: move the gate in `find::call` below the `visibility_cutoff_ms` read.
+/// `find` refuses whatever it asks on a checkout that has not opted in: plain, `augmented`, at
+/// scope `repo` and semantic.
 #[tokio::test]
-async fn find_refuses_before_it_touches_the_old_catalog() {
+async fn find_refuses_whatever_it_asks_on_a_checkout_that_has_not_opted_in() {
     let (_tmp, _root, ctx, _id) = not_opted_in();
-    ctx.catalog
-        .lock()
-        .conn
-        .execute_batch(
-            "PRAGMA foreign_keys = OFF; DROP TABLE catalog_meta; DROP TABLE artifact_augmentation;",
-        )
-        .unwrap();
 
     for args in [
         json!({"action": "find"}),
@@ -491,27 +440,6 @@ async fn find_refuses_before_it_touches_the_old_catalog() {
             .expect_err("refused");
         let msg = message(err, &args.to_string());
         assert!(msg.contains(IGNORE_LINE), "{args}: {msg}");
-    }
-}
-
-/// Every gated read verb refuses before it reads the old catalog (Review Focus 1): with every
-/// table of the catalog dropped, each verb of the table still answers with the refusal, never a
-/// catalog error. A gate placed after a catalog read in any verb goes red here.
-/// Mutation: move the gate of one verb (for example `context`) below its first catalog read.
-#[tokio::test]
-async fn every_gated_read_refuses_before_it_touches_the_old_catalog() {
-    let (_tmp, _root, ctx, id) = not_opted_in();
-    drop_every_table(&ctx);
-
-    let refused = refusals(&ctx, &id).await;
-
-    assert!(refused.len() >= 10, "{refused:?}");
-    for (key, msg) in &refused {
-        assert!(
-            msg.contains(IGNORE_LINE),
-            "{key} read the catalog first: {msg}"
-        );
-        assert!(!msg.contains("no such table"), "{key}: {msg}");
     }
 }
 
@@ -539,18 +467,10 @@ fn a_project_with_no_repository_is_named_so_and_told_git_init_and_a_checkout_get
     }
 }
 
-/// A context with no current project, its old catalog seeded with
-/// the row of `docs/plan.md` under [`OLD_ONLY`] and every table then dropped on request.
+/// A context with no current project.
 fn no_project_ctx() -> (tempfile::TempDir, ToolContext) {
     let tmp = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(tmp.path()).unwrap().join("plain");
-    let cat = Catalog::open_in_memory().unwrap();
-    artifact::upsert(
-        &cat,
-        &super::find_derived::find_derived_tests::old_row(&root, "docs/plan.md", OLD_ONLY),
-    )
-    .unwrap();
-    let ctx = TestToolContextBuilder::new(cat).build();
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
     assert!(ctx.current_project.is_none(), "precondition: no project");
     (tmp, ctx)
 }
@@ -567,14 +487,6 @@ pub(super) fn assert_no_project_refusal(what: &str, msg: &str) {
     );
     assert!(!msg.contains('\n'), "{what} one line: {msg}");
     assert!(!msg.contains('/'), "{what} names a path: {msg}");
-    assert!(
-        !msg.contains(OLD_ONLY),
-        "{what} read the old catalog: {msg}"
-    );
-    assert!(
-        !msg.contains("no such table"),
-        "{what} read the catalog: {msg}"
-    );
 }
 
 /// A read with no project is refused at the door, as the write is, with the write's text but for
@@ -591,14 +503,11 @@ fn a_read_with_no_project_is_refused() {
     assert_ne!(write, read);
 }
 
-/// Every gated verb refuses a context with no project before it touches the old catalog:
-/// every table is dropped, so a catalog read first would fail with "no such table".
-/// Mutation: let the door pass a context with no project; or move one verb's gate below its
-/// first catalog read.
+/// Every gated verb refuses a context with no project.
+/// Mutation: let the door pass a context with no project.
 #[tokio::test]
-async fn every_gated_read_refuses_with_no_project_before_it_touches_the_old_catalog() {
+async fn every_gated_read_refuses_with_no_project() {
     let (_tmp, ctx) = no_project_ctx();
-    drop_every_table(&ctx);
 
     let mut n = 0;
     for (key, args) in gated_reads("0123456789abcdef") {
@@ -618,7 +527,6 @@ async fn every_gated_read_refuses_with_no_project_before_it_touches_the_old_cata
 #[tokio::test]
 async fn an_umbrella_find_and_workspace_state_at_with_no_project_refuse() {
     let (_tmp, ctx) = no_project_ctx();
-    drop_every_table(&ctx);
     let mut calls: Vec<(&str, Value)> = Vec::new();
     for scope in ["all", "project", "repo", "umbrella"] {
         calls.push(("doc", json!({"action": "find", "scope": scope})));
@@ -690,7 +598,7 @@ async fn status_and_reindex_with_no_project_are_not_gated() {
 /// A 16-hex id, in every field that names a document (`id` of each read and of a write, `src_id`
 /// and `dst_id` of `link`, a cite of `append_entry`), is refused in one line that names the key
 /// remedy, classed `RefusalKind::HexId`, and never as an "unknown artifact id"; nothing is
-/// written. The id is the one the old catalog keys the document by, which a read used to resolve.
+/// written.
 // mutation: answer a hex id in `classify` as a document again.
 #[tokio::test]
 async fn a_hex_id_is_refused_in_one_line_naming_the_key() {
@@ -703,14 +611,7 @@ async fn a_hex_id_is_refused_in_one_line_naming_the_key() {
             "---\nkind: tracker\ntitle: Log\nstatus: active\nentry_prefix: F\n---\n\n# Log\n\n## Archive\n",
         ),
     ]);
-    let ctx = derived_ctx(
-        plain(&root),
-        &[super::find_derived::find_derived_tests::old_row(
-            &root,
-            "docs/plan.md",
-            OLD_ONLY,
-        )],
-    );
+    let ctx = derived_ctx(plain(&root), &[]);
     let hex = super::testfixture::id_at(&root, "docs/plan.md");
     let files = |root: &std::path::Path| -> Vec<String> {
         ["docs/plan.md", "docs/notes.md", ledger]
@@ -784,7 +685,7 @@ async fn a_hex_id_is_refused_in_one_line_naming_the_key() {
         );
         assert!(!text.contains('\n'), "{key} `{field}`: one line: {text}");
         assert!(
-            !text.contains("unknown artifact id") && !text.contains(OLD_ONLY),
+            !text.contains("unknown artifact id"),
             "{key} `{field}`: {text}"
         );
         assert!(!text.contains(root.to_str().unwrap()), "{key}: {text}");
@@ -792,36 +693,15 @@ async fn a_hex_id_is_refused_in_one_line_naming_the_key() {
     assert_eq!(files(&root), before, "nothing was written");
 }
 
-/// A `get` in a linked-worktree session carries no `overlay_hint`, even where a `worktree_of` link
-/// names a row of the worktree as the shadow of the main row it reads.
+/// A `get` in a linked-worktree session carries no `overlay_hint`.
 /// Mutation: re-add the overlay hint block to `get::call`.
 #[tokio::test]
 async fn a_get_in_a_worktree_session_has_no_overlay_hint() {
-    use crate::librarian::catalog::links::{self, LinkRow};
     use crate::librarian::derived::testkit::linked_worktree;
-    use crate::librarian::tools::worktree::LINEAGE_REL;
 
-    let (_tmp, main, wt, project) =
+    let (_tmp, _main, _wt, project) =
         linked_worktree(&[("docs/plan.md", "# Plan\n"), ("docs/other.md", "# Other\n")]);
-    let main_id = super::testfixture::id_at(&main, "docs/plan.md");
-    let shadow_id = super::testfixture::id_at(&wt, "docs/other.md");
-    let ctx = derived_ctx(
-        project,
-        &[
-            super::find_derived::find_derived_tests::old_row(&main, "docs/plan.md", "Main"),
-            super::find_derived::find_derived_tests::old_row(&wt, "docs/other.md", "Shadow"),
-        ],
-    );
-    links::insert(
-        &ctx.catalog.lock(),
-        &LinkRow {
-            src_id: shadow_id,
-            dst_id: main_id.clone(),
-            rel: LINEAGE_REL.into(),
-            created_at: 0,
-        },
-    )
-    .unwrap();
+    let ctx = derived_ctx(project, &[]);
 
     let out = run(&ctx, "doc.get", json!({"action": "get", "id": "plan"}))
         .await

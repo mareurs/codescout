@@ -364,10 +364,8 @@ fn name_the_field(field: &str, e: anyhow::Error) -> anyhow::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::upsert;
     use crate::librarian::catalog::Catalog;
     use crate::librarian::current_project::CurrentProject;
-    use crate::librarian::preview::row::TestArtifactRowBuilder;
     use crate::librarian::tools::artifact::Artifact;
     use crate::librarian::tools::{
         derived_checkout, LibrarianRecoverableError, TestToolContextBuilder,
@@ -395,24 +393,15 @@ mod tests {
         }
     }
 
-    /// A catalog with one row per `(id, rel)` under `root`, the file of each on disk, and a context
-    /// whose session is plain in `root` (no active project when `project` is false). The files are
-    /// there because a write by key refuses a row whose file is gone (bug 9cc05c1207754967).
-    fn ctx_with_rows(root: &Path, rows: &[(&str, &str)], project: bool) -> ToolContext {
-        let cat = Catalog::open_in_memory().unwrap();
-        for (id, rel) in rows {
-            upsert(
-                &cat,
-                &TestArtifactRowBuilder::new(id)
-                    .with_abs_path(format!("{}/{rel}", root.display()))
-                    .build(),
-            )
-            .unwrap();
+    /// Each of `rels` under `root` on disk, and a context whose session is plain in `root` (no active
+    /// project when `project` is false).
+    fn ctx_with_files(root: &Path, rels: &[&str], project: bool) -> ToolContext {
+        for rel in rels {
             let file = root.join(rel);
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(&file, "# Doc\n").unwrap();
         }
-        let builder = TestToolContextBuilder::new(cat);
+        let builder = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap());
         if project {
             builder.with_current_project(Arc::new(plain(root))).build()
         } else {
@@ -565,7 +554,7 @@ mod tests {
     fn missing_and_non_string_fields_are_left_alone() {
         let tmp = tempfile::tempdir().unwrap();
         let root = git_root(tmp.path(), "mine");
-        let ctx = ctx_with_rows(&root, &[], true);
+        let ctx = ctx_with_files(&root, &[], true);
 
         for args in [
             json!({"action": "get"}),
@@ -603,7 +592,7 @@ mod tests {
     fn a_key_in_a_field_the_action_does_not_read_is_left_alone() {
         let tmp = tempfile::tempdir().unwrap();
         let root = git_root(tmp.path(), "mine");
-        let ctx = ctx_with_rows(&root, &[("id-conv", "docs/conventions.md")], true);
+        let ctx = ctx_with_files(&root, &["docs/conventions.md"], true);
 
         for args in [
             json!({"action": "create", "id": "my-plan", "rel_path": "docs/p.md"}),
@@ -720,32 +709,6 @@ mod tests {
         (tmp, root, ctx, "src".to_string(), "dst".to_string())
     }
 
-    /// `(src path, dst path, rel)` of every link row, paths relative to `root`.
-    fn link_rows(ctx: &ToolContext, root: &Path) -> Vec<(String, String, String)> {
-        let cat = ctx.catalog.lock();
-        let mut stmt = cat
-            .conn
-            .prepare(
-                "SELECT s.abs_path, d.abs_path, l.rel FROM artifact_link l \
-                 JOIN artifact s ON s.id = l.src_id JOIN artifact d ON d.id = l.dst_id \
-                 ORDER BY 1, 2, 3",
-            )
-            .unwrap();
-        let prefix = format!("{}/", root.display());
-        let rows = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?.replace(&prefix, ""),
-                    r.get::<_, String>(1)?.replace(&prefix, ""),
-                    r.get::<_, String>(2)?,
-                ))
-            })
-            .unwrap()
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .unwrap();
-        rows
-    }
-
     #[tokio::test]
     async fn link_by_bare_keys_equals_link_by_bracketed_keys() {
         for rel in ["implements", "supersedes"] {
@@ -794,9 +757,6 @@ mod tests {
                     "{rel}: {file} bytes"
                 );
             }
-            let rows = link_rows(&ctx_a, &root_a);
-            assert!(rows.is_empty(), "{rel}: a link writes no old-catalog row");
-            assert_eq!(link_rows(&ctx_b, &root_b), rows, "{rel}: link rows");
         }
     }
 
@@ -888,7 +848,7 @@ mod tests {
     async fn a_malformed_event_is_left_for_the_verbs_own_error() {
         let tmp = tempfile::tempdir().unwrap();
         let root = git_root(tmp.path(), "mine");
-        let ctx = ctx_with_rows(&root, &[("id-conv", "docs/conventions.md")], true);
+        let ctx = ctx_with_files(&root, &["docs/conventions.md"], true);
 
         for args in [
             json!({"action": "event_create", "id": HEX,
@@ -1124,30 +1084,15 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let repo = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
         committed_checkout(&repo, &[("docs/conventions.md", "# C\n")]);
-        let ctx = ctx_at(&repo, &[]);
+        let ctx = ctx_at(&repo);
         (tmp, ctx)
     }
 
-    /// A context plain in `root` whose old catalog holds `rows` (`id`, stored `abs_path`).
-    fn ctx_at(root: &Path, rows: &[(&str, String)]) -> ToolContext {
-        let cat = Catalog::open_in_memory().unwrap();
-        for (id, abs_path) in rows {
-            upsert(
-                &cat,
-                &TestArtifactRowBuilder::new(id)
-                    .with_abs_path(abs_path.clone())
-                    .build(),
-            )
-            .unwrap();
-        }
-        TestToolContextBuilder::new(cat)
+    /// A context plain in `root`.
+    fn ctx_at(root: &Path) -> ToolContext {
+        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_current_project(Arc::new(plain(root)))
             .build()
-    }
-
-    /// The stored path of `rel` under `root`, spelled as the indexer stores it.
-    fn abs(root: &Path, rel: &str) -> String {
-        format!("{}/{rel}", root.display())
     }
 
     /// The id the old catalog gives the file `rel` under `root`.
@@ -1195,7 +1140,7 @@ mod tests {
     fn a_key_resolves_to_a_committed_document_the_old_catalog_lacks() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
         std::fs::write(root.join("docs/draft.md"), "# Draft\n").unwrap();
-        let ctx = ctx_at(&root, &[]);
+        let ctx = ctx_at(&root);
         let fresh = fresh_of(&root);
 
         for text in ["plan", "[[plan]]", " [[plan]]\n"] {
@@ -1211,60 +1156,14 @@ mod tests {
             "a working-tree document resolves by its key"
         );
     }
-    /// Review Focus 6 (E4c2-R6): a key of a write action in `DERIVED_WRITE_ACTIONS` (`move` included)
-    /// reaches its verb unresolved when the derived index holds the key once, whatever the old
-    /// catalog holds for it: a stale row beside the live one, no row, or one row whose file is
-    /// gone (bug 9cc05c1207754967). The verb resolves it over the index and reads no old row.
-    #[test]
-    fn a_write_by_a_derived_unique_key_reaches_its_verb_whatever_its_old_rows_are() {
-        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-        let live = id_at(&root, "docs/plan.md");
-        let stale = id_at(&root, "docs/old/plan.md");
-        assert!(
-            !root.join("docs/old/plan.md").exists(),
-            "precondition: the stale row's file is gone"
-        );
-
-        let with_stale = ctx_at(
-            &root,
-            &[
-                (&live, abs(&root, "docs/plan.md")),
-                (&stale, abs(&root, "docs/old/plan.md")),
-            ],
-        );
-        let no_row = ctx_at(&root, &[]);
-        let lone_stale = ctx_at(&root, &[(&stale, abs(&root, "docs/old/plan.md"))]);
-        for ctx in [&with_stale, &no_row, &lone_stale] {
-            assert!(derived_checkout(ctx).unwrap().is_some(), "precondition");
-            assert_eq!(
-                read_at(ctx, &fresh_of(&root), "plan").unwrap(),
-                in_checkout("docs/plan.md", &live),
-                "precondition: the derived index holds the key once"
-            );
-            for action in DERIVED_WRITE_ACTIONS {
-                for &field in key_fields(action) {
-                    let mut args = json!({"action": action});
-                    args[field] = json!("plan");
-                    assert_eq!(
-                        gated(ctx, args).unwrap()[field],
-                        json!("plan"),
-                        "{action} {field}: reaches the verb unresolved"
-                    );
-                }
-            }
-        }
-    }
-
     /// E6a-R2: a key (or a bracketed key, or a hex id) in the key fields of every write action of
-    /// `DERIVED_WRITE_ACTIONS` reaches the verb as typed, with no old row to resolve it, on an
-    /// opted-in checkout.
+    /// `DERIVED_WRITE_ACTIONS` reaches the verb as typed on an opted-in checkout.
     #[test]
     fn a_write_by_key_reaches_the_verb_unresolved() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
         let live = id_at(&root, "docs/plan.md");
-        let rows = [(live.as_str(), abs(&root, "docs/plan.md"))];
 
-        let open = ctx_at(&root, &rows);
+        let open = ctx_at(&root);
         assert!(derived_checkout(&open).unwrap().is_some());
         // Each action's key fields: `id`, or `link`'s `src_id` and `dst_id`.
         let args_of = |action: &str, field: &str, typed: &str| {
@@ -1282,13 +1181,6 @@ mod tests {
                         "{action} {field} {typed}: left as typed"
                     );
                 }
-                // No row at all: the door still has nothing to refuse.
-                let no_row = ctx_at(&root, &[]);
-                assert_eq!(
-                    gated(&no_row, args_of(action, field, "plan")).unwrap()[field],
-                    json!("plan"),
-                    "{action} {field}"
-                );
             }
         }
         assert_eq!(
@@ -1308,32 +1200,25 @@ mod tests {
     }
 
     /// E6b Task 9, R26: `append_entry`'s `id` reaches the verb as typed (a key, a bracketed key, a
-    /// hex id), with or without an old row.
+    /// hex id).
     #[test]
     fn append_entry_keys_reach_the_verb_unresolved() {
         let (_tmp, root) = opted_in(&[("docs/log.md", "# Log\n")]);
         let live = id_at(&root, "docs/log.md");
-        let rows = [(live.as_str(), abs(&root, "docs/log.md"))];
 
-        for ctx in [ctx_at(&root, &rows), ctx_at(&root, &[])] {
-            for typed in ["log", "[[log]]", " log ", live.as_str()] {
-                let args = gated(&ctx, json!({"action": "append_entry", "id": typed})).unwrap();
-                assert_eq!(args["id"], json!(typed), "{typed}: left as typed");
-            }
+        let ctx = ctx_at(&root);
+        for typed in ["log", "[[log]]", " log ", live.as_str()] {
+            let args = gated(&ctx, json!({"action": "append_entry", "id": typed})).unwrap();
+            assert_eq!(args["id"], json!(typed), "{typed}: left as typed");
         }
     }
 
     /// E6b Task 10, R26: `event_create`'s `id`, each `also_mutates` item and a `superseded_by`
-    /// target reach the verb as typed, with or without an old row, on a checkout that has opted in.
+    /// target reach the verb as typed, on a checkout that has opted in.
     #[test]
     fn event_create_nested_keys_reach_the_verb_unresolved() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n"), ("docs/other.md", "# O\n")]);
         let plan = id_at(&root, "docs/plan.md");
-        let other = id_at(&root, "docs/other.md");
-        let rows = [
-            (plan.as_str(), abs(&root, "docs/plan.md")),
-            (other.as_str(), abs(&root, "docs/other.md")),
-        ];
         let args = |id: &str, target: &str, mutates: [&str; 2]| {
             json!({"action": "event_create", "id": id,
                    "event": {"kind": "superseded_by",
@@ -1341,41 +1226,35 @@ mod tests {
                              "also_mutates": mutates}})
         };
 
-        for ctx in [ctx_at(&root, &rows), ctx_at(&root, &[])] {
-            let typed = args("[[plan]]", "other", ["[[other]]", plan.as_str()]);
-            assert_eq!(gated(&ctx, typed.clone()).unwrap(), typed, "left as typed");
-        }
+        let ctx = ctx_at(&root);
+        let typed = args("[[plan]]", "other", ["[[other]]", plan.as_str()]);
+        assert_eq!(gated(&ctx, typed.clone()).unwrap(), typed, "left as typed");
     }
 
     /// E6b Task 11, R26: both of `link`'s key fields (`src_id` and `dst_id`, not only `id`) reach
-    /// the verb as typed, with or without an old row.
+    /// the verb as typed.
     #[test]
     fn link_keys_reach_the_verb_unresolved() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n"), ("docs/other.md", "# O\n")]);
         let plan = id_at(&root, "docs/plan.md");
         let other = id_at(&root, "docs/other.md");
-        let rows = [
-            (plan.as_str(), abs(&root, "docs/plan.md")),
-            (other.as_str(), abs(&root, "docs/other.md")),
-        ];
         let args = |src: &str, dst: &str| json!({"action": "link", "src_id": src, "dst_id": dst, "rel": "supersedes"});
 
-        for ctx in [ctx_at(&root, &rows), ctx_at(&root, &[])] {
-            for (src, dst) in [
-                ("plan", "[[other]]"),
-                (" [[plan]] ", other.as_str()),
-                (plan.as_str(), "other"),
-            ] {
-                let typed = args(src, dst);
-                assert_eq!(gated(&ctx, typed.clone()).unwrap(), typed, "left as typed");
-            }
+        let ctx = ctx_at(&root);
+        for (src, dst) in [
+            ("plan", "[[other]]"),
+            (" [[plan]] ", other.as_str()),
+            (plan.as_str(), "other"),
+        ] {
+            let typed = args(src, dst);
+            assert_eq!(gated(&ctx, typed.clone()).unwrap(), typed, "left as typed");
         }
     }
 
     #[test]
     fn a_key_two_documents_share_is_refused_naming_both_and_not_reindex() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# A\n"), ("notes/plan.md", "# B\n")]);
-        let ctx = ctx_at(&root, &[]);
+        let ctx = ctx_at(&root);
         let fresh = fresh_of(&root);
 
         let msg = read_refusal(&ctx, &fresh, "[[plan]]");
@@ -1390,7 +1269,7 @@ mod tests {
     #[test]
     fn an_unknown_key_is_refused_naming_the_checkout() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-        let ctx = ctx_at(&root, &[]);
+        let ctx = ctx_at(&root);
         let fresh = fresh_of(&root);
 
         assert_eq!(
@@ -1409,7 +1288,7 @@ mod tests {
             ("contrib/vendor.md", "# Vendor\n"),
             ("docs/plan.md", "# Plan\n"),
         ]);
-        let ctx = ctx_at(&root, &[]);
+        let ctx = ctx_at(&root);
         let fresh = fresh_of(&root);
 
         assert_eq!(
@@ -1428,7 +1307,7 @@ mod tests {
             (".codescout/repo.toml", "name = \"home\"\n"),
             ("docs/plan.md", "# Plan\n"),
         ]);
-        let ctx = ctx_at(&root, &[]);
+        let ctx = ctx_at(&root);
         let fresh = fresh_of(&root);
 
         assert_eq!(
@@ -1443,7 +1322,7 @@ mod tests {
 
         // With no committed name the index calls the repository `repo`, which names nothing.
         let (_tmp2, unnamed) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-        let ctx = ctx_at(&unnamed, &[]);
+        let ctx = ctx_at(&unnamed);
         let fresh = fresh_of(&unnamed);
         assert!(
             read_refusal(&ctx, &fresh, "[[repo/plan]]").contains("names another repository"),
@@ -1452,8 +1331,7 @@ mod tests {
     }
 
     /// E4a-R8, E8-2 T2: in a linked-worktree session the old id of a document is the id of its path
-    /// under the main checkout, whatever rows an old catalog holds (none is read); in a plain
-    /// session, under the git root.
+    /// under the main checkout; in a plain session, under the git root.
     #[test]
     fn the_old_id_is_the_main_checkouts_path_id_in_a_worktree_session() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1494,8 +1372,7 @@ mod tests {
         use crate::librarian::derived::testkit::committed_checkout;
 
         let (_tmp, root) = opted_in(&[("docs/conventions.md", "# C\n")]);
-        let rows = [("id-conv", abs(&root, "docs/conventions.md"))];
-        let derived = ctx_at(&root, &rows);
+        let derived = ctx_at(&root);
         assert!(
             derived_checkout(&derived).unwrap().is_some(),
             "precondition: the context reads this checkout's derived index"
@@ -1518,10 +1395,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let plain_repo = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
         committed_checkout(&plain_repo, &[("docs/conventions.md", "# C\n")]);
-        let not_opted_in = ctx_at(
-            &plain_repo,
-            &[("id-conv", abs(&plain_repo, "docs/conventions.md"))],
-        );
+        let not_opted_in = ctx_at(&plain_repo);
         assert!(
             derived_checkout(&not_opted_in).unwrap().is_none(),
             "precondition: the repository has not opted in"
@@ -1542,8 +1416,7 @@ mod tests {
     #[test]
     fn artifact_id_is_left_as_given_only_when_the_derived_read_is_active() {
         let (_tmp, root) = opted_in(&[("docs/conventions.md", "# C\n")]);
-        let rows = [("id-conv", abs(&root, "docs/conventions.md"))];
-        let derived = ctx_at(&root, &rows);
+        let derived = ctx_at(&root);
         assert!(
             derived_checkout(&derived).unwrap().is_some(),
             "precondition: the context reads this checkout's derived index"
@@ -1572,7 +1445,7 @@ mod tests {
     #[test]
     fn only_the_listed_actions_keep_their_id_as_given_in_a_derived_context() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-        let derived = ctx_at(&root, &[]);
+        let derived = ctx_at(&root);
         let (_tmp2, old) = not_opted_in_ctx();
         assert!(
             derived_checkout(&derived).unwrap().is_some()
@@ -1626,7 +1499,7 @@ mod tests {
         use crate::librarian::tools::derived_read::with_subject;
 
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-        let derived = ctx_at(&root, &[]);
+        let derived = ctx_at(&root);
         for text in ["plan", "[[plan]]"] {
             let target = with_subject(&derived, text, |_, target, _| Ok(target.clone()))
                 .await
@@ -1643,7 +1516,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(tmp.path()).unwrap().join("plain");
         std::fs::create_dir_all(&root).unwrap();
-        let ctx = ctx_at(&root, &[]);
+        let ctx = ctx_at(&root);
         assert!(derived_checkout(&ctx).unwrap().is_none());
 
         // A `.git` directory that holds no repository, the shape of the old-path fixtures: git2
@@ -1658,7 +1531,7 @@ mod tests {
         // An opted-in repository is a checkout.
         let (_tmp2, repo) = opted_in(&[("docs/a.md", "# A\n")]);
         assert_eq!(
-            derived_checkout(&ctx_at(&repo, &[]))
+            derived_checkout(&ctx_at(&repo))
                 .unwrap()
                 .map(|p| p.git_root.clone()),
             Some(repo),
@@ -1692,7 +1565,7 @@ mod tests {
 
         let tmp = tempfile::tempdir().unwrap();
         let base = std::fs::canonicalize(tmp.path()).unwrap();
-        let opted = |root: &Path| derived_checkout(&ctx_at(root, &[])).unwrap().is_some();
+        let opted = |root: &Path| derived_checkout(&ctx_at(root)).unwrap().is_some();
         let commit_gitignore = |root: &Path, text: &str| {
             std::fs::write(root.join(".gitignore"), text).unwrap();
             git(root, &["add", ".gitignore"]);
@@ -1779,7 +1652,7 @@ mod tests {
             "[core\n\trepositoryformatversion = x\n",
         )
         .unwrap();
-        let ctx = ctx_at(&root, &[]);
+        let ctx = ctx_at(&root);
 
         let err = derived_checkout(&ctx).expect_err("an unreadable repository is not the old path");
         let msg = err

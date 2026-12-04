@@ -677,7 +677,6 @@ mod tests {
     use std::sync::Arc;
 
     use crate::librarian::{
-        preview::row::ArtifactRow,
         tools::{
             mv,
             testfixture::{derived_ctx, plain},
@@ -686,58 +685,25 @@ mod tests {
         workspace::{Root, WorkspaceConfig},
     };
 
-    /// A row of the old catalog for the file `abs_path`. The derived index is what a move reads; a
-    /// row is here only so a test can name a document by its 16-hex id (a key shared by two
-    /// documents names neither) and see that a move leaves the row where it was.
-    fn old_row(id: &str, abs_path: std::path::PathBuf, kind: &str, status: &str) -> ArtifactRow {
-        ArtifactRow {
-            id: id.into(),
-            abs_path,
-            kind: kind.into(),
-            status: status.into(),
-            title: Some("Example".into()),
-            owners: vec![],
-            tags: vec![],
-            topic: None,
-            time_scope: None,
-            source: None,
-            created_at: 0,
-            updated_at: 0,
-            file_mtime: 0,
-            file_sha256: String::new(),
-            confidence: 1.0,
-        }
-    }
-
     /// A context over the git checkout at `root` that has opted in (the committed ignore line), whose
-    /// derived index reads `files` (committed) and whose old catalog holds `rows`.
-    fn checkout_ctx(
-        root: &std::path::Path,
-        files: &[(&str, &str)],
-        rows: &[ArtifactRow],
-    ) -> ToolContext {
+    /// derived index reads `files` (committed).
+    fn checkout_ctx(root: &std::path::Path, files: &[(&str, &str)]) -> ToolContext {
         let ignore = format!("{}\n", crate::librarian::derived::guard::IGNORE_LINE);
         let mut all = vec![(".gitignore", ignore.as_str())];
         all.extend_from_slice(files);
         crate::librarian::derived::testkit::committed_checkout(root, &all);
         let root = std::fs::canonicalize(root).unwrap();
-        derived_ctx(plain(&root), rows)
+        derived_ctx(plain(&root), &[])
     }
 
     /// `docs/trackers/foo.md` (key `foo`) in the checkout at `tmp`, with a stale 16-hex `id:` in its
-    /// frontmatter and a row of the old catalog under that id.
+    /// frontmatter.
     fn mk_ctx(tmp: &std::path::Path) -> ToolContext {
         checkout_ctx(
             tmp,
             &[(
                 "docs/trackers/foo.md",
                 "---\nid: aabbccdd11223344\nkind: tracker\n---\n# Foo\n",
-            )],
-            &[old_row(
-                "aabbccdd11223344",
-                tmp.join("docs/trackers/foo.md"),
-                "tracker",
-                "active",
             )],
         )
     }
@@ -1042,8 +1008,7 @@ mod tests {
     }
 
     /// The setup `cleared_fixture` documents, for any artifact path and id: one document with a
-    /// frontmatter `id:` in a real git checkout that has opted in, and a row of the old catalog under
-    /// that id. `body` follows the frontmatter.
+    /// frontmatter `id:` in a real git checkout that has opted in. `body` follows the frontmatter.
     #[cfg(test)]
     async fn fixture_at(
         rel: &str,
@@ -1052,11 +1017,7 @@ mod tests {
     ) -> (tempfile::TempDir, super::ToolContext) {
         let tmp = tempfile::tempdir().unwrap();
         let text = format!("---\nid: {id}\nkind: bug\n---\n{body}");
-        let ctx = checkout_ctx(
-            tmp.path(),
-            &[(rel, text.as_str())],
-            &[old_row(id, tmp.path().join(rel), "bug", "open")],
-        );
+        let ctx = checkout_ctx(tmp.path(), &[(rel, text.as_str())]);
         (tmp, ctx)
     }
 
@@ -2025,7 +1986,7 @@ mod tests {
     async fn move_does_not_stamp_an_id_onto_a_file_that_never_had_one() {
         let tmp = tempfile::tempdir().unwrap();
         let prose = "---\nkind: tracker\nstatus: active\n---\n# Prose\n";
-        let ctx = checkout_ctx(tmp.path(), &[("docs/trackers/prose.md", prose)], &[]);
+        let ctx = checkout_ctx(tmp.path(), &[("docs/trackers/prose.md", prose)]);
 
         mv::call(
             &ctx,
@@ -2066,7 +2027,7 @@ mod tests {
             "---\n",
             "\n# Foo\n",
         );
-        let ctx = checkout_ctx(tmp.path(), &[("docs/trackers/foo.md", original)], &[]);
+        let ctx = checkout_ctx(tmp.path(), &[("docs/trackers/foo.md", original)]);
 
         mv::call(
             &ctx,
@@ -2419,15 +2380,11 @@ mod tests {
     const FIX_PROVENANCE: &str =
         "## Fix provenance\n\n- **SHA:** `5a72304c` (`experiments`)\n- **patch-id:** `e9f8df63b911`\n";
 
-    /// A bug at `rel`, catalogued at `status`, whose file body is `body` (hash-free unless a
+    /// A bug at `rel` with `status`, whose file body is `body` (hash-free unless a
     /// test adds a pointer).
     fn mk_bug_ctx(tmp: &std::path::Path, rel: &str, status: &str, body: &str) -> ToolContext {
         let text = format!("---\nid: bbccddee11223344\nkind: bug\nstatus: {status}\n---\n{body}");
-        checkout_ctx(
-            tmp,
-            &[(rel, text.as_str())],
-            &[old_row("bbccddee11223344", tmp.join(rel), "bug", status)],
-        )
+        checkout_ctx(tmp, &[(rel, text.as_str())])
     }
 
     #[tokio::test]

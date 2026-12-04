@@ -258,21 +258,10 @@ impl<'c> NodeNames<'c> {
 mod tests {
     use super::*;
     use crate::librarian::derived::testkit::{linked_worktree, opted_in};
-    use crate::librarian::preview::row::TestArtifactRowBuilder;
     use crate::librarian::tools::get_derived::opens_of;
     use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
     use crate::librarian::tools::LibrarianRecoverableError;
-    use std::path::Path;
 
-    fn row(id: &str, abs_path: String) -> crate::librarian::preview::row::ArtifactRow {
-        TestArtifactRowBuilder::new(id)
-            .with_abs_path(abs_path)
-            .build()
-    }
-
-    fn abs(root: &Path, rel: &str) -> String {
-        format!("{}/{rel}", root.display())
-    }
     /// An item names its document by `id` when it has one, else by `key`; an empty or non-string
     /// field is not a name, and an item with neither has none.
     #[test]
@@ -454,13 +443,12 @@ mod tests {
     }
 
     /// The closure gets the old ids of the session: in a linked-worktree session the main
-    /// checkout's path ids, whatever row an old catalog holds for the worktree's path.
+    /// checkout's path ids, not the worktree's.
     #[tokio::test]
     async fn with_subject_hands_the_closure_the_old_ids() {
         let (_tmp, main, wt, project) =
             linked_worktree(&[("docs/plan.md", "# Plan\n"), ("docs/b.md", "# B\n")]);
-        let b_wt = id_at(&wt, "docs/b.md");
-        let ctx = derived_ctx(project, &[row(&b_wt, abs(&wt, "docs/b.md"))]);
+        let ctx = derived_ctx(project, &[]);
 
         let got = with_subject(&ctx, "plan", |_, target, ids| {
             Ok((
@@ -480,8 +468,9 @@ mod tests {
                 id_at(&main, "docs/b.md"),
                 "docs/plan.md".to_string(),
             ),
-            "the main checkout's id, no old catalog row read"
+            "the main checkout's id"
         );
+        assert_ne!(got.2, id_at(&wt, "docs/b.md"), "not the worktree's path id");
     }
 
     /// An error of the closure is a recoverable refusal carrying its outermost message only; a
@@ -523,22 +512,16 @@ mod tests {
         );
     }
 
-    /// H1: a 16-hex id is refused by `with_subject` with the one hex refusal, whatever the old
-    /// catalog holds for it: a row of a document of the index, a row outside both roots, no row.
-    // mutation: resolve a hex id through its old row in `resolve_for_read`.
+    /// H1: a 16-hex id is refused by `with_subject` with the one hex refusal, whatever it is the id
+    /// of: a document of the index, a path outside the checkout, nothing.
+    // mutation: resolve the hex id of a document of the index in `resolve_for_read`.
     #[tokio::test]
-    async fn a_hex_id_is_refused_whatever_its_row() {
+    async fn a_hex_id_is_refused_whatever_it_names() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
         let plan = id_at(&root, "docs/plan.md");
         let elsewhere = tempfile::tempdir().unwrap();
         let outside = id_at(elsewhere.path(), "docs/x.md");
-        let ctx = derived_ctx(
-            plain(&root),
-            &[
-                row(&plan, abs(&root, "docs/plan.md")),
-                row(&outside, abs(elsewhere.path(), "docs/x.md")),
-            ],
-        );
+        let ctx = derived_ctx(plain(&root), &[]);
         for hex in [plan.as_str(), outside.as_str(), "0123456789abcdef"] {
             let err = with_subject(&ctx, hex, |_, _, _| Ok(()))
                 .await

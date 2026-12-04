@@ -274,18 +274,10 @@ fn refuse_unless_regular_file(field: &str, rel_path: &str, abs_path: &Path) -> R
 mod tests {
     use super::*;
     use crate::librarian::derived::testkit::{linked_worktree, opted_in};
-    use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
     use crate::librarian::tools::derived_checkout_for_write;
     use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
 
-    /// A row of the old catalog whose file is `<root>/<rel>`, spelled as the indexer stores it.
-    fn row_at(root: &Path, rel: &str) -> ArtifactRow {
-        TestArtifactRowBuilder::new(&id_at(root, rel))
-            .with_abs_path(format!("{}/{rel}", root.display()))
-            .build()
-    }
-
-    /// A context reading the derived index of the plain checkout at `root`, its old catalog empty.
+    /// A context reading the derived index of the plain checkout at `root`.
     fn ctx_in(root: &Path) -> ToolContext {
         derived_ctx(plain(root), &[])
     }
@@ -327,25 +319,23 @@ mod tests {
         }
     }
 
-    /// H1: the hex id of a document of the index is refused with the one hex refusal, with the old
-    /// catalog's row and without it, before the index is read.
-    // mutation: resolve a hex id through the old row again.
+    /// H1: the hex id of a document of the index is refused with the one hex refusal, before the
+    /// index is read.
+    // mutation: resolve the hex id of a document of the index.
     #[tokio::test]
-    async fn a_hex_id_is_refused_with_its_row_and_without() {
+    async fn a_hex_id_of_a_document_of_the_index_is_refused() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
         let hex = id_at(&root, "docs/plan.md");
-        let with_row = derived_ctx(plain(&root), &[row_at(&root, "docs/plan.md")]);
-        for ctx in [&with_row, &ctx_in(&root)] {
-            let err = resolve(ctx, &hex).await.expect_err("a hex id is refused");
-            let refusal = err
-                .downcast::<LibrarianRecoverableError>()
-                .expect("a recoverable refusal");
-            assert_eq!(refusal.kind, Some(crate::tools::RefusalKind::HexId));
-            assert_eq!(
-                refusal.message,
-                crate::librarian::tools::doc_ref::hex_refusal("id").message
-            );
-        }
+        let ctx = ctx_in(&root);
+        let err = resolve(&ctx, &hex).await.expect_err("a hex id is refused");
+        let refusal = err
+            .downcast::<LibrarianRecoverableError>()
+            .expect("a recoverable refusal");
+        assert_eq!(refusal.kind, Some(crate::tools::RefusalKind::HexId));
+        assert_eq!(
+            refusal.message,
+            crate::librarian::tools::doc_ref::hex_refusal("id").message
+        );
     }
 
     /// K2: a document the index holds whose file name gives no key has no input that names it: its
@@ -405,7 +395,7 @@ mod tests {
     async fn a_deleted_working_tree_file_is_refused() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n"), ("docs/other.md", "# O\n")]);
         std::fs::remove_file(root.join("docs/plan.md")).unwrap();
-        let ctx = derived_ctx(plain(&root), &[row_at(&root, "docs/plan.md")]);
+        let ctx = ctx_in(&root);
 
         let by_key = refusal(&ctx, "[[plan]]").await;
         assert!(
@@ -423,13 +413,7 @@ mod tests {
         std::fs::write(root.join(".git/info/exclude"), "docs/secret.md\n").unwrap();
         std::fs::write(root.join("docs/secret.md"), "# Secret\n").unwrap();
         std::os::unix::fs::symlink("plan.md", root.join("docs/linked.md")).unwrap();
-        let ctx = derived_ctx(
-            plain(&root),
-            &[
-                row_at(&root, "docs/secret.md"),
-                row_at(&root, "docs/linked.md"),
-            ],
-        );
+        let ctx = ctx_in(&root);
         let fresh = crate::librarian::derived::reader::open_fresh(&root).unwrap();
         assert!(
             !query::is_skipped(&fresh.conn, "docs/secret.md").unwrap()
@@ -557,14 +541,7 @@ mod tests {
         std::fs::write(root.join(".git/info/exclude"), "docs/secret.md\n").unwrap();
         std::fs::write(root.join("docs/secret.md"), "# Secret\n").unwrap();
         std::os::unix::fs::symlink("../notes/plan.md", root.join("docs/linked.md")).unwrap();
-        let ctx = derived_ctx(
-            plain(&root),
-            &[
-                row_at(&root, "docs/secret.md"),
-                row_at(&root, "docs/linked.md"),
-                row_at(&root, "docs/gone.md"),
-            ],
-        );
+        let ctx = ctx_in(&root);
 
         let mut texts = vec![
             "plan".to_string(),
@@ -645,7 +622,7 @@ mod tests {
 
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
         // The old catalog holds the document's row: a fallback would write through it.
-        let ctx = derived_ctx(plain(&root), &[row_at(&root, "docs/plan.md")]);
+        let ctx = ctx_in(&root);
         break_derived_index(&root);
 
         assert!(

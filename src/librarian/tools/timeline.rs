@@ -379,19 +379,11 @@ mod derived_tests {
         );
     }
 
-    // mutation: resolve the key through the old catalog, or give the hex id its own path.
+    // mutation: give the hex id its own path.
     #[tokio::test]
     async fn event_list_by_key_and_by_its_form_agree() {
         let events = [event("a", "note", 0), event("b", "note", 1)];
         let (_tmp, _root, ctx) = checkout(&events);
-        {
-            let cat = ctx.catalog.lock();
-            let count: i64 = cat
-                .conn
-                .query_row("SELECT COUNT(*) FROM artifact", [], |r| r.get(0))
-                .unwrap();
-            assert_eq!(count, 0, "precondition: the old catalog lacks the document");
-        }
 
         let by_key = listed(&ctx, json!({"id": "notes"})).await;
         let by_form = listed(&ctx, json!({"id": " [[notes]] "})).await;

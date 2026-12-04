@@ -1,8 +1,7 @@
 //! `doc(link)` over the derived index (E6b Task 11: R12, R17, R26). On an opted-in checkout both
 //! ends resolve over the derived index in one read; every refusal that needs no row runs first;
 //! then the files (a `supersedes` link's destination status, then the relation line in the source).
-//! No old-catalog row, edge or event is written (E8-1a). No refusal names an absolute path or
-//! `reindex`.
+//! Nothing else is written (E8-1a). No refusal names an absolute path or `reindex`.
 
 use std::path::{Path, PathBuf};
 
@@ -10,11 +9,10 @@ use serde_json::{json, Value};
 
 use super::ToolContext;
 use super::{artifact::Artifact, Tool};
-use crate::librarian::catalog::artifact;
 use crate::librarian::derived::testkit::{linked_worktree, opted_in};
 use crate::librarian::tools::testfixture::{
-    assert_names_no_path, break_derived_index, derived_ctx, id_at, indexed_row as index_row,
-    make_read_only, make_writable, mixed_umbrella, plain, BROKEN_INDEX_REFUSAL,
+    assert_names_no_path, break_derived_index, derived_ctx, id_at, make_read_only, make_writable,
+    mixed_umbrella, plain, BROKEN_INDEX_REFUSAL,
 };
 
 const NEW: &str = "docs/specs/new-plan.md";
@@ -50,31 +48,7 @@ fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap()
 }
 
-fn count(ctx: &ToolContext, table: &str) -> i64 {
-    ctx.catalog
-        .lock()
-        .conn
-        .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
-        .unwrap()
-}
-
-/// Every `artifact_link` row but the worktree lineage, as `(src_id, dst_id, rel)`, sorted.
-fn links(ctx: &ToolContext) -> Vec<(String, String, String)> {
-    let cat = ctx.catalog.lock();
-    let mut stmt = cat
-        .conn
-        .prepare(
-            "SELECT src_id, dst_id, rel FROM artifact_link WHERE rel != 'worktree_of' \
-             ORDER BY src_id, dst_id, rel",
-        )
-        .unwrap();
-    stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-        .unwrap()
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap()
-}
-
-/// An opted-in checkout holding `files`, and a session in it whose old catalog is empty.
+/// An opted-in checkout holding `files`, and a session in it.
 fn derived(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolContext) {
     let (tmp, root) = opted_in(files);
     let ctx = derived_ctx(plain(&root), &[]);
@@ -82,12 +56,10 @@ fn derived(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolContext) 
 }
 
 /// E8-1a: a link by keys between two documents writes the relation line into the source and
-/// nothing else, also where the checkout's old-catalog rows are kept (an umbrella with a member that
-/// has not opted in): no row, edge or event exists afterwards. The answer names the source by key
-/// and `rel_path`.
-// mutation: row both ends again or record the edge where rows are kept.
+/// nothing else, also in an umbrella with a member that has not opted in. The answer names the
+/// source by key and `rel_path`.
 #[tokio::test]
-async fn link_by_keys_with_no_rows_writes_the_line() {
+async fn link_by_keys_writes_the_line() {
     let (_tmp, root, ctx) = mixed_umbrella(&[(NEW, NEW_TEXT), (OLD, OLD_TEXT)]);
 
     let out = link(&ctx, "new-plan", "[[old-plan]]", "implements")
@@ -108,31 +80,16 @@ async fn link_by_keys_with_no_rows_writes_the_line() {
         OLD_TEXT,
         "a plain link writes no dst"
     );
-    assert_eq!(count(&ctx, "artifact"), 0, "no row");
-    assert_eq!(count(&ctx, "artifact_link"), 0, "no edge");
-    assert_eq!(count(&ctx, "events"), 0, "no event");
 }
 
 /// E8-1a: a `supersedes` link writes the destination's `status: superseded` into its file and the
-/// relation line into the source, and nothing else, also where rows are kept: no row, edge or
-/// `superseded_by` event. An existing stale row of the destination is left as it is (not refreshed
-/// from the file, not upserted). The answer names the destination, with the previous status from the
-/// index; the key addresses it, so no `id`.
-// mutation: refresh the destination's row, record the edge or the event where rows are kept.
+/// relation line into the source, and nothing else, also in an umbrella with a member that has not
+/// opted in. The answer names the destination, with the previous status from the index; the key
+/// addresses it, so no `id`.
 #[tokio::test]
-async fn a_supersedes_link_names_both_ends_by_the_path_hash_ids_with_no_old_row() {
+async fn a_supersedes_link_writes_both_files_and_names_the_destination_by_key() {
     let (_tmp, root, ctx) =
         mixed_umbrella(&[(NEW, NEW_TEXT), (OLD, OLD_TEXT), (OTHER, OTHER_TEXT)]);
-    let dst_row = crate::librarian::preview::row::TestArtifactRowBuilder::new(&id_at(&root, OLD))
-        .with_abs_path(root.join(OLD))
-        .with_kind("spec")
-        .with_status("active")
-        .with_source("custom")
-        .with_created_at(7)
-        .with_file_sha256("stale")
-        .build();
-    artifact::upsert(&ctx.catalog.lock(), &dst_row).unwrap();
-    assert_eq!(count(&ctx, "artifact"), 1, "precondition: the stale row");
 
     let out = link(&ctx, "new-plan", "old-plan", "supersedes")
         .await
@@ -154,34 +111,18 @@ async fn a_supersedes_link_names_both_ends_by_the_path_hash_ids_with_no_old_row(
     assert!(dst_text.contains("status: superseded"), "{dst_text}");
     assert!(read(&root.join(NEW)).ends_with("## Relations\n\n**Supersedes:** [[old-plan]]\n"));
     assert_eq!(read(&root.join(OTHER)), OTHER_TEXT);
-    let kept = artifact::get(&ctx.catalog.lock(), &dst_row.id)
-        .unwrap()
-        .unwrap();
-    assert_eq!(kept.status, "active", "not refreshed from the file");
-    assert_eq!(kept.file_sha256, "stale", "not refreshed from the file");
-    assert_eq!(count(&ctx, "artifact"), 1, "no row made");
-    assert_eq!(count(&ctx, "artifact_link"), 0, "no edge");
-    assert_eq!(count(&ctx, "events"), 0, "no superseded_by event");
 }
 
-/// R3, R19, I-1: a link in a linked worktree writes the worktree's files and no row, edge or event
-/// (no shadow, no fork, no lineage); the main checkout's files and rows stay byte-identical.
+/// R3, R19, I-1: a link in a linked worktree writes the worktree's files; the main checkout's files
+/// stay byte-identical.
 #[tokio::test]
-async fn a_link_in_a_worktree_writes_the_worktree_files_and_leaves_the_main_rows_byte_identical() {
+async fn a_link_in_a_worktree_writes_the_worktree_files_and_leaves_the_main_files_byte_identical() {
     let (_tmp, main, wt, project) = linked_worktree(&[(NEW, NEW_TEXT), (OLD, OLD_TEXT)]);
-    let main_rows = [index_row(&main, NEW), index_row(&main, OLD)];
-    let ctx = derived_ctx(project, &main_rows);
+    let ctx = derived_ctx(project, &[]);
     let main_files: Vec<Vec<u8>> = [NEW, OLD]
         .iter()
         .map(|rel| std::fs::read(main.join(rel)).unwrap())
         .collect();
-    let rows_of = |ctx: &ToolContext| -> Vec<Option<crate::librarian::preview::row::ArtifactRow>> {
-        main_rows
-            .iter()
-            .map(|row| artifact::get(&ctx.catalog.lock(), &row.id).unwrap())
-            .collect()
-    };
-    let main_before = rows_of(&ctx);
 
     let out = link(&ctx, "new-plan", "old-plan", "supersedes")
         .await
@@ -195,10 +136,6 @@ async fn a_link_in_a_worktree_writes_the_worktree_files_and_leaves_the_main_rows
         .map(|rel| std::fs::read(main.join(rel)).unwrap())
         .collect();
     assert_eq!(main_after, main_files, "the main checkout's files");
-    assert_eq!(rows_of(&ctx), main_before, "the main checkout's rows");
-    assert_eq!(count(&ctx, "artifact"), 2, "only the main rows: no shadow");
-    assert_eq!(count(&ctx, "artifact_link"), 0, "no edge, no lineage");
-    assert_eq!(count(&ctx, "events"), 0, "no event, no fork");
 }
 
 /// E7b-1 R5: a rel that gives no label cannot be written as a relation line, so the link is
@@ -214,8 +151,6 @@ async fn a_link_whose_rel_is_not_a_label_is_refused() {
         "{msg}"
     );
     assert_eq!(read(&root.join(NEW)), NEW_TEXT);
-    assert!(links(&ctx).is_empty(), "no edge row");
-    assert_eq!(count(&ctx, "artifact"), 0, "no ensured row");
 }
 
 const LEDGER: &str = "docs/ledger.md";
@@ -237,9 +172,6 @@ async fn a_link_from_a_ledger_is_refused_and_writes_nothing() {
     );
     assert_eq!(read(&root.join(LEDGER)), LEDGER_TEXT, "the source bytes");
     assert_eq!(read(&root.join(OLD)), OLD_TEXT);
-    assert!(links(&ctx).is_empty(), "no edge row");
-    assert_eq!(count(&ctx, "artifact"), 0, "no ensured row");
-    assert_eq!(count(&ctx, "events"), 0);
     assert_names_no_path(&[msg], &[&root]);
 }
 
@@ -251,8 +183,6 @@ async fn a_link_from_a_collection_index_is_refused() {
 
     assert!(msg.contains("a collection index"), "{msg}");
     assert_eq!(read(&root.join(INDEX)), INDEX_TEXT);
-    assert!(links(&ctx).is_empty());
-    assert_eq!(count(&ctx, "artifact"), 0);
 }
 
 /// A source whose frontmatter does not parse cannot be judged a home, so the link is refused as a
@@ -282,8 +212,6 @@ async fn a_link_from_a_document_whose_frontmatter_does_not_parse_is_refused_reco
         "{msg}"
     );
     assert_eq!(read(&root.join(BROKEN)), BROKEN_TEXT);
-    assert!(links(&ctx).is_empty(), "no edge row");
-    assert_eq!(count(&ctx, "artifact"), 0, "no ensured row");
 }
 
 /// E7b-1 R5: only the source is judged; a link to a ledger names the ledger by key in the line of
@@ -315,8 +243,6 @@ async fn a_superseding_link_from_a_ledger_leaves_the_destination_status() {
     assert!(msg.contains("a ledger"), "{msg}");
     assert_eq!(read(&root.join(OLD)), OLD_TEXT, "the destination's status");
     assert_eq!(read(&root.join(LEDGER)), LEDGER_TEXT);
-    assert!(links(&ctx).is_empty());
-    assert_eq!(count(&ctx, "artifact"), 0);
 }
 
 /// Review Focus 5: the shared check runs first, so a ledger that already holds the identical line
@@ -331,39 +257,32 @@ async fn a_link_from_a_ledger_with_the_line_present_is_refused() {
     assert!(msg.contains("a ledger"), "{msg}");
     assert!(!msg.contains("already present"), "{msg}");
     assert_eq!(read(&root.join(LEDGER)), with_line);
-    assert!(links(&ctx).is_empty());
 }
 
 /// Review Focus 3: in a linked worktree the file judged is the worktree's copy (the file the write
-/// lands on), and a refusal forks nothing: the main checkout has rows for both documents, the
-/// worktree's copy of the source is a ledger, and no shadow row, fork event, lineage link or file
-/// byte appears.
+/// lands on), and a refusal forks nothing: the worktree's copy of the source is a ledger, and no
+/// file byte changes.
 #[tokio::test]
 async fn a_refused_link_in_a_linked_worktree_forks_nothing() {
     let (_tmp, main, wt, project) = linked_worktree(&[(NEW, NEW_TEXT), (OLD, OLD_TEXT)]);
-    let main_rows = [index_row(&main, NEW), index_row(&main, OLD)];
-    let ctx = derived_ctx(project, &main_rows);
+    let ctx = derived_ctx(project, &[]);
     let ledger_copy = "---\nkind: tracker\nentry_prefix: F\n---\n\n# New plan\n";
     std::fs::write(wt.join(NEW), ledger_copy).unwrap();
 
     let msg = refusal(link(&ctx, "new-plan", "old-plan", "supersedes").await);
 
     assert!(msg.contains("a ledger"), "{msg}");
-    assert_eq!(count(&ctx, "artifact"), 2, "no shadow row");
-    assert_eq!(count(&ctx, "events"), 0, "no worktree_fork event");
-    assert_eq!(count(&ctx, "artifact_link"), 0, "no edge, no worktree_of");
     assert_eq!(read(&wt.join(NEW)), ledger_copy);
     assert_eq!(read(&wt.join(OLD)), OLD_TEXT, "the destination's status");
     assert_eq!(read(&main.join(NEW)), NEW_TEXT);
 }
 
 /// The control: the main checkout's copy is a ledger but the worktree's copy, which the write
-/// lands on, is plain: the link is written, with no row and no fork.
+/// lands on, is plain: the link is written there.
 #[tokio::test]
 async fn a_link_in_a_linked_worktree_whose_main_copy_is_a_ledger_is_written() {
     let (_tmp, main, wt, project) = linked_worktree(&[(NEW, LEDGER_TEXT), (OLD, OLD_TEXT)]);
-    let main_rows = [index_row(&main, NEW), index_row(&main, OLD)];
-    let ctx = derived_ctx(project, &main_rows);
+    let ctx = derived_ctx(project, &[]);
     std::fs::write(wt.join(NEW), NEW_TEXT).unwrap();
 
     let out = link(&ctx, "new-plan", "old-plan", "implements")
@@ -373,13 +292,10 @@ async fn a_link_in_a_linked_worktree_whose_main_copy_is_a_ledger_is_written() {
     assert_eq!(out["status"], json!("ok"), "{out}");
     assert!(read(&wt.join(NEW)).contains("**Implements:** [[old-plan]]"));
     assert_eq!(read(&main.join(NEW)), LEDGER_TEXT);
-    assert_eq!(count(&ctx, "artifact"), 2, "only the main rows: no shadow");
-    assert_eq!(count(&ctx, "events"), 0, "not forked");
 }
 
 /// I-8: a `supersedes` link to a lifecycle entry is refused with `link.rs`'s words before anything
-/// is written, though no row exists for the entry (judged by its path): in the main checkout, and
-/// in a worktree whose main checkout has a row for it.
+/// is written (judged by its path): in the main checkout, and in a worktree.
 #[tokio::test]
 async fn a_supersedes_link_to_an_entry_is_refused() {
     let refused = |msg: &str| {
@@ -396,10 +312,9 @@ async fn a_supersedes_link_to_an_entry_is_refused() {
     ));
     assert_eq!(read(&root.join(ENTRY)), ENTRY_TEXT);
     assert_eq!(read(&root.join(NEW)), NEW_TEXT);
-    assert_eq!(count(&ctx, "artifact"), 0);
 
     let (_wtmp, main, wt, project) = linked_worktree(&[(NEW, NEW_TEXT), (ENTRY, ENTRY_TEXT)]);
-    let wctx = derived_ctx(project, &[index_row(&main, NEW), index_row(&main, ENTRY)]);
+    let wctx = derived_ctx(project, &[]);
     refused(&refusal(
         link(&wctx, "new-plan", ENTRY_KEY, "supersedes").await,
     ));
@@ -421,8 +336,6 @@ async fn a_broken_index_refuses_and_writes_nothing() {
     }
     assert_eq!(read(&root.join(NEW)), NEW_TEXT);
     assert_eq!(read(&root.join(OLD)), OLD_TEXT);
-    assert_eq!(count(&ctx, "artifact"), 0);
-    assert_eq!(count(&ctx, "artifact_link"), 0);
 }
 
 /// E4a-R10: no refusal names an absolute path or `reindex`.
@@ -476,30 +389,17 @@ async fn refusals_name_no_absolute_path() {
     assert_names_no_path(&texts, &[tmp.path(), &root]);
 }
 
-/// A document inside the checkout that the key space keeps out of the derived index: only the old
-/// catalog holds it, so its hex id is refused (R2).
+/// A document inside the checkout that the key space keeps out of the derived index: its hex id is
+/// refused (R2).
 const VENDOR: &str = "contrib/vendor.md";
 const VENDOR_TEXT: &str = "---\nkind: spec\ntitle: Vendor\nstatus: active\n---\n\n# Vendor\n";
 const KEY_SPACE: (&str, &str) = (".codescout/key-space.toml", "exclude = [\"contrib\"]\n");
 
-/// An opted-in checkout holding `files` (the key space excluding `contrib/`), and a session whose
-/// old catalog holds the indexer's row of each of `rows`.
-fn with_rows(files: &[(&str, &str)], rows: &[&str]) -> (tempfile::TempDir, PathBuf, ToolContext) {
-    let (tmp, root) = opted_in(files);
-    let rows: Vec<crate::librarian::preview::row::ArtifactRow> =
-        rows.iter().map(|rel| index_row(&root, rel)).collect();
-    let ctx = derived_ctx(plain(&root), &rows);
-    (tmp, root, ctx)
-}
-
-/// H1: a source named by the hex id of a document only the old catalog holds is refused with the
-/// one hex refusal: no line is written, no edge and no row made.
+/// H1: a source named by the hex id of a file the key space keeps out is refused with the one hex
+/// refusal: no line is written.
 #[tokio::test]
-async fn a_source_only_the_old_catalog_holds_is_refused() {
-    let (_tmp, root, ctx) = with_rows(
-        &[KEY_SPACE, (VENDOR, VENDOR_TEXT), (OLD, OLD_TEXT)],
-        &[VENDOR, OLD],
-    );
+async fn a_source_the_key_space_keeps_out_is_refused() {
+    let (_tmp, root, ctx) = derived(&[KEY_SPACE, (VENDOR, VENDOR_TEXT), (OLD, OLD_TEXT)]);
     let vendor = id_at(&root, VENDOR);
 
     let msg = refusal(link(&ctx, &vendor, "old-plan", "implements").await);
@@ -509,19 +409,14 @@ async fn a_source_only_the_old_catalog_holds_is_refused() {
         crate::librarian::tools::doc_ref::hex_refusal("src_id").message
     );
     assert_eq!(read(&root.join(VENDOR)), VENDOR_TEXT, "no line written");
-    assert!(links(&ctx).is_empty(), "no edge");
-    assert_eq!(count(&ctx, "artifact"), 2, "no row made");
     assert_eq!(read(&root.join(OLD)), OLD_TEXT);
 }
 
 /// H1: a superseding link whose destination is named by a hex id is refused with the one hex
-/// refusal: the destination's file and row keep their status, no edge is made.
+/// refusal: the destination's file keeps its status.
 #[tokio::test]
-async fn a_superseding_link_to_a_destination_only_the_old_catalog_holds_is_refused() {
-    let (_tmp, root, ctx) = with_rows(
-        &[KEY_SPACE, (VENDOR, VENDOR_TEXT), (NEW, NEW_TEXT)],
-        &[VENDOR, NEW],
-    );
+async fn a_superseding_link_to_a_destination_the_key_space_keeps_out_is_refused() {
+    let (_tmp, root, ctx) = derived(&[KEY_SPACE, (VENDOR, VENDOR_TEXT), (NEW, NEW_TEXT)]);
     let vendor = id_at(&root, VENDOR);
 
     let msg = refusal(link(&ctx, "new-plan", &vendor, "supersedes").await);
@@ -535,64 +430,21 @@ async fn a_superseding_link_to_a_destination_only_the_old_catalog_holds_is_refus
         VENDOR_TEXT,
         "the destination is not written"
     );
-    assert_eq!(
-        artifact::get(&ctx.catalog.lock(), &vendor)
-            .unwrap()
-            .unwrap()
-            .status,
-        "active",
-        "the destination's row is not moved"
-    );
     assert_eq!(read(&root.join(NEW)), NEW_TEXT, "the source is not written");
-    assert!(links(&ctx).is_empty(), "no edge");
-    assert_eq!(count(&ctx, "artifact"), 2);
 }
 
-/// H1: a plain link to a destination named by the hex id of another repository's document is
-/// refused with the one hex refusal: no line, no edge, no row.
-#[tokio::test]
-async fn a_plain_link_to_a_destination_only_the_old_catalog_holds_is_refused() {
-    let (_tmp, root) = opted_in(&[(NEW, NEW_TEXT)]);
-    let other_tmp = tempfile::tempdir().unwrap();
-    let other = std::fs::canonicalize(other_tmp.path()).unwrap().join("far");
-    crate::librarian::derived::testkit::committed_checkout(
-        &other,
-        &[
-            (".codescout/repo.toml", "name = \"far\"\n"),
-            ("docs/far-plan.md", OLD_TEXT),
-        ],
-    );
-    let far_row = index_row(&other, "docs/far-plan.md");
-    let far = far_row.id.clone();
-    let ctx = derived_ctx(plain(&root), &[far_row]);
-
-    let msg = refusal(link(&ctx, "new-plan", &far, "implements").await);
-
-    assert_eq!(
-        msg,
-        crate::librarian::tools::doc_ref::hex_refusal("dst_id").message
-    );
-    assert_eq!(read(&root.join(NEW)), NEW_TEXT, "no line written");
-    assert!(links(&ctx).is_empty(), "no edge");
-    assert_eq!(count(&ctx, "artifact"), 1, "the source got no row");
-    assert_eq!(read(&other.join("docs/far-plan.md")), OLD_TEXT);
-}
-
-/// A context over `root` that reads its derived index, the old catalog holding the row the old
-/// indexer makes for each of `rows`. [`derived_ctx`] insists on an opted-in checkout; the guard
-/// tests below need one that has not opted in.
-fn ctx_with_rows(root: &Path, rows: &[&str]) -> ToolContext {
-    let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
-    for rel in rows {
-        artifact::upsert(&cat, &index_row(root, rel)).unwrap();
-    }
-    super::TestToolContextBuilder::new(cat)
-        .with_root(crate::librarian::workspace::Root {
-            name: "r".into(),
-            path: root.to_path_buf(),
-        })
-        .with_current_project(std::sync::Arc::new(plain(root)))
-        .build()
+/// A context over `root` that reads its derived index. [`derived_ctx`] insists on an opted-in
+/// checkout; the guard tests below need one that has not opted in.
+fn ctx_at(root: &Path) -> ToolContext {
+    super::TestToolContextBuilder::new(
+        crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
+    )
+    .with_root(crate::librarian::workspace::Root {
+        name: "r".into(),
+        path: root.to_path_buf(),
+    })
+    .with_current_project(std::sync::Arc::new(plain(root)))
+    .build()
 }
 
 /// Every refusal of `messages` is the write guard's: its own text, the line to commit and the file
@@ -612,8 +464,7 @@ fn assert_guard_refusals(messages: &[String], root: &Path) {
 
 /// R1 (E7c-1): a link in a checkout that has not opted in is refused with the line to commit,
 /// before any change, whichever way the call names the documents and whatever rel it asks (a plain
-/// one, a `supersedes`): the files' bytes are as they were, and no link or event is recorded. The
-/// old catalog holds a row for each document, so a write that ran anyway would have found it.
+/// one, a `supersedes`): the files' bytes are as they were.
 #[tokio::test]
 async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_nothing() {
     let tmp = tempfile::tempdir().unwrap();
@@ -622,10 +473,9 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
         &root,
         &[(NEW, NEW_TEXT), (OLD, OLD_TEXT), (OTHER, OTHER_TEXT)],
     );
-    let ctx = ctx_with_rows(&root, &[NEW, OLD, OTHER]);
+    let ctx = ctx_at(&root);
     let (new, old, other) = (id_at(&root, NEW), id_at(&root, OLD), id_at(&root, OTHER));
     let files_before = [NEW, OLD, OTHER].map(|rel| std::fs::read(root.join(rel)).unwrap());
-    assert_eq!(count(&ctx, "artifact"), 3, "precondition: the old rows");
 
     let mut messages = Vec::new();
     for (src, dst, rel) in [
@@ -648,9 +498,6 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
 
     let files_after = [NEW, OLD, OTHER].map(|rel| std::fs::read(root.join(rel)).unwrap());
     assert_eq!(files_after, files_before);
-    for table in ["artifact_link", "events"] {
-        assert_eq!(count(&ctx, table), 0, "{table}");
-    }
 }
 
 /// A checkout whose derived catalog git ignores only through `.git/info/exclude` has not opted in
@@ -664,7 +511,7 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
         (NEW, NEW_TEXT),
         (OLD, OLD_TEXT),
     ]);
-    let ctx = ctx_with_rows(&root, &[]);
+    let ctx = ctx_at(&root);
     let files_before = [NEW, OLD].map(|rel| std::fs::read(root.join(rel)).unwrap());
 
     let mut messages = Vec::new();
@@ -681,7 +528,6 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
 
     let files_after = [NEW, OLD].map(|rel| std::fs::read(root.join(rel)).unwrap());
     assert_eq!(files_after, files_before);
-    assert_eq!(count(&ctx, "artifact_link"), 0);
 }
 
 /// R1 (E7c-1): a call with no project is refused with its own text, before any change.
@@ -701,8 +547,6 @@ async fn a_write_with_no_project_is_refused() {
     );
 
     assert!(msg.contains("no project is active"), "{msg}");
-    assert_eq!(count(&ctx, "artifact_link"), 0);
-    assert_eq!(count(&ctx, "artifact"), 0);
 }
 
 // ---- the behaviours every link shares: spellings, repeats, failed writes, unwritable sources ----
@@ -773,11 +617,11 @@ async fn a_repeated_link_writes_nothing_and_a_second_relation_joins_the_one_sect
 }
 
 /// The source's file cannot be written: the I/O error of the write door reaches the caller by the
-/// document's `rel_path`, no edge is recorded and the source keeps its bytes. A `supersedes` link
-/// has already changed its destination by then, and the error says so.
+/// document's `rel_path` and the source keeps its bytes. A `supersedes` link has already changed its
+/// destination by then, and the error says so.
 #[cfg(unix)]
 #[tokio::test]
-async fn a_failed_file_write_is_an_error_and_records_no_row() {
+async fn a_failed_file_write_is_an_error() {
     let (tmp, root, ctx) = derived(&[(NEW, NEW_TEXT), (OLD, OLD_TEXT)]);
     // A user a read-only file does not bind (root) cannot set this case up.
     if !make_read_only(&root.join(NEW)) {
@@ -809,7 +653,6 @@ async fn a_failed_file_write_is_an_error_and_records_no_row() {
         "{superseding}"
     );
     assert_names_no_path(&[plain_err, superseding], &[tmp.path(), &root]);
-    assert!(links(&ctx).is_empty(), "no edge remains");
     assert_eq!(read(&root.join(NEW)), NEW_TEXT);
     assert!(read(&root.join(OLD)).contains("status: superseded"));
 }
@@ -836,12 +679,10 @@ async fn a_source_that_cannot_take_the_line_leaves_the_destination_alone() {
         OLD_TEXT,
         "the destination is byte-identical"
     );
-    assert!(links(&ctx).is_empty());
-    assert_eq!(count(&ctx, "artifact"), 0, "no row was made");
 }
 
 /// A document the working tree has deleted is refused, as the source and as the destination: no
-/// line, no destination status, no edge.
+/// line, no destination status.
 #[tokio::test]
 async fn a_document_the_working_tree_deleted_is_refused_and_nothing_is_written() {
     let (_tmp, root, ctx) = derived(&[(NEW, NEW_TEXT), (OLD, OLD_TEXT)]);
@@ -863,8 +704,6 @@ async fn a_document_the_working_tree_deleted_is_refused_and_nothing_is_written()
         OLD_TEXT,
         "the destination is byte-identical"
     );
-    assert!(links(&ctx).is_empty());
-    assert_eq!(count(&ctx, "artifact"), 0);
 }
 
 /// The real plan stays AFTER the destination write: here the source and the destination are one
@@ -895,15 +734,15 @@ async fn a_self_supersedes_keeps_both_the_new_status_and_the_line() {
 async fn a_link_to_or_from_a_document_only_the_main_checkout_has_is_refused_and_forks_nothing() {
     let (_tmp, main, wt, project) = linked_worktree(&[(NEW, NEW_TEXT)]);
     std::fs::write(main.join(OLD), OLD_TEXT).unwrap();
-    let main_row = index_row(&main, OLD);
-    let ctx = derived_ctx(project, std::slice::from_ref(&main_row));
+    let main_id = id_at(&main, OLD);
+    let ctx = derived_ctx(project, &[]);
 
     for rel in ["implements", "supersedes"] {
         for (src, dst, field) in [
             ("new-plan", "old-plan", "`dst_id`"),
-            ("new-plan", main_row.id.as_str(), "`dst_id`"),
+            ("new-plan", main_id.as_str(), "`dst_id`"),
             ("old-plan", "new-plan", "`src_id`"),
-            (main_row.id.as_str(), "new-plan", "`src_id`"),
+            (main_id.as_str(), "new-plan", "`src_id`"),
         ] {
             let msg = refusal(link(&ctx, src, dst, rel).await);
             assert!(msg.starts_with(field), "{rel} {src} {dst}: {msg}");

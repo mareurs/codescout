@@ -1,6 +1,6 @@
 //! The derived arm of `doc(update)` (E6a Task 2b): on an opted-in checkout the call resolves its
-//! key over the derived index, edits the file in the session's own checkout, reads and writes no old
-//! row, forks nothing in a linked worktree and writes no `field_patch` event.
+//! key over the derived index, edits the file in the session's own checkout, forks nothing in a
+//! linked worktree and writes no `field_patch` event.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -8,13 +8,11 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use super::{artifact::Artifact, TestToolContextBuilder, Tool, ToolContext};
-use crate::librarian::catalog::artifact;
 use crate::librarian::catalog::Catalog;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::query;
 use crate::librarian::derived::reader::open_fresh;
 use crate::librarian::derived::testkit::{linked_worktree, opted_in};
-use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::tools::testfixture::{
     break_derived_index, derived_ctx, id_at, plain, BROKEN_INDEX_REFUSAL,
 };
@@ -22,18 +20,6 @@ use crate::librarian::workspace::Root;
 
 fn spec_text(title: &str) -> String {
     format!("---\nkind: spec\ntitle: {title}\nstatus: draft\n---\n\n# {title}\n\ncontent\n")
-}
-
-/// The old catalog's row of `rel` under `root`, as `create` or the indexer would have made it.
-fn row(root: &Path, rel: &str, kind: &str) -> ArtifactRow {
-    TestArtifactRowBuilder::new(&id_at(root, rel))
-        .with_abs_path(root.join(rel))
-        .with_kind(kind)
-        .with_status("active")
-        .with_title("Old title")
-        .with_file_sha256("stale")
-        .with_updated_at(1)
-        .build()
 }
 
 async fn update(ctx: &ToolContext, id: &str, patch: Value) -> anyhow::Result<Value> {
@@ -47,41 +33,12 @@ fn refusal(result: anyhow::Result<Value>) -> String {
     format!("{:#}", result.expect_err("the update must be refused"))
 }
 
-fn count(ctx: &ToolContext, table: &str) -> i64 {
-    ctx.catalog
-        .lock()
-        .conn
-        .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
-        .unwrap()
-}
-
-fn event_kinds(ctx: &ToolContext) -> Vec<String> {
-    let cat = ctx.catalog.lock();
-    let mut stmt = cat
-        .conn
-        .prepare("SELECT kind FROM events ORDER BY kind")
-        .unwrap();
-    let kinds = stmt
-        .query_map([], |r| r.get::<_, String>(0))
-        .unwrap()
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
-    kinds
-}
-
-fn old_row(ctx: &ToolContext, root: &Path, rel: &str) -> ArtifactRow {
-    artifact::get(&ctx.catalog.lock(), &id_at(root, rel))
-        .unwrap()
-        .unwrap_or_else(|| panic!("no old row at {rel}"))
-}
-
 const ALPHA: &str = "docs/alpha.md";
-const BETA: &str = "docs/beta.md";
 
-/// Review Focus 1: a write by key to an opted-in document that has no old row changes the file,
-/// writes no row, no event and no link, and names the document by `key`.
+/// Review Focus 1: a write by key to an opted-in document changes the file, seeds no id into it,
+/// and names the document by `key`.
 #[tokio::test]
-async fn update_by_key_edits_the_file_and_writes_no_old_row() {
+async fn update_by_key_edits_the_file_and_names_the_key() {
     let alpha = spec_text("Alpha");
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str())]);
     let ctx = derived_ctx(plain(&root), &[]);
@@ -103,59 +60,16 @@ async fn update_by_key_edits_the_file_and_writes_no_old_row() {
             "no id is seeded: {file}"
         );
     }
-    for table in [
-        "artifact",
-        "events",
-        "artifact_link",
-        "artifact_augmentation",
-    ] {
-        assert_eq!(count(&ctx, table), 0, "{table} stays empty");
-    }
 }
 
-/// R4 (E8-1a): an update writes no old row. The row at the file's path and the row of another file
-/// are as they were, whole, and none is inserted or deleted.
-#[tokio::test]
-async fn update_leaves_every_old_row_as_it_was() {
-    let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
-    let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str()), (BETA, beta.as_str())]);
-    let ctx = derived_ctx(
-        plain(&root),
-        &[row(&root, ALPHA, "spec"), row(&root, BETA, "spec")],
-    );
-    let (alpha_before, beta_before) = (old_row(&ctx, &root, ALPHA), old_row(&ctx, &root, BETA));
-
-    update(
-        &ctx,
-        "alpha",
-        json!({"status": "fixed", "title": "Changed"}),
-    )
-    .await
-    .unwrap();
-
-    let file = std::fs::read_to_string(root.join(ALPHA)).unwrap();
-    assert!(
-        file.contains("status: fixed") && file.contains("title: Changed"),
-        "{file}"
-    );
-    assert_eq!(
-        old_row(&ctx, &root, ALPHA),
-        alpha_before,
-        "the row at the path"
-    );
-    assert_eq!(old_row(&ctx, &root, BETA), beta_before, "another row stays");
-    assert_eq!(count(&ctx, "artifact"), 2, "no row was inserted or deleted");
-}
-
-/// Review Focus 3: a worktree session's update changes the worktree's file only, forks nothing
-/// and leaves the main checkout's row as it was.
+/// Review Focus 3: a worktree session's update changes the worktree's file only and leaves the
+/// main checkout's file as it was.
 #[tokio::test]
 async fn update_in_a_worktree_session_edits_the_worktree_file_and_forks_nothing() {
     let alpha = spec_text("Alpha");
     let (_tmp, main, wt, project) = linked_worktree(&[(ALPHA, alpha.as_str())]);
-    let ctx = derived_ctx(project, &[row(&main, ALPHA, "spec")]);
+    let ctx = derived_ctx(project, &[]);
     let main_file = std::fs::read(main.join(ALPHA)).unwrap();
-    let main_row = old_row(&ctx, &main, ALPHA);
 
     for text in ["alpha", "[[alpha]]"] {
         let out = update(&ctx, text, json!({"title": format!("From {text}")}))
@@ -175,55 +89,24 @@ async fn update_in_a_worktree_session_edits_the_worktree_file_and_forks_nothing(
         main_file,
         "main file"
     );
-    assert_eq!(count(&ctx, "artifact"), 1, "no shadow row");
-    assert_eq!(count(&ctx, "events"), 0, "no worktree_fork event");
-    assert_eq!(count(&ctx, "artifact_link"), 0, "no worktree_of link");
-    assert_eq!(old_row(&ctx, &main, ALPHA), main_row, "the main row");
 }
 
-/// R3: a shadow row left by an earlier fork has the worktree's path; the worktree update leaves
-/// it, and the main row, as they were.
-#[tokio::test]
-async fn a_shadow_row_of_a_worktree_stays_as_it_was_after_a_worktree_update() {
-    let alpha = spec_text("Alpha");
-    let (_tmp, main, wt, project) = linked_worktree(&[(ALPHA, alpha.as_str())]);
-    let ctx = derived_ctx(
-        project,
-        &[row(&main, ALPHA, "spec"), row(&wt, ALPHA, "spec")],
-    );
-    let (main_row, shadow_before) = (old_row(&ctx, &main, ALPHA), old_row(&ctx, &wt, ALPHA));
-
-    update(&ctx, "alpha", json!({"status": "fixed"}))
-        .await
-        .unwrap();
-
-    assert!(std::fs::read_to_string(wt.join(ALPHA))
-        .unwrap()
-        .contains("status: fixed"));
-    assert_eq!(old_row(&ctx, &wt, ALPHA), shadow_before, "the shadow row");
-    assert_eq!(old_row(&ctx, &main, ALPHA), main_row, "the main row stays");
-    assert_eq!(count(&ctx, "artifact"), 2);
-    assert_eq!(count(&ctx, "events"), 0);
-}
-
-/// R5: a body change on the derived arm records no `field_patch`: the file and git are the record.
+/// R5: a body change on the derived arm records no `field_patch`: the file and git are the record,
+/// so the file gains no event section.
 #[tokio::test]
 async fn a_body_update_writes_no_field_patch_event_on_a_derived_checkout() {
     let alpha = spec_text("Alpha");
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str())]);
-    let rows = [row(&root, ALPHA, "spec")];
 
-    let ctx = derived_ctx(plain(&root), &rows);
+    let ctx = derived_ctx(plain(&root), &[]);
     update(&ctx, "alpha", json!({"body": "# Alpha\n\nnew content\n"}))
         .await
         .unwrap();
-    assert!(std::fs::read_to_string(root.join(ALPHA))
-        .unwrap()
-        .contains("new content"));
-    assert_eq!(
-        event_kinds(&ctx),
-        Vec::<String>::new(),
-        "no event of any kind"
+    let file = std::fs::read_to_string(root.join(ALPHA)).unwrap();
+    assert!(file.contains("new content"), "{file}");
+    assert!(
+        crate::librarian::text::event_text::parse_event_sections(&file).is_empty(),
+        "no event of any kind: {file}"
     );
 }
 
@@ -232,53 +115,45 @@ const TRACKER: &str = "---\nkind: tracker\ntitle: T\nstatus: active\nentry_prefi
 
 /// An entry-prefix claim in a linked worktree is checked over the index of the worktree, as in the
 /// main checkout: a free prefix lands in the worktree's file, one another document holds is refused
-/// naming its owner below the git root, whether the old catalog holds a shadow row or not.
+/// naming its owner below the git root.
 #[tokio::test]
 async fn a_prefix_claim_in_a_worktree_is_checked_over_the_index() {
     let alpha = spec_text("Alpha");
     let (_tmp, main, wt, project) =
         linked_worktree(&[(ALPHA, alpha.as_str()), (TRACKER_REL, TRACKER)]);
-    for shadow in [false, true] {
-        let mut rows = vec![row(&main, ALPHA, "spec")];
-        if shadow {
-            rows.push(row(&wt, ALPHA, "spec"));
-        }
-        let ctx = derived_ctx(project.clone(), &rows);
+    let ctx = derived_ctx(project, &[]);
 
-        let before = std::fs::read(wt.join(ALPHA)).unwrap();
-        let msg = refusal(update(&ctx, "alpha", json!({"extra": {"entry_prefix": "R"}})).await);
-        assert!(
-            msg.contains("already taken") && msg.contains(TRACKER_REL),
-            "{msg}"
-        );
-        assert_eq!(std::fs::read(wt.join(ALPHA)).unwrap(), before, "file");
+    let before = std::fs::read(wt.join(ALPHA)).unwrap();
+    let msg = refusal(update(&ctx, "alpha", json!({"extra": {"entry_prefix": "R"}})).await);
+    assert!(
+        msg.contains("already taken") && msg.contains(TRACKER_REL),
+        "{msg}"
+    );
+    assert_eq!(std::fs::read(wt.join(ALPHA)).unwrap(), before, "file");
 
-        update(
-            &ctx,
-            "alpha",
-            json!({"status": "fixed", "extra": {"entry_prefix": "Q"}}),
-        )
-        .await
-        .unwrap();
-        let file = std::fs::read_to_string(wt.join(ALPHA)).unwrap();
-        assert!(
-            file.contains("entry_prefix: Q") && file.contains("status: fixed"),
-            "{file}"
-        );
-        assert!(
-            !std::fs::read_to_string(main.join(ALPHA))
-                .unwrap()
-                .contains("entry_prefix"),
-            "the main file"
-        );
-        // Back to its first text for the second pass.
-        std::fs::write(wt.join(ALPHA), &before).unwrap();
-    }
+    update(
+        &ctx,
+        "alpha",
+        json!({"status": "fixed", "extra": {"entry_prefix": "Q"}}),
+    )
+    .await
+    .unwrap();
+    let file = std::fs::read_to_string(wt.join(ALPHA)).unwrap();
+    assert!(
+        file.contains("entry_prefix: Q") && file.contains("status: fixed"),
+        "{file}"
+    );
+    assert!(
+        !std::fs::read_to_string(main.join(ALPHA))
+            .unwrap()
+            .contains("entry_prefix"),
+        "the main file"
+    );
 }
 
-/// An entry-prefix claim is checked over the documents of the index, with no old row for any of
-/// them: a prefix another document holds is refused naming it and leaves the file as it was; the
-/// document's own declaration, and a free prefix, apply.
+/// An entry-prefix claim is checked over the documents of the index: a prefix another document
+/// holds is refused naming it and leaves the file as it was; the document's own declaration, and a
+/// free prefix, apply.
 #[tokio::test]
 async fn an_update_claiming_a_prefix_another_document_holds_is_refused_over_the_index() {
     let solo = spec_text("Solo");
@@ -318,11 +193,10 @@ async fn an_update_claiming_a_prefix_another_document_holds_is_refused_over_the_
     assert!(std::fs::read_to_string(root.join("docs/solo.md"))
         .unwrap()
         .contains("entry_prefix: R"));
-    assert_eq!(count(&ctx, "artifact"), 0, "no row was made");
 }
 
-/// A refusal leaves the file byte-identical and the old catalog as it was: the shrink guard, a
-/// shared key and a patch with both body fields.
+/// A refusal leaves the file byte-identical: the shrink guard, a shared key and a patch with both
+/// body fields.
 #[tokio::test]
 async fn a_derived_update_that_refuses_leaves_the_file_unchanged() {
     let long = format!("{}{}", spec_text("Long"), "line of content\n".repeat(200));
@@ -331,13 +205,12 @@ async fn a_derived_update_that_refuses_leaves_the_file_unchanged() {
         ("docs/a/x.md", "# A\n"),
         ("docs/b/x.md", "# B\n"),
     ]);
-    let ctx = derived_ctx(plain(&root), &[row(&root, "docs/long.md", "spec")]);
+    let ctx = derived_ctx(plain(&root), &[]);
     let files = ["docs/long.md", "docs/a/x.md", "docs/b/x.md"];
     let before: Vec<Vec<u8>> = files
         .iter()
         .map(|f| std::fs::read(root.join(f)).unwrap())
         .collect();
-    let row_before = old_row(&ctx, &root, "docs/long.md");
 
     let msg = refusal(update(&ctx, "long", json!({"body": "tiny"})).await);
     assert!(msg.contains("body-shrink guard"), "{msg}");
@@ -354,19 +227,15 @@ async fn a_derived_update_that_refuses_leaves_the_file_unchanged() {
         .map(|f| std::fs::read(root.join(f)).unwrap())
         .collect();
     assert_eq!(after, before);
-    assert_eq!(old_row(&ctx, &root, "docs/long.md"), row_before);
-    assert_eq!(count(&ctx, "events"), 0);
 }
 
-/// R1: a derived index that cannot be read refuses the update and never falls back to the old
-/// arm: the file and the old catalog are untouched.
+/// R1: a derived index that cannot be read refuses the update: the file is untouched.
 #[tokio::test]
 async fn a_broken_index_refuses_the_update_and_leaves_the_file_unchanged() {
     let alpha = spec_text("Alpha");
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[row(&root, ALPHA, "spec")]);
+    let ctx = derived_ctx(plain(&root), &[]);
     let before = std::fs::read(root.join(ALPHA)).unwrap();
-    let row_before = old_row(&ctx, &root, ALPHA);
     break_derived_index(&root);
 
     for text in ["alpha", "[[alpha]]"] {
@@ -374,13 +243,10 @@ async fn a_broken_index_refuses_the_update_and_leaves_the_file_unchanged() {
         assert!(msg.contains(BROKEN_INDEX_REFUSAL), "{text}: {msg}");
     }
     assert_eq!(std::fs::read(root.join(ALPHA)).unwrap(), before);
-    assert_eq!(old_row(&ctx, &root, ALPHA), row_before);
-    assert_eq!(count(&ctx, "events"), 0);
 }
 
-/// H1: a hex id of a document only the old catalog holds (one the key space keeps out, with a row)
-/// is refused with the one hex refusal: the file stays. The id may come
-/// padded.
+/// H1: the hex id of a document the key space keeps out is refused with the one hex refusal: the
+/// file stays. The id may come padded.
 #[tokio::test]
 async fn a_hex_id_the_index_does_not_hold_is_refused() {
     let (_tmp, root) = opted_in(&[
@@ -391,7 +257,7 @@ async fn a_hex_id_the_index_does_not_hold_is_refused() {
         ),
         (ALPHA, spec_text("Alpha").as_str()),
     ]);
-    let ctx = derived_ctx(plain(&root), &[row(&root, "contrib/vendor.md", "spec")]);
+    let ctx = derived_ctx(plain(&root), &[]);
     let hex = id_at(&root, "contrib/vendor.md");
     let before = std::fs::read(root.join("contrib/vendor.md")).unwrap();
 
@@ -447,19 +313,13 @@ async fn refusals_name_no_absolute_path() {
     ] {
         texts.push(refusal(update(ctx, id, patch).await));
     }
-    // A prefix another document owns: the owner is named below the git root, never by its
-    // stored absolute path.
+    // A prefix another document owns: the owner is named below the git root, never by an
+    // absolute path.
     let (_owner_tmp, owner_root) = opted_in(&[
         (TRACKER_REL, TRACKER),
         ("docs/bare.md", spec_text("Bare").as_str()),
     ]);
-    let owner_ctx = derived_ctx(
-        plain(&owner_root),
-        &[
-            row(&owner_root, TRACKER_REL, "tracker"),
-            row(&owner_root, "docs/bare.md", "spec"),
-        ],
-    );
+    let owner_ctx = derived_ctx(plain(&owner_root), &[]);
     let taken = refusal(update(&owner_ctx, "bare", json!({"extra": {"entry_prefix": "R"}})).await);
     assert!(
         taken.contains("already taken") && taken.contains(TRACKER_REL),
@@ -490,10 +350,7 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
     crate::librarian::derived::testkit::committed_checkout(&root, &[(ALPHA, alpha.as_str())]);
-    // An old row for the document, as a checkout indexed before the opt-in holds.
-    let cat = Catalog::open_in_memory().unwrap();
-    artifact::upsert(&cat, &row(&root, ALPHA, "spec")).unwrap();
-    let ctx = TestToolContextBuilder::new(cat)
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
         .with_root(Root {
             name: "r".into(),
             path: root.clone(),
@@ -572,13 +429,9 @@ fn sorted(mut tags: Vec<String>) -> Vec<String> {
     tags
 }
 
-/// A derived context whose old catalog uses `RULES` as the old indexer's rules (`ctx.rules`).
-fn ctx_with_rules(project: CurrentProject, rows: &[ArtifactRow]) -> ToolContext {
-    let cat = Catalog::open_in_memory().unwrap();
-    for row in rows {
-        artifact::upsert(&cat, row).unwrap();
-    }
-    TestToolContextBuilder::new(cat)
+/// A derived context with `RULES` as its classifier rules (`ctx.rules`).
+fn ctx_with_rules(project: CurrentProject) -> ToolContext {
+    TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
         .with_root(Root {
             name: "r".into(),
             path: project.git_root.clone(),
@@ -590,7 +443,7 @@ fn ctx_with_rules(project: CurrentProject, rows: &[ArtifactRow]) -> ToolContext 
 
 /// A tag a classifier rule adds is in the derived index and in no file. A derived update keeps it
 /// in the index, for a body-only change and for a `tags` patch (the file's tags, then the rule's),
-/// writes it into no file, and leaves the old row, whatever tags it holds, as it was.
+/// and writes it into no file.
 #[tokio::test]
 async fn an_update_keeps_a_classifier_rule_tag_in_the_index_and_out_of_the_file() {
     let alpha = tagged_text(&["mine"]);
@@ -598,10 +451,7 @@ async fn an_update_keeps_a_classifier_rule_tag_in_the_index_and_out_of_the_file(
         (".codescout/librarian.toml", RULES),
         (ALPHA, alpha.as_str()),
     ]);
-    let mut seeded = row(&root, ALPHA, "spec");
-    seeded.tags = vec!["mine".into(), "rule-tag".into()];
-    let ctx = ctx_with_rules(plain(&root), &[seeded]);
-    let row_before = old_row(&ctx, &root, ALPHA);
+    let ctx = ctx_with_rules(plain(&root));
     assert_eq!(
         indexed_tags(&root, ALPHA),
         ["mine", "rule-tag"],
@@ -630,5 +480,4 @@ async fn an_update_keeps_a_classifier_rule_tag_in_the_index_and_out_of_the_file(
         ["other", "rule-tag"],
         "a removed tag goes, the rule's stays"
     );
-    assert_eq!(old_row(&ctx, &root, ALPHA), row_before, "the old row");
 }

@@ -3,8 +3,7 @@
 //! by the plan that removes it (R1 "Out"); and every object of those outputs that names a document
 //! stays addressable, by `key` or by `id`.
 //!
-//! One opted-in fixture of uniquely keyed documents, each with an old-catalog row (the write
-//! actions resolve a key over the old catalog, E4c2-R6), runs every in-scope action by key:
+//! One opted-in fixture of uniquely keyed documents runs every in-scope action by key:
 //! `get`, structured `find` (its items and the claim hint), `graph` (citations, an event node and
 //! a `mutates` edge), `state_at` (a `**Supersedes:**` relation), `workspace_state_at` (through
 //! the `librarian` tool), `event_create` and `event_list` (an event with `also_mutates`), and the
@@ -42,11 +41,7 @@ use serde_json::{json, Value};
 
 use super::librarian::Librarian;
 use super::{artifact::Artifact, Tool, ToolContext};
-use crate::librarian::catalog::augmentation::{self, AugmentationRow};
-use crate::librarian::catalog::links::{self, LinkRow};
-use crate::librarian::catalog::observations::{self, ObservationRow};
 use crate::librarian::derived::testkit::{git, opted_in};
-use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
 
 /// A place a derived output may still carry a 16-hex id or an absolute path: an exact JSON pointer
@@ -157,19 +152,9 @@ fn spec_text(title: &str, status: &str, body: &str) -> String {
     format!("---\nkind: spec\ntitle: {title}\nstatus: {status}\n---\n\n# {title}\n\n{body}\n")
 }
 
-/// The old catalog's row of `rel` under `root`, at the id E3's rule gives it.
-fn row(root: &Path, rel: &str, kind: &str) -> ArtifactRow {
-    TestArtifactRowBuilder::new(&id_at(root, rel))
-        .with_abs_path(root.join(rel))
-        .with_kind(kind)
-        .build()
-}
-
-/// The fixture: every document uniquely keyed and committed, the old catalog holding a row for
-/// each, the tracker's augmentation (entry collection `items`), catalog-only links from and to
-/// `alpha` (which the derived `get` does not show, E4d-R6) and an observation on it; `alpha`'s file
-/// cites `beta` and `beta`'s cites `alpha`, so the derived `get` shows `links` both ways, from the
-/// index. Returns the temp dir, the root and the derived context of a plain session.
+/// The fixture: every document uniquely keyed and committed; `alpha`'s file cites `beta` and
+/// `beta`'s cites `alpha`, so the derived `get` shows `links` both ways, from the index. Returns
+/// the temp dir, the root and the derived context of a plain session.
 fn fixture() -> (tempfile::TempDir, PathBuf, ToolContext) {
     let alpha = spec_text(
         "Alpha",
@@ -192,71 +177,17 @@ fn fixture() -> (tempfile::TempDir, PathBuf, ToolContext) {
     // The fence it never closes is what makes doctor's `unterminated_fence`, a file-grain check,
     // give the sweep its one derived doctor row.
     let bug = "---\nkind: bug\ntitle: Open bug\nstatus: open\n---\n\n# Open bug\n\nbroken\n\n```\nnever closed\n";
-    let files: [(&str, &str, &str); 7] = [
-        (ALPHA, alpha.as_str(), "spec"),
-        (BETA, beta.as_str(), "spec"),
-        (OLD_PLAN, old_plan.as_str(), "spec"),
-        (NEW_PLAN, new_plan.as_str(), "spec"),
-        (PRIOR_PLAN, prior_plan.as_str(), "spec"),
-        (TRACKER_REL, tracker, "tracker"),
-        (BUG, bug, "bug"),
+    let files: [(&str, &str); 7] = [
+        (ALPHA, alpha.as_str()),
+        (BETA, beta.as_str()),
+        (OLD_PLAN, old_plan.as_str()),
+        (NEW_PLAN, new_plan.as_str()),
+        (PRIOR_PLAN, prior_plan.as_str()),
+        (TRACKER_REL, tracker),
+        (BUG, bug),
     ];
-    let committed: Vec<(&str, &str)> = files.iter().map(|(rel, text, _)| (*rel, *text)).collect();
-    let (tmp, root) = opted_in(&committed);
-    let rows: Vec<ArtifactRow> = files
-        .iter()
-        .map(|(rel, _, kind)| row(&root, rel, kind))
-        .collect();
-    let ctx = derived_ctx(plain(&root), &rows);
-    {
-        let cat = ctx.catalog.lock();
-        augmentation::upsert(
-            &cat,
-            &AugmentationRow {
-                artifact_id: id_at(&root, TRACKER_REL),
-                prompt: "p".into(),
-                params: r#"{"items":[{"id":"F-1","t":"a"}],"note":"base"}"#.into(),
-                created_at: "2026-01-01T00:00:00.000Z".into(),
-                updated_at: "2026-01-01T00:00:00.000Z".into(),
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: Some("items".into()),
-            },
-        )
-        .unwrap();
-        links::insert(
-            &cat,
-            &LinkRow {
-                src_id: id_at(&root, ALPHA),
-                dst_id: id_at(&root, BETA),
-                rel: "implements".into(),
-                created_at: 0,
-            },
-        )
-        .unwrap();
-        links::insert(
-            &cat,
-            &LinkRow {
-                src_id: id_at(&root, BETA),
-                dst_id: id_at(&root, ALPHA),
-                rel: "cites".into(),
-                created_at: 0,
-            },
-        )
-        .unwrap();
-        observations::insert(
-            &cat,
-            &ObservationRow {
-                id: None,
-                artifact_id: id_at(&root, ALPHA),
-                text: "a note".into(),
-                source: None,
-                created_at: 0,
-            },
-        )
-        .unwrap();
-    }
+    let (tmp, root) = opted_in(&files);
+    let ctx = derived_ctx(plain(&root), &[]);
     (tmp, root, ctx)
 }
 

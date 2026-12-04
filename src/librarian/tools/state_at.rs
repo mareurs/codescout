@@ -549,11 +549,9 @@ mod tests {
 #[cfg(test)]
 mod derived_tests {
     use super::*;
-    use crate::librarian::catalog::events::TestEventRowBuilder;
     use crate::librarian::derived::build::parse_document;
     use crate::librarian::derived::guard::IGNORE_LINE;
     use crate::librarian::derived::testkit::git;
-    use crate::librarian::preview::row::TestArtifactRowBuilder;
     use crate::librarian::text::event_text::{render_event_section, EventText};
     use crate::librarian::tools::artifact::Artifact;
     use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
@@ -670,7 +668,7 @@ mod derived_tests {
             oid
         }
 
-        /// A context that reads this checkout's derived index, its old catalog holding no row.
+        /// A context that reads this checkout's derived index.
         fn ctx(&self) -> ToolContext {
             derived_ctx(plain(&self.root), &[])
         }
@@ -781,62 +779,6 @@ mod derived_tests {
 
         let by_form = stated(&ctx, json!({"id": "[[notes]]", "commit": prefix(v1)})).await;
         assert_eq!(by_form, v, "a key and its `[[key]]` form read one document");
-    }
-
-    // mutation: apply the old catalog's `field_patch` or `status_change` events over the text.
-    #[tokio::test]
-    async fn state_at_does_not_replay_a_field_patch_event() {
-        let h = History::new();
-        let v1 = h.commit(
-            T0,
-            &[(NOTES, &text("title: From the file\nstatus: active\n", &[]))],
-        );
-        let id = id_at(&h.root, NOTES);
-        let row = TestArtifactRowBuilder::new(&id)
-            .with_abs_path(h.root.join(NOTES))
-            .build();
-        let ctx = derived_ctx(plain(&h.root), std::slice::from_ref(&row));
-        {
-            let cat = ctx.catalog.lock();
-            for (n, kind, payload) in [
-                (
-                    "p1",
-                    "field_patch",
-                    json!({"field": "title", "to": "Patched"}),
-                ),
-                (
-                    "p2",
-                    "status_change",
-                    json!({"from": "active", "to": "archived"}),
-                ),
-            ] {
-                crate::librarian::catalog::events::insert(
-                    &cat,
-                    &TestEventRowBuilder::new(&id, kind)
-                        .with_id(n)
-                        .with_payload(payload.to_string())
-                        .with_created_at(1)
-                        .build(),
-                )
-                .unwrap();
-            }
-            // Precondition: the old catalog holds both events, so an answer that ignores them
-            // does so by reading the file, not for lack of rows.
-            let held =
-                crate::librarian::catalog::events::timeline_for_artifact(&cat, &id, None, None, 10)
-                    .unwrap();
-            assert_eq!(held.len(), 2, "{} rows", held.len());
-        }
-
-        let v = stated(&ctx, json!({"id": "notes", "commit": prefix(v1)})).await;
-
-        assert_eq!(v["frontmatter"]["title"], "From the file", "{v}");
-        assert_eq!(v["status_at_as_of"], "active");
-        assert_eq!(v["frontmatter"]["status"], "active");
-        assert!(
-            v["latest_event_at_as_of"].is_null(),
-            "no catalog event: {v}"
-        );
     }
 
     // mutation: read the frontmatter status of an entry, take every log item whatever its date,
@@ -1429,17 +1371,6 @@ mod derived_tests {
             ],
         );
         let ctx = h.ctx();
-        {
-            let cat = ctx.catalog.lock();
-            let count: i64 = cat
-                .conn
-                .query_row("SELECT COUNT(*) FROM artifact", [], |r| r.get(0))
-                .unwrap();
-            assert_eq!(
-                count, 0,
-                "precondition: the old catalog lacks every document"
-            );
-        }
 
         let v = stated(&ctx, json!({"id": "notes", "commit": prefix(v1)})).await;
 

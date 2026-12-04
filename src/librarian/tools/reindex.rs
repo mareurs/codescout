@@ -222,7 +222,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 mod tests {
     use super::*;
     use crate::librarian::catalog::Catalog;
-    use crate::librarian::tools::testfixture::{indexed_row, opt_in_in_place};
+    use crate::librarian::tools::testfixture::opt_in_in_place;
     use crate::librarian::tools::TestToolContextBuilder;
     use crate::librarian::workspace::Root;
     use std::sync::Arc;
@@ -284,7 +284,7 @@ mod tests {
     }
 
     /// A reindex writes no audit shard and its answer has no `audit_export` key, even in a repo that
-    /// declares the shard's `merge=union` rule and whose old catalog holds a row the trail recorded.
+    /// declares the shard's `merge=union` rule.
     #[tokio::test]
     async fn a_reindex_exports_no_audit_shard() {
         let tmp = TempDir::new().unwrap();
@@ -298,11 +298,6 @@ mod tests {
         .unwrap();
 
         let ctx = mk_ctx_with_project(root.to_path_buf(), "p1");
-        crate::librarian::catalog::artifact::insert_new(
-            &ctx.catalog.lock(),
-            &indexed_row(&std::fs::canonicalize(root).unwrap(), "p1/docs/a.md"),
-        )
-        .unwrap();
 
         let v = call(&ctx, json!({})).await.unwrap();
 

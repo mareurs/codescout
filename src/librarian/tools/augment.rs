@@ -89,47 +89,13 @@ pub(crate) async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::{artifact, Catalog};
+    use crate::librarian::catalog::Catalog;
     use crate::librarian::tools::{LibrarianRecoverableError, TestToolContextBuilder};
     use serde_json::json;
 
     fn mk_ctx() -> ToolContext {
         let cat = Catalog::open_in_memory().unwrap();
         TestToolContextBuilder::new(cat).build()
-    }
-
-    fn seed_artifact(ctx: &ToolContext, id: &str) {
-        seed_artifact_at(
-            ctx,
-            id,
-            std::path::PathBuf::from(format!("/test/repo/{id}.md")),
-        );
-    }
-
-    fn seed_artifact_at(ctx: &ToolContext, id: &str, abs_path: std::path::PathBuf) {
-        let now = chrono::Utc::now().timestamp_millis();
-        let cat = ctx.catalog.lock();
-        artifact::upsert(
-            &cat,
-            &crate::librarian::preview::row::ArtifactRow {
-                id: id.to_string(),
-                abs_path,
-                kind: "tracker".to_string(),
-                status: "active".to_string(),
-                title: Some("T".to_string()),
-                owners: vec![],
-                tags: vec![],
-                topic: None,
-                time_scope: None,
-                source: None,
-                created_at: now,
-                updated_at: now,
-                file_mtime: now,
-                file_sha256: "x".to_string(),
-                confidence: 1.0,
-            },
-        )
-        .unwrap();
     }
 
     /// F1 (2026-09-02 fix round on 5da2537d): `doc.augment`'s schema promises
@@ -142,7 +108,6 @@ mod tests {
     #[tokio::test]
     async fn rejects_an_unknown_field_instead_of_silently_dropping_it() {
         let ctx = mk_ctx();
-        seed_artifact(&ctx, "fa0e000000000004");
         let err = call(
             &ctx,
             serde_json::json!({"id": "fa0e000000000004", "prompt": "p", "render_tempalte": "typo"}),
@@ -164,7 +129,6 @@ mod tests {
     #[tokio::test]
     async fn params_path_scalar_is_refused() {
         let ctx = mk_ctx();
-        seed_artifact(&ctx, "fa0e000000000014");
         let tmp = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(tmp.path(), "42").unwrap();
         let err = call(

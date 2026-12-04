@@ -685,27 +685,16 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact;
     use crate::librarian::catalog::Catalog;
-    use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
     use crate::librarian::tools::TestToolContextBuilder;
 
-    fn mk_ctx(cat: Catalog) -> ToolContext {
-        TestToolContextBuilder::new(cat).build()
-    }
-
-    fn mk_row(id: &str) -> ArtifactRow {
-        TestArtifactRowBuilder::new(id)
-            .with_title(id.to_uppercase())
-            .with_updated_at(1)
-            .build()
+    fn mk_ctx() -> ToolContext {
+        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build()
     }
 
     #[tokio::test]
     async fn include_body_param_returns_migration_error() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let ctx = mk_ctx(cat);
+        let ctx = mk_ctx();
         let res = call(&ctx, json!({"id": "a", "include_body": true})).await;
         let err = res.expect_err("include_body must error");
         let msg = format!("{err}");
@@ -717,9 +706,7 @@ mod tests {
 
     #[tokio::test]
     async fn conflicting_body_selectors_error() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let ctx = mk_ctx(cat);
+        let ctx = mk_ctx();
         let err = call(&ctx, json!({"id": "a", "full": true, "heading": "X"}))
             .await
             .expect_err("conflicting selectors must error");
@@ -732,9 +719,7 @@ mod tests {
 
     #[tokio::test]
     async fn start_line_greater_than_end_line_errors() {
-        let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        let ctx = mk_ctx(cat);
+        let ctx = mk_ctx();
         let res = call(&ctx, json!({"id": "a", "start_line": 10, "end_line": 5})).await;
         assert!(res.is_err(), "inverted line range must error");
     }

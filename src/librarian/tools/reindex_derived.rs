@@ -1685,17 +1685,12 @@ mod tests {
         );
     }
 
-    /// Wraps the store and, at each upsert, reads `status` over a separate catalog connection
-    /// (with the checkout's sidecar, as a derived-reading session sees it), counts the catalog's
-    /// own progress rows, and checks that the phase holds no catalog lock across the store call.
+    /// Wraps the store and, at each upsert, reads `status` (with the checkout's sidecar, as a
+    /// derived-reading session sees it).
     struct Observing {
         inner: InMemoryDerivedStore,
-        db: PathBuf,
         root: PathBuf,
-        catalog_rows: parking_lot::Mutex<Vec<usize>>,
-        catalog: std::sync::OnceLock<Arc<parking_lot::Mutex<Catalog>>>,
         seen: parking_lot::Mutex<Vec<Value>>,
-        lock_free: parking_lot::Mutex<Vec<bool>>,
     }
 
     #[async_trait::async_trait]
@@ -1707,13 +1702,7 @@ mod tests {
             self.inner.max_knn_k()
         }
         async fn upsert(&self, items: &[DerivedVector<'_>]) -> anyhow::Result<()> {
-            if let Some(cat) = self.catalog.get() {
-                self.lock_free.lock().push(cat.try_lock().is_some());
-            }
-            let cat = Catalog::open(&self.db).unwrap();
-            let rows = catalog_progress_rows(&cat.conn);
-            self.catalog_rows.lock().push(rows);
-            let reader = TestToolContextBuilder::new(cat)
+            let reader = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
                 .with_current_project(Arc::new(plain(&self.root)))
                 .build();
             let status = super::super::status::call(&reader, json!({}))
@@ -1742,32 +1731,16 @@ mod tests {
         }
     }
 
-    /// The progress rows in the old catalog's `catalog_meta`.
-    fn catalog_progress_rows(conn: &rusqlite::Connection) -> usize {
-        conn.query_row(
-            "SELECT count(*) FROM catalog_meta WHERE substr(key, 1, length(?1)) = ?1",
-            [reindex_progress::KEY_PREFIX],
-            |r| r.get::<_, i64>(0),
-        )
-        .unwrap() as usize
-    }
-
+    /// While the derived phase writes, `status` shows it from the checkout's sidecar, and the row
+    /// is cleared when the phase ends.
     #[tokio::test]
-    async fn the_derived_phase_publishes_into_the_sidecar_not_the_catalog() {
+    async fn the_derived_phase_publishes_its_progress_into_the_sidecar() {
         let ledger = ledger(2);
-        let (tmp, root) = opted_in(&[("docs/notes.md", NOTES), ("docs/ledger.md", &ledger)]);
-        // On disk, beside the checkout, so a separate connection reads what the phase wrote.
-        let db = std::fs::canonicalize(tmp.path())
-            .unwrap()
-            .join("catalog.db");
+        let (_tmp, root) = opted_in(&[("docs/notes.md", NOTES), ("docs/ledger.md", &ledger)]);
         let store = Arc::new(Observing {
             inner: InMemoryDerivedStore::new(),
-            db: db.clone(),
             root: root.clone(),
-            catalog_rows: parking_lot::Mutex::new(Vec::new()),
-            catalog: std::sync::OnceLock::new(),
             seen: parking_lot::Mutex::new(Vec::new()),
-            lock_free: parking_lot::Mutex::new(Vec::new()),
         });
         let emb = CountingEmbedder::new(4);
         let cache = Arc::new(VectorCache::in_memory());
@@ -1775,9 +1748,8 @@ mod tests {
             plain(&root),
             service(&emb, &cache, "test-model"),
             Some(store.clone()),
-            Catalog::open(&db).unwrap(),
+            Catalog::open_in_memory().unwrap(),
         );
-        assert!(store.catalog.set(ctx.catalog.clone()).is_ok());
 
         let v = super::super::reindex::call(&ctx, project_args())
             .await
@@ -1796,17 +1768,8 @@ mod tests {
                 && n(r, "total") == chunks),
             "status shows the derived phase while it writes: {seen:?}"
         );
-        assert!(
-            store.catalog_rows.lock().iter().all(|n| *n == 0),
-            "the catalog's progress rows stay empty: {:?}",
-            store.catalog_rows.lock()
-        );
-        assert!(
-            store.lock_free.lock().iter().all(|free| *free),
-            "no catalog lock is held across a store call"
-        );
 
-        let reader = TestToolContextBuilder::new(Catalog::open(&db).unwrap())
+        let reader = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_current_project(Arc::new(plain(&root)))
             .build();
         let after = super::super::status::call(&reader, json!({}))
@@ -1816,7 +1779,6 @@ mod tests {
             after["running"].as_array().unwrap().is_empty(),
             "the sidecar row is cleared when the phase ends: {after}"
         );
-        assert_eq!(catalog_progress_rows(&Catalog::open(&db).unwrap().conn), 0);
     }
 
     /// A phase over a checkout of `entries` ledger entries, embedding at `dim`, into `store`.

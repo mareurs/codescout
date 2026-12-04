@@ -1,6 +1,6 @@
 //! `doc(augment)` on the write guard (E7c-1): a checkout that has opted in to the derived index
 //! resolves the document over it and refuses the call with the line that names the sidecar file; a
-//! checkout that has not is refused too, and so is a hex id only the old catalog holds. The params
+//! checkout that has not is refused too, and so is a hex id. The params
 //! refusals of E7b-2 and the worktree and sidecar-confinement cases stay with `augment.rs`'s own
 //! tests.
 
@@ -10,11 +10,8 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use super::{artifact::Artifact, augment, LibrarianRecoverableError, Tool, ToolContext};
-use crate::librarian::catalog::artifact;
-use crate::librarian::catalog::augmentation::{self, AugmentationRow};
 use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::testkit::{committed_checkout, opted_in};
-use crate::librarian::preview::row::TestArtifactRowBuilder;
 use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
 use crate::librarian::tools::TestToolContextBuilder;
 
@@ -43,16 +40,8 @@ fn refusal(result: anyhow::Result<Value>) -> String {
     format!("{:#}", result.expect_err("the augment must be refused"))
 }
 
-fn count(ctx: &ToolContext, table: &str) -> i64 {
-    ctx.catalog
-        .lock()
-        .conn
-        .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
-        .unwrap()
-}
-
 /// An opted-in checkout holding the tracker `TASKS` (declaring its sidecar) and the plain tracker
-/// `OTHER`, and a context over it whose old catalog is empty.
+/// `OTHER`, and a context over it.
 fn checkout() -> (tempfile::TempDir, std::path::PathBuf, ToolContext) {
     let (declared, plain_text) = (tracker_text(true), tracker_text(false));
     let (tmp, root) = opted_in(&[(TASKS, declared.as_str()), (OTHER, plain_text.as_str())]);
@@ -60,9 +49,11 @@ fn checkout() -> (tempfile::TempDir, std::path::PathBuf, ToolContext) {
     (tmp, root, ctx)
 }
 
-/// [`checkout`] in an umbrella with a member that has not opted in, so the checkout's old-catalog
-/// rows are kept: the setting in which a writer that still ensured a row would write one.
-fn rowed_checkout(files: &[(&str, &str)]) -> (tempfile::TempDir, std::path::PathBuf, ToolContext) {
+/// An opted-in checkout of `files` in an umbrella with a member that has not opted in, and a
+/// context over it.
+fn umbrella_checkout(
+    files: &[(&str, &str)],
+) -> (tempfile::TempDir, std::path::PathBuf, ToolContext) {
     let (tmp, root) = opted_in(files);
     let project = crate::librarian::current_project::CurrentProject {
         umbrella: Some("u".into()),
@@ -89,7 +80,7 @@ fn bytes_of(root: &Path, paths: &[&str]) -> Vec<Option<Vec<u8>>> {
 
 /// An augment of `rel`'s document, by the door and into the verb, as a replace and as a merge, is
 /// refused with the one line that names the document and its sidecar; the document and the sidecar
-/// are byte-identical afterwards, and no row is written.
+/// are byte-identical afterwards.
 async fn assert_refused_and_untouched(ctx: &ToolContext, root: &Path, rel: &str, want: &str) {
     assert!(
         want.contains(rel) && want.contains(SIDECAR),
@@ -113,8 +104,6 @@ async fn assert_refused_and_untouched(ctx: &ToolContext, root: &Path, rel: &str,
         }
     }
     assert_eq!(bytes_of(root, &watched), files_before);
-    assert_eq!(count(ctx, "artifact"), 0, "no row is written");
-    assert_eq!(count(ctx, "artifact_augmentation"), 0, "no augmentation");
 }
 
 /// The refusal of a document that declares no sidecar: it names the default path to declare.
@@ -133,13 +122,12 @@ fn declared_line(path: &str) -> String {
 }
 
 /// A replace and a merge of a document with no sidecar are refused naming the document and the
-/// sidecar it would declare; no sidecar appears and no row is written. Mutation: restore the old
-/// `call_derived` (ensure a row, upsert the augmentation) -> the replace succeeds and writes a row
-/// in this checkout.
+/// sidecar it would declare; no sidecar appears. Mutation: restore the old `call_derived` -> the
+/// replace succeeds.
 #[tokio::test]
 async fn augment_is_refused_naming_the_document_and_the_sidecar() {
     let plain_text = tracker_text(false);
-    let (_tmp, root, ctx) = rowed_checkout(&[(TASKS, plain_text.as_str())]);
+    let (_tmp, root, ctx) = umbrella_checkout(&[(TASKS, plain_text.as_str())]);
 
     assert_refused_and_untouched(&ctx, &root, TASKS, &undeclared_line()).await;
 
@@ -147,7 +135,7 @@ async fn augment_is_refused_naming_the_document_and_the_sidecar() {
 }
 
 /// A document that declares its sidecar, the file present: the refusal leaves the sidecar's bytes
-/// and the document's as they were, and the old catalog empty.
+/// and the document's as they were.
 #[tokio::test]
 async fn augment_of_a_document_with_a_declared_sidecar_is_refused_and_leaves_the_sidecar() {
     let declared = tracker_text(true);
@@ -174,20 +162,13 @@ async fn augment_of_a_document_with_a_declared_sidecar_is_refused_and_leaves_the
     );
 }
 
-/// From a linked worktree the same one line, naming the document: no shadow, no fork, no row.
+/// From a linked worktree the same one line, naming the document: neither checkout's files change.
 #[tokio::test]
 async fn augment_in_a_linked_worktree_is_refused_naming_the_document_and_the_sidecar() {
     let plain_text = tracker_text(false);
     let (_tmp, main, wt, project) =
         crate::librarian::derived::testkit::linked_worktree(&[(TASKS, plain_text.as_str())]);
-    let ctx = derived_ctx(
-        project,
-        &[crate::librarian::tools::testfixture::indexed_row(
-            &main, TASKS,
-        )],
-    );
-    // The row the old catalog holds for the document stays as it is: the refusal touches no table.
-    let rows_before = count(&ctx, "artifact");
+    let ctx = derived_ctx(project, &[]);
 
     let want = undeclared_line();
     let before = (
@@ -205,8 +186,6 @@ async fn augment_in_a_linked_worktree_is_refused_naming_the_document_and_the_sid
         ),
         before
     );
-    assert_eq!(count(&ctx, "artifact"), rows_before);
-    assert_eq!(count(&ctx, "artifact_augmentation"), 0);
 }
 
 /// A document the index does not hold is a recoverable refusal.
@@ -225,9 +204,8 @@ async fn a_document_the_index_does_not_hold_is_refused_recoverably() {
     assert!(format!("{err:#}").contains("nope"), "{err:#}");
 }
 
-/// R2 (E7c-1): a hex id only the old catalog holds (a document the key space keeps out, with a
-/// row) is refused like a key the index does not hold: the file and its row stay, and no
-/// augmentation appears.
+/// R2 (E7c-1): the hex id of a document the key space keeps out is refused like a key the index
+/// does not hold: the file stays.
 #[tokio::test]
 async fn a_hex_id_the_index_does_not_hold_is_refused() {
     let vendor = "contrib/vendor.md";
@@ -236,11 +214,7 @@ async fn a_hex_id_the_index_does_not_hold_is_refused() {
         (".codescout/key-space.toml", "exclude = [\"contrib\"]\n"),
         (vendor, vendor_text),
     ]);
-    let row = TestArtifactRowBuilder::new(&id_at(&root, vendor))
-        .with_abs_path(root.join(vendor))
-        .with_kind("tracker")
-        .build();
-    let ctx = derived_ctx(plain(&root), std::slice::from_ref(&row));
+    let ctx = derived_ctx(plain(&root), &[]);
     let hex = id_at(&root, vendor);
 
     for merge in [false, true] {
@@ -262,11 +236,6 @@ async fn a_hex_id_the_index_does_not_hold_is_refused() {
         std::fs::read_to_string(root.join(vendor)).unwrap(),
         vendor_text
     );
-    assert_eq!(count(&ctx, "artifact"), 1, "its row stays");
-    assert_eq!(count(&ctx, "artifact_augmentation"), 0, "no augmentation");
-    assert!(artifact::get(&ctx.catalog.lock(), &row.id)
-        .unwrap()
-        .is_some());
 }
 
 /// R1 (E7c-1): an augment in a checkout that has not opted in is refused with the line to commit,
@@ -278,33 +247,8 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
     committed_checkout(&root, &[(TASKS, text.as_str())]);
-    // An old row with an augmentation, as a checkout indexed before the opt-in holds.
-    let cat = Catalog::open_in_memory().unwrap();
     let hex = id_at(&root, TASKS);
-    artifact::upsert(
-        &cat,
-        &TestArtifactRowBuilder::new(&hex)
-            .with_abs_path(root.join(TASKS))
-            .with_kind("tracker")
-            .build(),
-    )
-    .unwrap();
-    augmentation::upsert(
-        &cat,
-        &AugmentationRow {
-            artifact_id: hex.clone(),
-            prompt: "Kept.".into(),
-            params: "{}".into(),
-            created_at: "2026-01-01T00:00:00.000Z".into(),
-            updated_at: "2026-01-01T00:00:00.000Z".into(),
-            params_schema: None,
-            append_mode: false,
-            history_cap: None,
-            entry_collection: None,
-        },
-    )
-    .unwrap();
-    let ctx = TestToolContextBuilder::new(cat)
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
         .with_root(crate::librarian::workspace::Root {
             name: "r".into(),
             path: root.clone(),
@@ -377,7 +321,7 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
 #[tokio::test]
 async fn an_undeclared_document_is_told_to_declare_the_default_sidecar() {
     let text = tracker_text(false);
-    let (_tmp, _root, ctx) = rowed_checkout(&[(TASKS, text.as_str())]);
+    let (_tmp, _root, ctx) = umbrella_checkout(&[(TASKS, text.as_str())]);
     let msg = refusal(augment::call(&ctx, json!({"id": "tasks", "prompt": "p"})).await);
     assert!(
         msg.contains(&format!(
@@ -397,7 +341,7 @@ async fn a_non_default_declared_sidecar_is_the_one_named() {
     let text = format!(
         "---\nkind: tracker\ntitle: Tasks\nstatus: active\nexpects_augmentation: {DECLARED}\n---\n\n# Tasks\n"
     );
-    let (_tmp, root, ctx) = rowed_checkout(&[(TASKS, text.as_str()), (DECLARED, "prompt: P\n")]);
+    let (_tmp, root, ctx) = umbrella_checkout(&[(TASKS, text.as_str()), (DECLARED, "prompt: P\n")]);
     let before = std::fs::read(root.join(DECLARED)).unwrap();
 
     for merge in [false, true] {
@@ -423,7 +367,7 @@ async fn a_non_default_declared_sidecar_is_the_one_named() {
 #[tokio::test]
 async fn a_declared_sidecar_that_leaves_the_repository_is_not_echoed() {
     let text = "---\nkind: tracker\ntitle: Tasks\nstatus: active\nexpects_augmentation: ../outside.yaml\n---\n\n# Tasks\n";
-    let (_tmp, _root, ctx) = rowed_checkout(&[(TASKS, text)]);
+    let (_tmp, _root, ctx) = umbrella_checkout(&[(TASKS, text)]);
     let msg = refusal(augment::call(&ctx, json!({"id": "tasks", "prompt": "p"})).await);
     assert!(msg.contains("leaves the repository"), "{msg}");
     assert!(

@@ -517,17 +517,6 @@ mod derived_tests {
             ("docs/Bad_Name.md", doc("Bad", "See [[b]].", &[])),
         ];
         let (_tmp, _root, ctx) = checkout(&files_of(&files));
-        {
-            let cat = ctx.catalog.lock();
-            let count: i64 = cat
-                .conn
-                .query_row("SELECT COUNT(*) FROM artifact", [], |r| r.get(0))
-                .unwrap();
-            assert_eq!(
-                count, 0,
-                "precondition: the old catalog lacks the documents"
-            );
-        }
 
         let v = graphed(&ctx, json!({"id": "a", "depth": 1})).await;
         assert_eq!(

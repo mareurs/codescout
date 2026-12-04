@@ -1,23 +1,21 @@
 //! Every write of augmentation params is refused before any write (E7b-2 Task 3): the five
 //! writers, in the main checkout and in a linked worktree of an opted-in repository, answer with
-//! one refusal and leave the ledger file, the catalog and the checkout's git state as they were.
+//! one refusal and leave the ledger file and the checkout's git state as they were.
 
 use serde_json::{json, Value};
 
-use super::testfixture::{derived_ctx, id_at, indexed_row, plain};
+use super::testfixture::{derived_ctx, plain};
 use super::{artifact::Artifact, LibrarianRecoverableError, Tool, ToolContext};
-use crate::librarian::catalog::augmentation::{self, AugmentationRow};
 use crate::librarian::derived::testkit::{git, linked_worktree, opted_in};
 
 const TASKS: &str = "docs/trackers/tasks.md";
 const TASKS_TEXT: &str =
     "---\nkind: tracker\ntitle: Tasks\nstatus: active\nentry_prefix: T\n---\n\n# Tasks\n\n## Archive\n";
-const PARAMS: &str = r#"{"items":[{"id":"T-1","status":"open"}]}"#;
 
-/// One way a write reaches a tool, with a params ledger seeded in its catalog.
+/// One way a write reaches a tool, with a params ledger.
 struct Leg {
     label: String,
-    /// The checkout whose ledger file the catalog row points at (the main checkout of a worktree).
+    /// The checkout whose ledger file a write would change (the main checkout of a worktree).
     root: std::path::PathBuf,
     /// The linked worktree of the session, on the worktree legs.
     wt: Option<std::path::PathBuf>,
@@ -28,29 +26,14 @@ struct Leg {
     _hold: Box<dyn std::any::Any>,
 }
 
-fn aug(id: &str) -> AugmentationRow {
-    AugmentationRow {
-        artifact_id: id.into(),
-        prompt: "Track tasks.".into(),
-        params: PARAMS.into(),
-        created_at: "2026-01-01T00:00:00.000Z".into(),
-        updated_at: "2026-01-01T00:00:00.000Z".into(),
-        params_schema: None,
-        append_mode: false,
-        history_cap: None,
-        entry_collection: Some("items".into()),
-    }
-}
-
 /// Every arm a params write can reach: the derived arm in the main checkout and in a linked
-/// worktree. Each holds the ledger `tasks` with a params entry. A checkout that has not opted in is
-/// refused by the write guard before the params refusal is reached.
+/// worktree. Each holds the ledger `tasks`. A checkout that has not opted in is refused by the
+/// write guard before the params refusal is reached.
 fn legs() -> Vec<Leg> {
     let mut legs = Vec::new();
 
     let (tmp, root) = opted_in(&[(TASKS, TASKS_TEXT)]);
-    let ctx = derived_ctx(plain(&root), &[indexed_row(&root, TASKS)]);
-    augmentation::upsert(&ctx.catalog.lock(), &aug(&id_at(&root, TASKS))).unwrap();
+    let ctx = derived_ctx(plain(&root), &[]);
     legs.push(Leg {
         label: MAIN_LEG.into(),
         root,
@@ -61,8 +44,7 @@ fn legs() -> Vec<Leg> {
     });
 
     let (tmp, main, wt, project) = linked_worktree(&[(TASKS, TASKS_TEXT)]);
-    let ctx = derived_ctx(project, &[indexed_row(&main, TASKS)]);
-    augmentation::upsert(&ctx.catalog.lock(), &aug(&id_at(&main, TASKS))).unwrap();
+    let ctx = derived_ctx(project, &[]);
     legs.push(Leg {
         label: "derived, linked worktree".into(),
         root: main,
@@ -75,20 +57,11 @@ fn legs() -> Vec<Leg> {
     legs
 }
 
-/// What a write could change: the ledger bytes, the observation rows, and the checkout's git
-/// state (a forked worktree or branch, a created file).
+/// What a write could change: the ledger bytes and the checkout's git state (a forked worktree or
+/// branch, a created file).
 fn state(leg: &Leg) -> String {
-    let observations: i64 = leg
-        .ctx
-        .catalog
-        .lock()
-        .conn
-        .query_row("SELECT count(*) FROM artifact_observation", [], |r| {
-            r.get(0)
-        })
-        .unwrap();
     format!(
-        "ledger: {:?}\nobservations: {observations}\nworktrees:\n{}branches:\n{}status:\n{}",
+        "ledger: {:?}\nworktrees:\n{}branches:\n{}status:\n{}",
         std::fs::read(leg.root.join(TASKS)).unwrap(),
         git(&leg.root, &["worktree", "list"]),
         git(&leg.root, &["branch", "--list"]),
@@ -262,9 +235,8 @@ async fn create_with_augment_params_is_refused_and_writes_nothing() {
 }
 
 /// An augment that carries none of the params fields is refused too (E8-1a): an augmentation is
-/// the sidecar file the document declares, and codescout writes neither it nor a row. The
-/// document, the old catalog (its augmentation row, params included) and the git state are as
-/// they were.
+/// the sidecar file the document declares, and codescout does not write it. The document and the
+/// git state are as they were.
 #[tokio::test]
 async fn augment_with_a_prompt_only_is_refused_naming_the_sidecar_and_writes_nothing() {
     for leg in augment_legs() {
@@ -290,18 +262,13 @@ async fn augment_with_a_prompt_only_is_refused_naming_the_sidecar_and_writes_not
             leg.label
         );
         assert_eq!(state(&leg), before, "{}: nothing is written", leg.label);
-        let row = augmentation::get(&leg.ctx.catalog.lock(), &id_at(&leg.root, TASKS))
-            .unwrap()
-            .unwrap();
-        assert_eq!(row.prompt, "Track tasks.", "{}", leg.label);
-        assert_eq!(row.params, PARAMS, "{}: params kept", leg.label);
     }
 }
 
 /// A document that declares its sidecar, the file present: an augment is refused and the sidecar
-/// keeps its bytes, whether it agrees with the old row's collection (`items`) or not (`other`).
+/// keeps its bytes, whichever collection it names.
 #[tokio::test]
-async fn an_augment_leaves_a_declared_sidecar_as_it_was_whether_or_not_it_agrees_with_the_row() {
+async fn an_augment_leaves_a_declared_sidecar_as_it_was() {
     const SIDECAR: &str = "docs/augmentations/tasks.yaml";
     for committed in [
         "prompt: Old.\nentry_collection: items\n",
@@ -312,9 +279,7 @@ async fn an_augment_leaves_a_declared_sidecar_as_it_was_whether_or_not_it_agrees
             "entry_prefix: T\nexpects_augmentation: docs/augmentations/tasks.yaml\n",
         );
         let (_tmp, root) = opted_in(&[(TASKS, tasks.as_str()), (SIDECAR, committed)]);
-        let ctx = derived_ctx(plain(&root), &[indexed_row(&root, TASKS)]);
-        let id = id_at(&root, TASKS);
-        augmentation::upsert(&ctx.catalog.lock(), &aug(&id)).unwrap();
+        let ctx = derived_ctx(plain(&root), &[]);
 
         let err = call(
             &ctx,

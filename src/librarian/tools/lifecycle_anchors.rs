@@ -154,13 +154,11 @@ mod tests {
     use serde_json::json;
 
     use super::write_anchors;
-    use crate::librarian::catalog::artifact;
     use crate::librarian::catalog::Catalog;
     use crate::librarian::current_project::CurrentProject;
     use crate::librarian::derived::testkit::{committed_checkout, linked_worktree, opted_in};
     use crate::librarian::lifecycle::anchor::Anchor;
     use crate::librarian::lifecycle::write::read_entry;
-    use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
     use crate::librarian::tools::testfixture::{
         break_derived_index, derived_ctx, id_at, plain, BROKEN_INDEX_REFUSAL,
     };
@@ -188,20 +186,11 @@ mod tests {
         std::fs::read_to_string(root.join(rel)).unwrap()
     }
 
-    /// An opted-in checkout of `files` and a context over it whose old catalog holds a stale row
-    /// (`updated_at = 1`) of each path of `rowed`.
-    fn project<'a>(
-        files: &'a [(&'a str, String)],
-        rowed: &[&str],
-    ) -> (tempfile::TempDir, PathBuf, ToolContext) {
+    /// An opted-in checkout of `files` and a context over it.
+    fn project<'a>(files: &'a [(&'a str, String)]) -> (tempfile::TempDir, PathBuf, ToolContext) {
         let (tmp, root) = opted_in(&as_refs(files));
-        let rows: Vec<ArtifactRow> = rowed.iter().map(|rel| stale_row(&root, rel)).collect();
-        let ctx = derived_ctx(plain(&root), &rows);
+        let ctx = derived_ctx(plain(&root), &[]);
         (tmp, root, ctx)
-    }
-
-    fn row(ctx: &ToolContext, id: &str) -> crate::librarian::preview::row::ArtifactRow {
-        artifact::get(&ctx.catalog.lock(), id).unwrap().unwrap()
     }
 
     fn anchors() -> Vec<Anchor> {
@@ -222,8 +211,7 @@ mod tests {
     ) {
         let mut files = ledger_files();
         files.push(("docs/trackers/ledgers/bugs/readme.md", "x\n".to_string()));
-        let (_tmp, root, ctx) = project(&files, &[DECISION]);
-        let id = id_at(&root, DECISION);
+        let (_tmp, root, ctx) = project(&files);
         let before = read(&root, DECISION);
 
         let why = refusal(write_anchors(&ctx, KEY, &anchors()).await.unwrap_err());
@@ -233,13 +221,11 @@ mod tests {
             "{why}"
         );
         assert_eq!(read(&root, DECISION), before, "nothing written");
-        assert_eq!(row(&ctx, &id).updated_at, 1, "the row is untouched");
     }
 
     #[tokio::test]
     async fn write_anchors_sets_the_list_on_a_decision_and_refuses_another_kind() {
-        let (_tmp, root, ctx) = project(&ledger_files(), &[DECISION, FINDING]);
-        let id = id_at(&root, DECISION);
+        let (_tmp, root, ctx) = project(&ledger_files());
 
         let done = write_anchors(&ctx, KEY, &anchors()).await.unwrap();
 
@@ -254,8 +240,6 @@ mod tests {
             text.ends_with("## Decision\n\nWe pick X.\n"),
             "body kept: {text}"
         );
-        // The file is the record: the old row of the entry is as it was.
-        assert_eq!(row(&ctx, &id), stale_row(&root, DECISION));
 
         // An empty list removes the key.
         let cleared = write_anchors(&ctx, KEY, &[]).await.unwrap();
@@ -275,7 +259,6 @@ mod tests {
             "names the kind it has and the kind it needs: {why}"
         );
         assert_eq!(read(&root, FINDING), before);
-        assert_eq!(row(&ctx, &id_at(&root, FINDING)).updated_at, 1);
     }
 
     const LAW_README: &str = "docs/boxes/l/l/readme.md";
@@ -294,7 +277,7 @@ mod tests {
             (LAW, entry("law", "")),
             (LAW_DECISION, entry("decision", "")),
         ]);
-        let (_tmp, root, ctx) = project(&files, &[]);
+        let (_tmp, root, ctx) = project(&files);
 
         let done = write_anchors(&ctx, "2026-11-01-a-law", &anchors())
             .await
@@ -325,7 +308,7 @@ mod tests {
     async fn a_box_without_anchored_kinds_keeps_decision_beside_a_box_that_sets_them() {
         let mut files = ledger_files();
         files.extend([(LAW_README, LAWS.to_string()), (LAW, entry("law", ""))]);
-        let (_tmp, _root, ctx) = project(&files, &[]);
+        let (_tmp, _root, ctx) = project(&files);
 
         // The rule is read from the box of the entry: the entry of box `l` is anchored, and the
         // finding of box `d`, which sets no `anchored_kinds`, is not.
@@ -344,37 +327,12 @@ mod tests {
         );
     }
 
-    /// A file edited by hand since the last reindex: its status, title and tags differ from the
-    /// row's. The write changes the file only; the row keeps its stale status, title, tags and hash.
-    #[tokio::test]
-    async fn write_anchors_leaves_the_stale_row_of_an_edited_file_as_it_was() {
-        let on_disk = entry("decision", "tags: [b, a]\n")
-            .replace("status: open", "status: done")
-            .replace("title: Pick X", "title: Pick Z");
-        let files = vec![(README, LEDGER.to_string()), (DECISION, on_disk)];
-        let (_tmp, root, ctx) = project(&files, &[DECISION]);
-        let id = id_at(&root, DECISION);
-        // The row still describes the file as it was: a stale status and title, no tags.
-        let before = row(&ctx, &id);
-        assert_eq!(
-            (before.status.as_str(), before.title.as_deref()),
-            ("stale-status", Some("Stale title"))
-        );
-        assert!(before.tags.is_empty());
-
-        write_anchors(&ctx, KEY, &anchors()).await.unwrap();
-
-        assert_eq!(row(&ctx, &id), before, "the row is untouched");
-        let text = read(&root, DECISION);
-        assert_eq!(read_entry(&text).unwrap().anchors, anchors(), "{text}");
-    }
-
     #[tokio::test]
     async fn write_anchors_refuses_an_unknown_id_and_a_document_that_is_not_an_entry() {
         // A decision-shaped file outside a ledger does not place as an entry.
         let loose = "docs/issues/2026-11-01-pick-x.md";
         let files = vec![(README, LEDGER.to_string()), (loose, entry("decision", ""))];
-        let (_tmp, root, ctx) = project(&files, &[loose]);
+        let (_tmp, root, ctx) = project(&files);
         let why = refusal(
             write_anchors(&ctx, "no-such-id", &anchors())
                 .await
@@ -386,7 +344,6 @@ mod tests {
         let why = refusal(write_anchors(&ctx, KEY, &anchors()).await.unwrap_err());
         assert!(why.contains("is not a lifecycle entry"), "{why}");
         assert_eq!(read(&root, loose), before);
-        assert_eq!(row(&ctx, &id_at(&root, loose)).updated_at, 1);
     }
 
     /// Every other lifecycle write reads the entry first and refuses a corrupt `anchors` list, so
@@ -407,7 +364,7 @@ mod tests {
         for (rel, front) in rels.iter().zip(bad) {
             files.push((rel.as_str(), entry("decision", front)));
         }
-        let (_tmp, root, ctx) = project(&files, &[]);
+        let (_tmp, root, ctx) = project(&files);
         for (n, front) in bad.iter().enumerate() {
             let rel = &rels[n];
             assert!(
@@ -448,27 +405,10 @@ mod tests {
         files.iter().map(|(p, t)| (*p, t.as_str())).collect()
     }
 
-    /// The old catalog's row of `rel` under `root`, stamped `updated_at = 1` and with a stale
-    /// status, title and hash, as an old reindex would have left it.
-    fn stale_row(root: &Path, rel: &str) -> ArtifactRow {
-        TestArtifactRowBuilder::new(&id_at(root, rel))
-            .with_abs_path(root.join(rel))
-            .with_kind("entry")
-            .with_status("stale-status")
-            .with_title("Stale title")
-            .with_file_sha256("stale")
-            .with_updated_at(1)
-            .build()
-    }
-
-    /// A context over `project` whose old catalog holds `rows` and that reads the checkout's
-    /// derived index.
-    fn ctx_over(project: CurrentProject, rows: &[ArtifactRow]) -> ToolContext {
-        let cat = Catalog::open_in_memory().unwrap();
-        for row in rows {
-            artifact::upsert(&cat, row).unwrap();
-        }
-        TestToolContextBuilder::new(cat)
+    /// A context over `project` that reads the checkout's derived index, whether or not it has
+    /// opted in.
+    fn ctx_over(project: CurrentProject) -> ToolContext {
+        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_root(Root {
                 name: "r".into(),
                 path: project.git_root.clone(),
@@ -477,18 +417,10 @@ mod tests {
             .build()
     }
 
-    fn count(ctx: &ToolContext, table: &str) -> i64 {
-        ctx.catalog
-            .lock()
-            .conn
-            .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
-            .unwrap()
-    }
-
-    /// Review Focus 1: a write by key to an opted-in decision with no old row changes the file,
-    /// inserts no row, and names the document by `key` and `rel_path` (never `id`, never a path).
+    /// Review Focus 1: a write by key to an opted-in decision changes the file and names the
+    /// document by `key` and `rel_path` (never `id`, never a path).
     #[tokio::test]
-    async fn writing_anchors_in_a_checkout_with_no_old_row_succeeds() {
+    async fn writing_anchors_by_key_changes_the_file_and_names_key_and_rel_path() {
         let files = ledger_files();
         let (_tmp, root) = opted_in(&as_refs(&files));
         let ctx = derived_ctx(plain(&root), &[]);
@@ -510,7 +442,6 @@ mod tests {
                 text.ends_with("## Decision\n\nWe pick X.\n"),
                 "body kept: {text}"
             );
-            assert_eq!(count(&ctx, "artifact"), 0, "{handle}: no row was inserted");
         }
 
         // An empty list removes the key.
@@ -519,41 +450,30 @@ mod tests {
         assert!(!read(&root, DECISION).contains("anchors"));
     }
 
-    /// A checkout whose old rows are kept (a mixed umbrella's opted-in member): the row at the
-    /// target's own path and the row of another path are both exactly as they were, and nothing is
-    /// inserted.
+    /// In a mixed umbrella's opted-in member the write changes the entry's file.
     #[tokio::test]
-    async fn write_anchors_leaves_every_old_row_as_it_was() {
+    async fn write_anchors_in_a_mixed_umbrella_writes_the_file() {
         let (decision, finding) = (entry("decision", ""), entry("finding", ""));
         let files: Vec<(&str, &str)> =
             vec![(README, LEDGER), (DECISION, &decision), (FINDING, &finding)];
         let (_tmp, root, ctx) = crate::librarian::tools::testfixture::mixed_umbrella(&files);
-        let (mine, other) = (stale_row(&root, DECISION), stale_row(&root, FINDING));
-        for row in [&mine, &other] {
-            artifact::upsert(&ctx.catalog.lock(), row).unwrap();
-        }
 
         write_anchors(&ctx, KEY, &anchors()).await.unwrap();
 
         let text = read(&root, DECISION);
         assert_eq!(read_entry(&text).unwrap().anchors, anchors(), "{text}");
-        let cat = ctx.catalog.lock();
-        assert_eq!(artifact::get(&cat, &mine.id).unwrap().unwrap(), mine);
-        assert_eq!(artifact::get(&cat, &other.id).unwrap().unwrap(), other);
-        drop(cat);
-        assert_eq!(count(&ctx, "artifact"), 2, "no row was inserted");
+        assert_eq!(read(&root, FINDING), finding, "the other entry");
     }
 
     /// The proof that the entry is a decision comes from the file: a finding and a document that
-    /// is not an entry are refused with the file and the rows unchanged, naming `rel_path`.
+    /// is not an entry are refused with the file unchanged, naming `rel_path`.
     #[tokio::test]
     async fn write_anchors_refuses_an_entry_that_is_not_a_decision() {
         let loose = "docs/issues/2026-11-01-loose.md";
         let mut files = ledger_files();
         files.push((loose, entry("decision", "")));
         let (_tmp, root) = opted_in(&as_refs(&files));
-        let finding_row = stale_row(&root, FINDING);
-        let ctx = derived_ctx(plain(&root), std::slice::from_ref(&finding_row));
+        let ctx = derived_ctx(plain(&root), &[]);
         let finding_before = read(&root, FINDING);
         let loose_before = read(&root, loose);
 
@@ -567,12 +487,6 @@ mod tests {
             "names the kind it has, the kind it needs and the file: {why}"
         );
         assert_eq!(read(&root, FINDING), finding_before);
-        assert_eq!(
-            artifact::get(&ctx.catalog.lock(), &finding_row.id)
-                .unwrap()
-                .unwrap(),
-            finding_row
-        );
 
         // A decision-shaped file outside a ledger does not place as an entry.
         let why = refusal(
@@ -582,27 +496,16 @@ mod tests {
         );
         assert!(why.contains(loose) && why.contains("entry"), "{why}");
         assert_eq!(read(&root, loose), loose_before);
-        assert_eq!(count(&ctx, "artifact"), 1, "no row was inserted");
     }
 
     /// R3: a write in a linked-worktree session changes the WORKTREE's file; the main checkout's
-    /// file and row stay, and no fork row, event or link appears. A hex id (the main path's hash,
-    /// which `find` lists in a worktree) reaches the same worktree file.
+    /// file stays.
     #[tokio::test]
     async fn write_anchors_in_a_worktree_writes_the_worktrees_file() {
         let files = ledger_files();
         let (_tmp, main, wt, project) = linked_worktree(&as_refs(&files));
-        let main_row = stale_row(&main, DECISION);
-        let ctx = ctx_over(project, std::slice::from_ref(&main_row));
+        let ctx = ctx_over(project);
         let main_file = read(&main, DECISION);
-        let tables = |ctx: &ToolContext| {
-            (
-                count(ctx, "artifact"),
-                count(ctx, "events"),
-                count(ctx, "artifact_link"),
-            )
-        };
-        let before = tables(&ctx);
 
         for handle in [KEY.to_string(), format!("[[{KEY}]]")] {
             std::fs::write(wt.join(DECISION), entry("decision", "")).unwrap();
@@ -617,37 +520,7 @@ mod tests {
             let text = read(&wt, DECISION);
             assert_eq!(read_entry(&text).unwrap().anchors, anchors(), "{handle}");
             assert_eq!(read(&main, DECISION), main_file, "{handle}: main file");
-            assert_eq!(
-                artifact::get(&ctx.catalog.lock(), &main_row.id)
-                    .unwrap()
-                    .unwrap(),
-                main_row,
-                "{handle}: the main checkout's row is not touched"
-            );
-            assert_eq!(
-                tables(&ctx),
-                before,
-                "{handle}: no shadow row, `worktree_fork` event or link"
-            );
         }
-    }
-
-    /// A row the worktree already holds (a shadow from before) is left as it was.
-    #[tokio::test]
-    async fn write_anchors_in_a_worktree_leaves_a_shadow_row_as_it_was() {
-        let files = ledger_files();
-        let (_tmp, main, wt, project) = linked_worktree(&as_refs(&files));
-        let (main_row, shadow) = (stale_row(&main, DECISION), stale_row(&wt, DECISION));
-        let ctx = ctx_over(project, &[main_row.clone(), shadow.clone()]);
-
-        write_anchors(&ctx, KEY, &anchors()).await.unwrap();
-
-        let cat = ctx.catalog.lock();
-        assert_eq!(artifact::get(&cat, &shadow.id).unwrap().unwrap(), shadow);
-        assert_eq!(
-            artifact::get(&cat, &main_row.id).unwrap().unwrap(),
-            main_row
-        );
     }
 
     /// E4a-R10: no refusal of the derived arm names an absolute path or `reindex`; the file stays.
@@ -669,7 +542,7 @@ mod tests {
         ]);
         let (tmp, main, wt, project) = linked_worktree(&as_refs(&files));
         std::fs::remove_file(wt.join(gone)).unwrap();
-        let ctx = ctx_over(project, &[]);
+        let ctx = ctx_over(project);
 
         let mut texts = Vec::new();
         for handle in [
@@ -717,8 +590,8 @@ mod tests {
         }
     }
 
-    /// R2 (E7c-1): a hex id only the old catalog holds (a decision the key space keeps out of the
-    /// index, with a row) is refused like a key the index does not hold: the file and the row stay.
+    /// R2 (E7c-1): the hex id of a decision the key space keeps out of the index is refused like a
+    /// key the index does not hold: the file stays.
     #[tokio::test]
     async fn a_hex_id_the_index_does_not_hold_is_refused() {
         let kept_out = "docs/boxes/e/e/2026-11-01-kept-out.md";
@@ -729,12 +602,11 @@ mod tests {
         ));
         files.push((kept_out, entry("decision", "")));
         let (_tmp, root) = opted_in(&as_refs(&files));
-        let row = stale_row(&root, kept_out);
-        let ctx = derived_ctx(plain(&root), std::slice::from_ref(&row));
+        let ctx = derived_ctx(plain(&root), &[]);
 
         let before = read(&root, kept_out);
 
-        let err = write_anchors(&ctx, &row.id, &anchors())
+        let err = write_anchors(&ctx, &id_at(&root, kept_out), &anchors())
             .await
             .expect_err("an id the index does not hold is refused");
 
@@ -744,14 +616,6 @@ mod tests {
             "the hex refusal: {msg}"
         );
         assert_eq!(read(&root, kept_out), before, "the file is unchanged");
-        assert_eq!(
-            artifact::get(&ctx.catalog.lock(), &row.id)
-                .unwrap()
-                .unwrap()
-                .file_sha256,
-            row.file_sha256,
-            "the row is unchanged"
-        );
     }
 
     /// R1 (E7c-1): a write in a checkout that has not opted in is refused with the line to commit,
@@ -762,11 +626,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
         committed_checkout(&root, &as_refs(&files));
-        let seeded = stale_row(&root, DECISION);
-        let ctx = ctx_over(plain(&root), std::slice::from_ref(&seeded));
+        let hex = id_at(&root, DECISION);
+        let ctx = ctx_over(plain(&root));
         let file_before = read(&root, DECISION);
 
-        for handle in [KEY, seeded.id.as_str()] {
+        for handle in [KEY, hex.as_str()] {
             let msg = refusal(write_anchors(&ctx, handle, &anchors()).await.unwrap_err());
             assert!(msg.contains("has not opted in"), "{handle}: {msg}");
             assert!(msg.contains("/.codescout/derived.db*"), "{handle}: {msg}");
@@ -789,11 +653,11 @@ mod tests {
         let files = ledger_files();
         let (_tmp, root) =
             crate::librarian::derived::testkit::ignored_only_by_info_exclude(&as_refs(&files));
-        let seeded = stale_row(&root, DECISION);
-        let ctx = ctx_over(plain(&root), std::slice::from_ref(&seeded));
+        let hex = id_at(&root, DECISION);
+        let ctx = ctx_over(plain(&root));
         let file_before = read(&root, DECISION);
 
-        for handle in [KEY, seeded.id.as_str()] {
+        for handle in [KEY, hex.as_str()] {
             let msg = refusal(write_anchors(&ctx, handle, &anchors()).await.unwrap_err());
             assert!(msg.contains("has not opted in"), "{handle}: {msg}");
         }

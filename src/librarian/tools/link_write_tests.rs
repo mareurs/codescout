@@ -75,9 +75,9 @@ fn catalogued_outward_link(victim_text: &str) -> (TempDir, TempDir, TempDir, Too
 }
 
 /// [`catalogued_outward_link`] on an opted-in checkout, for the `doc(update)` tests (E7c-1):
-/// `outward.md` is a committed file with an old-catalog row, then replaced by a link to a document
-/// in a SEPARATE directory. Returns the outside dir and the checkout's temp dir (kept alive), the
-/// checkout root, the context, the victim path and the row's id.
+/// `outward.md` is a committed file, then replaced by a link to a document in a SEPARATE directory.
+/// Returns the outside dir and the checkout's temp dir (kept alive), the checkout root, the context,
+/// the victim path and the hex id of the link's path.
 fn derived_outward_link(
     victim_text: &str,
 ) -> (TempDir, TempDir, PathBuf, ToolContext, PathBuf, String) {
@@ -98,11 +98,7 @@ fn derived_outward_link_beside(
     let (tmp, root) = crate::librarian::derived::testkit::opted_in(&files);
     let link = root.join("outward.md");
     let id = id_at(&root, "outward.md");
-    let row = crate::librarian::preview::row::TestArtifactRowBuilder::new(&id)
-        .with_abs_path(link.clone())
-        .with_kind("spec")
-        .build();
-    let ctx = derived_ctx(plain(&root), &[row]);
+    let ctx = derived_ctx(plain(&root), &[]);
     std::fs::remove_file(&link).unwrap();
     std::os::unix::fs::symlink(&victim, &link).unwrap();
     // `tmp` is the checkout's parent: the checkout is `<tmp>/checkout`.
@@ -126,7 +122,7 @@ fn assert_victim_untouched(victim: &Path, link: &Path, text: &str) {
 
 #[tokio::test]
 async fn doc_update_refuses_to_write_through_a_catalogued_link_to_a_file_outside_the_root() {
-    let (_outside, _tmp, root, ctx, victim, id) = derived_outward_link(VICTIM);
+    let (_outside, _tmp, root, ctx, victim, _id) = derived_outward_link(VICTIM);
     let link = root.join("outward.md");
 
     let err = update::call(&ctx, json!({"id": "outward", "patch": {"status": "fixed"}}))
@@ -139,12 +135,6 @@ async fn doc_update_refuses_to_write_through_a_catalogued_link_to_a_file_outside
         "the index holds no document for a link: {msg}"
     );
     assert_victim_untouched(&victim, &link, VICTIM);
-    // Refused BEFORE any catalog mutation: the row still says what the file said.
-    let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
-    assert_ne!(
-        row.status, "fixed",
-        "the catalog must not move on a refusal"
-    );
 }
 
 /// The control the refusal must not break: a regular in-root file updates normally. Without
@@ -164,33 +154,21 @@ async fn doc_update_still_writes_a_regular_file_in_the_root() {
 }
 
 /// The in-root-target case, decided in the issue: a link whose target is INSIDE the root is
-/// refused too, and the target file is updated directly. The row for the link can only exist
-/// from before the indexer's duplicate-skip (or after a link was re-pointed), and writing through
-/// it would leave the TARGET's own catalog row behind its file.
+/// refused too, and the target file is updated directly: writing through the link would update the
+/// target under the link's name.
 ///
-/// Reached the way reality reaches it: index a real file as `alias.md`, then replace it with a
+/// Reached the way reality reaches it: commit a real file as `alias.md`, then replace it with a
 /// link to `real.md`.
 #[tokio::test]
-async fn doc_update_refuses_a_stale_row_whose_link_now_points_inside_the_root_but_updates_the_target(
-) {
-    use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+async fn doc_update_refuses_a_link_that_now_points_inside_the_root_but_updates_the_target() {
+    use crate::librarian::tools::testfixture::{derived_ctx, plain};
     let alias_text = "---\nkind: spec\nstatus: draft\n---\n\nold alias\n";
     let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[
         ("real.md", VICTIM),
         ("alias.md", alias_text),
     ]);
     let (real, alias) = (root.join("real.md"), root.join("alias.md"));
-    let (alias_id, real_id) = (id_at(&root, "alias.md"), id_at(&root, "real.md"));
-    let row = |id: &str, path: &Path| {
-        crate::librarian::preview::row::TestArtifactRowBuilder::new(id)
-            .with_abs_path(path.to_path_buf())
-            .with_kind("spec")
-            .build()
-    };
-    let ctx = derived_ctx(
-        plain(&root),
-        &[row(&alias_id, &alias), row(&real_id, &real)],
-    );
+    let ctx = derived_ctx(plain(&root), &[]);
     std::fs::remove_file(&alias).unwrap();
     std::os::unix::fs::symlink("real.md", &alias).unwrap();
 
@@ -248,21 +226,11 @@ async fn a_field_patch_event_on_a_catalogued_outward_link_fails_and_leaves_the_v
         "{err:#}"
     );
     assert_victim_untouched(&victim, &link, VICTIM);
-    let events: i64 = ctx
-        .catalog
-        .lock()
-        .conn
-        .query_row("SELECT count(*) FROM events", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(
-        events, 0,
-        "no event may record a change that never happened"
-    );
 }
 
 /// `doc(move)` resolves its document over the derived index, which holds no link: a catalogued
-/// outward link is refused up front by its old row's id (and by key), nothing is renamed, and the
-/// victim keeps its bytes. The refusal names why, and no path.
+/// outward link is refused up front by the hex id of its path (and by key), nothing is renamed, and
+/// the victim keeps its bytes. The refusal names why, and no path.
 #[tokio::test]
 async fn doc_move_of_a_catalogued_outward_link_is_refused_and_leaves_the_link_and_its_target() {
     let victim_text = "---\nid: 0123456789abcdef\nkind: spec\nstatus: draft\n---\n\nbody\n";
@@ -326,12 +294,12 @@ async fn doctor_export_augmentations_does_not_stamp_the_file_behind_a_catalogued
 }
 
 /// `doc(link, rel="supersedes")` flips the DESTINATION's status in its file through the same
-/// frontmatter writer. Reached the way an agent reaches it, so the call-site's ordering ("file
-/// before catalog") is also checked: a refused write must leave no link row and no status change.
+/// frontmatter writer. Reached the way an agent reaches it: a refused write leaves no line in the
+/// source and no status change behind the link.
 #[tokio::test]
 async fn doc_link_supersedes_does_not_flip_the_status_of_a_file_behind_a_catalogued_link() {
     const NEWER: &str = "---\nkind: spec\nstatus: draft\ntitle: N\n---\n\nb\n";
-    let (_outside, _tmp, root, ctx, victim, dst_id) =
+    let (_outside, _tmp, root, ctx, victim, _dst_id) =
         derived_outward_link_beside(VICTIM, &[("newer.md", NEWER)]);
     let err = super::link::call(
         &ctx,
@@ -350,15 +318,4 @@ async fn doc_link_supersedes_does_not_flip_the_status_of_a_file_behind_a_catalog
         NEWER,
         "the source got no line"
     );
-    let row = artifact::get(&ctx.catalog.lock(), &dst_id)
-        .unwrap()
-        .unwrap();
-    assert_ne!(row.status, "superseded", "the catalog must not record it");
-    let links: i64 = ctx
-        .catalog
-        .lock()
-        .conn
-        .query_row("SELECT count(*) FROM artifact_link", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(links, 0, "no link row for a transition that never happened");
 }

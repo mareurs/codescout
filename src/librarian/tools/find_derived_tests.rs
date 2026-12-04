@@ -16,14 +16,13 @@ use std::sync::Arc;
 
 use super::{derived_page, ArchivedCount};
 use crate::librarian::catalog::artifact;
-use crate::librarian::catalog::augmentation::{self, AugmentationRow};
 use crate::librarian::catalog::Catalog;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::query;
 use crate::librarian::derived::reader::open_fresh;
 use crate::librarian::derived::testkit::{git, linked_worktree, opted_in};
 use crate::librarian::filter::{self, FilterNode};
-use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
+use crate::librarian::preview::row::ArtifactRow;
 use crate::librarian::tools::artifact::Artifact;
 use crate::librarian::tools::testfixture::{derived_ctx, head_ms, id_at, plain};
 use crate::librarian::tools::{derived_checkout, TestToolContextBuilder, Tool, ToolContext};
@@ -91,51 +90,6 @@ fn item<'a>(v: &'a Value, root: &Path, rel: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("{rel} is not listed: {v}"));
     assert!(at.next().is_none(), "{rel} is listed twice: {v}");
     found
-}
-
-/// An old-catalog row at `root/rel` with the id E3's rule gives it and a title only the old
-/// catalog holds.
-pub(crate) fn old_row(root: &Path, rel: &str, title: &str) -> ArtifactRow {
-    TestArtifactRowBuilder::new(&id_at(root, rel))
-        .with_abs_path(root.join(rel))
-        .with_title(title)
-        .build()
-}
-
-/// An augmentation row on the old id `id` (its artifact row must exist).
-fn augment(ctx: &ToolContext, id: &str) {
-    let cat = ctx.catalog.lock();
-    augmentation::upsert(
-        &cat,
-        &AugmentationRow {
-            artifact_id: id.to_string(),
-            prompt: "Keep updated".to_string(),
-            params: "{}".to_string(),
-            created_at: "2026-01-01T00:00:00.000Z".to_string(),
-            updated_at: "2026-01-01T00:00:00.000Z".to_string(),
-            params_schema: None,
-            append_mode: false,
-            history_cap: None,
-            entry_collection: None,
-        },
-    )
-    .unwrap();
-}
-
-/// A context for `project` whose old catalog holds `rows`, with the git root as the catalog root
-/// `name`.
-pub(crate) fn old_ctx(project: CurrentProject, rows: &[ArtifactRow], name: &str) -> ToolContext {
-    let cat = Catalog::open_in_memory().unwrap();
-    for row in rows {
-        artifact::upsert(&cat, row).unwrap();
-    }
-    TestToolContextBuilder::new(cat)
-        .with_root(Root {
-            name: name.into(),
-            path: project.git_root.clone(),
-        })
-        .with_current_project(Arc::new(project))
-        .build()
 }
 
 /// The refusal `e` as text: a `RecoverableError`'s message and guidance.
@@ -535,8 +489,7 @@ async fn find_derived_claim_hint_names_references() {
 #[tokio::test]
 async fn a_working_tree_status_edit_is_seen_by_the_filter() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
-    // The old catalog still says `active`.
-    let ctx = derived_ctx(plain(&root), &[old_row(&root, "docs/plan.md", "Plan A")]);
+    let ctx = derived_ctx(plain(&root), &[]);
     std::fs::write(
         root.join("docs/plan.md"),
         PLAN.replace("status: active", "status: done"),
@@ -548,7 +501,7 @@ async fn a_working_tree_status_edit_is_seen_by_the_filter() {
     assert_eq!(v["items"][0]["key"], "plan");
     assert_eq!(v["items"][0]["uncommitted"], json!(true));
     let v = found(&ctx, json!({"filter": {"status": {"eq": "active"}}})).await;
-    assert_eq!(v["count"], 0, "the stale status is not seen: {v}");
+    assert_eq!(v["count"], 0, "the committed status is not seen: {v}");
 
     let made = Artifact
         .call(
@@ -591,7 +544,7 @@ async fn archived_documents_are_hidden_unless_asked_for() {
     assert_eq!(
         v["hints"]["hidden_archived"],
         json!(1),
-        "the archived document the index holds (and the old catalog lacks) is counted: {v}"
+        "the archived document the index holds is counted: {v}"
     );
     assert!(v["hints"]["include_archived_hint"].is_string(), "{v}");
     let v = found(&ctx, json!({"include_archived": true})).await;
@@ -609,8 +562,8 @@ async fn archived_documents_are_hidden_unless_asked_for() {
     assert!(v["hints"].get("hidden_archived").is_none(), "{v}");
 }
 /// `hidden_archived` on the derived path counts the derived documents, like `more_in_scope`:
-/// a document archived by a working-tree edit is counted, an archived old row of a file that is
-/// gone is not, and the count is right under a filter, a `key` filter among them.
+/// a document archived by a working-tree edit is counted, and the count is right under a filter, a
+/// `key` filter among them.
 #[tokio::test]
 async fn hidden_archived_counts_the_derived_documents() {
     let live = md("spec", "active", "Live", "");
@@ -620,10 +573,7 @@ async fn hidden_archived_counts_the_derived_documents() {
         ("docs/b.md", &live),
         ("docs/n.md", &note),
     ]);
-    // The old catalog: an archived row of a file that is gone.
-    let mut gone = old_row(&root, "docs/gone.md", "Gone");
-    gone.status = "archived".into();
-    let ctx = derived_ctx(plain(&root), &[gone]);
+    let ctx = derived_ctx(plain(&root), &[]);
     // Archived in the working tree only.
     std::fs::write(
         root.join("docs/b.md"),
@@ -910,42 +860,18 @@ async fn a_subdirectory_project_lists_only_its_own_documents() {
     }
 }
 
-/// The page is filtered by `base`, the filter before `apply_scope`: a stale worktree registration
-/// in the old catalog, at a directory of this checkout, does not hide this checkout's own files.
-#[tokio::test]
-async fn a_stale_worktree_registration_does_not_hide_the_checkouts_own_files() {
-    let doc = md("spec", "active", "D", "");
-    let (_tmp, root) = opted_in(&[("docs/a.md", &doc), ("nested/b.md", &doc)]);
-    let ctx = derived_ctx(plain(&root), &[]);
-    {
-        let cat = ctx.catalog.lock();
-        let nested = crate::util::fs::RepoPath::from(root.join("nested").as_path()).into_string();
-        let main = crate::util::fs::RepoPath::from(root.as_path()).into_string();
-        crate::librarian::catalog::worktree::upsert_active(&cat, &nested, &main, None, 0).unwrap();
-    }
-
-    let v = found(&ctx, json!({})).await;
-    assert_eq!(rels(&v, &root), ["docs/a.md", "nested/b.md"], "{v}");
-}
-
 /// Review Focus 4 for `find`: a worktree session lists its own checkout (a file deleted there is
 /// not listed, an edited one shows the worktree's title) with the main row's old id (E4a-R8) where
 /// an item shows one (a keyless document, E4c2-R3), and no overlay dedup runs (a worktree is its
 /// own checkout).
 #[tokio::test]
 async fn a_worktree_session_lists_its_own_checkout() {
-    let (_tmp, main, wt, project) = linked_worktree(&[
+    let (_tmp, _main, wt, project) = linked_worktree(&[
         ("docs/plan.md", PLAN),
         ("docs/gone.md", PLAN),
         ("docs/Keyless_Doc.md", PLAN),
     ]);
-    let ctx = derived_ctx(
-        project,
-        &[
-            old_row(&main, "docs/plan.md", "Main row"),
-            old_row(&main, "docs/gone.md", "Gone row"),
-        ],
-    );
+    let ctx = derived_ctx(project, &[]);
     std::fs::write(
         wt.join("docs/plan.md"),
         PLAN.replace("title: Plan A", "title: Worktree"),
@@ -980,8 +906,7 @@ async fn a_worktree_session_lists_its_own_checkout() {
 #[tokio::test]
 async fn a_structured_find_reads_the_index_and_scope_repo_reads_the_whole_checkout() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
-    let rows = [old_row(&root, "docs/plan.md", "Old title")];
-    let ctx = derived_ctx(plain(&root), &rows);
+    let ctx = derived_ctx(plain(&root), &[]);
 
     let v = found(&ctx, json!({})).await;
     assert_eq!(v["items"][0]["title"], "Plan A", "{v}");
@@ -999,10 +924,10 @@ async fn a_structured_find_reads_the_index_and_scope_repo_reads_the_whole_checko
 }
 
 /// `augmented` selects on the checkout's committed sidecars, by `rel_path`: a document whose sidecar
-/// gives a prompt is augmented, one with only an old augmentation row is not. Each augmented item
-/// carries its sidecar's `entry_collection`; the cold summary is `index`, counting the sidecars, and
-/// a zero names the checkout's sidecar count.
-// mutation: build the selection from the old catalog's augmentation ids; keep the `catalog` key.
+/// gives a prompt is augmented, one with no sidecar is not. Each augmented item carries its
+/// sidecar's `entry_collection`; the cold summary is `index`, counting the sidecars, and a zero
+/// names the checkout's sidecar count.
+// mutation: keep the `catalog` key.
 #[tokio::test]
 async fn find_augmented_true_filters_on_the_sidecar() {
     let z = md(
@@ -1019,8 +944,7 @@ async fn find_augmented_true_filters_on_the_sidecar() {
         ),
         ("docs/b.md", PLAN),
     ]);
-    let ctx = derived_ctx(plain(&root), &[old_row(&root, "docs/b.md", "B")]);
-    augment(&ctx, &id_at(&root, "docs/b.md"));
+    let ctx = derived_ctx(plain(&root), &[]);
 
     let v = found(&ctx, json!({"augmented": true})).await;
     assert_eq!(rels(&v, &root), ["docs/z.md"], "{v}");
@@ -1086,7 +1010,7 @@ async fn more_in_scope_counts_the_derived_total() {
         ("docs/b.md", PLAN),
         ("docs/c.md", PLAN),
     ]);
-    let ctx = derived_ctx(plain(&root), &[old_row(&root, "docs/a.md", "A")]);
+    let ctx = derived_ctx(plain(&root), &[]);
 
     let v = found(&ctx, json!({"limit": 2})).await;
     assert_eq!(v["count"], 2, "{v}");
@@ -1111,7 +1035,7 @@ pub(crate) fn subdirectory(root: &Path, dir: &str) -> CurrentProject {
 /// E4b2-R9: `repo` is the current checkout without the subdirectory prefix. A subdirectory
 /// project's `scope=repo` lists every document of the checkout from its derived index, committed
 /// and uncommitted, in E4a-R9's order, with the derived titles and keys and the old ids.
-// mutation: pass the project's prefix at scope `repo`; read the old catalog at scope `repo`.
+// mutation: pass the project's prefix at scope `repo`.
 #[tokio::test]
 async fn find_scope_repo_lists_the_whole_checkout_not_just_the_project_subdirectory() {
     let doc = md("spec", "active", "D", "");
@@ -1120,11 +1044,7 @@ async fn find_scope_repo_lists_the_whole_checkout_not_just_the_project_subdirect
         ("sub-x/b.md", &doc),
         ("top.md", &doc),
     ]);
-    // The old catalog holds one row, with a title only it has.
-    let ctx = derived_ctx(
-        subdirectory(&root, "sub"),
-        &[old_row(&root, "top.md", "Old title")],
-    );
+    let ctx = derived_ctx(subdirectory(&root, "sub"), &[]);
     std::fs::write(root.join("new.md"), md("note", "open", "New", "")).unwrap();
 
     let v = found(&ctx, json!({"scope": "repo"})).await;
@@ -1162,10 +1082,10 @@ async fn find_scope_repo_lists_the_whole_checkout_not_just_the_project_subdirect
 }
 
 /// E4b2-R11: once a checkout reads derived at project scope, `more_in_repo` is counted from the
-/// same index, so following `expand` delivers the count, whatever the filter (a `key` filter too,
-/// which the old catalog cannot count) and whatever the page.
-// mutation: count `more_in_repo` from the old catalog; count it with the project's prefix; count
-// it against the page instead of the match set.
+/// same index, so following `expand` delivers the count, whatever the filter (a `key` filter too)
+/// and whatever the page.
+// mutation: count `more_in_repo` with the project's prefix; count it against the page instead of
+// the match set.
 #[tokio::test]
 async fn find_more_in_repo_at_project_scope_is_the_count_scope_repo_delivers() {
     let spec = md("spec", "active", "S", "");
@@ -1179,16 +1099,7 @@ async fn find_more_in_repo_at_project_scope_is_the_count_scope_repo_delivers() {
         ("other/old.md", &archived),
         ("top.md", &spec),
     ]);
-    // The old catalog disagrees with the index: one row in the project, two outside it that the
-    // checkout does not hold.
-    let ctx = derived_ctx(
-        subdirectory(&root, "sub"),
-        &[
-            old_row(&root, "sub/a.md", "A"),
-            old_row(&root, "gone/x.md", "X"),
-            old_row(&root, "gone/y.md", "Y"),
-        ],
-    );
+    let ctx = derived_ctx(subdirectory(&root, "sub"), &[]);
 
     for (args, in_project, more) in [
         (json!({}), 2, Some(3)),
@@ -1249,10 +1160,10 @@ async fn find_more_in_repo_at_project_scope_is_the_count_scope_repo_delivers() {
 /// worktree is gone, one added there is listed), its items named by their keys (E4c2-R3), and
 /// `more_in_repo` at project scope is that count less the project's (bug `3da0c4251d56a2b9` does
 /// not arise).
-// mutation: count the main checkout's documents too; dedup or read the old catalog in a worktree.
+// mutation: count the main checkout's documents too; dedup in a worktree.
 #[tokio::test]
 async fn find_scope_repo_in_a_linked_worktree_counts_no_main_twins() {
-    let (_tmp, main, wt, project) = linked_worktree(&[
+    let (_tmp, _main, wt, project) = linked_worktree(&[
         ("sub/a.md", PLAN),
         ("other/b.md", PLAN),
         ("other/c.md", PLAN),
@@ -1261,14 +1172,7 @@ async fn find_scope_repo_in_a_linked_worktree_counts_no_main_twins() {
         abs_path: wt.join("sub"),
         ..project
     };
-    let ctx = derived_ctx(
-        project,
-        &[
-            old_row(&main, "sub/a.md", "Main a"),
-            old_row(&main, "other/b.md", "Main b"),
-            old_row(&main, "other/c.md", "Main c"),
-        ],
-    );
+    let ctx = derived_ctx(project, &[]);
     std::fs::remove_file(wt.join("other/c.md")).unwrap();
     std::fs::write(wt.join("other/d.md"), PLAN).unwrap();
 
@@ -1298,9 +1202,8 @@ async fn find_scope_repo_in_a_linked_worktree_counts_no_main_twins() {
 
 /// A checkout that is a bare repository has no working tree, so no derived index: at scope `repo`,
 /// as at scope `project` (E4a), the call is refused as a non-checkout by `open_fresh`, with a text
-/// that names no absolute path, never answered from the old catalog.
-// mutation: fall back to the old catalog for a bare repository at scope `repo`; drop the checkout
-// root check of `open_fresh`.
+/// that names no absolute path.
+// mutation: drop the checkout root check of `open_fresh`.
 #[tokio::test]
 async fn find_scope_repo_on_a_checkout_that_is_a_bare_repository_is_refused_as_a_non_checkout() {
     let (tmp, main) = opted_in(&[("docs/plan.md", PLAN)]);
@@ -1320,7 +1223,7 @@ async fn find_scope_repo_on_a_checkout_that_is_a_bare_repository_is_refused_as_a
         git2::Repository::open(&bare).unwrap().is_bare(),
         "precondition: a bare repository"
     );
-    let ctx = derived_ctx(plain(&bare), &[old_row(&bare, "docs/plan.md", "Old")]);
+    let ctx = derived_ctx(plain(&bare), &[]);
 
     for scope in ["repo", "project"] {
         let e = find(&ctx, json!({"scope": scope})).await.unwrap_err();
@@ -1391,8 +1294,11 @@ async fn filters_agree_with_the_sql_path_where_parity_is_intended() {
         })
         .collect();
     assert_eq!(rows.len(), 5, "precondition: five documents");
-    let derived = derived_ctx(plain(&root), &rows);
-    let old = old_ctx(plain(&root), &rows, "r");
+    let derived = derived_ctx(plain(&root), &[]);
+    let old = Catalog::open_in_memory().unwrap();
+    for row in &rows {
+        artifact::upsert(&old, row).unwrap();
+    }
     let project = derived_checkout(&derived).unwrap().unwrap();
 
     let ids =
@@ -1408,7 +1314,7 @@ async fn filters_agree_with_the_sql_path_where_parity_is_intended() {
         let old = &old;
         async move {
             crate::librarian::catalog::find::find(
-                &old.catalog.lock(),
+                old,
                 &crate::librarian::catalog::find::FindOpts {
                     filter: Some(parse(filter.clone())),
                     limit: 500,
@@ -1669,14 +1575,14 @@ fn at(repo: &str, rel: &str) -> (String, String) {
 }
 
 /// E4b2-R9, R11: an umbrella of two opted-in checkouts lists the documents of both from their
-/// derived indexes (the old catalog is empty), in E4a-R9's total order with the member's repo name
+/// derived indexes, in E4a-R9's total order with the member's repo name
 /// before `rel_path` as the last key, each item carrying `repo` and its checkout's old id.
 ///
 /// The fixture tells the two readings of R11 apart: `alpha`'s `docs/z.md` and `beta`'s `docs/a.md`
 /// share a commit time, so the repo name before `rel_path` lists `alpha/docs/z.md` first, where
 /// `rel_path` before the repo name (or no repo key at all) would list `beta/docs/a.md` first.
 // mutation: drop the repo-name tie-break; order the repo name after `rel_path`; reverse the merged
-// order; read the old catalog at scope umbrella.
+// order.
 #[tokio::test]
 async fn find_scope_umbrella_merges_checkouts_in_the_total_order_with_repo_on_each_item() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1738,11 +1644,9 @@ async fn find_scope_umbrella_merges_checkouts_in_the_total_order_with_repo_on_ea
     }
 }
 
-/// E7e-1 R1, R5: a member that has not opted in is skipped, not read from the old catalog: the page
-/// holds the documents of the opted-in members only, `hints.not_opted_in` names the member, the
-/// response is not `partial`, and the old catalog's row of the skipped member is not listed.
-// mutation: send the whole call to the old catalog when a member has not opted in; list the
-// member's documents; drop `not_opted_in`; mark the page `partial`.
+/// E7e-1 R1, R5: a member that has not opted in is skipped: the page holds the documents of the
+/// opted-in members only, `hints.not_opted_in` names the member, and the response is not `partial`.
+// mutation: list the member's documents; drop `not_opted_in`; mark the page `partial`.
 #[tokio::test]
 async fn an_umbrella_find_skips_a_member_that_has_not_opted_in_and_names_it() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1750,11 +1654,7 @@ async fn an_umbrella_find_skips_a_member_that_has_not_opted_in_and_names_it() {
     let alpha = member(&base, "alpha", "alpha", &[("docs/plan.md", PLAN)]);
     let beta = member(&base, "beta-dir", "beta", &[("docs/b.md", PLAN)]);
     let gamma = member_not_opted_in(&base, "gamma-dir", "gamma");
-    let ctx = umbrella_ctx(
-        in_umbrella(&alpha),
-        &[&alpha, &beta, &gamma],
-        &[old_row(&gamma, "docs/old-only.md", "Old only")],
-    );
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta, &gamma], &[]);
 
     for scope in ["umbrella", "all"] {
         let v = found(&ctx, json!({"scope": scope})).await;
@@ -1793,11 +1693,8 @@ async fn an_umbrella_find_skips_a_member_that_has_not_opted_in_and_names_it() {
 
 /// E7e-1 R5: when no member of the scope has opted in, the call is refused with the umbrella
 /// refusal: it names the scope, each member by name (a member with no git by its directory name,
-/// marked), the line to commit, and says to repeat the call. It comes before the old catalog is
-/// read: the catalog's tables are gone and the call still refuses, plain, `augmented` and at both
-/// scopes.
-// mutation: answer from the old catalog when `checkouts` is empty; refuse with the single-checkout
-// text; move the refusal below the catalog reads of `find::call`.
+/// marked), the line to commit, and says to repeat the call, plain, `augmented` and at both scopes.
+// mutation: refuse with the single-checkout text.
 #[tokio::test]
 async fn an_umbrella_of_unopted_members_refuses() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1806,18 +1703,7 @@ async fn an_umbrella_of_unopted_members_refuses() {
     let gamma = member_not_opted_in(&base, "gamma-dir", "gamma");
     let notes = base.join("notes");
     std::fs::create_dir_all(&notes).unwrap();
-    let ctx = umbrella_ctx(
-        in_umbrella(&beta),
-        &[&beta, &gamma, &notes],
-        &[old_row(&gamma, "docs/old-only.md", "Old only")],
-    );
-    ctx.catalog
-        .lock()
-        .conn
-        .execute_batch(
-            "PRAGMA foreign_keys = OFF; DROP TABLE catalog_meta; DROP TABLE artifact_augmentation;",
-        )
-        .unwrap();
+    let ctx = umbrella_ctx(in_umbrella(&beta), &[&beta, &gamma, &notes], &[]);
 
     for (scope, args) in [
         ("umbrella", json!({"scope": "umbrella"})),
@@ -1898,11 +1784,7 @@ async fn a_member_with_no_git_is_named_as_not_a_git_repository() {
     let notes = base.join("notes");
     std::fs::create_dir_all(notes.join("docs")).unwrap();
     std::fs::write(notes.join("docs/n.md"), PLAN).unwrap();
-    let ctx = umbrella_ctx(
-        in_umbrella(&alpha),
-        &[&alpha, &beta, &notes],
-        &[old_row(&notes, "docs/n.md", "Notes")],
-    );
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta, &notes], &[]);
 
     let v = found(&ctx, json!({"scope": "umbrella"})).await;
     assert_eq!(
@@ -2230,16 +2112,13 @@ async fn find_scope_umbrella_keeps_only_the_documents_under_a_subdirectory_membe
     );
 }
 
-// E4b-2 Task 10: the widening hints on the derived path (E4b2-R11). `more_in_umbrella` and
-// `more_in_workspace` are counted from the old catalog, a store the derived path does not read;
-// the derived path says `widen_to_umbrella` instead, with the number of members the call opens.
+// E4b-2 Task 10: the widening hints on the derived path (E4b2-R11). The derived path carries no
+// `more_in_umbrella` or `more_in_workspace`; it says `widen_to_umbrella` instead, with the number
+// of members the call opens.
 // ---------------------------------------------------------------------------------------------
 
 /// An umbrella of three opted-in checkouts, `alpha` (the session's project, two documents), `beta`
-/// and `gamma` (one each), and a context over them whose old catalog holds a row for each member
-/// that the derived index lacks, and one outside the umbrella: the old catalog's counts of the
-/// widening hints are 2 (`more_in_umbrella`) and 1 (`more_in_workspace`), neither of them the
-/// member count.
+/// and `gamma` (one each), and a context over them.
 fn three_member_umbrella(tmp: &tempfile::TempDir, project_in_umbrella: bool) -> ToolContext {
     let base = base_of(tmp);
     let alpha = member(
@@ -2250,33 +2129,23 @@ fn three_member_umbrella(tmp: &tempfile::TempDir, project_in_umbrella: bool) -> 
     );
     let beta = member(&base, "beta", "beta", &[("docs/c.md", PLAN)]);
     let gamma = member(&base, "gamma", "gamma", &[("docs/d.md", PLAN)]);
-    let outside = TestArtifactRowBuilder::new("outside-umbrella")
-        .with_abs_path(base.join("elsewhere/x.md"))
-        .with_title("Outside")
-        .build();
-    let rows = [
-        old_row(&alpha, "docs/a.md", "Old alpha"),
-        old_row(&beta, "docs/old-beta.md", "Old beta"),
-        old_row(&gamma, "docs/old-gamma.md", "Old gamma"),
-        outside,
-    ];
     let project = if project_in_umbrella {
         in_umbrella(&alpha)
     } else {
         plain(&alpha)
     };
-    umbrella_ctx(project, &[&alpha, &beta, &gamma], &rows)
+    umbrella_ctx(project, &[&alpha, &beta, &gamma], &[])
 }
 
-/// The widening hints the old catalog computes.
+/// The widening hints the derived path does not give.
 const OLD_WIDENING_HINTS: [&str; 3] = [
     "more_in_umbrella",
     "more_in_workspace",
     "more_in_workspace_hint",
 ];
 
-/// E4b2-R11: at scope `project` and `repo` the derived path counts nothing from the old catalog:
-/// `more_in_umbrella`, `more_in_workspace` and its hint are absent, whatever the filter, and
+/// E4b2-R11: at scope `project` and `repo` the derived path gives no `more_in_umbrella`,
+/// `more_in_workspace` or its hint, whatever the filter, and
 /// `widen_to_umbrella` carries the number of members of the umbrella (3: neither the 2 documents
 /// of the scope, nor the 4 of the umbrella, nor the 1 checkout of the repo).
 /// It is absent at scope `umbrella` and `all`, which already read the umbrella, and for a project
@@ -2294,7 +2163,7 @@ async fn the_derived_path_omits_more_in_umbrella_and_more_in_workspace_and_adds_
         json!({}),
         json!({"scope": "project"}),
         json!({"scope": "repo"}),
-        // A filter that names `key` (a field of the index only) and one the old catalog can count.
+        // A filter that names `key` (a field of the index only) and one on `kind`.
         json!({"filter": {"key": {"eq": "a"}}}),
         json!({"filter": {"kind": {"eq": "spec"}}}),
     ] {
@@ -2303,7 +2172,7 @@ async fn the_derived_path_omits_more_in_umbrella_and_more_in_workspace_and_adds_
         for absent in OLD_WIDENING_HINTS {
             assert!(
                 v["hints"].get(absent).is_none(),
-                "{args}: the derived path counts nothing from the old catalog: no `{absent}`: {v}"
+                "{args}: the derived path gives no `{absent}`: {v}"
             );
         }
         assert_eq!(

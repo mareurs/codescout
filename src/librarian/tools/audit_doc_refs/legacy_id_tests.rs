@@ -6,7 +6,6 @@
 
 use super::*;
 use crate::librarian::derived::testkit::opted_in;
-use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
@@ -20,13 +19,6 @@ const DEAD_ID: &str = "0123456789abcdef";
 /// An opted-in checkout holding `docs/plan.md`.
 fn checkout() -> (TempDir, PathBuf) {
     opted_in(&[("docs/plan.md", PLAN)])
-}
-
-/// The old catalog's row for the document `rel` of `root`: its id is the one the file's path gives.
-fn row(root: &Path, rel: &str) -> ArtifactRow {
-    TestArtifactRowBuilder::new(&id_at(root, rel))
-        .with_abs_path(root.join(rel))
-        .build()
 }
 
 /// An uncommitted file: the derived index lists it and the audit reads it from the working tree.
@@ -108,10 +100,10 @@ async fn a_hex_id_no_document_holds_is_lint_low_and_opens_no_index() {
     );
 }
 
-/// K7: every 16-hex citation that is not the document's own id is a legacy form (`legacy_id`, low),
-/// whatever an old catalog holds; no id is called dead. Its note names the `[[key]]` of the
-/// document of this checkout whose path the id is the hash of, with no old catalog row at all.
-// mutation: call an id dead when a populated old catalog lacks it; name the key from catalog rows.
+/// K7: every 16-hex citation that is not the document's own id is a legacy form (`legacy_id`, low);
+/// no id is called dead. Its note names the `[[key]]` of the document of this checkout whose path
+/// the id is the hash of.
+// mutation: call an id dead; name a key for an id no path of the checkout gives.
 #[tokio::test]
 async fn a_hex_id_is_a_legacy_form_named_by_the_checkouts_own_paths() {
     let (_tmp, root) = checkout();
@@ -121,9 +113,9 @@ async fn a_hex_id_is_a_legacy_form_named_by_the_checkouts_own_paths() {
         "docs/notes.md",
         &format!("Gone `{DEAD_ID}`.\n\nPlan `{plan_id}`.\n"),
     );
-    let populated = derived_ctx(plain(&root), &[row(&root, "docs/other.md")]);
+    let ctx = derived_ctx(plain(&root), &[]);
 
-    let answer = audit(&populated, &["docs/notes.md"], "high").await;
+    let answer = audit(&ctx, &["docs/notes.md"], "high").await;
     let found = id_findings(&answer);
 
     assert_eq!(found.len(), 2, "{answer}");
@@ -152,7 +144,7 @@ async fn a_document_quoting_its_own_id_stays_resolved_on_the_derived_path() {
     let (_tmp, root) = checkout();
     let own = id_at(&root, "docs/new.md");
     write(&root, "docs/new.md", &format!("# New\n\nid: `{own}`\n"));
-    let ctx = derived_ctx(plain(&root), &[row(&root, "docs/plan.md")]);
+    let ctx = derived_ctx(plain(&root), &[]);
 
     let answer = audit(&ctx, &["docs/new.md"], "high").await;
     let found = id_findings(&answer);
@@ -215,10 +207,7 @@ async fn a_hex_id_of_a_document_whose_key_is_shared_gets_no_key_advice() {
         "docs/notes.md",
         &format!("Shared `{same}`.\n\nUnique `{plan}`.\n"),
     );
-    let ctx = derived_ctx(
-        plain(&root),
-        &[row(&root, "docs/plan.md"), row(&root, "docs/dup/same.md")],
-    );
+    let ctx = derived_ctx(plain(&root), &[]);
 
     let answer = audit(&ctx, &["docs/notes.md"], "high").await;
     let notes: Vec<(String, String, String)> = id_findings(&answer)

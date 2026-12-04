@@ -546,7 +546,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::augmentation;
     use jsonschema::validator_for;
 
     /// A context that reads the derived index of a temp checkout that has opted in: the tracker
@@ -720,9 +719,8 @@ mod tests {
     }
 
     /// K8: the existing trackers are the checkout's documents of kind `tracker`, from its derived
-    /// index, each named by `key` and `rel_path`, never by a 16-hex `id`; an old catalog row is not
-    /// read.
-    // mutation: list the old catalog's augmented rows; keep `id` in an entry.
+    /// index, each named by `key` and `rel_path`, never by a 16-hex `id`.
+    // mutation: keep `id` in an entry; list a document that is not a tracker.
     #[tokio::test]
     async fn tracker_design_lists_trackers_from_the_index() {
         let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[
@@ -735,29 +733,10 @@ mod tests {
                 "---\nkind: decision\nstatus: active\ntitle: D\n---\n# D\n",
             ),
         ]);
-        let old = crate::librarian::preview::row::TestArtifactRowBuilder::new("00000000000000aa")
-            .with_abs_path(root.join("docs/old-tracker.md"))
-            .with_kind("tracker")
-            .build();
         let ctx = crate::librarian::tools::testfixture::derived_ctx(
             crate::librarian::tools::testfixture::plain(&root),
-            &[old],
+            &[],
         );
-        augmentation::upsert(
-            &ctx.catalog.lock(),
-            &augmentation::AugmentationRow {
-                artifact_id: "00000000000000aa".into(),
-                prompt: "p".into(),
-                params: "{}".into(),
-                created_at: "2026-01-01T00:00:00.000Z".into(),
-                updated_at: "2026-01-01T00:00:00.000Z".into(),
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: None,
-            },
-        )
-        .unwrap();
 
         let v = call(&ctx, json!({})).await.unwrap();
         assert_eq!(

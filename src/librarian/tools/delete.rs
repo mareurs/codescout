@@ -269,28 +269,15 @@ mod tests {
     use std::sync::Arc;
 
     use crate::librarian::{
-        catalog::{
-            artifact,
-            augmentation::{self, AugmentationRow},
-            Catalog,
-        },
-        preview::row::ArtifactRow,
+        catalog::Catalog,
         tools::{delete, TestToolContextBuilder, ToolContext},
         workspace::{Root, WorkspaceConfig},
     };
 
-    const ID: &str = "dddd11112222eeee";
-
+    /// The context a `doc(delete)` can run on (E7c-1): `tmp` is an opted-in git checkout (the
+    /// committed opt-in line) that reads its derived index, and the document
+    /// `docs/trackers/doomed.md` (key `doomed`) is in its working tree, uncommitted.
     fn mk_ctx(tmp: &std::path::Path) -> ToolContext {
-        mk_ctx_in(tmp, Catalog::open_in_memory().unwrap())
-    }
-
-    /// [`mk_ctx`] over the catalog `cat`, so a test can give it an on-disk one. The
-    /// context is the only one a `doc(delete)` can run on (E7c-1): `tmp` is an opted-in git
-    /// checkout (the committed opt-in line) that reads its derived index, and the document
-    /// `docs/trackers/doomed.md` (key `doomed`) is in its working tree, uncommitted. The old
-    /// catalog holds the row `ID` at that path, with an augmentation.
-    fn mk_ctx_in(tmp: &std::path::Path, cat: Catalog) -> ToolContext {
         use crate::librarian::derived::guard::IGNORE_LINE;
         let root = std::fs::canonicalize(tmp).unwrap();
         crate::librarian::derived::testkit::committed_checkout(
@@ -298,42 +285,6 @@ mod tests {
             &[(".gitignore", &format!("{IGNORE_LINE}\n"))],
         );
         let src = root.join("docs/trackers/doomed.md");
-        let row = ArtifactRow {
-            id: ID.into(),
-            abs_path: src.clone(),
-            kind: "tracker".into(),
-            status: "active".into(),
-            title: Some("Doomed Tracker".into()),
-            owners: vec![],
-            tags: vec![],
-            topic: None,
-            time_scope: None,
-            source: None,
-            created_at: 0,
-            updated_at: 0,
-            file_mtime: 0,
-            file_sha256: String::new(),
-            confidence: 1.0,
-        };
-        artifact::upsert(&cat, &row).unwrap();
-
-        // Attach an augmentation: the old catalog holds history the delete must leave alone.
-        augmentation::upsert(
-            &cat,
-            &AugmentationRow {
-                artifact_id: ID.into(),
-                prompt: "maintain".into(),
-                params: "{}".into(),
-                created_at: "0".into(),
-                updated_at: "0".into(),
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: None,
-            },
-        )
-        .unwrap();
-
         std::fs::create_dir_all(src.parent().unwrap()).unwrap();
         std::fs::write(
             &src,
@@ -341,7 +292,7 @@ mod tests {
         )
         .unwrap();
 
-        let ctx = TestToolContextBuilder::new(cat)
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_root(Root {
                 name: "r".into(),
                 path: root.clone(),
@@ -357,10 +308,9 @@ mod tests {
         ctx
     }
 
-    /// `delete` of a live document removes its file, keeps the old row, and its answer makes no
-    /// claim about vectors.
+    /// `delete` of a live document removes its file, and its answer makes no claim about vectors.
     #[tokio::test]
-    async fn delete_removes_the_file_and_keeps_the_old_row() {
+    async fn delete_removes_the_file() {
         let tmp = tempfile::tempdir().unwrap();
         let ctx = mk_ctx(tmp.path());
         let file = std::fs::canonicalize(tmp.path())
@@ -374,10 +324,6 @@ mod tests {
 
         assert_eq!(v["deleted"], true);
         assert!(!file.exists(), "the file is gone");
-        assert!(
-            artifact::get(&ctx.catalog.lock(), ID).unwrap().is_some(),
-            "the old row stays"
-        );
         assert!(v.get("vectors_deleted").is_none(), "{v}");
     }
 

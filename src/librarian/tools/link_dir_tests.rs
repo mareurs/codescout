@@ -2,7 +2,8 @@
 //! moved, deleted or read as if it were inside the repository.
 //!
 //! `link_write_tests.rs` covers the LEAF link. These are the parent-directory forms. Fixtures
-//! place rows by hand, as a directory swapped for a link after indexing leaves them.
+//! name a file below a link by the hex id of its path, as a directory swapped for a link after
+//! indexing leaves it.
 //!
 //! The victim always lives in a SEPARATE `TempDir` bound to a local. Unix-only (links).
 #![cfg(unix)]
@@ -33,13 +34,13 @@ fn derived_repo_with_dir_link(link: &str) -> (TempDir, TempDir, std::path::PathB
     (outside, tmp, root, ctx)
 }
 
-/// Catalog a row at `path` by hand and return its id (the shape a directory swapped for a link
-/// leaves behind).
-fn catalog_row(ctx: &ToolContext, path: &Path) -> String {
-    catalog_row_in(&ctx.catalog.lock(), path)
+/// The hex id of `path` (the id the old indexer gave a file there): how a caller names a file
+/// below a directory swapped for a link.
+fn path_id(path: &Path) -> String {
+    crate::librarian::ids::artifact_id_from_abs(path)
 }
 
-/// [`catalog_row`] in `cat`.
+/// Catalog a row at `path` by hand in `cat` and return its id.
 fn catalog_row_in(cat: &Catalog, path: &Path) -> String {
     let id = crate::librarian::ids::artifact_id_from_abs(path);
     artifact::upsert(
@@ -71,14 +72,13 @@ fn export_ctx(root: &Path, path: &Path) -> (TempDir, ToolContext) {
     (machine, ctx)
 }
 
-/// The refusal of a hex id whose row lies below a link out of the repository: every 16-hex id is
+/// The refusal of a hex id of a file below a link out of the repository: every 16-hex id is
 /// refused with the one hex refusal (H1), before the index or the file is touched.
 fn not_indexed_refusal(_id: &str) -> String {
     crate::librarian::tools::doc_ref::hex_refusal("id").message
 }
 
-/// A context over the opted-in checkout at `root` (a path, possibly reached through a link), its old
-/// catalog empty.
+/// A context over the opted-in checkout at `root` (a path, possibly reached through a link).
 fn derived_at(root: &Path) -> ToolContext {
     crate::librarian::tools::testfixture::derived_ctx(
         crate::librarian::tools::testfixture::plain(root),
@@ -95,7 +95,7 @@ fn msg(e: &anyhow::Error) -> String {
 #[tokio::test]
 async fn doc_update_refuses_a_row_below_a_symlinked_directory_that_leaves_the_repo() {
     let (outside, _tmp, root, ctx) = derived_repo_with_dir_link("linkdir");
-    let id = catalog_row(&ctx, &root.join("linkdir/x.md"));
+    let id = path_id(&root.join("linkdir/x.md"));
 
     let err = update::call(&ctx, json!({"id": id, "patch": {"status": "fixed"}}))
         .await
@@ -170,7 +170,7 @@ async fn doc_update_refuses_a_read_only_document_before_it_writes() {
 async fn doc_update_refuses_a_row_below_a_link_to_another_repository() {
     let (outside, _tmp, root, ctx) = derived_repo_with_dir_link("linkdir");
     std::fs::create_dir_all(outside.path().join(".git")).unwrap();
-    let id = catalog_row(&ctx, &root.join("linkdir/x.md"));
+    let id = path_id(&root.join("linkdir/x.md"));
 
     let err = update::call(&ctx, json!({"id": id, "patch": {"status": "fixed"}}))
         .await
@@ -185,13 +185,13 @@ async fn doc_update_refuses_a_row_below_a_link_to_another_repository() {
 
 /// `doc(delete, force=true)` unlinks the target's file; `remove_file` on a path whose PARENT is a
 /// link to an outside directory deletes the outside file. On an opted-in checkout the index never
-/// holds such a path, so the hex id of an old row below the link is refused before the file is
+/// holds such a path, so the hex id of a file below the link is refused before the file is
 /// touched (E7c-1); the guard for a target built by hand is
 /// `delete::tests::the_derived_arm_refuses_a_target_behind_a_link_out_of_the_repository`.
 #[tokio::test]
 async fn doc_delete_force_refuses_a_row_below_a_symlinked_directory_that_leaves_the_repo() {
     let (outside, _tmp, root, ctx) = derived_repo_with_dir_link("linkdir");
-    let id = catalog_row(&ctx, &root.join("linkdir/x.md"));
+    let id = path_id(&root.join("linkdir/x.md"));
 
     let err = delete::call(&ctx, json!({"id": id, "force": true}))
         .await
@@ -202,7 +202,6 @@ async fn doc_delete_force_refuses_a_row_below_a_symlinked_directory_that_leaves_
         outside.path().join("x.md").exists(),
         "the outside file must still exist"
     );
-    assert!(artifact::get(&ctx.catalog.lock(), &id).unwrap().is_some());
 }
 
 /// A committed document replaced by a link to a file outside the repository: `doc(delete)` refuses
@@ -216,18 +215,11 @@ async fn doc_delete_force_refuses_a_leaf_link_and_leaves_it_and_its_target() {
     let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("outward.md", DOC)]);
     let link = root.join("outward.md");
     let hex = crate::librarian::tools::testfixture::id_at(&root, "outward.md");
-    let row = TestArtifactRowBuilder::new(&hex)
-        .with_abs_path(link.clone())
-        .with_kind("spec")
-        .build();
-    let ctx = crate::librarian::tools::testfixture::derived_ctx(
-        crate::librarian::tools::testfixture::plain(&root),
-        &[row],
-    );
+    let ctx = derived_at(&root);
     std::fs::remove_file(&link).unwrap();
     std::os::unix::fs::symlink(&victim, &link).unwrap();
 
-    // By key the index holds no such document; the id of its old row is a hex id, refused (H1).
+    // By key the index holds no such document; the id of its path is a hex id, refused (H1).
     for (id, refusal) in [
         (
             "outward".to_string(),
@@ -302,11 +294,11 @@ async fn doc_move_still_moves_through_a_directory_link_that_stays_inside() {
 
 /// SOURCE side: a row whose ancestor links outside would have the OUTSIDE file renamed INTO the
 /// repository, removing it from where its owner keeps it. The derived index never holds such a
-/// path, so the hex id of an old row below the link is refused before anything moves.
+/// path, so the hex id of a file below the link is refused before anything moves.
 #[tokio::test]
 async fn doc_move_refuses_a_source_below_a_symlinked_directory_that_leaves_the_repo() {
     let (outside, _tmp, root, ctx) = derived_repo_with_dir_link("linkdir");
-    let id = catalog_row(&ctx, &root.join("linkdir/x.md"));
+    let id = path_id(&root.join("linkdir/x.md"));
 
     let err = mv::call(&ctx, json!({"id": id, "new_rel_path": "docs/x.md"}))
         .await
@@ -325,8 +317,8 @@ fn tracker_declaring(declared: &str) -> String {
 }
 
 /// An opted-in checkout of the tracker `t.md` (key `t`) declaring the sidecar `declared`, and a
-/// context over it with an empty old catalog. The checkout is the working tree the test then lays
-/// its links in. Returns (the checkout's temp dir, its root, ctx, the id a row of `t.md` takes).
+/// context over it. The checkout is the working tree the test then lays its links in. Returns (the
+/// checkout's temp dir, its root, ctx, the hex id of `t.md`'s path).
 fn derived_tracker_declaring(declared: &str) -> (TempDir, std::path::PathBuf, ToolContext, String) {
     use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
     let text = tracker_declaring(declared);
@@ -547,8 +539,8 @@ async fn doc_move_in_a_project_reached_through_a_link_completes() {
 
 /// M1: `sub` of the checkout is a link to ANOTHER repository `S` whose artifact declares an
 /// EXISTING sidecar. The derived index never holds a file behind a link out of the repository, so
-/// the document is refused by the resolver, by key and by the id of a row catalogued at the linked
-/// path, before any sidecar is resolved: no augmentation appears and `S`'s sidecar is as it was.
+/// the document is refused by the resolver, by key and by the hex id of the linked path, before any
+/// sidecar is resolved: `S`'s sidecar is as it was.
 #[tokio::test]
 async fn doc_augment_refuses_before_the_upsert_when_the_artifact_lives_behind_a_link_to_another_repo(
 ) {
@@ -564,7 +556,7 @@ async fn doc_augment_refuses_before_the_upsert_when_the_artifact_lives_behind_a_
         crate::librarian::tools::testfixture::plain(&root),
         &[],
     );
-    let id = catalog_row(&ctx, &root.join("sub/t.md"));
+    let id = path_id(&root.join("sub/t.md"));
 
     for handle in [id.as_str(), "t"] {
         let err = augment::call(&ctx, json!({"id": handle, "prompt": "NEW-PROMPT"}))
@@ -582,12 +574,6 @@ async fn doc_augment_refuses_before_the_upsert_when_the_artifact_lives_behind_a_
             msg(&err)
         );
     }
-    assert!(
-        augmentation::get(&ctx.catalog.lock(), &id)
-            .unwrap()
-            .is_none(),
-        "the refusal comes BEFORE the catalog moves"
-    );
     assert_eq!(
         std::fs::read_to_string(s.join("docs/aug/t.yaml")).unwrap(),
         "prompt: OLD\n"
@@ -823,78 +809,15 @@ fn cp(path: &Path) -> std::sync::Arc<crate::librarian::current_project::CurrentP
     })
 }
 
-/// P6 / L-1: the armed roots OUTLIVED the call that armed them, so a catalog-level writer reached
-/// without arming inherited another call's roots instead of falling back to the spelled repository
-/// as the field's doc says.
-///
-/// The fixture needs an input whose verdict DIFFERS between armed and unarmed. The first version
-/// (an umbrella) stopped differing once the door judged against the deeper root, so it went
-/// vacuous and a mutant that never cleared the roots survived. Here the project is registered
-/// canonically (`data/proj`) and reached through `home/proj`, and `home` holds a `.git`: unarmed,
-/// the spelled repository is `home`, and the file resolves to `data/proj/...`, outside it
-/// (refused); armed with the project's roots it is inside the project (admitted).
-#[tokio::test]
-async fn an_unarmed_writer_does_not_inherit_the_previous_calls_roots() {
-    let base = tempfile::tempdir().unwrap();
-    let home = base.path().join("home");
-    let data = base.path().join("data");
-    std::fs::create_dir_all(home.join(".git")).unwrap();
-    std::fs::create_dir_all(data.join("proj/.git")).unwrap();
-    std::fs::create_dir_all(data.join("proj/docs")).unwrap();
-    let ledger = "---\nkind: tracker\nentry_prefix: F\n---\n\n# Ledger\n";
-    std::fs::write(data.join("proj/docs/ledger.md"), ledger).unwrap();
-    std::os::unix::fs::symlink(data.join("proj"), home.join("proj")).unwrap();
-    let canonical = std::fs::canonicalize(data.join("proj")).unwrap();
-    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-        .with_current_project(cp(&canonical))
-        .build();
-    let id = catalog_row(&ctx, &home.join("proj/docs/ledger.md"));
-    let direct = |ctx: &ToolContext| {
-        augmentation::allocate_entry_id(&mut ctx.catalog.lock(), &id, "F", None)
-    };
-    let unarmed = direct(&ctx).expect_err("unarmed: the spelled repository `home` refuses");
-    assert!(
-        msg(&unarmed).contains("outside the repository root"),
-        "{}",
-        msg(&unarmed)
-    );
-
-    // A tool that arms, even one that then fails, must not leave its roots behind.
-    let _ = super::update_entry::call(
-        &ctx,
-        json!({"id": "0000000000000000", "entry_collection": "x", "entry_id": "X-1",
-               "fields": {"a": 1}}),
-    )
-    .await;
-
-    let after = direct(&ctx).expect_err("still unarmed: no inherited roots");
-    assert!(
-        msg(&after).contains("outside the repository root"),
-        "{}",
-        msg(&after)
-    );
-    assert_eq!(
-        std::fs::read_to_string(data.join("proj/docs/ledger.md")).unwrap(),
-        ledger
-    );
-}
-
 /// A committed document replaced by a link whose target is inside the repository: `doc(move)`
-/// refuses it by key and by the id of its old row (the index cannot hold a link), and neither the
+/// refuses it by key and by the hex id of its path (the index cannot hold a link), and neither the
 /// link nor its target is touched. A link is moved with `git mv`.
 #[tokio::test]
 async fn doc_move_refuses_a_leaf_link_and_leaves_it_and_its_target() {
     let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("outward.md", DOC)]);
     let link = root.join("outward.md");
     let hex = crate::librarian::tools::testfixture::id_at(&root, "outward.md");
-    let row = TestArtifactRowBuilder::new(&hex)
-        .with_abs_path(link.clone())
-        .with_kind("spec")
-        .build();
-    let ctx = crate::librarian::tools::testfixture::derived_ctx(
-        crate::librarian::tools::testfixture::plain(&root),
-        &[row],
-    );
+    let ctx = derived_at(&root);
     std::fs::create_dir_all(root.join("real")).unwrap();
     let target = root.join("real/elsewhere.md");
     let content = "---\nid: 0123456789abcdef\nkind: spec\nstatus: draft\ntitle: T\n---\n\nbody\n";
@@ -1482,9 +1405,9 @@ mod door_table {
     }
 
     /// B1 end to end: the same layout through `doc(move)`: it refuses, and the sibling repository's
-    /// file is untouched. (`doc(delete)` has no leg here: it refuses every row of the old catalog
-    /// that is not a document of the index, and the index never holds a path behind a link out of
-    /// the repository: `delete_derived_tests::a_document_behind_a_link_out_of_the_repository_is_not_deleted`.)
+    /// file is untouched. (`doc(delete)` has no leg here: it refuses every hex id, and the index
+    /// never holds a path behind a link out of the repository:
+    /// `delete_derived_tests::a_document_behind_a_link_out_of_the_repository_is_not_deleted`.)
     #[tokio::test]
     async fn a_link_to_the_parent_cannot_reach_a_sibling_repository_through_move() {
         use crate::librarian::tools::testfixture::{derived_ctx, plain};
@@ -1496,7 +1419,7 @@ mod door_table {
         file(&s.join("docs/x.md"));
         ln("..", &pp.join("up"));
         let ctx = derived_ctx(plain(&pp), &[]);
-        let id = catalog_row(&ctx, &pp.join("up/S/docs/x.md"));
+        let id = path_id(&pp.join("up/S/docs/x.md"));
 
         let mvd = mv::call(&ctx, json!({"id": id, "new_rel_path": "moved.md"})).await;
 
@@ -1814,8 +1737,8 @@ mod door_table {
         );
     }
 
-    /// X1 through the tools: with P active, the old row of a file spelled `P/../Q/docs/x.md` is
-    /// not a document of P's derived index, so `doc(move)` refuses its id, and Q's file is neither
+    /// X1 through the tools: with P active, a file spelled `P/../Q/docs/x.md` is not a document of
+    /// P's derived index, so `doc(move)` refuses the hex id of that path, and Q's file is neither
     /// written nor moved.
     #[tokio::test]
     async fn a_dotdot_spelling_cannot_reach_a_sibling_repository_through_move() {
@@ -1827,7 +1750,7 @@ mod door_table {
         git(&q);
         file(&q.join("docs/x.md"));
         let ctx = derived_ctx(plain(&p), &[]);
-        let id = catalog_row(&ctx, &p.join("../Q/docs/x.md"));
+        let id = path_id(&p.join("../Q/docs/x.md"));
 
         let mvd = mv::call(&ctx, json!({"id": id, "new_rel_path": "stolen.md"})).await;
 
@@ -2215,7 +2138,6 @@ mod door_table {
             })
             .with_current_project(cp(&w))
             .build();
-        let _id = catalog_row(&ctx, &w.join("Z/../P/lq/x.md"));
 
         let crt = create::call(
             &ctx,
@@ -2263,15 +2185,15 @@ mod door_table {
         assert!(mono.join("shared/docs/new.md").is_file());
     }
 
-    /// LOW-5: a row no managed root contains is a recoverable refusal for `doc(move)` too, with
-    /// the wording `doc(delete)` uses (it was a fatal `anyhow!`).
+    /// LOW-5: the hex id of a path no managed root contains is a recoverable refusal for `doc(move)`
+    /// too, with the wording `doc(delete)` uses (it was a fatal `anyhow!`).
     #[tokio::test]
     async fn doc_move_of_a_row_outside_every_managed_root_is_a_recoverable_refusal() {
         let base = tempfile::tempdir().unwrap();
         let root = canon(base.path()).join("repo");
         opted_in_git(&root);
         let ctx = create_ctx(&root);
-        let id = catalog_row(&ctx, Path::new("/nonexistent-r7/elsewhere/x.md"));
+        let id = path_id(Path::new("/nonexistent-r7/elsewhere/x.md"));
 
         let e = mv::call(&ctx, json!({"id": id, "new_rel_path": "moved.md"}))
             .await

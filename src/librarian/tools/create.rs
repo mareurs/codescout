@@ -1047,13 +1047,6 @@ mod tests {
             !outside.path().join("new.md").exists(),
             "nothing may be created in the directory the link points at"
         );
-        let rows: i64 = ctx
-            .catalog
-            .lock()
-            .conn
-            .query_row("SELECT count(*) FROM artifact", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(rows, 0, "no catalog row for a file that was never created");
     }
 
     /// The same escape one directory deeper, through directories that do not exist yet:
@@ -1266,10 +1259,10 @@ mod tests {
     }
     /// The write-path rule, end to end through `doc(create)`. The unit tests in `requirements.rs` prove
     /// the rule; this proves the tool CALLS it, and that a refusal comes before any write, so it leaves no
-    /// file for the next reindex to catalog and no row behind.
+    /// file behind.
     ///
-    /// Kills: the call being dropped from `call()`; the call moving AFTER the file write or the catalog
-    /// upsert; the call applying to a kind the policy does not name.
+    /// Kills: the call being dropped from `call()`; the call moving AFTER the file write; the call
+    /// applying to a kind the policy does not name.
     #[tokio::test]
     async fn a_bug_that_breaks_the_project_requirements_is_refused_before_anything_is_written() {
         let tmp = TempDir::new().unwrap();
@@ -1297,16 +1290,6 @@ mod tests {
         assert!(
             !tmp.path().join(rel).exists(),
             "a refused create must not leave a file behind"
-        );
-        let rows: i64 = ctx
-            .catalog
-            .lock()
-            .conn
-            .query_row("SELECT COUNT(*) FROM artifact", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(
-            rows, 0,
-            "a refused create must not leave a catalog row behind"
         );
 
         // The same bug WITH the section is created: the rule refuses the gap, not the kind.

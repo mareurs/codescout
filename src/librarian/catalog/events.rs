@@ -41,11 +41,6 @@ impl TestEventRowBuilder {
         self
     }
 
-    pub(crate) fn with_payload(mut self, payload: impl Into<String>) -> Self {
-        self.payload = payload.into();
-        self
-    }
-
     pub(crate) fn with_created_at(mut self, created_at: i64) -> Self {
         self.created_at = created_at;
         self

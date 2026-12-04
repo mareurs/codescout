@@ -317,7 +317,7 @@ mod tests {
     /// Where the ledger of a test lives: its key is `ledger`.
     const LEDGER: &str = "docs/trackers/ledger.md";
 
-    /// An opted-in checkout holding `files`, and a session in it whose old catalog is empty.
+    /// An opted-in checkout holding `files`, and a session in it.
     fn checkout(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolContext) {
         let (tmp, root) = opted_in(files);
         let ctx = derived_ctx(plain(&root), &[]);
@@ -337,14 +337,6 @@ mod tests {
 
     fn read(root: &Path, rel: &str) -> String {
         std::fs::read_to_string(root.join(rel)).unwrap()
-    }
-
-    fn count(ctx: &ToolContext, table: &str) -> i64 {
-        ctx.catalog
-            .lock()
-            .conn
-            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
-            .unwrap()
     }
 
     #[tokio::test]
@@ -539,7 +531,6 @@ mod tests {
             "no path and no id: {msg}"
         );
         assert_eq!(read(&root, LEDGER), before);
-        assert_eq!(count(&ctx, "entry_cite"), 0, "nothing was recorded");
 
         // With the section the same cite is written into it as grammar text.
         let out = call(
@@ -555,7 +546,6 @@ mod tests {
         assert_eq!(out["cites"], json!(["[[art2]]"]));
         let text = read(&root, LEDGER);
         assert!(text.contains("b\n\n**Cites:** [[art2]]\n"), "{text}");
-        assert_eq!(count(&ctx, "entry_cite"), 0, "a cite writes no old row");
     }
 
     #[tokio::test]

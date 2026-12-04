@@ -5,30 +5,15 @@
 //! (`derived::testkit::opted_in`), so a derived read never touches the developer's checkout.
 
 use serde_json::{json, Value};
-use std::path::Path;
 
-use crate::librarian::catalog::artifact;
-use crate::librarian::catalog::augmentation::{self, AugmentationRow};
-use crate::librarian::catalog::events::{self, TestEventRowBuilder};
-use crate::librarian::catalog::links::{self, LinkRow};
-use crate::librarian::catalog::observations::{self, ObservationRow};
 use crate::librarian::derived::testkit::{git, linked_worktree, opted_in};
-use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::tools::artifact::Artifact;
-use crate::librarian::tools::testfixture::{derived_ctx, head_ms, id_at, plain};
+use crate::librarian::tools::testfixture::{derived_ctx, head_ms, plain};
 use crate::librarian::tools::{LibrarianRecoverableError, Tool, ToolContext};
 
 /// A document with every frontmatter field the head block shows.
 const PLAN: &str =
     "---\nkind: spec\nstatus: active\ntitle: Plan A\n---\n# Plan A\n\ncommitted line\n";
-
-/// An old-catalog row at `root/rel` with the id `id` and a title only the old catalog holds.
-fn old_row(id: &str, root: &Path, rel: &str, title: &str) -> ArtifactRow {
-    TestArtifactRowBuilder::new(id)
-        .with_abs_path(root.join(rel))
-        .with_title(title)
-        .build()
-}
 
 /// `doc(get)` through the real dispatch (`Artifact::call`: `refuse_read_with_no_index` runs first).
 async fn get(ctx: &ToolContext, args: Value) -> anyhow::Result<Value> {
@@ -237,24 +222,9 @@ async fn an_unknown_key_is_refused_without_naming_reindex() {
 /// Review Focus 4: a worktree session reads its own checkout, not the main one.
 #[tokio::test]
 async fn a_worktree_session_reads_its_own_checkout() {
-    let (_tmp, main, wt, project) =
+    let (_tmp, _main, wt, project) =
         linked_worktree(&[("docs/plan.md", PLAN), ("docs/gone.md", "# Gone\n")]);
-    // The old catalog as the main checkout's indexing left it.
-    let rows = [
-        old_row(
-            &id_at(&main, "docs/plan.md"),
-            &main,
-            "docs/plan.md",
-            "Main row",
-        ),
-        old_row(
-            &id_at(&main, "docs/gone.md"),
-            &main,
-            "docs/gone.md",
-            "Gone row",
-        ),
-    ];
-    let ctx = derived_ctx(project, &rows);
+    let ctx = derived_ctx(project, &[]);
     std::fs::write(
         wt.join("docs/plan.md"),
         PLAN.replace("title: Plan A", "title: Worktree"),
@@ -282,124 +252,37 @@ async fn a_worktree_session_reads_its_own_checkout() {
     }
 }
 
-/// Review Focus (E8-2 T2 fix round 1): a `get` and a `find` in a linked-worktree session read no
-/// old catalog. The catalog's `artifact` table is dropped, so any read of it fails the call.
-// mutation: build the old ids from the old catalog's worktree rows again.
+/// K4, K5: a `get` with observations and links asked shows what the index and the file hold and
+/// nothing else: the head names the document by its key, the title is the index's, there is no
+/// augmentation and no `observations`, `links` are the index's edges (none here) with their note,
+/// and with no event section there is no `latest_event` and the freshness is unknown.
 #[tokio::test]
-async fn a_worktree_session_get_and_find_read_no_catalog() {
-    let (_tmp, main, _wt, project) = linked_worktree(&[("docs/plan.md", PLAN)]);
-    let ctx = derived_ctx(
-        project,
-        &[old_row(
-            &id_at(&main, "docs/plan.md"),
-            &main,
-            "docs/plan.md",
-            "Main row",
-        )],
-    );
-    ctx.catalog
-        .lock()
-        .conn
-        .execute_batch("PRAGMA foreign_keys = OFF; DROP TABLE artifact;")
-        .unwrap();
-
-    let v = got(&ctx, json!({"id": "plan"})).await;
-    assert_eq!(v["rel_path"], "docs/plan.md", "{v}");
-    let found = Artifact
-        .call(&ctx, json!({"action": "find", "kind": "spec"}))
-        .await
-        .unwrap_or_else(|e| panic!("find: {e:#}"));
-    assert_eq!(found["count"], 1, "{found}");
-}
-
-#[tokio::test]
-async fn old_catalog_rows_add_nothing_to_a_get() {
+async fn a_get_with_observations_and_links_asked_shows_only_what_the_index_holds() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN), ("docs/other.md", "# Other\n")]);
-    let old = id_at(&root, "docs/plan.md");
-    let other = id_at(&root, "docs/other.md");
-    let ctx = derived_ctx(
-        plain(&root),
-        &[
-            old_row(&old, &root, "docs/plan.md", "Stale title"),
-            old_row(&other, &root, "docs/other.md", "Other"),
-        ],
-    );
-    {
-        let cat = ctx.catalog.lock();
-        augmentation::upsert(
-            &cat,
-            &AugmentationRow {
-                artifact_id: old.clone(),
-                prompt: "Keep updated".to_string(),
-                params: "{}".to_string(),
-                created_at: "2026-01-01T00:00:00.000Z".to_string(),
-                updated_at: "2026-01-01T00:00:00.000Z".to_string(),
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: None,
-            },
-        )
-        .unwrap();
-        observations::insert(
-            &cat,
-            &ObservationRow {
-                id: None,
-                artifact_id: old.clone(),
-                text: "a note".into(),
-                source: None,
-                created_at: 0,
-            },
-        )
-        .unwrap();
-        links::insert(
-            &cat,
-            &LinkRow {
-                src_id: old.clone(),
-                dst_id: other.clone(),
-                rel: "implements".into(),
-                created_at: 0,
-            },
-        )
-        .unwrap();
-        events::insert(
-            &cat,
-            &TestEventRowBuilder::new(&old, "reviewed")
-                .with_created_at(5)
-                .build(),
-        )
-        .unwrap();
-    }
+    let ctx = derived_ctx(plain(&root), &[]);
 
     let v = got(
         &ctx,
         json!({"id": "plan", "include_observations": true, "include_links": true}),
     )
     .await;
-    // E4c2-R3: the head names the document by its unique key. K4, K5: no old-catalog fact is read,
-    // by any id: no augmentation, no observations.
+    // E4c2-R3: the head names the document by its unique key.
     assert!(v.get("id").is_none(), "{v}");
     assert_eq!(v["key"], "plan", "{v}");
-    assert_eq!(
-        v["title"], "Plan A",
-        "the head is the index's, not the row's"
-    );
+    assert_eq!(v["title"], "Plan A", "the head is the index's");
     assert!(v["augmentation"].is_null(), "{v}");
     assert!(v.get("observations").is_none(), "{v}");
-    // Links are not an old-catalog fact on the derived path (E4d-R6): they are the index's edges,
-    // and the file writes none, so the catalog-only `implements` link is not shown.
+    // Links are the index's edges (E4d-R6), and the file writes none.
     assert_eq!(v["links"], json!({"outgoing": [], "incoming": []}), "{v}");
     assert!(v["links_note"].is_string(), "{v}");
-    // Events are not an old-catalog fact on the derived path (E4b2-R5): the document's file holds
-    // no event section, so the old catalog's `reviewed` event is not shown.
+    // Events are the file's event sections (E4b2-R5), and it holds none.
     assert!(v["latest_event"].is_null(), "{v}");
     assert_eq!(v["freshness"], "unknown", "{v}");
 }
 
-/// A document whose committed sidecar gives a prompt and shape fields, and which has no old
-/// catalog row (a fresh clone), is got with that shape: the same standing instruction `context`
-/// shows.
-// mutation: read the augmentation from the old catalog row only.
+/// A document whose committed sidecar gives a prompt and shape fields (a fresh clone) is got with
+/// that shape: the same standing instruction `context` shows.
+// mutation: leave a shape field of the sidecar out of the block.
 #[tokio::test]
 async fn a_get_of_an_augmented_file_with_no_row_keeps_its_shape_fields() {
     let doc = "---\nkind: tracker\nstatus: active\ntitle: Z\n\
@@ -418,10 +301,9 @@ async fn a_get_of_an_augmented_file_with_no_row_keeps_its_shape_fields() {
 }
 
 /// K4, K5, Review Focus: a document whose committed sidecar gives a shape is got with exactly that
-/// shape, whatever an old row and an old augmentation row say; a document with an old augmentation
-/// row and no sidecar has `augmentation: null`. The answer reads no observation, no commit distance
-/// and no old timestamp: `provenance` carries neither `head_commit` nor `commits_behind_head`.
-// mutation: merge the old row's timestamps into the block; serve the old row when no sidecar.
+/// shape; a document with no sidecar has `augmentation: null`. The answer reads no observation and
+/// no commit distance: `provenance` carries neither `head_commit` nor `commits_behind_head`.
+// mutation: add a key the sidecar does not give to the block.
 #[tokio::test]
 async fn get_of_a_sidecar_only_document_returns_its_augmentation() {
     let doc = "---\nkind: tracker\nstatus: active\ntitle: Z\n\
@@ -432,34 +314,7 @@ async fn get_of_a_sidecar_only_document_returns_its_augmentation() {
         ("docs/augmentations/z.yaml", sidecar),
         ("docs/plan.md", PLAN),
     ]);
-    let (z, plan) = (id_at(&root, "docs/z.md"), id_at(&root, "docs/plan.md"));
-    let ctx = derived_ctx(
-        plain(&root),
-        &[
-            old_row(&z, &root, "docs/z.md", "Z"),
-            old_row(&plan, &root, "docs/plan.md", "Plan A"),
-        ],
-    );
-    {
-        let cat = ctx.catalog.lock();
-        for id in [&z, &plan] {
-            augmentation::upsert(
-                &cat,
-                &AugmentationRow {
-                    artifact_id: id.clone(),
-                    prompt: "OLD".to_string(),
-                    params: "{}".to_string(),
-                    created_at: "2026-01-01T00:00:00.000Z".to_string(),
-                    updated_at: "2026-01-03T00:00:00.000Z".to_string(),
-                    params_schema: None,
-                    append_mode: false,
-                    history_cap: None,
-                    entry_collection: None,
-                },
-            )
-            .unwrap();
-        }
-    }
+    let ctx = derived_ctx(plain(&root), &[]);
 
     let v = got(&ctx, json!({"id": "z", "include_observations": true})).await;
     assert_eq!(
@@ -485,14 +340,13 @@ async fn get_of_a_sidecar_only_document_returns_its_augmentation() {
     let plain_doc = got(&ctx, json!({"id": "plan"})).await;
     assert!(
         plain_doc["augmentation"].is_null(),
-        "an old augmentation row alone gives no augmentation: {plain_doc}"
+        "a document with no sidecar has no augmentation: {plain_doc}"
     );
 }
 
 /// `provenance.refreshed_at_commit` is the `head_commit` of the newest `reviewed` event and nothing
-/// else: an old augmentation row that still names a commit does not win over it, and a document
-/// with no `reviewed` event has none.
-// mutation: read the old augmentation row's commit before the reviewed event's.
+/// else, and a document with no `reviewed` event has none.
+// mutation: take the oldest reviewed event's commit.
 #[tokio::test]
 async fn provenance_comes_from_the_newest_reviewed_event_only() {
     use crate::librarian::text::event_text::{render_event_section, EventText};
@@ -515,27 +369,7 @@ async fn provenance_comes_from_the_newest_reviewed_event_only() {
         text.push_str(&render_event_section(&e));
     }
     let (_tmp, root) = opted_in(&[("docs/notes.md", &text), ("docs/bare.md", "# Bare\n")]);
-    let old = id_at(&root, "docs/notes.md");
     let ctx = derived_ctx(plain(&root), &[]);
-    {
-        let cat = ctx.catalog.lock();
-        artifact::upsert(&cat, &old_row(&old, &root, "docs/notes.md", "Notes")).unwrap();
-        augmentation::upsert(
-            &cat,
-            &AugmentationRow {
-                artifact_id: old.clone(),
-                prompt: "Keep updated".to_string(),
-                params: "{}".to_string(),
-                created_at: "2026-01-01T00:00:00.000Z".to_string(),
-                updated_at: "2026-01-01T00:00:00.000Z".to_string(),
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: None,
-            },
-        )
-        .unwrap();
-    }
 
     let v = got(&ctx, json!({"id": "notes"})).await;
     assert_eq!(v["provenance"]["refreshed_at_commit"], "c-new", "{v}");
@@ -571,7 +405,7 @@ async fn full_returns_the_working_tree_body() {
     assert_eq!(v["body"], "working-tree line", "{v}");
 }
 
-/// An id from `scope=umbrella|all` (a row of another repository) is refused with the one hex
+/// An id from `scope=umbrella|all` (a document of another repository) is refused with the one hex
 /// refusal (H1).
 #[tokio::test]
 async fn a_hex_id_from_an_umbrella_find_is_refused_by_a_derived_read() {
@@ -582,8 +416,7 @@ async fn a_hex_id_from_an_umbrella_find_is_refused_by_a_derived_read() {
         .join("other-repo");
     std::fs::create_dir_all(elsewhere.join("docs")).unwrap();
     std::fs::write(elsewhere.join("docs/far.md"), "# Far\n\nfar body\n").unwrap();
-    let row = old_row(FAR, &elsewhere, "docs/far.md", "Far");
-    let derived = derived_ctx(plain(&root), std::slice::from_ref(&row));
+    let derived = derived_ctx(plain(&root), &[]);
 
     let err = get(&derived, json!({"id": FAR}))
         .await
@@ -596,11 +429,9 @@ async fn a_hex_id_from_an_umbrella_find_is_refused_by_a_derived_read() {
 
 /// E4b2-R5: `latest_event` and the freshness inputs (the newest `reviewed` event's time, and its
 /// `head_commit` as the `refreshed_at_commit` of the provenance) come from the document's event
-/// sections, the store `event_list` reads; the old catalog's events of the same document are not
-/// looked at.
+/// sections, the store `event_list` reads.
 ///
-/// mutation: read the old catalog's `events` for the derived subject (the old `superseded_by`
-/// event below makes `freshness` "superseded" and `latest_event` the old row).
+/// mutation: take the first event section as `latest_event`.
 #[tokio::test]
 async fn get_on_a_derived_checkout_reads_latest_event_and_freshness_from_the_sections() {
     use crate::librarian::text::event_text::{render_event_section, EventText};
@@ -629,20 +460,7 @@ async fn get_on_a_derived_checkout_reads_latest_event_and_freshness_from_the_sec
         text.push_str(&render_event_section(&e));
     }
     let (_tmp, root) = opted_in(&[("docs/notes.md", &text), ("docs/bare.md", "# Bare\n")]);
-    let old = id_at(&root, "docs/notes.md");
     let ctx = derived_ctx(plain(&root), &[]);
-    {
-        let cat = ctx.catalog.lock();
-        artifact::upsert(&cat, &old_row(&old, &root, "docs/notes.md", "Notes")).unwrap();
-        events::insert(
-            &cat,
-            &TestEventRowBuilder::new(&old, "superseded_by")
-                .with_id("old-event")
-                .with_created_at(FUTURE + 9)
-                .build(),
-        )
-        .unwrap();
-    }
 
     let v = got(&ctx, json!({"id": "notes"})).await;
     assert_eq!(
@@ -736,10 +554,9 @@ async fn get_on_a_derived_checkout_reports_a_supersession_that_a_later_event_fol
 }
 
 /// The fixture of the `get` links tests (E4d-R6): `plan` cites `other` and the entry `R-1` of
-/// `ledger`; `other` and the keyless `docs/Bad_Name.md` cite `plan`. The old catalog holds a row
-/// for each, and a catalog-only `implements` link from `plan` to `other`, which no file writes.
-fn links_fixture() -> (tempfile::TempDir, std::path::PathBuf, Vec<ArtifactRow>) {
-    let (tmp, root) = opted_in(&[
+/// `ledger`; `other` and the keyless `docs/Bad_Name.md` cite `plan`.
+fn links_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
+    opted_in(&[
         (
             "docs/plan.md",
             "# Plan\n\nSee [[other]].\n\nAnd [[ledger:R-1]].\n",
@@ -747,45 +564,20 @@ fn links_fixture() -> (tempfile::TempDir, std::path::PathBuf, Vec<ArtifactRow>) 
         ("docs/other.md", "# Other\n\nBack to [[plan]].\n"),
         ("docs/ledger.md", "# Ledger\n\n## R-1 — first\n\nbody\n"),
         ("docs/Bad_Name.md", "# Bad\n\n\nCites [[plan]].\n"),
-    ]);
-    let rows: Vec<ArtifactRow> = [
-        "docs/plan.md",
-        "docs/other.md",
-        "docs/ledger.md",
-        "docs/Bad_Name.md",
-    ]
-    .iter()
-    .map(|rel| old_row(&id_at(&root, rel), &root, rel, "Old"))
-    .collect();
-    (tmp, root, rows)
-}
-
-/// The catalog-only link of [`links_fixture`].
-fn insert_catalog_link(ctx: &ToolContext, root: &Path) {
-    links::insert(
-        &ctx.catalog.lock(),
-        &LinkRow {
-            src_id: id_at(root, "docs/plan.md"),
-            dst_id: id_at(root, "docs/other.md"),
-            rel: "implements".into(),
-            created_at: 0,
-        },
-    )
-    .unwrap();
+    ])
 }
 
 /// E4d-R6: on the derived path `links` and `entry_links` come from the index's `edge` table. Each
 /// item names the document at the edge's other end by `key` and `rel_path` (`id` only where the
 /// key cannot address it, here the keyless citer), with the edge's `rel`, `kind` and `line`;
-/// `entry_links` keeps the entry edges and adds their `token`. The catalog-only `implements` link
-/// is not shown. The whole key set of every item is compared.
-// mutation: read the old catalog's links on the derived path; read outgoing edges only; drop the
-// `id` of a keyless citer, or keep it on a keyed one; leave `token` out of `entry_links`.
+/// `entry_links` keeps the entry edges and adds their `token`. The whole key set of every item is
+/// compared.
+// mutation: read outgoing edges only; drop the `id` of a keyless citer, or keep it on a keyed one;
+// leave `token` out of `entry_links`.
 #[tokio::test]
 async fn get_links_on_the_derived_path_come_from_the_index() {
-    let (_tmp, root, rows) = links_fixture();
-    let ctx = derived_ctx(plain(&root), &rows);
-    insert_catalog_link(&ctx, &root);
+    let (_tmp, root) = links_fixture();
+    let ctx = derived_ctx(plain(&root), &[]);
 
     let v = got(&ctx, json!({"id": "plan", "include_links": true})).await;
 
@@ -846,8 +638,8 @@ async fn get_links_on_the_derived_path_come_from_the_index() {
 // mutation: drop the note; name only the scanner's forms; put the note on the old path.
 #[tokio::test]
 async fn get_links_carry_a_note_that_names_what_is_and_is_not_a_link() {
-    let (_tmp, root, rows) = links_fixture();
-    let ctx = derived_ctx(plain(&root), &rows);
+    let (_tmp, root) = links_fixture();
+    let ctx = derived_ctx(plain(&root), &[]);
 
     let v = got(&ctx, json!({"id": "plan", "include_links": true})).await;
     let note = v["links_note"]

@@ -2889,37 +2889,6 @@ mod tests {
         }
     }
 
-    /// A librarian call runs no old-catalog upkeep: the adapter writes no `last_reconcile_at` stamp
-    /// (the throttled GC reconcile is gone from the call path).
-    // mutation: call `gc::maybe_reconcile` before the inner call again.
-    #[tokio::test]
-    async fn a_librarian_call_runs_no_catalog_reconcile() {
-        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("docs/a.md", "# A\n")]);
-        let core = core_ctx_for_guard(&root).await;
-        let lib_ctx = Arc::new(crate::librarian::tools::testfixture::derived_ctx(
-            crate::librarian::tools::testfixture::plain(&root),
-            &[],
-        ));
-        let adapter = LibrarianAdapter {
-            inner: lib_all_tools()
-                .into_iter()
-                .find(|t| t.name() == "doc")
-                .expect("the `doc` tool must be registered"),
-            ctx: Arc::clone(&lib_ctx),
-        };
-
-        crate::tools::Tool::call(&adapter, json!({ "action": "find" }), &core)
-            .await
-            .unwrap();
-
-        let stamp = crate::librarian::catalog::gc::get_meta(
-            &lib_ctx.catalog.lock().conn,
-            "last_reconcile_at",
-        )
-        .unwrap();
-        assert_eq!(stamp, None, "the call ran the catalog reconcile");
-    }
-
     /// E4b2-R10: a librarian call carries the `tool_timeout_secs` of the project it resolves to,
     /// the value the server bounds the call with, so a fan-out waits half of the project's own.
     // mutation: return the default whatever the project says.

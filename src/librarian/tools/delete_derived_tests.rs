@@ -1,24 +1,15 @@
 //! The derived arm of `doc(delete)` (E6a Task 3): on an opted-in checkout the call resolves its key
-//! over the derived index and removes the file in the session's own checkout. It writes no
-//! old-catalog row and no vector (E8-1a): every old row and its history stay as they were, in a
-//! worktree session too. A committed document whose file is already gone has nothing left to
-//! delete (`call_gone`).
+//! over the derived index and removes the file in the session's own checkout. It writes nothing
+//! else and no vector (E8-1a), in a worktree session too. A committed document whose file is
+//! already gone has nothing left to delete (`call_gone`).
 
-use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::{json, Value};
 
 use super::{artifact::Artifact, Tool, ToolContext};
-use crate::librarian::catalog::artifact;
-use crate::librarian::catalog::augmentation::{self, AugmentationRow};
-use crate::librarian::catalog::entry_cite::{self, EntryCiteRow};
-use crate::librarian::catalog::events::{self, TestEventRowBuilder};
-use crate::librarian::catalog::links::{self, LinkRow};
-use crate::librarian::catalog::observations::{self, ObservationRow};
 use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::testkit::{linked_worktree, opted_in};
-use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::tools::testfixture::{
     break_derived_index, derived_ctx, id_at, plain, BROKEN_INDEX_REFUSAL,
 };
@@ -29,18 +20,6 @@ fn spec_text(title: &str) -> String {
 
 const ALPHA: &str = "docs/alpha.md";
 const BETA: &str = "docs/beta.md";
-
-/// The old catalog's row of `rel` under `root`, as `create` or the indexer would have made it.
-fn row(root: &Path, rel: &str) -> ArtifactRow {
-    TestArtifactRowBuilder::new(&id_at(root, rel))
-        .with_abs_path(root.join(rel))
-        .with_kind("spec")
-        .with_status("active")
-        .with_title("Old title")
-        .with_file_sha256("stale")
-        .with_updated_at(1)
-        .build()
-}
 
 async fn delete(ctx: &ToolContext, id: &str, force: bool) -> anyhow::Result<Value> {
     let mut args = json!({"action": "delete", "id": id});
@@ -55,104 +34,8 @@ fn refusal(result: anyhow::Result<Value>) -> String {
     format!("{:#}", result.expect_err("the delete must be refused"))
 }
 
-fn count(ctx: &ToolContext, table: &str) -> i64 {
-    ctx.catalog
-        .lock()
-        .conn
-        .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
-        .unwrap()
-}
-
-fn old_row(ctx: &ToolContext, root: &Path, rel: &str) -> Option<ArtifactRow> {
-    artifact::get(&ctx.catalog.lock(), &id_at(root, rel)).unwrap()
-}
-
-/// Everything the old catalog keeps about the document with id `id`: augmentation, events, links
-/// both ways, observations and outgoing entry citations (by `slug`).
-fn give_history(ctx: &ToolContext, id: &str, slug: &str, other: &str) {
-    let cat = ctx.catalog.lock();
-    cat.conn
-        .execute("UPDATE artifact SET slug = ?2 WHERE id = ?1", [id, slug])
-        .unwrap();
-    augmentation::upsert(
-        &cat,
-        &AugmentationRow {
-            artifact_id: id.into(),
-            prompt: "p".into(),
-            params: r#"{"note":"kept"}"#.into(),
-            created_at: "2026-01-01T00:00:00.000Z".into(),
-            updated_at: "2026-01-01T00:00:00.000Z".into(),
-            params_schema: None,
-            append_mode: false,
-            history_cap: None,
-            entry_collection: None,
-        },
-    )
-    .unwrap();
-    events::insert(&cat, &TestEventRowBuilder::new(id, "note").build()).unwrap();
-    for (src, dst) in [(id, other), (other, id)] {
-        links::insert(
-            &cat,
-            &LinkRow {
-                src_id: src.into(),
-                dst_id: dst.into(),
-                rel: "implements".into(),
-                created_at: 1,
-            },
-        )
-        .unwrap();
-    }
-    observations::insert(
-        &cat,
-        &ObservationRow {
-            id: None,
-            artifact_id: id.into(),
-            text: "seen".into(),
-            source: None,
-            created_at: 1,
-        },
-    )
-    .unwrap();
-    entry_cite::insert_with(
-        &cat.conn,
-        &EntryCiteRow {
-            src_slug: slug.into(),
-            src_local: "W-1".into(),
-            dst_ref: "elsewhere:X-1".into(),
-            rel: "cites".into(),
-            origin: "write".into(),
-            created_at: 1,
-        },
-    )
-    .unwrap();
-}
-
-/// What the old catalog holds about `id`, as the numbers a cascade changes.
-fn history_of(ctx: &ToolContext, id: &str, slug: &str) -> Value {
-    let cat = ctx.catalog.lock();
-    json!({
-        "row": artifact::get(&cat, id).unwrap().is_some(),
-        "augmentation": augmentation::get(&cat, id).unwrap().is_some(),
-        "events": count_events(&cat, id),
-        "links_out": links::outgoing(&cat, id).unwrap().len(),
-        "links_in": links::incoming(&cat, id).unwrap().len(),
-        "observations": observations::list_for_artifact(&cat, id).unwrap().len(),
-        "entry_cite_out": entry_cite::outgoing(&cat, slug).unwrap().len(),
-    })
-}
-
-fn count_events(cat: &Catalog, id: &str) -> i64 {
-    cat.conn
-        .query_row(
-            "SELECT count(*) FROM events WHERE artifact_id = ?1",
-            [id],
-            |r| r.get(0),
-        )
-        .unwrap()
-}
-
 /// R6: a delete by key (bare or bracketed) removes the file and names the document by `key` and
-/// `rel_path`, never by an absolute path; an old row is not needed.
+/// `rel_path`, never by an absolute path.
 #[tokio::test]
 async fn delete_by_key_removes_the_file_and_names_key_and_rel_path() {
     let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
@@ -176,24 +59,14 @@ async fn delete_by_key_removes_the_file_and_names_key_and_rel_path() {
 }
 
 /// E8-1a: a forced delete removes the file and nothing else. The answer is exactly the file's
-/// (`deleted: true`, no `old_catalog_row`, `cascades` or `vectors_deleted`), and the old row at the
-/// path and its whole history, like every other document's, are as they were.
-// mutation: call `artifact::delete` on the row at the target's path in `call_derived`.
+/// (`deleted: true`, no `old_catalog_row`, `cascades` or `vectors_deleted`), and the other document
+/// stays.
+// mutation: report `old_catalog_row` or `cascades` in the forced answer again.
 #[tokio::test]
 async fn a_forced_delete_removes_the_file_and_answers_deleted_true_with_no_old_row() {
     let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str()), (BETA, beta.as_str())]);
-    let (a, b) = (id_at(&root, ALPHA), id_at(&root, BETA));
-    let ctx = derived_ctx(plain(&root), &[row(&root, ALPHA), row(&root, BETA)]);
-    give_history(&ctx, &a, "alpha-slug", &b);
-    events::insert(
-        &ctx.catalog.lock(),
-        &TestEventRowBuilder::new(&b, "note").build(),
-    )
-    .unwrap();
-    let alpha_before = history_of(&ctx, &a, "alpha-slug");
-    let beta_before = history_of(&ctx, &b, "beta-slug");
-    let alpha_row = old_row(&ctx, &root, ALPHA);
+    let ctx = derived_ctx(plain(&root), &[]);
 
     let out = delete(&ctx, "alpha", true).await.unwrap();
     assert_eq!(
@@ -202,44 +75,19 @@ async fn a_forced_delete_removes_the_file_and_answers_deleted_true_with_no_old_r
         "{out}"
     );
     assert!(!root.join(ALPHA).exists());
-    assert_eq!(
-        history_of(&ctx, &a, "alpha-slug"),
-        alpha_before,
-        "the row and its history stay"
-    );
-    assert_eq!(old_row(&ctx, &root, ALPHA), alpha_row);
-    assert_eq!(count(&ctx, "artifact"), 2);
-    assert_eq!(history_of(&ctx, &b, "beta-slug"), beta_before);
-}
-
-/// No old row at the path is a success: the file goes and nothing in the old catalog changes.
-#[tokio::test]
-async fn delete_with_no_old_row_succeeds() {
-    let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
-    let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str()), (BETA, beta.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[row(&root, BETA)]);
-
-    let out = delete(&ctx, "alpha", true).await.unwrap();
-    assert_eq!(out["deleted"], json!(true), "{out}");
-    assert!(!root.join(ALPHA).exists());
-    assert_eq!(count(&ctx, "artifact"), 1, "the other row stays");
+    assert_eq!(std::fs::read(root.join(BETA)).unwrap(), beta.as_bytes());
 }
 
 /// Review Focus 4: a worktree session's delete removes the worktree's file; the main checkout's
-/// file, row, events, params and links stay.
+/// file stays. The preview reports no old-catalog row and no cascades.
 #[tokio::test]
-async fn delete_in_a_worktree_leaves_the_main_row_its_events_and_params() {
+async fn delete_in_a_worktree_removes_the_worktree_file_and_leaves_the_main_file() {
     let alpha = spec_text("Alpha");
     let (_tmp, main, wt, project) = linked_worktree(&[(ALPHA, alpha.as_str()), (BETA, "# Beta\n")]);
-    let (a, b) = (id_at(&main, ALPHA), id_at(&main, BETA));
-    let ctx = derived_ctx(project, &[row(&main, ALPHA), row(&main, BETA)]);
-    give_history(&ctx, &a, "alpha-slug", &b);
+    let ctx = derived_ctx(project, &[]);
     let main_file = std::fs::read(main.join(ALPHA)).unwrap();
-    let main_row = old_row(&ctx, &main, ALPHA);
-    let main_history = history_of(&ctx, &a, "alpha-slug");
-    assert_eq!(main_history["events"], json!(1), "precondition");
 
-    // The preview reads no row: the main row's cascades are not reported.
+    // The preview reports no old-catalog row and no cascades.
     let dry = delete(&ctx, "alpha", false).await.unwrap();
     assert!(dry.get("old_catalog_row").is_none(), "{dry}");
     assert!(dry.get("cascades").is_none(), "{dry}");
@@ -260,67 +108,18 @@ async fn delete_in_a_worktree_leaves_the_main_row_its_events_and_params() {
             main_file,
             "{text}: main file"
         );
-        assert_eq!(
-            old_row(&ctx, &main, ALPHA),
-            main_row,
-            "{text}: the main row"
-        );
-        assert_eq!(
-            history_of(&ctx, &a, "alpha-slug"),
-            main_history,
-            "{text}: its history"
-        );
-        assert_eq!(count(&ctx, "artifact"), 2, "{text}");
     }
-}
-
-/// E8-1a: a shadow row left by an earlier fork has the worktree's path, and the worktree delete
-/// leaves it too: it and its cascade, like the main row, stay.
-#[tokio::test]
-async fn delete_in_a_worktree_leaves_a_shadow_row_at_the_worktree_path() {
-    let alpha = spec_text("Alpha");
-    let (_tmp, main, wt, project) = linked_worktree(&[(ALPHA, alpha.as_str()), (BETA, "# Beta\n")]);
-    let (main_id, shadow_id) = (id_at(&main, ALPHA), id_at(&wt, ALPHA));
-    let ctx = derived_ctx(
-        project,
-        &[row(&main, ALPHA), row(&wt, ALPHA), row(&main, BETA)],
-    );
-    give_history(&ctx, &main_id, "main-slug", &id_at(&main, BETA));
-    give_history(&ctx, &shadow_id, "shadow-slug", &id_at(&main, BETA));
-    let main_row = old_row(&ctx, &main, ALPHA);
-    let shadow_row = old_row(&ctx, &wt, ALPHA);
-    let main_history = history_of(&ctx, &main_id, "main-slug");
-    let shadow_history = history_of(&ctx, &shadow_id, "shadow-slug");
-
-    let out = delete(&ctx, "alpha", true).await.unwrap();
-    assert_eq!(out["deleted"], json!(true), "{out}");
-    assert!(out.get("vectors_deleted").is_none(), "{out}");
-    assert!(!wt.join(ALPHA).exists());
-    assert!(main.join(ALPHA).exists());
-
-    assert_eq!(old_row(&ctx, &wt, ALPHA), shadow_row, "the shadow row");
-    assert_eq!(
-        history_of(&ctx, &shadow_id, "shadow-slug"),
-        shadow_history,
-        "the shadow's cascade"
-    );
-    assert_eq!(old_row(&ctx, &main, ALPHA), main_row, "the main row");
-    assert_eq!(history_of(&ctx, &main_id, "main-slug"), main_history);
-    assert_eq!(count(&ctx, "artifact"), 3);
 }
 
 /// E8-1a: a dry run (no `force`) answers the file's git state and what git can restore, names
 /// no catalog (no `old_catalog_row`, no `cascades`, no `catalog` in `recoverable`), deletes
-/// nothing and names no absolute path. The answer is the same with and without an old row.
-// mutation: read the row at the path in the dry run and report it again.
+/// nothing and names no absolute path. The answer has the same keys for every document.
+// mutation: report `old_catalog_row` or `cascades` in the dry run again.
 #[tokio::test]
 async fn a_delete_dry_run_answers_file_git_state_and_no_catalog_keys() {
     let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
     let (tmp, root) = opted_in(&[(ALPHA, alpha.as_str()), (BETA, beta.as_str())]);
-    let a = id_at(&root, ALPHA);
-    let ctx = derived_ctx(plain(&root), &[row(&root, ALPHA)]);
-    give_history(&ctx, &a, "alpha-slug", &id_at(&root, ALPHA));
-    let before = history_of(&ctx, &a, "alpha-slug");
+    let ctx = derived_ctx(plain(&root), &[]);
 
     let dry = delete(&ctx, "alpha", false).await.unwrap();
     assert_eq!(dry["dry_run"], json!(true), "{dry}");
@@ -347,7 +146,7 @@ async fn a_delete_dry_run_answers_file_git_state_and_no_catalog_keys() {
     );
     assert!(!dry.to_string().contains("abs_path"), "{dry}");
 
-    // No old row: the same keys and sentence.
+    // Another document: the same keys and sentence.
     let none = delete(&ctx, "beta", false).await.unwrap();
     assert_eq!(none["file_git_state"], dry["file_git_state"], "{none}");
     assert_eq!(none["recoverable"], dry["recoverable"], "{none}");
@@ -359,53 +158,22 @@ async fn a_delete_dry_run_answers_file_git_state_and_no_catalog_keys() {
         root.join(ALPHA).exists() && root.join(BETA).exists(),
         "no file went"
     );
-    assert_eq!(
-        history_of(&ctx, &a, "alpha-slug"),
-        before,
-        "no row or history went"
-    );
 }
 
-/// A directory is not a document, and a file outside the managed roots is not the derived arm's:
-/// the hex id of a directory the checkout holds, and of a row outside every managed root, are
-/// refused (the second as an id the index does not hold, R2) and nothing goes.
+/// A directory is not a document: the hex id of a directory the checkout holds is refused and
+/// nothing goes.
 #[tokio::test]
-async fn delete_refuses_a_file_outside_the_managed_roots_and_a_directory() {
+async fn delete_refuses_a_directory() {
     let alpha = spec_text("Alpha");
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str())]);
-    let outside = tempfile::tempdir().unwrap();
-    let outside_file = outside.path().join("elsewhere.md");
-    std::fs::write(&outside_file, "# Elsewhere\n").unwrap();
-    let outside_row = TestArtifactRowBuilder::new("eeee11112222ffff")
-        .with_abs_path(outside_file.clone())
-        .with_kind("spec")
-        .build();
+    let ctx = derived_ctx(plain(&root), &[]);
 
-    // The directory by the id of its path, with and without a row naming it.
-    for with_row in [true, false] {
-        let rows = if with_row {
-            vec![row(&root, "docs")]
-        } else {
-            vec![]
-        };
-        let ctx = derived_ctx(plain(&root), &rows);
-        for force in [false, true] {
-            let result = delete(&ctx, &id_at(&root, "docs"), force).await;
-            result.expect_err("a directory is not deleted");
-            assert!(root.join("docs").is_dir(), "row {with_row}, force {force}");
-            assert!(root.join(ALPHA).exists());
-        }
-    }
-
-    // A row outside every managed root is named by a hex id, which is refused (H1); the file stays.
-    let ctx = derived_ctx(plain(&root), &[outside_row]);
+    // The directory by the id of its path.
     for force in [false, true] {
-        let msg = refusal(delete(&ctx, "eeee11112222ffff", force).await);
-        assert!(
-            msg.contains(&crate::librarian::tools::doc_ref::hex_refusal("id").message),
-            "{msg}"
-        );
-        assert!(outside_file.exists());
+        let result = delete(&ctx, &id_at(&root, "docs"), force).await;
+        result.expect_err("a directory is not deleted");
+        assert!(root.join("docs").is_dir(), "force {force}");
+        assert!(root.join(ALPHA).exists());
     }
 }
 
@@ -434,12 +202,12 @@ async fn a_document_behind_a_link_out_of_the_repository_is_not_deleted() {
 }
 
 /// R1: a derived index that cannot be read refuses the delete, with the index's own refusal: the
-/// file and the old row stay.
+/// file stays.
 #[tokio::test]
 async fn a_broken_index_refuses_the_delete_and_keeps_the_file() {
     let alpha = spec_text("Alpha");
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[row(&root, ALPHA)]);
+    let ctx = derived_ctx(plain(&root), &[]);
     let before = std::fs::read(root.join(ALPHA)).unwrap();
     break_derived_index(&root);
 
@@ -450,7 +218,6 @@ async fn a_broken_index_refuses_the_delete_and_keeps_the_file() {
         }
     }
     assert_eq!(std::fs::read(root.join(ALPHA)).unwrap(), before);
-    assert!(old_row(&ctx, &root, ALPHA).is_some());
 }
 
 /// E4a-R10: no refusal of the derived arm names an absolute path or `reindex`.
@@ -495,17 +262,14 @@ async fn refusals_name_no_absolute_path() {
 }
 
 /// The derived arm leaves no ghost: `get` by key refuses (the index drops the document when it
-/// next opens fresh), a second delete answers that nothing is left to delete, and no row went from
-/// the old catalog.
+/// next opens fresh), and a second delete answers that nothing is left to delete.
 #[tokio::test]
 async fn a_deleted_document_is_not_found_by_key_afterwards() {
     let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str()), (BETA, beta.as_str())]);
-    let ctx = derived_ctx(plain(&root), &[row(&root, BETA)]);
-    assert_eq!(count(&ctx, "artifact"), 1);
+    let ctx = derived_ctx(plain(&root), &[]);
 
     delete(&ctx, "alpha", true).await.unwrap();
-    assert_eq!(count(&ctx, "artifact"), 1, "no row went");
 
     let get = Artifact
         .call(&ctx, json!({"action": "get", "id": "alpha"}))
@@ -514,7 +278,6 @@ async fn a_deleted_document_is_not_found_by_key_afterwards() {
     assert!(msg.contains("alpha"), "{msg}");
     let again = delete(&ctx, "alpha", true).await.unwrap();
     assert_eq!(again["deleted"], json!(false), "{again}");
-    assert_eq!(count(&ctx, "artifact"), 1, "no row went");
     assert!(root.join(BETA).exists());
     assert!(Artifact
         .call(&ctx, json!({"action": "get", "id": "beta"}))
@@ -522,8 +285,8 @@ async fn a_deleted_document_is_not_found_by_key_afterwards() {
         .is_ok());
 }
 
-/// H1: a hex id of a document only the old catalog holds (one the key space keeps out, with a
-/// row) is refused with the one hex refusal: the file and its row stay.
+/// H1: the hex id of a file the key space keeps out (one the index does not hold) is refused with
+/// the one hex refusal: the file stays.
 #[tokio::test]
 async fn a_hex_id_the_index_does_not_hold_is_refused() {
     let (_tmp, root) = opted_in(&[
@@ -534,7 +297,7 @@ async fn a_hex_id_the_index_does_not_hold_is_refused() {
         ),
         (ALPHA, spec_text("Alpha").as_str()),
     ]);
-    let ctx = derived_ctx(plain(&root), &[row(&root, "contrib/vendor.md")]);
+    let ctx = derived_ctx(plain(&root), &[]);
     let hex = id_at(&root, "contrib/vendor.md");
 
     for force in [false, true] {
@@ -545,7 +308,6 @@ async fn a_hex_id_the_index_does_not_hold_is_refused() {
         );
     }
     assert!(root.join("contrib/vendor.md").exists());
-    assert_eq!(count(&ctx, "artifact"), 1, "its row stays");
 }
 
 /// R1 (E7c-1): a delete in a checkout that has not opted in is refused with the line to commit,
@@ -556,17 +318,15 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
     crate::librarian::derived::testkit::committed_checkout(&root, &[(ALPHA, alpha.as_str())]);
-    // An old row for the document, as a checkout indexed before the opt-in holds.
-    let cat = Catalog::open_in_memory().unwrap();
-    artifact::upsert(&cat, &row(&root, ALPHA)).unwrap();
     let a = id_at(&root, ALPHA);
-    let ctx = crate::librarian::tools::TestToolContextBuilder::new(cat)
-        .with_root(crate::librarian::workspace::Root {
-            name: "r".into(),
-            path: root.clone(),
-        })
-        .with_current_project(Arc::new(plain(&root)))
-        .build();
+    let ctx =
+        crate::librarian::tools::TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_root(crate::librarian::workspace::Root {
+                name: "r".into(),
+                path: root.clone(),
+            })
+            .with_current_project(Arc::new(plain(&root)))
+            .build();
     let file_before = std::fs::read(root.join(ALPHA)).unwrap();
 
     // By id through the dispatcher, and by key straight into the verb (the dispatcher leaves a
@@ -621,20 +381,14 @@ async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_
 }
 
 /// A committed document the working tree deleted, named by its key bare or bracketed: by dry run
-/// and by force the call answers that nothing is left to delete, removes no file and reads no old
-/// catalog (its `artifact` table is dropped, so any read of it fails the call).
-// mutation: refuse the gone document again, or read the old catalog's row at its path.
+/// and by force the call answers that nothing is left to delete and removes no file.
+// mutation: refuse the gone document again.
 #[tokio::test]
-async fn delete_of_a_file_already_gone_leaves_nothing_and_needs_no_catalog() {
+async fn delete_of_a_file_already_gone_leaves_nothing() {
     let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str()), (BETA, beta.as_str())]);
     std::fs::remove_file(root.join(ALPHA)).unwrap();
     let ctx = derived_ctx(plain(&root), &[]);
-    ctx.catalog
-        .lock()
-        .conn
-        .execute_batch("PRAGMA foreign_keys = OFF; DROP TABLE artifact;")
-        .unwrap();
 
     for id in ["alpha", "[[alpha]]"] {
         for force in [false, true] {
@@ -653,16 +407,14 @@ async fn delete_of_a_file_already_gone_leaves_nothing_and_needs_no_catalog() {
     assert!(root.join(BETA).exists());
 }
 
-/// An uncommitted document whose file is gone and whose row is still at its path (the state a
-/// delete whose catalog write failed leaves): a retry by key is refused, because the index no
-/// longer lists the file and git never held it, and a retry by the row's hex id is refused with
-/// the one hex refusal (H1). Neither drops the row.
+/// An uncommitted document whose file is gone after the index saw it: a retry by key is refused, because the index no longer lists the file and git never
+/// held it, and a retry by its hex id is refused with the one hex refusal (H1).
 #[tokio::test]
 async fn an_uncommitted_document_whose_file_is_gone_is_refused_by_key_and_by_hex() {
     let beta = spec_text("Beta");
     let (_tmp, root) = opted_in(&[(BETA, beta.as_str())]);
     std::fs::write(root.join(ALPHA), spec_text("Alpha")).unwrap();
-    let ctx = derived_ctx(plain(&root), &[row(&root, ALPHA), row(&root, BETA)]);
+    let ctx = derived_ctx(plain(&root), &[]);
     let seen = delete(&ctx, "alpha", false).await.unwrap();
     assert_eq!(
         seen["file_git_state"],
@@ -674,16 +426,11 @@ async fn an_uncommitted_document_whose_file_is_gone_is_refused_by_key_and_by_hex
 
     let by_key = refusal(delete(&ctx, "alpha", true).await);
     assert!(!by_key.contains(&root.display().to_string()), "{by_key}");
-    assert!(
-        old_row(&ctx, &root, ALPHA).is_some(),
-        "a refused retry drops nothing"
-    );
 
     let by_hex = refusal(delete(&ctx, &a, true).await);
     assert_eq!(
         by_hex,
         crate::librarian::tools::doc_ref::hex_refusal("id").message
     );
-    assert!(old_row(&ctx, &root, ALPHA).is_some(), "the row stays");
-    assert!(old_row(&ctx, &root, BETA).is_some());
+    assert!(root.join(BETA).exists());
 }

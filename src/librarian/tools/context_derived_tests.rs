@@ -11,9 +11,7 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use super::call;
-use crate::librarian::catalog::artifact;
-use crate::librarian::catalog::{chunk, Catalog};
-use crate::librarian::derived::chunk::build_chunks;
+use crate::librarian::catalog::Catalog;
 use crate::librarian::derived::reader::open_fresh;
 use crate::librarian::derived::testkit::opted_in;
 use crate::librarian::derived_vectors::test_support::{
@@ -21,7 +19,6 @@ use crate::librarian::derived_vectors::test_support::{
 };
 use crate::librarian::derived_vectors::{DerivedVector, DerivedVectorStore};
 use crate::librarian::embedding::EmbeddingService;
-use crate::librarian::preview::row::TestArtifactRowBuilder;
 use crate::librarian::tools::find_derived::find_derived_tests::md;
 use crate::librarian::tools::testfixture::{id_at, plain};
 use crate::librarian::tools::{TestToolContextBuilder, ToolContext};
@@ -52,15 +49,6 @@ fn embedding() -> Arc<EmbeddingService> {
     Arc::new(EmbeddingService::new(Arc::new(QueryEmbedder)))
 }
 
-/// The old catalog row of `rel` under `root`, its path where the file is.
-fn old_row(root: &Path, rel: &str) -> crate::librarian::preview::row::ArtifactRow {
-    TestArtifactRowBuilder::new(&id_at(root, rel))
-        .with_abs_path(root.join(rel))
-        .with_kind("spec")
-        .with_title(rel)
-        .build()
-}
-
 fn chunk_ids(root: &Path, rel: &str) -> Vec<String> {
     let fresh = open_fresh(root).unwrap();
     let mut stmt = fresh
@@ -81,25 +69,19 @@ struct Fx {
     ctx: ToolContext,
 }
 
-/// An opted-in checkout of `files`, its old catalog holding a row for each of `old`, and a derived
-/// store holding, for each `(rel, distance)` of `staged`, every chunk of `rel` at that distance.
-/// No old catalog path ranks: an answer is the derived path's.
-async fn fx(files: &[(&str, &str)], old: &[&str], staged: &[(&str, f32)]) -> Fx {
-    fx_with(files, old, staged, InMemoryDerivedStore::new()).await
+/// An opted-in checkout of `files` and a derived store holding, for each `(rel, distance)` of
+/// `staged`, every chunk of `rel` at that distance.
+async fn fx(files: &[(&str, &str)], staged: &[(&str, f32)]) -> Fx {
+    fx_with(files, staged, InMemoryDerivedStore::new()).await
 }
 
 /// [`fx`] over a given derived store (one with a small `max_knn_k`, say).
 async fn fx_with(
     files: &[(&str, &str)],
-    old: &[&str],
     staged: &[(&str, f32)],
     store: InMemoryDerivedStore,
 ) -> Fx {
     let (tmp, root) = opted_in(files);
-    let cat = Catalog::open_in_memory().unwrap();
-    for rel in old {
-        artifact::upsert(&cat, &old_row(&root, rel)).unwrap();
-    }
     let store = Arc::new(store);
     for (rel, d) in staged {
         let ids = chunk_ids(&root, rel);
@@ -115,7 +97,7 @@ async fn fx_with(
             .collect();
         store.upsert(&items).await.unwrap();
     }
-    let ctx = TestToolContextBuilder::new(cat)
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
         .with_root(Root {
             name: "r".into(),
             path: root.clone(),
@@ -153,7 +135,6 @@ async fn topic_candidates_come_from_the_derived_vectors_when_opted_in() {
             ("docs/b.md", &doc("B")),
             ("docs/c.md", &doc("C")),
         ],
-        &["docs/a.md", "docs/b.md", "docs/c.md"],
         &[("docs/c.md", 0.1), ("docs/a.md", 0.2), ("docs/b.md", 0.3)],
     )
     .await;
@@ -174,39 +155,6 @@ async fn topic_candidates_come_from_the_derived_vectors_when_opted_in() {
     assert_eq!(v["overflow"]["candidates"], json!(3), "{v}");
 }
 
-/// A derived hit the old catalog holds no row for is packed like any other: it keeps its place in
-/// the hit order, and no field counts a drop.
-// mutation: drop the hits no old row names (the nearest, c.md, leaves the pack); count them.
-#[tokio::test]
-async fn a_derived_hit_with_no_old_row_is_packed() {
-    let doc = |t: &str| md("spec", "active", t, "");
-    let fx = fx(
-        &[
-            ("docs/a.md", &doc("A")),
-            ("docs/b.md", &doc("B")),
-            ("docs/c.md", &doc("C")),
-        ],
-        // The nearest document, c.md, has no old row.
-        &["docs/a.md", "docs/b.md"],
-        &[("docs/c.md", 0.1), ("docs/a.md", 0.2), ("docs/b.md", 0.3)],
-    )
-    .await;
-
-    let v = call(&fx.ctx, json!({"topic": TOPIC, "max_tokens": 5000}))
-        .await
-        .unwrap();
-    assert_eq!(
-        included(&v),
-        [
-            id_at(&fx.root, "docs/c.md"),
-            id_at(&fx.root, "docs/a.md"),
-            id_at(&fx.root, "docs/b.md")
-        ],
-        "{v}"
-    );
-    assert!(v.get("derived_candidates_without_old_id").is_none(), "{v}");
-    assert_eq!(v["overflow"]["candidates"], json!(3), "{v}");
-}
 /// A derived page that stopped at the KNN's budget before finding 51 documents says so: the pack
 /// reports that candidate discovery hit its cap, as the old path does.
 // mutation: drop the `|| page.candidates_capped` (the page holds one hit, far from 51).
@@ -215,7 +163,6 @@ async fn a_derived_page_that_hit_the_knn_budget_reports_candidates_capped() {
     let doc = |t: &str| md("spec", "active", t, "");
     let fx = fx_with(
         &[("docs/a.md", &doc("A")), ("docs/b.md", &doc("B"))],
-        &["docs/a.md", "docs/b.md"],
         &[("docs/a.md", 0.1), ("docs/b.md", 0.2)],
         // The KNN can ask for one candidate only: the page is short because of the budget.
         InMemoryDerivedStore::new().with_max_knn_k(1),
@@ -229,10 +176,8 @@ async fn a_derived_page_that_hit_the_knn_budget_reports_candidates_capped() {
     assert_eq!(v["overflow"]["candidates_capped"], json!(true), "{v}");
 }
 
-/// 51 hits: the pack keeps the nearest 50 (the nearest, d00, has no old row and is among them) and
-/// says that discovery hit its cap.
-// mutation: truncate to 49; read `candidates_capped` after the truncation (50 is not > 50); drop the
-// hits no old row names (d00 leaves the pack).
+/// 51 hits: the pack keeps the nearest 50 and says that discovery hit its cap.
+// mutation: truncate to 49; read `candidates_capped` after the truncation (50 is not > 50).
 #[tokio::test]
 async fn fifty_one_hits_pack_fifty_and_report_the_cap() {
     let docs: Vec<(String, String)> = (0..52)
@@ -244,14 +189,13 @@ async fn fifty_one_hits_pack_fifty_and_report_the_cap() {
         })
         .collect();
     let files: Vec<(&str, &str)> = docs.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
-    // d00, the nearest, has no old row; d51, the farthest, is past the 51 the page holds.
-    let old: Vec<&str> = docs.iter().skip(1).map(|(p, _)| p.as_str()).collect();
+    // d51, the farthest, is past the 51 the page holds.
     let staged: Vec<(&str, f32)> = docs
         .iter()
         .enumerate()
         .map(|(i, (p, _))| (p.as_str(), 0.001 * (i + 1) as f32))
         .collect();
-    let fx = fx(&files, &old, &staged).await;
+    let fx = fx(&files, &staged).await;
 
     let v = call(&fx.ctx, json!({"topic": TOPIC, "max_tokens": 100000}))
         .await
@@ -262,18 +206,9 @@ async fn fifty_one_hits_pack_fifty_and_report_the_cap() {
     assert_eq!(included(&v)[0], id_at(&fx.root, "docs/d00.md"), "{v}");
 }
 
-/// A context over the opted-in checkout at `root` with an embedder and no derived vector store,
-/// the old catalog holding one row and its chunks per file of `files`: a topic that read the old
-/// catalog would find them, one that reads the index does not.
-async fn old_path_ctx(root: &Path, files: &[&str]) -> ToolContext {
-    let cat = Catalog::open_in_memory().unwrap();
-    for rel in files {
-        let row = old_row(root, rel);
-        artifact::upsert(&cat, &row).unwrap();
-        let text = std::fs::read_to_string(root.join(rel)).unwrap();
-        chunk::replace_chunks(&cat, &row.id, &build_chunks(&row.id, &text, 2048, 0)).unwrap();
-    }
-    TestToolContextBuilder::new(cat)
+/// A context over the opted-in checkout at `root` with an embedder and no derived vector store.
+fn no_store_ctx(root: &Path) -> ToolContext {
+    TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
         .with_root(Root {
             name: "r".into(),
             path: root.to_path_buf(),
@@ -284,15 +219,13 @@ async fn old_path_ctx(root: &Path, files: &[&str]) -> ToolContext {
 }
 
 /// Without a derived vector store a topic on an opted-in checkout is a title/topic substring over
-/// the index and never a ranking of the old catalog.
-// mutation: read the old catalog whenever the derived context holds no derived vector store.
+/// the index.
 #[tokio::test]
 async fn without_a_derived_vector_store_the_topic_is_a_substring_over_the_index() {
     let doc = |t: &str| md("spec", "active", t, "");
     let (_tmp, root) = opted_in(&[("docs/a.md", &doc("Alpha")), ("docs/b.md", &doc("Beta"))]);
-    let files = ["docs/a.md", "docs/b.md"];
 
-    let derived = old_path_ctx(&root, &files).await;
+    let derived = no_store_ctx(&root);
 
     let none = call(&derived, json!({"topic": TOPIC, "max_tokens": 5000}))
         .await
@@ -461,15 +394,13 @@ async fn a_sidecar_that_is_not_a_database_fails_the_topic_with_its_own_error() {
 
 /// A checkout whose repository git cannot open (its config does not parse) refuses a topic with the
 /// refusal of `derived_checkout` itself, which names no path and not the line to commit, though the
-/// context has a derived store: the opt-in cannot be read, so the call is neither derived nor
-/// answered from the old catalog (E7e-1, R4).
+/// context has a derived store: the opt-in cannot be read, so the call is not derived (E7e-1, R4).
 // mutation: read the `derived_checkout` error as the old path again, as the topic path did.
 #[tokio::test]
 async fn a_checkout_git_cannot_open_refuses_the_topic() {
     let doc = |t: &str| md("spec", "active", t, "");
     let (_tmp, root) = opted_in(&[("docs/a.md", &doc("A")), ("docs/b.md", &doc("B"))]);
-    let files = ["docs/a.md", "docs/b.md"];
-    let mut wired = old_path_ctx(&root, &files).await;
+    let mut wired = no_store_ctx(&root);
     let store = Arc::new(InMemoryDerivedStore::new());
     let dyn_store: Arc<dyn DerivedVectorStore> = store.clone();
     wired.derived_vectors = Some(Arc::new(InMemoryDerivedFactory::new(dyn_store)));
@@ -507,48 +438,11 @@ async fn a_checkout_git_cannot_open_refuses_the_topic() {
 // E7e-3 Task 1: `context` at `project` and `repo` builds its whole pack from the derived index.
 // ---------------------------------------------------------------------------------------------
 
-/// A context over an opted-in checkout of `files`, no embedder and no derived vector store, the old
-/// catalog holding `rows`.
-fn plain_fx(
-    files: &[(&str, &str)],
-    rows: &[crate::librarian::preview::row::ArtifactRow],
-) -> (tempfile::TempDir, PathBuf, ToolContext) {
+/// A context over an opted-in checkout of `files`, no embedder and no derived vector store.
+fn plain_fx(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolContext) {
     let (tmp, root) = opted_in(files);
-    let ctx = crate::librarian::tools::testfixture::derived_ctx(plain(&root), rows);
+    let ctx = crate::librarian::tools::testfixture::derived_ctx(plain(&root), &[]);
     (tmp, root, ctx)
-}
-
-/// Drop every table of the old catalog but `keep`: a derived call that still reads another table
-/// fails with `no such table`.
-fn drop_old_tables_but(ctx: &ToolContext, keep: &[&str]) {
-    let cat = ctx.catalog.lock();
-    let tables: Vec<String> = cat
-        .conn
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    assert!(
-        tables.len() > 5 && keep.iter().all(|k| tables.iter().any(|t| t == k)),
-        "the catalog has tables to drop and the ones to keep: {tables:?}"
-    );
-    cat.conn.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
-    for table in tables.iter().filter(|t| !keep.contains(&t.as_str())) {
-        let _ = cat
-            .conn
-            .execute_batch(&format!("DROP TABLE IF EXISTS \"{table}\""));
-    }
-    let left: i64 = cat
-        .conn
-        .query_row(
-            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'events'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(left, 0, "the other tables are gone");
 }
 
 fn markdown_of(v: &Value) -> &str {
@@ -557,17 +451,14 @@ fn markdown_of(v: &Value) -> &str {
         .unwrap_or_else(|| panic!("no markdown: {v}"))
 }
 
-/// The pack of a derived `context` reads no old table but `artifact` and `artifact_augmentation`:
-/// with every other table dropped, a call with no topic and no anchor still answers with the active
-/// goal tracker the index holds.
-// mutation: read the visibility cutoff (`gc`) or the pack rows from the old catalog on the derived
-// arm (the dropped tables fail the call).
+/// With no topic and no anchor, a derived `context` packs the active goal tracker the index holds
+/// under `## Active goals`, and no other document.
+// mutation: pack a document that is not a goal tracker under `## Active goals`.
 #[tokio::test]
-async fn a_derived_context_reads_no_old_table_but_ids_and_live_fields() {
+async fn a_derived_context_with_no_topic_packs_the_active_goals_the_index_holds() {
     let goal = md("tracker", "active", "Goal One", "tags: [goal]\n");
     let other = md("spec", "active", "Not A Goal", "");
-    let (_tmp, _root, ctx) = plain_fx(&[("docs/goal.md", &goal), ("docs/other.md", &other)], &[]);
-    drop_old_tables_but(&ctx, &["artifact", "artifact_augmentation"]);
+    let (_tmp, _root, ctx) = plain_fx(&[("docs/goal.md", &goal), ("docs/other.md", &other)]);
 
     let v = call(&ctx, json!({"max_tokens": 5000})).await.unwrap();
 
@@ -576,14 +467,12 @@ async fn a_derived_context_reads_no_old_table_but_ids_and_live_fields() {
     assert!(!markdown_of(&v).contains("Not A Goal"), "{v}");
 }
 
-/// A document the index holds and the old catalog has no row for (committed after the last old
-/// indexing) is found by its title and packed with title, kind and status; its old id is the id its
-/// path gives.
-// mutation: keep only the hits an old row names (the old arm's rule).
+/// A document the index holds is found by its title and packed with title, kind and status; its
+/// old id is the id its path gives.
 #[tokio::test]
 async fn a_document_only_the_index_holds_is_packed() {
     let fresh_doc = md("spec", "draft", "Brand New Doc", "");
-    let (_tmp, root, ctx) = plain_fx(&[("docs/new.md", &fresh_doc)], &[]);
+    let (_tmp, root, ctx) = plain_fx(&[("docs/new.md", &fresh_doc)]);
 
     let v = call(&ctx, json!({"topic": "Brand New", "max_tokens": 5000}))
         .await
@@ -602,15 +491,12 @@ async fn a_document_only_the_index_holds_is_packed() {
 // anchor last.
 #[tokio::test]
 async fn a_file_grain_anchor_packs_its_derived_neighbours() {
-    let (_tmp, root, ctx) = plain_fx(
-        &[
-            ("docs/a.md", "# A\n\nCites [[b]].\n"),
-            ("docs/b.md", "# B\n\nBODY-OF-B\n"),
-            ("docs/c.md", "# C\n\nCites [[a]].\n"),
-            ("docs/d.md", "# D\n\nUnrelated.\n"),
-        ],
-        &[],
-    );
+    let (_tmp, root, ctx) = plain_fx(&[
+        ("docs/a.md", "# A\n\nCites [[b]].\n"),
+        ("docs/b.md", "# B\n\nBODY-OF-B\n"),
+        ("docs/c.md", "# C\n\nCites [[a]].\n"),
+        ("docs/d.md", "# D\n\nUnrelated.\n"),
+    ]);
     let want = [
         id_at(&root, "docs/a.md"),
         id_at(&root, "docs/b.md"),
@@ -646,9 +532,7 @@ fn entry_fixture() -> (tempfile::TempDir, PathBuf, ToolContext) {
                 "# N\n\n## G-1 — z\n\nBODY-G1 cites [[l:F-1]].\n\n## G-2 — w\n\nBODY-G2 cites [[l:F-5]].\n",
             ),
             ("docs/q.md", "# Q\n\n## Z-9 — far\n\nBODY-Z9.\n"),
-        ],
-        &[],
-    )
+        ])
 }
 
 /// An entry anchor `<key>:<token>` packs the entry, its `cites`, `cited-by` and `mutual`
@@ -728,7 +612,7 @@ fn tap_fixture(events: &str) -> (tempfile::TempDir, PathBuf, ToolContext) {
         .collect();
     let mut files: Vec<(&str, &str)> = vec![("docs/l.md", ledger.as_str())];
     files.extend(citers.iter().map(|(p, t)| (p.as_str(), t.as_str())));
-    plain_fx(&files, &[])
+    plain_fx(&files)
 }
 
 /// The tap counts distinct citing DOCUMENTS (a same-document citer is not one), arms at the floor,
@@ -773,8 +657,8 @@ async fn the_tap_counts_distinct_citing_documents_and_disarms_on_held() {
 }
 
 /// A document that declares a committed sidecar shows its standing instruction and sorts before a
-/// plain document; an old augmentation row never changes the prompt or the header.
-// mutation: read the prompt from the old augmentation row; mark a document augmented by its old row.
+/// plain document.
+// mutation: mark a document augmented without its sidecar.
 #[tokio::test]
 async fn an_augmented_document_shows_its_sidecar_prompt() {
     let declared = md(
@@ -807,41 +691,10 @@ async fn an_augmented_document_shows_its_sidecar_prompt() {
         ],
         "the augmented document leads: {v}"
     );
-
-    // An old row for the document changes neither the prompt nor the header.
-    let ctx2 = crate::librarian::tools::testfixture::derived_ctx(
-        plain(&root),
-        &[old_row(&root, "docs/z-aug.md")],
-    );
-    {
-        let cat = ctx2.catalog.lock();
-        crate::librarian::catalog::augmentation::upsert(
-            &cat,
-            &crate::librarian::catalog::augmentation::AugmentationRow {
-                artifact_id: id_at(&root, "docs/z-aug.md"),
-                prompt: "OLD-PROMPT".into(),
-                params: "{}".into(),
-                created_at: "2026-01-01T00:00:00.000Z".into(),
-                updated_at: "2026-01-01T00:00:00.000Z".into(),
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: None,
-            },
-        )
-        .unwrap();
-    }
-    let w = call(&ctx2, json!({"topic": "Doc Z", "max_tokens": 5000}))
-        .await
-        .unwrap();
-    let md = markdown_of(&w);
-    assert!(md.contains("<!-- [LIVE]: Doc Z -->"), "{md}");
-    assert!(md.contains("> Standing instruction: STANDING"), "{md}");
-    assert!(!md.contains("OLD-PROMPT"), "{md}");
 }
 
 /// The live header of an augmented document names its title and carries the standing instruction
-/// below it; it never prints a refresh time or a refresh count, with or without an old row.
+/// below it; it never prints a refresh time or a refresh count.
 // mutation: print `last refreshed: …` or `refresh #N` in the header.
 #[tokio::test]
 async fn a_live_header_names_the_title_and_the_standing_instruction_only() {
@@ -876,13 +729,12 @@ async fn a_live_header_names_the_title_and_the_standing_instruction_only() {
 // mutation: read the file under the main checkout's root instead of the session's git root.
 #[tokio::test]
 async fn a_worktree_session_packs_its_own_checkout_only() {
-    let (_tmp, main, wt, project) = crate::librarian::derived::testkit::linked_worktree(&[(
+    let (_tmp, _main, wt, project) = crate::librarian::derived::testkit::linked_worktree(&[(
         "docs/a.md",
         &md("spec", "active", "Main A", ""),
     )]);
     std::fs::write(wt.join("docs/a.md"), md("spec", "active", "Worktree A", "")).unwrap();
-    let main_row = old_row(&main, "docs/a.md");
-    let ctx = crate::librarian::tools::testfixture::derived_ctx(project, &[main_row]);
+    let ctx = crate::librarian::tools::testfixture::derived_ctx(project, &[]);
 
     let v = call(&ctx, json!({"topic": "A", "max_tokens": 5000}))
         .await
@@ -908,14 +760,11 @@ fn refusal_of(err: anyhow::Error) -> String {
 // mutation: fall through to `resolve_for_read` for an anchor that names no entry.
 #[tokio::test]
 async fn an_entry_anchor_that_names_no_entry_is_refused_with_the_reason() {
-    let (_tmp, _root, ctx) = plain_fx(
-        &[
-            ("docs/l.md", "# L\n\n## F-1 — x\n\nbody\n"),
-            ("docs/a/dup.md", "# D\n\n## F-1 — x\n"),
-            ("docs/b/dup.md", "# D\n\n## F-1 — x\n"),
-        ],
-        &[],
-    );
+    let (_tmp, _root, ctx) = plain_fx(&[
+        ("docs/l.md", "# L\n\n## F-1 — x\n\nbody\n"),
+        ("docs/a/dup.md", "# D\n\n## F-1 — x\n"),
+        ("docs/b/dup.md", "# D\n\n## F-1 — x\n"),
+    ]);
     for (anchor, reason) in [
         ("l:F-99", "`l` has no entry `F-99`"),
         (
@@ -1280,9 +1129,7 @@ async fn an_entry_citing_a_missing_token_reports_it_unresolved() {
                 "# U\n\n## F-1 — x\n\nCites [[m:F-9]] and [[m:F-2]].\n\n## F-2 — w\n\nCites [[m:F-8]].\n",
             ),
             ("docs/m.md", "# M\n\n## F-2 — y\n\nBODY-F2.\n"),
-        ],
-        &[],
-    );
+        ]);
 
     let v = call(&ctx, json!({"anchor_id": "u:F-1", "max_tokens": 5000}))
         .await
@@ -1301,16 +1148,13 @@ async fn an_entry_citing_a_missing_token_reports_it_unresolved() {
 // mutation: drop the archived-hide clause of `topic_filter`.
 #[tokio::test]
 async fn a_topic_hides_retired_documents_as_find_does() {
-    let (_tmp, _root, ctx) = plain_fx(
-        &[
-            ("docs/auth_live.md", &md("spec", "active", "Auth Live", "")),
-            (
-                "docs/auth_retired.md",
-                &md("spec", "retired", "Auth Retired", ""),
-            ),
-        ],
-        &[],
-    );
+    let (_tmp, _root, ctx) = plain_fx(&[
+        ("docs/auth_live.md", &md("spec", "active", "Auth Live", "")),
+        (
+            "docs/auth_retired.md",
+            &md("spec", "retired", "Auth Retired", ""),
+        ),
+    ]);
 
     let v = call(&ctx, json!({"topic": "auth", "max_tokens": 5000}))
         .await
@@ -1330,13 +1174,10 @@ async fn a_topic_hides_retired_documents_as_find_does() {
 // mutation: ignore the budget; count no omitted candidate.
 #[tokio::test]
 async fn max_tokens_caps_the_pack_and_the_dropped_candidates_are_counted() {
-    let (_tmp, _root, ctx) = plain_fx(
-        &[
-            ("docs/auth_a.md", &md("spec", "active", "Auth A", "")),
-            ("docs/auth_b.md", &md("spec", "active", "Auth B", "")),
-        ],
-        &[],
-    );
+    let (_tmp, _root, ctx) = plain_fx(&[
+        ("docs/auth_a.md", &md("spec", "active", "Auth A", "")),
+        ("docs/auth_b.md", &md("spec", "active", "Auth B", "")),
+    ]);
 
     let v = call(&ctx, json!({"topic": "auth", "max_tokens": 15}))
         .await
@@ -1358,7 +1199,7 @@ async fn a_body_preview_cut_at_thirty_lines_says_so() {
         .join("\n");
     let doc =
         format!("---\nkind: spec\nstatus: active\ntitle: Big\ntopic: bigtopic\n---\n{body}\n");
-    let (_tmp, _root, ctx) = plain_fx(&[("docs/big.md", &doc)], &[]);
+    let (_tmp, _root, ctx) = plain_fx(&[("docs/big.md", &doc)]);
 
     let v = call(&ctx, json!({"topic": "bigtopic", "max_tokens": 5000}))
         .await
@@ -1376,15 +1217,12 @@ async fn an_oversized_file_anchor_does_not_starve_its_neighbours() {
         "# Anchor\n\nCites [[nb]] and [[nc]].\n\n{}\n",
         "x".repeat(2000)
     );
-    let (_tmp, root, ctx) = plain_fx(
-        &[
-            ("docs/anchor.md", &anchor),
-            ("docs/nb.md", "# Neighbor B\n\nNeighbor B\n"),
-            ("docs/nc.md", "# Neighbor C\n\nNeighbor C\n"),
-            ("docs/nd.md", "# Neighbor D\n\nCites [[anchor]].\n"),
-        ],
-        &[],
-    );
+    let (_tmp, root, ctx) = plain_fx(&[
+        ("docs/anchor.md", &anchor),
+        ("docs/nb.md", "# Neighbor B\n\nNeighbor B\n"),
+        ("docs/nc.md", "# Neighbor C\n\nNeighbor C\n"),
+        ("docs/nd.md", "# Neighbor D\n\nCites [[anchor]].\n"),
+    ]);
 
     let v = call(&ctx, json!({"anchor_id": "anchor", "max_tokens": 300}))
         .await
@@ -1409,7 +1247,6 @@ async fn a_topic_packs_one_chunk_per_document_whatever_the_chunk_count() {
     let note = md("spec", "active", "Note", "");
     let fx = fx(
         &[("docs/ledger.md", &ledger), ("docs/note.md", &note)],
-        &["docs/ledger.md", "docs/note.md"],
         &[("docs/ledger.md", 0.0), ("docs/note.md", 0.5)],
     )
     .await;
@@ -1434,7 +1271,7 @@ async fn a_topic_packs_one_chunk_per_document_whatever_the_chunk_count() {
 // mutation: list every document when no goal is active.
 #[tokio::test]
 async fn no_args_with_no_active_goals_returns_empty() {
-    let (_tmp, _root, ctx) = plain_fx(&[("docs/a.md", &md("spec", "active", "A", ""))], &[]);
+    let (_tmp, _root, ctx) = plain_fx(&[("docs/a.md", &md("spec", "active", "A", ""))]);
 
     let v = call(&ctx, json!({})).await.unwrap();
 
@@ -1446,7 +1283,7 @@ async fn no_args_with_no_active_goals_returns_empty() {
 // mutation: default the scope to `all`.
 #[tokio::test]
 async fn the_default_scope_is_project() {
-    let (_tmp, _root, ctx) = plain_fx(&[("docs/a.md", &md("spec", "active", "Auth", ""))], &[]);
+    let (_tmp, _root, ctx) = plain_fx(&[("docs/a.md", &md("spec", "active", "Auth", ""))]);
 
     let v = call(&ctx, json!({"topic": "auth", "max_tokens": 5000}))
         .await
@@ -1503,7 +1340,7 @@ fn ledger_fx(
         .collect();
     let mut files: Vec<(&str, &str)> = vec![("docs/l.md", ledger.as_str())];
     files.extend(docs.iter().map(|(p, t)| (p.as_str(), t.as_str())));
-    plain_fx(&files, &[])
+    plain_fx(&files)
 }
 
 /// A `reviewed` event section with the payload `payload`, made at `at_ms`.
@@ -1592,7 +1429,7 @@ async fn one_document_citing_from_many_entries_counts_as_one_voice() {
         ));
     }
     let ledger = "# L\n\n## W-1 — the anchor\n**Valid:** invariant\nanchor body\n";
-    let (_t, _r, ctx) = plain_fx(&[("docs/l.md", ledger), ("docs/loud.md", &body)], &[]);
+    let (_t, _r, ctx) = plain_fx(&[("docs/l.md", ledger), ("docs/loud.md", &body)]);
 
     let v = ask_w1(&ctx).await;
 
@@ -1668,7 +1505,7 @@ async fn a_refuted_verdict_names_itself_and_the_latest_appraisal_governs() {
 #[tokio::test]
 async fn a_nested_childs_declaration_is_not_read_as_the_anchors() {
     let ledger = "# L\n\n## W-1 — parent that declares nothing of its own\nparent body, cites [[ledger:W-2]].\n\n### W-2 — nested child\n**Valid:** invariant\nchild body\n";
-    let (_t, _r, ctx) = plain_fx(&[("docs/ledger.md", ledger)], &[]);
+    let (_t, _r, ctx) = plain_fx(&[("docs/ledger.md", ledger)]);
 
     let v = call(&ctx, json!({"anchor_id": "ledger:W-1", "max_tokens": 5000}))
         .await
@@ -1695,10 +1532,7 @@ async fn an_oversized_entry_anchor_does_not_starve_its_neighbours() {
         "x".repeat(2000)
     );
     let other = "# O\n\n## F-1 — small\na\n\n## F-2 — small\nb\n\n## F-3 — small\nc\n";
-    let (_t, _r, ctx) = plain_fx(
-        &[("docs/ledger.md", &ledger), ("docs/other.md", other)],
-        &[],
-    );
+    let (_t, _r, ctx) = plain_fx(&[("docs/ledger.md", &ledger), ("docs/other.md", other)]);
 
     let v = call(&ctx, json!({"anchor_id": "ledger:W-1", "max_tokens": 400}))
         .await
@@ -1725,14 +1559,11 @@ async fn mutual_neighbours_survive_the_budget_before_one_way_ones() {
         ));
     }
     let zzz = "# Z\n\n## M-1 — the mutual peer\nCites [[ledger:W-1]].\n";
-    let (_t, _r, ctx) = plain_fx(
-        &[
-            ("docs/ledger.md", ledger),
-            ("docs/aaa.md", &aaa),
-            ("docs/zzz.md", zzz),
-        ],
-        &[],
-    );
+    let (_t, _r, ctx) = plain_fx(&[
+        ("docs/ledger.md", ledger),
+        ("docs/aaa.md", &aaa),
+        ("docs/zzz.md", zzz),
+    ]);
 
     let v = call(&ctx, json!({"anchor_id": "ledger:W-1", "max_tokens": 900}))
         .await
@@ -1772,10 +1603,7 @@ async fn a_neighbourhood_that_does_not_fit_whole_is_excerpted_rather_than_droppe
             "y".repeat(3000)
         ));
     }
-    let (_t, _r, ctx) = plain_fx(
-        &[("docs/ledger.md", &ledger), ("docs/other.md", &other)],
-        &[],
-    );
+    let (_t, _r, ctx) = plain_fx(&[("docs/ledger.md", &ledger), ("docs/other.md", &other)]);
 
     let v = call(&ctx, json!({"anchor_id": "ledger:W-1"}))
         .await
