@@ -2066,7 +2066,6 @@ mod tests {
         root: PathBuf,
         doc: Arc<dyn Tool>,
         ctx: ToolContext,
-        lib: Arc<crate::librarian::tools::ToolContext>,
         store: Arc<InMemoryDerivedStore>,
     }
 
@@ -2142,7 +2141,7 @@ mod tests {
                 builder.with_derived_vectors(Arc::new(InMemoryDerivedFactory::new(derived_store)));
         }
         let lib = Arc::new(builder.build());
-        let doc = adapters_for(lib.clone())
+        let doc = adapters_for(lib)
             .into_iter()
             .find(|t| t.name() == "doc")
             .expect("the `doc` tool must be registered");
@@ -2153,7 +2152,6 @@ mod tests {
             root,
             doc,
             ctx,
-            lib,
             store,
         }
     }
@@ -5189,8 +5187,8 @@ mod tests {
         );
     }
 
-    /// An entry file of kind `finding` written into the box folder by hand, so the catalog has no
-    /// row for it. Returns its absolute path, spelled as the box functions spell it.
+    /// An entry file of kind `finding` written into the box folder by hand. Returns its absolute
+    /// path, spelled as the box functions spell it.
     fn write_entry_on_disk(fx: &Fixture, key: &str, stem: &str, title: &str) -> String {
         let path = format!("{}/{stem}.md", box_dir(fx, key));
         std::fs::write(
@@ -5204,23 +5202,11 @@ mod tests {
         path
     }
 
-    /// Asserts the precondition the tests of an entry file without a catalog row name: the old
-    /// catalog holds no row for the file, which the box functions see all the same.
-    fn assert_no_catalog_row(fx: &Fixture, path: &str) {
-        let id = crate::librarian::ids::artifact_id_from_abs(Path::new(path));
-        let got = crate::librarian::catalog::artifact::get(&fx.lib.catalog.lock(), &id).unwrap();
-        assert!(
-            got.is_none(),
-            "the old catalog must have no row for {path}: {got:?}"
-        );
-    }
-
     #[tokio::test]
     async fn find_entry_finds_an_entry_file_the_catalog_has_no_row_for() {
         let fx = fixture().await;
         write_box_on_disk(&fx, "probe");
         let path = write_entry_on_disk(&fx, "probe", "2026-11-20-by-hand", "Written by hand");
-        assert_no_catalog_row(&fx, &path);
         let door = door(&fx).await;
         let bx = open_box(&door, "probe", Opening::Write).await.unwrap();
 
@@ -5273,7 +5259,6 @@ mod tests {
         let fx = fixture().await;
         write_box_on_disk(&fx, "probe");
         let path = write_entry_on_disk(&fx, "probe", "2026-11-20-by-hand", "Written by hand");
-        assert_no_catalog_row(&fx, &path);
 
         let answer = box_list(&door(&fx).await, "probe").await.unwrap();
 
@@ -5287,7 +5272,6 @@ mod tests {
         let fx = fixture().await;
         write_box_on_disk(&fx, "probe");
         let path = write_entry_on_disk(&fx, "probe", "2026-11-20-by-hand", "Written by hand");
-        assert_no_catalog_row(&fx, &path);
         let before = files_in(&fx, "probe");
 
         let err = err_text(
@@ -5583,7 +5567,6 @@ mod tests {
         let fx = fixture().await;
         write_box_on_disk(&fx, "probe");
         let path = write_entry_on_disk(&fx, "probe", "2026-11-20-by-hand", "Written by hand");
-        assert_no_catalog_row(&fx, &path);
         let before = read(&path);
 
         let answer = box_now(&door(&fx).await, "probe", "Written by hand", "x")

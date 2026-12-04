@@ -4430,13 +4430,9 @@ async fn a_markdown_range_page_text_counts_the_lines_it_shows() {
     );
 }
 
-/// A frontmatter edit writes the file. What this test pins is the file half: the edit lands in
-/// the file. The row half is a regression pin only: the catalog is local to the test and the
-/// `ToolContext` of `EditFile` holds none, so a writer that reached a catalog could not reach this
-/// one, and the comparison below cannot fail by itself. (Replaces the contract that the server's
-/// frontmatter hook upserted an existing row from the file's frontmatter after the write.)
+/// A frontmatter edit writes the file: the edit lands in the file.
 #[tokio::test]
-async fn a_frontmatter_edit_leaves_the_old_catalog_row_byte_identical() {
+async fn a_frontmatter_edit_writes_the_file() {
     let (dir, ctx) = project_ctx().await;
     let path = dir.path().join("bug.md");
     std::fs::write(
@@ -4444,22 +4440,6 @@ async fn a_frontmatter_edit_leaves_the_old_catalog_row_byte_identical() {
         "---\nkind: bug\nstatus: open\n---\n\n## Summary\n\nold\n",
     )
     .unwrap();
-    let abs = std::fs::canonicalize(&path).unwrap();
-    let id = crate::librarian::ids::artifact_id_from_abs(&abs);
-
-    let lib = crate::librarian::tools::TestToolContextBuilder::new(
-        crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
-    )
-    .build();
-    let row = crate::librarian::preview::row::TestArtifactRowBuilder::new(&id)
-        .with_abs_path(&abs)
-        .with_kind("bug")
-        .with_status("open")
-        .build();
-    crate::librarian::catalog::artifact::upsert(&lib.catalog.lock(), &row).unwrap();
-    let before = crate::librarian::catalog::artifact::get(&lib.catalog.lock(), &id)
-        .unwrap()
-        .expect("seeded row");
 
     crate::tools::edit_file::EditFile
         .call(
@@ -4474,12 +4454,5 @@ async fn a_frontmatter_edit_leaves_the_old_catalog_row_byte_identical() {
             .unwrap()
             .contains("status: fixed"),
         "the file carries the edit"
-    );
-    let after = crate::librarian::catalog::artifact::get(&lib.catalog.lock(), &id)
-        .unwrap()
-        .expect("the row is still there");
-    assert_eq!(
-        after, before,
-        "no writer touches the old row after a frontmatter edit"
     );
 }

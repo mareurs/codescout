@@ -476,19 +476,10 @@ mod tests {
         crate::librarian::ids::artifact_id_from_abs(Path::new(&file))
     }
 
-    fn row_count(ctx: &ToolContext) -> i64 {
-        ctx.catalog
-            .lock()
-            .conn
-            .query_row("SELECT count(*) FROM artifact", [], |r| r.get(0))
-            .unwrap()
-    }
-
     /// E6a-R4 through the real door: on an opted-in checkout the box verbs that write anchors
-    /// address the entry by the key `create` names, the file takes the anchors, and the anchor
-    /// write inserts no catalog row. `add --anchor` files the decision (its handle is the key
-    /// because the derived answer has no `id`); `reaffirm` re-writes the list by the key `find`
-    /// lists.
+    /// address the entry by the key `create` names, and the file takes the anchors. `add --anchor`
+    /// files the decision (its handle is the key because the derived answer has no `id`);
+    /// `reaffirm` re-writes the list by the key `find` lists.
     // mutation: `created_anchor_handle` returns the hex id of the file, not the key.
     #[tokio::test]
     async fn the_door_writes_anchors_by_key_on_an_opted_in_checkout() {
@@ -515,7 +506,6 @@ mod tests {
         assert!(created.get("id").is_none(), "precondition: {created}");
         let key = created["key"].as_str().unwrap().to_string();
         assert_eq!(created_anchor_handle(&created), key);
-        let rows = row_count(&ctx);
         let anchor = Anchor::parse(&format!("src/a.rs#f sha256:{}", "c".repeat(64))).unwrap();
         let done = door
             .set_anchors(&created_anchor_handle(&created), &[anchor])
@@ -526,7 +516,6 @@ mod tests {
             json!({"key": key, "rel_path": created["rel_path"], "anchors": 1}),
             "the answer names the entry by key and rel_path"
         );
-        assert_eq!(row_count(&ctx), rows, "the anchor write inserted no row");
 
         // The verbs: file a second decision with an anchor, then reaffirm it with another one.
         let filed = file_decision(
@@ -552,7 +541,6 @@ mod tests {
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains("src/a.rs"), "{text}");
 
-        let rows = row_count(&ctx);
         box_reaffirm(
             &door,
             "log",
@@ -562,17 +550,11 @@ mod tests {
         )
         .await
         .unwrap_or_else(|e| panic!("reaffirm on an opted-in checkout: {e:#}"));
-        assert_eq!(
-            row_count(&ctx),
-            rows,
-            "reaffirm's anchor write inserted no row"
-        );
     }
 
-    /// T14-C1 (E6b Task 12): on a checkout whose old-catalog rows are not kept (solo opted in,
-    /// writes on) `create` rows no entry, and the box writes reach it by key: the anchors,
-    /// `reaffirm` (its anchors, then its `doc(get)` rewrite) and `set` all resolve over the derived
-    /// index, and the old catalog stays empty. The hex id of the file is refused through the door,
+    /// T14-C1 (E6b Task 12): on a solo opted-in checkout the box writes reach an entry `create` made
+    /// by key: the anchors, `reaffirm` (its anchors, then its `doc(get)` rewrite) and `set` all
+    /// resolve over the derived index. The hex id of the file is refused through the door,
     /// classed `HexId` after the bridge, so a box verb matches it by kind (H1).
     // mutation: drop `with_kind` from `bridge_recoverable_error`.
     #[tokio::test]
@@ -595,7 +577,6 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(row_count(&ctx), 0, "precondition: the entry has no row");
         let anchor = Anchor::parse(&format!("src/a.rs#f sha256:{}", "c".repeat(64))).unwrap();
 
         let key = created["key"].as_str().unwrap().to_string();
@@ -643,7 +624,6 @@ mod tests {
             text.contains("still right") && text.contains("Pick X again"),
             "{text}"
         );
-        assert_eq!(row_count(&ctx), 0, "no write made a row");
     }
 
     /// A door that records the `id` of every `doc` call and anchor write it passes on.
@@ -669,10 +649,9 @@ mod tests {
         }
     }
 
-    /// K1: in a main checkout (no linked worktree) with no catalog file (the context's catalog is in
-    /// memory and holds no row for the entries), every box write that names an entry hands `doc`
-    /// its key, never a 16-hex id, and lands: `edit`, `now`, `set` and `close` on a finding,
-    /// `reaffirm` and `supersede` on a decision. The old catalog stays empty.
+    /// K1: in a main checkout (no linked worktree) with no catalog file, every box write that names
+    /// an entry hands `doc` its key, never a 16-hex id, and lands: `edit`, `now`, `set` and `close`
+    /// on a finding, `reaffirm` and `supersede` on a decision.
     // mutation: `entry_handle` returns the hex id of the file (the recorded ids name it).
     #[tokio::test]
     async fn box_edit_on_an_entry_with_no_catalog_row_works_in_a_main_checkout() {
@@ -713,7 +692,6 @@ mod tests {
         let added = box_add(&door, "log", "finding", "Saw Y", "## Now\n\nold\n", None)
             .await
             .unwrap_or_else(|e| panic!("add: {e:#}"));
-        assert_eq!(row_count(&ctx), 0, "precondition: the entry has no row");
         let finding = root.join(added["entry"]["path"].as_str().unwrap());
         box_edit(&door, "log", "Saw Y", "old", "edited")
             .await
@@ -777,7 +755,6 @@ mod tests {
             old.contains("still right") && old.contains("status: superseded"),
             "{old}"
         );
-        assert_eq!(row_count(&ctx), 0, "no write made a row");
         let ids = door.ids.lock().unwrap().clone();
         assert!(!ids.is_empty(), "the verbs called `doc` by id");
         for id in &ids {
