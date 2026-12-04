@@ -284,6 +284,21 @@ pub fn rewrite_frontmatter_normalizing(
     Ok(write(&fm, body))
 }
 
+/// Where the frontmatter block of `doc` starts its content, and the line ending of its opening
+/// `---` line: `(5, "\r\n")` or `(4, "\n")`. `None` when `doc` does not open with a delimiter.
+///
+/// Every splice in this file starts here, so they agree with [`parse`] on where the block begins:
+/// a splice that disagreed would edit body text.
+fn frontmatter_open(doc: &str) -> Option<(usize, &'static str)> {
+    if doc.starts_with("---\r\n") {
+        Some((5, "\r\n"))
+    } else if doc.starts_with("---\n") {
+        Some((4, "\n"))
+    } else {
+        None
+    }
+}
+
 /// Swap the frontmatter's top-level `<key>:` line for `value`, leaving every
 /// other byte of the document untouched.
 ///
@@ -311,13 +326,7 @@ pub fn rewrite_frontmatter_normalizing(
 pub fn replace_scalar_line(doc: &str, key: &str, value: &str) -> Option<String> {
     // Same delimiter scan `parse` performs, so the two agree on where the
     // frontmatter ends — a splice that disagreed would edit body text.
-    let after_open = if doc.starts_with("---\r\n") {
-        5
-    } else if doc.starts_with("---\n") {
-        4
-    } else {
-        return None;
-    };
+    let (after_open, _) = frontmatter_open(doc)?;
 
     // A value carrying a newline cannot BE a single line, so there is no splice
     // to make. Decline and let the caller choose — same contract as a missing key.
@@ -387,13 +396,7 @@ pub fn replace_scalar_line(doc: &str, key: &str, value: &str) -> Option<String> 
 pub fn upsert_int_line(doc: &str, key: &str, value: u64) -> Option<String> {
     // Same delimiter scan `parse` and `replace_scalar_line` perform, so all three
     // agree on where the frontmatter ends.
-    let after_open = if doc.starts_with("---\r\n") {
-        5
-    } else if doc.starts_with("---\n") {
-        4
-    } else {
-        return None;
-    };
+    let (after_open, _) = frontmatter_open(doc)?;
 
     let rendered = format!("{key}: {value}");
     let prefix = format!("{key}:");
@@ -453,18 +456,7 @@ fn key_value<'a>(line: &'a str, key: &str) -> Option<&'a str> {
 /// tab. Returns `None` when there is no frontmatter, or the old value is a flow list over several
 /// lines or another shape this splice cannot bound; the caller then falls back.
 pub fn splice_list_key(doc: &str, key: &str, items: &[String]) -> Option<String> {
-    let after_open = if doc.starts_with("---\r\n") {
-        5
-    } else if doc.starts_with("---\n") {
-        4
-    } else {
-        return None;
-    };
-    let open_eol = if doc.starts_with("---\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
+    let (after_open, open_eol) = frontmatter_open(doc)?;
     let lines: Vec<&str> = doc[after_open..].split_inclusive('\n').collect();
     let mut offset = after_open;
     let mut found: Option<(usize, usize)> = None; // byte range of the key's block
@@ -543,13 +535,7 @@ pub fn splice_list_key(doc: &str, key: &str, items: &[String]) -> Option<String>
 /// Returns `None` when the document has no frontmatter block to preserve — there
 /// is nothing to protect, and [`write`] is then the right call.
 pub fn replace_body(doc: &str, new_body: &str) -> Option<String> {
-    let after_open = if doc.starts_with("---\r\n") {
-        5
-    } else if doc.starts_with("---\n") {
-        4
-    } else {
-        return None;
-    };
+    let (after_open, _) = frontmatter_open(doc)?;
 
     let rest = &doc[after_open..];
     let mut idx = 0usize;
