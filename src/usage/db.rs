@@ -330,7 +330,8 @@ pub fn open_db(project_root: &Path) -> Result<Connection> {
     //   `workspace=` pin).
     // - `completeness_cause` is the cause a tool gave for the `completeness_warning` on its answer,
     //   one of `no_server`, `server_failed`, `walk_incomplete`, `search_cut`, `index_cold`,
-    //   `lsp_sparse`, `scan_incomplete`, `call_sites_exceed_refs`, `hops_unanalyzed`
+    //   `lsp_sparse`, `scan_incomplete`, `call_sites_exceed_refs`, `hops_unanalyzed`,
+    //   `glob_starved`, `binary_only`, `hidden_skipped`, `gitignored`
     //   (`usage::completeness_cause::Cause::as_column`). Such a row reads `success`, and the
     //   warning sits in text that `result_facts` cannot parse, so this column is the only place
     //   that splits warned answers by cause. NULL is "no cause recorded": the answer carried no

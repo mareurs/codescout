@@ -45,6 +45,16 @@ pub(crate) enum Cause {
     /// `call_graph` could not analyze one or more hops (a timeout, a server failure), so the
     /// graph may lack edges in those scopes.
     HopsUnanalyzed,
+    /// A `glob` admitted no file under the searched root, so nothing was opened: the zero is
+    /// about the file filter, not the pattern.
+    GlobStarved,
+    /// Every file the filter admitted was skipped as binary, so nothing was read.
+    BinaryOnly,
+    /// Hidden paths were not searched or listed (`include_hidden` is off) and the answer says so.
+    HiddenSkipped,
+    /// `include_hidden` lifted the dotfile filter but gitignore rules still stand, so a match may
+    /// sit under an ignored path.
+    Gitignored,
 }
 
 impl Cause {
@@ -61,6 +71,10 @@ impl Cause {
             Cause::ScanIncomplete => "scan_incomplete",
             Cause::CallSitesExceedRefs => "call_sites_exceed_refs",
             Cause::HopsUnanalyzed => "hops_unanalyzed",
+            Cause::GlobStarved => "glob_starved",
+            Cause::BinaryOnly => "binary_only",
+            Cause::HiddenSkipped => "hidden_skipped",
+            Cause::Gitignored => "gitignored",
         }
     }
 }
@@ -106,6 +120,10 @@ mod tests {
             "call_sites_exceed_refs"
         );
         assert_eq!(Cause::HopsUnanalyzed.as_column(), "hops_unanalyzed");
+        assert_eq!(Cause::GlobStarved.as_column(), "glob_starved");
+        assert_eq!(Cause::BinaryOnly.as_column(), "binary_only");
+        assert_eq!(Cause::HiddenSkipped.as_column(), "hidden_skipped");
+        assert_eq!(Cause::Gitignored.as_column(), "gitignored");
     }
 
     /// Inside a scope a later record replaces an earlier one, and a fresh scope starts empty.
