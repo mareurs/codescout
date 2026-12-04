@@ -16,4 +16,6 @@ status_since: 2026-12-04
 - `src/peer/` (`895` prod / `642` test + `183` wrapper): `0` calls.
 - `src/legibility/` (`368` prod / `344` test + `293` wrapper): `0` `legibility_scan` calls.
 
+**Validation 2026-12-04 (second session):** The LOC counts are confirmed. The `peer` zero comes from the setup: `PeerTool` is registered only when peer is enabled (`peer_enabled_at_runtime`, `src/server.rs:454`), and `.codescout/project.toml` has no `[peer]` table, so `0` calls is not evidence of no need. The `library` zero holds: `0` `workspace(action=libraries|register_library)` calls and `0` `scope="libraries"` calls in 30d. The `legibility_scan` zero holds: `usage.db` logs both the MCP `librarian` tool and `codescout call librarian` (`call:librarian`), and neither has a `legibility_scan` call. The `observations` zero was not checked. Every zero is from this one repository only.
+
 **Why it matters later:** Feature-gating `observations` and `library` removes hot-path hooks and `activate` I/O immediately; gating `migrate`, `peer`, and moving `legibility` out as a box script trims ~9.8k LOC of compile/maintenance weight. Also add `usage.db` logging to `ServerHandler::read_resource` (`src/server.rs:3070-3122`) before judging `mcp_resources`.
