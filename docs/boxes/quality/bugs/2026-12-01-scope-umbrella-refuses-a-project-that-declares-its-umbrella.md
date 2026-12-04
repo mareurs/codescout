@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: open
+status: landed
 title: '`scope="umbrella"` refuses a project that declares its umbrella only in its own `.codescout/workspace.toml`, on the server as well as in the CLI'
 created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 open created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
+- '2026-12-04 open -> landed codescout:5f8d3884-e23f-4ddc-961d-95e530f2e259'
 severity: medium
-status_since: 2026-12-01
+status_since: 2026-12-04
 ---
 
 ## Summary
@@ -61,7 +62,9 @@ The command and its output are in Root cause. The precondition, that the server 
 1. **Hypothesis:** the server serves a project-local umbrella and only the CLI does not. **Test:** the throwaway call above. **Verdict:** rejected; the server refuses it too, with a different text.
 
 ## Fix
-Not started, and not part of E4c-1 (the plan forbids touching `umbrella_of`). Either the context carries the umbrella list `resolve_umbrella` chose from (project-local first), so `umbrella_of` finds it, or `CurrentProject` carries the resolved `Umbrella` and `umbrella_of` reads it from there. The CLI then needs the same project-local read before it can serve the umbrella. A ruling on whether a project-local umbrella is a supported feature comes first: `load_project_umbrellas` and its tests say it is.
+Server half landed in `88d02e763`: `derive_ctx` gives the call a workspace whose umbrellas are the project-local ones first, then the global ones; test `a_project_local_umbrella_is_served_at_scope_umbrella` (`src/librarian/adapter.rs`) failed before the change with "umbrella `local` not found" and passes after it. The manual says it. Open: the CLI still reads the global registry only (`current_project::resolve`, pinned by `tests/cli_doc.rs::cli_ignores_a_project_local_umbrella_and_refuses_scope_umbrella`); giving it the project-local read changes that pin.
+
+History: not started, and not part of E4c-1 (the plan forbids touching `umbrella_of`). Either the context carries the umbrella list `resolve_umbrella` chose from (project-local first), so `umbrella_of` finds it, or `CurrentProject` carries the resolved `Umbrella` and `umbrella_of` reads it from there. The CLI then needs the same project-local read before it can serve the umbrella. A ruling on whether a project-local umbrella is a supported feature comes first: `load_project_umbrellas` and its tests say it is.
 
 ## Tests added
 None. The pins that describe today's behaviour are `a_project_local_umbrella_is_the_servers_and_not_the_clis` (`src/librarian/adapter.rs`) and `cli_ignores_a_project_local_umbrella_and_refuses_scope_umbrella` (`tests/cli_doc.rs`); both say the CLI reads the global registry only. A regression test for this bug would call `find` at scope `umbrella` through `LibrarianAdapter::call` on a project-local-only umbrella and expect members.
