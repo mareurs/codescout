@@ -15,7 +15,7 @@
 //!   `librarian/catalog.db` in ([`resolve_old_catalog`]); a file that does not exist (it is never
 //!   created) or cannot be opened or read (not a database, a table or column the diff reads is
 //!   missing, a query fails); a `-wal`, `-shm` or `-journal` file beside it that is not the pair
-//!   a running server keeps ([`open_old`]); a catalog with rows of which none lies under the git
+//!   a running server keeps ([`open_old_for_reading`]); a catalog with rows of which none lies under the git
 //!   root or an `--old-root` (a root spelled differently on the two sides); an `--old-root` that
 //!   is not an absolute path;
 //! - the repository: a `--project` that cannot be resolved; no git repository at or above it, or
@@ -40,10 +40,9 @@ use serde_json::json;
 use crate::librarian::current_project::lookup_git_root;
 use crate::librarian::derived::build::{build_full, BuildInput};
 use crate::librarian::derived::diff::{
-    diff_with_rules, open_old_immutable, open_old_read_only, DiffCause, DiffRow, OldCatalog,
-    RootMap, ShadowDiff, Subject,
+    diff_with_rules, DiffCause, DiffRow, RootMap, ShadowDiff, Subject,
 };
-use crate::librarian::derived::old_catalog::{held_open, resolve_old_catalog};
+use crate::librarian::derived::old_catalog::{open_old_for_reading, resolve_old_catalog};
 use crate::librarian::derived::scan::open_commit;
 use crate::librarian::derived::schema;
 
@@ -82,29 +81,6 @@ pub struct Outcome {
 /// rows it left out, and `--json` carries every row.
 // cap-class: NOT_A_CAP — a printed sample of a report whose full counts are printed beside it; the omitted rows are counted in the text and `--json` lists every one, so nothing is presented as complete
 const MAX_PRINTED_ROWS_PER_CAUSE: usize = 20;
-
-/// Open the old catalog without creating or writing a file beside it.
-///
-/// The path is resolved through symlinks first, because SQLite keeps `-wal` and `-shm` beside the
-/// target, and every decision below looks there.
-///
-/// A WAL database that a codescout server holds open has its `-wal` and `-shm`, and no
-/// non-empty `-journal`: it is read through [`open_old_read_only`], which writes nothing to the
-/// catalog or its `-wal` (SQLite updates read marks in the `-shm`, see `derived::diff`) and sees
-/// the rows that lie in the `-wal`. Every other catalog is opened immutable
-/// ([`open_old_immutable`]): a WAL catalog that no process holds opens and nothing appears beside
-/// it, and a catalog with one side file, or a non-empty `-journal`, is refused, because an
-/// immutable open would ignore the rows in its `-wal`. The server can still start while this
-/// command runs, and the answer is then out of date; `derived::diff` states the cost.
-fn open_old(path: &Path) -> Result<OldCatalog> {
-    let absolute =
-        std::path::absolute(path).with_context(|| format!("cannot resolve {}", path.display()))?;
-    let resolved = std::fs::canonicalize(&absolute).unwrap_or(absolute);
-    if held_open(&resolved) {
-        return open_old_read_only(&resolved);
-    }
-    open_old_immutable(&resolved).with_context(|| format!("old catalog {}", path.display()))
-}
 
 /// The reason on one line: a context chain spans several.
 fn one_line(e: &anyhow::Error) -> String {
@@ -172,7 +148,7 @@ fn compare(
             relative.display()
         );
     }
-    let old = open_old(old_path)?;
+    let old = open_old_for_reading(old_path)?;
 
     let start = args.project.clone().unwrap_or_else(|| cwd.to_path_buf());
     let start = std::fs::canonicalize(&start)

@@ -978,7 +978,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
 /// Write a committed sidecar for every augmented artifact under `scope_root` that has none,
 /// and stamp the artifact's `expects_augmentation:` to name it. `conn` is the old catalog,
-/// opened read-only (`run_fix`); this reads it and never writes to it.
+/// opened to read (`run_fix`); this reads it and never writes to it.
 ///
 /// This is the export half of making shape travel, and it is the one that is
 /// **time-sensitive on a machine that still holds rows others have lost**: the old catalog is
@@ -1208,16 +1208,26 @@ async fn run_fix(ctx: &ToolContext, fix: &str, root: Option<&str>, confirm: bool
     };
     let (exported, failed, skipped) = {
         // The augmentations this fix exports lie only in an old catalog, the machine file at
-        // `old_catalog_path`. It is opened read-only for this call: never created, migrated or
-        // written.
+        // `old_catalog_path`. It is opened to read for this call (`open_old_for_reading`: read-only
+        // when a process holds it, immutable otherwise): never created, migrated or written, and
+        // no side file is created beside it.
         let path = &ctx.old_catalog_path;
-        if !path.exists() {
-            return Err(LibrarianRecoverableError::new(format!(
-                "no old catalog at {}; this fix exports augmentations that only an old catalog holds",
-                path.display()
-            )));
+        match path.try_exists() {
+            Ok(true) => {}
+            Ok(false) => {
+                return Err(LibrarianRecoverableError::new(format!(
+                    "no old catalog at {}; this fix exports augmentations that only an old catalog holds",
+                    path.display()
+                )))
+            }
+            Err(e) => {
+                return Err(LibrarianRecoverableError::new(format!(
+                    "the old catalog at {} cannot be inspected: {e}",
+                    path.display()
+                )))
+            }
         }
-        let old = crate::librarian::derived::old_catalog::open_old_read_only(path)
+        let old = crate::librarian::derived::old_catalog::open_old_for_reading(path)
             .map_err(|e| LibrarianRecoverableError::new(format!("{e:#}")))?;
         export_augmentation_sidecars(old.connection(), &scope_root, confirm)?
     };
@@ -13252,6 +13262,44 @@ root = "work/elsewhere/ghost"
         assert!(!root.join("docs/augmentations").exists());
     }
 
+    /// A catalog path that cannot be inspected (its directory denies search) is not reported as
+    /// absent: the refusal carries the error, not "no old catalog".
+    // mutation: test with `Path::exists` again.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn export_augmentations_refuses_a_catalog_path_it_cannot_inspect_with_the_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let (machine, old) = old_catalog_seeded(|cat| seed_declared(cat, root, "t", None, true));
+        std::fs::set_permissions(machine.path(), std::fs::Permissions::from_mode(0o000)).unwrap();
+        let inspectable = old.try_exists().is_ok();
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_old_catalog_path(old)
+            .build();
+        let result = call(
+            &ctx,
+            json!({ "fix": "export_augmentations", "root": root.to_string_lossy() }),
+        )
+        .await;
+        std::fs::set_permissions(machine.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        if inspectable {
+            // This user (root) reads through the mode bits; the case cannot be set up.
+            return;
+        }
+        let err = result.expect_err("the catalog path cannot be inspected");
+        assert!(
+            err.downcast_ref::<LibrarianRecoverableError>().is_some(),
+            "{err:?}"
+        );
+        let text = format!("{err:#}");
+        assert!(
+            !text.contains("no old catalog at") && text.contains("cannot be inspected"),
+            "{text}"
+        );
+    }
+
     /// The export reads the augmented rows of the old catalog file, in a dry run and confirmed, and
     /// answers in its one shape. The context's own catalog is empty, so the rows can only come from
     /// the file.
@@ -13328,6 +13376,101 @@ root = "work/elsewhere/ghost"
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(beside, vec![std::ffi::OsString::from("catalog.db")]);
+    }
+
+    /// `path`, a rollback-journal catalog, switched to WAL and closed cleanly: the machine catalog
+    /// as it lies when no process holds it. Nothing lies beside it afterwards.
+    fn to_clean_wal(path: &std::path::Path) {
+        {
+            let conn = rusqlite::Connection::open(path).unwrap();
+            let mode: String = conn
+                .pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))
+                .unwrap();
+            assert_eq!(mode, "wal");
+        }
+        let names: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("catalog.db")]);
+    }
+
+    /// The machine catalog is a WAL database. A cleanly closed one that no process holds is read
+    /// without creating a `-wal` or `-shm` beside it (a read-only open would make SQLite create
+    /// both, and they would stay): after a dry run and a confirmed run the directory holds only the
+    /// catalog, whose bytes are unchanged.
+    // mutation: open with `open_old_read_only` alone.
+    #[tokio::test]
+    async fn export_augmentations_leaves_nothing_beside_a_clean_wal_catalog() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let (machine, old) = old_catalog_seeded(|cat| seed_declared(cat, root, "t", None, true));
+        to_clean_wal(&old);
+        let before = std::fs::read(&old).unwrap();
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_old_catalog_path(old.clone())
+            .build();
+
+        for confirm in [false, true] {
+            let out = call(
+                &ctx,
+                json!({ "fix": "export_augmentations", "root": root.to_string_lossy(), "confirm": confirm }),
+            )
+            .await
+            .unwrap();
+            assert_eq!(out["totals"]["exported"], json!(1), "{confirm}: {out:#?}");
+            let beside: Vec<_> = std::fs::read_dir(machine.path())
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            assert_eq!(
+                beside,
+                vec![std::ffi::OsString::from("catalog.db")],
+                "{confirm}: no side file appears beside a clean WAL catalog"
+            );
+        }
+        assert!(
+            std::fs::read(&old).unwrap() == before,
+            "the catalog's bytes are unchanged"
+        );
+    }
+
+    /// A WAL catalog another process holds open (its `-wal` and `-shm` beside it) is read through
+    /// the read-only open, which sees the rows that lie only in the `-wal`; an immutable open would
+    /// refuse the side files.
+    // mutation: open with `open_old_immutable` alone.
+    #[tokio::test]
+    async fn export_augmentations_reads_a_wal_catalog_another_process_holds_open() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let (_machine, old) = old_catalog_seeded(|cat| seed_declared(cat, root, "t", None, false));
+        to_clean_wal(&old);
+        // The holder: its augmentation row stays in the `-wal` (no checkpoint).
+        let holder = rusqlite::Connection::open(&old).unwrap();
+        holder.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
+        holder
+            .execute(
+                "INSERT INTO artifact_augmentation \
+                 (artifact_id, prompt, params, created_at, updated_at) \
+                 VALUES ('t', 'p', '{}', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+                [],
+            )
+            .unwrap();
+        assert!(crate::librarian::derived::old_catalog::held_open(&old));
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_old_catalog_path(old)
+            .build();
+
+        let out = call(
+            &ctx,
+            json!({ "fix": "export_augmentations", "root": root.to_string_lossy() }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out["totals"]["exported"], json!(1), "{out:#?}");
+        drop(holder);
     }
 
     /// An old catalog without the table the export reads is refused in a recoverable error that

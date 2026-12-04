@@ -3,7 +3,7 @@
 //! The old catalog is the machine-global `catalog.db` of the librarian before the repo-relative
 //! key. Nothing here writes to it. [`open_old_immutable`], [`open_old_read_only`] and
 //! [`open_old_snapshot`] are the three opens ([`can_snapshot_wal`] says when SQLite can read the
-//! catalog, the case the snapshot is for), [`RootMap`] judges where an old `abs_path` lies ([`scope_of`]), and
+//! catalog, the case the snapshot is for; [`open_old_for_reading`] picks between the first two), [`RootMap`] judges where an old `abs_path` lies ([`scope_of`]), and
 //! [`resolve_old_catalog`] names the file. `derived::diff` re-exports the public items, so its
 //! callers do not change.
 //!
@@ -16,7 +16,7 @@
 //! open of a cleanly closed WAL database (no `-wal`, no `-shm`) in a writable directory
 //! succeeds and makes SQLite itself create both side files, and in a read-only directory it is
 //! refused with `attempt to write a readonly database`. The old catalog is a WAL database, so
-//! [`open_old_read_only`] alone can leave two new files beside it. `cli::derive_shadow` opens
+//! [`open_old_read_only`] alone can leave two new files beside it. [`open_old_for_reading`] opens
 //! such a catalog with [`open_old_immutable`] instead (below). A WAL database that another
 //! process holds open already
 //! has both files; reading it writes nothing to the catalog or its `-wal`, but SQLite updates
@@ -303,6 +303,31 @@ pub fn can_snapshot_wal(path: &Path) -> bool {
 /// Whether the WAL catalog already has both files used by an active connection.
 pub fn held_open(path: &Path) -> bool {
     can_snapshot_wal(path) && side_file_present(path, "-shm")
+}
+
+/// Open the old catalog to read it, without creating or writing a file beside it.
+///
+/// The path is resolved through symlinks first, because SQLite keeps `-wal` and `-shm` beside the
+/// target, and every decision below looks there.
+///
+/// A WAL database that a process holds open has its `-wal` and `-shm`, and no non-empty
+/// `-journal` ([`held_open`]): it is read through [`open_old_read_only`], which writes nothing to
+/// the catalog or its `-wal` (SQLite updates read marks in the `-shm`, see the module doc) and sees
+/// the rows that lie in the `-wal`. Every other catalog is opened immutable
+/// ([`open_old_immutable`]): a WAL catalog that no process holds opens and nothing appears beside
+/// it, and a catalog with one side file, or a non-empty `-journal`, is refused, because an
+/// immutable open would ignore the rows in its `-wal`. A process can still open the catalog while
+/// the caller reads, and the answer is then out of date; `derived::diff` states the cost.
+///
+/// `cli::derive_shadow` and `doctor fix=export_augmentations` read through it.
+pub fn open_old_for_reading(path: &Path) -> anyhow::Result<OldCatalog> {
+    let absolute =
+        std::path::absolute(path).with_context(|| format!("cannot resolve {}", path.display()))?;
+    let resolved = std::fs::canonicalize(&absolute).unwrap_or(absolute);
+    if held_open(&resolved) {
+        return open_old_read_only(&resolved);
+    }
+    open_old_immutable(&resolved).with_context(|| format!("old catalog {}", path.display()))
 }
 
 /// SQLite's reason for a failure, without the file name that some of its messages repeat.

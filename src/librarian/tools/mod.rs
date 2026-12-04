@@ -102,9 +102,9 @@ impl LibrarianRecoverableError {
 
 pub struct ToolContext {
     pub catalog: Arc<parking_lot::Mutex<Catalog>>,
-    /// Where the old machine catalog lies (`MachinePaths.catalog`). Only
-    /// `doctor fix=export_augmentations` reads it, opening it read-only per call; the file need not
-    /// exist, and nothing creates it.
+    /// Where the old machine catalog lies (`MachinePaths.catalog`).
+    /// `doctor fix=export_augmentations` reads it per call (`old_catalog::open_old_for_reading`)
+    /// and refuses when no file is there; that fix never creates or writes it.
     pub old_catalog_path: std::path::PathBuf,
     pub workspace: Arc<WorkspaceConfig>,
     pub rules: Arc<Vec<CompiledRule>>,

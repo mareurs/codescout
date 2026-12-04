@@ -510,7 +510,7 @@ pub async fn build_tool_context_with(
 
     Ok(tools::ToolContext {
         catalog,
-        // The same file: `doctor fix=export_augmentations` opens it read-only per call.
+        // The same file: `doctor fix=export_augmentations` reads it per call.
         old_catalog_path: db_path,
         workspace,
         rules: std::sync::Arc::new(rules),
