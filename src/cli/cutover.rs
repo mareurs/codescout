@@ -972,8 +972,8 @@ mod tests {
 
     /// The server commits a `field_patch` event `id` on `a`.
     fn server_writes(holder: &rusqlite::Connection, id: &str) {
-        use crate::librarian::catalog::events::{insert_with, EventRow};
-        insert_with(
+        use crate::librarian::old_fixture::{insert_event_with, EventRow};
+        insert_event_with(
             holder,
             &EventRow {
                 id: id.to_owned(),

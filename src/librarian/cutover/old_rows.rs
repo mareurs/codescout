@@ -449,12 +449,11 @@ fn load_augmentations(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::entry_cite::{self, EntryCiteRow};
-    use crate::librarian::catalog::links::{self, LinkRow};
-    use crate::librarian::catalog::observations::{self, ObservationRow};
-    use crate::librarian::catalog::sources::{self, SourceRow};
     use crate::librarian::cutover::testkit::*;
     use crate::librarian::derived::testkit::{fill_old_catalog, OLD_CATALOG_SCHEMA};
+    use crate::librarian::old_fixture::{
+        EntryCiteRow, LinkRow, ObservationRow, OldFixture, SourceRow,
+    };
     use std::path::{Path, PathBuf};
 
     const ROOT: &str = "/work/proj";
@@ -463,7 +462,7 @@ mod tests {
         RootMap::new(PathBuf::from(ROOT))
     }
 
-    fn doc(cat: &crate::librarian::catalog::Catalog, id: &str, rel: &str) -> String {
+    fn doc(cat: &OldFixture, id: &str, rel: &str) -> String {
         add_doc(cat, Path::new(ROOT), id, rel)
     }
 
@@ -508,16 +507,12 @@ mod tests {
             for (n, art) in ["a", "b", "m", "c", "w", "d"].iter().enumerate() {
                 add_event(cat, &format!("ev{n}"), art, "note", r#"{"text":"t"}"#);
                 add_augmentation(cat, art, "{}", None);
-                observations::insert(
-                    cat,
-                    &ObservationRow {
-                        id: None,
-                        artifact_id: (*art).to_owned(),
-                        text: format!("obs {art}"),
-                        source: None,
-                        created_at: 7,
-                    },
-                )
+                cat.insert_observation(&ObservationRow {
+                    artifact_id: (*art).to_owned(),
+                    text: format!("obs {art}"),
+                    source: None,
+                    created_at: 7,
+                })
                 .unwrap();
             }
         });
@@ -550,16 +545,13 @@ mod tests {
             doc(cat, "b", "b.md");
             add_event(cat, "e1", "a", "intent", r#"{"goal":"g"}"#);
             add_event(cat, "e2", "a", "verdict", r#"{"outcome":"ok"}"#);
-            sources::upsert(
-                cat,
-                &SourceRow {
-                    id: "s1".into(),
-                    uri: "https://example.test/1".into(),
-                    kind: "jira".into(),
-                    payload: Some(r#"{"key":"X-1"}"#.into()),
-                    ingested_at: 3,
-                },
-            )
+            cat.upsert_source(&SourceRow {
+                id: "s1".into(),
+                uri: "https://example.test/1".into(),
+                kind: "jira".into(),
+                payload: Some(r#"{"key":"X-1"}"#.into()),
+                ingested_at: 3,
+            })
             .unwrap();
             add_edge(cat, "e2", "parent", Some("e1"), None, None);
             add_edge(cat, "e2", "resolves", Some("e1"), None, None);
@@ -600,15 +592,12 @@ mod tests {
                 ("b", "a", "supersedes"),
                 ("c", "a", "depends_on"),
             ] {
-                links::insert(
-                    cat,
-                    &LinkRow {
-                        src_id: src.into(),
-                        dst_id: dst.into(),
-                        rel: rel.into(),
-                        created_at: 1,
-                    },
-                )
+                cat.insert_link(&LinkRow {
+                    src_id: src.into(),
+                    dst_id: dst.into(),
+                    rel: rel.into(),
+                    created_at: 1,
+                })
                 .unwrap();
             }
         });
@@ -630,25 +619,23 @@ mod tests {
         let old = old_catalog_with(|cat| {
             let a = doc(cat, "a", "a.md");
             add_doc_at(cat, "c", "/other/c.md");
-            let c = crate::librarian::catalog::artifact::ensure_slug(&cat.conn, "c").unwrap();
+            let c = cat.ensure_slug("c").unwrap();
             for (slug, local, origin) in [
                 (&a, "R-1", "write"),
                 (&a, "R-2", "write"),
                 (&a, "R-3", "scan"),
                 (&c, "R-4", "write"),
             ] {
-                let n = entry_cite::insert_with(
-                    &cat.conn,
-                    &EntryCiteRow {
+                let n = cat
+                    .insert_entry_cite(&EntryCiteRow {
                         src_slug: slug.clone(),
                         src_local: local.into(),
                         dst_ref: "x:R-9".into(),
                         rel: "cites".into(),
                         origin: origin.into(),
                         created_at: 1,
-                    },
-                )
-                .unwrap();
+                    })
+                    .unwrap();
                 assert_eq!(n, 1);
             }
         });

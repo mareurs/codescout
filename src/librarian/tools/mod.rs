@@ -220,7 +220,7 @@ impl TestToolContextBuilder {
         self
     }
 
-    /// The old catalog `doctor fix=export_augmentations` reads (`testfixture::old_catalog_seeded`).
+    /// The old catalog `doctor fix=export_augmentations` reads (`testfixture::old_fixture_seeded`).
     pub(crate) fn with_old_catalog_path(mut self, path: std::path::PathBuf) -> Self {
         self.old_catalog_path = path;
         self

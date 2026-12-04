@@ -241,12 +241,25 @@ pub(crate) fn umbrella_with_a_missing_member(
 /// An old catalog file (`catalog.db`, `VACUUM INTO`, no side file) filled by `fill`, alone in a
 /// new temporary directory: the file `doctor fix=export_augmentations` reads through
 /// `ToolContext::old_catalog_path`. Returns the directory (keep it alive) and the file's path.
+pub(crate) fn old_fixture_seeded(
+    fill: impl FnOnce(&crate::librarian::old_fixture::OldFixture),
+) -> (TempDir, PathBuf) {
+    let machine = tempfile::tempdir().unwrap();
+    let path = machine.path().join("catalog.db");
+    crate::librarian::cutover::testkit::old_catalog_file(&path, fill);
+    (machine, path)
+}
+
+/// [`old_fixture_seeded`] filled through a `Catalog`: the doctor tests' fixture until they move
+/// to [`old_fixture_seeded`] (E8-5 Task 3), which removes this function.
 pub(crate) fn old_catalog_seeded(
     fill: impl FnOnce(&crate::librarian::catalog::Catalog),
 ) -> (TempDir, PathBuf) {
     let machine = tempfile::tempdir().unwrap();
     let path = machine.path().join("catalog.db");
-    crate::librarian::cutover::testkit::old_catalog_file(&path, fill);
+    let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
+    fill(&cat);
+    crate::librarian::catalog::snapshot_catalog(&cat.conn, &path).unwrap();
     (machine, path)
 }
 

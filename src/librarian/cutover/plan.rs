@@ -1383,19 +1383,17 @@ fn params_counts(aug: &AugmentationRow) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::entry_cite::{self, EntryCiteRow};
-    use crate::librarian::catalog::links::{self, LinkRow};
-    use crate::librarian::catalog::observations::{self, ObservationRow};
     use crate::librarian::cutover::old_rows::load;
     use crate::librarian::cutover::testkit::*;
     use crate::librarian::derived::diff::RootMap;
     use crate::librarian::derived::scan::open_commit;
     use crate::librarian::derived::testkit::{repo_with, FILE};
+    use crate::librarian::old_fixture::{EntryCiteRow, LinkRow, ObservationRow, OldFixture};
     use std::path::Path;
 
     /// A repository in a temporary directory holding `a.md` and `sub/b.md`, and the plan for the
     /// catalog `fill` builds, with every document at `<repo>/<rel>`.
-    fn plan_for(fill: impl FnOnce(&crate::librarian::catalog::Catalog, &Path)) -> ExportPlan {
+    fn plan_for(fill: impl FnOnce(&OldFixture, &Path)) -> ExportPlan {
         let dir = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap();
         let repo = repo_with(
@@ -1411,7 +1409,7 @@ mod tests {
         plan_export(&repo, &commit, &rows).unwrap()
     }
 
-    fn with_docs(cat: &crate::librarian::catalog::Catalog, root: &Path) {
+    fn with_docs(cat: &OldFixture, root: &Path) {
         add_doc(cat, root, "a", "a.md");
         add_doc(cat, root, "b", "sub/b.md");
     }
@@ -1451,38 +1449,28 @@ mod tests {
             add_event(cat, "e3", "b", "verdict", "{}");
             add_event(cat, "e4", "a", "field_patch", "{}");
             add_event(cat, "e5", "c", "note", "{}");
-            observations::insert(
-                cat,
-                &ObservationRow {
-                    id: None,
-                    artifact_id: "a".into(),
-                    text: "seen".into(),
-                    source: None,
-                    created_at: 1,
-                },
-            )
+            cat.insert_observation(&ObservationRow {
+                artifact_id: "a".into(),
+                text: "seen".into(),
+                source: None,
+                created_at: 1,
+            })
             .unwrap();
-            links::insert(
-                cat,
-                &LinkRow {
-                    src_id: "a".into(),
-                    dst_id: "b".into(),
-                    rel: "depends_on".into(),
-                    created_at: 1,
-                },
-            )
+            cat.insert_link(&LinkRow {
+                src_id: "a".into(),
+                dst_id: "b".into(),
+                rel: "depends_on".into(),
+                created_at: 1,
+            })
             .unwrap();
-            entry_cite::insert_with(
-                &cat.conn,
-                &EntryCiteRow {
-                    src_slug: a_slug,
-                    src_local: "R-1".into(),
-                    dst_ref: "x:R-2".into(),
-                    rel: "cites".into(),
-                    origin: "write".into(),
-                    created_at: 1,
-                },
-            )
+            cat.insert_entry_cite(&EntryCiteRow {
+                src_slug: a_slug,
+                src_local: "R-1".into(),
+                dst_ref: "x:R-2".into(),
+                rel: "cites".into(),
+                origin: "write".into(),
+                created_at: 1,
+            })
             .unwrap();
         });
         let want: BTreeMap<String, usize> = [
@@ -1566,25 +1554,22 @@ mod tests {
         assert_eq!(plan.writes(), 1, "only the note writes a file");
     }
 
-    fn with_docs_slug(cat: &crate::librarian::catalog::Catalog, root: &Path) -> String {
+    fn with_docs_slug(cat: &OldFixture, root: &Path) -> String {
         let slug = add_doc(cat, root, "a", "a.md");
         add_doc(cat, root, "b", "sub/b.md");
         slug
     }
 
     /// An `entry_cite` row with `origin = 'write'` from the entry `local` of the document `slug`.
-    fn write_cite(cat: &crate::librarian::catalog::Catalog, slug: &str, local: &str, dst: &str) {
-        entry_cite::insert_with(
-            &cat.conn,
-            &EntryCiteRow {
-                src_slug: slug.to_owned(),
-                src_local: local.into(),
-                dst_ref: dst.into(),
-                rel: "cites".into(),
-                origin: "write".into(),
-                created_at: 1,
-            },
-        )
+    fn write_cite(cat: &OldFixture, slug: &str, local: &str, dst: &str) {
+        cat.insert_entry_cite(&EntryCiteRow {
+            src_slug: slug.to_owned(),
+            src_local: local.into(),
+            dst_ref: dst.into(),
+            rel: "cites".into(),
+            origin: "write".into(),
+            created_at: 1,
+        })
         .unwrap();
     }
 
@@ -1813,10 +1798,7 @@ mod tests {
     }
 
     /// The plan of the single commit holding `files`, for the old catalog `fill` builds.
-    fn plan_of_files(
-        files: &[(&str, &[u8])],
-        fill: impl FnOnce(&crate::librarian::catalog::Catalog, &Path),
-    ) -> ExportPlan {
+    fn plan_of_files(files: &[(&str, &[u8])], fill: impl FnOnce(&OldFixture, &Path)) -> ExportPlan {
         let dir = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap();
         let entries: Vec<(&str, u32, &[u8])> = files.iter().map(|&(p, b)| (p, FILE, b)).collect();
@@ -2509,7 +2491,7 @@ mod tests {
     #[test]
     fn a_live_old_catalog_row_at_the_target_blocks_the_rename() {
         let fill = |stale: bool| {
-            move |cat: &crate::librarian::catalog::Catalog, root: &Path| {
+            move |cat: &OldFixture, root: &Path| {
                 add_doc(cat, root, "0000000000000001", "docs/My_Notes.md");
                 add_doc(cat, root, "0000000000000002", "docs/my-notes.md");
                 if stale {
@@ -2784,30 +2766,23 @@ mod tests {
     }
     const SINGLE_WRITER_MD: &str = "---\nsingle_writer: true\n---\n\n# Notes\n";
 
-    fn add_observation(cat: &crate::librarian::catalog::Catalog, artifact_id: &str, text: &str) {
-        observations::insert(
-            cat,
-            &ObservationRow {
-                id: None,
-                artifact_id: artifact_id.into(),
-                text: text.into(),
-                source: None,
-                created_at: 1,
-            },
-        )
+    fn add_observation(cat: &OldFixture, artifact_id: &str, text: &str) {
+        cat.insert_observation(&ObservationRow {
+            artifact_id: artifact_id.into(),
+            text: text.into(),
+            source: None,
+            created_at: 1,
+        })
         .unwrap();
     }
 
-    fn add_link(cat: &crate::librarian::catalog::Catalog, src: &str, dst: &str, rel: &str) {
-        links::insert(
-            cat,
-            &LinkRow {
-                src_id: src.into(),
-                dst_id: dst.into(),
-                rel: rel.into(),
-                created_at: 1,
-            },
-        )
+    fn add_link(cat: &OldFixture, src: &str, dst: &str, rel: &str) {
+        cat.insert_link(&LinkRow {
+            src_id: src.into(),
+            dst_id: dst.into(),
+            rel: rel.into(),
+            created_at: 1,
+        })
         .unwrap();
     }
 
@@ -3172,7 +3147,7 @@ mod tests {
     /// that writes nothing, build) needs the second plan to be a fixed point.
     fn plan_commit_and_replan(
         files: &[(&str, &[u8])],
-        fill: impl Fn(&crate::librarian::catalog::Catalog, &Path),
+        fill: impl Fn(&OldFixture, &Path),
     ) -> (ExportPlan, ExportPlan) {
         let first = plan_of_files(files, &fill);
         let mut next: BTreeMap<String, Vec<u8>> = files
@@ -3319,9 +3294,7 @@ mod tests {
     /// `docs/n.md` (single-writer) whose text is the given one, which cites an id only history
     /// knows: the first plan writes it with the id rewritten, and the plan after the commit writes
     /// nothing.
-    fn assert_a_history_id_is_rewritten_once(
-        add_row: impl Fn(&crate::librarian::catalog::Catalog, &str),
-    ) {
+    fn assert_a_history_id_is_rewritten_once(add_row: impl Fn(&OldFixture, &str)) {
         use crate::librarian::derived::testkit::commit_files;
         let dir = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap();
@@ -4428,11 +4401,9 @@ mod tests {
                 Some("entries"),
             );
             if let Some(prompt) = second_prompt {
-                let mut row = crate::librarian::catalog::augmentation::get(cat, "d2")
-                    .unwrap()
-                    .unwrap();
+                let mut row = cat.get_augmentation("d2").unwrap().unwrap();
                 row.prompt = prompt.into();
-                crate::librarian::catalog::augmentation::upsert(cat, &row).unwrap();
+                cat.upsert_augmentation(&row).unwrap();
             }
         });
         let map =
