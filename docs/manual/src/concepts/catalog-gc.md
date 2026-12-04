@@ -24,7 +24,6 @@ The report carries a `catalog_health` block. Its keys:
 - `row_checks_scoped_by_project`, `entry_validity_scoped_by_project`,
   `cited_prefix_scoped_by_project` — findings scoped out of the report, by project;
 - `cross_root_cites_edges` — citations that cross the scope's boundary;
-- `audit` — the health of the audit trail;
 - `hint` — one sentence per condition a reader can act on.
 
 ## Repair

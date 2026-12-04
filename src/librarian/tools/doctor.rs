@@ -704,94 +704,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         .cloned()
         .unwrap_or_default();
 
-    // The audit trail still lives in the machine's catalog (E8-3 moves it), so its health is the
-    // one part of a report that takes the catalog lock, held only for this block.
-    let cat = ctx.catalog.lock();
-    let mut audit_health = crate::librarian::catalog::audit::health(&cat.conn)?;
-    // Task 6: scoped to the active project's repo root (main checkout for a linked worktree) —
-    // the destination `export` itself uses. A report has a current project: the call without one
-    // was refused above.
-    let Some(cp) = ctx.current_project.as_deref() else {
-        anyhow::bail!("internal: no current project after the no-project refusal");
-    };
-    let audit_repo_root = cp.main_root.as_deref().unwrap_or(&cp.git_root);
-    let pending =
-        crate::librarian::catalog::audit::shard::unexported_count(&cat.conn, audit_repo_root)?;
-    audit_health["host"] = json!(crate::librarian::catalog::audit::host::resolve_host_id(
-        &cat.conn
-    )?);
-    // Present only after a re-mint, so its ABSENCE is the ordinary state and carries no
-    // claim — a catalog transported before that check shipped is indistinguishable from a
-    // native one.
-    //
-    // **It reports the STRANDED ROWS, not merely the identity match, and that distinction is
-    // the whole reason this block is more than one line.** Once `resolve_host_id` re-mints,
-    // the identity is correct AND the export is complete by the watermark's own accounting —
-    // the watermark is per-repo and never rolls back, so every row already emitted under the
-    // foreign id stays counted as exported. A field that said only "the stored id matches
-    // this host" would therefore read clean while thousands of rows sit in another machine's
-    // shard with nothing owed by any counter. That is the fix hiding the symptom and leaving
-    // the loss, which is worse than the bug: the bug at least left a wrong-looking filename
-    // in `git status`. Raised by sessionId cda3afe5-17b8-4863-9f4c-9fe4eadbc17b, who wrote
-    // the original report.
-    if let Some(prev) = crate::librarian::catalog::audit::host::previous_host_id(&cat.conn)? {
-        audit_health["host_previous"] = json!(prev);
-        let mut stranded_files: Vec<Value> = Vec::new();
-        let mut stranded_rows = 0usize;
-        let dir = crate::librarian::catalog::audit::host::audit_dir(audit_repo_root);
-        if let Ok(entries) = std::fs::read_dir(&dir) {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                let Some((shard_host, _month)) =
-                    crate::librarian::catalog::audit::host::parse_shard_file_name(&name)
-                else {
-                    continue;
-                };
-                if shard_host != prev {
-                    continue;
-                }
-                // Line count, not a parse: a stranded-row COUNT is what an operator
-                // acts on, and a malformed line is still a stranded line. Through the read
-                // door: the shard directory is committed, so a repository can ship a link
-                // there, and a count of a file outside it is not this repository's.
-                let rows =
-                    crate::librarian::read_door::ReadDoor::new(vec![audit_repo_root.to_path_buf()])
-                        .text(&entry.path())
-                        .map(|s| s.lines().filter(|l| !l.trim().is_empty()).count())
-                        .unwrap_or(0);
-                stranded_rows += rows;
-                stranded_files.push(json!({ "file": name, "rows": rows }));
-            }
-        }
-        audit_health["host_previous_stranded_rows"] = json!(stranded_rows);
-        audit_health["host_previous_shards"] = json!(stranded_files);
-        audit_health["host_previous_hint"] = json!(format!(
-            "this catalog previously carried `{prev}`, minted on another machine. \
-             {stranded_rows} row(s) sit in that host's shard(s) under its identity, and \
-             `unexported_rows` will NOT count them — the per-repo export watermark already \
-             passed them and does not roll back, so by every other number here the export is \
-             complete. Re-emitting them under this host's id requires deliberately rolling \
-             that watermark back; nothing does it automatically. Session attribution survives \
-             regardless: audit rows carry `actor`, which is a sessionId, so WHO wrote a row \
-             is recoverable even where WHICH MACHINE is not."
-        ));
-    }
-    audit_health["unexported_rows"] = json!(pending);
-    if pending > 0 {
-        // Reworded, not filtered (cheap fix, task-6 round-3 review):
-        // `pending` still includes commits/churn rows, which can never
-        // appear in a shard line (export always skips them) and are the
-        // large majority of a fresh trail's count — "not in a committed
-        // shard" read as a claim about every one of those rows, when most
-        // will never be shard material at all. "still to process" makes no
-        // claim about which rows would actually produce a line.
-        audit_health["hint"] = json!(format!(
-            "{pending} audit rows are still to process for export (most rows are skip-only bookkeeping — commits already live in git, reindex churn is never audited — so this is not a count of rows a shard is missing) — run librarian(action=\"audit_log\", export=true) and commit .codescout/audit/. A shard is a replica: it is only as fresh as its last export."
-        ));
-    }
-
-    drop(cat);
-
     // BOTH summary numbers are taken from the same list, so they
     // describe the same set and `total == by_check.values().sum()` holds by
     // construction — asserted by `summary_total_partitions_by_check`.
@@ -1012,7 +924,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         "open_bug_source_citations".to_string(),
         open_bug_source_citations,
     );
-    catalog_health.insert("audit".to_string(), audit_health);
     catalog_health.insert("hint".to_string(), json!(health_hint));
 
     let mut report = json!({
@@ -5368,31 +5279,34 @@ mod tests {
         assert_eq!(explicit["scope"]["applied"], "repo");
     }
 
-    #[tokio::test]
-    async fn the_audit_block_names_the_host_and_the_unexported_delta() {
+    /// R3 (E8-3): a report takes no catalog lock and carries no `audit` block. The test holds the
+    /// catalog lock for the whole call, which runs on its own thread: a report that took the lock
+    /// would block until the timeout.
+    #[test]
+    fn a_report_takes_no_catalog_lock_and_has_no_audit_block() {
         let tmp = tempfile::tempdir().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_artifact(
-            &cat,
-            "1111111111111111",
-            &tmp.path().join("a.md").to_string_lossy(),
-        );
-        // Task 6: `unexported_count` is now scoped to the current project's
-        // repo root — without one, the seeded row's own insert audit row has
-        // nothing to be counted against (no scope means no pending count).
-        // Root the
-        // fixture at the seeded artifact's own parent directory so it
-        // resolves as this repo's row, same as `ctx_rooted_at` elsewhere in
-        // this module.
-        let ctx = checkout_ctx(cat, tmp.path());
-        let v = call(&ctx, json!({})).await.unwrap();
-        let audit = &v["catalog_health"]["audit"];
-        assert!(audit["host"].is_string(), "{audit}");
-        assert!(audit["unexported_rows"].is_number(), "{audit}");
-        assert!(
-            audit["hint"].as_str().unwrap().contains("export"),
-            "an unexported delta a reader cannot act on is decoration: {audit}"
-        );
+        let ctx = checkout_ctx(Catalog::open_in_memory().unwrap(), tmp.path());
+        let catalog = ctx.catalog.clone();
+        let held = catalog.lock();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let out = rt
+                .block_on(call(&ctx, json!({})))
+                .map_err(|e| format!("{e:#}"));
+            let _ = tx.send(out);
+        });
+        let got = rx.recv_timeout(std::time::Duration::from_secs(60));
+        drop(held);
+        worker.join().unwrap();
+        let v = got
+            .expect("doctor blocked on the held catalog lock")
+            .unwrap();
+        assert!(v["catalog_health"].is_object(), "{v}");
+        assert!(v["catalog_health"].get("audit").is_none(), "{v}");
     }
 
     /// The umbrella guard `resolve_scope` applies to an explicit `all` — confirmed

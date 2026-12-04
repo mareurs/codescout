@@ -2,8 +2,8 @@
 //!
 //! The door runs the MCP tool's own `call` on the context [`open_ctx`] builds, so a caller outside
 //! an MCP session (a shell script, a Python script) gets every action of the tool with the guards
-//! that live in the tool: `refuse_dry_run`, the `doc.<action>` audit-verb stamp, the argument
-//! validation. It adds only what a one-shot process needs around the tool: the parameter aliases
+//! that live in the tool: `refuse_dry_run` and the argument validation. It adds only what a
+//! one-shot process needs around the tool: the parameter aliases
 //! the MCP dispatcher applies, and the project write lock for a call the server would also treat
 //! as a write.
 //!

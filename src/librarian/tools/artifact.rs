@@ -455,12 +455,11 @@ impl Tool for Artifact {
         if is_unknown_action(action) {
             return Err(unknown_action_error(action));
         }
-        // Before anything is stamped or dispatched: a refused call must leave no trace.
+        // Before anything is dispatched: a refused call must leave no trace.
         refuse_dry_run(action, &args)?;
         // A derived-read action that names a document in its `id`/`src_id`/`dst_id` is refused
         // here when there is no index to read (no project, or a checkout that has not opted in);
-        // the verb resolves a key itself. Before the audit stamp, so a refused call leaves no
-        // trace; the catalog lock is not held past it.
+        // the verb resolves a key itself.
         super::doc_ref::refuse_read_with_no_index(ctx, &args)?;
         // E6b-R22, R27: every document write of an opted-in checkout holds the checkout write lock
         // of its git root for the rest of the call, after the route's project lock and before the
@@ -482,11 +481,6 @@ impl Tool for Artifact {
         } else {
             None
         };
-        // Best-effort: identity enrichment must never fail a tool call; a failed
-        // stamp degrades the row to verb=NULL, which audit_log surfaces honestly.
-        if let Err(e) = ctx.catalog.lock().set_audit_verb(&format!("doc.{action}")) {
-            tracing::warn!("audit verb stamp failed: {e}");
-        }
         match action {
             "find" => super::find::call(ctx, args).await,
             "get" => super::get::call(ctx, args).await,
@@ -916,22 +910,6 @@ pub(crate) mod tests {
                 && !msg.contains("does not exist"),
             "{args} must name the parameter, say nothing was run and say resend without it, got: {msg}"
         );
-    }
-
-    #[tokio::test]
-    async fn dispatch_stamps_the_audit_verb() {
-        let ctx = mk_ctx();
-        // find is read-only; the stamp happens at dispatch regardless of verb kind
-        let _ = Artifact
-            .call(&ctx, serde_json::json!({"action": "find"}))
-            .await;
-        let verb: Option<String> = ctx
-            .catalog
-            .lock()
-            .conn
-            .query_row("SELECT verb FROM audit_ctx", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(verb.as_deref(), Some("doc.find"));
     }
 
     #[tokio::test]

@@ -22,33 +22,6 @@ struct Args {
     scope: Option<super::scope::Scope>,
 }
 
-// Ruling 1/2 (Task 4 brief): `ctx.project_root()` does not exist — `project_root()`
-// lives on the *agent* and is async. Duplicated from gather.rs:294 rather than made
-// `pub` mid-run. A shard is a per-REPO committed artifact, so export runs once
-// against the current project's root, never once per reindex target.
-//
-// Task 6: `abs_path` is a sub-project inside a repo (e.g. a monorepo member),
-// never the export destination — `.codescout/audit/` belongs at the repo
-// root so every sub-project's shard lands in the one place `read_shards`
-// looks. Use `main_root` (linked worktree → its main checkout) or else
-// `git_root`, and drop the `ctx.workspace.roots.first()` fallback entirely:
-// guessing an unrelated configured root is worse than skipping export this
-// call, which is what `None` now means to every caller.
-//
-// KNOWN GAP (Important 4, task-6 review) — same helper, same limitation as
-// audit_log.rs's copy: `main_root` assumes a linked worktree lives UNDER its
-// main checkout, which is this repo's convention, not a git guarantee.
-// `git worktree add ../elsewhere` breaks it — `/elsewhere`'s own rows then
-// attribute outside whatever `repo_root` this function returns, land in
-// `ExportReport::foreign` on every export, and are never claimed by any
-// export call this codebase issues. Documented, not handled — see the fuller
-// note on audit_log.rs's `project_root()`.
-fn project_root(ctx: &ToolContext) -> Option<std::path::PathBuf> {
-    ctx.current_project
-        .as_ref()
-        .map(|cp| cp.main_root.clone().unwrap_or_else(|| cp.git_root.clone()))
-}
-
 /// Per target of a reindex: its name and whether it has no git repository, when the target's
 /// checkout has not opted in (or has no repository to opt in); `None` for an opted-in target and
 /// for a checkout whose opt-in git cannot read (the derived phase names the cause).
@@ -107,10 +80,9 @@ fn reindex_refusal(
     ))
 }
 
-/// `reindex`: fill the derived index of the checkouts that have opted in, and export the audit
-/// shard. Per call: resolve the targets, refuse when none has opted in, run the derived phase when
-/// an embedder and a derived store are configured, and export the audit shard. Nothing is written
-/// to the old catalog's documents or commits.
+/// `reindex`: fill the derived index of the checkouts that have opted in. Per call: resolve the
+/// targets, refuse when none has opted in, and run the derived phase when an embedder and a derived
+/// store are configured. Nothing is written to the old catalog.
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     use super::scope::Scope;
 
@@ -231,43 +203,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         _ => None,
     };
 
-    // Fold-in, best effort: an export failure must never fail a reindex. The
-    // envelope reports it so a silently-never-exporting machine is visible
-    // (a committed replica that quietly stops updating is the IC-13 this
-    // whole phase exists to avoid). Ruling 2: export runs once against the
-    // CURRENT PROJECT's root, never once per reindex target — a shard is a
-    // per-repo committed artifact, and `targets` may span several repos.
-    //
-    // Ruling 18 (task-6 round-3 review): gated on the DESTINATION repo's own
-    // `.gitattributes` opt-in — writing `.codescout/audit/*.jsonl` into a repo
-    // that has not declared `merge=union` for it turns the next branch merge
-    // into a plain-text conflict instead of a clean union. A manual
-    // `export=true` call (audit_log.rs) is a deliberate, individually-reviewed
-    // action and stays ungated; this automatic every-reindex path is exactly
-    // the one where nobody is watching each write, so it is the one that
-    // needs the check.
-    let audit_export = match project_root(ctx) {
-        Some(root)
-            if crate::librarian::catalog::audit::shard::gitattributes_declares_shard_union(
-                &root,
-            ) =>
-        {
-            match crate::librarian::catalog::audit::shard::export(&ctx.catalog.lock().conn, &root) {
-                Ok(r) => json!({"exported": r.exported, "through_seq": r.through_seq}),
-                Err(e) => {
-                    tracing::warn!("audit shard export failed: {e}");
-                    json!({"error": e.to_string()})
-                }
-            }
-        }
-        Some(_) => json!({
-            "skipped": "repo has not opted in — .gitattributes lacks `.codescout/audit/*.jsonl merge=union` (Ruling 18)"
-        }),
-        None => json!({"skipped": "no current project"}),
-    };
-
     let mut out = json!({
-        "audit_export": audit_export,
         "scope": match effective_scope {
             Scope::Project => "project",
             Scope::Repo => "repo",
@@ -347,24 +283,14 @@ mod tests {
         );
     }
 
-    // Task 6, required test 5/6: the reindex fold-in export must target the
-    // current project's git_root (via `project_root`), never its `abs_path`
-    // when the current project is a sub-project inside a larger repo.
-    // Mutation this catches: reverting `project_root` to read `cp.abs_path`
-    // (or to fall back to `ctx.workspace.roots.first()`) instead of
-    // `cp.main_root.unwrap_or(cp.git_root)` — the shard directory would then
-    // land at `root/p1/.codescout/audit` instead of `root/.codescout/audit`,
-    // and a later reindex of a sibling sub-project would never find it.
+    /// A reindex writes no audit shard and its answer has no `audit_export` key, even in a repo that
+    /// declares the shard's `merge=union` rule and whose old catalog holds a row the trail recorded.
     #[tokio::test]
-    async fn audit_export_targets_the_repo_root_not_the_sub_projects_abs_path() {
+    async fn a_reindex_exports_no_audit_shard() {
         let tmp = TempDir::new().unwrap();
         let root = tmp.path();
         std::fs::create_dir_all(root.join("p1/docs")).unwrap();
         std::fs::write(root.join("p1/docs/a.md"), "# A\n").unwrap();
-        // Ruling 18 (task-6 round-3 review): the fold-in export is gated on the
-        // destination repo's own opt-in — without this file the call would be
-        // skipped entirely and `exported` would stay 0 regardless of whether
-        // `project_root` resolves correctly, defeating this test's own point.
         std::fs::write(
             root.join(".gitattributes"),
             ".codescout/audit/*.jsonl merge=union\n",
@@ -372,7 +298,6 @@ mod tests {
         .unwrap();
 
         let ctx = mk_ctx_with_project(root.to_path_buf(), "p1");
-        // An old-catalog row the audit trail records (the reindex writes none itself).
         crate::librarian::catalog::artifact::insert_new(
             &ctx.catalog.lock(),
             &indexed_row(&std::fs::canonicalize(root).unwrap(), "p1/docs/a.md"),
@@ -381,49 +306,10 @@ mod tests {
 
         let v = call(&ctx, json!({})).await.unwrap();
 
-        let exported = v["audit_export"]["exported"].as_u64().unwrap_or(0);
-        assert!(exported >= 1, "{v}");
-        assert!(
-            root.join(".codescout").join("audit").is_dir(),
-            "the shard must land at the git root"
-        );
-        assert!(
-            !root.join("p1").join(".codescout").join("audit").exists(),
-            "export must never use the sub-project's abs_path as its destination"
-        );
-    }
-
-    // Ruling 18 (task-6 round-3 review): the automatic fold-in export must NOT
-    // write into a repo that has not declared `merge=union` for the shard
-    // path — writing anyway would arm the very branch-merge conflict the
-    // attribute exists to prevent, in the one path (automatic, every-reindex)
-    // where nobody reviews the individual write. Mutation this catches:
-    // dropping the `gitattributes_declares_shard_union` guard from the
-    // `Some(root)` match arm — this test's directory would then gain a
-    // `.codescout/audit/` the same way the opted-in sibling test does.
-    #[tokio::test]
-    async fn audit_export_is_skipped_when_the_repo_has_not_opted_in_via_gitattributes() {
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.path();
-        std::fs::create_dir_all(root.join("p1/docs")).unwrap();
-        std::fs::write(root.join("p1/docs/a.md"), "# A\n").unwrap();
-        // Deliberately no `.gitattributes` at all.
-
-        let ctx = mk_ctx_with_project(root.to_path_buf(), "p1");
-        crate::librarian::catalog::artifact::insert_new(
-            &ctx.catalog.lock(),
-            &indexed_row(&std::fs::canonicalize(root).unwrap(), "p1/docs/a.md"),
-        )
-        .unwrap();
-        let v = call(&ctx, json!({})).await.unwrap();
-
-        assert!(
-            v["audit_export"]["skipped"].is_string(),
-            "must report a skip, not attempt the export: {v}"
-        );
+        assert!(v.get("audit_export").is_none(), "{v}");
         assert!(
             !root.join(".codescout").join("audit").exists(),
-            "no shard directory may be created for a repo that has not opted in"
+            "a reindex writes no shard directory"
         );
     }
 

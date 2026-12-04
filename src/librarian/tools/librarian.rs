@@ -6,20 +6,6 @@ use super::{Tool, ToolContext};
 
 pub struct Librarian;
 
-/// Stamps `librarian.<action>` into `audit_ctx`, so the rows the call writes carry their verb. The
-/// one owner of the verb format: `Librarian::call` stamps over MCP, and a CLI command that calls a
-/// tool function directly stamps from its own seam (not inside the tool, which also runs inside
-/// other stamped calls). Best-effort: a failure leaves the rows with a NULL verb and logs a warning.
-pub(crate) fn stamp_audit_verb(ctx: &ToolContext, action: &str) {
-    if let Err(e) = ctx
-        .catalog
-        .lock()
-        .set_audit_verb(&format!("librarian.{action}"))
-    {
-        tracing::warn!("audit verb stamp failed: {e}");
-    }
-}
-
 /// The actions `librarian` accepts, read once from its own schema enum. Every one is also
 /// advertised: unlike `doc`, `librarian` hides no action.
 /// See [`super::schema_actions`] for why the enum is the source.
@@ -138,9 +124,6 @@ impl Tool for Librarian {
         if is_unknown_action(action) {
             return Err(super::unknown_action_error(action, callable_actions()));
         }
-        // Best-effort: identity enrichment must never fail a tool call; a failed
-        // stamp degrades the row to verb=NULL, which audit_log surfaces honestly.
-        stamp_audit_verb(ctx, action);
         // Computed before dispatch consumes `args`. A key the schema does not declare is
         // dropped by every action, so the caller must be told or `path="<one file>"` looks
         // like a file-scoped run. docs/issues/2026-10-30-librarian-reindex-link-scan-and-audit-doc-refs-accept-a-path-argument-and-run-project-wide-without-saying-so.md
@@ -503,21 +486,6 @@ mod tests {
         assert!(v["archetypes"].is_array());
     }
 
-    #[tokio::test]
-    async fn dispatch_stamps_the_audit_verb() {
-        let ctx = mk_ctx();
-        // tracker_design is read-only; the stamp happens at dispatch regardless of verb kind
-        let _ = Librarian
-            .call(&ctx, serde_json::json!({"action": "tracker_design"}))
-            .await;
-        let verb: Option<String> = ctx
-            .catalog
-            .lock()
-            .conn
-            .query_row("SELECT verb FROM audit_ctx", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(verb.as_deref(), Some("librarian.tracker_design"));
-    }
     /// BUG 048fc80383fc1a75: `path="<one file>"` is not a `librarian` parameter. The three
     /// actions ran project-wide and the response never said the key was dropped.
     #[tokio::test]

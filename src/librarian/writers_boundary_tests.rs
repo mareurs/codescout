@@ -1,8 +1,9 @@
 //! The live writers of the librarian (E8-1a) and the doctor's population and scope (E8-2) touch
-//! no old-catalog row.
+//! no old-catalog row, and no code outside the old catalog's audit trail names that trail (E8-3).
 //!
 //! The code of each file in `WRITERS` and `DOCTOR_READERS` outside `#[cfg(test)]` modules may not
-//! name any token of `FORBIDDEN`.
+//! name any token of `FORBIDDEN`. No file under `src/` outside `AUDIT_TRAIL_HOLDERS`, test modules
+//! included, may name a token of `AUDIT_TRAIL`.
 
 use std::path::Path;
 
@@ -130,6 +131,74 @@ fn assert_no_old_catalog(rels: &[&str]) {
 #[test]
 fn the_live_writers_touch_no_old_catalog() {
     assert_no_old_catalog(WRITERS);
+}
+
+/// The names of the old catalog's audit trail (E8-3 T1): the verb stamp, the stamp table, and the
+/// trail's module and shard export.
+const AUDIT_TRAIL: &[&str] = &[
+    "set_audit_verb",
+    "stamp_audit_verb",
+    "audit_ctx",
+    "audit::shard",
+    "shard::export",
+    "catalog::audit",
+];
+
+/// The files under `src/` that may still name the trail: the trail itself, its one reader
+/// (`audit_log`), the catalog that installs it, a migration test, and this file.
+const AUDIT_TRAIL_HOLDERS: &[&str] = &[
+    "src/librarian/catalog/audit/",
+    "src/librarian/tools/audit_log.rs",
+    "src/librarian/catalog/mod.rs",
+    "src/librarian/catalog/migrate_v6.rs",
+    "src/librarian/writers_boundary_tests.rs",
+];
+
+/// Every file under `dir`, recursively.
+fn files_under(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    let entries =
+        std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{} cannot be read: {e}", dir.display()));
+    for entry in entries {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files_under(&path, out);
+        } else {
+            out.push(path);
+        }
+    }
+}
+
+/// No code outside the trail's holders, test modules included, names the audit trail: no verb
+/// stamp, no shard export, no `catalog::audit` path.
+#[test]
+fn the_live_code_names_no_audit_trail() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    files_under(&root.join("src"), &mut files);
+    let mut found = Vec::new();
+    for file in files {
+        let rel = file
+            .strip_prefix(root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        if AUDIT_TRAIL_HOLDERS.iter().any(|h| rel.starts_with(h)) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        for token in AUDIT_TRAIL {
+            if text.contains(token) {
+                found.push(format!("{rel}: `{token}`"));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "code outside the audit trail names it:\n{}",
+        found.join("\n")
+    );
 }
 
 #[test]

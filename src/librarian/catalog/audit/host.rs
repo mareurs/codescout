@@ -315,6 +315,8 @@ fn resolve_host_id_for(conn: &Connection, candidate: &str) -> Result<String> {
 /// Exists so the re-mint has a reader. `doctor` surfaces it as
 /// `audit_health.host_previous`, which is the query a person triaging a mixed shard actually
 /// runs — days after the `tracing::warn!` scrolled past in someone else's terminal.
+// No reader outside its tests since E8-3 T1; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 pub(crate) fn previous_host_id(conn: &Connection) -> Result<Option<String>> {
     Ok(previous_host_ids(conn)?.into_iter().next())
 }

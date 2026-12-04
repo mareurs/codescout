@@ -380,6 +380,8 @@ fn attribute(
 /// rescanned, re-preparing the same handful of queries per row, on every
 /// `doctor` invocation. Worth a prepared-statement pass if this ever shows
 /// up in a profile; not done here.
+// No reader outside its tests since E8-3 T1; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 pub(crate) fn unexported_count(conn: &Connection, repo_root: &Path) -> Result<i64> {
     let w = written_through(conn, repo_root)?;
     let mut stmt = conn.prepare(
@@ -425,6 +427,8 @@ pub(crate) fn unexported_count(conn: &Connection, repo_root: &Path) -> Result<i6
 /// same line (e.g. `.codescout/audit/*.jsonl merge=union -diff` still counts).
 /// A missing or unreadable `.gitattributes` is treated as "not opted in", not
 /// as an error — most repos simply have not adopted `.codescout/audit/` yet.
+// No reader outside its tests since E8-3 T1; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 pub(crate) fn gitattributes_declares_shard_union(repo_root: &Path) -> bool {
     // Through the read door: a `.gitattributes` that resolves outside the repository is refused.
     // `text_for_write` also refuses ANY leaf link, an in-repo one too: git never honours a
@@ -993,7 +997,9 @@ mod tests {
         // collapsing to `None` (re-review, task-2 round 2). Stamp a verb and
         // perform a column-changing UPDATE (not a pure-churn one) to get a row
         // with both fields genuinely populated, and assert against THAT row.
-        cat.set_audit_verb("artifact.update").unwrap();
+        cat.conn
+            .execute("UPDATE audit_ctx SET verb = ?1", ["artifact.update"])
+            .unwrap();
         cat.conn
             .execute("UPDATE artifact SET status='archived' WHERE id='a1'", [])
             .unwrap();

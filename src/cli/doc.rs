@@ -189,8 +189,8 @@ fn build_find_tool_args(args: &FindArgs) -> Result<Value> {
 }
 
 /// Run one `doc` action as the door runs it (`call doc`): the usage row (`_door.via` is
-/// `doc-verb`), the write lock for a write, the audit verb `doc.<action>` and the door's guide all
-/// come from [`crate::cli::call::run_recorded`]. `tool_args` is the argument object without
+/// `doc-verb`), the write lock for a write and the door's guide all come from
+/// [`crate::cli::call::run_recorded`]. `tool_args` is the argument object without
 /// `action`.
 async fn through_the_door(
     ctx: &crate::librarian::tools::ToolContext,
@@ -538,8 +538,7 @@ fn build_create_tool_args(args: &CreateArgs) -> Result<Value> {
 }
 
 /// Run `doc(action=<action>)` through the dispatcher the MCP tool and the door use, so the CLI
-/// verbs get what only `Artifact::call` gives: the read door (`refuse_read_with_no_index`), the
-/// `doc.<action>` audit stamp (after the door, so a refused call leaves no row). One
+/// verbs get what only `Artifact::call` gives: the read door (`refuse_read_with_no_index`). One
 /// operation, one path, from any door. `doc get`,
 /// `find`, `create` and `update` reach the same dispatcher by the door's recorded path instead
 /// ([`through_the_door`]), which adds the usage row, the write lock and the guide.
@@ -731,8 +730,7 @@ pub(crate) async fn run_move(args: MoveArgs) -> Result<()> {
 }
 
 /// The write itself, after the lock: `doc(action="move")` through the dispatcher
-/// ([`via_artifact`]). A seam so a test can run it against an in-memory catalog (`run_move` opens
-/// an on-disk one).
+/// ([`via_artifact`]).
 async fn move_call(ctx: &crate::librarian::tools::ToolContext, tool_args: Value) -> Result<Value> {
     via_artifact(ctx, "move", tool_args).await
 }
@@ -774,8 +772,7 @@ pub(crate) async fn run_link(args: LinkArgs) -> Result<()> {
 }
 
 /// The write itself, after the lock: `doc(action="link")` through the dispatcher
-/// ([`via_artifact`]). A seam so a test can run it against an in-memory catalog (`run_link` opens
-/// an on-disk one).
+/// ([`via_artifact`]).
 async fn link_call(ctx: &crate::librarian::tools::ToolContext, tool_args: Value) -> Result<Value> {
     via_artifact(ctx, "link", tool_args).await
 }
@@ -783,27 +780,6 @@ async fn link_call(ctx: &crate::librarian::tools::ToolContext, tool_args: Value)
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // The CLI verbs go through `Artifact::call` (`src/librarian/tools/artifact.rs`): `get`,
-    // `find`, `create` and `update` by `through_the_door` (the door's recorded path), the others by
-    // `via_artifact`. It stamps `doc.<action>` into `audit_ctx` before dispatch (and after
-    // `refuse_read_with_no_index`, so a refused read leaves no stamp). A CLI write recorded with a
-    // NULL verb
-    // would be the same operation under no name from the CLI and `doc.create` from the MCP tool
-    // and the door. The exact VALUE is the assertion, not non-nullness: it must equal what
-    // `Artifact::call` stamps for the action.
-    // `docs/issues/archive/2026-11-17-cli-doc-verbs-skip-the-audit-verb-stamp-that-the-mcp-doc-tool-sets.md`
-    //
-    // The target does not need to exist: the stamp lands at dispatch, before the tool looks
-    // anything up (a read with no project, or no index to read, is refused first and leaves no
-    // stamp), so a failure below it does not hide the bug.
-    fn audit_ctx_verb(ctx: &crate::librarian::tools::ToolContext) -> Option<String> {
-        ctx.catalog
-            .lock()
-            .conn
-            .query_row("SELECT verb FROM audit_ctx", [], |r| r.get(0))
-            .unwrap()
-    }
 
     fn mk_ctx() -> crate::librarian::tools::ToolContext {
         let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
@@ -820,24 +796,6 @@ mod tests {
             &[],
         );
         (tmp, ctx)
-    }
-    /// A context over an in-memory catalog that has a project (a write verb takes the project's
-    /// write lock, which needs one). The directory lives as long as the returned guard.
-    fn mk_project_ctx() -> (tempfile::TempDir, crate::librarian::tools::ToolContext) {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join(".git")).unwrap();
-        let root = dir.path().canonicalize().unwrap();
-        let project = std::sync::Arc::new(crate::librarian::current_project::CurrentProject {
-            abs_path: root.clone(),
-            git_root: root,
-            main_root: None,
-            umbrella: None,
-        });
-        let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
-        let ctx = crate::librarian::tools::TestToolContextBuilder::new(cat)
-            .with_current_project(project)
-            .build();
-        (dir, ctx)
     }
 
     #[test]
@@ -948,109 +906,9 @@ mod tests {
         assert!(!text.ends_with("\n\n"), "{text:?}");
     }
 
-    /// [`through_the_door`] in a private state: no session id (the process's
-    /// `CLAUDE_CODE_SESSION_ID` is not read) and a guide ledger under the scratch directory, so a
-    /// test neither tags a row with the live session nor marks guide sections served for it. The
-    /// scratch project has no `usage.db`, so no row is written at all.
-    async fn private_door(
-        dir: &tempfile::TempDir,
-        ctx: &crate::librarian::tools::ToolContext,
-        action: &str,
-        tool_args: Value,
-    ) -> Result<Value> {
-        crate::cli::call::run_recorded_in(
-            ctx,
-            "doc",
-            door_input(action, tool_args),
-            "doc-verb",
-            None,
-            Some(dir.path().join("guide_hints")),
-        )
-        .await
-    }
-
-    #[tokio::test]
-    async fn create_stamps_the_same_audit_verb_as_the_mcp_path() {
-        let (dir, ctx) = mk_project_ctx();
-        assert_eq!(audit_ctx_verb(&ctx), None, "control: nothing stamped yet");
-        let _ = private_door(
-            &dir,
-            &ctx,
-            "create",
-            json!({"kind": "note", "title": "t", "rel_path": "docs/t.md", "body": ""}),
-        )
-        .await;
-        assert_eq!(audit_ctx_verb(&ctx).as_deref(), Some("doc.create"));
-    }
-
-    #[tokio::test]
-    async fn update_stamps_the_same_audit_verb_as_the_mcp_path() {
-        let (dir, ctx) = mk_project_ctx();
-        assert_eq!(audit_ctx_verb(&ctx), None, "control: nothing stamped yet");
-        // A 16-hex id that names nothing: it is not a key, so the door does not refuse it before
-        // the stamp (a refused key leaves no trace by design), and the update fails below it.
-        let _ = private_door(
-            &dir,
-            &ctx,
-            "update",
-            json!({"id": "0123456789abcdef", "patch": {"status": "done"}}),
-        )
-        .await;
-        assert_eq!(audit_ctx_verb(&ctx).as_deref(), Some("doc.update"));
-    }
-
-    #[tokio::test]
-    async fn move_stamps_the_same_audit_verb_as_the_mcp_path() {
-        let ctx = mk_ctx();
-        assert_eq!(audit_ctx_verb(&ctx), None, "control: nothing stamped yet");
-        let _ = move_call(
-            &ctx,
-            json!({"id": "0123456789abcdef", "new_rel_path": "docs/moved.md"}),
-        )
-        .await;
-        assert_eq!(audit_ctx_verb(&ctx).as_deref(), Some("doc.move"));
-    }
-
-    #[tokio::test]
-    async fn link_stamps_the_same_audit_verb_as_the_mcp_path() {
-        let ctx = mk_ctx();
-        assert_eq!(audit_ctx_verb(&ctx), None, "control: nothing stamped yet");
-        let _ = link_call(
-            &ctx,
-            json!({"src_id": "0123456789abcdef", "dst_id": "fedcba9876543210", "rel": "supersedes"}),
-        )
-        .await;
-        assert_eq!(audit_ctx_verb(&ctx).as_deref(), Some("doc.link"));
-    }
-    // The dispatcher stamps AFTER `refuse_read_with_no_index`, so a read it refuses leaves
-    // `audit_ctx` untouched, as on the MCP path. The `mk_ctx` ctx has no active project, so every
-    // key is refused ("no active project"). One call per verb whose key the door resolves (`get`,
-    // `event_list`): the writers (`update`, `move`, `link`, `event_create`, `augment`, ...) leave
-    // their keys to the verb, which resolves them over the derived index. The stamp is shared
-    // state, so each starts from a fresh ctx.
-    #[tokio::test]
-    #[ignore = "bug 2026-11-29-a-read-verb-resolves-or-classifies-its-key-after-the-audit: a refused key stamps `doc.get`"]
-    async fn a_refused_key_leaves_no_audit_stamp_on_the_cli() {
-        let refused = |what: &'static str, out: Result<Value>, ctx: &_| {
-            let err = out.expect_err(what);
-            assert!(
-                format!("{err:#}").contains("has the key `conventions`"),
-                "{what}: the refusal is the resolver's; got: {err:#}"
-            );
-            assert_eq!(audit_ctx_verb(ctx), None, "{what}: a refused key stamped");
-        };
-        let (_tmp, ctx) = mk_derived_ctx();
-        let out = via_artifact(&ctx, "get", json!({"id": "conventions"})).await;
-        refused("get", out, &ctx);
-        let (_tmp, ctx) = mk_derived_ctx();
-        let out = via_artifact(&ctx, "event_list", json!({"id": "conventions"})).await;
-        refused("event_list", out, &ctx);
-    }
-
     // `doc event list --id x`: text that is not a key is refused with the dispatcher's own text,
     // which names the field and says what is accepted.
     #[tokio::test]
-    #[ignore = "bug 2026-11-29-a-read-verb-resolves-or-classifies-its-key-after-the-audit: a refused input stamps `doc.event_list`"]
     async fn input_that_is_neither_hex_nor_a_key_is_refused_with_the_resolve_text() {
         let (_tmp, ctx) = mk_derived_ctx();
         let err = via_artifact(&ctx, "event_list", json!({"id": "docs/x.md"}))
@@ -1061,7 +919,6 @@ mod tests {
             msg.contains("`id`") && msg.contains("which is not a document key"),
             "got: {msg}"
         );
-        assert_eq!(audit_ctx_verb(&ctx), None, "a refused input stamped");
     }
 
     // `via_artifact` is the CLI's one door to the dispatcher: an input that is not an object has
@@ -1076,14 +933,13 @@ mod tests {
     }
 
     // The actions are spelled as literals here and at each `via_artifact` call. Nothing else ties
-    // them to `Artifact::call`'s action names, so a rename there (`move` → `mv`) would leave the
-    // tests above green while the CLI and the MCP tool drifted apart (an unknown action fails
-    // only when that verb runs). This asserts each action the CLI sends through the dispatcher
+    // them to `Artifact::call`'s action names, so a rename there (`move` → `mv`) would let the CLI
+    // and the MCP tool drift apart (an unknown action fails only when that verb runs). This asserts each action the CLI sends through the dispatcher
     // is one `doc` still accepts, read from the full callable schema enum `Artifact::call`
     // dispatches on (the MCP-advertised list is shorter: `graph`, `state_at`, `link`,
     // `event_list` and `augment` are callable but not listed).
     #[test]
-    fn every_action_the_cli_stamps_is_a_doc_action() {
+    fn every_action_the_cli_sends_is_a_doc_action() {
         let callable = crate::librarian::tools::artifact::callable_actions();
         for action in [
             "find",

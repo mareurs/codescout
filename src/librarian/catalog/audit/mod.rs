@@ -497,6 +497,8 @@ pub(crate) fn prune_before(conn: &Connection, before_ms: i64) -> Result<usize> {
 /// `largest_payload_bytes` is what makes that concentration visible at all — a
 /// total alone reads as uniform growth. `CAST(payload AS BLOB)` because
 /// `length()` on TEXT counts CHARACTERS, not bytes (memory catalog-sql-hazards).
+// No reader outside its tests since E8-3 T1; E8-3 T3 deletes `catalog/audit/`.
+#[allow(dead_code)]
 pub(crate) fn health(conn: &Connection) -> Result<serde_json::Value> {
     let (rows, min_ms, max_ms, unknown, bytes, largest): (
         i64,
@@ -844,9 +846,11 @@ mod tests {
     }
 
     #[test]
-    fn set_audit_verb_reaches_subsequent_rows() {
+    fn the_session_verb_reaches_subsequent_rows() {
         let cat = Catalog::open_in_memory().unwrap();
-        cat.set_audit_verb("artifact.update").unwrap();
+        cat.conn
+            .execute("UPDATE audit_ctx SET verb = ?1", ["artifact.update"])
+            .unwrap();
         seed(&cat, "v1");
         let verb: Option<String> = cat
             .conn

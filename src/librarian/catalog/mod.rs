@@ -833,15 +833,6 @@ impl Catalog {
             .context("installing audit session")?;
         Ok(Self::from_conn(conn))
     }
-
-    /// Best-effort verb tag for subsequent audit rows on this connection.
-    /// The verb persists until the next stamp — it means "last dispatched verb",
-    /// not "verb of this exact statement"; audit_log documents this.
-    pub fn set_audit_verb(&self, verb: &str) -> rusqlite::Result<()> {
-        self.conn
-            .execute("UPDATE audit_ctx SET verb = ?1", [verb])
-            .map(|_| ())
-    }
 }
 
 #[cfg(test)]

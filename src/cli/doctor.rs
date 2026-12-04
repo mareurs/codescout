@@ -155,13 +155,11 @@ pub async fn run(args: DoctorArgs) -> Result<()> {
     Ok(())
 }
 
-/// The testable body of `run`: the tool call with a caller-supplied context, so a test can use
-/// an in-memory catalog.
+/// The tool call of `run`: the CLI arguments in the tool's shape.
 async fn run_with_ctx(
     ctx: &crate::librarian::tools::ToolContext,
     args: &DoctorArgs,
 ) -> Result<Value> {
-    crate::librarian::tools::librarian::stamp_audit_verb(ctx, "doctor");
     crate::librarian::tools::doctor::call(ctx, Value::Object(to_tool_args(args))).await
 }
 
@@ -459,37 +457,5 @@ mod tests {
             has_foreign_fence(&repo),
             "--scope repo must widen the scanner population to the sibling project's finding: {repo:#?}"
         );
-    }
-
-    fn doctor_args() -> DoctorArgs {
-        DoctorArgs {
-            common: CommonOpts::default(),
-            fail_on_violations: false,
-            fix: None,
-            confirm: false,
-            root: None,
-            scope: None,
-        }
-    }
-
-    // The MCP path stamps `librarian.doctor` before it dispatches. The CLI reaches the same tool
-    // without `Librarian::call`, so its seam must stamp the same value, or a CLI `--fix` writes
-    // audit rows with a NULL verb. Asserted on the stamp, with a NULL control.
-    #[tokio::test]
-    async fn cli_path_stamps_the_same_audit_verb_as_the_mcp_path() {
-        let ctx = crate::librarian::tools::TestToolContextBuilder::new(
-            crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
-        )
-        .build();
-        let verb = |ctx: &crate::librarian::tools::ToolContext| -> Option<String> {
-            ctx.catalog
-                .lock()
-                .conn
-                .query_row("SELECT verb FROM audit_ctx", [], |r| r.get(0))
-                .unwrap()
-        };
-        assert_eq!(verb(&ctx), None, "control: a fresh context carries no verb");
-        let _ = run_with_ctx(&ctx, &doctor_args()).await;
-        assert_eq!(verb(&ctx).as_deref(), Some("librarian.doctor"));
     }
 }
