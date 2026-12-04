@@ -17,6 +17,10 @@ observations, manual links, augmentation shapes, and params. The new catalog
 facts into a committed file. When it cannot move a fact, it names the fact in a
 report. Then it builds the new catalog.
 
+A codescout server neither opens nor creates the old catalog. `codescout cutover` and
+`librarian(action="doctor", fix="export_augmentations")` read it read-only, and a machine with
+no `catalog.db` has nothing to move.
+
 ## The three subcommands, in order
 
 1. **`cutover plan`** reads the old catalog and the committed files of `HEAD`. It

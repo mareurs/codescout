@@ -42,9 +42,10 @@ Nothing fails. You just quietly get less.
 
 **A `catalog.db` that an older build opened still holds a `catalog_audit` table and its
 triggers.** Since E8-1 no live path writes the seven tables they watch, so the table no longer
-grows. Nothing reads it, and it stays in the file until the operator removes the file. A
-fresh machine's catalog has no such table, and nothing needs it to travel. The committed
-`.codescout/audit/*.jsonl` shards stay in git as read-only history that nothing reads.
+grows. Nothing reads it, and it stays in the file until the operator removes the file. A server
+start opens no catalog and creates none, so a fresh machine has no `catalog.db`, and nothing
+needs one to travel. The committed `.codescout/audit/*.jsonl` shards stay in git as read-only
+history that nothing reads.
 
 **A document moved on the other host arrives as a rename.** The derived index follows the
 file on the next read, so `doc(find)` and `doc(get)` by key see the new path. What can be left

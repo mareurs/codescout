@@ -319,7 +319,7 @@ mod librarian_env_tests {
     // mutation: take the cache from the data dir even when `db` has a parent; drop the `/tmp` fallback;
     // make the catalog always `<dir>/catalog.db`.
     #[test]
-    fn the_vector_cache_lives_in_the_machine_directory_whatever_catalog_is_opened() {
+    fn the_vector_cache_lives_in_the_machine_directory_whatever_catalog_path_is_named() {
         let p = machine_paths(
             Some(Path::new("/m/lib/catalog.db")),
             Some(PathBuf::from("/d")),
@@ -340,7 +340,7 @@ mod librarian_env_tests {
             )
         );
         // A `LIBRARIAN_DB` with another file name is the catalog as given, never
-        // `<dir>/catalog.db`: the live server opens this path.
+        // `<dir>/catalog.db`: the export reads this path.
         let p = machine_paths(
             Some(Path::new("/m/lib/other.db")),
             Some(PathBuf::from("/d")),
