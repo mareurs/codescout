@@ -3,15 +3,16 @@ kind: entry
 status: accepted
 title: The artifact-identity series ends on the derived index alone; backward compatibility with the old catalog is not a goal
 anchors:
-- src/librarian/tools/old_row.rs#ROWS_STOPPED_REMEDY sha256:a0de20ce9fcf4bcf309ad1131225c87701fdcaa53c5a566dfccca5776920ed0f
+- src/librarian/writers_boundary_tests.rs#the_tool_context_holds_no_catalog sha256:f32816135387690acd9c41f072fdd86ee5ab562b05f6d7e3d49bd46dbad2e759
 confidence: high
 created: 2026-11-24
 entry_kind: decision
 log:
 - '2026-11-24 accepted created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
 - '2026-11-27 accepted confirmed codescout:beaa3221-07bf-4eb9-b2b0-bced02a5f63c'
+- '2026-12-04 accepted confirmed codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
 source: operator, 2026-11-24
-status_since: 2026-11-27
+status_since: 2026-12-04
 ---
 
 **Decision:** The new system (the per-checkout derived index and the files it reads) must be functional, simple and efficient; compatibility with the machine-wide old catalog is not a goal, and the old catalog stays only as the source of one migration, then goes.
@@ -33,6 +34,10 @@ status_since: 2026-11-27
 
 **Revisit-when:** The migration finds catalog state that cannot be given a file home without loss; or a repository is found that must keep the old catalog working.
 
-**Anchored:** to `src/librarian/tools/old_row.rs#ROWS_STOPPED_REMEDY`, the refusal that replaced the old arm (the opt-in gate `derived_writes_open` and the rollback switch are gone). The series is not finished: E7e-1 makes reads refuse as well, and that change will mark this decision suspect, which is the prompt to read it again. It still puts [[2026-11-23-the-sqlite-vec-artifact-vector-table-stays-one-shared-table]] under review, because that decision assumes the catalog.
+**Anchored:** to `src/librarian/writers_boundary_tests.rs#the_tool_context_holds_no_catalog`, the guard that `ToolContext` holds no old-catalog connection and that a server start opens none (E8-4); the opt-in gate `derived_writes_open`, the rollback switch and the old-row refusal are gone. The series is not finished: E7e-1 makes reads refuse as well, and that change will mark this decision suspect, which is the prompt to read it again. It still puts [[2026-11-23-the-sqlite-vec-artifact-vector-table-stays-one-shared-table]] under review, because that decision assumes the catalog.
 
 **Evidence:** D11 in [[2026-11-22-artifact-identity-e6-e8-remeasure]] (experiments `2879e184e`); the two arms it replaces: `derived_writes_open` (`src/librarian/tools/mod.rs`), `ROWS_STOPPED_REMEDY` (`src/librarian/tools/old_row.rs:395`).
+
+## Reaffirmed
+
+2026-12-04: E8-4 deleted old_row.rs with ROWS_STOPPED_REMEDY (the old anchor) and removed ToolContext.catalog and the startup open of the machine catalog. The decision holds; its anchor moves to the guard that keeps the context free of a catalog connection.
