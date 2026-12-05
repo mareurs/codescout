@@ -1607,6 +1607,26 @@ pub(crate) mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0]["kind"], "note");
     }
+    /// `artifact_id` is an unadvertised name for `id` that `event_list` still reads: a key there
+    /// lists the document's events, never an empty page.
+    #[tokio::test]
+    async fn event_list_by_artifact_id_lists_the_events_of_the_key() {
+        let (_tmp, ctx) = augmentable();
+        Artifact
+            .call(
+                &ctx,
+                json!({"action": "event_create", "id": "t",
+                       "event": {"kind": "note", "payload": {"text": "hello"}}}),
+            )
+            .await
+            .expect("event_create succeeds");
+        let listed = Artifact
+            .call(&ctx, json!({"action": "event_list", "artifact_id": "t"}))
+            .await
+            .expect("event_list succeeds");
+        assert_eq!(listed["count"], 1, "{listed}");
+    }
+
     /// The whole point of nesting the event under `event: {kind: …}` is that the event's kind
     /// can never share a key with the document's own `kind` — `flatten_event_args` only ever
     /// reads `kind` from the nested object. Send a top-level `kind` that DIFFERS from the
