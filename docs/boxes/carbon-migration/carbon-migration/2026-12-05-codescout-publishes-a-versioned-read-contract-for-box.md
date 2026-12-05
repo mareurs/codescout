@@ -36,7 +36,7 @@ status_since: 2026-12-05
 
 **Revisit when:** the Agent SDK exposes input schemas in `mcpServerStatus()`, or the overseer stops reading codescout through the CLI.
 
-**Confidence:** high for the contract test; medium for the run-time name check (not yet seen whether the hub can call `mcpServerStatus()` before the first tool call); medium for the lifecycle edges in `--json`.
+**Confidence:** high for the contract test; high for the run-time name check, which moved to the `canUseTool` chokepoint and landed (`overseer:4393fd1`); medium for the lifecycle edges in `--json`.
 
 **Scope:** Covers the read contract and the gate's knowledge of codescout tools. It does not decide what an unknown tool name does; the operator decides that.
 

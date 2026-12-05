@@ -17,7 +17,7 @@ status_since: 2026-12-05
 
 **Alternatives considered:**
 - A `cs-box` crate now (blueprint §7.1). Rejected: no consumer needs it, and the product decision may change its edges.
-- No contract; outside readers parse what they find. Rejected: the overseer already broke on that once (`history.ts` parsing fixtures that could not fail).
+- No contract; outside readers parse what they find. Rejected: until 2026-12-05 the overseer's History test read captured fixtures (`tests/history-source.test.ts`), which cannot fail when the real output drifts.
 
 **Consequences:** Easier: the box's inside can change while the contract holds. Harder: the box keeps the code-intel dependencies in its build, and every new read surface must extend the pinned key sets.
 
