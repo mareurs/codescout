@@ -21,9 +21,9 @@ status_since: 2026-12-05
 
 **Progress 2026-12-05:**
 - overseer `4393fd1`: `CODESCOUT_TOOLS` (20 names) and the trusted branch pins a name not on it; test red then green. `6ec84e2`: `tests/codescout-contract.test.ts` checks the three tool lists and the `--json` keys `history.ts` reads against the live binary; six mutations each failed at the named assertion; it skips with a reason when the binary is missing. Verified here: 2 pass, 0 skipped.
-- codescout `37ce43b24`: `READ_SCHEMA_VERSION = 1` printed as `schema_version` by `decisions`, `decisions --at` and `timeline`; a test pins every key set (mutation on `by_box` failed with the read-contract message). The live binary shows it only after a release build (`./scripts/rb.sh`).
+- codescout `37ce43b24`: `READ_SCHEMA_VERSION = 1` printed as `schema_version` by `decisions`, `decisions --at` and `timeline`; a test pins every key set (mutation on `by_box` failed with the read-contract message). Released 2026-12-05 (`./scripts/rb.sh`, exit 0): the live binary prints `schema_version: 1` for all three shapes, and the overseer contract test still passes on it (2 pass, 0 skip).
 - Correction to the brief: in trusted mode `onboarding` always asks, and `workspace activate` with a relative path asks; only `get_guide` and the other `workspace` actions run free. Unchanged.
-- Open: the overseer asserts `schema_version` after the release; the `rests_on` and `supersedes` edges in `--json` (today `history.ts` parses `**Rests on:**` from entry files).
+- Open: the overseer asserts `schema_version === 1` (asked of the overseer session 2026-12-05, not yet done); the `rests_on` and `supersedes` edges in `--json` (today `history.ts` parses `**Rests on:**` from entry files).
 
 **Alternatives considered:**
 - The gate derives its lists from MCP annotations. Rejected: `references`, `symbol_at`, `call_graph` and `search_by_description` have `readOnlyHint: true` but are off `PROJECT_READ_TOOLS` on purpose; no annotation expresses "the answer cannot come from outside the repository".
