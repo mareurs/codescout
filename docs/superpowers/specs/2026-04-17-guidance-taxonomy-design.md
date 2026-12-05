@@ -1,9 +1,9 @@
 ---
 anchors:
-- src/tools/core/types.rs#Guidance sha256:a2231c0810256f7bb653b1430e7dce9eaf0454afc5e7736ace78e64854032233
-- src/tools/core/types.rs#RecoverableError sha256:ccd56f376323c5434bc5a7840888ef127a7c192ae2f50efa5822773ee3a4acf3
-- src/tools/core/types.rs#RecoverableError/with_must_follow sha256:60dbb96b0ef14a58eaca7ef91fb014acc841096ad8cb3365dd39b8b914fb394b
-- src/tools/core/types.rs#RecoverableError/with_warning sha256:c3f7ff8e6db523facaffd150c5aed0a0adb0a2eabe0230409661f0b189c85ca5
+- src/error.rs#Guidance sha256:a2231c0810256f7bb653b1430e7dce9eaf0454afc5e7736ace78e64854032233
+- src/error.rs#RecoverableError sha256:f911687d214daea3fc5c7cfa2480658372dc0aeebc6dc95d7840f1d5c4e26f0a
+- src/error.rs#RecoverableError/with_must_follow sha256:ab516cf6c56a98e94bfdc63fb1348be5fcb5461d41c7a3a782a94910967e719e
+- src/error.rs#RecoverableError/with_warning sha256:748673b671bf411655473828eea05b0e48df4dde41b919b25c163a16c71c3580
 ---
 
 # Three-Level Guidance Taxonomy + `read_markdown` Overflow
