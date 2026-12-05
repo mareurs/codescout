@@ -59,6 +59,10 @@ History: options named by the final review:
 
 Either way, measure `scope=repo` with most checkouts opted in before the cutover, and give the file-grain scans a budget or a per-call figure.
 
+## Timing — 2026-12-05
+
+`codescout call librarian '{"action":"doctor","scope":"..."}'` from the main checkout, 13 checkouts, binary with the planning half: `scope=project` 7.2 s (440,801 B); `scope=repo` 48.5 s (4,231,969 B, 4,787 rows). The report named two members `pending` (the fan-out deadline, 30 s, cut them) while the call still took 18 s more, which is the file-grain scans and the render; no figure splits those two. So the planning half works, and the whole call is 11.5 s under the 60 s tool timeout. Not measured: which scans take the 18 s, and how the figure grows as checkouts opt in.
+
 ## Tests added
 
 N/A: not fixed. A fix needs a test that a planning step slower than the budget yields a report with the late members `pending`, not a timeout.
