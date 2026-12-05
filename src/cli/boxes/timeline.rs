@@ -38,6 +38,13 @@ const DECISIONS: [&str; 1] = [load::DECISION_KIND];
 /// The most decisions a refusal to choose lists.
 const TIE_LIST: usize = 8;
 
+/// The `schema_version` of the JSON of `decisions` (with and without `--at`) and `timeline`. A
+/// program outside this repository parses them (the overseer, `src/sources/history.ts`). Raise it
+/// when a key is removed or renamed, or its type or meaning changes; a new key does not raise it.
+/// `the_read_json_of_decisions_and_timeline_carries_its_schema_version_and_pinned_keys` pins the
+/// key sets, so a change of shape fails until someone makes that choice.
+const READ_SCHEMA_VERSION: u64 = 1;
+
 /// The usage line of the core verb `verb`, from the table the card and `help` are built on.
 fn usage(verb: &str) -> &'static str {
     CORE.iter().find(|v| v.name == verb).map_or("", |v| v.usage)
@@ -459,7 +466,7 @@ fn reason_json(reason: &Reason) -> Value {
     }
 }
 
-/// The JSON of `decisions` without `--at`: `{"shown", "verb", "at": null, "boxes": [{"key", "dir",
+/// The JSON of `decisions` without `--at`: `{"schema_version", "shown", "verb", "at": null, "boxes": [{"key", "dir",
 /// "in_force", "suspect", "hidden", "decisions": [{"key", "kind", "status", "title", "created",
 /// "status_since", "path", "state", "reasons", "notes"}]}]}`. `state` is `fresh`, `unanchored` or
 /// `suspect`; `reasons` is empty unless it is `suspect`.
@@ -499,7 +506,7 @@ fn decisions_json(boxes: &[BoxReport]) -> Value {
             })
         })
         .collect();
-    json!({"shown": true, "verb": "decisions", "at": null, "boxes": boxes})
+    json!({"schema_version": READ_SCHEMA_VERSION, "shown": true, "verb": "decisions", "at": null, "boxes": boxes})
 }
 
 /// A decision that was in force on a date.
@@ -574,7 +581,7 @@ fn at_text(boxes: &[AtBox], date: NaiveDate) -> String {
     out
 }
 
-/// The JSON of `decisions --at`: `{"shown", "verb", "at", "boxes": [{"key", "dir", "in_force",
+/// The JSON of `decisions --at`: `{"schema_version", "shown", "verb", "at", "boxes": [{"key", "dir", "in_force",
 /// "decisions": [{"key", "title", "created", "path"}]}]}`.
 fn at_json(boxes: &[AtBox], date: NaiveDate) -> Value {
     let boxes: Vec<Value> = boxes
@@ -600,7 +607,7 @@ fn at_json(boxes: &[AtBox], date: NaiveDate) -> Value {
             })
         })
         .collect();
-    json!({"shown": true, "verb": "decisions", "at": day(date), "boxes": boxes})
+    json!({"schema_version": READ_SCHEMA_VERSION, "shown": true, "verb": "decisions", "at": day(date), "boxes": boxes})
 }
 
 // ---- loading -------------------------------------------------------------------------------------
@@ -769,7 +776,7 @@ fn timeline_text(span: &Span, since: Option<NaiveDate>, rows: &[Row]) -> String 
     out
 }
 
-/// The JSON of `timeline`: `{"shown", "verb", "scope", "since", "items": [{"date", "key", "box",
+/// The JSON of `timeline`: `{"schema_version", "shown", "verb", "scope", "since", "items": [{"date", "key", "box",
 /// "kind", …}]}`. `scope` is `{"box", "dir"}` for one box, `{"box": null}` for every box, or
 /// `{"chain": [keys, oldest first]}`. An item's `kind` is `created` (`status`), `changed` (`from`,
 /// `to`), `confirmed` (`status`), `edited` (`field`) or `superseded_by` (`by`, `by_box`).
@@ -805,6 +812,7 @@ fn timeline_json(span: &Span, since: Option<NaiveDate>, rows: &[Row]) -> Value {
         })
         .collect();
     json!({
+        "schema_version": READ_SCHEMA_VERSION,
         "shown": true,
         "verb": "timeline",
         "scope": scope,
@@ -1804,6 +1812,155 @@ mod tests {
         assert_eq!(json["items"][2]["kind"], "superseded_by");
         assert_eq!(json["items"][2]["by_box"], "b");
         assert_eq!(json["items"][1]["from"], "open");
+    }
+
+    // ---- the read contract ----
+
+    fn keys_of(v: &Value) -> Vec<&str> {
+        let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    /// The overseer (`src/sources/history.ts`) parses these three outputs. A new key: add it to
+    /// the set here. A removed or renamed key, or a changed type or meaning: also raise
+    /// `READ_SCHEMA_VERSION` and tell the overseer.
+    const ON_CHANGE: &str = "a read-contract key set changed: see READ_SCHEMA_VERSION";
+
+    #[test]
+    fn the_read_json_of_decisions_and_timeline_carries_its_schema_version_and_pinned_keys() {
+        let docs = fixture();
+        let o = only("s");
+        let now = decisions_json(&reports(
+            &docs,
+            &box_views(&docs, Some(&o), &DECISIONS),
+            &tree,
+        ));
+        assert_eq!(now["schema_version"], 1, "{now}");
+        assert_eq!(
+            keys_of(&now),
+            ["at", "boxes", "schema_version", "shown", "verb"],
+            "{ON_CHANGE}"
+        );
+        let b = &now["boxes"][0];
+        assert_eq!(
+            keys_of(b),
+            ["decisions", "dir", "hidden", "in_force", "key", "suspect"],
+            "{ON_CHANGE}"
+        );
+        let lines = b["decisions"].as_array().unwrap();
+        assert!(!lines.is_empty(), "the fixture must hold a decision: {now}");
+        for line in lines {
+            assert_eq!(
+                keys_of(line),
+                [
+                    "created",
+                    "key",
+                    "kind",
+                    "notes",
+                    "path",
+                    "reasons",
+                    "state",
+                    "status",
+                    "status_since",
+                    "title"
+                ],
+                "{ON_CHANGE}"
+            );
+        }
+
+        let at = at_json(
+            &[AtBox {
+                key: "s".into(),
+                dir: "docs/boxes/s/s".into(),
+                in_force: vec![AtLine {
+                    key: "2026-11-01-a".into(),
+                    title: "A".into(),
+                    created: date("2026-11-01"),
+                    path: "docs/boxes/s/s/2026-11-01-a.md".into(),
+                }],
+            }],
+            date("2026-11-02"),
+        );
+        assert_eq!(at["schema_version"], 1, "{at}");
+        assert_eq!(
+            keys_of(&at),
+            ["at", "boxes", "schema_version", "shown", "verb"],
+            "{ON_CHANGE}"
+        );
+        assert_eq!(
+            keys_of(&at["boxes"][0]),
+            ["decisions", "dir", "in_force", "key"],
+            "{ON_CHANGE}"
+        );
+        assert_eq!(
+            keys_of(&at["boxes"][0]["decisions"][0]),
+            ["created", "key", "path", "title"],
+            "{ON_CHANGE}"
+        );
+
+        let row = |what: What| Row {
+            date: date("2026-11-01"),
+            key: "2026-11-01-a".into(),
+            collection: "s".into(),
+            what,
+        };
+        let rows = [
+            row(What::Created {
+                status: "open".into(),
+            }),
+            row(What::Changed {
+                from: "open".into(),
+                to: "done".into(),
+            }),
+            row(What::Confirmed {
+                status: "open".into(),
+            }),
+            row(What::Edited {
+                field: "title".into(),
+            }),
+            row(What::SupersededBy {
+                by: "2026-11-02-b".into(),
+                by_box: Some("s".into()),
+            }),
+        ];
+        let spans = [
+            (
+                Span::Box {
+                    key: "s".into(),
+                    dir: "docs/boxes/s/s".into(),
+                },
+                vec!["box", "dir"],
+            ),
+            (Span::Everything, vec!["box"]),
+            (
+                Span::Chain(vec![Key::parse("2026-11-01-a").unwrap()]),
+                vec!["chain"],
+            ),
+        ];
+        for (span, scope_keys) in &spans {
+            let t = timeline_json(span, None, &rows);
+            assert_eq!(t["schema_version"], 1, "{t}");
+            assert_eq!(
+                keys_of(&t),
+                ["items", "schema_version", "scope", "shown", "since", "verb"],
+                "{ON_CHANGE}"
+            );
+            assert_eq!(keys_of(&t["scope"]), *scope_keys, "{ON_CHANGE}");
+        }
+        let t = timeline_json(&Span::Everything, None, &rows);
+        let per_kind: [&[&str]; 5] = [
+            &["box", "date", "key", "kind", "status"],
+            &["box", "date", "from", "key", "kind", "to"],
+            &["box", "date", "key", "kind", "status"],
+            &["box", "date", "field", "key", "kind"],
+            &["box", "by", "by_box", "date", "key", "kind"],
+        ];
+        let items = t["items"].as_array().unwrap();
+        assert_eq!(items.len(), per_kind.len(), "one item per kind: {t}");
+        for (item, expected) in items.iter().zip(per_kind) {
+            assert_eq!(keys_of(item), expected, "{ON_CHANGE}: {item}");
+        }
     }
 
     // mutation: `Row::of` finds the successor with `doc_of`, which refuses a key that a plan shares.
