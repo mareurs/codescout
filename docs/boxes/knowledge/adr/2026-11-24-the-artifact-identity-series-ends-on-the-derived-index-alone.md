@@ -34,7 +34,7 @@ status_since: 2026-12-04
 
 **Revisit-when:** The migration finds catalog state that cannot be given a file home without loss; or a repository is found that must keep the old catalog working.
 
-**Anchored:** to `src/librarian/writers_boundary_tests.rs#the_tool_context_holds_no_catalog`, the guard that `ToolContext` holds no old-catalog connection and that a server start opens none (E8-4); the opt-in gate `derived_writes_open`, the rollback switch and the old-row refusal are gone. The series is not finished: E8-5 and E8-6 delete the old store and the cutover code, and the migration finding in Revisit-when is the prompt to read this decision again. It still puts [[2026-11-23-the-sqlite-vec-artifact-vector-table-stays-one-shared-table]] under review, because that decision assumes the catalog.
+**Anchored:** to `src/librarian/writers_boundary_tests.rs#the_tool_context_holds_no_catalog`, the guard that `ToolContext` holds no old-catalog connection and that a server start opens none (E8-4); the opt-in gate `derived_writes_open`, the rollback switch and the old-row refusal are gone. The series is not finished: E8-5 deleted the old store (`catalog/`), and E8-6 deletes the cutover code after the migration run; the migration finding in Revisit-when is the prompt to read this decision again. The decision it put under review is superseded by [[2026-12-05-the-sqlite-vec-artifact-vectors-live-in-a-per-checkout]].
 
 **Evidence:** D11 in [[2026-11-22-artifact-identity-e6-e8-remeasure]] (experiments `2879e184e`); the two arms it replaces: `derived_writes_open` (`src/librarian/tools/mod.rs`), `ROWS_STOPPED_REMEDY` (`src/librarian/tools/old_row.rs:395`).
 
