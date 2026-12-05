@@ -1,0 +1,34 @@
+---
+kind: entry
+status: open
+title: codescout publishes a versioned read contract for box decisions and timeline; the overseer tests it against the live binary
+created: 2026-12-05
+entry_kind: decision
+log:
+- '2026-12-05 open created codescout:e3a26c2d-0ae0-44fb-8117-42e084102d9f'
+status_since: 2026-12-05
+---
+
+**What happened or what I chose:** Proposed on 2026-12-05, revised the same day by reconnaissance ([[2026-12-05-codescout-overseer-boundary-an-unknown-codescout-tool-asks]], [[2026-12-05-codescout-overseer-boundary-a-live-tools-list-probe-measured]]).
+- codescout side: `codescout box decisions --json` and `codescout box timeline --json` gain a `schema_version`. Today the top-level keys are `shown, verb, at, boxes` and `shown, verb, scope, since, items`, with no version (checked 2026-12-05).
+- codescout side: the lifecycle edges the overseer needs (`rests_on`, `supersedes`) come from the JSON output. Today `overseer/src/sources/history.ts:11-14` reads each entry file and parses its `**Rests on:**` line, so the overseer depends on the body text format, not only on the CLI. Before a new verb is built, name which IRON LAW item it costs; extending the existing `--json` output is the first choice.
+- overseer side: a contract test starts `~/.cargo/bin/codescout start`, runs `tools/list`, and fails when a tool name or a tool's `workspace` parameter differs from the lists in `overseer/src/agent-gate.ts`. Make it fail once first (add a fake name to the expected set).
+- overseer side: trusted mode stays "every codescout tool runs free" (operator ruling, `agent-gate.ts:39-44`, test `agent-gate.test.ts:1469`). A run-time check compares `mcpServerStatus()` tool names with the names the gate knows; the operator decides what an unknown name does (pin, ask or refuse). `McpServerStatus.tools` gives no `inputSchema`, so only names can be checked at run time.
+
+**Alternatives considered:**
+- The gate derives its lists from MCP annotations. Rejected: `references`, `symbol_at`, `call_graph` and `search_by_description` have `readOnlyHint: true` but are off `PROJECT_READ_TOOLS` on purpose; no annotation expresses "the answer cannot come from outside the repository".
+- An unknown codescout tool asks in trusted mode. Rejected: it contradicts the operator ruling.
+
+**Consequences:** Easier: a change in codescout output or tools turns a test red instead of a silent miss. Harder: codescout must bump `schema_version` on a breaking change, and the overseer's test needs the binary installed.
+
+**Change scenario absorbed:** codescout merges or renames tools for `--profile code-intel`, or changes the `--json` shape; the overseer's contract test fails before an agent runs a tool unpinned (`agent-gate.ts:822`).
+
+**Revisit when:** the Agent SDK exposes input schemas in `mcpServerStatus()`, or the overseer stops reading codescout through the CLI.
+
+**Confidence:** high for the contract test; medium for the run-time name check (not yet seen whether the hub can call `mcpServerStatus()` before the first tool call); medium for the lifecycle edges in `--json`.
+
+**Scope:** Covers the read contract and the gate's knowledge of codescout tools. It does not decide what an unknown tool name does; the operator decides that.
+
+**Unanchored:** no code implements it yet; the live `tools/list` matched the gate's 17 tools on 2026-12-05.
+
+**Why it matters later:** It is the first boundary work. It comes before Box v2's `ready --claim`, composite templates and `freeze`.
