@@ -51,9 +51,9 @@ pub struct LibrarianRecoverableError {
 }
 
 /// The refusals a door recognises by class ([`LibrarianRecoverableError::kind`]): the host's
-/// [`crate::tools::RefusalKind`], which [`crate::librarian::adapter::bridge_recoverable_error`]
+/// [`crate::error::RefusalKind`], which [`crate::librarian::adapter::bridge_recoverable_error`]
 /// carries across.
-pub use crate::tools::RefusalKind;
+pub use crate::error::RefusalKind;
 
 impl std::fmt::Display for LibrarianRecoverableError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -952,7 +952,7 @@ pub(crate) fn action_required_error(known: &[String]) -> anyhow::Error {
 /// fallback for a `required_message` that does not follow that shape. serde's text does not
 /// name the parameter, so the hint cannot either.
 ///
-/// **The type is `crate::tools::RecoverableError`, the HOST one, and this module imports
+/// **The type is `crate::error::RecoverableError`, the HOST one, and this module imports
 /// neither** — so it is spelled in full here on purpose. The librarian's own
 /// `LibrarianRecoverableError` (line 45) is a different type with a different shape
 /// (`{message, hint}` against `{message, guidance, extra}`), and `adapter.rs`'s
@@ -974,7 +974,7 @@ pub(crate) fn deser_error(
         )
     };
     if msg.starts_with("unknown field") {
-        crate::tools::RecoverableError::with_hint(
+        crate::error::RecoverableError::with_hint(
             format!("doc(action=\"{action}\"): {msg}"),
             "this object declares additionalProperties:false, so an unrecognised key is \
              refused rather than silently dropped. The accepted set named above belongs to \
@@ -983,13 +983,13 @@ pub(crate) fn deser_error(
         )
         .into()
     } else if msg.starts_with("missing field") {
-        crate::tools::RecoverableError::with_hint(
+        crate::error::RecoverableError::with_hint(
             format!("{required_message}: {msg}"),
             required_hint,
         )
         .into()
     } else if msg.starts_with("duplicate field") {
-        crate::tools::RecoverableError::with_hint(
+        crate::error::RecoverableError::with_hint(
             format!("{}: {msg}", lead()),
             format!(
                 "A parameter was given twice, or under two names (an alias counts as the same \
@@ -998,7 +998,7 @@ pub(crate) fn deser_error(
         )
         .into()
     } else {
-        crate::tools::RecoverableError::with_hint(
+        crate::error::RecoverableError::with_hint(
             format!("{}: {msg}", lead()),
             format!(
                 "A parameter has the wrong type or value: the message gives the value and what \
@@ -1332,7 +1332,7 @@ mod containing_root_tests {
 #[cfg(test)]
 mod required_param_routing_tests {
     use super::*;
-    use crate::tools::RecoverableError;
+    use crate::error::RecoverableError;
     use serde_json::json;
 
     /// docs/issues/archive/2026-08-27-required-param-failures-neither-correct-nor-suggest.md
@@ -1396,7 +1396,7 @@ mod required_param_routing_tests {
         for (name, e) in cases {
             let r = e.downcast_ref::<RecoverableError>().unwrap_or_else(|| {
                 panic!(
-                    "{name}: a required-param miss must arrive as `crate::tools::RecoverableError` \
+                    "{name}: a required-param miss must arrive as `crate::error::RecoverableError` \
                      (this module imports that one, shadowing `super::*`). TWO causes produce this \
                      panic and the message used to name only the first:\n  \
                      (a) a bare serde error escaped un-wrapped, or\n  \
@@ -1529,7 +1529,7 @@ mod required_param_routing_tests {
         for (action, e) in cases {
             let r = e.downcast_ref::<RecoverableError>().unwrap_or_else(|| {
                 panic!(
-                    "{action}: a refusal must arrive as `crate::tools::RecoverableError`; got: {e}"
+                    "{action}: a refusal must arrive as `crate::error::RecoverableError`; got: {e}"
                 )
             });
             let msg = r.to_string();

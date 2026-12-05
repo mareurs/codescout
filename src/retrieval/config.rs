@@ -768,7 +768,7 @@ fn resolve_embed_fields_with(
                 // is not aborted by someone else's typo.
                 // The hint names two actions the reader can actually perform — a
                 // guard that says only what is wrong sends nobody anywhere.
-                crate::tools::RecoverableError::with_hint(
+                crate::error::RecoverableError::with_hint(
                     format!(
                         "the project config at {} could not be loaded: {e}",
                         r.join(".codescout").join("project.toml").display()

@@ -639,7 +639,7 @@ fn elicit_answer(result: anyhow::Result<Option<RepoNameInput>>) -> ElicitAnswer 
     match result {
         Ok(Some(input)) => ElicitAnswer::Answer(input.name),
         Ok(None) => ElicitAnswer::Unavailable,
-        Err(e) => match e.downcast_ref::<super::RecoverableError>() {
+        Err(e) => match e.downcast_ref::<crate::error::RecoverableError>() {
             Some(r) if r.message == ELICIT_DECLINED_MSG => ElicitAnswer::Declined,
             _ => ElicitAnswer::Unavailable,
         },
@@ -1141,13 +1141,13 @@ fn names_repo_file(msg: String) -> String {
 /// checkouts that use the name.
 fn set_repo_name(root: &std::path::Path, raw: &str, edge: &NameEdge) -> anyhow::Result<Value> {
     let name = RepoName::parse(raw.trim()).map_err(|e| {
-        super::RecoverableError::with_hint(
+        crate::error::RecoverableError::with_hint(
             format!("repo name {raw} is not canonical: {e} ({REPO_FILE_REL} not written)"),
             "Use lowercase letters, digits and single hyphens, e.g. claude-plugins.",
         )
     })?;
     repo_name::read(root).map_err(|e| {
-        super::RecoverableError::with_hint(
+        crate::error::RecoverableError::with_hint(
             format!("{e:#}"),
             format!(
                 "Fix or delete {REPO_FILE_REL}, then call onboarding(repo_name=\"{name}\") again."
@@ -1155,7 +1155,7 @@ fn set_repo_name(root: &std::path::Path, raw: &str, edge: &NameEdge) -> anyhow::
         )
     })?;
     let written = repo_name::write(root, &name).map_err(|e| {
-        super::RecoverableError::with_hint(
+        crate::error::RecoverableError::with_hint(
             names_repo_file(format!("{e:#}")),
             format!(
                 "Check that {REPO_FILE_REL} and its directory are writable, then call \
@@ -2653,7 +2653,7 @@ mod tests {
             .await
             .unwrap_err();
         let rec = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .expect("a RecoverableError");
         assert!(rec.message.contains("repo.toml"), "{}", rec.message);
         let hint = rec.hint().expect("a hint");
@@ -2933,7 +2933,7 @@ mod tests {
             .unwrap_err();
         std::fs::set_permissions(&cs, std::fs::Permissions::from_mode(0o700)).unwrap();
         let rec = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .expect("a RecoverableError");
         assert!(rec.message.contains("repo.toml"), "{}", rec.message);
         assert!(rec.hint().is_some());
@@ -2961,7 +2961,7 @@ mod tests {
     }
 
     fn recoverable(msg: &str) -> anyhow::Error {
-        crate::tools::RecoverableError::with_hint(msg, "hint").into()
+        crate::error::RecoverableError::with_hint(msg, "hint").into()
     }
 
     fn project_table(dir: &P) -> toml::Table {

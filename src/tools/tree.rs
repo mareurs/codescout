@@ -8,9 +8,8 @@ use anyhow::Result;
 use serde_json::{json, Value};
 
 use super::format::{insert_below_header, overflow_head};
-use super::{
-    optional_u64_param, parse_bool_param, OutputForm, RecoverableError, Tool, ToolContext,
-};
+use super::{optional_u64_param, parse_bool_param, OutputForm, Tool, ToolContext};
+use crate::error::RecoverableError;
 use crate::usage::completeness_cause::Cause;
 use crate::util::fs::display_path;
 
@@ -103,14 +102,14 @@ async fn list_dir_impl(input: Value, ctx: &ToolContext) -> Result<Value> {
             hint.push(' ');
             hint.push_str(&neighbours);
         }
-        return Err(crate::tools::RecoverableError::with_hint(
+        return Err(crate::error::RecoverableError::with_hint(
             format!("path not found: {}", path.display()),
             hint,
         )
         .into());
     }
     if path.is_file() {
-        return Err(crate::tools::RecoverableError::with_hint(
+        return Err(crate::error::RecoverableError::with_hint(
             format!("path is a file, not a directory: {}", path.display()),
             "tree lists directories. Use read_file(path) to read the file, or symbols(path) to list its symbols.",
         )

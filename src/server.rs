@@ -823,7 +823,7 @@ impl CodeScoutServer {
         &self,
         tool_name: &str,
         input: &mut Value,
-    ) -> std::result::Result<Option<String>, crate::tools::RecoverableError> {
+    ) -> std::result::Result<Option<String>, crate::error::RecoverableError> {
         let Some(raw) = input.as_object_mut().and_then(|m| m.remove("ack")) else {
             return Ok(None);
         };
@@ -834,13 +834,13 @@ impl CodeScoutServer {
             None
         };
         let Some(kept) = kept else {
-            return Err(crate::tools::RecoverableError::with_hint(
+            return Err(crate::error::RecoverableError::with_hint(
                 "ack handle expired or unknown",
                 "Send the write again. A handle is held for the server's lifetime only, and the oldest are dropped first.",
             ));
         };
         if kept.tool_name != tool_name {
-            return Err(crate::tools::RecoverableError::with_hint(
+            return Err(crate::error::RecoverableError::with_hint(
                 format!(
                     "ack handle was minted by '{}', not '{}'",
                     kept.tool_name, tool_name
@@ -864,7 +864,7 @@ impl CodeScoutServer {
             // told about.
             (None, Some(guard)) => {
                 if !guard.still_holds() {
-                    return Err(crate::tools::RecoverableError::with_hint(
+                    return Err(crate::error::RecoverableError::with_hint(
                         format!(
                             "{} changed since create_file refused to overwrite it, so the kept write was not replayed",
                             guard.path.display()
@@ -880,7 +880,7 @@ impl CodeScoutServer {
                 }
             }
             (None, None) => {
-                return Err(crate::tools::RecoverableError::with_hint(
+                return Err(crate::error::RecoverableError::with_hint(
                     "ack handle is for an out-of-scope write, not a refusal that a pin or an overwrite answers",
                     format!(
                         "Pass it as the path: {tool_name}(path=\"{handle}\"). `ack` replays a write that a read-only activation or an existing path refused."
@@ -940,7 +940,7 @@ impl CodeScoutServer {
     /// docs/issues/2026-10-18-a-workspace-pin-naming-a-path-that-does-not-exist-creates-a-project-there.md
     fn extract_workspace_override(
         input: &Value,
-    ) -> std::result::Result<Option<std::path::PathBuf>, crate::tools::RecoverableError> {
+    ) -> std::result::Result<Option<std::path::PathBuf>, crate::error::RecoverableError> {
         let raw = match input.get("workspace") {
             None | Some(Value::Null) => return Ok(None),
             Some(Value::String(raw)) => raw,
@@ -951,7 +951,7 @@ impl CodeScoutServer {
                     Value::Array(_) => "an array",
                     _ => "an object",
                 };
-                return Err(crate::tools::RecoverableError::with_hint(
+                return Err(crate::error::RecoverableError::with_hint(
                     format!("`workspace` must be a string path, got {kind}"),
                     "Pass the absolute path of an existing project root as a string, or omit \
                      `workspace` to use the active project.",
@@ -1141,7 +1141,7 @@ impl CodeScoutServer {
         &self,
         tool: &str,
         input: &Value,
-        refusal: crate::tools::RecoverableError,
+        refusal: crate::error::RecoverableError,
         principal: Option<&str>,
         conversation: Option<&str>,
         native_root: Option<&str>,
@@ -1149,7 +1149,7 @@ impl CodeScoutServer {
         tool_use_id: Option<String>,
     ) -> CallToolResult {
         // A copy for the recorder: the response and the recorded row must say the same thing.
-        let recorded = crate::tools::RecoverableError::with_hint(
+        let recorded = crate::error::RecoverableError::with_hint(
             refusal.message.clone(),
             refusal.hint().unwrap_or_default(),
         );
@@ -1958,7 +1958,7 @@ impl CodeScoutServer {
                     Ok(v) if v.get("ok") == Some(&Value::Bool(false)) => {
                         let message = v.get("error").and_then(Value::as_str).unwrap_or(&text);
                         let hint = v.get("hint").and_then(Value::as_str).unwrap_or_default();
-                        crate::tools::RecoverableError::with_hint(message, hint).into()
+                        crate::error::RecoverableError::with_hint(message, hint).into()
                     }
                     _ => anyhow::anyhow!("{text}"),
                 }
@@ -3348,7 +3348,7 @@ enum ErrorRender {
 /// and would otherwise be invisible in diagnostic logs), the fatal arm logs the full
 /// `anyhow` context chain at ERROR.
 fn select_error_render(e: &anyhow::Error) -> ErrorRender {
-    if let Some(rec) = e.downcast_ref::<crate::tools::RecoverableError>() {
+    if let Some(rec) = e.downcast_ref::<crate::error::RecoverableError>() {
         ErrorRender::Body(rec.to_body())
     } else if e.to_string().contains("code -32800") || e.to_string().contains("code -32801") {
         // Transient LSP errors:
@@ -3496,7 +3496,7 @@ impl Exit {
 /// `⚠ {hint}` prefix. Either way the message itself is untouched, so a caller reading
 /// past the prefix still sees exactly what the tool would have said unwrapped.
 ///
-/// [`RecoverableError`]: crate::tools::RecoverableError
+/// [`RecoverableError`]: crate::error::RecoverableError
 fn route_tool_error(e: anyhow::Error) -> CallToolResult {
     // Read ONCE, above the dispatch, for every arm. `AdvisedError` never wraps a
     // `RecoverableError` — `attach_param_corrections_to_error` merges into `extra` on
@@ -10205,7 +10205,7 @@ mod tests {
 
     #[test]
     fn recoverable_error_routes_to_success_not_is_error() {
-        let err = anyhow::Error::new(crate::tools::RecoverableError::new("path not found"));
+        let err = anyhow::Error::new(crate::error::RecoverableError::new("path not found"));
         let result = route_tool_error(err);
         assert!(
             result.is_error != Some(true),
@@ -10215,7 +10215,7 @@ mod tests {
 
     #[test]
     fn recoverable_error_body_has_ok_false() {
-        let err = anyhow::Error::new(crate::tools::RecoverableError::new("old_string not found"));
+        let err = anyhow::Error::new(crate::error::RecoverableError::new("old_string not found"));
         let result = route_tool_error(err);
         let text = &result.content[0].as_text().unwrap().text;
         let body: serde_json::Value = serde_json::from_str(text).unwrap();
@@ -10228,7 +10228,7 @@ mod tests {
 
     #[test]
     fn recoverable_error_body_has_error_key() {
-        let err = anyhow::Error::new(crate::tools::RecoverableError::new(
+        let err = anyhow::Error::new(crate::error::RecoverableError::new(
             "path not found: foo/bar",
         ));
         let result = route_tool_error(err);
@@ -10239,7 +10239,7 @@ mod tests {
 
     #[test]
     fn recoverable_error_body_includes_hint_when_present() {
-        let err = anyhow::Error::new(crate::tools::RecoverableError::with_hint(
+        let err = anyhow::Error::new(crate::error::RecoverableError::with_hint(
             "not found",
             "use tree to explore",
         ));
@@ -10251,7 +10251,7 @@ mod tests {
 
     #[test]
     fn recoverable_error_without_hint_omits_hint_from_body() {
-        let err = anyhow::Error::new(crate::tools::RecoverableError::new("not found"));
+        let err = anyhow::Error::new(crate::error::RecoverableError::new("not found"));
         let result = route_tool_error(err);
         let text = &result.content[0].as_text().unwrap().text;
         let body: serde_json::Value = serde_json::from_str(text).unwrap();
@@ -10260,7 +10260,7 @@ mod tests {
 
     #[test]
     fn recoverable_error_body_serializes_warning_under_warning_key() {
-        let err = anyhow::Error::new(crate::tools::RecoverableError::with_warning(
+        let err = anyhow::Error::new(crate::error::RecoverableError::with_warning(
             "too many results",
             "narrow with path=",
         ));
@@ -10274,7 +10274,7 @@ mod tests {
 
     #[test]
     fn recoverable_error_body_serializes_must_follow_under_must_follow_key() {
-        let err = anyhow::Error::new(crate::tools::RecoverableError::with_must_follow(
+        let err = anyhow::Error::new(crate::error::RecoverableError::with_must_follow(
             "heading too large",
             "IRON LAW #6: use @file_xxx",
         ));
@@ -10289,7 +10289,7 @@ mod tests {
     #[test]
     fn recoverable_error_body_splices_extra_fields_at_top_level() {
         let err_struct =
-            crate::tools::RecoverableError::with_must_follow("heading too large", "IRON LAW #6")
+            crate::error::RecoverableError::with_must_follow("heading too large", "IRON LAW #6")
                 .with_extra("file_id", serde_json::json!("@file_abc"))
                 .with_extra(
                     "section_map",
@@ -10410,7 +10410,7 @@ mod tests {
     fn the_advisory_reaches_the_recoverable_arm_of_route_tool_error() {
         let advisory = alias_advisory_fixture();
         let err = crate::tools::attach_param_corrections_to_error(
-            crate::tools::RecoverableError::new("path not found: no-such.rs").into(),
+            crate::error::RecoverableError::new("path not found: no-such.rs").into(),
             Some(&advisory),
         );
         let result = route_tool_error(err);

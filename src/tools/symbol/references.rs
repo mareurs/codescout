@@ -479,10 +479,10 @@ pub(super) fn timeout_with_fallback(
     // `Display` of the client's own `RecoverableError` appends its generic hint; keep only the
     // failure text, so the agent reads one hint.
     let message = e
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .map(|r| r.message.clone())
         .unwrap_or_else(|| e.to_string());
-    crate::tools::RecoverableError::with_hint(
+    crate::error::RecoverableError::with_hint(
         message,
         format!(
             "{state}. Meanwhile use grep(pattern=\"{ident}\", whole_word=true) or call_graph(symbol=\"{name_path}\", path=\"{rel_path}\", direction=\"callers\"), then retry."
@@ -594,7 +594,7 @@ impl References {
         let offset = super::references_page::resolve_offset(&input)?;
         let scope_raw = input["scope"].as_str();
         let scope = crate::library::scope::Scope::parse(scope_raw).map_err(|raw| {
-            crate::tools::RecoverableError::with_hint(
+            crate::error::RecoverableError::with_hint(
                 format!("unrecognized scope '{raw}'"),
                 crate::library::scope::SCOPE_ACCEPTED_HINT,
             )
@@ -805,7 +805,7 @@ impl References {
         let (visible, total, files) = (page.visible, page.total, page.files);
         // An offset past the last result would answer "0 references" for a symbol that has some.
         if total > 0 && offset >= total {
-            return Err(crate::tools::RecoverableError::with_hint(
+            return Err(crate::error::RecoverableError::with_hint(
                 format!("offset {offset} is past the last reference ({total} found)"),
                 format!("Use an offset from 0 to {}.", total - 1),
             )

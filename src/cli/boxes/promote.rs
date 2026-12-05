@@ -1476,8 +1476,8 @@ mod tests {
     use super::super::tests::Repo;
     use super::super::write::close_through;
     use super::*;
+    use crate::error::RecoverableError;
     use crate::librarian::lifecycle::relations::{is_backward, relation_labels, relations};
-    use crate::tools::RecoverableError;
     use std::path::PathBuf;
     use std::sync::Mutex;
 

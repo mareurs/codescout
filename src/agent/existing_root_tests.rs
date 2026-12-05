@@ -42,7 +42,7 @@ fn tree_listing(root: &Path) -> Vec<String> {
 /// path and says it is not an existing directory.
 fn assert_refusal_names(err: &anyhow::Error, path: &Path, what: &str) {
     let recoverable = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .unwrap_or_else(|| panic!("must be a RecoverableError, got: {err:#}"));
     assert!(
         recoverable.message.contains(&path.display().to_string()),
@@ -290,7 +290,7 @@ fn a_toml_error_keeps_its_position_and_nothing_it_quotes() {
 #[test]
 fn a_pin_refusal_is_passed_through_names_the_failed_file_or_gets_the_generic_hint() {
     let root = Path::new("/p");
-    let original = crate::tools::RecoverableError::with_hint("original message", "original hint");
+    let original = crate::error::RecoverableError::with_hint("original message", "original hint");
     let passed = pin_resolution_refusal(root, original.into());
     assert_eq!(passed.message, "original message");
     assert_eq!(passed.hint(), Some("original hint"));

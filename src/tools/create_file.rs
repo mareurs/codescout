@@ -43,8 +43,11 @@ fn existing_path_refusal(
                  is {len} bytes{age}; the replay is refused if it changes before then."
         ));
     }
-    super::RecoverableError::with_hint(format!("file already exists: {}", resolved.display()), hint)
-        .into()
+    crate::error::RecoverableError::with_hint(
+        format!("file already exists: {}", resolved.display()),
+        hint,
+    )
+    .into()
 }
 
 #[async_trait::async_trait]
@@ -110,7 +113,7 @@ impl Tool for CreateFile {
         // write created a regular file and the reply spelled its name with the slash. Albert's
         // finding A-013.
         if path.ends_with('/') || path.ends_with('\\') {
-            return Err(super::RecoverableError::with_hint(
+            return Err(crate::error::RecoverableError::with_hint(
                 format!("path '{path}' has a trailing slash, which names a directory"),
                 "create_file writes a file: remove the trailing slash and give a file name, \
                  for example create_file(path=\"src/new_dir/mod.rs\", content=\"...\"). \
@@ -161,7 +164,7 @@ impl Tool for CreateFile {
                          refused if the file changes before then."
                     ));
                 }
-                return Err(super::RecoverableError::with_hint(message, hint).into());
+                return Err(crate::error::RecoverableError::with_hint(message, hint).into());
             }
         }
         if overwrite {
@@ -173,7 +176,7 @@ impl Tool for CreateFile {
                         })
                     {
                         if crate::util::fs::is_changed_since_read(&e) {
-                            return Err(super::RecoverableError::with_hint(
+                            return Err(crate::error::RecoverableError::with_hint(
                                 format!(
                                     "'{path}' changed after create_file read it; nothing was written"
                                 ),
@@ -219,8 +222,8 @@ impl Tool for CreateFile {
 mod tests {
     use super::*;
     use crate::agent::Agent;
+    use crate::error::RecoverableError;
     use crate::lsp::LspManager;
-    use crate::tools::RecoverableError;
 
     async fn project_ctx() -> (tempfile::TempDir, ToolContext) {
         let dir = tempfile::tempdir().unwrap();

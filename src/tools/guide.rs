@@ -4,7 +4,8 @@
 //! `docs/superpowers/specs/2026-05-19-mcp-prompt-channel-redesign-design.md`
 //! for the design.
 
-use crate::tools::core::{RecoverableError, Tool, ToolContext};
+use crate::error::RecoverableError;
+use crate::tools::core::{Tool, ToolContext};
 use anyhow::Result;
 use serde_json::{json, Value};
 

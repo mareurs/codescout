@@ -3314,7 +3314,7 @@ mod tests {
     fn refusal_text(r: Result<Value>) -> String {
         let e = r.expect_err("the write is refused");
         let re = e
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .unwrap_or_else(|| panic!("a refusal, not a failure: {e:#}"));
         format!("{}\n{}", re.message, re.hint().unwrap_or_default())
     }

@@ -819,7 +819,7 @@ async fn a_library_search_refuses_an_unregistered_library_by_name() {
         .await
         .expect_err("an unregistered library must be refused");
     let rec = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .expect("a RecoverableError, not a plain failure");
     assert_eq!(rec.message, "library 'ghost' is not registered");
     assert!(
@@ -853,7 +853,7 @@ async fn a_library_search_refuses_a_registered_library_that_is_not_indexed() {
         .await
         .expect_err("an unindexed library must be refused");
     let rec = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .expect("a RecoverableError, not a plain failure");
     assert_eq!(
         rec.message,

@@ -6,8 +6,9 @@ use std::ops::Range;
 use anyhow::Result;
 use serde_json::{json, Value};
 
-use super::super::{parse_bool_param, RecoverableError, ToolContext};
+use super::super::{parse_bool_param, ToolContext};
 use super::frontmatter;
+use crate::error::RecoverableError;
 
 // ── edit_markdown ────────────────────────────────────────────────────────────
 
@@ -131,7 +132,7 @@ pub(crate) fn plan_section_edit<'q, Q: Into<crate::tools::file_summary::HeadingQ
     force: bool,
     edit_index: usize,
 ) -> Result<Vec<PlannedEdit>> {
-    use crate::tools::core::types::RecoverableError;
+    use crate::error::RecoverableError;
     use crate::tools::file_summary::{heading_level, resolve_section_range};
 
     // Destructure once: `heading_query` stays a `&str` for every downstream error

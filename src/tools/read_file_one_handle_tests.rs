@@ -10,8 +10,9 @@
 
 use super::ReadFile;
 use crate::agent::Agent;
+use crate::error::RecoverableError;
 use crate::lsp::LspManager;
-use crate::tools::{RecoverableError, Tool};
+use crate::tools::Tool;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 

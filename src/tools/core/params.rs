@@ -1,6 +1,6 @@
 //! Parameter-parsing helpers for tool input JSON values.
 
-use super::types::RecoverableError;
+use crate::error::RecoverableError;
 
 /// A concrete call shape for parameters whose meaning is identical at every call
 /// site, replacing the generic *"Add the required 'X' parameter to the tool call"*
@@ -231,7 +231,7 @@ pub fn optional_u64_param(input: &serde_json::Value, name: &str) -> Option<u64> 
 /// left to the caller's own defaults.
 pub fn refuse_zero_bound(input: &serde_json::Value, name: &str) -> anyhow::Result<()> {
     if optional_u64_param(input, name) == Some(0) {
-        return Err(crate::tools::RecoverableError::with_hint(
+        return Err(crate::error::RecoverableError::with_hint(
             format!("{name} must be at least 1; {name}=0 returns nothing"),
             format!("Omit {name} for the default, or pass a value of 1 or more."),
         )

@@ -2466,7 +2466,7 @@ impl CodeEmbedderAdapter {
             // has a chance to populate the real dimension, so it would trip on
             // every construction, forever, for that configuration.
             if actual != 0 && actual != expected {
-                return Err(crate::tools::RecoverableError::with_hint(
+                return Err(crate::error::RecoverableError::with_hint(
                     format!(
                         "embedder dim mismatch: model produces {actual}, configured {expected}"
                     ),
@@ -2500,7 +2500,7 @@ impl CodeEmbedderAdapter {
         if produced == expected {
             return Ok(());
         }
-        Err(crate::tools::RecoverableError::with_hint(
+        Err(crate::error::RecoverableError::with_hint(
             format!(
                 "local embedder dim mismatch: model produced {produced}, configured {expected}"
             ),
@@ -2600,7 +2600,7 @@ impl CodeEmbedder for CodeEmbedderAdapter {
 mod adapter_tests {
     use super::*;
 
-    use crate::tools::RecoverableError;
+    use crate::error::RecoverableError;
 
     /// Vector value is a function of the input's batch position, so tests can
     /// catch reordering or duplication, not just arity — a fixed-value fake

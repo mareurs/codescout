@@ -10,8 +10,9 @@
 //! outside the schema itself. A read that ignores the value would pass it.
 
 use super::project_ctx;
+use crate::error::RecoverableError;
 use crate::tools::semantic::SemanticSearch;
-use crate::tools::{RecoverableError, Tool};
+use crate::tools::Tool;
 use serde_json::json;
 
 /// The schema declares only parameters that `call` serves.

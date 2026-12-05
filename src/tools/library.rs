@@ -55,7 +55,7 @@ impl Tool for ListLibraries {
             })
             .await
             .map_err(|_| {
-                super::RecoverableError::with_hint(
+                crate::error::RecoverableError::with_hint(
                     "No active project. Use workspace(action='activate') first.",
                     "Call workspace(action='activate', path=\"/path/to/project\") to set the active project.",
                 )
@@ -121,14 +121,14 @@ impl Tool for RegisterLibrary {
         let lib_path = std::path::PathBuf::from(raw_path);
 
         if !lib_path.exists() {
-            return Err(super::RecoverableError::with_hint(
+            return Err(crate::error::RecoverableError::with_hint(
                 format!("Path does not exist: {}", lib_path.display()),
                 "Provide an absolute path to an existing directory.",
             )
             .into());
         }
         if !lib_path.is_dir() {
-            return Err(super::RecoverableError::with_hint(
+            return Err(crate::error::RecoverableError::with_hint(
                 format!("Path is not a directory: {}", lib_path.display()),
                 "Provide a path to a directory, not a file.",
             )
@@ -145,7 +145,7 @@ impl Tool for RegisterLibrary {
         // cannot bypass the classifier.
         let canon_lib_path = std::fs::canonicalize(&lib_path).unwrap_or_else(|_| lib_path.clone());
         if let Some(reason) = crate::embed::preflight::classify_path(&canon_lib_path) {
-            return Err(super::RecoverableError::with_hint(
+            return Err(crate::error::RecoverableError::with_hint(
                 format!(
                     "refusing to register library at '{}': {:?}",
                     canon_lib_path.display(),

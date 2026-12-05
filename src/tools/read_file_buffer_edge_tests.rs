@@ -1018,7 +1018,7 @@ async fn heading_on_a_non_markdown_file_is_refused_within_the_limit() {
                 Ok(v) => (v.clone(), v.to_string().len()),
                 Err(e) => {
                     let rec = e
-                        .downcast_ref::<crate::tools::RecoverableError>()
+                        .downcast_ref::<crate::error::RecoverableError>()
                         .unwrap_or_else(|| panic!("{label}: not recoverable: {e}"));
                     let mut b =
                         json!({ "error": rec.message, "hint": rec.hint().unwrap_or_default() });
@@ -2647,7 +2647,7 @@ async fn a_missing_key_in_a_huge_file_gets_a_capped_hint() {
             .await
             .expect_err(label);
         let rec = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .unwrap_or_else(|| panic!("{label}: not a recoverable error: {err}"));
         let hint = rec.guidance.as_ref().map(|g| g.text()).unwrap_or("");
         let names = hint

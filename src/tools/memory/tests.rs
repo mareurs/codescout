@@ -3459,7 +3459,7 @@ async fn memory_write_with_unknown_project_id_errors_and_leaves_no_directory() {
         .unwrap_err();
 
     let rec = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .expect("an unknown project_id is a correctable input mistake, not a bail");
     assert!(
         rec.message.contains("zz-not-a-project"),
@@ -3496,7 +3496,7 @@ async fn memory_read_with_unknown_project_id_says_no_such_project_not_no_topics(
         .unwrap_err();
 
     let rec = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .expect("unknown project_id on read is also a correctable input mistake");
     assert!(
         rec.message.contains("zz-not-a-project"),
@@ -3614,7 +3614,7 @@ async fn memory_refuses_the_project_key_and_still_routes_project_id() {
         .await
         .unwrap_err();
     let rec = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .expect("a wrong-but-close key is a correctable input mistake, not a bail");
     assert!(
         rec.message.contains("project_id"),

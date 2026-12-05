@@ -50,7 +50,7 @@ pub use symbols::Symbols;
 pub(crate) fn source_language_of(
     full_path: &std::path::Path,
     rel_path: &str,
-) -> Result<&'static str, crate::tools::RecoverableError> {
+) -> Result<&'static str, crate::error::RecoverableError> {
     // A directory is never a source file, even one named `foo.rs`: the extension alone would
     // send it on to the language server.
     let is_dir = full_path.is_dir();
@@ -71,7 +71,7 @@ pub(crate) fn source_language_of(
             None => "no file extension; source files such as .rs, .py, .ts, .go work".to_string(),
         }
     };
-    Err(crate::tools::RecoverableError::with_hint(message, hint))
+    Err(crate::error::RecoverableError::with_hint(message, hint))
 }
 
 #[cfg(test)]

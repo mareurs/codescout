@@ -690,7 +690,7 @@ pub(crate) mod tests {
         let waited = started.elapsed();
 
         let refusal = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .unwrap_or_else(|| panic!("a recoverable refusal: {err:#}"));
         assert_eq!(
             refusal.message,
@@ -1237,7 +1237,7 @@ pub(crate) mod tests {
                 .await
                 .unwrap_err();
             let r = err
-                .downcast_ref::<crate::tools::RecoverableError>()
+                .downcast_ref::<crate::error::RecoverableError>()
                 .unwrap_or_else(|| panic!("{action}: not the host RecoverableError: {err}"));
             let msg = r.to_string();
             assert!(

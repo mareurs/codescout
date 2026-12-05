@@ -1094,7 +1094,7 @@ fn doc_call_can_write(input: &Value) -> bool {
 /// so `route_tool_error`'s exact-type `downcast_ref` matches it (→ `isError:
 /// false`, sibling parallel calls not aborted). The two types are distinct
 /// (`crate::librarian::tools::RecoverableError` has `{message, hint}`;
-/// `crate::tools::RecoverableError` has `{message, guidance, extra}`), and the
+/// `crate::error::RecoverableError` has `{message, guidance, extra}`), and the
 /// librarian tools construct the former. Without this bridge every librarian
 /// recoverable condition falls through to the fatal branch in `route_tool_error`
 /// and hard-fails, aborting sibling parallel calls — exactly what the type
@@ -1108,8 +1108,8 @@ pub(crate) fn bridge_recoverable_error(e: anyhow::Error) -> anyhow::Error {
     match e.downcast::<crate::librarian::tools::LibrarianRecoverableError>() {
         Ok(lib) => {
             let bridged = match lib.hint {
-                Some(h) => crate::tools::RecoverableError::with_hint(lib.message, h),
-                None => crate::tools::RecoverableError::new(lib.message),
+                Some(h) => crate::error::RecoverableError::with_hint(lib.message, h),
+                None => crate::error::RecoverableError::new(lib.message),
             };
             bridged.with_kind(lib.kind).into()
         }
@@ -2479,7 +2479,7 @@ mod tests {
 
     #[test]
     fn bridge_maps_librarian_recoverable_to_host_type() {
-        // route_tool_error downcasts to crate::tools::RecoverableError; the
+        // route_tool_error downcasts to crate::error::RecoverableError; the
         // librarian type must be bridged to it, or every librarian recoverable
         // error hard-fails (isError: true) and aborts sibling parallel calls.
         let e = crate::librarian::tools::LibrarianRecoverableError::with_hint(
@@ -2488,7 +2488,7 @@ mod tests {
         );
         let bridged = bridge_recoverable_error(e);
         let host = bridged
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .expect("must downcast to the host RecoverableError route_tool_error looks for");
         assert_eq!(host.message, "artifact not found");
         assert!(host.guidance.is_some(), "hint must map to guidance");
@@ -2503,9 +2503,9 @@ mod tests {
         let e = anyhow::Error::new(crate::librarian::tools::doc_ref::hex_refusal("id"));
         let bridged = bridge_recoverable_error(e);
         let host = bridged
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .expect("a librarian refusal bridges to the host type");
-        assert_eq!(host.kind, Some(crate::tools::RefusalKind::HexId));
+        assert_eq!(host.kind, Some(crate::error::RefusalKind::HexId));
     }
 
     #[test]
@@ -2514,7 +2514,7 @@ mod tests {
         let bridged = bridge_recoverable_error(e);
         assert!(
             bridged
-                .downcast_ref::<crate::tools::RecoverableError>()
+                .downcast_ref::<crate::error::RecoverableError>()
                 .is_none(),
             "genuine failures must stay fatal (isError: true)"
         );

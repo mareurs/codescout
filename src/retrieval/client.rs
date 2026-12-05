@@ -151,7 +151,7 @@ impl RetrievalClient {
     pub(crate) fn guard_local_model_with_url(config: &RetrievalConfig) -> Result<()> {
         if let Some(url) = config.embedder_url.as_deref() {
             if config.model.starts_with("local-dir:") {
-                return Err(crate::tools::RecoverableError::with_hint(
+                return Err(crate::error::RecoverableError::with_hint(
                     format!(
                         "embedder url '{url}' is configured alongside the offline model \
                          '{}', but a url selects a network client while local-dir: \
@@ -177,7 +177,7 @@ impl RetrievalClient {
     /// rather than `anyhow::bail!` (isError: true, aborts siblings).
     pub(crate) fn guard_sparse(config: &RetrievalConfig, lite: bool) -> Result<()> {
         if Self::backend_is_local(config) && !lite && !config.disable_sparse {
-            return Err(crate::tools::RecoverableError::with_hint(
+            return Err(crate::error::RecoverableError::with_hint(
                 "the local embedding backend produces no sparse vector, but the hybrid \
                  sparse leg is enabled."
                     .to_string(),
@@ -330,7 +330,7 @@ impl RetrievalClient {
             )
             .await
             .map_err(|e| {
-                crate::tools::RecoverableError::with_hint(
+                crate::error::RecoverableError::with_hint(
                     format!("could not build the '{}' embedder: {e}", config.model),
                     "Set [embeddings].url (or CODESCOUT_EMBEDDER_URL) to an \
                      OpenAI-compatible endpoint, or rebuild with --features local-embed \
@@ -479,7 +479,7 @@ impl RetrievalClient {
         if model_dim == index_dim {
             return Ok(());
         }
-        Err(crate::tools::RecoverableError::with_hint(
+        Err(crate::error::RecoverableError::with_hint(
             format!(
                 "code index was built at {index_dim} dimensions; the configured \
                  embedder produces {model_dim}"
@@ -649,7 +649,7 @@ impl RetrievalClient {
         )
         .await
         .map_err(|e| {
-            crate::tools::RecoverableError::with_hint(
+            crate::error::RecoverableError::with_hint(
                 format!(
                     "could not build the '{}' embedder to size its collection: {e}",
                     config.model
@@ -769,7 +769,7 @@ mod selection_tests {
             Err(e) => e,
         };
         let rec = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .unwrap_or_else(|| {
                 panic!("must be RecoverableError (isError: false), not anyhow::bail!; got: {err}")
             });
@@ -823,7 +823,7 @@ mod selection_tests {
         // `isError: true`, aborting sibling parallel tool calls for what is
         // an expected, operator-fixable config conflict.
         assert!(
-            err.downcast_ref::<crate::tools::RecoverableError>()
+            err.downcast_ref::<crate::error::RecoverableError>()
                 .is_some(),
             "must be RecoverableError (isError: false), not anyhow::bail!; got: {err}"
         );
@@ -1128,7 +1128,7 @@ mod selection_tests {
         // (isError: true aborts sibling parallel tool calls for a config
         // conflict that should be retryable).
         assert!(
-            err.downcast_ref::<crate::tools::RecoverableError>()
+            err.downcast_ref::<crate::error::RecoverableError>()
                 .is_some(),
             "must be RecoverableError (isError: false), not anyhow::bail!; got: {err}"
         );
@@ -1162,7 +1162,7 @@ mod selection_tests {
         // Class, not just message: a config conflict must stay retryable
         // (isError: false) so sibling parallel tool calls are not aborted.
         assert!(
-            err.downcast_ref::<crate::tools::RecoverableError>()
+            err.downcast_ref::<crate::error::RecoverableError>()
                 .is_some(),
             "must be RecoverableError (isError: false), not anyhow::bail!; got: {err}"
         );

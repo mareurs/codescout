@@ -267,7 +267,7 @@ async fn recover_dimension(
         return Ok(());
     };
     let unrecoverable = |step: &str, e: anyhow::Error| {
-        anyhow::Error::from(crate::tools::RecoverableError::with_hint(
+        anyhow::Error::from(crate::error::RecoverableError::with_hint(
             format!(
                 "the derived vector store holds {have}-wide vectors and the embedder makes \
                  {want}-wide ones, and it could not be recreated ({step}: {e})"

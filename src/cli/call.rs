@@ -121,7 +121,7 @@ fn failure(error: impl Into<String>, hint: Option<String>) -> Outcome {
 /// `scoped_miss_tier`) that an MCP caller sees. Any other error is `{"ok":false,"error":…}`.
 fn failure_of(e: anyhow::Error) -> Outcome {
     let e = bridge_recoverable_error(e);
-    match e.downcast_ref::<crate::tools::RecoverableError>() {
+    match e.downcast_ref::<crate::error::RecoverableError>() {
         Some(r) => Outcome {
             code: 1,
             stdout: r.to_body().to_string(),
@@ -214,8 +214,8 @@ impl<'a> CallRecord<'a> {
     /// Record a refusal of the input as a failed call and return what the door prints for it.
     fn refuse(&self, input: &Value, error: String, hint: Option<String>) -> Outcome {
         let refusal = match &hint {
-            Some(h) => crate::tools::RecoverableError::with_hint(error.clone(), h.clone()),
-            None => crate::tools::RecoverableError::new(error.clone()),
+            Some(h) => crate::error::RecoverableError::with_hint(error.clone(), h.clone()),
+            None => crate::error::RecoverableError::new(error.clone()),
         };
         self.write(input, &Err(refusal.into()));
         failure(error, hint)

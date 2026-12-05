@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
-use crate::tools::RecoverableError;
+use crate::error::RecoverableError;
 
 /// Read `offset` from the tool input: the number of results to skip, `0` when absent or `null`.
 ///
@@ -130,7 +130,7 @@ mod tests {
         for value in [json!("full"), json!("exploring"), json!(""), json!(3)] {
             let err = refuse_detail_level(&json!({ "detail_level": value })).expect_err("refused");
             assert!(
-                err.downcast_ref::<crate::tools::RecoverableError>()
+                err.downcast_ref::<crate::error::RecoverableError>()
                     .is_some(),
                 "must be recoverable: {err}"
             );

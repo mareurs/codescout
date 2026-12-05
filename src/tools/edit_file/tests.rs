@@ -3,9 +3,9 @@ use super::super::create_file::CreateFile;
 use super::super::grep::{format_grep, Grep};
 use super::super::read_file::{format_read_file, ReadFile};
 use super::super::tree::{common_path_prefix, format_list_dir, Tree};
-use super::super::RecoverableError;
 use super::*;
 use crate::agent::Agent;
+use crate::error::RecoverableError;
 use crate::lsp::LspManager;
 use serde_json::json;
 use tempfile::tempdir;
@@ -7868,7 +7868,7 @@ fn a_missing_edit_target_names_the_path_and_absolves_the_ack_handle() {
         "the error must name the file it could not read; got: {msg}"
     );
     assert!(
-        err.downcast_ref::<crate::tools::RecoverableError>()
+        err.downcast_ref::<crate::error::RecoverableError>()
             .is_some(),
         "a missing path is caller-fixable, so it belongs in RecoverableError; got: {msg}"
     );
@@ -7890,7 +7890,7 @@ fn a_missing_edit_target_names_the_neighbour_that_exists() {
     let err =
         super::read_edit_target(&missing, "run_command.rs").expect_err("a missing file must error");
     let rec = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .expect("recoverable");
     let text = format!("{rec:?}");
 

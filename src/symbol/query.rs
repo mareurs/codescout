@@ -5,8 +5,8 @@
 
 use serde_json::{json, Value};
 
+use crate::error::RecoverableError;
 use crate::lsp::SymbolInfo;
-use crate::tools::RecoverableError;
 use crate::util::fs::display_path;
 
 use crate::tools::ToolContext;

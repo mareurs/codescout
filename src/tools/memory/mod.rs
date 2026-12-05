@@ -3,7 +3,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use super::{parse_bool_param, OutputForm, RecoverableError, Tool, ToolContext};
+use super::{parse_bool_param, OutputForm, Tool, ToolContext};
+use crate::error::RecoverableError;
 use serde_json::{json, Value};
 
 mod intent;
@@ -708,7 +709,7 @@ fn inherited_memory_dirs(
 async fn resolve_memory_dirs(input: &Value, ctx: &ToolContext) -> anyhow::Result<MemoryReadDirs> {
     if input.get("project_id").is_none() {
         if let Some(v) = input.get("project").and_then(Value::as_str) {
-            return Err(super::RecoverableError::with_hint(
+            return Err(crate::error::RecoverableError::with_hint(
                 "`project` is not a parameter of `memory` — the key is `project_id`",
                 format!("Re-send with project_id: {v:?}"),
             )
@@ -744,7 +745,7 @@ async fn resolve_memory_dirs(input: &Value, ctx: &ToolContext) -> anyhow::Result
             // did not resolve". One branch reached by two conditions with opposite
             // correct answers, handling only one of them.
             Some(inner.workspaces.get(&key).ok_or_else(|| {
-                super::RecoverableError::with_hint(
+                crate::error::RecoverableError::with_hint(
                     format!("workspace pin {} is not resident", key.display()),
                     "Call workspace(action='activate') for that root, or drop the workspace= \
                      argument to read the active project.",
@@ -777,7 +778,7 @@ async fn resolve_memory_dirs(input: &Value, ctx: &ToolContext) -> anyhow::Result
                         ids.join(", ")
                     )
                 };
-                return Err(super::RecoverableError::with_hint(
+                return Err(crate::error::RecoverableError::with_hint(
                     format!("No project '{id}'."),
                     hint,
                 )
@@ -822,7 +823,7 @@ async fn resolve_memory_dirs(input: &Value, ctx: &ToolContext) -> anyhow::Result
         // pin-exempt: no workspace means there is no pin to honour on this path.
         // Guarded by tests/workspace_pin_parity.rs.
         let p = inner.active_project().ok_or_else(|| {
-            super::RecoverableError::with_hint(
+            crate::error::RecoverableError::with_hint(
                 "No active project.",
                 "Call workspace(action='activate') first.",
             )
@@ -1554,7 +1555,7 @@ impl Tool for Memory {
                         if !dirs.primary_holds(topic)? {
                             // Answering "ok" here would be false: the topic stays listed. Removing
                             // it would write into another checkout.
-                            return Err(super::RecoverableError::with_hint(
+                            return Err(crate::error::RecoverableError::with_hint(
                                 format!(
                                     "topic '{topic}' is held by the main checkout ({}), not by this worktree",
                                     main_dir.display()
@@ -1710,13 +1711,13 @@ impl Tool for Memory {
             }
             "forget" => {
                 let id_str = input["id"].as_str().ok_or_else(|| {
-                    super::RecoverableError::with_hint(
+                    crate::error::RecoverableError::with_hint(
                         "Missing required parameter 'id'",
                         "Pass the UUID string id from a memory(action=\"read\", query=...) result",
                     )
                 })?;
                 let id = uuid::Uuid::parse_str(id_str).map_err(|_| {
-                    super::RecoverableError::with_hint(
+                    crate::error::RecoverableError::with_hint(
                         format!("invalid memory id '{id_str}': not a UUID"),
                         "Pass the UUID string id from a memory(action=\"read\", query=...) result, e.g. \"3f2a...\"",
                     )

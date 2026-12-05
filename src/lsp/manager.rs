@@ -616,7 +616,7 @@ fn claim_mux_lock(lock_path: &std::path::Path) -> std::io::Result<Option<std::fs
 /// `fuser` hint. (A last holder that is still alive gets the holder error instead.)
 #[cfg(unix)]
 fn mux_lock_changed_hands_error(language: &str, socket_path: &std::path::Path) -> anyhow::Error {
-    crate::tools::RecoverableError::with_hint(
+    crate::error::RecoverableError::with_hint(
         format!(
             "the mux lock for {language} changed hands in each of {MUX_CONNECT_ROUNDS} rounds \
              (every holder waited on exited) and no mux is serving {}",
@@ -638,7 +638,7 @@ fn mux_socket_unreachable_error(
     socket_path: &std::path::Path,
     lock_path: &std::path::Path,
 ) -> anyhow::Error {
-    crate::tools::RecoverableError::with_hint(
+    crate::error::RecoverableError::with_hint(
         format!(
             "mux for {language} holds its lock ({}) but its socket ({}) is \
              unreachable — the mux process is wedged or mid-restart",
@@ -979,7 +979,7 @@ impl LspManager {
                 if first_failure.elapsed() < Self::CIRCUIT_BREAKER_WINDOW
                     && *count >= Self::CIRCUIT_BREAKER_MAX_FAILURES
                 {
-                    return Err(crate::tools::RecoverableError::with_hint(
+                    return Err(crate::error::RecoverableError::with_hint(
                         format!(
                             "LSP server for {} failed to start {} times in {}s — circuit-breaker open",
                             language,
@@ -1068,7 +1068,7 @@ impl LspManager {
                     if kotlin_index_lock_held(language, workspace_root) {
                         self.record_lsp_failure(&key, handshake_ms, "new_session", &e.to_string())
                             .await;
-                        return Err(crate::tools::RecoverableError::with_hint(
+                        return Err(crate::error::RecoverableError::with_hint(
                             format!(
                                 "kotlin LSP index is locked by another process — the mux \
                                  could not start: {e}"
@@ -1091,7 +1091,7 @@ impl LspManager {
                     if !exe_is_test {
                         self.record_lsp_failure(&key, handshake_ms, "new_session", &e.to_string())
                             .await;
-                        return Err(crate::tools::RecoverableError::with_hint(
+                        return Err(crate::error::RecoverableError::with_hint(
                             format!("mux startup failed for {language}: {e}"),
                             "codescout will not fall back to a direct LSP for a \
                              multiplexed language — that would open a second process \
@@ -1416,7 +1416,7 @@ impl LspManager {
                             } else {
                                 format!(" — mux stderr: {}", tail.join(" | "))
                             };
-                            crate::tools::RecoverableError::with_hint(
+                            crate::error::RecoverableError::with_hint(
                                 format!("mux process timed out waiting for ready (120s){extra}"),
                                 "The LSP server is slow to initialize (Gradle/Cargo index?). \
                                  Retry in a moment; if the problem persists, check server logs.",
@@ -1430,7 +1430,7 @@ impl LspManager {
                             };
                             let (message, hint) = mux_failure_report(&stdout_line, &tail);
                             let failure: anyhow::Error =
-                                crate::tools::RecoverableError::with_hint(message, hint).into();
+                                crate::error::RecoverableError::with_hint(message, hint).into();
                             if mux_lost_the_lock_race(&tail) && round + 1 < MUX_CONNECT_ROUNDS {
                                 // We saw the lock free and spawned, but a peer's mux took it
                                 // first and ours gave up after its grace (race 3 of
@@ -2866,7 +2866,7 @@ sys.exit(1)
              Resource temporarily unavailable"
             .to_string()];
         let (message, hint) = mux_failure_report("", &tail);
-        let err = crate::tools::RecoverableError::with_hint(message, hint);
+        let err = crate::error::RecoverableError::with_hint(message, hint);
         assert!(
             mux_failure_is_index_contention(&err.to_string()),
             "the error get_or_start_via_mux returns for a held RocksDB lock must itself \
@@ -2884,7 +2884,7 @@ sys.exit(1)
         use super::{mux_failure_is_index_contention, mux_failure_report};
         let (message, hint) =
             mux_failure_report("", &["failed to spawn LSP server: kotlin-lsp".to_string()]);
-        let err = crate::tools::RecoverableError::with_hint(message, hint);
+        let err = crate::error::RecoverableError::with_hint(message, hint);
         assert!(
             !mux_failure_is_index_contention(&err.to_string()),
             "a generic mux failure must NOT trip the contention guard (get_or_start should \
@@ -2933,7 +2933,7 @@ sys.exit(1)
         );
         // `get_or_start` re-reads the ERROR STRING, not the (message, hint) pair, so the
         // classification has to survive `RecoverableError`'s Display.
-        let err = crate::tools::RecoverableError::with_hint(message, hint);
+        let err = crate::error::RecoverableError::with_hint(message, hint);
         assert!(mux_failure_is_expired_build(&err.to_string()), "{err}");
         assert!(!mux_failure_is_index_contention(&err.to_string()), "{err}");
     }

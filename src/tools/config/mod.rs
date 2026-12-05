@@ -112,7 +112,7 @@ impl Tool for Workspace {
             Some(a) => a,
             None if post_compact => "status",
             None => {
-                return Err(super::RecoverableError::with_hint(
+                return Err(crate::error::RecoverableError::with_hint(
                     "workspace requires 'action' parameter",
                     "Pass action='activate' | 'status' | 'list_projects' | 'libraries' | 'register_library'.",
                 )
@@ -139,7 +139,7 @@ impl Tool for Workspace {
                 let full = ProjectStatus.call(json!({}), ctx).await?;
                 Ok(json!({ "workspace": full.get("workspace") }))
             }
-            other => Err(super::RecoverableError::with_hint(
+            other => Err(crate::error::RecoverableError::with_hint(
                 format!("unknown workspace action: {}", other),
                 "Valid actions: 'activate', 'status', 'list_projects', 'libraries', 'register_library'.",
             )
@@ -352,7 +352,7 @@ impl Tool for ActivateProject {
         // Full-activation path
         let root = PathBuf::from(path);
         if !root.is_dir() {
-            return Err(super::RecoverableError::with_hint(
+            return Err(crate::error::RecoverableError::with_hint(
                 format!("path '{}' is not a directory", path),
                 "Provide an absolute path to an existing directory.",
             )
@@ -1137,7 +1137,7 @@ async fn activate_for_subagent(
     ctx: &ToolContext,
 ) -> anyhow::Result<Value> {
     let member_refusal = || {
-        super::RecoverableError::new(
+        crate::error::RecoverableError::new(
             "sub-project focus is per server; pass project_id= or workspace= on the calls",
         )
     };
@@ -1168,7 +1168,7 @@ async fn activate_for_subagent(
         None => PathBuf::from(path),
     };
     if !target.is_dir() {
-        return Err(super::RecoverableError::with_hint(
+        return Err(crate::error::RecoverableError::with_hint(
             format!("path '{}' is not a directory", path),
             "Provide an absolute path to an existing directory.",
         )

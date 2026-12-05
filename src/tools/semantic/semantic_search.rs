@@ -21,11 +21,11 @@ pub(crate) fn map_from_env_error(
     e: anyhow::Error,
     backend: crate::retrieval::code_store::VectorBackend,
 ) -> anyhow::Error {
-    if e.downcast_ref::<crate::tools::RecoverableError>().is_some() {
+    if e.downcast_ref::<crate::error::RecoverableError>().is_some() {
         return e;
     }
     let hint = backend.offline_hint();
-    crate::tools::RecoverableError::with_hint(format!("retrieval stack offline: {e}"), hint).into()
+    crate::error::RecoverableError::with_hint(format!("retrieval stack offline: {e}"), hint).into()
 }
 
 /// Map a qdrant/search error string to an actionable recovery hint.
@@ -790,7 +790,7 @@ fn resolve_path(input: &Value) -> anyhow::Result<Option<String>> {
         return Ok(None);
     };
     let invalid = || {
-        crate::tools::RecoverableError::with_hint(
+        crate::error::RecoverableError::with_hint(
             "Invalid path filter",
             "Set path to a file or directory relative to the search index root, for example \"src/\".",
         )
@@ -827,7 +827,7 @@ fn apply_empty_path_hint(out: &mut Value, path: Option<&str>, offset: usize) {
 fn resolve_archive_mode(input: &Value) -> anyhow::Result<ArchiveMode> {
     match input.get("archived") {
         Some(value) => serde_json::from_value(value.clone()).map_err(|_| {
-            crate::tools::RecoverableError::with_hint(
+            crate::error::RecoverableError::with_hint(
                 "Invalid archived filter",
                 "Set archived to \"exclude\", \"only\", or \"include\".",
             )
@@ -843,7 +843,7 @@ fn resolve_archive_mode(input: &Value) -> anyhow::Result<ArchiveMode> {
 pub(super) async fn prepare(input: &Value, ctx: &ToolContext) -> anyhow::Result<Prepared> {
     let query = crate::tools::require_str_param(input, "query")?;
     if query.trim().is_empty() {
-        return Err(crate::tools::RecoverableError::with_hint(
+        return Err(crate::error::RecoverableError::with_hint(
                 "'query' must be a non-empty string",
                 "Provide a natural-language phrase or code snippet describing what to search for (e.g. query=\"how does the embedding cache evict entries\").",
             )
@@ -860,7 +860,7 @@ pub(super) async fn prepare(input: &Value, ctx: &ToolContext) -> anyhow::Result<
     // still live on the legacy index — see
     // docs/trackers/2026-05-07-legacy-retrieval-removal.md (L-01..L-11).
     if parse_bool_param(&input["include_memories"]) {
-        return Err(crate::tools::RecoverableError::with_hint(
+        return Err(crate::error::RecoverableError::with_hint(
             "include_memories is not supported by the Qdrant retrieval stack",
             "Use `memory(action=\"read\", query=...)` for semantic memory search.",
         )
@@ -874,7 +874,7 @@ pub(super) async fn prepare(input: &Value, ctx: &ToolContext) -> anyhow::Result<
     // broaden the search. `Scope::Library` is searched: see `library_id`.
     let scope_raw = input.get("scope").and_then(|v| v.as_str());
     let scope = crate::library::scope::Scope::parse(scope_raw).map_err(|raw| {
-        crate::tools::RecoverableError::with_hint(
+        crate::error::RecoverableError::with_hint(
             format!("unrecognized scope '{raw}'"),
             crate::library::scope::SCOPE_ACCEPTED_HINT,
         )
@@ -892,14 +892,14 @@ pub(super) async fn prepare(input: &Value, ctx: &ToolContext) -> anyhow::Result<
                 })
                 .await
                 .map_err(|_| {
-                    crate::tools::RecoverableError::with_hint(
+                    crate::error::RecoverableError::with_hint(
                         "No active project. Use workspace(action='activate') first.",
                         "Call workspace(action='activate', path=\"/path/to/project\") to set the active project.",
                     )
                 })?;
             match indexed {
                 None => {
-                    return Err(crate::tools::RecoverableError::with_hint(
+                    return Err(crate::error::RecoverableError::with_hint(
                         format!("library '{name}' is not registered"),
                         "Use `workspace(action='libraries')` to see registered libraries, or \
                          `workspace(action='register_library', ...)` to add one.",
@@ -907,7 +907,7 @@ pub(super) async fn prepare(input: &Value, ctx: &ToolContext) -> anyhow::Result<
                     .into());
                 }
                 Some(false) => {
-                    return Err(crate::tools::RecoverableError::with_hint(
+                    return Err(crate::error::RecoverableError::with_hint(
                         format!("library '{name}' is registered but not indexed"),
                         format!("Run `index(action='build', scope='lib:{name}')` first."),
                     )
@@ -933,7 +933,7 @@ pub(super) async fn prepare(input: &Value, ctx: &ToolContext) -> anyhow::Result<
                 })
                 .await
                 .map_err(|_| {
-                    crate::tools::RecoverableError::with_hint(
+                    crate::error::RecoverableError::with_hint(
                         "No active project. Use workspace(action='activate') first.",
                         "Call workspace(action='activate', path=\"/path/to/project\") to set the active project.",
                     )
@@ -1043,7 +1043,7 @@ pub(super) async fn execute(
                     .await
                     .map_err(|e| {
                         let hint = classify_search_error(&e.to_string(), &delta_id, backend);
-                        crate::tools::RecoverableError::with_hint(
+                        crate::error::RecoverableError::with_hint(
                             super::search_error::stack_search_failed(&e),
                             hint,
                         )
@@ -1064,7 +1064,7 @@ pub(super) async fn execute(
                     .await
                     .map_err(|e| {
                         let hint = classify_search_error(&e.to_string(), &main_project_id, backend);
-                        crate::tools::RecoverableError::with_hint(
+                        crate::error::RecoverableError::with_hint(
                             super::search_error::stack_search_failed(&e),
                             hint,
                         )
@@ -1097,7 +1097,7 @@ pub(super) async fn execute(
                         .map_err(|e| {
                             let hint =
                                 classify_search_error(&e.to_string(), &main_project_id, backend);
-                            crate::tools::RecoverableError::with_hint(
+                            crate::error::RecoverableError::with_hint(
                                 super::search_error::stack_search_failed(&e),
                                 hint,
                             )
@@ -1154,7 +1154,7 @@ pub(super) async fn execute(
                 .await
                 .map_err(|e| {
                     let hint = classify_search_error(&e.to_string(), &main_project_id, backend);
-                    crate::tools::RecoverableError::with_hint(
+                    crate::error::RecoverableError::with_hint(
                         super::search_error::stack_search_failed(&e),
                         hint,
                     )
@@ -1189,7 +1189,7 @@ pub(super) async fn execute(
                     .await
                     .map_err(|e| {
                         let hint = classify_search_error(&e.to_string(), &main_project_id, backend);
-                        crate::tools::RecoverableError::with_hint(
+                        crate::error::RecoverableError::with_hint(
                             super::search_error::stack_search_failed(&e),
                             hint,
                         )
@@ -1200,7 +1200,7 @@ pub(super) async fn execute(
                     .await
                     .map_err(|e| {
                         let hint = classify_search_error(&e.to_string(), &delta_id, backend);
-                        crate::tools::RecoverableError::with_hint(
+                        crate::error::RecoverableError::with_hint(
                             super::search_error::stack_search_failed(&e),
                             hint,
                         )
@@ -1235,7 +1235,7 @@ pub(super) async fn execute(
         .await
         .map_err(|e| {
             let hint = classify_search_error(&e.to_string(), &project_id, backend);
-            crate::tools::RecoverableError::with_hint(
+            crate::error::RecoverableError::with_hint(
                 super::search_error::stack_search_failed(&e),
                 hint,
             )
@@ -2297,8 +2297,8 @@ mod classify_search_error_tests {
 #[cfg(test)]
 mod map_from_env_error_tests {
     use super::map_from_env_error;
+    use crate::error::RecoverableError;
     use crate::retrieval::code_store::VectorBackend;
-    use crate::tools::RecoverableError;
 
     #[test]
     fn a_recoverable_error_passes_through_without_the_stack_offline_headline() {

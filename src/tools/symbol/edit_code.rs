@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
-use crate::tools::{optional_bool_param, RecoverableError, Tool, ToolContext};
+use crate::error::RecoverableError;
+use crate::tools::{optional_bool_param, Tool, ToolContext};
 use crate::usage::completeness_cause::Cause;
 use crate::util::text::{
     convert_indent_unit, file_indent, indent_unit_conflict, reindent_to, UnitConflict,

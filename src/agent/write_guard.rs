@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use fs4::fs_std::FileExt;
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
-use crate::tools::RecoverableError;
+use crate::error::RecoverableError;
 
 /// Held for the duration of a single write-tool call.
 /// Drop order: `_async_guard` drops last (Rust drops struct fields in

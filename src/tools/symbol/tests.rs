@@ -599,7 +599,7 @@ async fn path_not_found_is_recoverable_error() {
         .unwrap_err();
 
     assert!(
-        err.downcast_ref::<crate::tools::RecoverableError>()
+        err.downcast_ref::<crate::error::RecoverableError>()
             .is_some(),
         "path not found must be RecoverableError, got: {}",
         err
@@ -630,7 +630,7 @@ async fn path_not_found_hint_mentions_list_dir() {
         .unwrap_err();
 
     let rec = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .expect("should be RecoverableError");
     assert!(
         rec.hint().unwrap_or("").contains("tree"),
@@ -663,7 +663,7 @@ async fn glob_no_match_is_recoverable_error() {
         .unwrap_err();
 
     assert!(
-        err.downcast_ref::<crate::tools::RecoverableError>()
+        err.downcast_ref::<crate::error::RecoverableError>()
             .is_some(),
         "empty glob must be RecoverableError, got: {}",
         err
@@ -6084,7 +6084,7 @@ async fn symbols_overview_single_file_grammarless_language_errors_recoverably_on
     let elapsed = start.elapsed();
 
     assert!(
-        err.downcast_ref::<crate::tools::RecoverableError>()
+        err.downcast_ref::<crate::error::RecoverableError>()
             .is_some(),
         "grammar-less budget miss must be RecoverableError, got: {err}"
     );
@@ -8798,10 +8798,10 @@ async fn symbol_at_honors_workspace_override_for_relative_path() {
 /// "unsupported language". A directory gets the pointer to `grep` / `symbols`.
 #[tokio::test]
 async fn position_tools_say_what_to_do_for_a_directory_or_a_non_source_path() {
+    use crate::error::RecoverableError;
     use crate::tools::symbol::references::References;
     use crate::tools::symbol::symbol_at::SymbolAt;
     use crate::tools::symbol::Symbols;
-    use crate::tools::RecoverableError;
 
     let dir = tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
@@ -9475,7 +9475,7 @@ async fn symbols_rejects_regex_alternation() {
         .unwrap_err();
 
     let rec = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .expect("should be RecoverableError");
     assert!(
         rec.message.contains("regex"),
@@ -9502,7 +9502,7 @@ async fn symbols_rejects_regex_wildcard() {
         .unwrap_err();
 
     assert!(
-        err.downcast_ref::<crate::tools::RecoverableError>()
+        err.downcast_ref::<crate::error::RecoverableError>()
             .is_some(),
         "should be RecoverableError, got: {}",
         err
@@ -9669,7 +9669,7 @@ async fn a_stray_symbol_key_cannot_suppress_the_regex_refusal() {
         );
 
     let rec = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .expect("should be RecoverableError");
     assert!(
         rec.message.contains("regex"),
@@ -12368,7 +12368,7 @@ async fn edit_code_refuses_a_reindent_value_it_cannot_read_instead_of_ignoring_i
     // parameter too, so asserting on the display passes with the message stripped. Measured
     // by mutation: that variant of this assertion survived.
     let recoverable = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .expect("an unreadable value is a recoverable refusal, not a crash");
     assert!(
         recoverable.message.contains("reindent"),
@@ -13108,7 +13108,7 @@ async fn a_name_search_on_a_path_that_does_not_exist_is_refused_and_names_the_ne
         .expect_err("a path that does not exist must be refused, not answered as 0 matches");
 
     let rec = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .expect("a missing path is an input error the caller can correct");
     assert!(
         rec.message.contains("path not found"),
@@ -13228,7 +13228,7 @@ async fn an_overview_of_a_language_with_no_symbol_source_does_not_say_a_server_i
         .expect_err("a file with no symbol source cannot be listed");
 
     let rec = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .expect("an input error the caller can act on");
     assert!(
         !rec.message.contains("still starting"),

@@ -331,7 +331,7 @@ mod tests {
         let refusal = err
             .downcast::<LibrarianRecoverableError>()
             .expect("a recoverable refusal");
-        assert_eq!(refusal.kind, Some(crate::tools::RefusalKind::HexId));
+        assert_eq!(refusal.kind, Some(crate::error::RefusalKind::HexId));
         assert_eq!(
             refusal.message,
             crate::librarian::tools::doc_ref::hex_refusal("id").message

@@ -9,8 +9,8 @@ use serde_json::Value;
 
 use crate::agent::Agent;
 use crate::ast;
+use crate::error::RecoverableError;
 use crate::lsp::LspProvider;
-use crate::tools::RecoverableError;
 use crate::util::fs::{display_path, relative_display_path};
 
 /// Lightweight timer for recording LSP first-response latency.

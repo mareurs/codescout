@@ -28,9 +28,9 @@
 //! — guarding nothing while looking guarded. Here they cannot be reordered by a caller.
 
 use super::write_transaction::WriteTransaction;
+use crate::error::RecoverableError;
 use crate::memory::intent::text::SectionChange;
 use crate::memory::{MemoryStore, ShrinkReport};
-use crate::tools::RecoverableError;
 use std::path::Path;
 
 /// Why a guarded write did not happen.
@@ -178,8 +178,8 @@ pub fn guarded_delete(store: &MemoryStore, topic: &str) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::RecoverableError;
     use crate::memory::intent::text::{append_to_section, drop_section};
-    use crate::tools::RecoverableError;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
     use tempfile::tempdir;

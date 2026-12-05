@@ -4,7 +4,8 @@
 //! `threadId` in request metadata. These are distinct from guide-ledger keys.
 //! Scope the owned snapshot to the request future; never mutate process env.
 
-use super::{ClientIdentity, RecoverableError};
+use super::ClientIdentity;
+use crate::error::RecoverableError;
 use std::future::Future;
 
 #[derive(Debug, Clone, Default)]

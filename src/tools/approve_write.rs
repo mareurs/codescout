@@ -2,7 +2,8 @@
 
 use serde_json::{json, Value};
 
-use super::{RecoverableError, Tool, ToolContext};
+use super::{Tool, ToolContext};
+use crate::error::RecoverableError;
 
 pub struct ApproveWrite;
 

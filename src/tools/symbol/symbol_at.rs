@@ -4,7 +4,8 @@
 
 use serde_json::{json, Value};
 
-use crate::tools::{require_u64_param, OutputForm, RecoverableError, Tool, ToolContext};
+use crate::error::RecoverableError;
+use crate::tools::{require_u64_param, OutputForm, Tool, ToolContext};
 
 use super::display::{format_goto_definition, format_hover};
 use crate::fs::{

@@ -16,7 +16,8 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use super::{parse_bool_param, RecoverableError, Tool, ToolContext};
+use super::{parse_bool_param, Tool, ToolContext};
+use crate::error::RecoverableError;
 use crate::memory::guarded::GuardedWriteError;
 use crate::memory::intent::boxes;
 use crate::memory::intent::topic::{self, TopicVerb};

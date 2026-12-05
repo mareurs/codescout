@@ -11,7 +11,7 @@ pub mod decisions;
 pub mod text;
 pub mod topic;
 
-use crate::tools::RecoverableError;
+use crate::error::RecoverableError;
 
 /// Prefixes a [`RecoverableError`]'s message with the scope it was raised in (`topic `x``, `entry
 /// `p` of box `k``), in place, so its guidance, extras and any context around it survive. Any other

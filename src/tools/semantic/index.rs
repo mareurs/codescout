@@ -52,7 +52,7 @@ impl Tool for IndexProject {
         // scope axis) is a caller error, not a silent fold into project scope.
         let scope_raw = input["scope"].as_str();
         let scope = crate::library::scope::Scope::parse(scope_raw).map_err(|raw| {
-            crate::tools::RecoverableError::with_hint(
+            crate::error::RecoverableError::with_hint(
                 format!("unrecognized scope '{raw}'"),
                 crate::library::scope::INDEX_SCOPE_ACCEPTED_HINT,
             )
@@ -67,7 +67,7 @@ impl Tool for IndexProject {
             scope,
             crate::library::scope::Scope::Libraries | crate::library::scope::Scope::All
         ) {
-            return Err(crate::tools::RecoverableError::with_hint(
+            return Err(crate::error::RecoverableError::with_hint(
                 format!(
                     "scope '{}' is not valid for index — index only accepts 'project' or 'lib:<name>'",
                     scope_raw.unwrap_or("all")
@@ -126,13 +126,13 @@ impl Tool for IndexProject {
                 .agent
                 .with_project_at(ctx.workspace_override.as_deref(), |project| {
                 let entry = project.library_registry.lookup(lib_name).ok_or_else(|| {
-                    crate::tools::RecoverableError::with_hint(
+                    crate::error::RecoverableError::with_hint(
                         format!("Library '{}' not found in registry.", lib_name),
                         "Use workspace(action='libraries') to see registered libraries.",
                     )
                 })?;
                 if !entry.source_available {
-                    return Err(crate::tools::RecoverableError::with_hint(
+                    return Err(crate::error::RecoverableError::with_hint(
                         format!(
                             "Library '{}' source code is not available locally.",
                             lib_name
@@ -248,7 +248,7 @@ impl Tool for IndexProject {
                         tracing::info!(root = ?info.root, "index scope confirmed by user");
                     }
                     Some(IndexConfirm { confirm: false }) => {
-                        return Err(crate::tools::RecoverableError::with_hint(
+                        return Err(crate::error::RecoverableError::with_hint(
                             "Indexing aborted — user did not confirm the scope",
                             format!(
                                 "Activate a more specific project root — that takes effect \
@@ -262,7 +262,7 @@ impl Tool for IndexProject {
                     None => {
                         // No peer, client lacks elicitation capability, or no content returned.
                         // For this guard, the safe default is to refuse — never silently proceed.
-                        return Err(crate::tools::RecoverableError::with_hint(
+                        return Err(crate::error::RecoverableError::with_hint(
                             "index_project needs confirmation but client does not support elicitation",
                             format!(
                                 "Activate a narrower project root — that takes effect \
@@ -822,7 +822,7 @@ impl Tool for Index {
             .get("action")
             .and_then(|v| v.as_str())
             .ok_or_else(|| {
-                crate::tools::RecoverableError::with_hint(
+                crate::error::RecoverableError::with_hint(
                     "index requires 'action' parameter",
                     "Pass action='build' or action='status'.",
                 )
@@ -864,7 +864,7 @@ impl Tool for Index {
                     }
                 }
             }
-            other => Err(crate::tools::RecoverableError::with_hint(
+            other => Err(crate::error::RecoverableError::with_hint(
                 format!("unknown index action: {}", other),
                 "Valid actions: 'build', 'status', 'cancel', 'verify'.",
             )

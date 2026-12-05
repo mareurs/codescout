@@ -459,7 +459,7 @@ impl CodeVectorStore for crate::retrieval::qdrant::QdrantWrap {
     /// `RecoverableError`, not `bail!` — an operator-fixable configuration
     /// situation with a concrete remedy, not a codescout bug.
     async fn reset_project_index(&self, collection: &str, project_id: &str) -> Result<()> {
-        Err(crate::tools::RecoverableError::with_hint(
+        Err(crate::error::RecoverableError::with_hint(
             format!(
                 "cannot reset project '{project_id}' alone: Qdrant collection \
                  '{collection}' is shared across all projects and its vector size is \

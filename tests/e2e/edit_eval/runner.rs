@@ -93,7 +93,7 @@ pub async fn run_one(ctx: &EditEvalCtx, case: &EditCase) -> MatchResult {
             Err(e) => {
                 let msg = format!("{e}");
                 let return_obs = if e
-                    .downcast_ref::<codescout::tools::RecoverableError>()
+                    .downcast_ref::<codescout::error::RecoverableError>()
                     .is_some()
                 {
                     ReturnObservation::Recoverable(msg.as_str())

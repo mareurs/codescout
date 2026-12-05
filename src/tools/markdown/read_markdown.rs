@@ -5,7 +5,8 @@
 use anyhow::Result;
 use serde_json::{json, Value};
 
-use super::super::{optional_u64_param, RecoverableError, ToolContext};
+use super::super::{optional_u64_param, ToolContext};
+use crate::error::RecoverableError;
 use crate::util::text::extract_lines;
 
 /// Resolve the `path` argument to `(resolved_path, text, read_mtime)`: an `@file_` buffer
@@ -217,7 +218,7 @@ fn read_markdown_multi_heading(
             "next_actions": next_actions,
         });
         let fits = crate::tools::response_fits(&body);
-        let mut err = crate::tools::RecoverableError::with_hint(message, hint)
+        let mut err = crate::error::RecoverableError::with_hint(message, hint)
             .with_extra("file_id", serde_json::json!(file_id));
         err = if fits {
             err.with_extra("requested_headings", serde_json::json!(requested))
@@ -582,7 +583,7 @@ fn read_markdown_single_heading(
             &file_id,
             finish,
         );
-        let mut err = crate::tools::RecoverableError::with_hint(
+        let mut err = crate::error::RecoverableError::with_hint(
             message.clone(),
             body["hint"].as_str().unwrap_or_default().to_string(),
         );

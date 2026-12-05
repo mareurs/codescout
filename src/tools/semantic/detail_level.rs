@@ -18,7 +18,7 @@ pub(super) fn refuse_detail_level(input: &Value) -> anyhow::Result<()> {
         Some(text) => format!("'{text}'"),
         None => given.to_string(),
     };
-    Err(crate::tools::RecoverableError::with_hint(
+    Err(crate::error::RecoverableError::with_hint(
         format!("'detail_level' is not a parameter of search_by_description — {shown} was not applied"),
         "search_by_description has one output shape: each result carries its whole chunk in `content`. \
          Drop detail_level, and use `limit` and `offset` to size the result. Nothing was searched.",

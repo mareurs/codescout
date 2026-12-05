@@ -414,8 +414,8 @@ fn structural_keyword(path: &str, old_string: &str, new_string: &str) -> Option<
 /// `left the file syntactically invalid`, which `usage::db` classifies as
 /// `edit_would_break_syntax`; it must not carry the phrases of the retired IL-2 refusal, or the
 /// usage record would count it under that family.
-fn structural_syntax_refusal(keyword: &str, hint: &str) -> super::RecoverableError {
-    super::RecoverableError::with_hint(
+fn structural_syntax_refusal(keyword: &str, hint: &str) -> crate::error::RecoverableError {
+    crate::error::RecoverableError::with_hint(
         format!(
             "edit_file left the file syntactically invalid after a structural edit ({keyword:?}) \
              — nothing was written"
@@ -432,7 +432,7 @@ fn recovered_structural_rejection(
     old_string: &str,
     new_string: &str,
     repaired: &RepairResult,
-) -> Option<super::RecoverableError> {
+) -> Option<crate::error::RecoverableError> {
     if !matches!(repaired, RepairResult::Introduced(_)) {
         return None;
     }
@@ -594,14 +594,14 @@ impl Tool for EditFile {
             || input["frontmatter"].is_object()
             || heading_items > 0;
         if heading_grammar && !is_md {
-            return Err(super::RecoverableError::with_hint(
+            return Err(crate::error::RecoverableError::with_hint(
                 "heading, action, frontmatter and heading-addressed edits[] apply to markdown files only",
                 "For non-markdown files use old_string/new_string, insert, or replace_all.",
             )
             .into());
         }
         if heading_items > 0 && plain_items > 0 {
-            return Err(super::RecoverableError::with_hint(
+            return Err(crate::error::RecoverableError::with_hint(
                 "edits[] mixes heading-addressed items with old_string/new_string items",
                 "Send one grammar per call: every item with `heading`+`action`, or every item with `old_string`+`new_string`.",
             )
@@ -623,7 +623,7 @@ impl Tool for EditFile {
         let has_old_string = input["old_string"].as_str().is_some();
 
         if edits.is_some() && has_old_string {
-            return Err(super::RecoverableError::with_hint(
+            return Err(crate::error::RecoverableError::with_hint(
                 "edits and old_string are mutually exclusive",
                 "Use edits for batch mode, or old_string/new_string for single edit.",
             )
@@ -632,7 +632,7 @@ impl Tool for EditFile {
 
         if let Some(edits_arr) = edits {
             if edits_arr.is_empty() {
-                return Err(super::RecoverableError::with_hint(
+                return Err(crate::error::RecoverableError::with_hint(
                     "edits array is empty",
                     "Pass at least one edit object {old_string, new_string} in the edits array, or use the single-edit form with top-level old_string/new_string.",
                 )
@@ -669,13 +669,15 @@ impl Tool for EditFile {
             let mut any_replace_all = false;
             for (i, edit) in edits_arr.iter().enumerate() {
                 let old_s = edit["old_string"].as_str().ok_or_else(|| {
-                    super::RecoverableError::new(format!("edit[{i}]: old_string is required"))
+                    crate::error::RecoverableError::new(format!(
+                        "edit[{i}]: old_string is required"
+                    ))
                 })?;
                 let new_s = edit["new_string"].as_str().unwrap_or("");
                 let replace_all_edit = parse_bool_param(&edit["replace_all"]);
 
                 if old_s.is_empty() {
-                    return Err(super::RecoverableError::with_hint(
+                    return Err(crate::error::RecoverableError::with_hint(
                         format!("edit[{i}]: old_string must not be empty"),
                         "Each edit must have a non-empty old_string.",
                     )
@@ -684,7 +686,7 @@ impl Tool for EditFile {
 
                 let match_count = content.matches(old_s).count();
                 if match_count == 0 {
-                    return Err(super::RecoverableError::with_hint(
+                    return Err(crate::error::RecoverableError::with_hint(
                         format!("edit[{i}]: {}", not_found_msg(&content, old_s, path)),
                         format!(
                             "Batch aborted — no changes written. Copy the actual bytes shown \
@@ -695,7 +697,7 @@ impl Tool for EditFile {
                     .into());
                 }
                 if match_count > 1 && !replace_all_edit {
-                    return Err(super::RecoverableError::with_hint(
+                    return Err(crate::error::RecoverableError::with_hint(
                         format!(
                             "edit[{i}]: old_string found {match_count} times (lines {})",
                             match_lines_csv(&content, old_s)
@@ -737,7 +739,7 @@ impl Tool for EditFile {
                             structural.len()
                         )
                     };
-                    return Err(super::RecoverableError::with_hint(
+                    return Err(crate::error::RecoverableError::with_hint(
                         format!("{which}: {}", refusal.message),
                         refusal.hint().unwrap_or("").to_string(),
                     )
@@ -774,7 +776,7 @@ impl Tool for EditFile {
         // Prepend/append mode — no string match needed.
         if let Some(insert) = input["insert"].as_str() {
             if !input["new_string"].is_string() {
-                return Err(super::RecoverableError::with_hint(
+                return Err(crate::error::RecoverableError::with_hint(
                     "new_string is required",
                     "Pass new_string as a string. To insert nothing, use new_string: \"\".",
                 )
@@ -792,7 +794,7 @@ impl Tool for EditFile {
                 "prepend" => format!("{}{}", new_string, content),
                 "append" => format!("{}{}", content, new_string),
                 _ => {
-                    return Err(super::RecoverableError::with_hint(
+                    return Err(crate::error::RecoverableError::with_hint(
                         format!("invalid insert value: {insert:?}"),
                         "insert must be \"prepend\" or \"append\"",
                     )
@@ -818,7 +820,7 @@ impl Tool for EditFile {
         let replace_all = parse_bool_param(&input["replace_all"]);
 
         if old_string.is_empty() {
-            return Err(super::RecoverableError::with_hint(
+            return Err(crate::error::RecoverableError::with_hint(
                 "old_string must not be empty",
                 "To create a new file use create_file. To insert adjacent to a symbol use edit_code(action='insert'). To prepend or append to a file use insert: \"prepend\" or \"append\".",
             )
@@ -828,7 +830,7 @@ impl Tool for EditFile {
         // Validate new_string is an explicit string — null/missing must error,
         // not silently delete. Empty string "" is valid (explicit deletion).
         if !input["new_string"].is_string() {
-            return Err(super::RecoverableError::with_hint(
+            return Err(crate::error::RecoverableError::with_hint(
                 "new_string is required",
                 "Pass new_string as a string. To delete matched text, use new_string: \"\".",
             )
@@ -881,7 +883,7 @@ fn read_edit_target(resolved: &std::path::Path, display_path: &str) -> anyhow::R
                 hint.push(' ');
                 hint.push_str(&neighbours);
             }
-            crate::tools::RecoverableError::with_hint(
+            crate::error::RecoverableError::with_hint(
                 format!("no file to edit at {}", resolved.display()),
                 hint,
             )
@@ -934,7 +936,7 @@ fn repair_collapsed_edit_separators(input: &mut Value) {
 /// `missing 'old_string' parameter`, a parameter the caller never meant to send. The caller then
 /// resent the same edits as a native array, one large payload wasted per mistake.
 /// `docs/issues/archive/2026-10-26-edit-file-drops-an-unparseable-edits-string-and-reports-a-missing-old-string.md`
-fn unreadable_edits(given: &Value) -> super::RecoverableError {
+fn unreadable_edits(given: &Value) -> crate::error::RecoverableError {
     let kind = |v: &Value| match v {
         Value::Null => "null",
         Value::Bool(_) => "a boolean",
@@ -950,7 +952,7 @@ fn unreadable_edits(given: &Value) -> super::RecoverableError {
         },
         None => format!("it is {}, not an array", kind(given)),
     };
-    super::RecoverableError::with_hint(
+    crate::error::RecoverableError::with_hint(
         format!("edits could not be read as an array of edit objects: {why}"),
         "Send `edits` as a JSON array of {old_string, new_string} objects. A client that \
          stringifies arrays must send valid JSON. For one edit, drop `edits` and pass \
@@ -1090,7 +1092,7 @@ async fn perform_edit(
                 // this branch runs before the `indentation_significant` early return below, so
                 // a Python file reaches it and tree-sitter alone waves a dedent through.
                 if crate::symbol::edit::syntax_regressed(&content, &new_content, lang) {
-                    return Err(super::RecoverableError::with_hint(
+                    return Err(crate::error::RecoverableError::with_hint(
                         format!(
                             "CRLF-tolerant match at lines {}-{} would introduce syntax errors — not written",
                             w.start_line, w.end_line
@@ -1123,7 +1125,7 @@ async fn perform_edit(
         // wave it through. Disable the fallback here and surface the nearest content so
         // the caller can retry with an exact match.
         if indentation_significant(path) {
-            return Err(super::RecoverableError::with_hint(
+            return Err(crate::error::RecoverableError::with_hint(
                 not_found_msg(&content, old_string, path),
                 "Whitespace-normalized matching is disabled for indentation-significant \
                  languages (indentation is semantic). Copy the exact bytes shown (or from \
@@ -1157,7 +1159,7 @@ async fn perform_edit(
                     let before = crate::ast::has_syntax_errors(&content, lang);
                     let after = crate::ast::has_syntax_errors(&new_content, lang);
                     if after && !before {
-                        return Err(super::RecoverableError::with_hint(
+                        return Err(crate::error::RecoverableError::with_hint(
                             format!(
                                 "whitespace-normalized match at lines {}-{} would introduce syntax errors — not written",
                                 w.start_line, w.end_line
@@ -1187,7 +1189,7 @@ async fn perform_edit(
             }
             0 => {
                 let msg = not_found_msg(&content, old_string, path);
-                return Err(super::RecoverableError::with_hint(
+                return Err(crate::error::RecoverableError::with_hint(
                     msg,
                     "No exact or whitespace-normalized match. Copy the actual bytes shown (or from read_file) and retry.",
                 ).into());
@@ -1198,7 +1200,7 @@ async fn perform_edit(
                     .map(|w| format!("{}-{}", w.start_line, w.end_line))
                     .collect::<Vec<_>>()
                     .join(", ");
-                return Err(super::RecoverableError::with_hint(
+                return Err(crate::error::RecoverableError::with_hint(
                     format!("old_string matches {} regions after whitespace normalization (lines {ranges})", windows.len()),
                     "Ambiguous — add surrounding context so exactly one region matches, or fix whitespace to match one exactly.",
                 ).into());
@@ -1208,7 +1210,7 @@ async fn perform_edit(
 
     if match_count > 1 && !replace_all {
         let lines_str = match_lines_csv(&content, old_string);
-        return Err(super::RecoverableError::with_hint(
+        return Err(crate::error::RecoverableError::with_hint(
             format!(
                 "old_string found {match_count} times (lines {lines_str}). Include more surrounding context or use replace_all: true."
             ),

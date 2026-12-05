@@ -200,11 +200,11 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
+    use crate::error::RecoverableError;
     use crate::librarian::current_project;
     use crate::librarian::tools::TestToolContextBuilder;
     use crate::librarian::workspace::{Root, WorkspaceConfig};
     use crate::memory::intent::boxes::{box_add, box_list, box_now};
-    use crate::tools::RecoverableError;
 
     /// An opted-in git checkout in a tempdir with the box `probe` committed by hand, so the catalog
     /// has no row for its readme, and a librarian context whose current project is the checkout, as
@@ -591,7 +591,7 @@ mod tests {
             .unwrap_or_else(|| panic!("a refusal the agent can correct: {err:#}"));
         assert_eq!(
             refusal.kind,
-            Some(crate::tools::RefusalKind::HexId),
+            Some(crate::error::RefusalKind::HexId),
             "{refusal:?}"
         );
         assert!(refusal.message.contains("by its key"), "{refusal:?}");

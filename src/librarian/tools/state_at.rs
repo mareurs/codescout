@@ -49,7 +49,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     match (&a.commit, &a.timestamp) {
         (Some(_), Some(_)) | (None, None) => {
-            return Err(crate::tools::RecoverableError::with_hint(
+            return Err(crate::error::RecoverableError::with_hint(
                 "supply exactly one of `commit` or `timestamp`",
                 "e.g. doc(action=\"state_at\", id=\"<key>\", commit=\"<sha>\") or doc(action=\"state_at\", id=\"<key>\", timestamp=<ms epoch>). Pass one cutoff, not both and not neither.",
             )
@@ -500,12 +500,12 @@ mod tests {
     use tempfile::TempDir;
 
     /// The `(message, hint)` a refused call carries. Both refusals under test are input-driven,
-    /// so they must arrive as `crate::tools::RecoverableError`: a bare `anyhow!` reaches the wire
+    /// so they must arrive as `crate::error::RecoverableError`: a bare `anyhow!` reaches the wire
     /// as a fatal `isError: true` with no corrected call, and `is_err()` cannot tell the two apart.
     /// docs/issues/archive/2026-10-06-state-at-xor-refusals-are-bare-anyhow-errors-and-one-names-a-tool-that-does-not-exist.md
     fn refusal(e: anyhow::Error) -> (String, String) {
         let r = e
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .unwrap_or_else(|| panic!("expected a RecoverableError, got a bare error: {e}"));
         (r.message.clone(), r.hint().unwrap_or_default().to_string())
     }

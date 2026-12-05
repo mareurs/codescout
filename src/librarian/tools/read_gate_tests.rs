@@ -673,7 +673,7 @@ async fn a_hex_id_is_refused_in_one_line_naming_the_key() {
             .unwrap_or_else(|e| panic!("{key}: a refusal must be recoverable, got: {e:#}"));
         assert_eq!(
             refusal.kind,
-            Some(super::RefusalKind::HexId),
+            Some(crate::error::RefusalKind::HexId),
             "{key} `{field}`"
         );
         let text = refusal.to_string();

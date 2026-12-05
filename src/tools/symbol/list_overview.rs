@@ -8,10 +8,9 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use crate::ast;
+use crate::error::RecoverableError;
 use crate::tools::output::{OutputGuard, OverflowInfo};
-use crate::tools::{
-    optional_bool_param, optional_u64_param, parse_bool_param, RecoverableError, ToolContext,
-};
+use crate::tools::{optional_bool_param, optional_u64_param, parse_bool_param, ToolContext};
 use crate::util::fs::{display_path, relative_display_path};
 
 use crate::fs::{

@@ -45,7 +45,7 @@ pub(crate) fn underlying_tool(name: &str) -> &str {
 }
 
 /// Classify a failed door call. A librarian-side recoverable error is mapped to the host
-/// [`RecoverableError`](crate::tools::RecoverableError) first, exactly as
+/// [`RecoverableError`](crate::error::RecoverableError) first, exactly as
 /// `bridge_recoverable_error` does, so the row says what the MCP server's row would say.
 ///
 /// The bridge takes its error by value and the caller here only holds a borrow, so the
@@ -55,9 +55,9 @@ fn classify_door_error(e: &anyhow::Error) -> (&'static str, String) {
         Some(lib) => {
             let host = match &lib.hint {
                 Some(h) => {
-                    crate::tools::RecoverableError::with_hint(lib.message.clone(), h.clone())
+                    crate::error::RecoverableError::with_hint(lib.message.clone(), h.clone())
                 }
-                None => crate::tools::RecoverableError::new(lib.message.clone()),
+                None => crate::error::RecoverableError::new(lib.message.clone()),
             };
             classify_error(&host.into())
         }
@@ -370,8 +370,8 @@ pub fn capped_args(args: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::RecoverableError;
     use crate::librarian::tools::LibrarianRecoverableError;
-    use crate::tools::RecoverableError;
     use rusqlite::{Connection, OpenFlags};
     use serde_json::json;
     use std::path::{Path, PathBuf};

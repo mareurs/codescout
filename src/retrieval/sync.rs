@@ -119,7 +119,7 @@ pub struct SyncReport {
 /// server, and `isError: false` lets sibling parallel tool calls survive.
 pub(crate) fn guard_stale_binary(exe_deleted: Option<bool>) -> Result<()> {
     if exe_deleted == Some(true) {
-        return Err(crate::tools::RecoverableError::with_hint(
+        return Err(crate::error::RecoverableError::with_hint(
             "this codescout server is running a binary that has been deleted from disk, \
              so re-indexing would write vectors produced by code that no longer exists \
              and stamp them into shared per-project state."
@@ -3074,7 +3074,7 @@ mod tests {
         .await
         .expect_err("sync_worktree must refuse to re-index from an unlinked binary");
         assert!(
-            err.downcast_ref::<crate::tools::RecoverableError>()
+            err.downcast_ref::<crate::error::RecoverableError>()
                 .is_some(),
             "must be RecoverableError (isError: false) so sibling parallel tool calls \
              survive the refusal; got: {err:#}"
@@ -3545,7 +3545,7 @@ mod tests {
             .await
             .expect_err("a second repository with the same name must be refused");
         let rec = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .expect("a RecoverableError, not a bail");
         assert!(
             rec.message.contains("belongs to another repository"),
@@ -3650,7 +3650,7 @@ mod tests {
         let err = guard_stale_binary(Some(true))
             .expect_err("a process running a deleted binary must decline to re-index");
         assert!(
-            err.downcast_ref::<crate::tools::RecoverableError>()
+            err.downcast_ref::<crate::error::RecoverableError>()
                 .is_some(),
             "must be RecoverableError (isError: false) so sibling parallel tool calls \
              survive the refusal; got: {err:#}"
@@ -3723,7 +3723,7 @@ mod tests {
             .await
             .expect_err("sync_project must refuse to re-index from an unlinked binary");
         assert!(
-            err.downcast_ref::<crate::tools::RecoverableError>()
+            err.downcast_ref::<crate::error::RecoverableError>()
                 .is_some(),
             "must be RecoverableError (isError: false); got: {err:#}"
         );
@@ -3767,7 +3767,7 @@ mod tests {
         // wholesale with a bare `anyhow::anyhow!(...)`, which drops the hint AND
         // flips the MCP contract from `isError: false` to `true`.
         assert!(
-            err.downcast_ref::<crate::tools::RecoverableError>()
+            err.downcast_ref::<crate::error::RecoverableError>()
                 .is_some(),
             "must be RecoverableError (isError: false) so sibling parallel tool calls \
              survive a dimension mismatch; got: {err:#}"

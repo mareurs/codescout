@@ -4,8 +4,9 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use super::super::{RecoverableError, ToolContext};
+use super::super::ToolContext;
 use super::output::{handle_successful_output_with, LateKeys};
+use crate::error::RecoverableError;
 use crate::tools::output_buffer::{BackgroundJob, JobState};
 use crate::util::redact::redact_credentials;
 

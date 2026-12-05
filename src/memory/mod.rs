@@ -19,7 +19,7 @@ mod write_transaction;
 pub(crate) use write_transaction::hold_lease;
 pub(crate) use write_transaction::LockTimedOut;
 
-use crate::tools::RecoverableError;
+use crate::error::RecoverableError;
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
@@ -1032,7 +1032,7 @@ mod tests {
 
     fn assert_refused_as_non_regular(err: &anyhow::Error) {
         let rec = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .unwrap_or_else(|| panic!("must be a RecoverableError, got: {err:#}"));
         assert!(
             rec.to_string()
@@ -1113,7 +1113,7 @@ mod tests {
             .expect_err("a linked parent must be refused");
 
         let rec = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .unwrap_or_else(|| panic!("must be a RecoverableError, got: {err:#}"));
         assert!(
             rec.to_string()
@@ -1132,7 +1132,7 @@ mod tests {
         let err = store.read("nested/topic").expect_err("must be refused");
 
         let rec = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .unwrap_or_else(|| panic!("must be a RecoverableError, got: {err:#}"));
         let text = rec.to_string();
         assert!(
@@ -1156,7 +1156,7 @@ mod tests {
             .expect_err("ENAMETOOLONG is not 'not found'");
 
         let rec = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .unwrap_or_else(|| panic!("must be a RecoverableError, got: {err:#}"));
         assert!(
             rec.to_string().contains(&"x".repeat(300)),
@@ -1185,7 +1185,7 @@ mod tests {
 
         let err = result.expect_err("EACCES must surface");
         let rec = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .unwrap_or_else(|| panic!("must be a RecoverableError, got: {err:#}"));
         assert!(rec.to_string().contains("topic.md"), "got: {rec}");
     }

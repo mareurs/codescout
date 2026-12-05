@@ -4,9 +4,8 @@ use anyhow::Result;
 use serde_json::{json, Value};
 
 use super::format::{insert_below_header, overflow_head};
-use super::{
-    normalize_line_nav_aliases, optional_u64_param, OutputForm, RecoverableError, Tool, ToolContext,
-};
+use super::{normalize_line_nav_aliases, optional_u64_param, OutputForm, Tool, ToolContext};
+use crate::error::RecoverableError;
 use crate::util::text::extract_lines;
 
 pub struct ReadFile;
@@ -3759,7 +3758,7 @@ mod tests {
         s
     }
 
-    fn error_body_len(rec: &crate::tools::RecoverableError) -> usize {
+    fn error_body_len(rec: &crate::error::RecoverableError) -> usize {
         rec.message.len()
             + rec.hint().unwrap_or_default().len()
             + serde_json::to_string(&rec.extra).unwrap().len()
@@ -3782,7 +3781,7 @@ mod tests {
             .await
             .unwrap_err();
         let rec = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .expect("an oversized section is a RecoverableError");
 
         assert!(
@@ -3855,7 +3854,7 @@ mod tests {
             .await
             .unwrap_err();
         let rec = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .expect("an oversized section is a RecoverableError");
 
         assert!(
@@ -3892,7 +3891,7 @@ mod tests {
             .await
             .unwrap_err();
         let rec = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .unwrap();
         assert_eq!(rec.extra["section_map"].as_array().unwrap().len(), 40);
         assert!(rec.extra.get("section_map_truncated").is_none());
@@ -3921,7 +3920,7 @@ mod tests {
             .await
             .unwrap_err();
         let rec = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .expect("an oversized section is a RecoverableError");
 
         assert!(
@@ -3966,7 +3965,7 @@ mod tests {
             .await
             .unwrap_err();
         let rec2 = followed
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .expect("the resolved section is oversized");
         assert!(
             rec2.message.contains("spans 2 lines"),
@@ -4233,7 +4232,7 @@ mod tests {
             .await
             .unwrap_err();
         let rec = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .expect("an over-limit combined read is a RecoverableError");
         assert!(
             rec.message.contains("exceeds inline threshold"),
@@ -4404,7 +4403,7 @@ mod tests {
                     sw.uncut += 1;
                 }
                 Err(e) => {
-                    let rec = e.downcast_ref::<crate::tools::RecoverableError>().unwrap();
+                    let rec = e.downcast_ref::<crate::error::RecoverableError>().unwrap();
                     assert!(rec.extra["file_id"].is_string(), "n={n}");
                     sw.cut += 1;
                 }

@@ -9,11 +9,11 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 
 use crate::ast;
+use crate::error::RecoverableError;
 use crate::lsp::SymbolInfo;
 use crate::tools::output::{OutputGuard, OutputMode};
 use crate::tools::{
-    is_regex_like, optional_bool_param, optional_u64_param, OutputForm, RecoverableError, Tool,
-    ToolContext,
+    is_regex_like, optional_bool_param, optional_u64_param, OutputForm, Tool, ToolContext,
 };
 use crate::usage::completeness_cause::Cause;
 

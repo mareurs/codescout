@@ -3609,7 +3609,7 @@ text
         });
         let err = call(&ctx, args).await.unwrap_err();
         let rec = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .expect("recoverable");
         let hint = rec.hint().unwrap_or("").to_lowercase();
         assert!(
@@ -3642,7 +3642,7 @@ text
         });
         let err = call(&ctx, args).await.unwrap_err();
         let rec = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .expect("recoverable");
         let hint = rec.hint().unwrap_or("").to_lowercase();
         assert!(

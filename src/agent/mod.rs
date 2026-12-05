@@ -607,7 +607,7 @@ impl ActiveProject {
 pub(crate) fn existing_project_dir(
     raw: PathBuf,
     what: &str,
-) -> std::result::Result<PathBuf, crate::tools::RecoverableError> {
+) -> std::result::Result<PathBuf, crate::error::RecoverableError> {
     // The io error kind is the only cheap way to tell "does not exist" from "cannot be
     // reached": a mode-000 parent makes `canonicalize` fail with a permission error, and
     // calling that "not an existing directory" sends the caller looking for a typo.
@@ -622,7 +622,7 @@ pub(crate) fn existing_project_dir(
     // and escaped (`bounded_for_message`).
     let shown = bounded_for_message(&root.display().to_string());
     if denied {
-        return Err(crate::tools::RecoverableError::with_hint(
+        return Err(crate::error::RecoverableError::with_hint(
             format!(
                 "{what} '{shown}' cannot be reached: permission denied on the path or one of its parents"
             ),
@@ -643,7 +643,7 @@ pub(crate) fn existing_project_dir(
     } else {
         String::new()
     };
-    Err(crate::tools::RecoverableError::with_hint(
+    Err(crate::error::RecoverableError::with_hint(
         format!("{what} '{shown}' is not an existing directory{cwd_note}"),
         "Pass the absolute path of an existing project root. Nothing was created at that path.",
     ))
@@ -758,8 +758,8 @@ pub(crate) const CALLER_ROOT: &str = "this subagent's activated root";
 
 /// [`pin_resolution_refusal`] for a call that carried no pin and was given its caller's own
 /// root. It never falls back to the default project.
-pub(crate) fn caller_root_refusal(root: &Path, e: anyhow::Error) -> crate::tools::RecoverableError {
-    let message = match e.downcast::<crate::tools::RecoverableError>() {
+pub(crate) fn caller_root_refusal(root: &Path, e: anyhow::Error) -> crate::error::RecoverableError {
+    let message = match e.downcast::<crate::error::RecoverableError>() {
         // From `existing_project_dir`, which already names the root.
         Ok(refusal) => refusal.message,
         Err(e) => {
@@ -772,7 +772,7 @@ pub(crate) fn caller_root_refusal(root: &Path, e: anyhow::Error) -> crate::tools
             format!("{CALLER_ROOT} '{shown}' could not be used: {why}")
         }
     };
-    crate::tools::RecoverableError::with_hint(
+    crate::error::RecoverableError::with_hint(
         message,
         "Activate an existing project with workspace(action=\"activate\", path=...), or pass \
          workspace= on the call. The call did not run on another project.",
@@ -791,8 +791,8 @@ pub(crate) fn caller_root_refusal(root: &Path, e: anyhow::Error) -> crate::tools
 pub(crate) fn pin_resolution_refusal(
     root: &Path,
     e: anyhow::Error,
-) -> crate::tools::RecoverableError {
-    let e = match e.downcast::<crate::tools::RecoverableError>() {
+) -> crate::error::RecoverableError {
+    let e = match e.downcast::<crate::error::RecoverableError>() {
         Ok(refusal) => return refusal,
         Err(e) => e,
     };
@@ -800,13 +800,13 @@ pub(crate) fn pin_resolution_refusal(
     if let Some(config) = config_load_failure(&e) {
         let message = format!("workspace pin '{pin}' could not be resolved: {config}");
         if config.global {
-            crate::tools::RecoverableError::with_hint(
+            crate::error::RecoverableError::with_hint(
                 message,
                 "Fix the global config named above (it applies to every project), or drop the \
                  workspace= argument to use the active project instead.",
             )
         } else {
-            crate::tools::RecoverableError::with_hint(
+            crate::error::RecoverableError::with_hint(
                 message,
                 "Fix that project's .codescout/project.toml -- a [project] table with a `name` \
                  is required, and it must be valid and within its size and list limits -- or \
@@ -814,7 +814,7 @@ pub(crate) fn pin_resolution_refusal(
             )
         }
     } else {
-        crate::tools::RecoverableError::with_hint(
+        crate::error::RecoverableError::with_hint(
             format!(
                 "workspace pin '{pin}' could not be resolved: {}",
                 bounded_for_message(&format!("{e:#}"))
@@ -1345,7 +1345,7 @@ impl Agent {
                 })?
             }
             None => inner.default_workspace().ok_or_else(|| {
-                crate::tools::RecoverableError::with_hint(
+                crate::error::RecoverableError::with_hint(
                     "No active project. Use activate_project first.",
                     "Call activate_project(\"/path/to/project\") to set the active project.",
                 )
@@ -1385,7 +1385,7 @@ impl Agent {
                 })?
             }
             None => inner.default_workspace().ok_or_else(|| {
-                crate::tools::RecoverableError::with_hint(
+                crate::error::RecoverableError::with_hint(
                     "No active project. Use activate_project first.",
                     "Call activate_project(\"/path/to/project\") to set the active project.",
                 )
@@ -1398,7 +1398,7 @@ impl Agent {
             .ok_or_else(|| {
                 let mut ids = ws.project_ids();
                 ids.sort();
-                crate::tools::RecoverableError::with_hint(
+                crate::error::RecoverableError::with_hint(
                     format!("No project '{project_id}'."),
                     format!("Valid project ids: {}.", ids.join(", ")),
                 )
@@ -1699,7 +1699,7 @@ impl Agent {
             }
             None => {
                 let root = inner.default_workspace_root.clone().ok_or_else(|| {
-                    crate::tools::RecoverableError::with_hint(
+                    crate::error::RecoverableError::with_hint(
                         "No active project. Use activate_project first.",
                         "Call activate_project(\"/path/to/project\") to set the active project.",
                     )
@@ -1953,14 +1953,14 @@ impl Agent {
         inner
             .default_workspace()
             .ok_or_else(|| {
-                crate::tools::RecoverableError::with_hint(
+                crate::error::RecoverableError::with_hint(
                     "No active project. Use activate_project first.",
                     "Call activate_project(\"/path/to/project\") to set the active project.",
                 )
             })
             .and_then(|ws| {
                 ws.focused_project_root().map_err(|_| {
-                    crate::tools::RecoverableError::with_hint(
+                    crate::error::RecoverableError::with_hint(
                         "No active project. Use activate_project first.",
                         "Call activate_project(\"/path/to/project\") to set the active project.",
                     )

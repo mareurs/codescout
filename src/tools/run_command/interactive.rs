@@ -5,7 +5,8 @@ use std::path::Path;
 use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
-use super::super::{RecoverableError, ToolContext};
+use super::super::ToolContext;
+use crate::error::RecoverableError;
 
 /// The guard that stops an interactive child's process group on cancellation (Unix only).
 #[cfg(unix)]

@@ -10,9 +10,10 @@
 //! `read_file(...)` route the response names runs.
 
 use crate::agent::Agent;
+use crate::error::RecoverableError;
 use crate::lsp::LspManager;
 use crate::tools::read_file::ReadFile;
-use crate::tools::{RecoverableError, Tool};
+use crate::tools::Tool;
 use crate::util::text::json_escaped_len;
 use serde_json::{json, Value};
 

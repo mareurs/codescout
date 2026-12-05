@@ -57,8 +57,8 @@ fn in_topic(topic: &str, e: anyhow::Error) -> anyhow::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::RecoverableError;
     use crate::memory::guarded::GuardedWriteError;
-    use crate::tools::RecoverableError;
     use tempfile::tempdir;
 
     fn store_with(doc: &str) -> (tempfile::TempDir, MemoryStore) {

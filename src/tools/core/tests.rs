@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::{Guidance, RecoverableError};
 
 #[test]
 fn tool_context_has_progress_field() {
@@ -3593,7 +3594,7 @@ impl Tool for AliasErr {
         if self.fatal {
             anyhow::bail!("LSP crashed unexpectedly");
         }
-        let mut e = crate::tools::RecoverableError::with_hint(
+        let mut e = crate::error::RecoverableError::with_hint(
             "pattern looks like a regex (found '|')",
             "Use grep(pattern=\"...\") for regex text search",
         );
@@ -3613,7 +3614,7 @@ impl Tool for AliasErr {
 /// owns the mechanism; the end-to-end wire shape is pinned in `src/server.rs`.
 fn recoverable_extra(e: anyhow::Error) -> serde_json::Value {
     let rec = e
-        .downcast::<crate::tools::RecoverableError>()
+        .downcast::<crate::error::RecoverableError>()
         .unwrap_or_else(|e| panic!("expected a RecoverableError, got: {e}"));
     serde_json::Value::Object((*rec.extra).clone())
 }
@@ -3737,7 +3738,7 @@ async fn a_fatal_error_is_left_untouched_and_that_is_the_documented_boundary() {
          `AdvisedError`'s Display delegates fully to its inner error"
     );
     assert!(
-        err.downcast_ref::<crate::tools::RecoverableError>()
+        err.downcast_ref::<crate::error::RecoverableError>()
             .is_none(),
         "the fatal error must not have been converted into a RecoverableError to \
          carry the advisory — that would flip isError and stop aborting siblings"

@@ -65,7 +65,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let a: Args = serde_json::from_value(args)?;
 
     if a.commit.is_some() == a.timestamp.is_some() {
-        return Err(crate::tools::RecoverableError::with_hint(
+        return Err(crate::error::RecoverableError::with_hint(
             "supply exactly one of `commit` or `timestamp`",
             "e.g. librarian(action=\"workspace_state_at\", commit=\"<sha>\") or librarian(action=\"workspace_state_at\", timestamp=<ms epoch>). Pass one cutoff, not both and not neither.",
         )
@@ -552,7 +552,7 @@ mod tests {
         ] {
             let e = call(&ctx, args).await.expect_err(case);
             let r = e
-                .downcast_ref::<crate::tools::RecoverableError>()
+                .downcast_ref::<crate::error::RecoverableError>()
                 .unwrap_or_else(|| panic!("{case}: expected a RecoverableError, got: {e}"));
             assert_eq!(
                 r.message, "supply exactly one of `commit` or `timestamp`",

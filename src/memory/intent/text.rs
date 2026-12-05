@@ -23,12 +23,12 @@
 
 use anyhow::Result;
 
+use crate::error::RecoverableError;
 use crate::tools::file_summary::{
     heading_level, parse_all_headings, resolve_section_range, strip_inline_formatting, HeadingInfo,
     HeadingQuery, SectionRange,
 };
 use crate::tools::markdown::edit_markdown::{perform_scoped_edit, perform_section_edit_ext};
-use crate::tools::RecoverableError;
 use crate::util::markdown_fence::{fences_balanced, unclosed_fence_line};
 
 /// What a section function did: the whole new document and the matched section's text before and

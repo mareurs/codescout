@@ -1664,7 +1664,7 @@ fn toml_key(content: &str, key: &str) -> (String, (usize, usize)) {
 }
 
 /// The refusal of `extract_toml_key(content, key)`, failing the test when it answers.
-fn toml_refusal(content: &str, key: &str) -> crate::tools::RecoverableError {
+fn toml_refusal(content: &str, key: &str) -> crate::error::RecoverableError {
     match extract_toml_key(content, key) {
         Err(e) => e,
         Ok(r) => panic!("toml_key={key} on {content:?} answered {:?}", r.content),

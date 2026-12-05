@@ -82,7 +82,7 @@ pub fn claim(dir: &Path, project_id: &str, root: &Path) -> Result<()> {
         write_record(&path, project_id, &me);
         return Ok(());
     }
-    Err(crate::tools::RecoverableError::with_hint(
+    Err(crate::error::RecoverableError::with_hint(
         format!(
             "the index of project '{project_id}' belongs to another repository, {}. This checkout, {}, \
              has the same [project] name, and indexing it would delete the chunks of the other. \
@@ -132,7 +132,7 @@ mod tests {
 
         let err = claim(&owners, "widgetsvc", &b).unwrap_err();
         let rec = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .expect("a RecoverableError");
         let (a, b) = (identity_of(&a), identity_of(&b));
         assert!(

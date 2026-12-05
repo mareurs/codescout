@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::tools::RecoverableError;
+use crate::error::RecoverableError;
 
 // ── Public types ─────────────────────────────────────────────────────────────
 
@@ -231,7 +231,7 @@ async fn resolve_via_ts(
             // symbol it has not resolved). An empty caller list from that is not "nothing calls
             // it": the hop is reported, and nothing is cached for it.
             if refs.is_empty() {
-                return Err(crate::tools::RecoverableError::with_hint(
+                return Err(crate::error::RecoverableError::with_hint(
                     format!(
                         "the language server gave no `references` for `{sym_name}`, not even its declaration"
                     ),
@@ -967,7 +967,7 @@ mod tests {
             .expect_err("an empty `references` answer is not \"no callers\"");
 
         assert!(
-            err.downcast_ref::<crate::tools::RecoverableError>()
+            err.downcast_ref::<crate::error::RecoverableError>()
                 .is_some(),
             "the failure must be recoverable so the walk can report it: {err:#}"
         );

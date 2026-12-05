@@ -18,6 +18,7 @@ use super::names::collection_targets;
 use super::not_done;
 use super::topics::{declares_topics, topic_counts};
 use crate::cli::hot_view::{one_line, Outcome};
+use crate::error::RecoverableError;
 use crate::librarian::frontmatter;
 use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::collection::{
@@ -33,7 +34,6 @@ use crate::memory::intent::boxes::{
     box_query, entry_section_heading, linked_worktree, normalise, DocDoor,
 };
 use crate::tools::file_summary::{extract_markdown_section, parse_all_headings, HeadingQuery};
-use crate::tools::RecoverableError;
 
 /// The longest title a `list` line shows, in characters, the `…` that marks a cut included.
 const TITLE_CLIP: usize = 100;
@@ -4279,8 +4279,8 @@ mod tests {
 
     // ---- `find --meaning` ------------------------------------------------------------------
 
+    use crate::error::RecoverableError;
     use crate::memory::intent::boxes::DocDoor;
-    use crate::tools::RecoverableError;
     use serde_json::Value;
     use std::path::PathBuf;
     use std::sync::Mutex;

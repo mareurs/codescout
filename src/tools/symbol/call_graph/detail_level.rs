@@ -18,7 +18,7 @@ pub(super) fn read_detail_level(input: &Value) -> anyhow::Result<bool> {
                 Some(text) => format!("'{text}'"),
                 None => given.to_string(),
             };
-            Err(crate::tools::RecoverableError::with_hint(
+            Err(crate::error::RecoverableError::with_hint(
                 format!("call_graph: unknown detail_level {shown} — nothing was traversed"),
                 "detail_level takes 'exploring' (counts per file; small results show every edge) \
                  or 'full' (every edge, cap 500). Omit it for the default.",
@@ -50,7 +50,7 @@ mod tests {
         let err = read_detail_level(&json!({"detail_level": "bogus"})).unwrap_err();
         let said = format!(
             "{err} {:?}",
-            err.downcast_ref::<crate::tools::RecoverableError>()
+            err.downcast_ref::<crate::error::RecoverableError>()
         );
         assert!(said.contains("'bogus'"), "got: {said}");
         assert!(

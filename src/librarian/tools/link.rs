@@ -174,7 +174,7 @@ mod tests {
             panic!("an empty link call is refused");
         };
         let text = err
-            .downcast::<crate::tools::RecoverableError>()
+            .downcast::<crate::error::RecoverableError>()
             .expect("the host RecoverableError")
             .hint()
             .unwrap_or_default()

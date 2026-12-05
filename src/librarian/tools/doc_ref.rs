@@ -13,7 +13,8 @@
 //! [`resolve_for_read`] resolves a key field over a checkout's derived index instead, and
 //! [`old_id_for`] gives the old id of a derived document, the hash of its path (E4a-R8). Both share [`classify`], the validation of a key field's form.
 
-use super::{LibrarianRecoverableError, RefusalKind, ToolContext};
+use super::{LibrarianRecoverableError, ToolContext};
+use crate::error::RefusalKind;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::build::NAME_COMMITTED;
 use crate::librarian::derived::query;

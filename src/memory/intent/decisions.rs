@@ -24,6 +24,7 @@ use super::boxes::{
     DocDoor, LiveDuplicate, NewBoxEntry,
 };
 use super::text::append_to_section;
+use crate::error::RecoverableError;
 use crate::librarian::frontmatter;
 use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::anchor::{prepare, Anchor};
@@ -37,7 +38,6 @@ use crate::librarian::lifecycle::timeline::load::{
 };
 use crate::librarian::lifecycle::write::read_entry_ignoring_anchors;
 use crate::librarian::read_door;
-use crate::tools::RecoverableError;
 
 /// The entry kind of a decision.
 const DECISION: &str = crate::librarian::lifecycle::timeline::load::DECISION_KIND;

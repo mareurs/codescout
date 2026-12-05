@@ -364,7 +364,7 @@ fn create_hint(args: &serde_json::Value) -> &'static str {
 }
 
 fn plain_args_error(detail: impl std::fmt::Display) -> anyhow::Error {
-    crate::tools::RecoverableError::with_hint(format!("{CREATE_REQUIRES}: {detail}"), CREATE_HINT)
+    crate::error::RecoverableError::with_hint(format!("{CREATE_REQUIRES}: {detail}"), CREATE_HINT)
         .into()
 }
 

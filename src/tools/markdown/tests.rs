@@ -740,7 +740,7 @@ async fn heading_on_large_section_returns_ok_false_with_hint_and_section_map() {
     .unwrap_err();
 
     let rec = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .expect("oversized heading must be RecoverableError (isError:false)");
     assert!(
         rec.message.contains("too large") || rec.message.contains("exceeds"),
@@ -805,7 +805,7 @@ async fn a_section_read_names_the_files_one_handle_which_follows_the_file() {
     .await
     .unwrap_err();
     let rec = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .expect("oversized heading must be RecoverableError");
     let file_id = rec
         .extra
@@ -878,7 +878,7 @@ async fn oversized_section_steering_numbers_are_the_files_lines_on_its_one_handl
     .await
     .unwrap_err();
     let rec = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .expect("oversized heading must be RecoverableError");
     let file_id = rec.extra["file_id"]
         .as_str()
@@ -1154,7 +1154,7 @@ const HEADINGLESS_INSERT_FIXTURE: &str =
 /// section, and the call used to report ok. It is refused instead, and the file is untouched.
 #[tokio::test]
 async fn a_headingless_insert_before_is_refused_and_writes_nothing() {
-    use crate::tools::core::types::RecoverableError;
+    use crate::error::RecoverableError;
     let (dir, ctx) = project_ctx().await;
     let file = dir.path().join("doc.md");
     std::fs::write(&file, HEADINGLESS_INSERT_FIXTURE).unwrap();
@@ -1194,7 +1194,7 @@ async fn a_headingless_insert_before_is_refused_and_writes_nothing() {
 /// own route. An earlier edit in the batch must not be applied either: the batch is atomic.
 #[tokio::test]
 async fn a_headingless_insert_before_in_a_batch_is_refused_and_writes_nothing() {
-    use crate::tools::core::types::RecoverableError;
+    use crate::error::RecoverableError;
     let (dir, ctx) = project_ctx().await;
     let file = dir.path().join("doc.md");
     std::fs::write(&file, HEADINGLESS_INSERT_FIXTURE).unwrap();
@@ -1841,7 +1841,7 @@ fn scoped_edit_miss_surfaces_rich_diagnostic() {
     let msg = err.to_string();
     assert!(msg.contains("ddf8215"), "shows current text: {msg}");
     let rec = err
-        .downcast_ref::<crate::tools::core::types::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .expect("recoverable");
     let hint = rec.hint().unwrap_or("").to_lowercase();
     assert!(
@@ -2665,7 +2665,7 @@ async fn line_range_past_eof_returns_recoverable_error() {
 
     let err = result.expect_err("expected RecoverableError for OOR slice");
     let rec = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .expect("expected RecoverableError");
     assert!(
         rec.message.contains("start_line"),
@@ -3178,7 +3178,7 @@ async fn empty_file_with_heading_arg_returns_recoverable_error() {
 
     let err = result.expect_err("expected RecoverableError for heading on empty file");
     let rec = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .expect("expected RecoverableError");
     // The error must indicate the heading wasn't found OR that the file has no headings.
     assert!(
@@ -4161,7 +4161,7 @@ async fn read_markdown_file_not_found_hint_names_the_workspace_pin() {
         .await
         .expect_err("the file does not exist under this root");
     let hint = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .and_then(|e| e.hint())
         .expect("a missing markdown file is a RecoverableError with a hint");
     assert!(

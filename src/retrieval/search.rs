@@ -696,7 +696,7 @@ pub(crate) mod dim_guard_tests {
     /// the hint AND flipping the MCP contract from `isError: false` to `true`.
     fn assert_dim_guard_error(err: &anyhow::Error) {
         assert!(
-            err.downcast_ref::<crate::tools::RecoverableError>()
+            err.downcast_ref::<crate::error::RecoverableError>()
                 .is_some(),
             "must be RecoverableError (isError: false) so sibling parallel tool calls \
              survive a dimension mismatch; got: {err:#}"

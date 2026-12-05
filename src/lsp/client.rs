@@ -18,7 +18,7 @@ use tokio::task::JoinHandle;
 type PendingRequests = Arc<StdMutex<HashMap<i64, oneshot::Sender<Result<Value>>>>>;
 
 use super::transport;
-use crate::tools::RecoverableError;
+use crate::error::RecoverableError;
 
 /// Maximum number of stderr lines retained in the shared buffer.
 ///
@@ -2486,7 +2486,7 @@ struct Point {
     #[cfg(unix)]
     fn hint_of(err: &anyhow::Error) -> String {
         let recoverable = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .unwrap_or_else(|| panic!("not a RecoverableError: {err:?}"));
         format!("{:?}", recoverable.guidance)
     }

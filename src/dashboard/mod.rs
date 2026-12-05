@@ -71,7 +71,7 @@ mod tests {
         .expect("serve must refuse a missing root, not start serving it");
         let err = outcome.expect_err("a missing project root must be refused");
         let refusal = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .unwrap_or_else(|| panic!("must be a RecoverableError, got: {err:#}"));
         assert!(
             refusal.message.starts_with("project root '")

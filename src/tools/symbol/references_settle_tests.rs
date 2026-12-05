@@ -884,7 +884,7 @@ async fn a_first_attempt_timeout_offers_the_grep_and_call_graph_fallback() {
         .expect_err("a timed-out first attempt is an error");
 
     let rec = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .unwrap_or_else(|| panic!("a recoverable error, got: {err}"));
     assert!(
         rec.message
@@ -910,7 +910,7 @@ async fn a_first_attempt_timeout_offers_the_grep_and_call_graph_fallback() {
 fn a_production_timeout_message_carries_no_generic_hint() {
     use crate::tools::symbol::references::{is_server_timeout, timeout_with_fallback};
 
-    let e: anyhow::Error = crate::tools::RecoverableError::with_hint(
+    let e: anyhow::Error = crate::error::RecoverableError::with_hint(
         "LSP request timed out after 30s: textDocument/references",
         "The server did not respond in time. This is common during cold start or heavy \
          indexing; retry in a moment.",
@@ -920,7 +920,7 @@ fn a_production_timeout_message_carries_no_generic_hint() {
 
     let out = timeout_with_fallback(&e, "helper", "Mod/helper", "src/lib.rs", true);
     let rec = out
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .expect("a recoverable error");
 
     assert_eq!(
@@ -969,7 +969,7 @@ async fn a_first_attempt_timeout_on_a_warm_client_does_not_blame_indexing() {
         .expect_err("a timed-out first attempt is an error");
 
     let rec = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .unwrap_or_else(|| panic!("a recoverable error, got: {err}"));
     let hint = rec.hint().unwrap_or_default();
     assert!(!hint.contains("indexing"), "{hint}");

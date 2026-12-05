@@ -30,7 +30,7 @@ const OVERFLOW_HEADING_LIMIT: usize = 10;
 fn find_heading_section<'q>(
     body: &str,
     query: impl Into<crate::tools::file_summary::HeadingQuery<'q>>,
-) -> Result<(String, String), crate::tools::RecoverableError> {
+) -> Result<(String, String), crate::error::RecoverableError> {
     crate::tools::file_summary::extract_markdown_section(body, query)
         .map(|r| (r.content, r.heading_text))
 }
@@ -63,7 +63,7 @@ fn find_heading_section<'q>(
 /// and docs/issues/archive/2026-09-24-residual-doc-get-line-range-frame-decision.md.
 fn heading_miss_meta(
     name: &str,
-    err: &crate::tools::RecoverableError,
+    err: &crate::error::RecoverableError,
     line_offset: usize,
 ) -> serde_json::Value {
     // One expression, so the two arms cannot drift on this field the way they already did

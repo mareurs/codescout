@@ -108,7 +108,7 @@ pub async fn ensure_peer_serve(target: &Path, read_only: bool) -> Result<PeerCli
                 tracing::warn!("peer-serve stdout error for {}: {e}", target.display());
             }
             Err(_) => {
-                return Err(crate::tools::RecoverableError::with_hint(
+                return Err(crate::error::RecoverableError::with_hint(
                     format!(
                         "peer-serve timed out waiting for ready (120s) for {}",
                         target.display()

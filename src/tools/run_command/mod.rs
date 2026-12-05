@@ -427,7 +427,7 @@ impl Tool for RunCommand {
 
             let command = super::require_str_param(&input, "command")?;
             if declared_effect(&input).is_none() {
-                return Err(super::RecoverableError::with_hint(
+                return Err(crate::error::RecoverableError::with_hint(
                 format!("unknown `effect`: {}", input["effect"]),
                 "`effect` is \"read\" or \"write\" (the default when omitted). It is recorded in \
                  telemetry and takes no lock, so declare what the command does to files.",
@@ -467,7 +467,7 @@ impl Tool for RunCommand {
             // --- Early dispatch: @ack_* handle ---
             if looks_like_ack_handle(command) {
                 let stored = ctx.output_buffer.get_dangerous(command).ok_or_else(|| {
-                    super::RecoverableError::with_hint(
+                    crate::error::RecoverableError::with_hint(
                         "ack handle expired or unknown",
                         "Re-run the original command to get a fresh handle.",
                     )
@@ -502,7 +502,7 @@ impl Tool for RunCommand {
             // 2026-11-22): the pipe then runs untouched, and what its trimmer drops is lost.
             if security.guard_mode == crate::util::path_security::GuardMode::Strict {
                 if let Some(hint) = pipe_refusal(command, run_in_background) {
-                    return Err(super::RecoverableError::new(hint).into());
+                    return Err(crate::error::RecoverableError::new(hint).into());
                 }
             }
             let (resolved_command, temp_files, buffer_only, refreshed_handles) =
@@ -669,7 +669,7 @@ mod effect_tests {
             .await
             .expect_err("an unknown effect must be refused, not run");
         let rec = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .expect("recoverable, so sibling calls survive");
         let text = format!("{} {}", rec.message, rec.hint().unwrap_or_default());
         assert!(

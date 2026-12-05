@@ -11,7 +11,8 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
-use super::{RecoverableError, ToolContext};
+use super::ToolContext;
+use crate::error::RecoverableError;
 use crate::tools::output_buffer::looks_like_ack_handle;
 use crate::util::path_security::{
     classify_write_path, too_broad_directory_denial, validate_approve_path, WritePathDecision,

@@ -528,7 +528,7 @@ impl OneHopResolver for CachedResolver {
         let hop_started = std::time::Instant::now();
         let resolved = match tokio::time::timeout_at(self.deadline, hop).await {
             Ok(resolved) => resolved,
-            Err(_elapsed) => Err(crate::tools::RecoverableError::with_hint(
+            Err(_elapsed) => Err(crate::error::RecoverableError::with_hint(
                 "the call ran out of time waiting for the language server",
                 "The language server may still be loading the workspace: ask again in a moment.",
             )
@@ -550,7 +550,7 @@ impl OneHopResolver for CachedResolver {
         );
         let edges = match resolved {
             Ok(e) => e,
-            Err(e) if e.downcast_ref::<crate::tools::RecoverableError>().is_some() => {
+            Err(e) if e.downcast_ref::<crate::error::RecoverableError>().is_some() => {
                 self.analysis_failures
                     .lock()
                     .unwrap()
@@ -740,10 +740,11 @@ impl Tool for CallGraph {
     }
 
     async fn call(&self, input: Value, ctx: &ToolContext) -> anyhow::Result<Value> {
+        use crate::error::RecoverableError;
         use crate::fs::{get_lsp_client, require_path_param, resolve_read_path_for};
         use crate::symbol::query::find_unique_symbol_by_name_path;
+        use crate::tools::require_str_param;
         use crate::tools::symbol::call_graph::traversal::{bfs, TraversalConfig};
-        use crate::tools::{require_str_param, RecoverableError};
 
         // Where this call must stop waiting on the language server, fixed before anything slow
         // runs. See [`CachedResolver::deadline`].

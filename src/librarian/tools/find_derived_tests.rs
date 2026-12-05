@@ -15,6 +15,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::{derived_page, ArchivedCount};
+use crate::error::RecoverableError;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::query;
 use crate::librarian::derived::reader::open_fresh;
@@ -24,7 +25,6 @@ use crate::librarian::tools::artifact::Artifact;
 use crate::librarian::tools::testfixture::{derived_ctx, head_ms, id_at, plain};
 use crate::librarian::tools::{derived_checkout, TestToolContextBuilder, Tool, ToolContext};
 use crate::librarian::workspace::Root;
-use crate::tools::RecoverableError;
 
 /// A committed document with every frontmatter field the items show.
 pub(crate) const PLAN: &str =
@@ -104,7 +104,7 @@ fn hint(e: &anyhow::Error) -> String {
         .unwrap_or_else(|| panic!("not a recoverable refusal: {e:#}"))
         .guidance
     {
-        Some(crate::tools::Guidance::Hint(h)) => h.clone(),
+        Some(crate::error::Guidance::Hint(h)) => h.clone(),
         other => panic!("no hint: {other:?}"),
     }
 }

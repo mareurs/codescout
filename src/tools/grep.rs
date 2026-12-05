@@ -4,9 +4,8 @@ use anyhow::Result;
 use serde_json::{json, Value};
 
 use super::format::{insert_below_header, overflow_head};
-use super::{
-    optional_bool_param, optional_u64_param, OutputForm, RecoverableError, Tool, ToolContext,
-};
+use super::{optional_bool_param, optional_u64_param, OutputForm, Tool, ToolContext};
+use crate::error::RecoverableError;
 use crate::usage::completeness_cause::Cause;
 use crate::util::fs::display_path;
 

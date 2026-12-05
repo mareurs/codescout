@@ -1466,7 +1466,7 @@ async fn run_command_refuses_a_door_call_with_an_unquoted_heredoc() {
     let msg = err.to_string();
     assert!(msg.contains("is unquoted"), "got: {msg}");
     let hint = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .and_then(|e| e.hint())
         .unwrap_or_default()
         .to_string();
@@ -1533,7 +1533,7 @@ async fn run_command_refuses_a_doc_verb_with_an_unquoted_heredoc_and_names_body_
     let msg = err.to_string();
     assert!(msg.contains("is unquoted"), "got: {msg}");
     let hint = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .and_then(|e| e.hint())
         .unwrap_or_default()
         .to_string();
@@ -1595,7 +1595,7 @@ async fn run_command_refuses_a_self_matching_pgrep_loop_and_honours_acknowledge_
     let msg = err.to_string();
     assert!(msg.contains("never ends"), "got: {msg}");
     let hint = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .and_then(|e| e.hint())
         .unwrap_or_default()
         .to_string();
@@ -1947,7 +1947,7 @@ async fn run_in_background_rejects_buffer_only() {
     .await;
     let err = result.unwrap_err();
     assert!(
-        err.downcast_ref::<crate::tools::RecoverableError>()
+        err.downcast_ref::<crate::error::RecoverableError>()
             .is_some(),
         "expected RecoverableError, got: {err}"
     );
@@ -2089,7 +2089,7 @@ async fn run_command_blocks_cat_on_source_file() {
         .await;
     let err = result.unwrap_err();
     let rec = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .expect("should be a RecoverableError");
     assert!(
         rec.message.contains("source files is blocked"),
@@ -2146,7 +2146,7 @@ async fn run_command_cwd_rejects_nonexistent_path() {
     assert!(result.is_err(), "nonexistent cwd should be rejected");
     let err = result.unwrap_err();
     let rec = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .expect("should be RecoverableError");
     assert!(
         rec.message.contains("not accessible") || rec.message.contains("not a valid"),
@@ -2173,7 +2173,7 @@ async fn run_command_cwd_rejects_path_escaping_root() {
     );
     let err = result.unwrap_err();
     let rec = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .expect("should be RecoverableError");
     assert!(
         rec.message.contains("escapes project root"),
@@ -2211,7 +2211,7 @@ async fn run_command_buffer_only_skips_speed_bump() {
             );
         }
         Err(e) => {
-            let rec = e.downcast_ref::<crate::tools::RecoverableError>();
+            let rec = e.downcast_ref::<crate::error::RecoverableError>();
             assert!(
                 rec.map(|r| !r.message.to_lowercase().contains("dangerous"))
                     .unwrap_or(false),
@@ -12313,7 +12313,7 @@ async fn a_dropped_handle_is_refused_naming_the_byte_limit_and_the_route() {
         .await
         .unwrap_err();
     let rec = err
-        .downcast_ref::<crate::tools::RecoverableError>()
+        .downcast_ref::<crate::error::RecoverableError>()
         .expect("recoverable");
     let hint = rec
         .guidance

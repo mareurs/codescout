@@ -4,7 +4,7 @@
 /// `PREFIX-N` id namespace whose counter only the server may advance. Agents use
 /// `doc(action="append_entry")` for an entry and `doc(action="update")` for anything else,
 /// so a heading never gets hand-written past the allocator.
-use crate::tools::RecoverableError;
+use crate::error::RecoverableError;
 
 /// What the caller is about to do. The ledger refusal covers every access, and a refused
 /// read is also told how to read.

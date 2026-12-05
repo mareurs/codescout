@@ -30,7 +30,7 @@ pub(super) fn resolve_offset(input: &Value, limit: usize) -> anyhow::Result<usiz
         Some(_) => match optional_u64_param(input, "offset") {
             Some(n) => usize::try_from(n).unwrap_or(usize::MAX),
             None => {
-                return Err(crate::tools::RecoverableError::with_hint(
+                return Err(crate::error::RecoverableError::with_hint(
                     "offset must be a non-negative integer",
                     "Omit offset for the first page, or pass 0 or more.",
                 )
@@ -39,7 +39,7 @@ pub(super) fn resolve_offset(input: &Value, limit: usize) -> anyhow::Result<usiz
         },
     };
     if offset.saturating_add(limit) > MAX_WINDOW {
-        return Err(crate::tools::RecoverableError::with_hint(
+        return Err(crate::error::RecoverableError::with_hint(
             format!(
                 "offset {offset} with limit {limit} reaches past result {MAX_WINDOW}; offset + limit must be at most {MAX_WINDOW}"
             ),

@@ -516,9 +516,9 @@ pub(crate) fn recoverable_message(value: &Value) -> Option<&str> {
 /// host type; a librarian-side error has to be bridged first
 /// (`crate::librarian::adapter::bridge_recoverable_error`).
 ///
-/// [`RecoverableError`]: crate::tools::RecoverableError
+/// [`RecoverableError`]: crate::error::RecoverableError
 pub(crate) fn classify_error(e: &anyhow::Error) -> (&'static str, String) {
-    let outcome = if e.downcast_ref::<crate::tools::RecoverableError>().is_some() {
+    let outcome = if e.downcast_ref::<crate::error::RecoverableError>().is_some() {
         "recoverable_error"
     } else {
         "error"
@@ -543,7 +543,7 @@ pub(crate) fn classify_error(e: &anyhow::Error) -> (&'static str, String) {
 /// live tool does that. Codescout's recoverable errors travel as `Err`, which is
 /// why that arm's existence read as coverage while the value never appeared in 57k rows.
 ///
-/// [`RecoverableError`]: crate::tools::RecoverableError
+/// [`RecoverableError`]: crate::error::RecoverableError
 ///
 /// docs/issues/archive/2026-09-02-recoverable-error-outcome-is-unreachable-in-production.md
 pub(crate) fn classify_content_result(
@@ -2149,7 +2149,7 @@ mod content_tests {
         // landed as "error", indistinguishable from the row below it.
         let _ = recorder
             .record_content("edit_file", &input, None, || async {
-                Err(crate::tools::RecoverableError::new("0 matches for old_string").into())
+                Err(crate::error::RecoverableError::new("0 matches for old_string").into())
             })
             .await;
         let _ = recorder

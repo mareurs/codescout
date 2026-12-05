@@ -4,7 +4,7 @@ use serde_json::Value;
 use toml::de::{DeString, DeTable, DeValue};
 use toml::Spanned;
 
-use crate::tools::RecoverableError;
+use crate::error::RecoverableError;
 
 pub struct SectionResult {
     pub content: String,

@@ -108,7 +108,7 @@ pub fn apply_ops(
             continue;
         }
         if key.is_empty() || key.chars().any(|c| c.is_whitespace() || c == ':') {
-            return Err(crate::tools::RecoverableError::with_hint(
+            return Err(crate::error::RecoverableError::with_hint(
                 format!(
                     "invalid frontmatter key '{}' — must be non-empty with no whitespace or colons",
                     key
@@ -126,7 +126,7 @@ pub fn apply_ops(
     let before = orphaned_sequence_items(block);
     let after = orphaned_sequence_items(&out);
     if after > before {
-        return Err(crate::tools::RecoverableError::with_hint(
+        return Err(crate::error::RecoverableError::with_hint(
             "frontmatter edit would orphan a block-sequence item, producing invalid YAML — refusing to write"
                 .to_string(),
             "This module is flat-only and cannot safely rewrite a multi-line YAML value it \
@@ -264,7 +264,7 @@ fn serialize_value(v: &Value) -> Result<String> {
             let parts: Result<Vec<String>> = items.iter().map(serialize_array_elem).collect();
             Ok(format!("[{}]", parts?.join(", ")))
         }
-        Value::Object(_) => Err(crate::tools::RecoverableError::with_hint(
+        Value::Object(_) => Err(crate::error::RecoverableError::with_hint(
             "nested objects are not supported — this frontmatter editor is flat-only",
             "Flatten the value: use a scalar or a flat array of strings.",
         )

@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::error::RecoverableError;
 use crate::retrieval::sync::content_hash;
-use crate::tools::RecoverableError;
 use anyhow::Result;
 use regex::Regex;
 use tempfile::NamedTempFile;
@@ -4134,7 +4134,7 @@ mod tests {
             "unexpected error: {err}"
         );
         let rec = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .expect("a RecoverableError");
         assert!(
             rec.hint().unwrap_or("").contains(LOG_RETENTION_SENTENCE),
@@ -4184,7 +4184,7 @@ mod tests {
         assert!(result.is_err(), "stale @bg_ ref must error");
         let err = result.unwrap_err();
         let rec = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .expect("must be RecoverableError, not a panic or anyhow");
         assert!(
             rec.message.contains("not found"),
@@ -4223,7 +4223,7 @@ mod tests {
         let buf = OutputBuffer::new(10).with_record_dir(dir.path().to_path_buf());
         let err = buf.resolve_refs("tail -1 @bg_00000053").unwrap_err();
         let hint = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .expect("a RecoverableError")
             .hint()
             .unwrap_or("")
@@ -4246,7 +4246,7 @@ mod tests {
         let buf = OutputBuffer::new(10).with_record_dir(dir.path().to_path_buf());
         let err = buf.resolve_refs("tail -1 @bg_00000053").unwrap_err();
         let hint = err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .expect("a RecoverableError")
             .hint()
             .unwrap_or("")

@@ -235,7 +235,7 @@ fn a_malformed_project_toml_refuses_instead_of_defaulting_the_embedding_model() 
         // sibling parallel tool call in the same turn must survive it. Asserting the type
         // catches a switch back to a bare `anyhow::bail!` and survives rewording.
         let recoverable = err
-            .downcast_ref::<codescout::tools::RecoverableError>()
+            .downcast_ref::<codescout::error::RecoverableError>()
             .expect("a malformed user config is input-driven -> RecoverableError");
         // Shape, not prose: the guidance must still be THERE. A predicate-only suite
         // leaves the remedy half untested by construction, and this reds exactly on its

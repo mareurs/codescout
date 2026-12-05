@@ -27,6 +27,7 @@ use std::path::Path;
 use anyhow::Result;
 use serde_json::{json, Value};
 
+use crate::error::RecoverableError;
 use crate::librarian::lifecycle::anchor::Anchor;
 use crate::librarian::lifecycle::collection::{
     load_collection, load_collection_lenient, CollectionLoadError, Unread,
@@ -38,7 +39,6 @@ use crate::librarian::tools::derived_read::reference_of;
 use crate::memory::intent::in_scope;
 use crate::memory::intent::text::replace_section;
 use crate::tools::file_summary::{parse_all_headings, strip_inline_formatting, HeadingInfo};
-use crate::tools::RecoverableError;
 
 /// The bytes of text the line a split appends to each child adds, besides the key of the index entry:
 /// the `\n\n**Part of:** [[` before the key (17) and the `]]` after it (2). The line break that then

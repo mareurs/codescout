@@ -41,6 +41,7 @@ pub mod config;
 pub mod dashboard;
 pub mod embed;
 pub mod engines;
+pub mod error;
 pub mod fs;
 
 pub mod git;

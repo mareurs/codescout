@@ -8,7 +8,8 @@ use super::core::types::ToolContext;
 #[cfg(unix)]
 use super::native_provenance_fence::canonical_checkout;
 use super::native_provenance_fence::Fence;
-use super::{ClientIdentity, RecoverableError};
+use super::ClientIdentity;
+use crate::error::RecoverableError;
 use rmcp::model::Content;
 use serde_json::{json, Map, Value};
 use std::future::Future;

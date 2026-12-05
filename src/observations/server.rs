@@ -379,7 +379,7 @@ fn semantic_refused(value: &Value) -> bool {
 pub(crate) fn observe_value_result(result: &anyhow::Result<Value>) {
     let _ = CURRENT.try_with(|request| {
         let outcome = match result {
-            Err(e) if e.downcast_ref::<crate::tools::RecoverableError>().is_some() => "refused",
+            Err(e) if e.downcast_ref::<crate::error::RecoverableError>().is_some() => "refused",
             Err(_) => "error-possible-effects",
             Ok(v) if semantic_refused(v) => "refused",
             Ok(_) => "returned-success",

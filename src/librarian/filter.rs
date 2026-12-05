@@ -1,4 +1,4 @@
-use crate::tools::RecoverableError;
+use crate::error::RecoverableError;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1467,7 +1467,7 @@ mod tests {
     /// The hint of a recoverable refusal.
     fn hint_of(e: &anyhow::Error) -> String {
         match &e.downcast_ref::<RecoverableError>().unwrap().guidance {
-            Some(crate::tools::Guidance::Hint(h)) => h.clone(),
+            Some(crate::error::Guidance::Hint(h)) => h.clone(),
             other => panic!("no hint: {other:?}"),
         }
     }

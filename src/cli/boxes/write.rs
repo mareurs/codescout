@@ -69,6 +69,7 @@ use crate::cli::text_fields::{
     apply_text, check_stdin_use, find_control_escape, guard_refusal, parse_error_hint, read_source,
     TextArg,
 };
+use crate::error::RecoverableError;
 use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::box_folder::collection_addresses;
@@ -80,7 +81,6 @@ use crate::memory::intent::boxes::{
 use crate::memory::intent::decisions::{
     box_reaffirm_tracked, box_supersede_tracked, file_decision, supersede_reach, Written,
 };
-use crate::tools::RecoverableError;
 
 mod rewrite;
 #[cfg(test)]

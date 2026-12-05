@@ -31,7 +31,7 @@ pub fn read_anchor_file(path: &Path) -> Result<AnchorFile> {
     match std::fs::symlink_metadata(path) {
         Ok(m) if m.file_type().is_file() => {}
         Ok(_) => {
-            return Err(crate::tools::RecoverableError::with_hint(
+            return Err(crate::error::RecoverableError::with_hint(
                 format!("anchor sidecar must be a regular file: {}", path.display()),
                 "Replace the link or directory with a file, or remove it.",
             )
@@ -53,7 +53,7 @@ pub fn read_anchor_file(path: &Path) -> Result<AnchorFile> {
         Err(
             e @ (crate::util::fs::BoundedReadError::NotRegular
             | crate::util::fs::BoundedReadError::TooLarge { .. }),
-        ) => Err(crate::tools::RecoverableError::with_hint(
+        ) => Err(crate::error::RecoverableError::with_hint(
             format!("anchor sidecar cannot be read: {} ({e})", path.display()),
             "Replace it with a regular file within the size limit, or remove it.",
         )
@@ -288,7 +288,7 @@ pub fn check_all_memories(project_root: &Path, memories_dir: &Path) -> Result<Va
 
         let anchor_file = match read_anchor_file(&sidecar) {
             Ok(af) => af,
-            Err(e) if e.downcast_ref::<crate::tools::RecoverableError>().is_some() => {
+            Err(e) if e.downcast_ref::<crate::error::RecoverableError>().is_some() => {
                 unreadable.push(json!({ "topic": topic, "reason": e.to_string() }));
                 continue;
             }
@@ -565,7 +565,7 @@ mod tests {
         for path in [&non_toml, &adopted] {
             let err = read_anchor_file(path).expect_err("a linked sidecar must be refused");
             let rec = err
-                .downcast_ref::<crate::tools::RecoverableError>()
+                .downcast_ref::<crate::error::RecoverableError>()
                 .unwrap_or_else(|| panic!("must be a RecoverableError, got: {err:#}"));
             assert!(
                 rec.to_string()
@@ -1804,7 +1804,7 @@ mod bounded_anchor_tests {
         std::fs::write(&big, &body).unwrap();
         let err = read_anchor_file(&big).unwrap_err();
         assert!(
-            err.downcast_ref::<crate::tools::RecoverableError>()
+            err.downcast_ref::<crate::error::RecoverableError>()
                 .is_some(),
             "{err:#}"
         );
@@ -1825,7 +1825,7 @@ mod bounded_anchor_tests {
         })
         .unwrap_err();
         assert!(err
-            .downcast_ref::<crate::tools::RecoverableError>()
+            .downcast_ref::<crate::error::RecoverableError>()
             .is_some());
     }
 }

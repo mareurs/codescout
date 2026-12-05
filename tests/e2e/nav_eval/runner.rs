@@ -93,7 +93,7 @@ fn grade(case: &Case, result: anyhow::Result<serde_json::Value>) -> MatchResult 
     match result {
         Err(e) => {
             let is_recoverable = e
-                .downcast_ref::<codescout::tools::RecoverableError>()
+                .downcast_ref::<codescout::error::RecoverableError>()
                 .is_some();
             if is_recoverable {
                 MatchResult {

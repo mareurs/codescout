@@ -10,9 +10,9 @@ use tokio::io::BufReader;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::UnixStream;
 
+use crate::error::RecoverableError;
 use crate::lsp::transport::{read_message, write_message};
 use crate::peer::protocol::{Capabilities, EnvelopeKind, PeerEnvelope};
-use crate::tools::RecoverableError;
 
 pub struct PeerClient {
     rd: BufReader<OwnedReadHalf>,
