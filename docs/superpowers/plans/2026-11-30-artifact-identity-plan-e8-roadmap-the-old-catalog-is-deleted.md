@@ -93,6 +93,27 @@ All paths are under `/home/marius/work/` unless they start with `~`. The no-git-
 
 **`cutover plan` on codescout (HEAD `627d67dc0200`, 2026-12-04):** `derived.db` does not mean nothing is left. The plan moves 1 event and rewrites 43 citations into `[[key]]` form in 23 files, among them 16-hex ids such as `bf167b83c0166a24`; the hex-to-key map exists only in the old catalog, so these rewrites are possible only before it goes. Unrecoverable rows are almost all of documents not in HEAD (345 `params_entry`, 34 events, 33 observations, 13 written citations). The one loss on a document still in HEAD: 106 `params_entry` rows of `docs/trackers/legibility-backlog.md` (legibility-scan candidates, 44 KB of params, including closed candidates and their before/after measures), which have no committed home.
 
+**`cutover plan` on 14 more repositories (2026-12-05, all exit 0).** `export` writes three things at once, with no flag to separate them: the catalog-only state, the renames that give a file a valid key, and the citation rewrites. In most repositories the renames and rewrites are the bulk of the change.
+
+| repository | state moved (params entries / shapes / events / links) | renames | citation rewrites | files |
+|---|---|--:|--:|--:|
+| `mirela/backend-kotlin` | 212 / 16 / 23 / 8 | 47 | 1824 | 352 |
+| `stefanini/invest-europe/ie-pal-engine` | 41 / 6 / 2 / 0 | 52 | 693 | 114 |
+| `stefanini/southpole/MRV-poc` (has `derived.db`) | 0 / 0 / 0 / 0 | 0 | 231 | 102 |
+| `personal/6-origins/website` | 0 / 0 / 14 / 5 | 0 | 276 | 97 |
+| `mirela/eduplanner-ui` (has `derived.db`) | 31 / 6 / 0 / 0 | 12 | 280 | 82 |
+| `mirela/eduplanner-mobile` (has `derived.db`) | 0 / 1 / 0 / 0 | 21 | 20 | 26 |
+| `stefanini/invest-europe/lang-pal-engine` | 4 / 2 / 0 / 0 | 1 | 72 | 22 |
+| `personal/home/ha` (has `derived.db`) | 0 / 2 / 1 / 0 | 1 | 95 | 20 |
+| `claude/claude-plugins` (has `derived.db`) | 0 / 0 / 0 / 0 | 2 | 25 | 16 |
+| `claude/pi` | 0 / 0 / 0 / 0 | 0 | 160 | 14 |
+| `claude/whatsapp` | 8 / 1 / 0 / 0 | 1 | 19 | 13 |
+| `claude/researcher` | 2 / 1 / 3 / 0 | 1 | 2 | 8 |
+| `mirela/deployment` | 0 / 1 / 0 / 0 | 2 | 10 | 8 |
+| `personal/home/garaj` | 26 / 1 / 0 / 0 | 0 | 10 | 4 |
+
+Unrecoverable rows that are not of a deleted document: `params_entry` "entry id is not a token" (MRV-poc 93, backend-kotlin 36, claude-plugins 18, ie-pal-engine 9) and `params_other` "params outside the entry collection have no committed home" (1 to 13 per repository). Renames refused for a key collision (MRV-poc 56, backend-kotlin 59, claude-plugins 90, ie-pal-engine 32) lose no state; those documents stay ambiguous to a key until renamed by hand.
+
 ## Carried from E7e-5 (the E8 list)
 
 `timemachine_full_chain` stays ignored until E8; `catalog_degraded`; `DocSource::of_members` and its `Default`; `ReadResolution` (one variant); `get_table::load_root_and_rel_path` dead refusals; `ReplayedState.seeded_from_current_row` and `status_from_current_row`; `cross_root_cites_edges: None` and `Scope::All` in `DoctorScope::new`; `scope_fallback` (bug `2026-11-29-scope-fallback-is-always-false-in-find-context-workspace`); `without_a_catalog_row` (bug `2026-11-29-without-a-catalog-row-maps-an-unknown-artifact-id-error-that`); the E8 text pass (`bundled/file-provenance.py:533`, `adapter.rs` "the old path (no served)", `derived/diff.rs` comments, `docs/TAXONOMY.md:91`, `artifact-cutover.md` history phrases); the suspect ADR `2026-11-24-the-artifact-identity-series-ends-on-the-derived-index-alone` (its anchor `ROWS_STOPPED_REMEDY` is gone).
