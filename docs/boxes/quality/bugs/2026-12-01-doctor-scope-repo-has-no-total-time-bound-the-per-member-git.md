@@ -63,6 +63,15 @@ Either way, measure `scope=repo` with most checkouts opted in before the cutover
 
 `codescout call librarian '{"action":"doctor","scope":"..."}'` from the main checkout, 13 checkouts, binary with the planning half: `scope=project` 7.2 s (440,801 B); `scope=repo` 48.5 s (4,231,969 B, 4,787 rows). The report named two members `pending` (the fan-out deadline, 30 s, cut them) while the call still took 18 s more, which is the file-grain scans and the render; no figure splits those two. So the planning half works, and the whole call is 11.5 s under the 60 s tool timeout. Not measured: which scans take the 18 s, and how the figure grows as checkouts opt in.
 
+## Per-phase timing — 2026-12-05
+
+Temporary `eprintln` laps in `doctor.rs` (removed again, not committed), release build, 13 checkouts, `scope=repo`, three runs:
+
+- **Cold** (two members still refreshing): 46.6 s. The derived read took 30.04 s, which is the fan-out deadline; two members were named `pending`. The scope setup plus `scan_entry_defined_twice` took 8.5 s, 14 more scans took 0.24 to 1.7 s each (about 8 s together), the render about 0.1 s.
+- **Warm** (the same call twice more): 14.8 s and 14.8 s. The derived read took 0.35 s, the scans about 14.4 s (the first segment 5.4 to 5.7 s).
+
+So the 48.5 s of the first timing was a cold refresh that ran into the deadline. The steady cost is the file-grain scans, about 14.4 s, and the worst case is the 30 s deadline plus that, 46 to 49 s: 11 to 14 s under the 60 s tool timeout. The scans have no bound, so the margin shrinks as the documents grow. Not measured: how the scan time grows with the number of derived members.
+
 ## Tests added
 
 N/A: not fixed. A fix needs a test that a planning step slower than the budget yields a report with the late members `pending`, not a timeout.
