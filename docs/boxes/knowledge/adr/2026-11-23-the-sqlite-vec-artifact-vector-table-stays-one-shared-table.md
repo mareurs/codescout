@@ -1,11 +1,12 @@
 ---
 kind: entry
-status: accepted
+status: superseded
 title: The sqlite-vec artifact vector table stays one shared table per catalog, with an opt-in rebuild
 anchors:
 - src/librarian/indexer.rs#rebuild_artifact_vec_v2_at_dim sha256:d55a9e607a13f0da32406f236eccd84bc4434c44ea567e51a42de5f40fd617af
 - src/librarian/indexer.rs#ensure_artifact_vec_v2_dim sha256:2f5d99c5cbe5c5ce43b5aa311904701a773a1ea23eea324a1c7de58e436a70bc
 - src/librarian/derived_vectors.rs#ArtifactBackend sha256:2c45f579070b6071532829e438cc9a532c2164a970b64cef75f21eca35ba036c
+closed: 2026-12-05
 confidence: high
 created: 2026-11-23
 entry_kind: decision
@@ -13,8 +14,9 @@ log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 - '2026-11-23 accepted confirmed codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 - '2026-11-30 accepted confirmed codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
+- '2026-12-05 accepted -> superseded codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
 source: migrated from docs/adrs/2026-07-20-artifact-vec-shared-catalog-boundary.md on 2026-11-23
-status_since: 2026-11-30
+status_since: 2026-12-05
 ---
 
 **Decision:** The sqlite-vec table of artifact vectors stays one fixed-width table per user catalog, not namespaced per project or per embedding model; a dimension mismatch is a loud refusal, and the only way through it is the opt-in `LIBRARIAN_ARTIFACT_VEC_MIGRATE=1`, which backs up `catalog.db` and rebuilds the table at the new dimension.
@@ -45,3 +47,7 @@ status_since: 2026-11-30
 ## Amendments
 
 **2026-09-15: the decision moves to `artifact_vec_v2`.** Chunk-grain retrieval (schema v11) added `artifact_vec_v2`, keyed by chunk id, and moved every writer and the KNN query onto it. The opt-in still rebuilt the v1 `artifact_vec`, which nothing queried, so after a model change it wrote a backup, rebuilt a table nothing read, and left semantic search failing against `artifact_vec_v2`, which had no migration. The decision is unchanged and now applies to `artifact_vec_v2`: the same variable runs `rebuild_artifact_vec_v2_at_dim`, the guard also reads the declared width of an empty table, and `artifact_chunk` rows survive the rebuild (`backfill-chunks` or a re-embedding reindex regenerates their vectors). Schema v13 drops `artifact_vec` and its cascade trigger once per catalog, gated on the version stamp, because an older binary sharing the catalog re-creates an empty v1 table on its next open. The open follow-up carries over unchanged.
+
+## Closed
+
+**Superseded by:** [[2026-12-05-the-sqlite-vec-artifact-vectors-live-in-a-per-checkout]]
