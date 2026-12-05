@@ -116,6 +116,21 @@ Unrecoverable rows that are not of a deleted document: `params_entry` "entry id 
 
 **Exported 2026-12-05 (operator's word):** `claude/researcher` (`5b8d73a`), `mirela/deployment` (`397b2ae`), `claude/whatsapp` (`0d9d3a4`), each one commit of exactly the files the export report lists; renames kept content (`cmp` against HEAD). `cutover build` ran in deployment and whatsapp (problems 9 and 22, all `duplicate_key` or `invalid_key` of file names already in HEAD); researcher has no build yet, because its `.gitignore` does not ignore `.codescout/derived.db`. The export rewrites no path in inline code or in a hidden directory, so a rename leaves such text behind (deployment `.claude-plugin/README.md:271` was an untracked link, fixed by hand). Blocked by uncommitted operator work in a file the export writes: `personal/home/garaj` (`docs/trackers/carport-corrections.md`), `stefanini/invest-europe/lang-pal-engine` (`CLAUDE.md`, `eval_results/README.md`). Later the same day the operator said to commit in every repository: researcher `.gitignore` (`6668f5b`, build 44 documents, 0 problems); garaj operator work `03eb57d`, export `c253544`, build 4 documents, 0 problems; lang-pal-engine operator work `3da2d8df`, export `8a0c4366`, build 150 documents, 5 problems (`invalid_key`, `duplicate_key`). **Export gap:** a Markdown link whose text is inline code (``[`docs/issues/_TEMPLATE.md`](docs/issues/_TEMPLATE.md)``) is not rewritten when its target is renamed, so the export leaves it broken in a file it writes; fixed by hand in lang-pal-engine `91c6f2e0`. Check each later export for links to a renamed path.
 
+**Exported 2026-12-05, second wave (operator: "continua"; on the link question: "Commit as is").** Each repository: one commit of the export's files plus the Markdown links its renames broke (a link is fixed only when its target resolved to the renamed file at HEAD), then `cutover build`.
+
+| repository | export commit | links fixed | build |
+|---|---|--:|---|
+| `claude/pi` | `ef178980` (+ `.gitignore` `c9e33fea`) | 0 | 85 documents, 7 problems |
+| `claude/claude-plugins` | `174d8de0` | 0 | 776 documents, 20 problems |
+| `mirela/eduplanner-mobile` | `795f156` | 1 | 150 documents, 16 problems |
+| `mirela/eduplanner-ui` | `277729fe` | 0 | 324 documents, 20 problems |
+| `personal/6-origins/website` | `cc55904` | 0 | 363 documents, 24 problems |
+| `stefanini/invest-europe/ie-pal-engine` | `e410509` (ignore line in `.git/info/exclude`, a client repository) | 3 | 389 documents, 26 problems |
+| `mirela/backend-kotlin` | `5c33f0cbe` | 2 | 1111 documents, 45 problems |
+| `personal/home/ha` | `3d47a76` (operator work first: `4e1142a`) | 0 | 57 documents, 3 problems |
+
+The export turns working Markdown links into `[[key]]`, which a forge does not render as a link (the spec's non-goal): converted links per repository 15 to 174; the operator accepted it. Mentions of an old name in prose or inline code are not rewritten (for example ha `operations/PROMPT_VALIDATION.md`, 7 mentions; backend-kotlin `ktor-server/docs/BUILD_GUIDE.md`, 8). Not exported: `stefanini/southpole/MRV-poc` and `claude/codescout` (live sessions with a running server on 2026-12-05), the five worktrees, and the directories with no git root.
+
 ## Carried from E7e-5 (the E8 list)
 
 `timemachine_full_chain` stays ignored until E8; `catalog_degraded`; `DocSource::of_members` and its `Default`; `ReadResolution` (one variant); `get_table::load_root_and_rel_path` dead refusals; `ReplayedState.seeded_from_current_row` and `status_from_current_row`; `cross_root_cites_edges: None` and `Scope::All` in `DoctorScope::new`; `scope_fallback` (bug `2026-11-29-scope-fallback-is-always-false-in-find-context-workspace`); `without_a_catalog_row` (bug `2026-11-29-without-a-catalog-row-maps-an-unknown-artifact-id-error-that`); the E8 text pass (`bundled/file-provenance.py:533`, `adapter.rs` "the old path (no served)", `derived/diff.rs` comments, `docs/TAXONOMY.md:91`, `artifact-cutover.md` history phrases); the suspect ADR `2026-11-24-the-artifact-identity-series-ends-on-the-derived-index-alone` (its anchor `ROWS_STOPPED_REMEDY` is gone).
