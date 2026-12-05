@@ -1,8 +1,9 @@
 ---
 kind: entry
-status: live
+status: superseded
 title: 'Terminal-Bench 2.0 same-model spread: Claude Code ranks last or near last among verified harnesses'
 benchmark: Terminal-Bench 2.0
+closed: 2026-12-05
 created: 2026-12-05
 entry_kind: finding
 evidence: primary
@@ -20,6 +21,7 @@ harnesses:
 - Junie CLI
 log:
 - '2026-12-05 live created codescout:2949336f-b74a-4446-860a-29e1bd819b72'
+- '2026-12-05 live -> superseded codescout:2949336f-b74a-4446-860a-29e1bd819b72'
 retrieved: 2026-12-05
 source: https://www.tbench.ai/leaderboard/terminal-bench/2.0
 status_since: 2026-12-05
@@ -50,3 +52,7 @@ status_since: 2026-12-05
 **Caveats:** CIs overlap for most verified pairs, so a single gap may not be significant. Claude Code rows use older versions (2.0.31, 2.0.72, 2.1.34). Third-party rows are self-reported. This agrees with HarnessTax ([[2026-12-05-harnesstax-for-a-fixed-model-the-harness-changes-cost-far]]): verified harness gaps are small; and with Li et al. ([[2026-12-05-model-harness-interactions-the-best-harness-depends-on-the]]): Claude Code trails a generic harness on Terminal-Bench.
 
 **For codescout:** A Terminal-Bench gain from a better harness is real but mostly 2-6 pp in verified rows. A codescout A/B in Claude Code must beat that noise band, so it needs the repetitions from [[2026-12-05-run-to-run-variance-a-harness-comparison-needs-about-39-to]].
+
+## Closed
+
+The 2.0 numbers stand, but 28 of the 89 tasks of 2.0 were defective, and the repairs raised Claude Code with Opus 4.6 by 12.1 pp, the largest gain shown. On 2.1, Claude Code beats Terminus 2 for both Claude models that ran in both: [[2026-12-05-on-repaired-terminal-bench-2-1-and-on-harbor-index-the]].

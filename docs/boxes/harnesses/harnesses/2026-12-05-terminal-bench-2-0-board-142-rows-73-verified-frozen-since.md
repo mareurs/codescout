@@ -1,13 +1,14 @@
 ---
 kind: entry
 status: live
-title: 'Terminal-Bench 2.0 board: 142 rows, 73 verified, frozen since 2026-05-14'
+title: 'Terminal-Bench 2.0 board: 142 rows, 73 verified, no rows since its copy to the Harbor hub on 2026-08-28'
 benchmark: Terminal-Bench 2.0
 created: 2026-12-05
 entry_kind: benchmark
 evidence: primary
 log:
 - '2026-12-05 live created codescout:2949336f-b74a-4446-860a-29e1bd819b72'
+- '2026-12-05 edited:title codescout:2949336f-b74a-4446-860a-29e1bd819b72'
 retrieved: 2026-12-05
 source: https://www.tbench.ai/leaderboard/terminal-bench/2.0
 status_since: 2026-12-05
@@ -15,7 +16,7 @@ status_since: 2026-12-05
 
 **Valid:** dated 2026-05-14
 
-**Claim:** The Terminal-Bench 2.0 board ranks agent (harness) and model pairs, each with accuracy and a 95 % CI half-width. Each row has a `verified` flag: 73 of 142 rows are verified, 69 are not. The row dates run from 2025-06-17 to 2026-05-14, so the board takes no new rows; the site's default board is now Terminal-Bench 4.1.
+**Claim:** The Terminal-Bench 2.0 board ranks agent (harness) and model pairs, each with accuracy and a 95 % CI half-width. Each row has a `verified` flag: 73 of 142 rows are verified, 69 are not. Every row was created on 2026-08-28, when the board was copied to the Harbor hub ("seeded from tbench.ai"), and no row was added since. Newer versions replaced it: see [[2026-12-05-terminal-bench-is-versioned-like-software-2-0-2-1-3-0-4-0-4]]. The site's default board is Terminal-Bench 4.1.
 
 **Numbers (top rows, accuracy ± CI half-width):**
 
