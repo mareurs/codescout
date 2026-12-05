@@ -13,6 +13,8 @@ status_since: 2026-12-05
 - codescout boxes hold every decision and task of a repository. `overseer.db` (tables `decision`, `kv`, `summary`, deviations) holds only operational state: what the overseer saw, when, and what it asked.
 - The overseer's planned step 2, the "decision ledger" (`overseer/docs/boxes/overseer/design/2026-12-03-the-overseer-is-the-operator-s-attention-layer...`), becomes an index: each deviation row links to the codescout decision key it deviates from. It does not copy the decision text or keep its own lifecycle.
 
+**Revision 2026-12-05 (reconnaissance, [[2026-12-05-codescout-overseer-boundary-the-decision-ledger-index]]):** The index described above already exists: `deviation.contradicts` (`overseer/src/db.ts:54`) holds a key from the watched repo's `box decisions --json`. The `decision` table of `overseer.db` is a queue of questions to the operator, so it is operational state, as this entry says. The real gap of step 2 is the writer: a "rule" closed as `write_now` becomes an entry of kind `note` in `project-notes/<slug>-project`, in the overseer's own repo and excluded by its `.gitignore`, so no decision list reads it and the classifier cannot name it in `contradicts`. The sound form of this decision: an operator ruling is written as kind `decision` in a box that the decision list of the watched repo reads. Which box is the operator's open A/B/C choice.
+
 **Alternatives considered:**
 - The overseer owns a second decision ledger. Rejected: two records of one decision drift, and the IRON LAW "one way per job" holds in both repositories.
 - codescout stores the overseer's operational state in a box. Rejected: polling state changes every few seconds and does not belong in git.
