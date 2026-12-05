@@ -17,6 +17,8 @@ status_since: 2026-12-05
 
 **Revision 2026-12-05 (reconnaissance, [[2026-12-05-codescout-overseer-boundary-the-run-time-tool-check-belongs]]):** Drop the `mcpServerStatus()` check: the SDK can report the server as `pending`, so a start-up snapshot races the first call. Instead the gate keeps a full list of known codescout tool names and checks each call in `canUseTool` (`overseer/src/agent-gate.ts:822`), where an unknown name today runs free and unpinned. One contract test against the live binary checks `TOOLS_WITH_WORKSPACE`, `TRUSTED_TOOLS_WITH_WORKSPACE`, the known-name list, and the keys `overseer/src/sources/history.ts` reads from `box decisions --json` and `box timeline --json` (today `tests/history-source.test.ts` reads captured fixtures, which cannot fail on drift). The run-time check and `schema_version` stay, because `~/.cargo/bin/codescout` links to `target/release/codescout`, which a release build replaces without the overseer's tests running. Confidence for the chokepoint check: high.
 
+**Operator ruling 2026-12-05:** in trusted mode, a codescout tool name that the gate does not know is pinned to the repo (the same treatment as a known tool with a `workspace` parameter called without one). It still runs without a question.
+
 **Alternatives considered:**
 - The gate derives its lists from MCP annotations. Rejected: `references`, `symbol_at`, `call_graph` and `search_by_description` have `readOnlyHint: true` but are off `PROJECT_READ_TOOLS` on purpose; no annotation expresses "the answer cannot come from outside the repository".
 - An unknown codescout tool asks in trusted mode. Rejected: it contradicts the operator ruling.
