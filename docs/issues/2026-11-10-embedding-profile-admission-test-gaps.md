@@ -22,7 +22,7 @@ The first independent review applied14 mutations to the real prospective profile
 
 ## Class fit
 
-Observed test-rigor gaps in the new embedding profile; distinct from the older execution-profile predicates in e9ecec0dff22bf01. No paid trial used the new code.
+Observed test-rigor gaps in the new embedding profile; distinct from the older execution-profile predicates in [[2026-11-09-execution-profile-guard-test-gaps]]. No paid trial used the new code.
 
 ## Symptom (Effect)
 

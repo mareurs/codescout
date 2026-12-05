@@ -62,11 +62,11 @@ External enclosing process timeout.
 
 ## Resume
 
-No remaining work on this write-boundary defect. Production composition remains tracked by bf167b83c0166a24; keep this unarchived until verification on experiments.
+No remaining work on this write-boundary defect. Production composition remains tracked by [[2026-11-04-hint-worker-turn-exit-masks-pending-verification]]; keep this unarchived until verification on experiments.
 
 ## References
 
-Plan 6b6f3546c3761800; issues bf167b83c0166a24 and 7e757ef79f426f29.
+Plan [[2026-11-05-agent-background-continuation]]; issues [[2026-11-04-hint-worker-turn-exit-masks-pending-verification]] and [[2026-11-05-lifecycle-dead-client-inherited-stdout-blocks-deadline]].
 
 
 ## Fix provenance

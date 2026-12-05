@@ -13,7 +13,7 @@ severity: low
 
 ## Class fit
 
-The qualified toolchain_crash predicate is named for a toolchain crash but its signature set (_TOOLCHAIN_SIGNAL) covers only process-signal diagnostics, so a rustc internal compiler error with exit 101 falls through to functional_failure. This is the IC-14 trait: the name promises more than the implementation covers. It differs from the class's other members in being shown only by a synthetic offline fixture, with no native run exhibiting it and no causation assigned.
+The qualified toolchain_crash predicate is named for a toolchain crash but its signature set (_TOOLCHAIN_SIGNAL) covers only process-signal diagnostics, so a rustc internal compiler error with exit 101 falls through to functional_failure. This is the [[ic-14-guard-narrower-than-its-name:IC-14]] trait: the name promises more than the implementation covers. It differs from the class's other members in being shown only by a synthetic offline fixture, with no native run exhibiting it and no causation assigned.
 
 ## Observation
 

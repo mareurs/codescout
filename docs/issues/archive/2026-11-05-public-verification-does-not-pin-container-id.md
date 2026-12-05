@@ -19,7 +19,7 @@ native_check pins the worker name but accepts a different Docker container ID fo
 
 ## Class fit
 
-IC-14: the public verification worker identity mismatch guard promises exact worker identity but checks only the current image and label behind a mutable name. Unlike guards missing an entire worker, this one revalidates a name while omitting cross-check container-ID continuity.
+[[ic-14-guard-narrower-than-its-name:IC-14]]: the public verification worker identity mismatch guard promises exact worker identity but checks only the current image and label behind a mutable name. Unlike guards missing an entire worker, this one revalidates a name while omitting cross-check container-ID continuity.
 
 ## Symptom (Effect)
 Two sequential native_check calls both return zero while public-worker-identities.jsonl records container id-A and then id-B under the same name, image and ownership label.
@@ -62,4 +62,4 @@ Defect fixed and verified in the research worktree. No further repair on this is
 Full research worktree gate passed all five lanes; current lifecycle/composition suite34 tests and actual native controls3/3 passed. Keep unarchived until integrated and verified on experiments.
 
 ## References
-Plan 22ed6d6c4e0c2288 requires same worker identity and latest-candidate verification.
+Plan [[2026-11-05-verified-worker-composition]] requires same worker identity and latest-candidate verification.

@@ -61,11 +61,11 @@ External enclosing process timeout; not implemented in this controller.
 
 ## Resume
 
-No remaining work on this pipe/deadline defect. Production composition remains tracked by bf167b83c0166a24; keep this unarchived until verification on experiments.
+No remaining work on this pipe/deadline defect. Production composition remains tracked by [[2026-11-04-hint-worker-turn-exit-masks-pending-verification]]; keep this unarchived until verification on experiments.
 
 ## References
 
-Plan 6b6f3546c3761800; lifecycle issue bf167b83c0166a24.
+Plan [[2026-11-05-agent-background-continuation]]; lifecycle issue [[2026-11-04-hint-worker-turn-exit-masks-pending-verification]].
 
 
 ## Fix provenance

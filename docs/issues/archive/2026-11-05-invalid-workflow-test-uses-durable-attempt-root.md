@@ -62,4 +62,4 @@ Defect fixed and verified in the research worktree. No further repair on this is
 Full research worktree gate passed all five lanes; current lifecycle/composition suite34 tests and actual native controls3/3 passed. Keep unarchived until integrated and verified on experiments.
 
 ## References
-Coverage issue 30fca68660938262.
+Coverage issue [[2026-11-05-verified-workflow-guard-mutations-survive-tests]].

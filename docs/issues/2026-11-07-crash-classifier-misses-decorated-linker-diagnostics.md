@@ -13,7 +13,7 @@ severity: low
 
 ## Class fit
 
-The raw crash classifier is a pattern selector that matches the bare collect2 linker-fatal text but not the same message behind a Rust note prefix or ANSI colour, so it is narrower than the population of crash diagnostics it is meant to recognise and returns None, a well-formed negative. That is the IC-18 trait. It differs from the class's other members because it is a false negative on presentation variants of one known message, and the prospective grade_policy already strips ANSI, so the demonstrated miss is limited to the raw classifier.
+The raw crash classifier is a pattern selector that matches the bare collect2 linker-fatal text but not the same message behind a Rust note prefix or ANSI colour, so it is narrower than the population of crash diagnostics it is meant to recognise and returns None, a well-formed negative. That is the [[ic-18-selector-narrower-than-its-population:IC-18]] trait. It differs from the class's other members because it is a false negative on presentation variants of one known message, and the prospective grade_policy already strips ANSI, so the demonstrated miss is limited to the raw classifier.
 
 ## Observation and reproduction
 

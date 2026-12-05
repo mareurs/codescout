@@ -15,7 +15,7 @@ severity: low-medium
 
 ## Class fit
 
-The preparation selector is narrower than the population the generated onboarding names: the setup runs one native index of /testbed, while the onboarding memory recommends semantic_search with a member project_id (nu-json). The root-store coverage check passes over its own population and says nothing about the member scopes, which is the IC-18 trait. It differs from the class's other members because the empty result was not silent: the native hint says only testbed holds chunks, and the gap sits in an experiment preparation script rather than in a tool-facing selector.
+The preparation selector is narrower than the population the generated onboarding names: the setup runs one native index of /testbed, while the onboarding memory recommends semantic_search with a member project_id (nu-json). The root-store coverage check passes over its own population and says nothing about the member scopes, which is the [[ic-18-selector-narrower-than-its-population:IC-18]] trait. It differs from the class's other members because the empty result was not silent: the native hint says only testbed holds chunks, and the gap sits in an experiment preparation script rather than in a tool-facing selector.
 
 ## Symptom (Effect)
 

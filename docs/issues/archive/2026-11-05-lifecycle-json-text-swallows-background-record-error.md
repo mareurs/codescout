@@ -61,11 +61,11 @@ None established.
 
 ## Resume
 
-No remaining work on this decoder defect. Production composition is tracked by bf167b83c0166a24; preserve historical receipts and keep this file unarchived until the fix is verified on experiments.
+No remaining work on this decoder defect. Production composition is tracked by [[2026-11-04-hint-worker-turn-exit-masks-pending-verification]]; preserve historical receipts and keep this file unarchived until the fix is verified on experiments.
 
 ## References
 
-Plan 6b6f3546c3761800; original lifecycle issue bf167b83c0166a24.
+Plan [[2026-11-05-agent-background-continuation]]; original lifecycle issue [[2026-11-04-hint-worker-turn-exit-masks-pending-verification]].
 
 
 ## Fix provenance

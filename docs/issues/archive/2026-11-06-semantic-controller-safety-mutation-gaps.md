@@ -21,7 +21,7 @@ The private controller's original 22-test suite stays green after seven independ
 
 ## Class fit
 
-Unclassified regression-coverage defect: the suite never observes seven safety behaviors at their actual call sites or with a discriminating input. This is not IC-16's literal assertion-with-no-failing-input mechanism: the existing assertions can fail for other inputs; the missing behaviors lack their own assertions. The actual original guards are present.
+Unclassified regression-coverage defect: the suite never observes seven safety behaviors at their actual call sites or with a discriminating input. This is not [[ic-16-assertion-that-cannot-fail:IC-16]]'s literal assertion-with-no-failing-input mechanism: the existing assertions can fail for other inputs; the missing behaviors lack their own assertions. The actual original guards are present.
 
 ## Symptom (Effect)
 M01/M02 omit readonly/plugin verification in real_backend.py:46-51; M03 omits immutable checks in campaign.py:113; M05 drops receipt/reconciler cost equality at campaign.py:142; M11 drops independent absence at campaign.py:154; M12 drops candidate SHA equality at campaign.py:151; M13 omits native validation at campaign.py:119. Each mutant passes all 22 tests.

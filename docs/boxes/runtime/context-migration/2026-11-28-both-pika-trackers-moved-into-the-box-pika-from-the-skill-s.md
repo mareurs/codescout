@@ -13,6 +13,6 @@ status_since: 2026-11-28
 
 **What worked:** `apply` ran with no `cutover export`, because the identity cutover was already committed at `HEAD`, so the 1000-file export and its two guards never came up. All 4 commit guards passed without `--no-verify`. The mapping was generated from the inventory by a short script (status words, sections, code mentions), so no record text was retyped.
 
-**Cost:** about 25 calls for both trackers. The reads that took judgment were the 3 `mitigated` records and the one `not shipped` record (H-1).
+**Cost:** about 25 calls for both trackers. The reads that took judgment were the 3 `mitigated` records and the one `not shipped` record ([[2026-05-17-deny-piped-run-command-warn-first:H-1]]).
 
 **Repeat it:** read the status words of the inventory and decide by the record text only for the words the status table does not settle. See `buddy/skills/codescout-pika/references/migration.md`.

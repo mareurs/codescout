@@ -59,7 +59,7 @@ Fixes the two Important residuals of the E8-1b re-review. Independent of the del
 
 ### Task 2: the frontmatter sync hook is deleted
 
-Forced first: the BL-48 test seeds its row through the old reindex phase, and Task 4 removes that phase.
+Forced first: the [[2026-11-26-bl-48-edit-markdown-s-frontmatter-write-never-touches-the:BL-48]] test seeds its row through the old reindex phase, and Task 4 removes that phase.
 
 **Files:**
 - Modify: `src/server.rs` (the install, about 447-449), `src/librarian/adapter.rs` (`CatalogFrontmatterSyncer` about 46-125, `install_catalog_frontmatter_sync` about 128-132, its 3 tests about 3482-3571 and their row helper), `src/librarian/mod.rs` (the re-export, line 5), `src/util/mod.rs` (line 9), `src/tools/markdown/edit_markdown.rs` (the call and comment, about 1676-1690)
@@ -71,7 +71,7 @@ Forced first: the BL-48 test seeds its row through the old reindex phase, and Ta
 - [ ] **Step 1: Write the failing test** in the tests of `src/tools/markdown/edit_markdown.rs` (Review Focus 2): a frontmatter edit on a document that has an old row, in a context where no hook is installed, edits the file and leaves the old row byte-identical. It fails on the old code only if the hook is installed in that context: install the production hook in the test's setup (before the deletion) and assert the row is unchanged, which is red while the hook refreshes it.
 - [ ] **Step 2: Run it, see it fail,** then delete the hook chain as listed; re-grep each name to confirm no caller is left.
 - [ ] **Step 3: Run** the `edit_markdown` tests, the `adapter` tests, `server::tests` (one filter per call), and the guard.
-- [ ] **Step 4: Commit.** The message names the contracts of the three deleted adapter tests, the `util::librarian_sync` unit tests, `tests/edit_markdown_catalog_sync.rs` and BL-48 `the_server_wires_a_frontmatter_write_through_to_the_catalog_row`: each pinned that the hook writes an existing old row; the new contract is that nothing writes it.
+- [ ] **Step 4: Commit.** The message names the contracts of the three deleted adapter tests, the `util::librarian_sync` unit tests, `tests/edit_markdown_catalog_sync.rs` and [[2026-11-26-bl-48-edit-markdown-s-frontmatter-write-never-touches-the:BL-48]] `the_server_wires_a_frontmatter_write_through_to_the_catalog_row`: each pinned that the hook writes an existing old row; the new contract is that nothing writes it.
 
 ### Task 3: what `indexer.rs` still hosts for live code moves out
 
@@ -97,7 +97,7 @@ Adds and rewires only; nothing is deleted. After it, `indexer.rs` has no live im
 - Text: `src/prompts/guides/librarian-runtime.md` (about 47-48, 53, 68-76), `src/prompts/guides/librarian.md` (about 137, 145, 151), `src/librarian/prompts/companion_hint.md` (about 35, 108-110), `docs/manual/src/concepts/librarian-embedded.md` (about 87, 91-104), `docs/manual/src/concepts/artifact-cutover.md` (about 745, `old_phase_skipped`); grep the other manual pages that mention `reindex` and fix only what is now false.
 
 **Interfaces:**
-- Consumes: Task 3 (no live importer of `indexer.rs`), Task 2 (BL-48 gone).
+- Consumes: Task 3 (no live importer of `indexer.rs`), Task 2 ([[2026-11-26-bl-48-edit-markdown-s-frontmatter-write-never-touches-the:BL-48]] gone).
 - Produces: `reindex` runs: parse args, resolve targets, refuse when no target has opted in, temp guard, orphan sweep (`scope=all`), per target `backfill_commits`, audit export, then the derived phase when an embedder is configured. The response keeps `scope`, `targets` and `derived_embed`. `force` is accepted and ignored.
 
 - [ ] **Step 1: Write the failing tests first** (Review Focus 1): (a) a reindex of an opted-in checkout with no embedder answers with the commits backfilled, runs no derived phase, and writes no `artifact` row; (b) a checkout that has not opted in is refused in one line and the old catalog is byte-identical (rewrite `reindex_on_a_checkout_that_has_not_opted_in_refuses_and_runs_no_old_phase`); (c) `force: true` is accepted and changes nothing. They fail on the old code because the old phase writes rows.

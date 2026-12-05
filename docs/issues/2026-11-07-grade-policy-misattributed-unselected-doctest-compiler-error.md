@@ -76,3 +76,10 @@ Correction commit f586d35f4b0d41768931648dd1a9a33f1cdd450f, branch fix/grader-po
 Five related suites: 293 passed / 180 subtests. Full product gate exit 0, all lanes green; its root Python population excludes evaluator tests and retains printed heavy/feature/ONNX limits. Actual applied mutations:59, with55 killed/four retained redundant verdict guards; zero invalid/not-applied. Source and all232 capsule members checked after commit. See the [bounded correction report](../trackers/effort-steering/reports/2026-11-10-policy-review-corrections.md).
 
 Root correction is verified locally. This record remains investigating pending actual experiments integration, with no live claim; do not archive it from unit evidence alone. No historical verdict rewrite, private regrade, model call or push.
+
+## Events
+
+### note — 2026-11-07T10:15:31Z — unknown
+<!-- event {"id":"01M6TR361NDTNYERHRTQYQ44TP","kind":"note","created_at_ms":1794046531637,"author":null,"parent":"01M6TQK26E5054WTTN64VRW8GS"} -->
+
+> Focused independent delta review: the new section parser still attributes captured nested-Cargo text as top-level compiler evidence. Source add2/tools/setup-ab-eval/grade_policy.py:57, SHA256 5f02b92beb65ea631fd647993907536e88dad0fcb90ffc2b7c6882b24a1cd3d0. Pure synthetic PASS_LOG + unselected FAILED + captured stdout containing Compiling nested-fixture followed by error[E0425] + real failures/test-result trailer yields adjusted.pass=true, valid=true, pass=false, kind=compile_failure. Exact input/output at /home/marius/.cache/codescout-resident/codescout/semantic-contract-policy-review-20261107/independent-delta-review/baseline/result.json, probes.captured_nested_cargo. No private candidate grades, model call, Docker or native control. This is residual diagnostic-attribution defect under existing issue; no duplicate filed.

@@ -75,7 +75,7 @@ Shared prerequisites: a new LSP method must be added to `LspClientOps` (`src/lsp
 
 ## Recommended order
 
-1. Fix the measured frictions first (FR-1, FR-6, FR-11, FR-13 in the ledger): they are small and have rows behind them.
+1. Fix the measured frictions first ([[2026-11-10-references-blames-a-warming-index-when-the-name-only-matches:FR-1]], [[2026-11-10-edit-code-still-uses-the-target-blind-worktree-guard:FR-6]], [[2026-11-10-agents-pass-a-sibling-tool-s-parameter-name:FR-11]], [[2026-11-10-a-rename-of-a-python-method-inside-replace-is-reported-as-a:FR-13]] in the ledger): they are small and have rows behind them.
 2. Rename upgrades: smallest, and the one place where agents already use the feature (57 calls, 25 sessions).
 3. Implementors: S-M, and the only candidate whose absence has an obvious emulation (`grep "impl … for"`, 3 greps in the corpus, so weak).
 4. Diagnostics: highest agent value on paper (931 ad-hoc `cargo check` or `tsc` calls), but L, and demand is confounded by the gate that mandates those checks.

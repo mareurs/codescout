@@ -62,4 +62,4 @@ Defect fixed and verified in the research worktree. No further repair on this is
 Full research worktree gate passed all five lanes; current lifecycle/composition suite34 tests and actual native controls3/3 passed. Keep unarchived until integrated and verified on experiments.
 
 ## References
-Plan 22ed6d6c4e0c2288; actual functional bugs 0b471a97357e4b0f and f0e56c3c59f66b42.
+Plan [[2026-11-05-verified-worker-composition]]; actual functional bugs [[2026-11-05-verified-workflow-stale-terminal-understates-known-cost]] and [[2026-11-05-public-verification-does-not-pin-container-id]].

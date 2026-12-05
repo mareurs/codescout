@@ -61,4 +61,4 @@ The code is done: profile `v2` (`8a44c4eca`, `acf72c2d6`) is in `tools/setup-ab-
 
 ## References
 
-Codescout memory `research/setup-ab-audit-cs-usage-20261109`; related open bug b8c35dc28bd3e8dd (the task CLAUDE.md does not reach the arms).
+Codescout memory `research/setup-ab-audit-cs-usage-20261109`; related open bug [[2026-11-04-setting-sources-local-skips-the-project-claude-md]] (the task CLAUDE.md does not reach the arms).

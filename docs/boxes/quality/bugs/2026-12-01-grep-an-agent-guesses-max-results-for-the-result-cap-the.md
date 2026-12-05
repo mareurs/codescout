@@ -23,7 +23,7 @@ McpToolError: Not sent: mcp__codescout__grep does not declare `max_results`. A s
 
 **Reproduction:** At `43e9832ba`, call `grep` with `{pattern: "x", mode: "content", max_results: 5}` from a Code Mode script.
 
-**Root cause:** Not established. This refusal text is written by the Code Mode harness, not by codescout: the harness compares the call with the declared schema before it sends the call. Two facts are verified. `grep` declares `limit` and no `max_results`. `OutputGuard.max_results` is an internal field (`src/tools/output.rs`). Not verified: what codescout does with an undeclared argument when a client without that check sends it (see IC-15, accepted parameter silently dropped).
+**Root cause:** Not established. This refusal text is written by the Code Mode harness, not by codescout: the harness compares the call with the declared schema before it sends the call. Two facts are verified. `grep` declares `limit` and no `max_results`. `OutputGuard.max_results` is an internal field (`src/tools/output.rs`). Not verified: what codescout does with an undeclared argument when a client without that check sends it (see [[ic-15-accepted-parameter-silently-dropped:IC-15]], accepted parameter silently dropped).
 
 **Evidence:** The error text above, from the session of 2026-12-01. `grep -n max_results src/tools` shows 33 matches in 8 files and none of them is an input parameter.
 
