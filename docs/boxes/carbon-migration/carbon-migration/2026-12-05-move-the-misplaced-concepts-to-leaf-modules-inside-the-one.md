@@ -31,6 +31,10 @@ status_since: 2026-12-05
 
 **Scope:** Covers module moves inside the `codescout` crate. It does not cover a new crate, feature gates, or `detect_worktree_info` (2 uses in `retrieval`, from `prompts`).
 
-**Unanchored:** no move has landed; anchor each step to its commit when it lands.
+**Progress:**
+- Step 1 landed 2026-12-05 in `74e0df1a6`: `src/error.rs` holds `Guidance`, `RecoverableError` and `RefusalKind`, verbatim, with no edge out; no re-export stays in `tools`. Edges into `tools`, before -> after: `retrieval` 9 -> 0, `lsp` 1 -> 0, `symbol` 2 -> 1 (`ToolContext`), `memory` 11 -> 3, `usage` 8 -> 2, `librarian` 45 -> 35.
+- Steps 2-4 (markdown, `SymbolInfo`, the librarian adapter) are open.
+
+**Unanchored:** a plan of module moves; each landed step names its commit above.
 
 **Why it matters later:** It is the no-regret structural work that can start before the evals.
