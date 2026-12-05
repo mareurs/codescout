@@ -113,6 +113,25 @@ async fn a_supersedes_link_writes_both_files_and_names_the_destination_by_key() 
     assert_eq!(read(&root.join(OTHER)), OTHER_TEXT);
 }
 
+/// The previous status a `supersedes` answer gives is the one the destination's file held, not a
+/// default: a file that says `draft` answers `draft`.
+#[tokio::test]
+async fn a_supersedes_answer_gives_the_status_the_destination_file_held() {
+    let old = OLD_TEXT.replace("status: active", "status: draft");
+    assert_ne!(
+        old, OLD_TEXT,
+        "the fixture must hold `status: active` to change"
+    );
+    let (_tmp, root, ctx) = mixed_umbrella(&[(NEW, NEW_TEXT), (OLD, &old)]);
+
+    let out = link(&ctx, "new-plan", "old-plan", "supersedes")
+        .await
+        .unwrap();
+
+    assert_eq!(out["superseded"]["previous_status"], "draft", "{out}");
+    assert!(read(&root.join(OLD)).contains("status: superseded"));
+}
+
 /// R3, R19, I-1: a link in a linked worktree writes the worktree's files; the main checkout's files
 /// stay byte-identical.
 #[tokio::test]
