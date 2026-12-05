@@ -6,6 +6,7 @@ title: 'setup-ab: the cs arm lists Bash, Edit and Write that the daily setup den
 tags:
 - cluster/repro-env-diverges-from-gate-env
 opened: 2026-11-09
+severity: high
 ---
 
 ## Summary
