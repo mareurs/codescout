@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'the artifact_id side doors of state_at and event_list skip resolve_doc_refs: on the old path a key there is never resolved, so state_at refuses it and event_list silently returns no events'
+closed: 2026-12-05
 created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 open created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
+- '2026-12-05 open -> fixed codescout:af8b5f36-00af-4fbe-a91b-9d57902ffc79'
 severity: low
-status_since: 2026-12-01
+status_since: 2026-12-05
 unverified: Measured through Artifact::call in a unit-test fixture, not through the MCP server; whether the MCP layer refuses an unadvertised artifact_id before Artifact::call runs is not checked.
 ---
 
@@ -95,3 +97,11 @@ Decide whether the `doc`-level `artifact_id` should be refused or resolved. Chec
 
 - `src/librarian/tools/state_at.rs:162`, `src/librarian/tools/artifact.rs:79-85`, `src/librarian/tools/derived_read.rs:43-64`, `src/librarian/tools/doc_ref.rs:51-57`
 - Found during E4c-2 Task 6 (the Task 6 report was in the git-ignored SDD workspace, removed after the landing; the facts are restated above).
+
+## Closed
+
+Gone with the old path (E8-5). state_at and event_list both resolve the key through with_subject on the derived index (state_at.rs, timeline.rs), so a key in artifact_id works, and an unknown one is refused instead of answering an empty list.
+
+Evidence: a new test (see git log, test(librarian): event_list by artifact_id) lists the one event through artifact_id; replacing the subject with a constant makes it red.
+
+Limits: state_at by artifact_id has no test (the fixture holds no commit history to cut at). The duplicate-field refusal when both id and artifact_id are sent (B6) was not re-measured. Not measured through the MCP server.
