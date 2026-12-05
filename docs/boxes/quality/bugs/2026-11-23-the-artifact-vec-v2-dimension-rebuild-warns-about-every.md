@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: wontfix
 title: The artifact_vec_v2 dimension rebuild warns about every project sharing the catalog without naming them
+closed: 2026-12-05
 created: 2026-11-23
 entry_kind: bug
 log:
 - '2026-11-23 open created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
+- '2026-12-05 open -> wontfix codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
 severity: low
-status_since: 2026-11-23
+status_since: 2026-12-05
 ---
 
 **Summary:** With `LIBRARIAN_ARTIFACT_VEC_MIGRATE=1`, a dimension mismatch on the sqlite-vec artifact backend drops and recreates `artifact_vec_v2`, the one table every project of the user's `catalog.db` shares. The warning says the chunk vectors of "every project sharing this catalog" are deleted, but it does not name those projects. A user who sets the variable to fix their own project's mismatch cannot see which other projects lose their vectors. Affected: users of the sqlite-vec backend (the escape hatch, and the default on a build without `server-stack`) with more than one project in one catalog.
@@ -25,3 +27,7 @@ status_since: 2026-11-23
 **Tests added:** None.
 
 **Resume:** Decide where a project root is derived from `artifact.abs_path` (the workspace registry may already map a path to its project), then add the list to the warning in `ensure_artifact_vec_v2_dim` with a test that indexes two roots into one in-memory catalog and asserts both are named.
+
+## Closed
+
+Moot. The shared `artifact_vec_v2` table and its opt-in rebuild are gone (see 2026-12-05-the-sqlite-vec-artifact-vectors-live-in-a-per-checkout). A dimension change now recreates the table of one checkout only, so no warning needs to name other projects.
