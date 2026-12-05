@@ -114,21 +114,12 @@ pub(super) async fn call(
     project: &CurrentProject,
     a: &Args,
     scope: Scope,
-    scope_fallback: bool,
     char_cap: usize,
 ) -> Result<Value> {
     if let Some(anchor) = a.anchor_id.as_deref() {
         // The index is read here and not held across an await.
         let fresh = read_fresh(project, Ok).await?;
-        if let Some(v) = entry_pack(
-            ctx,
-            project,
-            &fresh,
-            anchor,
-            char_cap,
-            scope,
-            scope_fallback,
-        )? {
+        if let Some(v) = entry_pack(ctx, project, &fresh, anchor, char_cap, scope)? {
             return Ok(v);
         }
         let ids = old_ids(project);
@@ -173,7 +164,6 @@ pub(super) async fn call(
             char_cap,
             scope,
             Some(project),
-            scope_fallback,
         );
     }
 
@@ -196,7 +186,6 @@ pub(super) async fn call(
         char_cap,
         scope,
         Some(project),
-        scope_fallback,
     )
 }
 
@@ -209,12 +198,11 @@ pub(super) async fn call_members(
     members: &Members,
     a: &Args,
     scope: Scope,
-    scope_fallback: bool,
     char_cap: usize,
 ) -> Result<Value> {
     if a.anchor_id.is_some() {
         let project = crate::librarian::tools::derived_checkout_for_read(ctx)?;
-        return call(ctx, project, a, scope, scope_fallback, char_cap).await;
+        return call(ctx, project, a, scope, char_cap).await;
     }
     let (found, capped, notes) = discover_members(ctx, members, a).await?;
     let mut by_member: Vec<Vec<PackDoc>> = members.checkouts.iter().map(|_| Vec::new()).collect();
@@ -246,7 +234,6 @@ pub(super) async fn call_members(
         char_cap,
         scope,
         ctx.current_project.as_deref(),
-        scope_fallback,
     )?;
     if !members.not_opted_in.is_empty() {
         mark_skipped_members(&mut response, &members.not_opted_in, &members.no_git);
@@ -470,7 +457,6 @@ pub(super) fn pack_derived(
     char_cap: usize,
     scope: Scope,
     current: Option<&CurrentProject>,
-    scope_fallback: bool,
 ) -> Result<Value> {
     let documents: Vec<(&PackSource, &PackDoc)> = sources
         .iter()
@@ -590,7 +576,7 @@ pub(super) fn pack_derived(
         "markdown": markdown,
         "included_ids": included_ids,
         "overflow": overflow,
-        "scope": scope_summary(scope, current, scope_fallback),
+        "scope": scope_summary(scope, current),
     }))
 }
 
@@ -625,7 +611,6 @@ fn entry_pack(
     anchor: &str,
     char_cap: usize,
     scope: Scope,
-    scope_fallback: bool,
 ) -> Result<Option<Value>> {
     // One `[[…]]` pair is the citation form of the same anchor.
     let text = anchor.trim();
@@ -776,7 +761,6 @@ fn entry_pack(
         char_cap,
         scope,
         Some(project),
-        scope_fallback,
     )))
 }
 

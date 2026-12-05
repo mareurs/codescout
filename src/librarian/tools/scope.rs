@@ -69,10 +69,9 @@ pub enum UmbrellaPolicy {
 /// signature at each call site, where a reviewer reads it — the same argument
 /// [`UmbrellaPolicy`] makes for the `all` policy.
 ///
-/// Returns `(effective_scope, scope_fallback)`. `scope_fallback` is set when a
-/// `project`/`repo` request was widened to `all` because no project is active;
-/// callers surface it so a response can explain why the result set came back
-/// broader than what was asked for.
+/// Returns the effective scope. It never widens a request: a `project` or `repo` scope with no
+/// current project stays as asked, and the read that needs a project refuses it
+/// ([`require`]). Every caller refuses a missing project before it calls this.
 ///
 /// Note the asymmetry preserved from the original: the umbrella GUARD keys off
 /// the RAW `requested` (`Some(All)`), while the ALIAS keys off the DEFAULTED
@@ -84,7 +83,7 @@ pub fn resolve_scope(
     current: Option<&CurrentProject>,
     policy: UmbrellaPolicy,
     default: Scope,
-) -> Result<(Scope, bool)> {
+) -> Result<Scope> {
     let scope = requested.unwrap_or(default);
     if policy == UmbrellaPolicy::Require && requested == Some(Scope::All) {
         if let Some(cp) = current {
@@ -98,19 +97,17 @@ pub fn resolve_scope(
         }
     }
     // scope=all is an alias for umbrella when the current project has one;
-    // without a current project or umbrella, All passes through (no-cwd fallback path).
-    let scope = if policy == UmbrellaPolicy::Require
-        && scope == Scope::All
-        && current.and_then(|c| c.umbrella.as_deref()).is_some()
-    {
-        Scope::Umbrella
-    } else {
-        scope
-    };
-    Ok(match (scope, current.is_some()) {
-        (Scope::Project | Scope::Repo, false) => (Scope::All, true),
-        (s, _) => (s, false),
-    })
+    // without a current project or umbrella, All passes through.
+    Ok(
+        if policy == UmbrellaPolicy::Require
+            && scope == Scope::All
+            && current.and_then(|c| c.umbrella.as_deref()).is_some()
+        {
+            Scope::Umbrella
+        } else {
+            scope
+        },
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -509,7 +506,7 @@ mod tests {
     #[test]
     fn require_policy_aliases_all_to_umbrella_when_one_is_configured() {
         let c = cp("/w/p", "/w/p", Some("main"));
-        let (scope, fallback) = resolve_scope(
+        let scope = resolve_scope(
             Some(Scope::All),
             Some(&c),
             UmbrellaPolicy::Require,
@@ -517,7 +514,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(scope, Scope::Umbrella);
-        assert!(!fallback);
     }
 
     #[test]
@@ -527,7 +523,7 @@ mod tests {
         // a live A/B against the running server, then by the owner. See
         // docs/issues/archive/2026-08-15-context-scope-all-crosses-umbrella-boundary.md.
         let c = cp("/w/p", "/w/p", Some("main"));
-        let (scope, fallback) = resolve_scope(
+        let scope = resolve_scope(
             Some(Scope::All),
             Some(&c),
             UmbrellaPolicy::Literal,
@@ -535,7 +531,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(scope, Scope::All);
-        assert!(!fallback);
     }
 
     #[test]
@@ -550,7 +545,7 @@ mod tests {
             Scope::Project
         )
         .is_err());
-        let (scope, _) = resolve_scope(
+        let scope = resolve_scope(
             Some(Scope::All),
             Some(&c),
             UmbrellaPolicy::Literal,
@@ -561,16 +556,12 @@ mod tests {
     }
 
     #[test]
-    fn project_and_repo_fall_back_to_all_without_a_current_project() {
+    fn project_and_repo_are_not_widened_without_a_current_project() {
+        // A widening to `all` here would read every project on a request for one.
         for policy in [UmbrellaPolicy::Require, UmbrellaPolicy::Literal] {
             for requested in [Scope::Project, Scope::Repo] {
-                let (scope, fallback) =
-                    resolve_scope(Some(requested), None, policy, Scope::Project).unwrap();
-                assert_eq!(scope, Scope::All, "{requested:?} under {policy:?}");
-                assert!(
-                    fallback,
-                    "{requested:?} under {policy:?} must flag the fallback"
-                );
+                let scope = resolve_scope(Some(requested), None, policy, Scope::Project).unwrap();
+                assert_eq!(scope, requested, "{requested:?} under {policy:?}");
             }
         }
     }
@@ -602,59 +593,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    /// DRY gate: the scope-resolution fallback arm must appear exactly once in the
-    /// tree — inside `resolve_scope`.
-    ///
-    /// Before the extraction (SD-10) this arm sat verbatim in three handlers, two
-    /// of which carried the umbrella block above it while the third did not.
-    /// Nothing distinguished that third case from a truncated copy, and settling it
-    /// took a live A/B against the running server plus an owner ruling. Naming the
-    /// difference as `UmbrellaPolicy` is what makes it declarable; this gate is
-    /// what stops a fourth handler re-inlining the arm and re-creating the
-    /// ambiguity.
-    ///
-    /// The needle is assembled character-wise so this test's own source does not
-    /// match it.
-    #[test]
-    fn scope_fallback_arm_is_not_inlined_outside_resolve_scope() {
-        let needle: String = [
-            'S', 'c', 'o', 'p', 'e', ':', ':', 'P', 'r', 'o', 'j', 'e', 'c', 't', ' ', '|', ' ',
-            'S', 'c', 'o', 'p', 'e', ':', ':', 'R', 'e', 'p', 'o', ',', ' ', 'f', 'a', 'l', 's',
-            'e', ')',
-        ]
-        .into_iter()
-        .collect();
-        let root = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
-        let mut hits: Vec<String> = Vec::new();
-        for entry in walkdir::WalkDir::new(&root)
-            .into_iter()
-            .filter_map(|e| e.ok())
-        {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
-                continue;
-            }
-            let Ok(content) = std::fs::read_to_string(path) else {
-                continue;
-            };
-            let count = content.matches(needle.as_str()).count();
-            if count > 0 {
-                let rel = path.strip_prefix(&root).unwrap_or(path);
-                hits.push(format!(
-                    "{} ({count})",
-                    rel.display().to_string().replace('\\', "/")
-                ));
-            }
-        }
-        assert_eq!(
-            hits,
-            vec!["librarian/tools/scope.rs (1)".to_string()],
-            "the scope fallback arm must live only in resolve_scope; new handlers \
-             should call resolve_scope(requested, current, UmbrellaPolicy::_, Scope::Project) \
-             rather than re-inlining the match — found: {hits:?}"
-        );
     }
 
     /// Assemble the `resolve_scope(` call needle character-wise so this
@@ -929,7 +867,7 @@ mod tests {
         let call = call_needle();
         let want = want_needle();
         let content = format!(
-            "let (effective_scope, scope_fallback) = {call}\n    \
+            "let effective_scope = {call}\n    \
              None,\n    \
              current,\n    \
              UmbrellaPolicy::Require,\n    \
@@ -960,7 +898,7 @@ mod tests {
         let call = call_needle();
         let want = want_needle();
         let content = format!(
-            "let (effective_scope, scope_fallback) = {call}\n    \
+            "let effective_scope = {call}\n    \
              None,\n    \
              current,\n    \
              UmbrellaPolicy::Require,\n    \
@@ -989,7 +927,7 @@ mod tests {
         let want = want_needle();
 
         let correct_call_long_comment = format!(
-            "let (effective_scope, scope_fallback) = {call}\n    \
+            "let effective_scope = {call}\n    \
              None,\n    \
              current,\n    \
              UmbrellaPolicy::Require,\n    \
@@ -1011,7 +949,7 @@ mod tests {
         );
 
         let wrong_default_mentioning_comment = format!(
-            "let (effective_scope, scope_fallback) = {call}\n    \
+            "let effective_scope = {call}\n    \
              None,\n    \
              current,\n    \
              UmbrellaPolicy::Require,\n    \

@@ -77,7 +77,6 @@ const EXCERPT_MARKER: &str = "\n\n… [excerpted — the neighbourhood exceeds t
 fn scope_summary(
     scope: Scope,
     current: Option<&crate::librarian::current_project::CurrentProject>,
-    fallback: bool,
 ) -> Value {
     json!({
         "applied": match scope {
@@ -89,7 +88,6 @@ fn scope_summary(
         "root": current.map(|c| c.git_root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()),
         "subdir": current.map(|_| String::new()),
         "umbrella": current.and_then(|c| c.umbrella.clone()),
-        "scope_fallback": fallback,
     })
 }
 /// One Statement packed into an entry-grain context bundle.
@@ -177,7 +175,6 @@ fn assemble_entry_pack(
     char_cap: usize,
     effective_scope: Scope,
     current: Option<&crate::librarian::current_project::CurrentProject>,
-    scope_fallback: bool,
 ) -> Value {
     let Tap {
         exposure,
@@ -343,7 +340,7 @@ fn assemble_entry_pack(
         "markdown": markdown,
         "included_ids": included_ids,
         "overflow": overflow,
-        "scope": scope_summary(effective_scope, current, scope_fallback),
+        "scope": scope_summary(effective_scope, current),
     });
     if armed {
         // **A fact block. No verbs, no addressee, nothing to perform.**
@@ -396,20 +393,17 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // `Scope::Project` is the default here too. `context` differs from `find` on
     // what an explicit `all` MEANS (`Literal`, not `Require` — see the comment
     // above), not on where an unspecified query starts.
-    // No project is refused first, at every scope: `resolve_scope` would widen `project` and
-    // `repo` to `all`.
+    // No project is refused first, at every scope.
     crate::librarian::tools::refuse_no_project(ctx)?;
-    let (effective_scope, scope_fallback) =
-        resolve_scope(a.scope, current, UmbrellaPolicy::Literal, Scope::Project)?;
+    let effective_scope = resolve_scope(a.scope, current, UmbrellaPolicy::Literal, Scope::Project)?;
     // A checkout that has not opted in is refused here (`derived_scope_for_read`); the pack is the
     // derived index's at every scope.
     match derived_scope_for_read(ctx, effective_scope, UmbrellaPolicy::Literal)? {
         DerivedScope::Checkout(project) => {
-            derived_arm::call(ctx, project, &a, effective_scope, scope_fallback, char_cap).await
+            derived_arm::call(ctx, project, &a, effective_scope, char_cap).await
         }
         DerivedScope::Members(members) => {
-            derived_arm::call_members(ctx, &members, &a, effective_scope, scope_fallback, char_cap)
-                .await
+            derived_arm::call_members(ctx, &members, &a, effective_scope, char_cap).await
         }
     }
 }

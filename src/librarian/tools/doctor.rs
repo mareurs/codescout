@@ -475,7 +475,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // comment between the two pushes it to 400 — reporting this correct call site
     // as an offender. Measured 2026-09-09; see
     // docs/issues/archive/2026-09-09-a-fixed-byte-window-source-guard-reports-a-correct-call-site.md
-    let (effective_scope, scope_fallback) = super::scope::resolve_scope(
+    let effective_scope = super::scope::resolve_scope(
         args.scope,
         ctx.current_project.as_deref(),
         super::scope::UmbrellaPolicy::Require,
@@ -961,7 +961,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             umbrella: ctx.current_project.as_deref().and_then(|c| c.umbrella.clone()),
         }
         .to_json(),
-        "scope_fallback": scope_fallback,
     });
     // `[]` when every derived check ran (E4d-R14).
     report["summary"]["not_run"] = json!(not_run);
@@ -5341,7 +5340,10 @@ mod tests {
             "an omitted scope must resolve to project — the librarian's documented \
              default on every listing surface"
         );
-        assert_eq!(absent["scope_fallback"], json!(false));
+        assert!(
+            absent.get("scope_fallback").is_none(),
+            "a read with no project is refused, so the key had nothing to say: {absent}"
+        );
 
         let explicit = call(&ctx, json!({ "scope": "repo" })).await.unwrap();
         assert_eq!(explicit["scope"]["applied"], "repo");

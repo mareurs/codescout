@@ -252,19 +252,11 @@ fn build_hints(
     applied: &ScopeApplied,
     ws: &crate::librarian::workspace::WorkspaceConfig,
     current: Option<&crate::librarian::current_project::CurrentProject>,
-    scope_fallback: bool,
     returned_count: usize,
     offset: usize,
     counts: super::find_derived::DerivedCounts,
 ) -> Result<Value> {
     let mut hints = serde_json::Map::new();
-
-    if scope_fallback {
-        hints.insert(
-            "scope_fallback".into(),
-            json!("cwd is outside all workspace roots; defaulted to scope=all"),
-        );
-    }
 
     // More matched in THIS scope than were returned on this page? The result
     // set is capped by `limit`/`offset`; without this signal an agent reads the
@@ -430,7 +422,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // semantic `find` read the derived index of the checkout (scope `project` or `repo`) or of
     // the opted-in members (scope `umbrella` or `all`), and a semantic one its vector store.
     super::refuse_no_project(ctx)?;
-    let (effective_scope, scope_fallback) = resolve_scope(
+    let effective_scope = resolve_scope(
         a.scope,
         ctx.current_project.as_deref(),
         UmbrellaPolicy::Require,
@@ -860,7 +852,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 &applied,
                 &ctx.workspace,
                 current,
-                scope_fallback,
                 items.len(),
                 offset,
                 counts,

@@ -43,7 +43,6 @@ as it stood at a given commit or timestamp, with a per-artifact comparison of
     }
   ],
   "hints": {
-    "scope_fallback": false,
     "more_in_scope": 42,
     "hint": "Result capped at 200. Narrow with `kinds`, `freshness_filter`, or a tighter scope."
   }

@@ -76,7 +76,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // to R10, R13) that has opted in, as `find` decides it. A member of an umbrella scope that has
     // not is left out and named (E7e-1 R5); with none opted in the call is refused.
     super::refuse_no_project(ctx)?;
-    let (scope, scope_fallback) = resolve_scope(
+    let scope = resolve_scope(
         a.scope,
         ctx.current_project.as_deref(),
         UmbrellaPolicy::Require,
@@ -85,7 +85,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     match scope {
         Scope::Project | Scope::Repo => {
             let project = super::derived_checkout_for_read(ctx)?;
-            derived_checkout_state(ctx, &a, project, scope, scope_fallback).await
+            derived_checkout_state(ctx, &a, project, scope).await
         }
         Scope::Umbrella | Scope::All => {
             let members = derived_members(ctx, scope)?;
@@ -97,8 +97,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 };
                 return Err(super::umbrella_refusal(name, &members));
             }
-            let mut response =
-                derived_members_state(ctx, &a, &members, scope, scope_fallback).await?;
+            let mut response = derived_members_state(ctx, &a, &members, scope).await?;
             if !members.not_opted_in.is_empty() {
                 mark_skipped_members(&mut response, &members.not_opted_in, &members.no_git);
             }
@@ -357,7 +356,6 @@ async fn derived_checkout_state(
     a: &Args,
     project: &CurrentProject,
     scope: Scope,
-    scope_fallback: bool,
 ) -> Result<Value> {
     let under = match scope {
         Scope::Project => subdirectory_prefix(project)?,
@@ -381,7 +379,7 @@ async fn derived_checkout_state(
         "as_of_commit": read.cutoff.commit.to_string(),
         "scope": applied_scope(ctx, scope)?,
         "artifacts": artifacts,
-        "hints": {"scope_fallback": scope_fallback},
+        "hints": {},
     });
     let short = read.cutoff.commit.to_string()[..7].to_owned();
     count_hints(&mut response, read.total, || {
@@ -414,7 +412,6 @@ async fn derived_members_state(
     a: &Args,
     members: &Members,
     scope: Scope,
-    scope_fallback: bool,
 ) -> Result<Value> {
     let Some(current) = ctx.current_project.as_deref() else {
         anyhow::bail!("internal: a scope of member checkouts with no current project");
@@ -511,7 +508,7 @@ async fn derived_members_state(
         "scope": applied_scope(ctx, scope)?,
         "artifacts": artifacts,
         "cutoffs": cutoffs,
-        "hints": {"scope_fallback": scope_fallback},
+        "hints": {},
     });
     count_hints(&mut response, total, || {
         format!(
@@ -826,6 +823,7 @@ mod tests {
         assert_eq!(v["as_of"], json!(T1 * 1000), "{v}");
         assert_eq!(v["as_of_commit"], json!(p.c1), "{v}");
         assert_eq!(v["scope"]["applied"], "project", "{v}");
+        assert!(v["hints"].get("scope_fallback").is_none(), "{v}");
         let changes = artifact(&v, &p.root, "docs/changes.md");
         assert_eq!(
             changes["status_at_as_of"], "active",
@@ -1467,6 +1465,7 @@ mod tests {
             "a member's artifact carries its own checkout's old id: {v}"
         );
         assert_eq!(v["scope"]["applied"], "umbrella", "{v}");
+        assert!(v["hints"].get("scope_fallback").is_none(), "{v}");
         assert_eq!(
             v["as_of"],
             json!(T1 * 1000),
