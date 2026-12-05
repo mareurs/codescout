@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: a supersedes link reports previous_status from the old-catalog row, not from the file it rewrote, so a stale row gives a status the document never had
+closed: 2026-12-05
 created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 open created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
+- '2026-12-05 open -> fixed codescout:af8b5f36-00af-4fbe-a91b-9d57902ffc79'
 severity: low
-status_since: 2026-12-01
+status_since: 2026-12-05
 unverified: 'Measured in a unit-test fixture (Artifact::call over an in-memory old catalog whose row status was never synced with the file), not through the live MCP server. Not measured: how often a real session links a document whose status was changed outside the catalog (a hand edit, a pull) before the next reindex.'
 ---
 
@@ -82,3 +84,11 @@ Write a test in `src/librarian/tools/write_result_derived_tests.rs`: an opted-in
 
 - Found in E4c-2 Task 7 (the Task 7 report, Concerns item 2, was in the git-ignored SDD workspace, removed after the landing; the facts are restated above).
 - Related, different case: `docs/issues/archive/2026-11-20-a-lone-stale-old-catalog-row-resolves-a-key-to-the-stale-id-so-a-write-by-key-reaches-a-dead-row.md` (a stale row chosen as the write target; here the target is right and only a reported value is stale).
+
+## Closed
+
+Gone with the old catalog (E8-5). previous_status is now the status of the derived index row read at resolve time (link_derived.rs, WriteTarget.row), not a catalog row that no reindex had synced.
+
+Evidence: a new test (11ad8fcd0) gives the destination file `status: draft` and the answer says `draft`; a constant `previous_status` makes it red. 28 link_derived tests pass.
+
+Limits: a hand edit of the destination between the resolve and the write is not covered; that window is one call long. Measured in a unit fixture, not through the live MCP server. The full gate was not run for this test-only commit; a peer's uncommitted timing edits sit in doctor.rs.
