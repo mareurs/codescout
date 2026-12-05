@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: investigating
+status: wontfix
 title: Mux watchdog split-frame control receives only init during full gate
+closed: 2026-12-05
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 investigating created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-12-05 investigating -> wontfix codescout:5f8d3884-e23f-4ddc-961d-95e530f2e259'
 severity: medium
-status_since: 2026-11-22
+status_since: 2026-12-05
 unverified: Single observed default-lane failure. Root cause and load/timing attribution unproven; no new Rust fix has been applied.
 ---
 
@@ -56,3 +58,7 @@ Hypothesis tested: the 3 s margin (frame finished at about 12 s of the fake serv
 ## Resume
 
 Read isolated replay, compare current main implementation and any known upstream correction. If unexplained, retain the red and report it; do not claim final full gate green.
+
+## Closed
+
+Wontfix: seen once (2026-11-10 full gate), never reproduced: the isolated replay passed, and 10 more runs passed at idle, 5:1 and 16:1 CPU load (2026-12-04). Cause unproven. Reopen if the red shows again; the assertion stays as it is.
