@@ -34,6 +34,10 @@ struct MuxState {
     doc_state: DocumentState,
     cached_init_result: Value,
     cached_capabilities: Vec<Value>,
+    /// Monotonic instant when the underlying LSP server finished `initialize`.
+    /// Sent as `init_age_ms` in the connect `init` message so socket clients anchor
+    /// their cold-start window to the server's real age rather than client connect time.
+    init_completed_at: Instant,
     edit_lock_owner: Option<ClientTag>,
     next_tag: u32,
     idle_since: Option<Instant>,
@@ -41,14 +45,16 @@ struct MuxState {
 
 impl MuxState {
     fn new(init_result: Value) -> Self {
+        let now = Instant::now();
         Self {
             clients: HashMap::new(),
             doc_state: DocumentState::new(),
             cached_init_result: init_result,
             cached_capabilities: Vec::new(),
+            init_completed_at: now,
             edit_lock_owner: None,
             next_tag: 0,
-            idle_since: Some(Instant::now()),
+            idle_since: Some(now),
         }
     }
 
@@ -427,6 +433,7 @@ async fn event_loop(
                             "type": "init",
                             "result": st.cached_init_result,
                             "registered_capabilities": st.cached_capabilities,
+                            "init_age_ms": st.init_completed_at.elapsed().as_millis() as u64,
                         });
                         drop(st);
 
@@ -1330,6 +1337,58 @@ mod tests {
             params["capabilities"]["window"]["workDoneProgress"],
             json!(true),
             "the mux's initialize params were: {params}"
+        );
+    }
+
+    /// A connecting client receives `init_age_ms` in the mux's `init` message, and a later
+    /// connection sees a larger age — so socket clients can anchor their cold-start window to
+    /// the server's real age rather than their own connect time.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_mux_init_message_reports_init_age_ms_to_connecting_clients() {
+        let server = crate::lsp::init_options::test_support::fake_server("rust-analyzer");
+        let socket = server._dir.path().join("mux-age.sock");
+        let lock = server._dir.path().join("mux-age.lock");
+        let (workspace, command, args) = (
+            server.workspace.clone(),
+            server.command.to_string_lossy().into_owned(),
+            server.args.clone(),
+        );
+        let socket_for_mux = socket.clone();
+        let mux = tokio::spawn(async move {
+            run(&socket_for_mux, &lock, &workspace, 60, &command, &args, &[]).await
+        });
+
+        let read_init_age = |sock: std::path::PathBuf| async move {
+            let stream = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+                loop {
+                    match tokio::net::UnixStream::connect(&sock).await {
+                        Ok(s) => return s,
+                        Err(_) => tokio::time::sleep(std::time::Duration::from_millis(25)).await,
+                    }
+                }
+            })
+            .await
+            .expect("mux socket should accept within 20 s");
+            let mut reader = BufReader::new(stream);
+            let msg =
+                tokio::time::timeout(std::time::Duration::from_secs(5), read_message(&mut reader))
+                    .await
+                    .expect("mux must send init message promptly")
+                    .expect("init message must parse");
+            msg.get("init_age_ms")
+                .and_then(|v| v.as_u64())
+                .expect("mux init message must include numeric init_age_ms")
+        };
+
+        let first_age = read_init_age(socket.clone()).await;
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        let second_age = read_init_age(socket.clone()).await;
+        mux.abort();
+
+        assert!(
+            second_age >= first_age + 25,
+            "second connect must observe elapsed server age: first={first_age}ms, second={second_age}ms"
         );
     }
 
