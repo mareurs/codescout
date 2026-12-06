@@ -103,9 +103,9 @@ pub(crate) fn refuse_read_with_no_index(ctx: &ToolContext, args: &Value) -> Resu
 /// The internal spellings of `id` that `action` reads as the document it names, beside
 /// [`key_fields`]: `artifact_id` for `event_list` and `state_at` (the door copies `id` into it,
 /// `state_at::Args` takes `id` as its alias, and `timeline` and `state_at` read it). The schema does
-/// not advertise it, but a key there takes the rule `id` has: with the old catalog serving the call,
-/// a key left as given was read as a raw id, so `event_list` answered an empty page and `state_at`
-/// "artifact not found" (bug `2026-11-22-event-list-with-a-document-key-in-artifact-id-answers-count`).
+/// not advertise it, but a key there takes the rule `id` has, so that it is not read as a raw id
+/// (bug `2026-11-22-event-list-with-a-document-key-in-artifact-id-answers-count`: `event_list`
+/// answered an empty page and `state_at` "artifact not found").
 fn id_aliases(action: &str) -> &'static [&'static str] {
     match action {
         "event_list" | "state_at" => &["artifact_id"],
@@ -215,7 +215,7 @@ fn trimmed(text: &str) -> &str {
 pub(crate) struct ReadTarget {
     /// The document's repository-relative path, as the derived index holds it.
     pub rel_path: String,
-    /// The id the old catalog's facts about the document are read by (E4a-R8, [`old_id_for`]).
+    /// The old id of the document: the hash of its path (E4a-R8, [`old_id_for`]).
     pub old_id: String,
 }
 
@@ -231,7 +231,7 @@ pub(crate) struct ReadTarget {
 ///
 /// The old id of a resolved document is [`old_id_for`]'s. Every refusal is
 /// a [`LibrarianRecoverableError`] led by `field` that names no absolute path and never names
-/// `reindex` (E4a-R10). It reads no old catalog and does not refresh `fresh`.
+/// `reindex` (E4a-R10). It does not refresh `fresh`.
 pub(crate) fn resolve_for_read(
     project: &CurrentProject,
     fresh: &Fresh,
@@ -300,7 +300,7 @@ pub(crate) fn outside_key_space_where_instead() -> String {
 }
 
 /// The old ids of a checkout's documents (E4a-R8): [`OldIds::id_for`] gives each, the hash of
-/// the document's path under one root. It reads no old catalog.
+/// the document's path under one root.
 pub(crate) struct OldIds {
     /// The main checkout of a linked-worktree session, else the git root.
     root: PathBuf,
@@ -1088,7 +1088,7 @@ mod tests {
             .build()
     }
 
-    /// The id the old catalog gives the file `rel` under `root`.
+    /// The old id of the file `rel` under `root`.
     fn id_at(root: &Path, rel: &str) -> String {
         crate::librarian::ids::artifact_id_from_abs(&root.join(rel))
     }

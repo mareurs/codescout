@@ -9,7 +9,7 @@
 //! ([`entry_alloc::allocate`]: one past the largest of the body's ids and the committed mark;
 //! `entry_reservation` is neither read nor written). Every refusal runs first; then one file write
 //! carries the section, its index row and the mark (or the mark alone for a reserve-only call, I-7),
-//! and the call ends: it writes no old-catalog row, whatever its cites. A section already in the
+//! and the call ends. A section already in the
 //! file identical to the call's is adopted and nothing is written (O-2). The checkout write lock
 //! `Artifact::call` holds (R22, R27) is what keeps two writers of one ledger from reading the same
 //! maximum.

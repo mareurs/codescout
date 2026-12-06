@@ -1890,7 +1890,7 @@ mod with_a_doc_tool {
 
     /// E6a-R1 through the box route: a worktree whose derived index cannot be read refuses the box
     /// writes that resolve a document (`now`, `edit`, `close`) and never falls back to the main
-    /// checkout or the old catalog; nothing is written. (`add` resolves no document: `doc(create)`
+    /// checkout; nothing is written. (`add` resolves no document: `doc(create)`
     /// reads no index, on a main checkout as in a worktree, so it is not tested here.)
     #[tokio::test]
     async fn a_broken_index_refuses_a_box_write_in_a_worktree() {

@@ -1210,8 +1210,9 @@ async fn file(
             return refused(json, &refusal);
         }
     };
-    // The old catalog names the file by `abs_path`, the derived path of an opted-in checkout by its
-    // git-root-relative `rel_path` only (E4c-2): `created_path` reads either.
+    // A `doc(create)` answer may name the file by `abs_path`; the derived path of an opted-in
+    // checkout names it by its git-root-relative `rel_path` only (E4c-2): `created_path` reads
+    // either.
     let abs = crate::memory::intent::boxes::created_path(root, &created);
     let rel = created_repo_path(root, &abs);
     let entry_key = created["key"].as_str().map_or_else(

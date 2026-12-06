@@ -71,8 +71,7 @@ fn project(files: &[(&str, &str)]) -> TempDir {
     tmp
 }
 
-/// Write `text` at `rel` under `root`. Returns the document's key; no old-catalog row is made (an
-/// update reads none).
+/// Write `text` at `rel` under `root`. Returns the document's key.
 fn seed(root: &Path, rel: &str, text: &str) -> String {
     write(root, rel, text);
     crate::librarian::identity::key::key_of(rel)

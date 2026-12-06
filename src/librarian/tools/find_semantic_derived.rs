@@ -688,7 +688,7 @@ mod tests {
     use crate::librarian::tools::{TestToolContextBuilder, ToolContext};
     use crate::librarian::workspace::{Root, Umbrella};
 
-    /// The dimension of [`AxisEmbedder`]: the old catalog's sqlite-vec table takes 768.
+    /// The dimension of [`AxisEmbedder`].
     const DIM: usize = 768;
 
     /// The store id of [`InMemoryDerivedStore`], which keys its markers in the sidecar.
@@ -1068,7 +1068,7 @@ mod tests {
     /// A vector whose chunk is no longer in the index (its document was edited) never surfaces; it
     /// is counted in `unresolved`, and the coverage counts the live chunks only.
     // mutation: skip a stale vector without counting it; count markers that are not live chunks;
-    // render the old catalog's `unresolved_hint` ("No reindex clears this") on the derived path.
+    // render the hint `No reindex clears this` on the derived path.
     #[tokio::test]
     async fn a_vector_whose_chunk_is_gone_is_counted_unresolved_and_not_shown() {
         let a = md("plan", "active", "A", "");
@@ -2092,8 +2092,8 @@ mod tests {
 
     /// A checkout whose repository git cannot open (its config does not parse) refuses a semantic
     /// `find` with the refusal of `derived_checkout` itself, which names no path and not the line to
-    /// commit: the opt-in cannot be read, so the call is neither derived nor answered from the old
-    /// catalog (E7e-1, R4).
+    /// commit: the opt-in cannot be read, so the call is neither derived nor answered
+    /// (E7e-1, R4).
     // mutation: read the `derived_checkout` error as the old path again, as the semantic path did.
     #[tokio::test]
     async fn a_checkout_git_cannot_open_refuses_a_semantic_find() {

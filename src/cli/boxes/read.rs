@@ -4442,7 +4442,7 @@ mod tests {
         assert_eq!(calls[0]["action"], "find", "{calls:?}");
         assert_eq!(calls[0]["semantic"], "how retries end", "{calls:?}");
         // The folder is repository-relative: the derived index compares a `rel_path` filter with
-        // the repository-relative path, the old catalog with the absolute one (both match it).
+        // the repository-relative path.
         assert_eq!(
             calls[0]["filter"]["rel_path"]["contains"], "docs/boxes/k/k/",
             "{calls:?}"

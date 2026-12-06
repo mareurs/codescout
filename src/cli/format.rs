@@ -225,8 +225,8 @@ fn write_get_summary<W: Write>(value: &Value, _no_color: bool, w: &mut W) -> Res
     if let Some(key) = value.get("key").and_then(|v| v.as_str()) {
         writeln!(w, "key: {key}")?;
     }
-    // The repository-relative path is the one every derived read has; the old catalog names the
-    // file in `abs_path` only.
+    // The repository-relative path is the one every derived read has; a result that carries
+    // `abs_path` only is shown by it.
     let path = ["rel_path", "abs_path"]
         .iter()
         .find_map(|k| value.get(*k).and_then(|v| v.as_str()));
@@ -505,7 +505,8 @@ mod tests {
 
     // The title line names the document the way the next call takes it (`id`, else `key`), and the
     // path line is the repository-relative one when the result has it. Today's derived `get` carries
-    // `id`, `abs_path`, `key` and `rel_path`; the old catalog's carries `id` and `abs_path`.
+    // `id`, `abs_path`, `key` and `rel_path`; a result with `id` and `abs_path` only is titled by
+    // the `id` and shows the `abs_path`.
     #[test]
     fn the_human_get_summary_prefers_rel_path_and_titles_by_key() {
         let keyed = json!({

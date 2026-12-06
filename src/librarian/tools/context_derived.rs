@@ -4,7 +4,7 @@
 //! vectors); a file-grain anchor reads the index's edges; an entry anchor `<key>:<token>` reads its
 //! entry edges and `reviewed` events. The rows are the index's, the bodies are read from the
 //! checkout's own files through the read door. The old ids that identify the documents inside the
-//! pack are the hashes of their paths (`old_ids`); no old catalog is read.
+//! pack are the hashes of their paths (`old_ids`).
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -442,7 +442,7 @@ fn item_doc(id: String, item: &crate::librarian::tools::find::PageItem) -> PackD
 /// The pack of the documents of `sources`, in candidate order with the trackers first and then the
 /// documents with a standing instruction: `<title> — <kind>/<status> (<path>)` and the first 30
 /// lines of the body, under a `[LIVE]` header for a document that has a sidecar. A document whose
-/// file the read door refuses or cannot read is left out, as it is on the old catalog.
+/// file the read door refuses or cannot read is left out.
 ///
 /// `anchor` is the old id of the anchor document, whose section is cut to half the budget when it
 /// has neighbours.

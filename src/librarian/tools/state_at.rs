@@ -260,8 +260,8 @@ pub(crate) fn freshness_now(
     if row.status == "superseded" {
         return Ok(Freshness::Superseded);
     }
-    // A supersession is read from the whole history, as the old catalog's `has_kind` reads it: a
-    // later event section does not hide a `superseded_by` one.
+    // A supersession is read from the whole history: a later event section does not hide a
+    // `superseded_by` one.
     let superseded = !query::events_of(
         &fresh.conn,
         rel_path,
@@ -536,7 +536,7 @@ mod tests {
 }
 
 /// `doc(state_at)` over the checkout's derived index (E4b-2 Task 6): the state is the document's
-/// blob at the cutoff commit, parsed; the old catalog's events are not replayed.
+/// blob at the cutoff commit, parsed; no event is replayed.
 ///
 /// Every test writes its own history into a temp project that is its own opted-in git
 /// repository, so a derived read never touches the developer's checkout.
@@ -725,7 +725,7 @@ mod derived_tests {
     }
 
     // mutation: read the file at HEAD (or the working tree) instead of at the cutoff commit, take
-    // `frontmatter` from the old catalog's row, leave a key out of it, or give `as_of` the
+    // `frontmatter` from the index's row of the document, leave a key out of it, or give `as_of` the
     // author time.
     #[tokio::test]
     async fn state_at_by_commit_shows_the_status_the_file_had_in_that_commit() {
@@ -1289,7 +1289,7 @@ mod derived_tests {
     }
     /// A `superseded_by` event section followed by a later `note` section supersedes the document
     /// at the cutoff and now, though its status is `active`: the derived path reads a supersession
-    /// from the whole history, as the old catalog's `has_kind` does.
+    /// from the whole history.
     // mutation: read only the latest event's kind in `past_state` or in `freshness_now`.
     #[tokio::test]
     async fn state_at_reports_a_supersession_that_a_later_event_follows() {

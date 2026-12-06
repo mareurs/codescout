@@ -1,8 +1,8 @@
 //! `doc(rekey_prefix)` as a file rewrite behind the write guard (E7c-2, R3, R4, R7): on an opted-in
 //! checkout the call resolves the ledger over the derived index and moves its entry prefix in the
 //! ledger's file (headings, index rows, prose self-citations, frontmatter) and in the sidecar the
-//! ledger declares (`params_schema` id patterns, `prompt`). No old-catalog row is read or made, and
-//! every refusal comes before the first write, in a preview as in an apply.
+//! ledger declares (`params_schema` id patterns, `prompt`). Every refusal comes before the first
+//! write, in a preview as in an apply.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -691,7 +691,7 @@ async fn a_ledger_that_is_a_link_to_a_file_outside_the_repo_is_refused() {
 }
 
 /// A key the index does not hold is the resolver's refusal, and a hex id no index document has is
-/// refused (E7c-1, R2): the call needs no old-catalog row.
+/// refused (E7c-1, R2).
 #[tokio::test]
 async fn a_document_the_index_does_not_hold_is_refused() {
     let (_tmp, _root, ctx) = checkout(false, None, "No citations here.");

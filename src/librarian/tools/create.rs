@@ -702,8 +702,8 @@ fn write_new_derived(
 
 /// The prefix-owner refusal over the checkout's index
 /// (E6b-R24): the owners are the documents of `project`'s index that declare a prefix, read from
-/// their files under the git root (`prefix_owners_among`), so a file the old catalog has no row
-/// for still owns its prefix; each owner is named below the git root. A claim of the shared family
+/// their files under the git root (`prefix_owners_among`), so an owner's prefix is the one its file
+/// declares; each owner is named below the git root. A claim of the shared family
 /// alone reads no index, so such a create writes on an index that cannot be read.
 pub(super) async fn refuse_taken_prefixes_in_index(
     project: &crate::librarian::current_project::CurrentProject,

@@ -4,9 +4,8 @@
 //! door itself refuses the reserved key `anchors`, and no tool parameter reaches this function.
 //!
 //! The checkout must have opted in to the derived index (`derived_checkout_for_write` refuses one
-//! that has not). The document is a key or a hex id, resolved over that index in the session's own
-//! checkout: the file is written, and no catalog row is read, inserted or updated. A hex id only
-//! the old catalog holds is refused.
+//! that has not). The document is a key, resolved over that index in the session's own
+//! checkout: the file is written. A 16-hex id is refused (E7c-1, R2).
 //!
 //! It takes no lock of its own: the box verb holds the project write lock across its whole run
 //! (`cli::boxes::door`), and a second take in the same process would wait on the first.
@@ -73,12 +72,11 @@ fn ensure_box_anchors(root: Option<&Path>, rel_path: &str, kind: &str) -> Result
 /// addresses the document.
 ///
 /// The checkout must have opted in to the derived index ([`derived_checkout_for_write`] refuses one
-/// that has not, before any change). `doc` is a key (bare or `[[repo/key]]`) or the 16-hex id of a
-/// document the derived index holds, resolved by [`resolve_for_write`]: the file is the
-/// `<git root>/<rel_path>` of the session's own checkout (in a linked worktree, the worktree's file,
-/// and no row is forked). The entry is proven a `decision` from the file, and the file is written;
-/// no catalog row is read, inserted or updated. A hex id only the old catalog holds is refused
-/// (E7c-1, R2). A refusal names `rel_path`, never an absolute path and never `reindex`.
+/// that has not, before any change). `doc` is a key (bare or `[[repo/key]]`), resolved by
+/// [`resolve_for_write`]: the file is the `<git root>/<rel_path>` of the session's own checkout (in
+/// a linked worktree, the worktree's file, and no row is forked). The entry is proven a `decision`
+/// from the file, and the file is written. A 16-hex id is refused (E7c-1, R2). A refusal names
+/// `rel_path`, never an absolute path and never `reindex`.
 ///
 /// Refused, with the file unchanged: a document the index does not have; a document that does not
 /// place as a lifecycle entry; an entry whose `entry_kind` its box does not anchor (`decision`

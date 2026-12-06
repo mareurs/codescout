@@ -3,8 +3,7 @@
 //!
 //! The document's `id` and each `also_mutates` item reach the verb as typed (R26) and are resolved
 //! over the checkout's derived index in one read ([`resolve_many`]). An id the index does not hold,
-//! a hex id only the old catalog holds included, is refused led by its field (E7c-1, R2): there is
-//! no other store to write through.
+//! a hex id included, is refused led by its field (E7c-1, R2).
 //!
 //! An event is its text twin, an `## Events` section of the document's file, and nothing else: the
 //! call writes no row, and the default parent and the intent check read the document's events from

@@ -1312,7 +1312,7 @@ mod tests {
         assert_eq!(between["as_of_commit"], json!(p.c1), "{between}");
     }
 
-    // mutation: fall back to the old catalog's cutoff, or turn a refusal into an empty answer.
+    // mutation: fall back to another cutoff, or turn a refusal into an empty answer.
     #[tokio::test]
     async fn the_cutoff_refusals_of_the_derived_path_are_recoverable() {
         let p = past();

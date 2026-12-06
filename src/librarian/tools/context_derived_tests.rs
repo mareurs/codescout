@@ -1139,7 +1139,7 @@ async fn an_entry_citing_a_missing_token_reports_it_unresolved() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Contracts of `context` that the old catalog's arm pinned (E7e-5), driven through the derived arm.
+// Contracts of `context` (E7e-5), driven through the derived arm.
 // ---------------------------------------------------------------------------------------------
 
 /// A topic hides `retired` documents as `find` does (`HIDDEN_STATUSES`), so the two never disagree

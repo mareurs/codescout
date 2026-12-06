@@ -42,7 +42,7 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
 /// of the sidecar the ledger declares (`expects_augmentation:`). `id` is the ledger's key (bare or
 /// `[[repo/key]]`), resolved over the checkout's derived index; the checkout must have opted in
 /// ([`derived_checkout_for_write`](super::derived_checkout_for_write) refuses one that has not,
-/// before any change). No old-catalog row is read or made.
+/// before any change).
 ///
 /// **Dry run by default**, like `delete`. The preview is the same code path with writes
 /// suppressed, not a second implementation that counts: every refusal is evaluated before the

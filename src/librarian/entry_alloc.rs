@@ -178,8 +178,7 @@ mod tests {
     }
 
     /// A ledger hosting two namespaces keeps their counters apart: the `F` mark and `F` entries
-    /// never number a `W` entry. Ported from the old catalog allocator's
-    /// `allocate_entry_id_keeps_prefixes_independent`.
+    /// never number a `W` entry.
     #[test]
     fn allocate_keeps_prefixes_independent() {
         let doc = ledger(Some(3), "## F-5 — five\n\nx\n\n## Archive\n");

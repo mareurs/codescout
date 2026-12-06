@@ -870,7 +870,7 @@ mod tests {
         }
     }
 
-    /// The migration from the old catalog is done and its subcommands are gone (E8-6 T4):
+    /// The migration subcommands are gone (E8-6 T4):
     /// `cutover` and `derive-shadow` are not subcommands, so clap refuses them as such. `Cli`
     /// has no external-subcommand catch-all, so the kind is `InvalidSubcommand`, not a generic
     /// parse error that any malformed line also gives.

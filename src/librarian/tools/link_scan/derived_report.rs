@@ -86,8 +86,7 @@ fn form_of(kind: CitationKind) -> Option<&'static str> {
 }
 
 /// The report of `project`'s derived index, its finding arrays cut to `window`. The index is read
-/// on a blocking thread ([`read_fresh`]), refreshed with no catalog lock held. It reads nothing of
-/// the old catalog.
+/// on a blocking thread ([`read_fresh`]), refreshed with no catalog lock held.
 pub(super) async fn report(
     ctx: &ToolContext,
     project: &CurrentProject,

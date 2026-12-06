@@ -560,7 +560,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 ///
 /// - The file edit is [`prepare_file_edit`] over the index's facts of the document; the frontmatter
 ///   `id:` the file already holds stays, and none is minted or seeded from a row id.
-/// - No old-catalog row is read or written: the file is the only thing the call changes, in a
+/// - The file is the only thing the call changes, in a
 ///   main checkout and in a linked worktree alike. The document's append mode and history cap come
 ///   in as `aug`, read from the index the resolver refreshed.
 /// - An entry-prefix claim of `extra` is merged into the file's frontmatter like any field; before
@@ -672,7 +672,7 @@ fn add_report(out: &mut Value, r: Report) {
 }
 
 /// What the file-edit body of `update` ([`prepare_file_edit`]) reads about the document it edits,
-/// and no more: the body reads no old-catalog row. Built from the document's row of the
+/// and no more. Built from the document's row of the
 /// derived index (`call_derived`).
 #[derive(Debug, Clone)]
 pub(crate) struct DocFacts {
@@ -1132,9 +1132,8 @@ mod tests {
     use tempfile::TempDir;
 
     /// A context over `tmp_root` made an opted-in git checkout (the committed opt-in line), reading
-    /// its derived index: the only fixture a `doc(update)` can run on (E7c-1). The catalog is empty
-    /// and the one root is `r`, the git root. A solo checkout; a `create` writes no old-catalog
-    /// row.
+    /// its derived index: the only fixture a `doc(update)` can run on (E7c-1). The one root is `r`,
+    /// the git root. A solo checkout.
     fn mk_ctx(tmp_root: std::path::PathBuf) -> ToolContext {
         use crate::librarian::derived::guard::IGNORE_LINE;
         let root = std::fs::canonicalize(&tmp_root).unwrap();
@@ -3167,7 +3166,7 @@ text
     }
 
     /// A spec at `rel_path` whose sidecar declares `append_mode` and `history_cap`, in a checkout
-    /// that keeps no old-catalog row: the shape the index reads from the committed files alone, so
+    /// whose index reads the committed files alone, so
     /// the seed commits both files.
     /// Returns its key.
     async fn seed_with_augment(

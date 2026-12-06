@@ -715,7 +715,7 @@ path = "/tmp/proj-b"
         }
     }
 
-    /// A server start in a machine whose catalog path already holds an old catalog leaves it
+    /// A server start in a machine whose catalog path already holds a catalog file leaves it
     /// byte-identical and puts no SQLite side file beside it while the context lives (E8-4
     /// review M3). The file is a real SQLite database in WAL mode, closed cleanly: a startup that
     /// opened it and kept the connection would leave `-wal`/`-shm` beside it, and one that wrote

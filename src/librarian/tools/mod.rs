@@ -162,8 +162,7 @@ pub struct ToolContext {
 /// catalog path that git does not ignore.
 ///
 /// A repository that git cannot open, or whose `HEAD` or committed `.gitignore` git cannot read,
-/// for any other reason is a recoverable refusal that names no absolute path, never a switch to
-/// the old catalog. Takes no catalog
+/// for any other reason is a recoverable refusal that names no absolute path. Takes no catalog
 /// lock. The opt-in itself is [`opted_in`], which the members of a wider scope share (E4b2-R9).
 ///
 /// [`IGNORE_LINE`]: crate::librarian::derived::guard::IGNORE_LINE
@@ -423,7 +422,7 @@ fn trim_trailing_separators(mut bytes: Vec<u8>) -> Vec<u8> {
 
 /// The Windows half of [`comparable_path`], on a string: `\` becomes `/` and a leading `//?/`
 /// goes. A plain function so the rule can be tested on any host; [`rel_path_below`] reads a
-/// catalogued path below its root with it.
+/// path below its root with it.
 fn windows_comparable(raw: &str) -> String {
     let slashed = raw.replace('\\', "/");
     slashed.strip_prefix("//?/").unwrap_or(&slashed).to_string()
@@ -457,8 +456,9 @@ pub(crate) fn containing_root<'a>(
 }
 
 /// The root `full` is read against, and `full` below it as a `/` path: the first of `roots`
-/// that contains it, matched by `containing_root`, so the catalog's Windows spelling
-/// (`//?/C:/…`) is found below a root spelled `\\?\C:\…`. `managed_roots` lists the session's
+/// that contains it, matched by `containing_root`, so on Windows a path spelled with the verbatim
+/// prefix (`//?/C:/…` or `\\?\C:\…`) is found below a root spelled in either form (`\` read as `/`,
+/// a leading `//?/` dropped). `managed_roots` lists the session's
 /// git root first, so a worktree session reads its own checkout. When the path below that root
 /// places as nothing but the file sits in a lifecycle tree, the root is narrowed to the nearest
 /// repository that holds the file (`util::door_root` within that one root): a nested worktree
@@ -1156,7 +1156,8 @@ mod augment_derived_tests;
 #[cfg(test)]
 mod create_derived_tests;
 
-/// `reindex` writes no old-catalog row of an artifact, whether or not the checkout once kept its rows.
+/// `reindex` refuses when no target has opted in and runs the derived phase when an embedder is
+/// configured.
 #[cfg(test)]
 mod reindex_upkeep_tests;
 
@@ -1180,7 +1181,7 @@ mod link_derived_tests;
 #[cfg(test)]
 mod rekey_prefix_derived_tests;
 
-/// `doc(move)` as a file rename behind the write guard: no old-catalog row, no id, no graft.
+/// `doc(move)` as a file rename behind the write guard: no id, no graft.
 #[cfg(test)]
 mod mv_derived_tests;
 

@@ -143,8 +143,7 @@ impl Augmented<'_> {
 /// `offset..offset + limit` of them, and their counts.
 ///
 /// `filter` is `find`'s `base`: the caller's AST with the `kind`/`status` shortcuts, the
-/// `rel_path` lift and the archived-hide merged in, before `apply_scope` (whose `abs_path`
-/// prefixes and worktree exclusion describe the old catalog's rows). It is refused as `compile`
+/// `rel_path` lift and the archived-hide merged in, before `apply_scope`. It is refused as `compile`
 /// refuses it, with `key` accepted too ([`filter::check_allowed`]), whatever the documents in
 /// scope, and each document is matched as [`document_json`] shapes it. `augmented` is `find`'s
 /// `augmented` parameter, matched against the checkout's committed sidecars ([`Augmented`]).
@@ -614,7 +613,7 @@ pub(super) fn subdirectory_prefix(project: &CurrentProject) -> Result<Option<Str
 /// The JSON a document is matched as (E4a-R19): the fields of `compile`'s field list and `key`.
 /// `tags` and `owners` are always arrays; a scalar the document has not got and a time it has
 /// not got are absent keys, never `null`. `rel_path` is the repository-relative path, `abs_path`
-/// the git root joined with it (forward slashes, as the old catalog stores it), `id` the old id.
+/// the git root joined with it (forward slashes), `id` the old id.
 fn document_json(document: &DocumentRow, id: &str, abs_path: &Path) -> Map<String, Value> {
     let mut entry = Map::new();
     entry.insert("id".into(), json!(id));

@@ -3,7 +3,7 @@
 //! one read; every refusal that needs no read of the document runs first (a kind with no text twin
 //! and a document that a program reads are refused, R2); then the verdict's intent check and the
 //! default parent read the document's events from the index (R5); then the text twin is written, the
-//! one change a call makes: no old-catalog row is written. No refusal names an absolute path or
+//! one change a call makes. No refusal names an absolute path or
 //! `reindex`.
 
 use std::path::{Path, PathBuf};

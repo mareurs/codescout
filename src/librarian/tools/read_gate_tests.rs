@@ -276,8 +276,9 @@ async fn a_semantic_find_on_a_checkout_that_has_not_opted_in_refuses() {
 }
 
 /// A document key (not a 16-hex id) in a read's `id` is refused with the same text: the door that
-/// turns a key into an id (`doc_ref::refuse_read_with_no_index`) does not read the old catalog
-/// first. Mutation: drop the `derived_checkout_for_read` call of `refuse_read_with_no_index`.
+/// turns a key into an id (`doc_ref::refuse_read_with_no_index`) checks the opt-in before it
+/// resolves the key. Mutation: drop the `derived_checkout_for_read` call of
+/// `refuse_read_with_no_index`.
 #[tokio::test]
 async fn a_key_in_the_id_of_a_read_is_refused_before_the_old_catalog_resolves_it() {
     let (_tmp, _root, ctx, _id) = not_opted_in();
@@ -326,8 +327,8 @@ async fn a_checkout_with_the_line_still_answers() {
 /// The table of read verbs against what the code exposes, as `write_guard_tests.rs` pins the
 /// writers: every action of `doc` that `librarian_call_is_write` calls a read, and every action of
 /// `librarian`, is gated here or excluded with a reason, and nothing else is. A read verb added to
-/// either tool without a place in the table fails here, so it cannot read the old catalog of a
-/// checkout that has not opted in unseen. The `doc` writes are `write_guard_tests.rs`'s.
+/// either tool without a place in the table fails here, so it cannot read a checkout that has not
+/// opted in unseen. The `doc` writes are `write_guard_tests.rs`'s.
 /// Mutation: add a name to the `action` enum of `Artifact::input_schema` or `Librarian::input_schema`.
 #[test]
 fn the_read_verbs_of_doc_and_librarian_are_gated_or_excluded_with_a_reason() {
@@ -383,7 +384,8 @@ fn the_read_verbs_of_doc_and_librarian_are_gated_or_excluded_with_a_reason() {
 /// `Artifact` door in front of them (`audit_doc_refs` calls them so): each is
 /// called directly with well-formed arguments.
 /// Mutation: revert `get_derived::subject` or `derived_read::with_subject` to
-/// `derived_checkout` (or drop its gate); the call then reads the old catalog and this goes red.
+/// `derived_checkout` (or drop its gate); the call then answers for a checkout that has not opted
+/// in and this goes red.
 #[tokio::test]
 async fn the_id_reads_refuse_without_the_door_in_front_of_them() {
     let (_tmp, _root, ctx, id) = not_opted_in();

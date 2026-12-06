@@ -2,8 +2,8 @@
 //! index into the checkout's [`DerivedVectorStore`], and record in the vectors sidecar which input
 //! each landed vector was made from.
 //!
-//! No catalog lock is held across a derived read, a sidecar access or a store call: the old
-//! catalog is not touched at all, the progress row lives in the sidecar (E5c-R2).
+//! No catalog lock is held across a derived read, a sidecar access or a store call: the progress
+//! row lives in the sidecar (E5c-R2).
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -305,8 +305,7 @@ fn publish_sidecar_progress(sidecar: &Connection, p: &ReindexProgress) {
 /// not be brought to it). Once it has started, an embedder, store or sidecar failure is
 /// named in `errors` and the phase goes on.
 ///
-/// A service without a vector cache has no model key; its markers are kept under the empty key, as
-/// the old catalog's markers carry no model at all.
+/// A service without a vector cache has no model key; its markers are kept under the empty key.
 pub async fn run(
     ctx: &ToolContext,
     project: &CurrentProject,

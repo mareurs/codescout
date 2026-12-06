@@ -2,8 +2,7 @@
 //!
 //! [`resolve_for_write`] turns the text of a key field (a key or `[[repo/key]]`) into the document a
 //! write changes, over the derived index of the session's checkout: it is [`resolve_for_read`] over
-//! an index just refreshed by [`read_fresh`], plus the checks a write needs that a read does not. It
-//! never reads an old-catalog row for a key, a path, a kind or a status.
+//! an index just refreshed by [`read_fresh`], plus the checks a write needs that a read does not.
 //!
 //! The answer is a [`WriteTarget`] for a document the index holds, whose file is
 //! `<git root>/<rel_path>` in the session's own checkout (a linked-worktree session resolves in its
@@ -620,7 +619,7 @@ mod tests {
         use crate::librarian::tools::testfixture::{break_derived_index, BROKEN_INDEX_REFUSAL};
 
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
-        // The old catalog holds the document's row: a fallback would write through it.
+        // The document's file is in the checkout: a fallback would write it without the index.
         let ctx = ctx_in(&root);
         break_derived_index(&root);
 

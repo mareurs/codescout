@@ -33,7 +33,7 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
     parse_args(args.clone()).map(|_| ())
 }
 
-/// Delete a document: remove its file from the session's checkout. The old catalog is not touched.
+/// Delete a document: remove its file from the session's checkout.
 ///
 /// The checkout must have opted in to the derived index ([`super::derived_checkout_for_write`]
 /// refuses one that has not, before any change). `id` is the text the caller typed (the door leaves
@@ -60,8 +60,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 }
 
 /// The derived arm of `delete` (E6a-R6): the document is a [`WriteTarget`] of the checkout's derived
-/// index, and the call removes its file in the session's own checkout. It writes no old-catalog row
-/// and no vector (E8-1a): every row, in a linked-worktree session the main path's too, stays.
+/// index, and the call removes its file in the session's own checkout. It writes no vector
+/// (E8-1a): every row, in a linked-worktree session the main path's too, stays.
 ///
 /// - The managed-roots and catalogued-directory guards run on the target's own path.
 /// - A dry run (no `force`) answers the file's git state and what git can restore, and removes

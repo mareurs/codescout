@@ -223,9 +223,8 @@ impl std::error::Error for LiveDuplicate {}
 /// memory route plans none), then
 /// calls `doc(create)`. A refusal of `doc` passes through with what the box declares
 /// ([`naming_the_declared`]), or names the closed entry that holds the key
-/// ([`naming_the_key_holder`]). Returns the answer of `doc(create)`: `{"id", "abs_path", "key",
-/// "collection"}` from the old catalog; on an opted-in checkout the derived path names the file by
-/// `rel_path` and leaves out `id` and `abs_path` where the key addresses the document (E4c-2), so
+/// ([`naming_the_key_holder`]). Returns the answer of `doc(create)`: the derived path names the file
+/// by `rel_path` and leaves out `id` and `abs_path` where the key addresses the document (E4c-2), so
 /// a caller reads the document with [`reference_of`] and the file by `abs_path`, else `rel_path`.
 pub(crate) async fn file_entry(
     door: &dyn DocDoor,
@@ -757,8 +756,8 @@ async fn file_split(
     Ok(index)
 }
 
-/// The file a `doc(create)` answer names, absolute and `/`-separated: its `abs_path` (the old
-/// catalog's answer), else its `rel_path` under the git root of `root` (the derived path's answer
+/// The file a `doc(create)` answer names, absolute and `/`-separated: its `abs_path` when it has
+/// one, else its `rel_path` under the git root of `root` (the derived path's answer
 /// on an opted-in checkout leaves out `abs_path` and names the file by its git-root-relative
 /// `rel_path`, E4c-2); empty when it names neither.
 pub(crate) fn created_path(root: &Path, created: &Value) -> String {
@@ -788,8 +787,8 @@ struct BoxInfo {
     dir: String,
     /// The folder of the box relative to the git root of the door's root, `/`-separated, with no
     /// trailing separator: the coordinates a derived `doc(find)` item names its file in
-    /// (`rel_path`, E4c-2), and a `rel_path` filter value both paths of `doc(find)` read (the old
-    /// catalog compares it with the stored absolute path, the derived index with `rel_path`, I7).
+    /// (`rel_path`, E4c-2), and a `rel_path` filter value (the derived index compares it with
+    /// `rel_path`, I7).
     rel_dir: String,
     /// The git root `rel_dir` is relative to, canonical as the door's root is.
     git_root: std::path::PathBuf,
@@ -1139,8 +1138,8 @@ async fn ranked_entries(
     let mut entries = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for item in items {
-        // An item of the old catalog names its file by `abs_path`; one of the derived index by
-        // `rel_path` (git-root relative) and its document by `key` where the key addresses it
+        // An item of the derived index names its file by `rel_path` (git-root relative), or by
+        // `abs_path` where it has one, and its document by `key` where the key addresses it
         // (E4c-2, E5a-R6). The entry's `path` is absolute either way.
         let (Some(id), Some(path)) = (reference_of(item), item_path(bx, item)) else {
             continue;
@@ -1191,8 +1190,8 @@ fn page_full(page: &Value, room: usize) -> bool {
     kept + dropped >= room
 }
 
-/// The absolute, `/`-separated path of the file a `doc(find)` item names: its `abs_path` (the old
-/// catalog), else its `rel_path` under the box's git root (the derived index, E4c-2); `None` when
+/// The absolute, `/`-separated path of the file a `doc(find)` item names: its `abs_path` when it
+/// has one, else its `rel_path` under the box's git root (the derived index, E4c-2); `None` when
 /// it names neither.
 fn item_path(bx: &BoxInfo, item: &Value) -> Option<String> {
     if let Some(abs) = item["abs_path"].as_str() {
@@ -5559,7 +5558,7 @@ mod tests {
         );
     }
 
-    /// A box write on an entry file the old catalog has no row for runs on the derived arm, which
+    /// A box write on an entry file the index holds no row for runs on the derived arm, which
     /// reads the file and needs no row: the change is written to the file.
     #[tokio::test]
     async fn a_write_on_an_entry_file_with_no_old_catalog_row_writes_it() {
@@ -5822,7 +5821,7 @@ mod tests {
     }
 
     /// `add` on the derived path finds the live entry of the same title (the duplicate check reads
-    /// the box folder), so a derived box refuses a second entry as the old catalog's does.
+    /// the box folder), so a derived box refuses a second entry of one title.
     #[tokio::test]
     async fn box_add_on_the_derived_path_refuses_a_live_entry_with_the_same_title() {
         let fx = derived_fixture().await;
@@ -5852,9 +5851,7 @@ mod tests {
         );
     }
 
-    /// `doc` as the derived path answers, whose `get` head carries no `abs_path` (E4c2-R3), with a
-    /// semantic `find` answering from the old catalog (this fixture's context has no derived
-    /// vector store, so its semantic items carry `abs_path` and no `rel_path`, E5a-R6): the same
+    /// `doc` as the derived path answers, whose `get` head carries no `abs_path` (E4c2-R3): the same
     /// tool, with `abs_path` taken out of the result of a `get` only.
     struct GetWithoutAbsPath(Arc<dyn Tool>);
 
@@ -5884,8 +5881,7 @@ mod tests {
     /// E4c-2: a box query on an opted-in checkout reads the derived semantic page (items with
     /// `rel_path`, no `abs_path`) while the readme's `get` head carries `rel_path` and no
     /// `abs_path` (E4c2-R3): the repository-relative folder filter matches the entries' paths and
-    /// the entries are found. The checkout is in a mixed umbrella (E6b Task 12), whose old
-    /// catalog holds the entries' rows; the derived page ranks the index, not those rows. With no
+    /// the entries are found. The checkout is in a mixed umbrella (E6b Task 12). With no
     /// derived vector store the query is refused
     /// ([`box_query_on_a_checkout_with_no_derived_vector_store_is_refused_for_the_backend`]).
     #[tokio::test]

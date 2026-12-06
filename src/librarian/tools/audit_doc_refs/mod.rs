@@ -1071,9 +1071,9 @@ async fn ensure_default_tracker(ctx: &ToolContext) -> Result<(String, String)> {
 /// The tracker the first item of a `find` answer names, as `(old id, rel_path)`, or `None` when
 /// the answer has no item. The old id is the item's `id`, else the one the session gives the
 /// document at the item's `rel_path` (E4c2-R4: the derived path leaves `id` out where a key can
-/// address the document). The id is returned as it stands: no old-catalog row is read or made for
-/// it. The `rel_path` returned is relative to the project root: the item's `abs_path` made
-/// relative to it, else `tracker_rel_path`, which the `find` matched.
+/// address the document). The id is returned as it stands. The `rel_path` returned is relative to
+/// the project root: the item's `abs_path` made relative to it, else `tracker_rel_path`, which the
+/// `find` matched.
 fn tracker_of_hit(
     ctx: &ToolContext,
     found: &Value,

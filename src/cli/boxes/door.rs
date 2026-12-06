@@ -468,8 +468,8 @@ mod tests {
         (tmp, root, ctx)
     }
 
-    /// The 16-hex id the old catalog keys the file of a `doc(create)` answer by: `sha256` of the
-    /// file's absolute path.
+    /// The 16-hex id of the file of a `doc(create)` answer, a handle shape the door refuses:
+    /// `sha256` of the file's absolute path.
     fn hex_id_of(root: &Path, created: &serde_json::Value) -> String {
         let file = crate::memory::intent::boxes::created_path(root, created);
         crate::librarian::ids::artifact_id_from_abs(Path::new(&file))

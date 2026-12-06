@@ -1,9 +1,9 @@
 //! TimeMachine smoke integration test: a plain document that is reviewed, then written to, reads
 //! `stale` (the known-wrong answer pinned by `a_plain_document_reads_stale_after_its_review_known_wrong`).
 //!
-//! Mirrors the `ctx_over` helper pattern used by the other out-of-crate integration tests
-//! (`tests/link_scan.rs`), inlined here because `TestToolContextBuilder` is `#[cfg(test)]` and
-//! therefore unreachable from `tests/`.
+//! Mirrors the context-literal pattern used by the other out-of-crate integration tests
+//! (`checkout_ctx` in `tests/librarian/audit_doc_refs/checkout.rs`), inlined here because
+//! `TestToolContextBuilder` is `#[cfg(test)]` and therefore unreachable from `tests/`.
 use std::sync::Arc;
 
 use codescout::librarian::{
@@ -36,7 +36,8 @@ fn ctx_over(
         // The four fields below postdate this file's last compilation (2026-05-16).
         // They are the out-of-crate construction seam: `TestToolContextBuilder` is
         // `#[cfg(test)]` and unreachable from `tests/`, so `ToolContext`'s fields are
-        // `pub` precisely so this literal can exist. Same shape as `tests/link_scan.rs`.
+        // `pub` precisely so this literal can exist. Same shape as `checkout_ctx` in
+        // `tests/librarian/audit_doc_refs/checkout.rs`.
         lsp: codescout::lsp::MockLspProvider::with_client(codescout::lsp::MockLspClient::default()),
         // Resolved at the edge, never re-read mid-decision — passing the machine's real
         // env is correct here because this test writes only under its own TempDir.

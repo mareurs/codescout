@@ -1,5 +1,5 @@
-//! The text a chunk is embedded as. One rule, shared by the old catalog's embed queue and the
-//! derived index's vector fill, so both produce the same `input_hash` for the same chunk.
+//! The text a chunk is embedded as. One rule, used by the derived index's vector fill, so the same
+//! chunk always produces the same `input_hash`.
 
 /// Compose the embedding input of one chunk.
 ///

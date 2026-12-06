@@ -394,8 +394,8 @@ fn read_before_moving(
 /// A file operation behind the write guard ([`derived_checkout_for_write`](super::derived_checkout_for_write)
 /// refuses a checkout that has not opted in, before any change). `id` is the document's key (bare or
 /// `[[repo/key]]`), resolved over the checkout's derived index; the file is `<git root>/<rel_path>` of
-/// the session's own checkout, and a linked-worktree session moves its worktree's file. No old-catalog
-/// row is read or made, no byte of the file changes except its own `[[old-key]]` and
+/// the session's own checkout, and a linked-worktree session moves its worktree's file. No byte of
+/// the file changes except its own `[[old-key]]` and
 /// `[[old-key:TOKEN]]` citations, and the answer names no 16-hex id.
 ///
 /// Every refusal comes before the rename: a destination that is spelled outside the repository, or

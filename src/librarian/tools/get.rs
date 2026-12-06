@@ -356,7 +356,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         out["links_note"] = json!(super::get_derived::LINKS_NOTE);
     }
 
-    // `superseded`: a `superseded_by` event anywhere in the history (old catalog: `has_kind`); a
+    // `superseded`: a `superseded_by` event anywhere in the history; a
     // derived subject also when its status says so, since `superseded_by` has no event section on
     // the derived path (E4b2-R4, E4b2-R5, as `state_at` does, E4b2-R6).
     let freshness =

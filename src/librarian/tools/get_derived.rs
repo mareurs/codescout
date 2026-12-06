@@ -3,7 +3,7 @@
 //! [`subject`] resolves `get`'s `id` itself (`refuse_read_with_no_index` leaves it as given there,
 //! E4a-R14). A document of the index gives the answer's head block and an [`ArtifactRow`] built
 //! from the index, so the rest of `get::call` (the body through the read door, `freshness`,
-//! `preview::extract`, `readme_table`) runs unchanged; it reads nothing of the old catalog. The
+//! `preview::extract`, `readme_table`) runs unchanged. The
 //! two event facts of the answer (`latest_event` and
 //! the freshness inputs) are read from the index's `event` table, the store `event_list` reads
 //! (E4b2-R5). So are the links: `links` and `entry_links` are the index's `edge` rows from
@@ -39,7 +39,7 @@ pub(super) struct Derived {
     /// The shape its committed sidecar gives, when it has one with a prompt.
     pub augmentation: Option<query::AugmentationRecord>,
     /// The document is superseded: its status is `superseded`, or a `superseded_by` event section
-    /// exists anywhere in its history (the old catalog's `has_kind` rule).
+    /// exists anywhere in its history.
     pub superseded: bool,
     /// The document's links, when the call asked for them (E4d-R6).
     pub links: Option<DerivedLinks>,
@@ -206,7 +206,7 @@ pub(super) async fn subject(
     )?;
     let latest_reviewed_at = reviewed.first().map(|e| e.created_at_ms);
     let reviewed_head_commit = reviewed.into_iter().find_map(|e| e.head_commit);
-    // The old catalog's rule, over the whole history: a `superseded_by` event section anywhere,
+    // The rule runs over the whole history: a `superseded_by` event section anywhere,
     // not only the newest one, so a later event does not hide it. The index has no such section
     // today (E4b2-R4), so the status says it too (E4b2-R5).
     let superseded = document.status == "superseded"

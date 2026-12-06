@@ -1,7 +1,7 @@
 //! The derived arm of `doc(append_entry)` (E6b Task 9: R9, R16, R21, R22, R23, O-2). On an
 //! opted-in checkout a prose ledger allocates from its file alone (the body's ids and the committed
-//! mark), writes the section, its index row and the mark in one file write, and touches no
-//! old-catalog row, whatever its cites. Cites resolve over the index (K6): a key, `<key>:<TOKEN>`
+//! mark), and writes the section, its index row and the mark in one file write. Cites resolve
+//! over the index (K6): a key, `<key>:<TOKEN>`
 //! or a path; a 16-hex id is refused (H1). No refusal names an absolute path or `reindex`.
 
 use std::path::{Path, PathBuf};

@@ -1041,7 +1041,7 @@ struct Filed {
 }
 
 /// The file a `doc(create)` answer (or a child of one) names, relative to `root`: its `abs_path`
-/// (the old catalog) or its git-root-relative `rel_path` (the derived path of an opted-in checkout,
+/// when it has one, else its git-root-relative `rel_path` (the answer of an opted-in checkout,
 /// E4c-2), which `created_path` reads either way.
 fn rel_of(root: &Path, created: &Value) -> String {
     let abs = crate::memory::intent::boxes::created_path(root, created);

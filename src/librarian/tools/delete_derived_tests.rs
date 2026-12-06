@@ -78,7 +78,7 @@ async fn a_forced_delete_removes_the_file_and_answers_deleted_true_with_no_old_r
 }
 
 /// Review Focus 4: a worktree session's delete removes the worktree's file; the main checkout's
-/// file stays. The preview reports no old-catalog row and no cascades.
+/// file stays. The preview reports no `old_catalog_row` and no cascades.
 #[tokio::test]
 async fn delete_in_a_worktree_removes_the_worktree_file_and_leaves_the_main_file() {
     let alpha = spec_text("Alpha");
@@ -86,7 +86,7 @@ async fn delete_in_a_worktree_removes_the_worktree_file_and_leaves_the_main_file
     let ctx = derived_ctx(project);
     let main_file = std::fs::read(main.join(ALPHA)).unwrap();
 
-    // The preview reports no old-catalog row and no cascades.
+    // The preview reports no `old_catalog_row` and no cascades.
     let dry = delete(&ctx, "alpha", false).await.unwrap();
     assert!(dry.get("old_catalog_row").is_none(), "{dry}");
     assert!(dry.get("cascades").is_none(), "{dry}");

@@ -82,7 +82,7 @@ fn reindex_refusal(
 
 /// `reindex`: fill the derived index of the checkouts that have opted in. Per call: resolve the
 /// targets, refuse when none has opted in, and run the derived phase when an embedder and a derived
-/// store are configured. Nothing is written to the old catalog.
+/// store are configured.
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     use super::scope::Scope;
 

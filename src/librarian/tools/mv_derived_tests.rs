@@ -1,7 +1,7 @@
 //! `doc(move)` as a file operation behind the write guard (E7c-2, R2, R4, R5, R6): on an opted-in
 //! checkout the call resolves the document over the derived index, renames its file, and rewrites
-//! the `[[old-key]]` citations of the other documents and of the moved file. No old-catalog row is
-//! read or made, no other byte of the file changes, and the answer names no 16-hex id.
+//! the `[[old-key]]` citations of the other documents and of the moved file. No other byte of the
+//! file changes, and the answer names no 16-hex id.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -16,7 +16,7 @@ use crate::librarian::tools::TestToolContextBuilder;
 const PLAN: &str = "docs/trackers/plan.md";
 const CITER: &str = "docs/notes/citer.md";
 
-/// A plan whose frontmatter carries a 16-hex `id:` of the old catalog, which a move leaves alone.
+/// A plan whose frontmatter carries a 16-hex `id:`, which a move leaves alone.
 const PLAN_TEXT: &str =
     "---\nid: aabbccdd11223344\nkind: tracker\ntitle: Plan\nstatus: active\n---\n\n\
                          # Plan\n\nSee [[plan:F-1]] below.\n";

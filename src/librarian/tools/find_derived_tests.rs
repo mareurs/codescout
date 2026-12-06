@@ -50,8 +50,8 @@ async fn found(ctx: &ToolContext, args: Value) -> Value {
 }
 
 /// The path of item `i` relative to `root`: its `rel_path` (a derived item, E4c1-R4; relative to
-/// its own checkout's git root), else its `abs_path` with `root/` stripped (an old-catalog item,
-/// which shows no `rel_path`).
+/// its own checkout's git root), else its `abs_path` with `root/` stripped (an item that shows no
+/// `rel_path`).
 pub(crate) fn rel_of(i: &Value, root: &Path) -> String {
     if let Some(rel) = i["rel_path"].as_str() {
         return rel.to_owned();
@@ -730,8 +730,7 @@ async fn an_unknown_field_is_refused_and_key_is_accepted() {
     );
 }
 /// A filter `compile` refuses is refused on the derived path with the same recoverable error,
-/// whatever the documents: here none is in scope, and the bad leaf follows a `key` leaf (so the
-/// old catalog's counts, which would compile it, are not taken).
+/// whatever the documents: here none is in scope, and the bad leaf follows a `key` leaf.
 #[tokio::test]
 async fn a_malformed_filter_is_refused_with_no_document_in_scope() {
     let (_tmp, root) = opted_in(&[]);
@@ -1243,8 +1242,8 @@ async fn find_scope_repo_on_a_checkout_that_is_a_bare_repository_is_refused_as_a
 
 /// The derived page answers each filter of one fixture with the documents E4a-R19 rules, where it
 /// intends parity with the old SQL engine and where it rules a divergence. The expected sets are
-/// literal: they are the sets the SQL engine over an old catalog holding the same documents
-/// returned (recorded 2026-12-04, E8-5, the last run before the old catalog code was deleted).
+/// literal: they are the sets the SQL engine returned for the same documents (recorded
+/// 2026-12-04, E8-5).
 /// For each ruled divergence the comment states the SQL answer the derived page departs from.
 // mutation: make `rel_path` `eq` a suffix match, or let `not` over an absent key be false (the
 // divergence assertions fail); drop the `tags` `nin` arm (a parity assertion fails).
@@ -1940,7 +1939,7 @@ async fn find_hidden_archived_counts_over_every_answering_member() {
 
 /// `scope=all` is aliased to `umbrella` when the project has one, and so reads the members'
 /// derived indexes; without an umbrella it is refused, exactly as before (`resolve_scope`).
-// mutation: send `scope=all` to the old catalog when an umbrella is configured; read derived (or
+// mutation: leave `scope=all` unaliased when an umbrella is configured; read derived (or
 // answer) at `scope=all` without an umbrella.
 #[tokio::test]
 async fn find_scope_all_aliases_umbrella_and_is_refused_without_one_as_today() {
@@ -2260,7 +2259,7 @@ async fn an_umbrella_find_refusal_for_a_member_git_cannot_read_names_that_member
 }
 
 // ---------------------------------------------------------------------------------------------
-// E7e-5: the contracts of `find` that the old catalog's arm pinned, driven through the derived arm.
+// E7e-5: the contracts of `find`, driven through the derived arm.
 // ---------------------------------------------------------------------------------------------
 
 /// The message of the recoverable librarian refusal `e`, with its hint when it has one.

@@ -81,7 +81,7 @@ pub(crate) fn reference_of(item: &serde_json::Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The old id (the 16-hex id the old catalog's rows are keyed by) of the document a `find` item or a
+/// The old id (the 16-hex hash of the document's path) of the document a `find` item or a
 /// `create` result stands for: its `id` when it has one, else the old id the session gives the
 /// document at its `rel_path` ([`old_id_for`], E4c2-R4). `None` when it has neither an `id` nor a
 /// `rel_path`, or the session has no project.

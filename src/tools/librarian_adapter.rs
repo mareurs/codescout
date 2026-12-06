@@ -383,8 +383,8 @@ impl LibrarianAdapter {
     }
 
     /// Build a fresh `LibToolContext` for a single tool call, using the
-    /// host's currently-active project to derive `current_project`. The old catalog path,
-    /// workspace, rules and embedding stay shared with the boot-time ctx; `tool_timeout_secs` and
+    /// host's currently-active project to derive `current_project`. The workspace, rules, embedding
+    /// and derived vector store stay shared with the boot-time ctx; `tool_timeout_secs` and
     /// `write_lock_timeout_secs` are the call's own ([`call_tool_timeout_secs`] and
     /// [`call_write_lock_timeout_secs`] in `call`), parameters so no caller can leave the boot
     /// context's in place.

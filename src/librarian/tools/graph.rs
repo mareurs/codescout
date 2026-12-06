@@ -360,8 +360,7 @@ mod derived_tests {
         text
     }
 
-    /// An opted-in checkout of `files` and a context that reads its derived index, the old catalog
-    /// holding no row at all.
+    /// An opted-in checkout of `files` and a context that reads its derived index.
     fn checkout(files: &[(&str, &str)]) -> (TempDir, PathBuf, ToolContext) {
         let (tmp, root) = opted_in(files);
         let ctx = derived_ctx(plain(&root));

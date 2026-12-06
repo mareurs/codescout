@@ -518,8 +518,8 @@ async fn get_on_a_derived_checkout_reports_superseded_freshness_when_the_status_
     assert_eq!(live["status"], "active", "{live}");
     assert_eq!(live["freshness"], "unknown", "no reviewed event: {live}");
 }
-/// The derived `get` reads a supersession from the whole history, as the old catalog's
-/// `has_kind` does: a `superseded_by` event section followed by a later `note` section keeps
+/// The derived `get` reads a supersession from the whole history: a `superseded_by` event section
+/// followed by a later `note` section keeps
 /// `freshness: "superseded"` though the status is `active` and the newest event is the note.
 ///
 /// mutation: read only the newest event's kind for the derived `superseded`; drop the event-section
