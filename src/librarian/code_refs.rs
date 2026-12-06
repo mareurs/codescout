@@ -464,8 +464,10 @@ fn note_markdown_paths(named: &mut HashMap<String, Vec<(String, u32)>>, blob: &s
 }
 
 /// The repository paths that the text of the markdown file `blob` names (a link, or a path written
-/// out), each with the lines that name it, in the sense of [`CodeRefs::mentions`]. The cutover asks
-/// it about files outside the key space, which it reports and never rewrites.
+/// out), each with the lines that name it, in the sense of [`CodeRefs::mentions`]. The tracker
+/// migration's inventory (`tracker_migration::inventory`, which `codescout trackers` runs) asks it
+/// which lines of a document name a source being moved, and whether a line names one outside its
+/// inline code spans.
 pub(crate) fn paths_named_in(blob: &str, text: &str) -> HashMap<String, Vec<(String, u32)>> {
     let mut named = HashMap::new();
     note_markdown_paths(&mut named, blob, text);

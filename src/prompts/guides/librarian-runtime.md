@@ -49,9 +49,10 @@ gitignored, and are rebuilt from the committed files.
 - Relocate a file with `doc(action="move")`, a rename: its `expects_augmentation:` declaration
   goes with it.
 
-**Vectors have a cache of their own**, `vector-cache.db` beside the catalog: one file per
-user, shared by every repo, worktree and profile that uses that directory (`LIBRARIAN_DB`
-moves it too). A row is keyed by the exact title and text embedded, the model string, the
+**Vectors have a cache of their own**, `vector-cache.db` in the librarian data directory
+(`librarian/` in the platform's local data directory, or the directory of the file
+`LIBRARIAN_DB` names): one file per user, shared by every repo, worktree and profile that uses
+that directory. A row is keyed by the exact title and text embedded, the model string, the
 text budget and the text-format version; the same text under any other of these never hits.
 Two servers behind one model name share a key, so after the weights behind a name change,
 remove the cache as below and run `reembed=true` in each project.
