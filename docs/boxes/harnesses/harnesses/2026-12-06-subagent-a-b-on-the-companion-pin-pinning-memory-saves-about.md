@@ -44,4 +44,6 @@ status_since: 2026-12-06
 
 ## Now
 
-2026-12-06: acted on, with the operator's approval. claude-plugins:2d2a27e6 removes `tree` from `PIN` (about 436 tokens per request), keeps `memory`, and makes the SessionStart line offer only deferred tools to ToolSearch (`select:mcp__codescout__references,mcp__codescout__workspace` while the pin is active; `symbols` too when block_reads is false). `PIN` and the block_reads rule now live in `codescout-companion/hooks/core/pin.mjs`. Live in a profile only after a `release.sh` of codescout-companion and a restart.
+2026-12-06: acted on, with the operator's approval. claude-plugins:2d2a27e6 removes `tree` from `PIN` (about 436 tokens per request), keeps `memory`, and makes the SessionStart line offer only deferred tools to ToolSearch (`select:mcp__codescout__references,mcp__codescout__workspace` while the pin is active; `symbols` too when block_reads is false). `PIN` and the block_reads rule now live in `codescout-companion/hooks/core/pin.mjs`.
+
+2026-12-06: live. codescout-companion 1.26.5 (claude-plugins:3a929c8c) contains 2d2a27e6, and the 1.26.5 cache of all five profiles holds the new `PIN`. A new kat session (`claude -p "/context"`) reports "MCP tools" 6.2k, against 6,616 before; the nine pinned tools sum to 6,180. A session that was running before the release still had `tree` loaded after `/reload-plugins`; a new session is needed.
