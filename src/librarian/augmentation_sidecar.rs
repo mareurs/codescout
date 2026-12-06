@@ -18,6 +18,8 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+use crate::librarian::frontmatter;
+
 /// Bump when a field's MEANING changes, never merely when one is added — every field
 /// carries `#[serde(default)]` precisely so an older sidecar keeps parsing.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -322,6 +324,16 @@ pub(crate) fn parse_declaration(v: &serde_json::Value) -> Declaration {
     }
 }
 
+/// The sidecar path the frontmatter of `doc_text` declares (`expects_augmentation: <path>.yaml`).
+pub(crate) fn declared_sidecar(doc_text: &str) -> Option<String> {
+    let (fm, _) = frontmatter::parse(doc_text).ok()?;
+    let value = fm?.extra.get("expects_augmentation").cloned()?;
+    match parse_declaration(&value) {
+        Declaration::Declared { sidecar } => sidecar,
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -583,5 +595,23 @@ mod tests {
             seen > 0,
             "docs/augmentations/ exists but holds no .yaml files"
         );
+    }
+
+    #[test]
+    fn a_declared_sidecar_path_is_read_from_the_frontmatter() {
+        let doc = |declaration: &str| format!("---\nkind: tracker\n{declaration}\n---\n\n# T\n");
+        assert_eq!(
+            declared_sidecar(&doc("expects_augmentation: docs/augmentations/x.yaml")).as_deref(),
+            Some("docs/augmentations/x.yaml")
+        );
+        for none in [
+            "expects_augmentation: true",
+            "expects_augmentation: no",
+            "status: open",
+        ] {
+            assert_eq!(declared_sidecar(&doc(none)), None, "{none}");
+        }
+        assert_eq!(declared_sidecar("# T\n"), None);
+        assert_eq!(declared_sidecar("---\nkind: [unclosed\n---\n"), None);
     }
 }

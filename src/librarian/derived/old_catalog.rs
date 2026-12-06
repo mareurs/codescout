@@ -43,6 +43,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
+use super::guard::SIDE_FILE_SUFFIXES;
 use anyhow::{anyhow, bail, Context};
 use rusqlite::{Connection, OpenFlags};
 
@@ -163,10 +164,6 @@ impl RootMap {
             .collect()
     }
 }
-
-/// The suffixes of the files SQLite keeps beside a database while a process has it open or after
-/// one stopped without closing it.
-pub(crate) const SIDE_FILE_SUFFIXES: [&str; 3] = ["-wal", "-shm", "-journal"];
 
 /// What an operator reads when [`open_old_immutable`] refuses. It names no path: the caller
 /// knows which file it asked for.

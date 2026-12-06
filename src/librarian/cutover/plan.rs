@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::librarian::cutover::code_refs::{paths_named_in, CodeRefs, LINK_MODE};
+use crate::librarian::augmentation_sidecar::declared_sidecar;
 use crate::librarian::cutover::entries::{
     other_params, params_of, recover_params_entries, refuse_entries, Params,
 };
@@ -25,9 +25,7 @@ use crate::librarian::cutover::rewrite::{
     join_path, rewrite_added, rewrite_document, Finding, Form, IdSource, IdTarget, Outcome,
     Resolver, REASON_UNKNOWN_ID,
 };
-use crate::librarian::cutover::sidecars::{
-    compare_declared, declared_sidecar, plan_shape, sidecar_rel, ShapeExport,
-};
+use crate::librarian::cutover::sidecars::{compare_declared, plan_shape, sidecar_rel, ShapeExport};
 use crate::librarian::cutover::write_cites::{export_write_cites, refuse_write_cites};
 use crate::librarian::derived::build::{key_space_from_commit, repo_name_of};
 use crate::librarian::derived::scan::{scan_commit, Skip};

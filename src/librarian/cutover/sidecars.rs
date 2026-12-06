@@ -7,11 +7,11 @@
 use std::path::Path;
 
 use crate::librarian::augmentation_sidecar::{
-    self as sidecar, declaration_stamped, render, AugmentationSidecar, SCHEMA_VERSION,
+    self as sidecar, declaration_stamped, parse_declaration, render, AugmentationSidecar,
+    Declaration, SCHEMA_VERSION,
 };
 use crate::librarian::cutover::old_rows::AugmentationRow;
 use crate::librarian::frontmatter;
-use crate::librarian::tools::doctor::{parse_declaration, Declaration};
 
 /// Project an old catalog row onto its committable shape, dropping `params` and the
 /// timestamps — those describe one machine's history with the artifact, not the artifact.
@@ -156,16 +156,6 @@ pub fn plan_shape(
             stamped_doc: Some(stamped_doc),
         },
         Err(e) => ShapeExport::Refused(format!("{e:#}")),
-    }
-}
-
-/// The sidecar path the frontmatter of `doc_text` declares (`expects_augmentation: <path>.yaml`).
-pub fn declared_sidecar(doc_text: &str) -> Option<String> {
-    let (fm, _) = frontmatter::parse(doc_text).ok()?;
-    let value = fm?.extra.get("expects_augmentation").cloned()?;
-    match parse_declaration(&value) {
-        Declaration::Declared { sidecar } => sidecar,
-        _ => None,
     }
 }
 
@@ -376,24 +366,6 @@ mod tests {
             plan_shape(DOC_REL, "# T\n", &row, Some(&committed)),
             ShapeExport::Refused(_)
         ));
-    }
-
-    #[test]
-    fn a_declared_sidecar_path_is_read_from_the_frontmatter() {
-        let doc = |declaration: &str| format!("---\nkind: tracker\n{declaration}\n---\n\n# T\n");
-        assert_eq!(
-            declared_sidecar(&doc("expects_augmentation: docs/augmentations/x.yaml")).as_deref(),
-            Some("docs/augmentations/x.yaml")
-        );
-        for none in [
-            "expects_augmentation: true",
-            "expects_augmentation: no",
-            "status: open",
-        ] {
-            assert_eq!(declared_sidecar(&doc(none)), None, "{none}");
-        }
-        assert_eq!(declared_sidecar("# T\n"), None);
-        assert_eq!(declared_sidecar("---\nkind: [unclosed\n---\n"), None);
     }
 
     #[test]

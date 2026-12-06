@@ -17,7 +17,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::librarian::cutover::code_refs::CodeRefs;
+use crate::librarian::code_refs::CodeRefs;
 use crate::librarian::cutover::old_rows::OldRows;
 use crate::librarian::cutover::plan::{Class, Item, Status};
 use crate::librarian::identity::index::IndexProblem;

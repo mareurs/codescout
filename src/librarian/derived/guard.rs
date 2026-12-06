@@ -9,6 +9,10 @@ use anyhow::{anyhow, bail, Result};
 
 use super::schema::DERIVED_CATALOG_REL;
 
+/// The suffixes of the files SQLite keeps beside a database while a process has it open or after
+/// one stopped without closing it.
+pub(crate) const SIDE_FILE_SUFFIXES: [&str; 3] = ["-wal", "-shm", "-journal"];
+
 /// The line that makes git ignore the new catalog and the three side files SQLite keeps beside it.
 pub(crate) const IGNORE_LINE: &str = "/.codescout/derived.db*";
 
@@ -307,7 +311,6 @@ mod tests {
     // mutation: change a name or the ignore line without the other (each follows the one path).
     #[test]
     fn the_catalog_names_and_the_ignore_line_follow_the_one_relative_path() {
-        use crate::librarian::derived::old_catalog::SIDE_FILE_SUFFIXES;
         assert_eq!(CATALOG_NAMES[0], DERIVED_CATALOG_REL);
         let sides: Vec<String> = SIDE_FILE_SUFFIXES
             .iter()

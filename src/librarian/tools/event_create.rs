@@ -308,7 +308,7 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
 
 /// `Some(reason)` when the document at `abs_path` is one that code or a harness reads by its
 /// content, so a live event writes no text twin into it (E7a O2). Judged from the path and the
-/// checkout's `book.toml` files ([`crate::librarian::cutover::code_refs::read_by_a_program`]); a
+/// checkout's `book.toml` files ([`crate::librarian::code_refs::read_by_a_program`]); a
 /// path under no git root and no managed root is judged by no rule.
 pub(super) fn read_by_a_program_refusal(
     ctx: &ToolContext,
@@ -320,7 +320,7 @@ pub(super) fn read_by_a_program_refusal(
             .find(|root| abs_path.starts_with(root))
     })?;
     let rel = abs_path.strip_prefix(&root).ok()?.to_string_lossy();
-    crate::librarian::cutover::code_refs::read_by_a_program(&root, &rel)
+    crate::librarian::code_refs::read_by_a_program(&root, &rel)
         .then_some(crate::librarian::text::event_text::TWIN_READ_BY_PROGRAM)
 }
 
