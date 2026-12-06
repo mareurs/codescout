@@ -23,6 +23,8 @@ status_since: 2026-12-05
 
 **Change scenario absorbed:** a decision is superseded in codescout; the overseer's next poll shows the new key without a migration of `overseer.db`.
 
+**Revisit 2026-12-06 (the trigger below fired):** the operator ruled on the overseer side (`overseer:d3a56cc`, `overseer:8d08c46`, read 2026-12-06). An operator ruling closed with `write_now` becomes an entry of kind `decision` in a collection `overseer/rulings` in the watched project's own repository, written only by the overseer and only on that click (R2; R1, the gitignored `note`, and R3, the project's own design box, were rejected). This is the direction of this decision. Not built yet: the collection's readme, the case of a repository with no codescout boxes, and the removal of the old `note` path go into an overseer design entry first. For codescout this means that, once built, a box `overseer` written by another process appears in every watched repository, this one included. The notes box (`project-notes`, `overseer/from-project`) stays a trial until 2026-12-15.
+
 **Revisit when:** the operator picks Owner A, B or C in `overseer/docs/boxes/overseer/design/2026-12-01-monitoring-goes-through-each-project-s-own-boxes.md`, or the overseer needs decisions from a repository that has no codescout boxes.
 
 **Confidence:** medium-high.
