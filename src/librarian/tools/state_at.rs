@@ -19,10 +19,6 @@ use crate::librarian::lifecycle::log::LogItem;
 pub(crate) struct ReplayedState {
     pub(crate) status: Value,
     pub(crate) frontmatter: Map<String, Value>,
-    /// Always empty: the derived index replays the cutoff's own blob (or entry log), so no field
-    /// is seeded from a current row. The field and its wire key stay until the response shape
-    /// changes (bug `2026-11-29-scope-fallback-is-always-false-in-find-context-workspace`).
-    pub(crate) seeded_from_current_row: Vec<String>,
     pub(crate) freshness_at_as_of: crate::librarian::freshness::Freshness,
     pub(crate) latest_event_summary: Option<Value>,
     pub(crate) supersession_chain: Vec<String>,
@@ -478,8 +474,6 @@ pub(crate) fn state_from_parsed(
         state: ReplayedState {
             status: Value::String(status),
             frontmatter,
-            // The frontmatter is the file's at the cutoff commit: no field comes from a current row.
-            seeded_from_current_row: Vec::new(),
             freshness_at_as_of,
             latest_event_summary,
             supersession_chain,

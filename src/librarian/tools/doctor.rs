@@ -5051,10 +5051,6 @@ mod tests {
             "an omitted scope must resolve to project — the librarian's documented \
              default on every listing surface"
         );
-        assert!(
-            absent.get("scope_fallback").is_none(),
-            "a read with no project is refused, so the key had nothing to say: {absent}"
-        );
 
         let explicit = call(&ctx, json!({ "scope": "repo" })).await.unwrap();
         assert_eq!(explicit["scope"]["applied"], "repo");

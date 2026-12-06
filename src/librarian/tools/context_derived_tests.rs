@@ -854,7 +854,6 @@ async fn an_umbrella_context_packs_the_opted_in_members_and_names_the_others() {
     );
     assert_eq!(v["overflow"]["included"], json!(2), "{v}");
     assert_eq!(v["scope"]["applied"], "umbrella", "{v}");
-    assert!(v["scope"].get("scope_fallback").is_none(), "{v}");
     let found = crate::librarian::tools::find::call(&ctx, json!({"scope": "umbrella"}))
         .await
         .unwrap();
@@ -1290,7 +1289,6 @@ async fn the_default_scope_is_project() {
         .unwrap();
 
     assert_eq!(v["scope"]["applied"], "project", "{v}");
-    assert!(v["scope"].get("scope_fallback").is_none(), "{v}");
     assert_eq!(included(&v).len(), 1, "{v}");
 }
 

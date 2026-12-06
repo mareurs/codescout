@@ -282,14 +282,6 @@ fn read_checkout(fresh: &Fresh, plan: &CheckoutPlan, filters: &Filters) -> Resul
         DocNames::new(rel_path.clone(), key).put(&mut item);
         item.insert("kind".into(), json!(meta.kind));
         item.insert("status_at_as_of".into(), state.status.clone());
-        // Always `false` (the bug
-        // `2026-11-29-scope-fallback-is-always-false-in-find-context-workspace` keeps the key): the
-        // derived status is the cutoff blob's (or its entry log's), never the current row's, and
-        // `seeded_from_current_row` is empty.
-        item.insert(
-            "status_from_current_row".into(),
-            json!(state.seeded_from_current_row.iter().any(|f| f == "status")),
-        );
         item.insert("freshness_at_as_of".into(), json!(state.freshness_at_as_of));
         item.insert(
             "freshness_now".into(),
@@ -823,7 +815,6 @@ mod tests {
         assert_eq!(v["as_of"], json!(T1 * 1000), "{v}");
         assert_eq!(v["as_of_commit"], json!(p.c1), "{v}");
         assert_eq!(v["scope"]["applied"], "project", "{v}");
-        assert!(v["hints"].get("scope_fallback").is_none(), "{v}");
         let changes = artifact(&v, &p.root, "docs/changes.md");
         assert_eq!(
             changes["status_at_as_of"], "active",
@@ -1224,21 +1215,6 @@ mod tests {
         assert_eq!(stale["freshness_changed"], true, "{v}");
         assert!(stale.get("present_now").is_none(), "present now: {v}");
     }
-    // The derived item carries the old item's `status_from_current_row`, `false`: its status is the
-    // cutoff blob's, never the current row's, so both paths answer one item shape.
-    // mutation: leave `status_from_current_row` out of the derived item; give it `true`.
-    #[tokio::test]
-    async fn a_derived_item_says_its_status_is_not_from_the_current_row() {
-        let p = past();
-        let ctx = derived(&p);
-
-        let v = state(&ctx, json!({"commit": &p.c1[..10]})).await;
-        let items = v["artifacts"].as_array().unwrap();
-        assert!(!items.is_empty(), "{v}");
-        for item in items {
-            assert_eq!(item["status_from_current_row"], json!(false), "{item}");
-        }
-    }
 
     // E4c2-R3, R7: a chain entry is the reference of the superseded document: its key when that
     // addresses it (one current holder, the session's repository), else its old id; at scope
@@ -1465,7 +1441,6 @@ mod tests {
             "a member's artifact carries its own checkout's old id: {v}"
         );
         assert_eq!(v["scope"]["applied"], "umbrella", "{v}");
-        assert!(v["hints"].get("scope_fallback").is_none(), "{v}");
         assert_eq!(
             v["as_of"],
             json!(T1 * 1000),
