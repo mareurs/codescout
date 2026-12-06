@@ -1,8 +1,8 @@
 ---
 anchors:
-- src/tools/markdown/edit_markdown.rs#diagnose_scoped_miss sha256:a6ff9964ff0f5b8c08277ad3404424b3ccef24515569fe737f4d7ab098d17b5e
-- src/tools/markdown/edit_markdown.rs#plan_scoped_edit sha256:86c9b31137b5898958eded360667187c20a1f4dc6c99d9802e4063b54a468d0c
-- src/librarian/tools/update.rs#apply_body_edits sha256:7973ebe80fcd70eed4b8a077504057cb7578af416b7f7e27b02be796779cffa1
+- src/markdown/section_edit.rs#diagnose_scoped_miss sha256:a6ff9964ff0f5b8c08277ad3404424b3ccef24515569fe737f4d7ab098d17b5e
+- src/markdown/section_edit.rs#plan_scoped_edit sha256:3e58413300e4613ef8e66de63cf86f8d50cbddd1b15190fee73617e411a3bc13
+- src/librarian/tools/update.rs#apply_body_edits sha256:e8a622a87a070ae656b71d3612dfdfee75bb7dcafdaf750658eb1cb4b51fe882
 ---
 
 # Design — Closest-match diagnostics for scoped-edit misses
@@ -31,7 +31,7 @@ The single most common cause of this failure class is **invisible byte differenc
 
 ### Leverage
 
-`plan_scoped_edit` (`src/tools/markdown/edit_markdown.rs`) is the **shared chokepoint**: both `edit_markdown` and the librarian's `apply_body_edits` (`src/librarian/tools/update.rs`, `artifact(update, patch={body_edits:[...]})`) call it for scoped edits. Enriching the not-found error here improves both surfaces at once. The error is emitted as `anyhow::anyhow!(...)`; both callers wrap it in a `RecoverableError` with a generic hint — so the enriched message content rides through unchanged on every surface.
+`plan_scoped_edit` (`src/markdown/section_edit.rs`) is the **shared chokepoint**: both `edit_markdown` and the librarian's `apply_body_edits` (`src/librarian/tools/update.rs`, `artifact(update, patch={body_edits:[...]})`) call it for scoped edits. Enriching the not-found error here improves both surfaces at once. The error is emitted as `anyhow::anyhow!(...)`; both callers wrap it in a `RecoverableError` with a generic hint — so the enriched message content rides through unchanged on every surface.
 
 ## 2. Goals / non-goals
 
@@ -115,7 +115,7 @@ locate(old_string, section):
 
 ## 6. Where it lives
 
-- All new diagnostic logic in `src/tools/markdown/edit_markdown.rs`, invoked from the existing `!section.contains(old_string)` branch of `plan_scoped_edit`.
+- All new diagnostic logic in `src/markdown/section_edit.rs`, invoked from the existing `!section.contains(old_string)` branch of `plan_scoped_edit`.
 - **Typed error:** a new `ScopedEditMiss { tier: MissTier, heading: String, diagnostic: String, base_hint: String }` (with `MissTier { WhitespaceInvisible, VisibleDrift, NoClose }`), implementing `Display` (renders `diagnostic` + `base_hint`) and `std::error::Error`. `plan_scoped_edit` returns `Err(ScopedEditMiss{…}.into())` — an `anyhow::Error` that is **downcastable**. Signature stays `Result<Vec<PlannedEdit>>`.
 - New private helpers (same file): `diagnose_scoped_miss(section, old_string, heading) -> ScopedEditMiss`, `similarity(a, b) -> f64`, `classify_whitespace_diff(want_line, have_line) -> Option<String>`, `render_visible_whitespace(line) -> String`, `line_in_code_block(section, line_idx) -> bool`.
 - **`edit_markdown`** callers: no change needed — the wrapper's `format!("...{e}...")` picks up the rich `Display`. (Keep the existing generic `RecoverableError` hint, or drop it in favor of `base_hint` — decide in the plan; do not double-hint.)

@@ -1,8 +1,8 @@
 ---
 anchors:
 - src/tools/section_coverage.rs#SectionCoverage sha256:4d3449b7445f4b7ff159d230d61c557ffd1bcce1a779b05dcd7f2a910a539e1b
-- src/tools/file_summary/file_summary.rs#resolve_section_range sha256:f0b7d73c71119c0c20baf5d1f129595f4ef5e66cd71f3d3827ed89db183cd8a3
-- src/tools/markdown/edit_markdown.rs#perform_section_edit sha256:a04b3786b9b947e80f5953b3424cc5beb88ff55efdb1d3647e65f1e5d71f21d9
+- src/markdown/headings.rs#resolve_section_range sha256:f0b7d73c71119c0c20baf5d1f129595f4ef5e66cd71f3d3827ed89db183cd8a3
+- src/markdown/section_edit.rs#perform_section_edit sha256:a04b3786b9b947e80f5953b3424cc5beb88ff55efdb1d3647e65f1e5d71f21d9
 ---
 
 # Document Section Editing — Design Spec
