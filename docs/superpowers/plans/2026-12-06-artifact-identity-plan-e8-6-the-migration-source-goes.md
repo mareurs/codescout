@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/plans/2026-11-30-artifact-identity-plan-e8-roadmap-the-old-catalog-is-deleted.md` (row E8-6; rulings R2, R4; § Migration census, which records that the migration run is done for every git repository). ADR `docs/boxes/knowledge/adr/2026-11-24-the-artifact-identity-series-ends-on-the-derived-index-alone.md`.
 
+**Read first:** `codescout box runtime/context-migration list --kind lesson` (the migration box's open lessons).
+
 ## Global Constraints
 
 - Work in worktree `../codescout-wt/e8-6`, branch `e8-6`, from `experiments`. Merge only on the operator's word.
@@ -135,6 +137,8 @@
 - Modify: `CHANGELOG.md` (one bullet: `codescout cutover`, `codescout derive-shadow` and `doctor fix=export_augmentations` are gone; `trackers apply` no longer reads an old catalog)
 - Modify: `.codescout/memories/artifact-identity-state.md` (STATE paragraph for E8-6; then refresh its anchors file)
 - Box: Ruling F for every live anchor that named a deleted file (`codescout box <box> check` per box)
+- Box `runtime/context-migration`: each open lesson whose rule exists only because of `cutover` or the old catalog loses its tool. Close it `done` or `dropped` with a one-line reason, or promote the part that still holds for any per-checkout migration (`2026-12-06-a-session-in-a-linked-worktree-writes-catalog-state-under` and `2026-12-06-before-an-export-check-the-branch-against-its-upstream-and` are the known candidates). At least: `2026-12-06-cutover-export-cites-a-bare-id-to-the-one-ledger-that`, `2026-12-06-cutover-build-refuses-again-whenever-a-commit-after-the`, `2026-11-28-cutover-export-rewrites-relative-links-to-wikilinks-in`, `2026-11-25-doc-move-keeps-the-old-catalog-row-until-a-reindex-and-the`; read the rest of the list for others.
+- Box `quality/bugs`: close `2026-12-05-cutover-export-rewrites-a-bare-token-to-the-repository-s` `fixed`, reason: repairs done (eduplanner-ui `535d5149`, backend-kotlin `e39f54667`, claude-plugins `1256b74e`) and the export code is deleted.
 - Check: `codescout audit-doc-refs --no-emit-tracker --fail-on high --baseline scripts/audit-doc-refs-baseline.txt` exits 0; regenerate the baseline only if the new findings are links to deleted pages from history files.
 
 - [ ] **Step 1:** Edit the files and anchors. Each `box check` clean.
