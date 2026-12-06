@@ -219,15 +219,9 @@ pub(crate) struct ReadTarget {
     pub old_id: String,
 }
 
-/// Where a read that a key field names is served from ([`resolve_for_read`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ReadResolution {
-    /// A document of this checkout's derived index.
-    Checkout(ReadTarget),
-}
-
-/// Resolve the text of the key field `field` for a read over `fresh`, the derived index of
-/// `project`'s checkout ([`derived_checkout`](super::derived_checkout) is `Some(project)`).
+/// Resolve the text of the key field `field` to a [`ReadTarget`], a document of `fresh`, the
+/// derived index of `project`'s checkout ([`derived_checkout`](super::derived_checkout) is
+/// `Some(project)`).
 ///
 /// [`classify`] first, with its refusals (a 16-hex id among them). Then a key reads the index's
 /// documents with that key: one resolves; several are refused naming each path; none is refused
@@ -243,7 +237,7 @@ pub(crate) fn resolve_for_read(
     fresh: &Fresh,
     field: &str,
     text: &str,
-) -> Result<ReadResolution> {
+) -> Result<ReadTarget> {
     let reference = classify(field, text)?;
     read_by_reference(project, fresh, &reference).map_err(|e| name_the_field(field, e))
 }
@@ -253,7 +247,7 @@ fn read_by_reference(
     project: &CurrentProject,
     fresh: &Fresh,
     reference: &Reference,
-) -> Result<ReadResolution> {
+) -> Result<ReadTarget> {
     let Reference::File { repo, key } = reference else {
         return Err(anyhow::anyhow!(
             "internal: classify passes only a whole-document reference"
@@ -267,10 +261,10 @@ fn read_by_reference(
     }
     let paths = query::documents_with_key(&fresh.conn, key.as_str())?;
     match paths.as_slice() {
-        [rel_path] => Ok(ReadResolution::Checkout(ReadTarget {
+        [rel_path] => Ok(ReadTarget {
             old_id: old_id_for(project, rel_path),
             rel_path: rel_path.clone(),
-        })),
+        }),
         [] if !query::skipped_with_key(&fresh.conn, key.as_str())?.is_empty() => {
             Err(refused(format!(
                 "the key `{key}` {NOT_IN_INDEX}: {}",
@@ -1103,7 +1097,7 @@ mod tests {
         ctx: &ToolContext,
         fresh: &crate::librarian::derived::reader::Fresh,
         text: &str,
-    ) -> Result<ReadResolution> {
+    ) -> Result<ReadTarget> {
         let project = ctx.current_project.as_deref().unwrap();
         resolve_for_read(project, fresh, "id", text)
     }
@@ -1120,11 +1114,11 @@ mod tests {
             .message
     }
 
-    fn in_checkout(rel: &str, old_id: &str) -> ReadResolution {
-        ReadResolution::Checkout(ReadTarget {
+    fn in_checkout(rel: &str, old_id: &str) -> ReadTarget {
+        ReadTarget {
             rel_path: rel.to_string(),
             old_id: old_id.to_string(),
-        })
+        }
     }
 
     fn fresh_of(root: &Path) -> crate::librarian::derived::reader::Fresh {

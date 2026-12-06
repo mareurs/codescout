@@ -13,7 +13,7 @@ use anyhow::Result;
 use serde_json::{json, Value};
 
 use super::derived_read::{DocNames, NodeNames};
-use super::doc_ref::{resolve_for_read, ReadResolution};
+use super::doc_ref::resolve_for_read;
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::query::{self, EdgeRecord, EventRecord};
@@ -151,7 +151,7 @@ pub(super) async fn subject(
 ) -> Result<Derived> {
     let project = super::derived_checkout_for_read(ctx)?;
     let fresh = read_fresh(project, Ok).await?;
-    let ReadResolution::Checkout(target) = resolve_for_read(project, &fresh, "id", id)?;
+    let target = resolve_for_read(project, &fresh, "id", id)?;
     let Some(document) = query::document_at(&fresh.conn, &target.rel_path)? else {
         anyhow::bail!(
             "internal: the read target `{}` is not a document of the derived index",

@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
-use super::doc_ref::{classify, resolve_for_read, ReadResolution};
+use super::doc_ref::{classify, resolve_for_read};
 use super::get_derived::read_fresh;
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::current_project::CurrentProject;
@@ -130,9 +130,8 @@ pub(crate) fn resolve_in(
     text: &str,
 ) -> Result<WriteTarget> {
     let reference = classify(field, text)?;
-    let resolution = resolve_for_read(project, fresh, field, text)
+    let target = resolve_for_read(project, fresh, field, text)
         .map_err(|e| name_a_deleted_document(field, &reference, fresh, e))?;
-    let ReadResolution::Checkout(target) = resolution;
     let Some(row) = query::document_at(&fresh.conn, &target.rel_path)? else {
         anyhow::bail!(
             "internal: the write target `{}` is not a document of the derived index",

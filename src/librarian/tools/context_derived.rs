@@ -21,7 +21,7 @@ use crate::librarian::derived::query::{self, AugmentationShape, DocumentRow};
 use crate::librarian::derived::reader::Fresh;
 use crate::librarian::filter::FilterNode;
 use crate::librarian::read_door::ReadDoor;
-use crate::librarian::tools::doc_ref::{old_ids, resolve_for_read, ReadResolution};
+use crate::librarian::tools::doc_ref::{old_ids, resolve_for_read};
 use crate::librarian::tools::find_derived::{
     derived_page, derived_page_scoped, mark_partial, mark_skipped_members, ArchivedCount,
     FanoutNotes,
@@ -123,8 +123,7 @@ pub(super) async fn call(
             return Ok(v);
         }
         let ids = old_ids(project);
-        let ReadResolution::Checkout(target) =
-            resolve_for_read(project, &fresh, "anchor_id", anchor)?;
+        let target = resolve_for_read(project, &fresh, "anchor_id", anchor)?;
         let mut paths: Vec<String> = vec![target.rel_path.clone()];
         let (outgoing, _) = query::edges_from(&fresh.conn, &target.rel_path)?;
         for edge in outgoing {

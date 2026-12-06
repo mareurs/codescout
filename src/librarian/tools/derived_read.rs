@@ -9,7 +9,7 @@
 use anyhow::Result;
 use rusqlite::Connection;
 
-use super::doc_ref::{old_id_for, old_ids, resolve_for_read, OldIds, ReadResolution, ReadTarget};
+use super::doc_ref::{old_id_for, old_ids, resolve_for_read, OldIds, ReadTarget};
 use super::get_derived::{read_fresh, refuse_unless_recoverable};
 use super::ToolContext;
 use crate::librarian::derived::build::NAME_COMMITTED;
@@ -36,7 +36,7 @@ pub(super) async fn with_subject<T: Send + 'static>(
 ) -> Result<T> {
     let project = super::derived_checkout_for_read(ctx)?;
     let fresh = read_fresh(project, Ok).await?;
-    let ReadResolution::Checkout(target) = resolve_for_read(project, &fresh, "id", id)?;
+    let target = resolve_for_read(project, &fresh, "id", id)?;
     let ids = old_ids(project);
     tokio::task::spawn_blocking(move || read(&fresh, &target, &ids))
         .await
