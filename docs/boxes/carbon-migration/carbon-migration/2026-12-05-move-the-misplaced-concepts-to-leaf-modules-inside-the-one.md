@@ -34,7 +34,8 @@ status_since: 2026-12-05
 **Progress:**
 - Step 1 landed 2026-12-05 in `74e0df1a6`: `src/error.rs` holds `Guidance`, `RecoverableError` and `RefusalKind`, verbatim, with no edge out; no re-export stays in `tools`. Edges into `tools`, before -> after: `retrieval` 9 -> 0, `lsp` 1 -> 0, `symbol` 2 -> 1 (`ToolContext`), `memory` 11 -> 3, `usage` 8 -> 2, `librarian` 45 -> 35.
 - Step 2 landed 2026-12-06 in `5922ec9ce` (with `95f5c15de`, which deleted the old `frontmatter.rs` the first commit left behind): `crate::markdown` holds `headings` (heading parsing and section ranges, byte-identical), `section_edit` (the heading-addressed edit engine) and `frontmatter`. `tools` keeps the `edit_file` markdown tool, the file summaries and the JSON/TOML/YAML extraction. `markdown` imports only `crate::error` and `crate::util::markdown_fence`. Edges into `tools`: `librarian` 35 -> 23, `memory` 3 -> 0, `cli` 13 -> 7.
-- Steps 3-4 (`SymbolInfo`, the librarian adapter) are open.
+- Step 3 landed 2026-12-06 in `5cf5094b9`: `SymbolInfo` and `SymbolKind` live in the leaf `crate::symbol_model`, verbatim; the `From<lsp_types::SymbolKind>` conversion stays in `lsp`. `ast` imports only `symbol_model` from the crate. Not `crate::symbol`: `symbol` imports `ast` 14 times, so that home would make a cycle.
+- Step 4 (the librarian adapter) is open.
 
 **Unanchored:** a plan of module moves; each landed step names its commit above.
 
