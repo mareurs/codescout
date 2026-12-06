@@ -340,6 +340,22 @@ async fn a_note_on_a_collection_index_is_refused_and_writes_nothing() {
     assert_eq!(read(&root.join(INDEX)), INDEX_TEXT);
 }
 
+/// A note whose payload has no string `text` is refused with `note.text required`, and the
+/// document keeps its bytes.
+// mutation: accept a note whose `text` is not a string, or write the section before the payload
+// check.
+#[tokio::test]
+async fn a_note_without_a_string_text_is_refused_and_writes_nothing() {
+    let (_tmp, root, ctx) = derived(&[(NOTES, NOTES_TEXT)]);
+
+    for payload in [json!({}), json!({"text": 5})] {
+        let msg = refusal(event(&ctx, "notes", json!({"kind": "note", "payload": payload})).await);
+
+        assert!(msg.contains("note.text required"), "{payload}: {msg}");
+        assert_eq!(read(&root.join(NOTES)), NOTES_TEXT, "{payload}");
+    }
+}
+
 /// A document whose frontmatter does not parse is not a home: the note is refused, as a recoverable
 /// refusal that names the document, the reason and the fix, and nothing is written.
 #[tokio::test]

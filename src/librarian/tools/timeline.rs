@@ -264,6 +264,27 @@ mod derived_tests {
         assert!(full.get("truncated_hint").is_none());
     }
 
+    // mutation: ignore `kinds`, or match it as a prefix, or error on an unknown kind.
+    #[tokio::test]
+    async fn event_list_kinds_keeps_only_those_kinds_newest_first() {
+        let (_tmp, _root, ctx) = checkout(&[
+            event("p", "note", 0),
+            event("c", "decision", 1),
+            event("n", "note", 2),
+        ]);
+
+        let only = |kinds: Value| json!({"id": "notes", "kinds": kinds});
+        assert_eq!(ids(&listed(&ctx, only(json!(["note"]))).await), ["n", "p"]);
+        assert_eq!(ids(&listed(&ctx, only(json!(["decision"]))).await), ["c"]);
+        assert_eq!(
+            ids(&listed(&ctx, only(json!(["decision", "note"]))).await),
+            ["n", "c", "p"]
+        );
+        let none = listed(&ctx, only(json!(["bogus"]))).await;
+        assert!(ids(&none).is_empty(), "{none}");
+        assert_eq!(none["count"], 0, "{none}");
+    }
+
     // mutation: apply `since` after the page is cut (the old order): the first call below would
     // report `truncated` true for the two events that match.
     #[tokio::test]
