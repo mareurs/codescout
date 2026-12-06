@@ -11,6 +11,9 @@
 -- applies (it registers `vec0`; the `codescout` binary it runs never does). The in-crate
 -- `OldFixture` opens its database without `vec0` and applies this file alone.
 --
+-- Also left out: `sqlite_sequence` (SQLite makes it with the first AUTOINCREMENT table) and the
+-- v1 vec0 table `artifact_vec` with its trigger, which schema v13 dropped from a migrated file.
+--
 -- No code migrates to or from it. `librarian::old_fixture::OldFixture` and `tests/cli_cutover.rs`
 -- apply it to build an old catalog; the readers of an old catalog (`derived::old_catalog`,
 -- `cutover::old_rows`, `doctor fix=export_augmentations`) are tested against it. It dies with

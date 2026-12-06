@@ -300,12 +300,6 @@ The archetypes `failure_table`, `audit_issues`, `task_list` and `constitution` g
   before exploring; route lookups by what you already know; verify at the bytes)
   that arrives with the first `workspace(action="activate")` of a session rather
   than waiting to be asked for.
-- **`[ignored_paths] force_include` in `.codescout/project.toml`.** A list of
-  globs the librarian indexer walks even though the repo's ignore files exclude
-  them — for a `docs/trackers/` tracked only on a local branch. The
-  supplemental walk is scoped to each glob's literal directory prefix rather
-  than re-walking the repo with ignores disabled, and is best-effort: an absent
-  or unparseable config resolves to no force-includes, never an error.
 - **`librarian(action="reindex", reembed=true)`.** Content that had not changed
   was previously never re-embedded, so enabling embeddings or switching
   model/backend left the corpus silently un-vectorized. `reembed` requeues it,

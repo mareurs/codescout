@@ -384,7 +384,7 @@ it's about beyond whatever's typed in prose.
    re-derived on every edit.
 
 **Implementation sketch:**
-- New `src/librarian/catalog/code_refs.rs` + schema addition to `schema.sql`
+- New `code_refs` table in the derived index (`src/librarian/derived/schema.rs`)
 - Extend `src/librarian/tools/link_scan/` (or add a sibling module) to call
   `audit_doc_refs`'s extraction layer and write `code_refs` rows alongside/instead of
   `cites` edges

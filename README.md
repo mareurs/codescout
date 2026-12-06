@@ -27,7 +27,7 @@ Works with Claude Code, GitHub Copilot, Cursor, and any MCP-capable agent.
 | Agent reads full files to find one function | Navigates by symbol name — zero file reads |
 | `grep` returns noise (comments, strings, docs) | `references` returns exact call sites |
 | Context burns on navigation overhead | Token-efficient by design |
-| State lost between sessions | Persistent memory + artifact catalog across sessions |
+| State lost between sessions | Persistent memory + a per-checkout artifact index across sessions |
 | Re-reads same modules from different entry points | Symbol index built once, queried instantly |
 
 ## Quick Start
@@ -111,11 +111,10 @@ sprint roadmaps — written once, maintained across sessions.
 **Embedded by default.** No separate server to install. Opt out with
 `LIBRARIAN_ENABLED=0` for a leaner tool surface.
 
-**Worktrees, catalog hygiene, and derived citation graphs.** A session running
-from a git worktree writes the worktree's own files, and git merges them. A row whose file disappears is stamped
-rather than dropped — hidden from `find` past a grace window, restored if the
-file returns, with `doctor` repair modes for the move case (`rehome`) and the
-genuinely-dead case (`prune_missing`). Citations are derived rather than
+**Worktrees and derived citation graphs.** A session running
+from a git worktree writes the worktree's own files, and git merges them. Each
+checkout builds its own index from its files, so a moved or deleted file needs
+no repair step. Citations are derived rather than
 declared: write `F-3` in prose and `librarian(action="link_scan")` materializes
 the edge, ambiguous tokens reported instead of guessed.
 
