@@ -33,4 +33,8 @@ status_since: 2026-12-06
 
 ## Closed
 
-Repairs done (`eduplanner-ui:535d5149`, `backend-kotlin:e39f54667`, `claude-plugins:1256b74e`), and the export code is deleted on branch e8-6 (`d61a68179`).
+The cause is gone: the export code is deleted on branch e8-6 (`d61a68179`), so no new wrong rewrite can be made. The wrong citations already committed stay until each repository is read. Repaired: `eduplanner-ui:535d5149`, `backend-kotlin:e39f54667`, `claude-plugins:1256b74e`.
+
+**Audit, MRV-poc and ha (2026-12-06, every rewrite read).** MRV-poc: 151 of 151 right (recon and hygiene ids, the `claude` Iron Laws, the evidence-agent F-n, `SPF-14`, `Q-14`; `MA-83` cites the tracker section that the repository already cites by hand for the same snapshot). ha: 90 of 91 right; the one wrong row, a plan that named `HA-33` as the next free id before the tracker had one, is restored in `ha:2c5d91d`. These two repositories use prefixes that only one ledger defines and no archived log reuses, which is why they read clean where eduplanner-ui did not.
+
+**Not audited:** ie-pal-engine (638, with that repository's session as an optional task), lang-pal-engine (61) and the repositories under 25. Wrong citations there look like valid links, so no build reports them.
