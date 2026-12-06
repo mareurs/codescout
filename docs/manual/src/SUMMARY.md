@@ -59,7 +59,6 @@
   - [Augmentation: params_schema](concepts/augmentation-params-schema.md)
   - [Doctor Health](concepts/catalog-gc.md)
   - [Entry Citations](concepts/entry-citations.md)
-  - [Artifact Cutover](concepts/artifact-cutover.md)
   - [link_scan](concepts/link-scan.md)
   - [Statement Validity](concepts/statement-validity.md)
   - [Constitution](concepts/constitution-trackers.md)

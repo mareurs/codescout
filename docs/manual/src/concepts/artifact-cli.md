@@ -60,8 +60,7 @@ and new records are added with `codescout box <key> add`.
 
 `link` and `event create` write to the document and to nothing else, in a repository that
 has opted in to the derived index; in one that has not they are refused, with the line to commit
-to `.gitignore` ([Artifact Cutover](artifact-cutover.md#writing-through-the-derived-index) says
-what a write does there). A failed text write is an error that records nothing.
+to `.gitignore` (`/.codescout/derived.db*`). A failed text write is an error that records nothing.
 
 A link adds one relation line to the source document, under a `## Relations`
 heading at the end of the body:
