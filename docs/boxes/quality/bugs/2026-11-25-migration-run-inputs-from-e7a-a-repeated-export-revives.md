@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: wontfix
 title: 'Migration-run inputs from E7a: a repeated export revives facts and a second plan misreads 237 written citations'
 anchors:
 - src/cli/cutover.rs sha256:12efa54424660a7ff2c9d2d8d6f6b2c0068d901b32f7ef0ca1d8d1fb08391dcc
+closed: 2026-12-06
 created: 2026-11-25
 entry_kind: bug
 log:
 - '2026-11-25 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
-status_since: 2026-11-25
+- '2026-12-06 open -> wontfix codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
+status_since: 2026-12-06
 ---
 
 ## Summary
@@ -30,3 +32,7 @@ Not done. The plan for the migration run must either make `export` refuse or ski
 Write the migration-run plan after E7e. Reproduce (1) on a scratch clone first: `export`, edit a fact, `export` again, diff.
 
 unverified: an earlier review said an argument of `rewrite_block` at `src/librarian/cutover/plan.rs:619` is dead (it is passed `&now`); not re-read after the fix rounds. Check it before removing anything.
+
+## Closed
+
+The migration run is done (O2, 2026-12-05) and `cutover plan` and `cutover export` are deleted on branch e8-6 (`d61a68179`), so no second export or plan can run.

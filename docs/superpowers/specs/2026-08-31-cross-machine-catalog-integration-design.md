@@ -12,9 +12,8 @@ tags:
   - durability
 topic: cross-machine catalog integration
 anchors:
-- src/librarian/augmentation_sidecar.rs#AugmentationSidecar sha256:9c177366323207c65c57f59026c436e849cb82b3683bc75ae23620ca829f36d8
-- src/librarian/tools/doctor/population.rs#key_violations sha256:4a21915efba9980e0556fe3d68a3695127a06eff8eafd067fb75d229191d8fd1
-- src/librarian/tools/doctor.rs#export_augmentation_sidecars sha256:4c6aeb0a5fce24761d95888921a5ef7dbadc275c3990809fd647da5a7af95622
+- src/librarian/augmentation_sidecar.rs#AugmentationSidecar sha256:c0ad38933cf42f1c3b261d2fd7f1ab9d5dee27ce6efb54eeab41e224ee833599
+- src/librarian/tools/doctor/population.rs#key_violations sha256:dac5daef49962d6a34eca89a8bf4ed4233eec81073c0722065cc0b2c5b3ee616
 ---
 
 # Cross-Machine Catalog Integration

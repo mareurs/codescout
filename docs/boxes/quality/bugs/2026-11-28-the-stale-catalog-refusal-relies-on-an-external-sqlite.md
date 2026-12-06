@@ -1,16 +1,18 @@
 ---
 kind: entry
-status: landed
+status: wontfix
 title: The stale catalog refusal relies on an external SQLite parser
 anchors:
 - src/librarian/derived/old_catalog.rs sha256:aa5b36880bbdd39c5d636514802f17c1d2dbc94cb3555a49b8605b06b4788b84
+closed: 2026-12-06
 created: 2026-11-28
 entry_kind: bug
 log:
 - '2026-11-28 open created codescout:anonymous'
 - '2026-11-28 open -> landed codescout:anonymous'
+- '2026-12-06 landed -> wontfix codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
 severity: medium
-status_since: 2026-11-28
+status_since: 2026-12-06
 ---
 
 ## Summary
@@ -41,3 +43,7 @@ Verify with the reported Windows catalog. A non-empty rollback journal still req
 
 - **SHA:** `1668e3b278cd17ef3191b0e676c012a2b5b305cb` (`bug/copilot-cli-handshake-and-migration-frictions`)
 - **patch-id:** `6bbc666500f316d98ecb86aa482bb9df30d65434`
+
+## Closed
+
+The fix landed in `1668e3b27` but was never confirmed on the original catalog; `derived/old_catalog.rs` and `cutover` are deleted on branch e8-6 (`d61a68179`), so no command opens an old catalog any more.

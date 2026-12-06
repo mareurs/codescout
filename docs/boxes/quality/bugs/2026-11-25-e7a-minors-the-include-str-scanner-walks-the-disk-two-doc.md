@@ -3,12 +3,13 @@ kind: entry
 status: open
 title: 'E7a minors: the include_str! scanner walks the disk, two doc comments are stale, the cold scan costs 208 ms'
 anchors:
-- src/librarian/cutover/code_refs.rs sha256:4f79e1fa2d62e62abb87fccb175eef0d44fbae16bdf204eb2cb518681e763f26
+- src/librarian/code_refs.rs#collect_include_str_paths sha256:a0da89495d45df86dad79c4653c47a947470357b38c3fbba7dadd1baf8e4ff57
 created: 2026-11-25
 entry_kind: bug
 log:
 - '2026-11-25 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
-status_since: 2026-11-25
+- '2026-12-06 open confirmed codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
+status_since: 2026-12-06
 ---
 
 ## Summary
@@ -36,3 +37,7 @@ Plan E7c-1 (branch `feat/e7b2-params-refusal-20261125`) removed the contained ol
 Settled: item 2 (neither comment exists: `event_create_derived.rs` and `event_create.rs` hold no `old arm` or `single_writer_target` text) and item 4 (`a_document_that_is_not_single_writer_keeps_its_file_and_stays_fresh` is deleted with the arm).
 
 Left: item 1 (`collect_include_str_paths`, `src/librarian/cutover/code_refs.rs:249`, still walks the disk, and its parser is still repeated in `tests/packaged_includes.rs`) and item 3 (the cold `include_str!` scan on each `codescout doc event create`; not re-measured).
+
+## Reaffirmed
+
+2026-12-06: Item 1 still holds: `code_refs.rs` moved to `src/librarian/code_refs.rs` on branch e8-6 (`79c3eb287`), and `collect_include_str_paths` still walks the disk with `std::fs::read_dir`. The anchor follows the move. Item 3 was not re-measured.
