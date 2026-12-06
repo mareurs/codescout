@@ -12,7 +12,6 @@
 //! prints one line that names the reason and no absolute path.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
@@ -23,15 +22,10 @@ use serde::Serialize;
 
 use crate::cli::boxes::migrate::refusal_text;
 use crate::cli::boxes::reserved_words;
-use crate::cli::cutover::{load_and_plan, CommonArgs};
 use crate::cli::write_lock::{lock_root_for, take_at};
-use crate::librarian::augmentation_sidecar::rel_path_for;
 use crate::librarian::code_refs::{CodeRefs, AUDIT_DIR, DATA_EXTENSIONS, LINK_MODE};
 use crate::librarian::current_project::lookup_git_root;
-use crate::librarian::cutover::plan::{Class as CutoverClass, Status as CutoverStatus};
 use crate::librarian::derived::build::key_space_from_commit;
-use crate::librarian::derived::diff::NoOldRowsUnderRoot;
-use crate::librarian::derived::old_catalog::resolve_old_catalog;
 use crate::librarian::derived::scan::{blob_text, open_commit, scan_commit, Skip};
 use crate::librarian::frontmatter;
 use crate::librarian::identity::key::key_of;
@@ -104,12 +98,13 @@ pub enum TrackersAction {
         /// Project root override (defaults to cwd).
         #[arg(long)]
         project: Option<PathBuf>,
-        /// This repository never had an old catalog: run without the catalog-facts check when
-        /// this machine has no old catalog.
-        #[arg(long = "no-old-catalog")]
+        /// Accepted and ignored: apply reads no old catalog. Kept because older copies of the
+        /// migrating-trackers skill pass it.
+        #[arg(long = "no-old-catalog", hide = true)]
         no_old_catalog: bool,
-        /// Also read old catalog rows under this absolute checkout path. Repeat for other spellings.
-        #[arg(long, value_name = "PATH")]
+        /// Accepted and ignored, as often as given: apply reads no old catalog. Kept because
+        /// older copies of the migrating-trackers skill pass it.
+        #[arg(long = "old-root", value_name = "PATH", hide = true)]
         old_root: Vec<PathBuf>,
         /// Print the result as one JSON object.
         #[arg(long)]
@@ -173,15 +168,12 @@ pub async fn evaluate(args: &TrackersArgs, cwd: &Path) -> Outcome {
         TrackersAction::Apply {
             mapping,
             project,
-            no_old_catalog,
-            old_root,
             json,
+            ..
         } => {
             let request = ApplyRequest {
                 mapping,
                 project: project.as_deref(),
-                no_old_catalog: *no_old_catalog,
-                old_root,
                 json: *json,
             };
             apply_outcome(&request, cwd, &ApplyEnv::from_machine()).await
@@ -671,15 +663,11 @@ fn did_not_run(json: bool, reason: &str) -> Outcome {
 struct ApplyRequest<'a> {
     mapping: &'a Path,
     project: Option<&'a Path>,
-    no_old_catalog: bool,
-    old_root: &'a [PathBuf],
     json: bool,
 }
 
 /// What `apply` takes from the machine, so that a test can set it.
 struct ApplyEnv {
-    librarian_db: Option<OsString>,
-    data_dir: Option<PathBuf>,
     /// The later of the local date and the UTC date (plan P-R6).
     now: NaiveDate,
     lock_wait: Duration,
@@ -690,8 +678,6 @@ impl ApplyEnv {
         let local = chrono::Local::now().date_naive();
         let utc = chrono::Utc::now().date_naive();
         ApplyEnv {
-            librarian_db: std::env::var_os("LIBRARIAN_DB"),
-            data_dir: dirs::data_local_dir(),
             now: local.max(utc),
             lock_wait: LOCK_WAIT,
         }
@@ -700,19 +686,6 @@ impl ApplyEnv {
 
 /// How long `apply` waits for the project write lock before it stops (plan Task 9).
 const LOCK_WAIT: Duration = Duration::from_secs(10);
-
-/// The refusal when this machine has no old catalog and `--no-old-catalog` is not given.
-const NO_OLD_CATALOG: &str = "No old catalog is on this machine: LIBRARIAN_DB names no file, \
-     and the local data directory has no librarian/catalog.db. So apply cannot make sure that \
-     the catalog facts of the sources are in files. If this repository never had an old \
-     catalog, run this again with --no-old-catalog.";
-
-/// The refusal when the old catalog holds rows only for other repositories and
-/// `--no-old-catalog` is not given.
-const NO_OLD_ROWS: &str = "The old catalog on this machine has no rows for this repository. So \
-     apply cannot make sure that the catalog facts of the sources are in files. If they are \
-     stored under another spelling of the checkout, pass --old-root <absolute path>. If this \
-     repository never had rows in the old catalog, run this again with --no-old-catalog.";
 
 /// The refusal for a shallow clone (spec § Dates).
 const SHALLOW: &str = "this clone is shallow, so blame dates would be wrong. Run git fetch \
@@ -810,9 +783,7 @@ async fn apply_run(req: &ApplyRequest<'_>, cwd: &Path, env: &ApplyEnv) -> Result
     let head = read_head(&repo, &commit, &mapping, &work.untracked)?;
     let mut reasons = mapping_problems(&mapping, &head.inventory);
 
-    // 3. Preconditions (a) catalog facts, (b) readers, (d) not shallow.
-    let catalog = catalog_facts(&head, &start, cwd, env, req)?;
-    reasons.extend(catalog.refusals);
+    // 3. Preconditions (b) readers, (d) not shallow.
     reasons.extend(readers(&mapping, &head.inventory));
     if is_shallow(&repo) {
         reasons.push(SHALLOW.to_string());
@@ -820,7 +791,7 @@ async fn apply_run(req: &ApplyRequest<'_>, cwd: &Path, env: &ApplyEnv) -> Result
     }
 
     // 4-5. The plan from HEAD and its problems.
-    let mut plan = match plan_from_head(&repo, &commit, &git_root, &mapping, &head, env.now) {
+    let plan = match plan_from_head(&repo, &commit, &git_root, &mapping, &head, env.now) {
         Ok(plan) => plan,
         Err(Stop::Refused(more)) => {
             reasons.extend(more);
@@ -829,8 +800,6 @@ async fn apply_run(req: &ApplyRequest<'_>, cwd: &Path, env: &ApplyEnv) -> Result
         Err(stop) => return Err(stop),
     };
     reasons.extend(plan.problems.iter().cloned());
-    // The catalog facts the delete of a source drops are review material (fix I-3).
-    plan.review.dropped.extend(catalog.dropped);
 
     // 3(c) needs the plan's paths, and step 6 decides each path before anything is written.
     let dirty = dirty_paths(&git_root, &work.changed, &plan);
@@ -1212,109 +1181,6 @@ fn first_heading_token(text: &str) -> Option<String> {
         .map(|(token, _)| token)
 }
 
-/// What precondition (a) found: the refusals, and the catalog facts the delete drops.
-#[derive(Default)]
-struct CatalogCheck {
-    refusals: Vec<String>,
-    /// One line per cutover item (`Skipped` or `Unrecoverable`) of a source or its sidecar: a
-    /// fact no file will hold, which the delete of the source drops. Goes to `review.dropped`.
-    dropped: Vec<String>,
-}
-
-/// Precondition (a): the identity cutover has nothing left to do for a source or its sidecar: a
-/// cutover plan of HEAD writes neither and moves no item of either (spec § Preconditions, plan
-/// P-R4). A plan that still rewrites an old citation form in a source refuses too: the
-/// cutover has not run there. A `Skipped` or `Unrecoverable` item of a source or its sidecar
-/// does not refuse; it is listed in `dropped`. With no old catalog on this machine, or one
-/// whose rows all lie under other repositories, it is a refusal unless `no_old_catalog`; when a
-/// catalog has rows for this repository the check runs whatever the flag says.
-fn catalog_facts(
-    head: &HeadView,
-    start: &Path,
-    cwd: &Path,
-    env: &ApplyEnv,
-    req: &ApplyRequest<'_>,
-) -> Result<CatalogCheck, Stop> {
-    let none = |refusal: &str| CatalogCheck {
-        refusals: if req.no_old_catalog {
-            Vec::new()
-        } else {
-            vec![refusal.to_string()]
-        },
-        dropped: Vec::new(),
-    };
-    let found = resolve_old_catalog(None, env.librarian_db.clone(), env.data_dir.clone())
-        .filter(|path| std::fs::metadata(path).is_ok());
-    if found.is_none() {
-        return Ok(none(NO_OLD_CATALOG));
-    }
-    let args = CommonArgs {
-        project: Some(start.to_path_buf()),
-        old_db: None,
-        old_root: req.old_root.to_vec(),
-        json: false,
-    };
-    let loaded = match load_and_plan(&args, cwd, env.librarian_db.clone(), env.data_dir.clone()) {
-        Ok(loaded) => loaded,
-        // Rows only for other repositories: for this repository that is no old catalog.
-        Err(e) if e.downcast_ref::<NoOldRowsUnderRoot>().is_some() => {
-            return Ok(none(NO_OLD_ROWS));
-        }
-        Err(e) => return Err(e.into()),
-    };
-    let mut watched: BTreeSet<String> = BTreeSet::new();
-    for s in &head.sources {
-        watched.insert(s.path.clone());
-        watched.insert(rel_path_for(Path::new(""), Path::new(&s.path)));
-    }
-    let mut hit: BTreeSet<String> = BTreeSet::new();
-    for (path, change) in &loaded.plan.files {
-        for p in std::iter::once(path).chain(change.renamed_from.as_ref()) {
-            if watched.contains(p) {
-                hit.insert(p.clone());
-            }
-        }
-    }
-    let mut dropped = Vec::new();
-    for item in &loaded.plan.items {
-        let Some(p) = item.path.as_ref().filter(|p| watched.contains(*p)) else {
-            continue;
-        };
-        match item.status {
-            CutoverStatus::Moved => {
-                hit.insert(p.clone());
-            }
-            CutoverStatus::Skipped | CutoverStatus::Unrecoverable => {
-                let what = match (item.class, &item.detail) {
-                    (CutoverClass::Event, Some(kind)) => format!("{kind} event"),
-                    (class, _) => format!("{} item", class.label().replace('_', " ")),
-                };
-                let article = if what.starts_with(['a', 'e', 'i', 'o', 'u']) {
-                    "an"
-                } else {
-                    "a"
-                };
-                dropped.push(format!(
-                    "{article} {what} on {p} is not carried ({})",
-                    item.reason
-                ));
-            }
-            CutoverStatus::AlreadyExported => {}
-        }
-    }
-    let refusals = hit
-        .into_iter()
-        .map(|p| {
-            format!(
-                "{p}: the identity cutover still has catalog facts or old citation forms to move \
-                 into this file. Run codescout cutover export, commit the result, then run this \
-                 again."
-            )
-        })
-        .collect();
-    Ok(CatalogCheck { refusals, dropped })
-}
-
 /// Precondition (b): each non-markdown file that names a source and is classed `reader`.
 /// (A file with no class is a `mapping_problems` line.)
 fn readers(m: &Mapping, inv: &Inventory) -> Vec<String> {
@@ -1632,7 +1498,7 @@ fn render_applied(done: &Applied, json: bool) -> String {
 }
 
 /// The text lines that name every item of the review lists a user must see without `--json`:
-/// the dropped items (sections, catalog facts, source frontmatter keys) and the renamed keys.
+/// the dropped items (sections, source frontmatter keys) and the renamed keys.
 /// Items are joined with `; `, because an item can hold commas. Empty when both are.
 fn review_lists(r: &Review) -> String {
     let mut out = String::new();
