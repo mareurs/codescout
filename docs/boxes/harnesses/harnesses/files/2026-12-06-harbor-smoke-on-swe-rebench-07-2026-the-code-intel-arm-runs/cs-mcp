@@ -1,0 +1,13 @@
+#!/bin/sh
+# MCP entry point for codescout in a Harbor task container. The bundle is mounted read-only at
+# /opt/cs. Harbor's MCP config keeps only command and args (it drops `env`), so the environment
+# is set here.
+#   PATH: the bundle's codescout, rust-analyzer, node and pyright-langserver first.
+#   FASTEMBED_CACHE_DIR: a writable copy of the bundled model (the hub cache takes a lock file
+#     in its directory, which a read-only mount refuses).
+B=/opt/cs
+export PATH="$B/bin:$PATH"
+cache=/tmp/cs-fastembed
+[ -d "$cache" ] || cp -a "$B/fastembed" "$cache"
+export FASTEMBED_CACHE_DIR="$cache"
+exec "$B/bin/codescout" "$@"
