@@ -35,14 +35,12 @@ whole call.
 ## Where state lives (and what is *not* in the repo)
 
 Each opted-in checkout's derived index and vectors sidecar sit under its `.codescout/`, are
-gitignored, and are rebuilt from the committed files. The old machine-local catalog,
-`librarian/catalog.db` under the platform data directory or wherever `LIBRARIAN_DB` points, is
-read by `librarian(action="doctor", fix="export_augmentations")`.
+gitignored, and are rebuilt from the committed files.
 
 | State | Source of truth | Rebuilt from disk? |
 |---|---|---|
 | Documents (frontmatter, body text, links, events) | the `.md` file | Yes: every read refreshes the derived index from the files |
-| Augmentation **shape** (`prompt`, `params_schema`, `entry_collection`, `append_mode`, `history_cap`) | the sidecar file under `docs/augmentations/`, declared by `expects_augmentation:` and authored by hand | Yes: every use reads the committed sidecar; `librarian(action="doctor", fix="export_augmentations")` writes a missing sidecar from an augmentation the old catalog on this machine still holds |
+| Augmentation **shape** (`prompt`, `params_schema`, `entry_collection`, `append_mode`, `history_cap`) | the sidecar file under `docs/augmentations/`, declared by `expects_augmentation:` and authored by hand | Yes: every use reads the committed sidecar |
 
 - `doc(action="augment")` writes nothing: the sidecar under `docs/augmentations/` is a file you
   write and commit, and `create` refuses `augment` for the same reason.

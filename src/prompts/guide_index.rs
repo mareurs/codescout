@@ -355,7 +355,7 @@ impl GuideIndex {
     /// Corpus-wide, unlike `match_sections`, which is *told* its topic. That
     /// lets a `serves:` declaration compete with a tool's own result-based
     /// topic heuristic instead of sitting unreachable behind it: `librarian.md`
-    /// § *doctor repairs* declares `librarian.doctor`, while every `doctor` scan
+    /// § *doctor — the report's scope* declares `librarian.doctor`, while every `doctor` scan
     /// of a real checkout names tracker paths and so routes
     /// `LibrarianAdapter::relevant_guide_topic` to `tracker-conventions`.
     ///
@@ -494,10 +494,9 @@ pub static GUIDE_INDEX: std::sync::LazyLock<GuideIndex> = std::sync::LazyLock::n
 /// content, and `names_tracker_path` scans `path` inside the `violations` array,
 /// so the first tracker-path-naming doctor call of a session routes to
 /// `tracker-conventions`, deliberately. Later calls fall through to the topic
-/// whose section declares their shape, so § *doctor repairs* is reachable —
+/// whose section declares their shape, so § *doctor — the report's scope* is reachable —
 /// pinned end-to-end by
 /// `guide_hint_tests::a_declared_section_still_arrives_once_the_content_topic_is_spent`.
-/// Because the first call still routes away, the `fix=` modes stay in the schema.
 ///
 /// The declaration is worth pinning: a blank line between the heading and its
 /// `<!-- serves: -->` yields a section that parses fine, declares nothing, and
@@ -506,12 +505,14 @@ pub static GUIDE_INDEX: std::sync::LazyLock<GuideIndex> = std::sync::LazyLock::n
 /// Mutation that must kill this: change the declaration to `librarian.reindex`,
 /// or move the comment below the first blank line.
 #[test]
-fn doctor_repairs_section_declares_a_shape_a_doctor_selector_matches() {
+fn doctor_section_declares_a_shape_a_doctor_selector_matches() {
     let empty = Value::Object(Default::default());
     let matched = GUIDE_INDEX.match_sections("librarian", Some("librarian.doctor"), &empty);
     let headings: Vec<&str> = matched.iter().map(|s| s.heading.as_str()).collect();
     assert!(
-        headings.iter().any(|h| h.contains("doctor repairs")),
+        headings
+            .iter()
+            .any(|h| h.contains("doctor — the report's scope")),
         "the section must at least declare a shape a doctor selector matches. \
          matched: {headings:?}"
     );

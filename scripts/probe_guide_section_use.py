@@ -369,7 +369,7 @@ def opening_pattern(topic: str) -> "re.Pattern[str]":
 # its zeros. Each entry names what it misses.
 SECTION_SIGNATURES: dict[str, dict[str, list[tuple[str | None, list[str]]]]] = {
     # `librarian` rules, keyed at the `##` grain `current_section_bytes` splits on (a `###` child
-    # such as § doctor repairs folds into its parent's bytes and its parent's rules). Each rule
+    # such as § doctor — the report's scope folds into its parent's bytes and its parent's rules). Each rule
     # is read off the section's own text and its `serves:` declaration, and each is the
     # structural call a reader of that section would make -- never a word in a payload.
     #
@@ -418,7 +418,7 @@ SECTION_SIGNATURES: dict[str, dict[str, list[tuple[str | None, list[str]]]]] = {
             (None, ['"action": "update"', '"body"']),
             (None, ['"action": "update"', '"force"']),
         ],
-        # The reference table and § doctor repairs: any `librarian` call is a call of this table.
+        # The reference table and § doctor — the report's scope: any `librarian` call is a call of this table.
         "librarian(action=...) — Reference": [
             ("librarian", []),
         ],

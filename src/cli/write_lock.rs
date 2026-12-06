@@ -95,25 +95,12 @@ pub(crate) async fn take_at(root: &Path, timeout: Duration, command: &str) -> Re
 mod tests {
     use super::*;
     use crate::cli::audit_doc_refs::AuditArgs;
-    use crate::cli::doctor::DoctorArgs;
     use clap::Parser;
-
-    #[derive(Parser)]
-    struct DoctorCli {
-        #[command(flatten)]
-        args: DoctorArgs,
-    }
 
     #[derive(Parser)]
     struct AuditCli {
         #[command(flatten)]
         args: AuditArgs,
-    }
-
-    fn doctor(argv: &[&str]) -> DoctorArgs {
-        DoctorCli::try_parse_from(std::iter::once("doctor").chain(argv.iter().copied()))
-            .expect("the doctor argv parses")
-            .args
     }
 
     fn audit(argv: &[&str]) -> AuditArgs {
@@ -227,17 +214,27 @@ mod tests {
         );
     }
 
-    // mutation: make `doctor::takes_the_write_lock` return `true` always.
+    /// `doctor` only reads (E8-6 Ruling C), so its command takes no project write lock: the code of
+    /// `cli/doctor.rs` outside its tests names no `write_lock`.
+    // mutation: take `write_lock::take(&ctx, "doctor")` in `doctor::run` again.
     #[test]
-    fn doctor_takes_the_lock_only_with_a_fix() {
-        assert!(!crate::cli::doctor::takes_the_write_lock(&doctor(&[])));
-        assert!(!crate::cli::doctor::takes_the_write_lock(&doctor(&[
-            "--fail-on-violations"
-        ])));
-        assert!(crate::cli::doctor::takes_the_write_lock(&doctor(&[
-            "--fix",
-            "export_augmentations"
-        ])));
+    fn doctor_never_takes_the_lock() {
+        let src = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cli/doctor.rs"),
+        )
+        .unwrap();
+        let live = src
+            .split("#[cfg(test)]\nmod tests")
+            .next()
+            .expect("split yields a first part");
+        assert!(
+            live.contains("pub async fn run("),
+            "the scan reads the command's code"
+        );
+        assert!(
+            !live.contains("write_lock"),
+            "`codescout doctor` takes a lock"
+        );
     }
 
     /// `audit-doc-refs` writes no tracker, so it has no lock to take: `--no-emit-tracker` is

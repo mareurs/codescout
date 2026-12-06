@@ -214,48 +214,6 @@ impl OldFixture {
         Ok(candidate)
     }
 
-    /// The artifact row of `id`, as the old `artifact::get` read it.
-    pub(crate) fn get_artifact(&self, id: &str) -> Result<Option<ArtifactRow>> {
-        self.conn
-            .query_row(
-                "SELECT id, abs_path, kind, status, title, owners, tags, topic, time_scope, source,
-                    created_at, updated_at, file_mtime, file_sha256, confidence
-                 FROM artifact WHERE id = ?1",
-                params![id],
-                |r| {
-                    let json = |i: usize| -> rusqlite::Result<Vec<String>> {
-                        let text: String = r.get(i)?;
-                        serde_json::from_str(&text).map_err(|e| {
-                            rusqlite::Error::FromSqlConversionFailure(
-                                i,
-                                rusqlite::types::Type::Text,
-                                Box::new(e),
-                            )
-                        })
-                    };
-                    Ok(ArtifactRow {
-                        id: r.get(0)?,
-                        abs_path: std::path::PathBuf::from(r.get::<_, String>(1)?),
-                        kind: r.get(2)?,
-                        status: r.get(3)?,
-                        title: r.get(4)?,
-                        owners: json(5)?,
-                        tags: json(6)?,
-                        topic: r.get(7)?,
-                        time_scope: r.get(8)?,
-                        source: r.get(9)?,
-                        created_at: r.get(10)?,
-                        updated_at: r.get(11)?,
-                        file_mtime: r.get(12)?,
-                        file_sha256: r.get(13)?,
-                        confidence: r.get(14)?,
-                    })
-                },
-            )
-            .optional()
-            .map_err(Into::into)
-    }
-
     /// The old `augmentation::upsert`: the nine row columns, and on a conflict every column but
     /// `created_at`, with `updated_at` set to now.
     pub(crate) fn upsert_augmentation(&self, row: &AugmentationRow) -> Result<()> {

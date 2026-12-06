@@ -41,7 +41,7 @@ impl Tool for Librarian {
          write=true is refused. \
          link_scan: citation report (dangling, ambiguous, cross-repo, malformed; legacy forms); \
          write=true is refused. \
-         doctor: health checks, read-only; `fix` repairs."
+         doctor: health checks, read-only."
     }
     fn description_cap(&self) -> usize {
         1_800
@@ -100,10 +100,7 @@ impl Tool for Librarian {
                 "write": { "type": "boolean", "description": "legibility_scan/link_scan: both refuse true; false = report only." },
                 "findings_offset": { "type": "integer", "description": "link_scan: skip N findings per array (default 0); page with findings_limit until counts.truncated is false." },
                 "findings_limit": { "type": "integer", "description": "link_scan: findings per array (default 50)." },
-                "fix": { "type": "string", "enum": ["export_augmentations"], "description": "doctor: repair; omit for a read-only scan. export_augmentations writes each augmentation's shape (not its params) to a committed sidecar and stamps `expects_augmentation:`; scoped to root= or the active project; a dry run until confirm=true." },
-                "root": { "type": "string", "description": "doctor: with fix=export_augmentations, the repo root to export (default: the active project's)." },
-                "limit": { "type": "integer", "description": "legibility_scan: max candidates." },
-                "confirm": { "type": "boolean", "description": "doctor: with fix, pass true to apply; omitted/false = dry-run." }
+                "limit": { "type": "integer", "description": "legibility_scan: max candidates." }
             }
         })
     }
@@ -400,9 +397,10 @@ mod tests {
             "librarian",
             &Librarian.input_schema(),
             &spec,
-            // Floor is **action/key pairs**, not keys, and measured not chosen: 28 pairs, read
-            // 2026-12-03 from the sweep's own coverage line (with the floor raised past it the
-            // assertion reports `covered 28`). Was 30 before `emit_tracker` and `tracker_id` left
+            // Floor is **action/key pairs**, not keys, and measured not chosen: 25 pairs, read
+            // 2026-12-06 from the sweep's own coverage line (with the floor raised past it the
+            // assertion reports `covered 25`). Was 28 before `fix`, `root` and `confirm` left
+            // `doctor`; 30 before `emit_tracker` and `tracker_id` left
             // `audit_doc_refs`; 32 before `offset` and the `limit` label left `doctor`; 34 before `old_root` and `new_root` left `doctor`; 35 before `force` left `reindex`; 36 before `limit` left `link_scan` (its
             // label is `legibility_scan` now); 39 before `merge_worktree` left the
             // schema; 30 before five prose-labelled keys were re-labelled (`write`, `root`,
@@ -411,7 +409,7 @@ mod tests {
             // only a shared key's first action — see
             // `crate::tools::param_probe::assert_all_honored` for why the margin between floor and
             // count is the number of labels that can go missing in silence.
-            28,
+            25,
             // Every key is labelled for an action in `spec.actions`, so none is left unprobed.
             &[],
             |args| async move { Librarian.call(&mk_ctx(), args).await },
@@ -633,11 +631,11 @@ mod tests {
             "these actions read a key their description does not name, so the key is wrongly \
              reported as ignored — add the action to the key's label: {read:?}"
         );
-        // Floor measured, not chosen: 169 action/key pairs, read 2026-12-03 from this sweep's
-        // own count (185 before `emit_tracker` and `tracker_id` left `audit_doc_refs`; 192 before `offset` and the `limit` label left `doctor`; 208 on 2026-12-01,
+        // Floor measured, not chosen: 145 action/key pairs, read 2026-12-06 from this sweep's
+        // own count (169 before `fix`, `root` and `confirm` left `doctor`; 185 before `emit_tracker` and `tracker_id` left `audit_doc_refs`; 192 before `offset` and the `limit` label left `doctor`; 208 on 2026-12-01,
         // before `old_root` and `new_root` left `doctor`; 215 on
         // 2026-11-27, before `force` left `reindex`). A key that loses its label drops out of the sweep and the count with it.
-        assert!(checked >= 169, "the sweep covered only {checked} pairs");
+        assert!(checked >= 145, "the sweep covered only {checked} pairs");
     }
 
     /// `tracker_design`'s response tells the caller, twice (`archetype_detail`

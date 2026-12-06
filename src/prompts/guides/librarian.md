@@ -154,17 +154,12 @@ At `umbrella` and `all` scope `find`, `context` and `workspace_state_at` read th
 | `workspace_state_at` | Every artifact as of a commit or timestamp. |
 | `audit_doc_refs` | Lints markdown for stale code refs (paths, symbols, links, line refs); writes no tracker. |
 | `legibility_scan` | Ranks refactor candidates from tool-call friction and the symbol index. `write=true` is refused. |
-| `doctor` | Read-only checks over each checkout's derived index: keys, augmentation sidecars, statement validity, bug records. `fix=export_augmentations` writes sidecars. |
+| `doctor` | Read-only checks over each checkout's derived index: keys, augmentation sidecars, statement validity, bug records. |
 
-### doctor repairs — the one `fix=` mode, and the report's scope
+### doctor — the report's scope
 <!-- serves: librarian.doctor -->
 
-What the `fix` schema does not say:
-
-- `export_augmentations` writes a sidecar only from an augmentation this machine still holds: run
-  it on the machine that has one.
-
-The report is project-scoped too; a foreign finding appears only when a local document
+The report is project-scoped; a foreign finding appears only when a local document
 cites it. File checks read each scope checkout (`project` adds a worktree's main checkout, `repo`
 every checkout, `umbrella` every member) from its own derived index; no other checkout is read.
 `summary.served` names each checkout's source (`derived`,

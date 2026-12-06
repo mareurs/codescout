@@ -33,11 +33,10 @@
 //! deletion, but a defensive check would catch FK-constraint disabled
 //! corruption).
 //!
-//! The default scan is read-only. The one opt-in `fix`, `export_augmentations`, writes a
-//! committed sidecar for each augmentation in scope; it is a dry run until `confirm=true`.
+//! `doctor` only reads: a call with a `fix` is refused ([`FIX_REFUSAL`]).
 //! Output is a JSON report with `violations` + `summary` (per-check counts,
 //! plus `total` / `defects` / `informational` — `defects` is the one a gate
-//! acts on); a fix run returns its own counts instead.
+//! acts on).
 
 use std::path::{Path, PathBuf};
 
@@ -376,9 +375,6 @@ impl Violation {
 #[serde(default)]
 struct Args {
     scope: Option<super::scope::Scope>,
-    fix: Option<String>,
-    confirm: bool,
-    root: Option<String>,
 }
 
 /// The row-grain checks whose `scan_*` function calls `DoctorScope::admit` in its own row
@@ -445,21 +441,25 @@ const ROW_GRAIN_SCOPED_CHECKS: &[Check] = &[
     Check::PrematureArchiveCitation,
 ];
 
+/// The refusal of a call that asks `doctor` for a `fix` (E8-6 Ruling C).
+pub(crate) const FIX_REFUSAL: &str =
+    "doctor only reads; it has no `fix`. Author a missing sidecar by hand and commit it.";
+
 /// MCP entry point. Runs every invariant check and returns a structured
-/// report. Reads only; `fix=export_augmentations` is the one call that writes.
+/// report. Reads only.
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
+    // A `fix` of any value asks for a write that cannot happen: refused before anything is read,
+    // and before the other arguments are judged. A JSON `null` is no `fix`.
+    if args.get("fix").is_some_and(|v| !v.is_null()) {
+        return Err(LibrarianRecoverableError::new(FIX_REFUSAL));
+    }
     let args: Args = serde_json::from_value(args).map_err(|e| {
         LibrarianRecoverableError::with_hint(
             format!("doctor: bad args: {e}"),
-            "scope must be one of project|repo|umbrella|all; confirm is a boolean; fix and root \
-             are strings; see librarian(action=\"doctor\") in the input schema",
+            "scope must be one of project|repo|umbrella|all; see librarian(action=\"doctor\") \
+             in the input schema",
         )
     })?;
-
-    // Opt-in mutation: export augmentation sidecars. Default (no `fix`) stays read-only.
-    if let Some(fix) = args.fix.as_deref() {
-        return run_fix(ctx, fix, args.root.as_deref(), args.confirm).await;
-    }
 
     // A report reads the checkout's derived index, so a call with no current project is refused
     // here, before anything is read, as every other read is (E7e-5).
@@ -973,293 +973,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         report["summary"]["not_opted_in_remedy"] = json!(remedy);
     }
     Ok(report)
-}
-
-/// Write a committed sidecar for every augmented artifact under `scope_root` that has none,
-/// and stamp the artifact's `expects_augmentation:` to name it. `conn` is the old catalog,
-/// opened to read (`run_fix`); this reads it and never writes to it.
-///
-/// This is the export half of making shape travel, and it is the one that is
-/// **time-sensitive on a machine that still holds rows others have lost**: the old catalog is
-/// gitignored, machine-local, and has no backup, so an augmentation absent from every clone
-/// exists in exactly one place until this runs.
-///
-/// Skips an artifact whose sidecar already exists AND is already declared — so it is
-/// idempotent, and a second run reports 0 exported rather than rewriting files.
-///
-/// **The skip is REPORTED, not merely `continue`d.** Idempotence is correct; delivering it
-/// through silence was not. A decision to decline leaves no trace in a count of what was
-/// written, so `exported: 0` is a truthful answer to "how many did you create?" and the
-/// wrong answer to "did you refresh my sidecar?". This reports the no-op whether or not anyone
-/// suspected one.
-fn export_augmentation_sidecars(
-    conn: &rusqlite::Connection,
-    scope_root: &std::path::Path,
-    confirm: bool,
-) -> Result<(Vec<Value>, Vec<Value>, Vec<Value>)> {
-    use crate::librarian::augmentation_sidecar as sidecar;
-
-    // An old catalog that lacks a table or column this reads is refused with SQLite's reason.
-    let unreadable = |e: rusqlite::Error| {
-        LibrarianRecoverableError::new(format!("the old catalog cannot be read: {e}"))
-    };
-    let mut stmt = conn
-        .prepare(
-            "SELECT a.id, a.abs_path FROM artifact a \
-             JOIN artifact_augmentation g ON g.artifact_id = a.id \
-             WHERE a.missing_since IS NULL \
-             ORDER BY a.abs_path",
-        )
-        .map_err(unreadable)?;
-    let rows: Vec<(String, String)> = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-        .map_err(unreadable)?
-        .collect::<rusqlite::Result<_>>()
-        .map_err(unreadable)?;
-
-    let mut exported: Vec<Value> = Vec::new();
-    let mut failed: Vec<Value> = Vec::new();
-    let mut skipped: Vec<Value> = Vec::new();
-    // The document that holds each sidecar path in this run. `rel_path_for` joins the components
-    // of a path with `-`, so `docs/a-b.md` and `docs/a/b.md` name one sidecar; the first document
-    // by path owns it and a later one is refused, because both writes would land in one file.
-    let mut claimed: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-
-    for (id, abs_path) in rows {
-        let art = std::path::Path::new(&abs_path);
-        // Component-boundary containment, the same predicate the other writing fixes use:
-        // a prefix match would let `/repo-backup` pass as `/repo`, and this WRITES.
-        // Out of scope is not a decision about this artifact, so it stays unreported.
-        if !art.starts_with(scope_root) {
-            continue;
-        }
-        let sidecar_abs = sidecar::path_for(scope_root, art);
-        let sidecar_rel = sidecar::rel_path_for(scope_root, art);
-
-        // Through the read door with the write door's leaf rule first: this export STAMPS the
-        // artifact, so a file the stamp would refuse is not read either. The refusal is reported
-        // with its reason.
-        let content =
-            match crate::librarian::read_door::ReadDoor::new(vec![scope_root.to_path_buf()])
-                .text_for_write(art)
-            {
-                Ok(c) => c,
-                Err(e) if e.is_refusal() => {
-                    failed.push(json!({ "path": abs_path, "error": e.to_string() }));
-                    continue;
-                }
-                Err(_) => {
-                    failed.push(json!({ "path": abs_path, "error": "unreadable" }));
-                    continue;
-                }
-            };
-        let declared_already = crate::librarian::frontmatter::parse(&content)
-            .ok()
-            .and_then(|(fm, _)| fm)
-            .and_then(|fm| fm.extra.get("expects_augmentation").cloned())
-            .is_some_and(|v| {
-                matches!(parse_declaration(&v), Declaration::Declared { sidecar: Some(s) } if s == sidecar_rel)
-            });
-        let owner = claimed
-            .entry(sidecar_rel.clone())
-            .or_insert_with(|| abs_path.clone())
-            .clone();
-        if declared_already && sidecar_abs.is_file() {
-            skipped.push(json!({
-                "path": abs_path,
-                "sidecar": sidecar_rel,
-                "reason": "already exported and declared — this fix CREATES sidecars and \
-                           never refreshes them. To republish a shape this machine holds, \
-                           delete the sidecar and re-run.",
-            }));
-            continue;
-        }
-        if owner != abs_path {
-            failed.push(json!({
-                "path": abs_path,
-                "error": format!(
-                    "its sidecar path {sidecar_rel} is already the sidecar path of {owner}: \
-                         the name joins the components of a path with `-`, so the two documents \
-                         share one file; nothing was written or stamped for this one"
-                ),
-            }));
-            continue;
-        }
-
-        if let Err(e) = sidecar::refuse_foreign_owner(
-            scope_root,
-            &sidecar_abs,
-            &sidecar::owner_for(scope_root, art),
-        ) {
-            failed.push(json!({ "path": abs_path, "error": format!("{e:#}") }));
-            continue;
-        }
-
-        // A row the read cannot decode (an old catalog that lacks a column) is reported with
-        // SQLite's reason; a row that is gone is reported as gone.
-        let row = match crate::librarian::cutover::old_rows::get_by_conn(conn, &id) {
-            Ok(Some(row)) => row,
-            Ok(None) => {
-                failed.push(
-                    json!({ "path": abs_path, "error": "augmentation row vanished mid-sweep" }),
-                );
-                continue;
-            }
-            Err(e) => {
-                failed.push(json!({
-                    "path": abs_path,
-                    "error": format!("the old catalog cannot be read: {e:#}"),
-                }));
-                continue;
-            }
-        };
-
-        if !confirm {
-            exported.push(json!({ "path": abs_path, "sidecar": sidecar_rel }));
-            continue;
-        }
-
-        let mut doc = crate::librarian::cutover::sidecars::sidecar_from_row(&row);
-        doc.owner = Some(sidecar::owner_for(scope_root, art));
-        // BEFORE the sidecar is written: `stamp_augmentation_declaration` below rewrites the
-        // artifact in place, and failing there would leave a sidecar nothing declares.
-        if let Err(e) = crate::librarian::util::refuse_write_through_symlink(art) {
-            failed.push(json!({ "path": abs_path, "error": format!("{e:#}") }));
-            continue;
-        }
-        // The ARTIFACT too, before its sidecar is written: a row below a link directory out of the
-        // repository would otherwise get its sidecar written and its declaration stamped into the
-        // OUTSIDE file (no `.git`: nothing at the door to stop it), or, with one, an orphan sidecar
-        // and a refused stamp.
-        if let Err(e) = crate::librarian::util::refuse_path_outside_root(art, scope_root, "stamp") {
-            failed.push(json!({ "path": abs_path, "error": format!("{e:#}") }));
-            continue;
-        }
-        // The sidecar is CREATED below `scope_root/docs/augmentations`; with that directory a
-        // link out of the repository the file (and the directory) would land outside it.
-        if let Err(e) = sidecar::confined_path(scope_root, &sidecar_rel, "write") {
-            failed.push(json!({ "path": abs_path, "error": format!("{e:#}") }));
-            continue;
-        }
-        if let Err(e) = sidecar::write(&sidecar_abs, &doc) {
-            // One unwritable file must not abandon the rest of the sweep, and it matters
-            // here because the rows this is rescuing may exist nowhere else.
-            failed.push(json!({ "path": abs_path, "error": format!("{e:#}") }));
-            continue;
-        }
-        match stamp_augmentation_declaration(
-            std::slice::from_ref(&scope_root.to_path_buf()),
-            art,
-            &sidecar_rel,
-        ) {
-            Ok(()) => exported.push(json!({ "path": abs_path, "sidecar": sidecar_rel })),
-            Err(e) => failed.push(json!({
-                "path": abs_path,
-                "error": format!("sidecar written but declaration not stamped: {e:#}")
-            })),
-        }
-    }
-    Ok((exported, failed, skipped))
-}
-
-/// Point an artifact's `expects_augmentation:` at its sidecar, preserving everything else.
-///
-/// Goes through `frontmatter::parse` + `frontmatter::write` rather than a line edit, because
-/// that pair already owns the reserved-key and scalar-quoting rules a hand-written
-/// `expects_augmentation: <path>` line would have to re-learn.
-fn stamp_augmentation_declaration(
-    roots: &[std::path::PathBuf],
-    artifact: &std::path::Path,
-    sidecar_rel: &str,
-) -> Result<()> {
-    // The write door's refusal BEFORE the read (`ReadDoor::text_for_write`).
-    let content = crate::librarian::read_door::ReadDoor::new(roots.to_vec())
-        .text_for_write(artifact)
-        .map_err(crate::librarian::read_door::ReadError::into_anyhow)?;
-    let stamped =
-        crate::librarian::augmentation_sidecar::declaration_stamped(&content, sidecar_rel)?;
-    crate::librarian::util::write_catalogued_file(roots, artifact, stamped)?;
-    Ok(())
-}
-
-/// Opt-in repair: `export_augmentations`, the one `fix`. A dry run until `confirm=true`. Any
-/// other value is refused in one line that names the value and the one accepted.
-async fn run_fix(ctx: &ToolContext, fix: &str, root: Option<&str>, confirm: bool) -> Result<Value> {
-    if fix != "export_augmentations" {
-        return Err(LibrarianRecoverableError::new(format!(
-            "unknown fix '{fix}': the one fix is 'export_augmentations'"
-        )));
-    }
-    // The scope is mandatory because this WRITES and the old catalog is machine-global. "Sweep-all"
-    // means don't make me name each artifact, not cross into another repository.
-    let scope_root = match root {
-        Some(r) => std::path::PathBuf::from(r),
-        None => match ctx.current_project.as_deref() {
-            Some(cp) => cp.git_root.clone(),
-            None => {
-                return Err(LibrarianRecoverableError::new(
-                    "fix=export_augmentations needs a scope — activate a project, \
-                     or pass root=<repo root>. The old catalog spans every repo indexed \
-                     on this machine, and this fix writes files.",
-                ))
-            }
-        },
-    };
-    let (exported, failed, skipped) = {
-        // The augmentations this fix exports lie only in an old catalog, the machine file at
-        // `old_catalog_path`. It is opened to read for this call (`connect_old_for_reading`:
-        // read-only when a process holds it, immutable otherwise): never created, migrated or
-        // written, and no side file is created beside it. No table is checked at the open:
-        // `export_augmentation_sidecars` checks the two it reads, so a catalog that lacks a table
-        // only the diff reads still exports.
-        let path = &ctx.old_catalog_path;
-        match path.try_exists() {
-            Ok(true) => {}
-            Ok(false) => {
-                return Err(LibrarianRecoverableError::new(format!(
-                    "no old catalog at {}; this fix exports augmentations that only an old catalog holds",
-                    path.display()
-                )))
-            }
-            Err(e) => {
-                return Err(LibrarianRecoverableError::new(format!(
-                    "the old catalog at {} cannot be inspected: {e}",
-                    path.display()
-                )))
-            }
-        }
-        let old = crate::librarian::derived::old_catalog::connect_old_for_reading(path)
-            .map_err(|e| LibrarianRecoverableError::new(format!("{e:#}")))?;
-        export_augmentation_sidecars(&old, &scope_root, confirm)?
-    };
-    Ok(json!({
-        "fix": "export_augmentations",
-        "mode": if confirm { "applied" } else { "dry_run" },
-        "root": scope_root.to_string_lossy(),
-        "exported": exported,
-        "failed": failed,
-        "skipped": skipped,
-        "totals": {
-            "exported": exported.len(),
-            "failed": failed.len(),
-            "skipped": skipped.len(),
-        },
-        // The all-skipped arm comes FIRST because it is the one a misled reader actually lands on:
-        // the fix creates sidecars and never refreshes one, so explaining the no-op where it
-        // happens beats leaving the reader to guess.
-        "hint": if exported.is_empty() && !skipped.is_empty() {
-            "Nothing written: every augmented artifact in scope already has a \
-             declared sidecar, and this fix CREATES sidecars rather than refreshing \
-             them. To republish a shape, delete its sidecar and re-run."
-        } else if confirm {
-            "Commit docs/augmentations/ and the stamped frontmatter together — the \
-             sidecar is only a recovery path once it is in git."
-        } else {
-            "dry run: nothing written. Re-run with confirm=true. Run this on the \
-             machine that still HOLDS the augmentations — it exports only what this \
-             machine holds."
-        },
-    }))
 }
 
 /// Group key for the per-project scope tallies (`*_scoped_by_project`): the project root a
@@ -3964,8 +3677,7 @@ pub(crate) fn refuse_unanchored_archive(
 /// measurement used the same predicate: "objects absent from the object DB, not merely
 /// unreferenced".
 ///
-/// Scoped to the active project's git root, like `fix=export_augmentations`: the catalog
-/// spans every repo on the machine, and a SHA only means anything inside the repo that
+/// Scoped to the active project's git root: a SHA only means anything inside the repo that
 /// minted it. Resolving a codescout SHA against a sibling repo would report every one of
 /// them dead.
 ///
@@ -5220,11 +4932,10 @@ mod umbrella_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::old_fixture::OldFixture;
     use crate::librarian::preview::row::{ArtifactRow, TestArtifactRowBuilder};
     use crate::librarian::tools::testfixture::opt_in_in_place;
     use crate::librarian::tools::testfixture::{
-        git_fixture_with_commit, old_fixture_seeded, repo_with_registered_worktree,
+        git_fixture_with_commit, repo_with_registered_worktree,
     };
     use crate::librarian::tools::TestToolContextBuilder;
     use crate::util::fs::RepoPath;
@@ -5381,6 +5092,81 @@ mod tests {
         );
     }
 
+    /// Every file under `root` with its bytes, keyed by its path relative to `root`.
+    fn snapshot(root: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+        fn walk(
+            root: &std::path::Path,
+            dir: &std::path::Path,
+            out: &mut std::collections::BTreeMap<String, Vec<u8>>,
+        ) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(root, &path, out);
+                } else {
+                    let rel = path
+                        .strip_prefix(root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned();
+                    out.insert(rel, std::fs::read(&path).unwrap());
+                }
+            }
+        }
+        let mut out = std::collections::BTreeMap::new();
+        walk(root, root, &mut out);
+        out
+    }
+
+    /// Ruling C (E8-6): `doctor` only reads. A call with a `fix`, whatever its value and whatever
+    /// rides with it, is a recoverable refusal in one line that names the remedy, and the checkout
+    /// is byte-equal after it: no sidecar, no stamp, no derived index. The fixture holds the
+    /// document a fix would have exported: augmentation-shaped and declaring no sidecar.
+    // mutation: run the scan for a `fix` (the report answers), or check `fix` only for one value.
+    #[tokio::test]
+    async fn doctor_refuses_a_fix_and_writes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::write(
+            root.join("t.md"),
+            "---\nkind: tracker\nstatus: active\nexpects_augmentation: true\n---\n\n# t\n",
+        )
+        .unwrap();
+        let ctx = checkout_ctx(root);
+        let before = snapshot(root);
+
+        for args in [
+            json!({ "fix": "export_augmentations" }),
+            json!({ "fix": "x" }),
+            json!({ "fix": "export_augmentations", "confirm": true }),
+            json!({ "fix": "export_augmentations", "root": root.to_string_lossy(), "confirm": true }),
+            json!({ "fix": true }),
+        ] {
+            let err = call(&ctx, args.clone())
+                .await
+                .expect_err("a `fix` is refused");
+            let refusal = err
+                .downcast_ref::<LibrarianRecoverableError>()
+                .unwrap_or_else(|| panic!("{args}: a recoverable refusal: {err:?}"));
+            assert_eq!(
+                refusal.message,
+                "doctor only reads; it has no `fix`. Author a missing sidecar by hand and commit it.",
+                "{args}"
+            );
+            assert_eq!(snapshot(root), before, "{args}: the checkout is as it was");
+        }
+    }
+
+    /// A `fix` of JSON `null` is no `fix`: the scan runs.
+    // mutation: refuse a present-but-null `fix`.
+    #[tokio::test]
+    async fn a_null_fix_is_no_fix() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ctx = checkout_ctx(tmp.path());
+        let report = call(&ctx, json!({ "fix": null })).await.unwrap();
+        assert!(report["summary"]["total"].is_number(), "{report}");
+    }
+
     // ---- terminal_status_with_caveat -----------------------------------------------
 
     /// A bug file on disk plus its document in `cat`, since the check reads both: the scope
@@ -5409,48 +5195,6 @@ mod tests {
             .with_status(status)
             .build();
         cat.add(&row);
-    }
-
-    /// Seed an artifact whose frontmatter carries `expects_augmentation: <decl>` (omitted
-    /// when `None`) as a row of the old catalog `old`, optionally with an augmentation row
-    /// attached: the export reads both from the old file.
-    fn seed_declared(
-        old: &OldFixture,
-        dir: &std::path::Path,
-        name: &str,
-        decl: Option<&str>,
-        augmented: bool,
-    ) {
-        let line = match decl {
-            Some(v) => format!("expects_augmentation: {v}\n"),
-            None => String::new(),
-        };
-        let path = dir.join(format!("{name}.md"));
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(
-            &path,
-            format!("---\nkind: tracker\nstatus: active\n{line}---\n\n# {name}\n"),
-        )
-        .unwrap();
-        let row = TestArtifactRowBuilder::new(name)
-            .with_abs_path(&path)
-            .with_kind("tracker")
-            .build();
-        old.upsert_artifact(&row).unwrap();
-        if augmented {
-            old.upsert_augmentation(&crate::librarian::cutover::old_rows::AugmentationRow {
-                artifact_id: name.to_string(),
-                prompt: "p".to_string(),
-                params: "{}".to_string(),
-                created_at: "2026-01-01T00:00:00.000Z".to_string(),
-                updated_at: "2026-01-01T00:00:00.000Z".to_string(),
-                params_schema: None,
-                append_mode: false,
-                history_cap: None,
-                entry_collection: None,
-            })
-            .unwrap();
-        }
     }
 
     /// The population the canonical triage query hides by construction.
@@ -12875,695 +12619,23 @@ root = "work/elsewhere/ghost"
         );
     }
 
-    #[tokio::test]
-    async fn export_augmentations_writes_a_sidecar_stamps_the_declaration_and_is_idempotent() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        // Augmented, and declaring nothing yet — the state every augmented artifact was in
-        // before this fix existed.
-        let (_machine, old) = old_fixture_seeded(|fx| seed_declared(fx, root, "t", None, true));
-        let ctx = TestToolContextBuilder::new()
-            .with_old_catalog_path(old)
-            .build();
-
-        let sidecar = root.join("docs/augmentations/t.yaml");
-        let args = || json!({ "fix": "export_augmentations", "root": root.to_string_lossy() });
-
-        let dry = call(&ctx, args()).await.unwrap();
-        assert_eq!(dry["mode"], json!("dry_run"));
-        assert_eq!(dry["totals"]["exported"], json!(1), "{dry:#?}");
-        assert!(
-            !sidecar.exists(),
-            "a dry run must write nothing — this fix's whole value is that it runs on a \
-             machine holding the only copy of these rows"
-        );
-
-        let mut applied = args();
-        applied["confirm"] = json!(true);
-        let out = call(&ctx, applied.clone()).await.unwrap();
-        assert_eq!(out["mode"], json!("applied"));
-        assert_eq!(out["totals"]["exported"], json!(1), "{out:#?}");
-        assert_eq!(out["totals"]["failed"], json!(0), "{out:#?}");
-
-        let doc = crate::librarian::augmentation_sidecar::read(&sidecar)
-            .expect("the sidecar must be written and parseable");
-        assert_eq!(doc.prompt, "p");
-
-        // The sidecar alone is inert: nothing finds it unless the artifact names it.
-        let content = std::fs::read_to_string(root.join("t.md")).unwrap();
-        assert!(
-            content.contains("expects_augmentation: docs/augmentations/t.yaml"),
-            "the declaration must be stamped, or reindex has no way to reach the file it \
-             just wrote: {content}"
-        );
-
-        // Idempotent: a second confirmed run must not rewrite files it already exported.
-        let again = call(&ctx, applied).await.unwrap();
-        assert_eq!(
-            again["totals"]["exported"],
-            json!(0),
-            "already-exported artifacts must be skipped, not rewritten: {again:#?}"
-        );
-    }
-
-    /// An artifact the export DECLINES to touch must be reported, never silently omitted.
-    ///
-    /// The idempotence asserted by the test above is correct and worth keeping — but it
-    /// is delivered by a bare `continue`, so the only trace of a decision not to act is
-    /// a `0` in a count of what was written. `exported: 0` is a truthful answer to "how
-    /// many did you create?" and the wrong answer to "did you fix my drift?", which is
-    /// what the caller actually asked. There is no error, no refusal, and no mention of
-    /// the artifact.
-    ///
-    /// That silence is what turns a wrong remedy into an invisible one: a reader whose sidecar
-    /// already exists gets a clean exit and no repair. Making the skip legible is the mechanism half of that bug — it reports the
-    /// no-op whether or not anyone suspected one.
-    #[tokio::test]
-    async fn an_already_exported_artifact_is_reported_as_skipped_not_silently_omitted() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        let (_machine, old) = old_fixture_seeded(|fx| seed_declared(fx, root, "t", None, true));
-        let ctx = TestToolContextBuilder::new()
-            .with_old_catalog_path(old)
-            .build();
-
-        let args = json!({
-            "fix": "export_augmentations",
-            "root": root.to_string_lossy(),
-            "confirm": true,
-        });
-
-        let first = call(&ctx, args.clone()).await.unwrap();
-        assert_eq!(first["totals"]["exported"], json!(1), "{first:#?}");
-        assert_eq!(
-            first["totals"]["skipped"],
-            json!(0),
-            "nothing is already-exported on the first run: {first:#?}"
-        );
-
-        let second = call(&ctx, args).await.unwrap();
-        assert_eq!(second["totals"]["exported"], json!(0), "{second:#?}");
-        assert_eq!(
-            second["totals"]["skipped"],
-            json!(1),
-            "a run that wrote nothing BECAUSE everything was already exported must say \
-                 so; `exported: 0` alone is indistinguishable from `nothing matched`: \
-                 {second:#?}"
-        );
-        assert_eq!(
-            second["skipped"][0]["path"]
-                .as_str()
-                .map(|p| p.ends_with("t.md")),
-            Some(true),
-            "and it must name WHICH artifact it declined to touch, or the reader \
-                 cannot tell whether their artifact was the one skipped: {second:#?}"
-        );
-    }
-
-    /// `docs/a-b.md` and `docs/a/b.md` map to one sidecar name, because `rel_path_for` joins path
-    /// components with `-`. Writing both would leave the shape of whichever came last in a file two
-    /// documents declare. The export gives the path to the first document (by path) and refuses the
-    /// second by name, in a dry run too, and writes and stamps nothing for it.
-    #[tokio::test]
-    async fn export_augmentations_refuses_a_second_document_that_maps_to_the_same_sidecar() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        let (_machine, old) = old_fixture_seeded(|fx| {
-            seed_declared(fx, root, "a-b", None, true);
-            seed_declared(fx, root, "a/b", None, true);
-        });
-        let ctx = TestToolContextBuilder::new()
-            .with_old_catalog_path(old)
-            .build();
-        let args = json!({ "fix": "export_augmentations", "root": root.to_string_lossy() });
-
-        let dry = call(&ctx, args.clone()).await.unwrap();
-        assert_eq!(dry["totals"]["exported"], json!(1), "{dry:#?}");
-        assert_eq!(dry["totals"]["failed"], json!(1), "{dry:#?}");
-
-        let mut applied = args;
-        applied["confirm"] = json!(true);
-        let out = call(&ctx, applied).await.unwrap();
-        assert_eq!(out["totals"]["exported"], json!(1), "{out:#?}");
-        assert_eq!(out["totals"]["failed"], json!(1), "{out:#?}");
-        let failed = out["failed"].to_string();
-        assert!(
-            failed.contains("a/b.md") && failed.contains("docs/augmentations/a-b.yaml"),
-            "the refusal names the document and the shared sidecar: {failed}"
-        );
-
-        let first = std::fs::read_to_string(root.join("a-b.md")).unwrap();
-        let second = std::fs::read_to_string(root.join("a/b.md")).unwrap();
-        assert!(first.contains("expects_augmentation: docs/augmentations/a-b.yaml"));
-        assert!(
-            !second.contains("expects_augmentation"),
-            "the refused document is not stamped with a sidecar it does not own: {second}"
-        );
-    }
-
-    /// Seed `a-b.md` (augmented, undeclared) beside a sidecar already on disk at its default path,
-    /// then run the confirmed export. Returns the result and the repo root guard.
-    async fn export_over_an_existing_sidecar(
-        existing: &str,
-    ) -> (serde_json::Value, tempfile::TempDir) {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        std::fs::create_dir_all(root.join("a")).unwrap();
-        std::fs::write(root.join("a/b.md"), "# another document\n").unwrap();
-        std::fs::create_dir_all(root.join("docs/augmentations")).unwrap();
-        std::fs::write(root.join("docs/augmentations/a-b.yaml"), existing).unwrap();
-        let (_machine, old) = old_fixture_seeded(|fx| seed_declared(fx, root, "a-b", None, true));
-        let ctx = TestToolContextBuilder::new()
-            .with_old_catalog_path(old)
-            .build();
-        let out = call(
-            &ctx,
-            json!({ "fix": "export_augmentations", "root": root.to_string_lossy(), "confirm": true }),
-        )
-        .await
-        .unwrap();
-        (out, tmp)
-    }
-
-    /// `a-b.md` and `a/b.md` map to one sidecar name. A sidecar already on disk that names `a/b.md`
-    /// as its owner, while `a/b.md` still exists, is not `a-b.md`'s to replace: the export refuses,
-    /// writes nothing and stamps nothing.
-    #[tokio::test]
-    async fn export_augmentations_refuses_a_sidecar_on_disk_that_names_another_existing_owner() {
-        let (out, tmp) = export_over_an_existing_sidecar("prompt: THEIRS\nowner: a/b.md\n").await;
-        let root = tmp.path();
-
-        assert_eq!(out["totals"]["exported"], json!(0), "{out:#?}");
-        assert_eq!(out["totals"]["failed"], json!(1), "{out:#?}");
-        let failed = out["failed"].to_string();
-        assert!(
-            failed.contains("a/b.md") && failed.contains("docs/augmentations/a-b.yaml"),
-            "the refusal names the owner and the sidecar: {failed}"
-        );
-        assert_eq!(
-            std::fs::read_to_string(root.join("docs/augmentations/a-b.yaml")).unwrap(),
-            "prompt: THEIRS\nowner: a/b.md\n"
-        );
-        assert!(!std::fs::read_to_string(root.join("a-b.md"))
-            .unwrap()
-            .contains("expects_augmentation"));
-    }
-
-    /// The owner is a path, and a path outlives nothing: a document that moved leaves its old path
-    /// empty. A sidecar whose owner is gone, or that never named one (written before the field
-    /// existed), is the exporting document's to take; the rewrite records the new owner.
-    #[tokio::test]
-    async fn export_augmentations_takes_a_sidecar_whose_owner_is_gone_or_never_named() {
-        for existing in ["prompt: OLD\nowner: moved-away.md\n", "prompt: OLD\n"] {
-            let (out, tmp) = export_over_an_existing_sidecar(existing).await;
-
-            assert_eq!(
-                out["totals"]["exported"],
-                json!(1),
-                "{existing:?}: {out:#?}"
-            );
-            let written =
-                std::fs::read_to_string(tmp.path().join("docs/augmentations/a-b.yaml")).unwrap();
-            assert!(written.contains("owner: a-b.md"), "{existing:?}: {written}");
-        }
-    }
-
-    /// A sidecar the export creates names its document, so the next writer that meets the file can
-    /// tell whose it is.
-    #[tokio::test]
-    async fn export_augmentations_records_the_owner_in_a_new_sidecar() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        let (_machine, old) =
-            old_fixture_seeded(|fx| seed_declared(fx, root, "docs/note", None, true));
-        let ctx = TestToolContextBuilder::new()
-            .with_old_catalog_path(old)
-            .build();
-
-        let out = call(
-            &ctx,
-            json!({ "fix": "export_augmentations", "root": root.to_string_lossy(), "confirm": true }),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(out["totals"]["exported"], json!(1), "{out:#?}");
-        let written =
-            std::fs::read_to_string(root.join("docs/augmentations/docs-note.yaml")).unwrap();
-        assert!(written.contains("owner: docs/note.md"), "{written}");
-    }
-
-    /// This fix WRITES and the catalog is machine-global (a sweep with no scope once
-    /// touched 207 files across five unrelated repos).
-    #[tokio::test]
-    async fn export_augmentations_refuses_without_a_scope() {
-        let ctx = TestToolContextBuilder::new().build();
-        let err = call(&ctx, json!({ "fix": "export_augmentations" }))
-            .await
-            .unwrap_err();
-        let text = format!("{err:#}");
-        assert!(
-            text.contains("root="),
-            "the refusal must name the way out: {text}"
-        );
-    }
-
-    /// The export reads the old catalog at `old_catalog_path` and nothing else. With no file there it
-    /// refuses in a recoverable error that names the path and says why the file is needed, and it
-    /// creates nothing: no catalog, no side file, no sidecar.
-    // mutation: drop the existence check (the read-only open then fails with SQLite's text).
-    #[tokio::test]
-    async fn export_augmentations_refuses_when_no_old_catalog_exists() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        let machine = tempfile::tempdir().unwrap();
-        let missing = machine.path().join("catalog.db");
-        let ctx = TestToolContextBuilder::new()
-            .with_old_catalog_path(missing.clone())
-            .build();
-
-        for confirm in [false, true] {
-            let err = call(
-                &ctx,
-                json!({ "fix": "export_augmentations", "root": root.to_string_lossy(), "confirm": confirm }),
-            )
-            .await
-            .expect_err("there is no old catalog to export from");
-            assert!(
-                err.downcast_ref::<LibrarianRecoverableError>().is_some(),
-                "{confirm}: a recoverable refusal: {err:?}"
-            );
-            let text = format!("{err:#}");
-            assert!(
-                text.contains(&format!("no old catalog at {}", missing.display()))
-                    && text.contains("only an old catalog holds"),
-                "{confirm}: the refusal names the missing file and why it is needed: {text}"
-            );
-        }
-        assert_eq!(
-            std::fs::read_dir(machine.path()).unwrap().count(),
-            0,
-            "the refusal creates no catalog and no side file"
-        );
-        assert!(!root.join("docs/augmentations").exists());
-    }
-
-    /// A catalog path that cannot be inspected (its directory denies search) is not reported as
-    /// absent: the refusal carries the error, not "no old catalog".
-    // mutation: test with `Path::exists` again.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn export_augmentations_refuses_a_catalog_path_it_cannot_inspect_with_the_error() {
-        use std::os::unix::fs::PermissionsExt;
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        let (machine, old) = old_fixture_seeded(|fx| seed_declared(fx, root, "t", None, true));
-        std::fs::set_permissions(machine.path(), std::fs::Permissions::from_mode(0o000)).unwrap();
-        let inspectable = old.try_exists().is_ok();
-        let ctx = TestToolContextBuilder::new()
-            .with_old_catalog_path(old)
-            .build();
-        let result = call(
-            &ctx,
-            json!({ "fix": "export_augmentations", "root": root.to_string_lossy() }),
-        )
-        .await;
-        std::fs::set_permissions(machine.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-        if inspectable {
-            // This user (root) reads through the mode bits; the case cannot be set up.
-            return;
-        }
-        let err = result.expect_err("the catalog path cannot be inspected");
-        assert!(
-            err.downcast_ref::<LibrarianRecoverableError>().is_some(),
-            "{err:?}"
-        );
-        let text = format!("{err:#}");
-        assert!(
-            !text.contains("no old catalog at") && text.contains("cannot be inspected"),
-            "{text}"
-        );
-    }
-
-    /// The export reads the augmented rows of the old catalog file, in a dry run and confirmed, and
-    /// answers in its one shape.
-    #[tokio::test]
-    async fn export_augmentations_reads_the_old_catalog_file() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        let (_machine, old) = old_fixture_seeded(|fx| seed_declared(fx, root, "t", None, true));
-        let ctx = TestToolContextBuilder::new()
-            .with_old_catalog_path(old)
-            .build();
-        let args = json!({ "fix": "export_augmentations", "root": root.to_string_lossy() });
-
-        let dry = call(&ctx, args.clone()).await.unwrap();
-        for key in [
-            "fix", "mode", "root", "exported", "failed", "skipped", "totals",
-        ] {
-            assert!(dry.get(key).is_some(), "the shape keeps `{key}`: {dry:#?}");
-        }
-        assert_eq!(dry["mode"], json!("dry_run"), "{dry:#?}");
-        assert_eq!(dry["totals"]["exported"], json!(1), "{dry:#?}");
-        assert_eq!(
-            dry["exported"][0]["sidecar"],
-            json!("docs/augmentations/t.yaml"),
-            "{dry:#?}"
-        );
-
-        let mut applied = args;
-        applied["confirm"] = json!(true);
-        let out = call(&ctx, applied).await.unwrap();
-        assert_eq!(out["mode"], json!("applied"), "{out:#?}");
-        assert_eq!(out["totals"]["exported"], json!(1), "{out:#?}");
-        assert_eq!(out["totals"]["failed"], json!(0), "{out:#?}");
-        let doc =
-            crate::librarian::augmentation_sidecar::read(&root.join("docs/augmentations/t.yaml"))
-                .expect("the sidecar is written from the old catalog's row");
-        assert_eq!(doc.prompt, "p");
-    }
-
-    /// The export reads `artifact` and `artifact_augmentation` alone, so an old catalog that an
-    /// older build last opened, with neither the tables the diff reads (`artifact_chunk`,
-    /// `entry_cite`, `artifact_link`), still exports its augmentations: no server start migrates
-    /// the machine catalog any more.
-    // mutation: open the export's catalog with `open_old_for_reading` (the diff's full check).
-    #[tokio::test]
-    async fn export_augmentations_reads_an_old_catalog_that_lacks_the_tables_of_the_diff() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        let (_machine, old) = old_fixture_seeded(|fx| {
-            seed_declared(fx, root, "t", None, true);
-            fx.conn
-                .execute_batch(
-                    "DROP TABLE artifact_chunk; DROP TABLE entry_cite; DROP TABLE artifact_link;",
-                )
-                .unwrap();
-        });
-        assert!(
-            crate::librarian::derived::old_catalog::open_old_for_reading(&old).is_err(),
-            "precondition: the diff's open refuses this catalog"
-        );
-        let ctx = TestToolContextBuilder::new()
-            .with_old_catalog_path(old)
-            .build();
-
-        let out = call(
-            &ctx,
-            json!({ "fix": "export_augmentations", "root": root.to_string_lossy(), "confirm": true }),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(out["totals"]["exported"], json!(1), "{out:#?}");
-        assert_eq!(out["totals"]["failed"], json!(0), "{out:#?}");
-        let doc =
-            crate::librarian::augmentation_sidecar::read(&root.join("docs/augmentations/t.yaml"))
-                .expect("the sidecar is written from the old catalog's row");
-        assert_eq!(doc.prompt, "p");
-    }
-
-    /// The export opens the old catalog read-only: after a dry run and a confirmed run the file's
-    /// bytes and modification time are as they were and nothing appears beside it. A read-write
-    /// open that switched the file to WAL would change it.
-    // mutation: open the file read-write (`Connection::open`) and set `journal_mode = WAL`.
-    #[tokio::test]
-    async fn export_augmentations_opens_the_catalog_read_only() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        let (machine, old) = old_fixture_seeded(|fx| seed_declared(fx, root, "t", None, true));
-        let before = std::fs::read(&old).unwrap();
-        let mtime = std::fs::metadata(&old).unwrap().modified().unwrap();
-        let ctx = TestToolContextBuilder::new()
-            .with_old_catalog_path(old.clone())
-            .build();
-
-        for confirm in [false, true] {
-            let out = call(
-                &ctx,
-                json!({ "fix": "export_augmentations", "root": root.to_string_lossy(), "confirm": confirm }),
-            )
-            .await
-            .unwrap();
-            assert_eq!(out["totals"]["exported"], json!(1), "{confirm}: {out:#?}");
-        }
-
-        assert!(
-            std::fs::read(&old).unwrap() == before,
-            "the catalog's bytes are unchanged"
-        );
-        assert_eq!(std::fs::metadata(&old).unwrap().modified().unwrap(), mtime);
-        let beside: Vec<_> = std::fs::read_dir(machine.path())
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        assert_eq!(beside, vec![std::ffi::OsString::from("catalog.db")]);
-    }
-
-    /// `path`, a rollback-journal catalog, switched to WAL and closed cleanly: the machine catalog
-    /// as it lies when no process holds it. Nothing lies beside it afterwards.
-    fn to_clean_wal(path: &std::path::Path) {
-        {
-            let conn = rusqlite::Connection::open(path).unwrap();
-            let mode: String = conn
-                .pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))
-                .unwrap();
-            assert_eq!(mode, "wal");
-        }
-        let names: Vec<_> = std::fs::read_dir(path.parent().unwrap())
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        assert_eq!(names, vec![std::ffi::OsString::from("catalog.db")]);
-    }
-
-    /// The machine catalog is a WAL database. A cleanly closed one that no process holds is read
-    /// without creating a `-wal` or `-shm` beside it (a read-only open would make SQLite create
-    /// both, and they would stay): after a dry run and a confirmed run the directory holds only the
-    /// catalog, whose bytes are unchanged.
-    // mutation: open with `open_old_read_only` alone.
-    #[tokio::test]
-    async fn export_augmentations_leaves_nothing_beside_a_clean_wal_catalog() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        let (machine, old) = old_fixture_seeded(|fx| seed_declared(fx, root, "t", None, true));
-        to_clean_wal(&old);
-        let before = std::fs::read(&old).unwrap();
-        let ctx = TestToolContextBuilder::new()
-            .with_old_catalog_path(old.clone())
-            .build();
-
-        for confirm in [false, true] {
-            let out = call(
-                &ctx,
-                json!({ "fix": "export_augmentations", "root": root.to_string_lossy(), "confirm": confirm }),
-            )
-            .await
-            .unwrap();
-            assert_eq!(out["totals"]["exported"], json!(1), "{confirm}: {out:#?}");
-            let beside: Vec<_> = std::fs::read_dir(machine.path())
-                .unwrap()
-                .map(|e| e.unwrap().file_name())
-                .collect();
-            assert_eq!(
-                beside,
-                vec![std::ffi::OsString::from("catalog.db")],
-                "{confirm}: no side file appears beside a clean WAL catalog"
-            );
-        }
-        assert!(
-            std::fs::read(&old).unwrap() == before,
-            "the catalog's bytes are unchanged"
-        );
-    }
-
-    /// A WAL catalog another process holds open (its `-wal` and `-shm` beside it) is read through
-    /// the read-only open, which sees the rows that lie only in the `-wal`; an immutable open would
-    /// refuse the side files.
-    // mutation: open with `open_old_immutable` alone.
-    #[tokio::test]
-    async fn export_augmentations_reads_a_wal_catalog_another_process_holds_open() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        let (_machine, old) = old_fixture_seeded(|fx| seed_declared(fx, root, "t", None, false));
-        to_clean_wal(&old);
-        // The holder: its augmentation row stays in the `-wal` (no checkpoint).
-        let holder = rusqlite::Connection::open(&old).unwrap();
-        holder.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
-        holder
-            .execute(
-                "INSERT INTO artifact_augmentation \
-                 (artifact_id, prompt, params, created_at, updated_at) \
-                 VALUES ('t', 'p', '{}', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
-                [],
-            )
-            .unwrap();
-        assert!(crate::librarian::derived::old_catalog::held_open(&old));
-        let ctx = TestToolContextBuilder::new()
-            .with_old_catalog_path(old)
-            .build();
-
-        let out = call(
-            &ctx,
-            json!({ "fix": "export_augmentations", "root": root.to_string_lossy() }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(out["totals"]["exported"], json!(1), "{out:#?}");
-        drop(holder);
-    }
-
-    /// An old catalog without the table the export reads is refused in a recoverable error that
-    /// carries SQLite's reason, not a panic or a bare `rusqlite` error.
-    #[tokio::test]
-    async fn export_augmentations_refuses_an_old_catalog_without_the_augmentation_table() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        let (_machine, old) = old_fixture_seeded(|fx| {
-            fx.conn
-                .execute_batch("DROP TABLE artifact_augmentation")
-                .unwrap()
-        });
-        let ctx = TestToolContextBuilder::new()
-            .with_old_catalog_path(old)
-            .build();
-
-        let err = call(
-            &ctx,
-            json!({ "fix": "export_augmentations", "root": root.to_string_lossy() }),
-        )
-        .await
-        .expect_err("the old catalog has no augmentation table");
-        assert!(
-            err.downcast_ref::<LibrarianRecoverableError>().is_some(),
-            "{err:?}"
-        );
-        let text = format!("{err:#}");
-        assert!(
-            text.contains("no such table: artifact_augmentation"),
-            "SQLite's reason: {text}"
-        );
-    }
-
-    /// An old catalog whose augmentation table lacks a column the row read needs: the document is
-    /// reported as failed with SQLite's reason, not as a row that vanished, and nothing is written.
-    // mutation: report every read error as "vanished mid-sweep" again.
-    #[tokio::test]
-    async fn export_augmentations_reports_a_row_it_cannot_read_with_sqlites_reason() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        let (_machine, old) = old_fixture_seeded(|fx| {
-            seed_declared(fx, root, "t", None, true);
-            fx.conn
-                .execute_batch("ALTER TABLE artifact_augmentation DROP COLUMN entry_collection")
-                .unwrap()
-        });
-        let ctx = TestToolContextBuilder::new()
-            .with_old_catalog_path(old)
-            .build();
-
-        let out = call(
-            &ctx,
-            json!({ "fix": "export_augmentations", "root": root.to_string_lossy(), "confirm": true }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(out["totals"]["failed"], json!(1), "{out:#?}");
-        let failed = out["failed"].to_string();
-        assert!(
-            failed.contains("no such column: entry_collection") && !failed.contains("vanished"),
-            "{failed}"
-        );
-        assert!(!root.join("docs/augmentations").exists());
-    }
-
-    /// `fix` has one value, `export_augmentations`. Every other value is refused in one error that
-    /// names the value given and the one accepted (the error is where a caller learns the
-    /// vocabulary), and names no other repair; the schema's `fix` enum lists it alone; and
-    /// `export_augmentations` itself still runs.
-    // mutation: accept `prune_missing` again (its dry run answers), or list a second value in the
-    // schema enum.
-    #[tokio::test]
-    async fn doctor_fix_accepts_only_export_augmentations() {
-        use crate::librarian::tools::Tool as _;
-
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().to_string_lossy().to_string();
-        let (_machine, old) = old_fixture_seeded(|_| {});
-        let ctx = TestToolContextBuilder::new()
-            .with_old_catalog_path(old)
-            .build();
-        let refused = [
-            "prune_missing",
-            "rehome",
-            "repair_frontmatter_id",
-            "mint_slugs",
-            "nonsense",
-        ];
-        for fix in refused {
-            let err = call(
-                &ctx,
-                json!({ "fix": fix, "root": "/gone/repo", "old_root": "/gone/repo", "new_root": root }),
-            )
-            .await
-            .expect_err(fix);
-            let text = format!("{err:#}");
-            assert!(
-                text.contains(&format!("'{fix}'")) && text.contains("export_augmentations"),
-                "{fix}: the refusal names the value and the one accepted: {text}"
-            );
-            for other in refused.iter().filter(|other| **other != fix) {
-                assert!(!text.contains(other), "{fix}: names `{other}`: {text}");
-            }
-        }
-
-        let out = call(&ctx, json!({ "fix": "export_augmentations", "root": root }))
-            .await
-            .expect("export_augmentations runs");
-        assert_eq!(out["fix"], "export_augmentations", "{out}");
-        assert_eq!(out["mode"], "dry_run", "{out}");
-
-        let schema = crate::librarian::tools::librarian::Librarian.input_schema();
-        assert_eq!(
-            schema["properties"]["fix"]["enum"],
-            json!(["export_augmentations"]),
-            "{}",
-            schema["properties"]["fix"]
-        );
-    }
-
     /// A wrongly typed argument is refused with a hint that names the arguments `doctor` reads and
     /// no other: a hint naming a key doctor ignores sends the caller to fix the wrong field.
-    // mutation: name `limit`/`offset` in the hint again, or drop `confirm` from it.
+    // mutation: name `limit`/`offset`, `confirm` or `root` in the hint again, or drop `scope` from it.
     #[tokio::test]
     async fn a_bad_doctor_arg_is_hinted_with_the_args_doctor_reads() {
         let ctx = TestToolContextBuilder::new().build();
-        let err = call(&ctx, json!({ "confirm": "yes" }))
+        let err = call(&ctx, json!({ "scope": 5 }))
             .await
-            .expect_err("a string `confirm` is refused");
+            .expect_err("a numeric `scope` is refused");
         let hint = err
             .downcast_ref::<LibrarianRecoverableError>()
             .and_then(|e| e.hint.clone())
             .expect("a recoverable error with a hint");
-        assert!(hint.contains("confirm"), "{hint}");
-        assert!(
-            !hint.contains("limit") && !hint.contains("offset"),
-            "{hint}"
-        );
+        assert!(hint.contains("scope"), "{hint}");
+        for ignored in ["limit", "offset", "confirm", "root"] {
+            assert!(!hint.contains(ignored), "{ignored}: {hint}");
+        }
     }
 
     #[tokio::test]

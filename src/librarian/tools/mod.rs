@@ -100,10 +100,6 @@ impl LibrarianRecoverableError {
 }
 
 pub struct ToolContext {
-    /// Where the old machine catalog lies (`MachinePaths.catalog`).
-    /// `doctor fix=export_augmentations` reads it per call (`old_catalog::connect_old_for_reading`)
-    /// and refuses when no file is there; that fix never creates or writes it.
-    pub old_catalog_path: std::path::PathBuf,
     pub workspace: Arc<WorkspaceConfig>,
     pub rules: Arc<Vec<CompiledRule>>,
     pub embedding: Option<Arc<crate::librarian::embedding::EmbeddingService>>,
@@ -183,7 +179,6 @@ pub(crate) fn derived_checkout(
 
 #[cfg(test)]
 pub(crate) struct TestToolContextBuilder {
-    old_catalog_path: std::path::PathBuf,
     roots: Vec<Root>,
     rules: Vec<CompiledRule>,
     umbrellas: Vec<crate::librarian::workspace::Umbrella>,
@@ -197,13 +192,7 @@ pub(crate) struct TestToolContextBuilder {
 #[cfg(test)]
 impl TestToolContextBuilder {
     pub(crate) fn new() -> Self {
-        // A path in a temporary directory that is removed at once: no old catalog lies there
-        // unless a test names one (`with_old_catalog_path`).
-        let gone = tempfile::tempdir().expect("a temporary directory");
-        let old_catalog_path = gone.path().join("catalog.db");
-        drop(gone);
         Self {
-            old_catalog_path,
             roots: vec![],
             rules: vec![],
             umbrellas: vec![],
@@ -217,12 +206,6 @@ impl TestToolContextBuilder {
 
     pub(crate) fn with_root(mut self, root: Root) -> Self {
         self.roots.push(root);
-        self
-    }
-
-    /// The old catalog `doctor fix=export_augmentations` reads (`testfixture::old_fixture_seeded`).
-    pub(crate) fn with_old_catalog_path(mut self, path: std::path::PathBuf) -> Self {
-        self.old_catalog_path = path;
         self
     }
 
@@ -313,7 +296,6 @@ impl TestToolContextBuilder {
     pub(crate) fn build(self) -> ToolContext {
         ToolContext {
             lsp: crate::lsp::MockLspProvider::with_client(crate::lsp::MockLspClient::default()),
-            old_catalog_path: self.old_catalog_path,
             workspace: Arc::new(WorkspaceConfig {
                 roots: self.roots,
                 ignore: vec![],

@@ -113,45 +113,6 @@ pub(crate) fn break_derived_index(root: &std::path::Path) -> Vec<u8> {
 /// The text every call over a [`break_derived_index`]-ed checkout is refused with.
 pub(crate) const BROKEN_INDEX_REFUSAL: &str = "the derived index of this checkout cannot be opened";
 
-/// The row the old indexer made for the file `rel` under `root`, not inserted: the id
-/// `artifact_id_from_abs` of its path, `derive_metadata` of its text under no rules, source
-/// `repo`, its hash and mtime, created and updated now.
-pub(crate) fn indexed_row(
-    root: &std::path::Path,
-    rel: &str,
-) -> crate::librarian::preview::row::ArtifactRow {
-    let abs_path = root.join(rel);
-    let bytes = std::fs::read(&abs_path).unwrap_or_else(|e| panic!("read {rel}: {e}"));
-    let text = String::from_utf8_lossy(&bytes);
-    let (fm, body) = crate::librarian::frontmatter::parse(&text).unwrap_or((None, ""));
-    let meta = crate::librarian::derived::build::derive_metadata(rel, fm.as_ref(), body, &[]);
-    let file_mtime = std::fs::metadata(&abs_path)
-        .unwrap()
-        .modified()
-        .unwrap()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64;
-    let now = chrono::Utc::now().timestamp_millis();
-    crate::librarian::preview::row::ArtifactRow {
-        id: crate::librarian::ids::artifact_id_from_abs(&abs_path),
-        abs_path,
-        kind: meta.kind,
-        status: meta.status,
-        title: meta.title,
-        owners: meta.owners,
-        tags: meta.tags,
-        topic: meta.topic,
-        time_scope: meta.time_scope,
-        source: Some("repo".to_string()),
-        created_at: now,
-        updated_at: now,
-        file_mtime,
-        file_sha256: crate::librarian::util::sha_of_bytes(&bytes),
-        confidence: meta.confidence,
-    }
-}
-
 /// No text names `reindex`, a temp directory, or any of `paths` in either spelling.
 pub(crate) fn assert_names_no_path(texts: &[String], paths: &[&std::path::Path]) {
     for msg in texts {
@@ -236,18 +197,6 @@ pub(crate) fn umbrella_with_a_missing_member(
             PathBuf::from("/no-such-member-of-an-umbrella"),
         ],
     }]
-}
-
-/// An old catalog file (`catalog.db`, `VACUUM INTO`, no side file) filled by `fill`, alone in a
-/// new temporary directory: the file `doctor fix=export_augmentations` reads through
-/// `ToolContext::old_catalog_path`. Returns the directory (keep it alive) and the file's path.
-pub(crate) fn old_fixture_seeded(
-    fill: impl FnOnce(&crate::librarian::old_fixture::OldFixture),
-) -> (TempDir, PathBuf) {
-    let machine = tempfile::tempdir().unwrap();
-    let path = machine.path().join("catalog.db");
-    crate::librarian::cutover::testkit::old_catalog_file(&path, fill);
-    (machine, path)
 }
 
 #[test]

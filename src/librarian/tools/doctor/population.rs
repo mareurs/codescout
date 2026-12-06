@@ -815,9 +815,7 @@ pub(super) fn key_violations(problems: &[ProblemRecord]) -> Vec<Violation> {
                 format!(
                     "frontmatter declares `expects_augmentation: {sidecar}`, but the commit holds \
                      no such file, so the document is served without augmentation. Author the \
-                     sidecar it declares (`prompt`, `params_schema`, …) and commit it; \
-                     librarian(action=\"doctor\", fix=\"export_augmentations\") writes it on a \
-                     machine that still holds the shape."
+                     sidecar it declares (`prompt`, `params_schema`, …) and commit it."
                 ),
             )),
             "sidecar_invalid" => rows.push(Violation::derived(
