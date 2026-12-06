@@ -120,7 +120,7 @@
 //! - a tracked `src/**.rs` unreadable → same phantom-path mutation → same
 //!   message, at this test's own loop.
 //! - a pinned `.next().await` drain reported → put ONE space before `.await` on
-//!   `src/librarian/tools/reindex_derived.rs:392` → `src/librarian/tools/reindex_derived.rs:392 is a
+//!   `src/librarian/tools/reindex_derived.rs:391` → `src/librarian/tools/reindex_derived.rs:391 is a
 //!   `.next().await` stream drain, not a cap …`. `cargo fmt` normalises that
 //!   space away (verified on that line), so no formatted tree can hold it; the
 //!   fixture twin is
@@ -1011,7 +1011,7 @@ fn truncation_sites_ignores_stream_next_which_is_iteration_not_capping() {
     assert!(
         truncation_sites(src, "src/x.rs").is_empty(),
         "`stream.next().await` drains an async stream — it caps nothing. \
-         src/librarian/tools/reindex_derived.rs:392 is exactly this and must stay \
+         src/librarian/tools/reindex_derived.rs:391 is exactly this and must stay \
          silent, or the gate cries wolf where the real member (a bare \
          `.next()` on a chunk iterator) was one line away"
     );
@@ -1092,7 +1092,7 @@ fn truncation_sites_reports_a_next_await_written_with_a_space_before_await_known
     // 2026-09-03 (see this file's header): the `.next().await` exclusion is a
     // byte-substring test, so ONE space between the call and the `.await`
     // defeats it and the drain is reported as a cap. Writing that space onto
-    // `src/librarian/tools/reindex_derived.rs:392` is exactly what drove
+    // `src/librarian/tools/reindex_derived.rs:391` is exactly what drove
     // `truncation_sites_reach_the_real_corpus`'s drain assertion red.
     //
     // Not a live defect: `cargo fmt` — the FIRST gate command — rewrites
@@ -1446,7 +1446,7 @@ fn truncation_sites_reach_the_real_corpus() {
 
     // `.next().await` on a stream is iteration, not capping — this
     // real drain site must never be reported.
-    let (file, line) = ("src/librarian/tools/reindex_derived.rs", 392usize);
+    let (file, line) = ("src/librarian/tools/reindex_derived.rs", 391usize);
     // The pin is a bare line number: assert it still names the drain, so a moved line fails here
     // with a message about the pin rather than passing for the wrong reason.
     let drain_src = std::fs::read_to_string(repo_root().join(file))
@@ -1470,7 +1470,7 @@ fn truncation_sites_reach_the_real_corpus() {
     // `symbols.rs`, which drifts with unrelated edits to that file — if this
     // assertion starts failing after such an edit, re-check the current line
     // of its `.truncate(` call before assuming the instrument regressed.
-    let (real_file, real_line, real_op) = ("src/tools/symbol/symbols.rs", 58usize, ".truncate(");
+    let (real_file, real_line, real_op) = ("src/tools/symbol/symbols.rs", 83usize, ".truncate(");
     assert!(
         all_sites
             .iter()
