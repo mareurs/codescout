@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: cutover export rewrites a bare token to the repository's only ledger that defines it, and path links in agent-read skill files to [[key]], with no check that the text means that ledger or that a [[key]] can be opened
+anchors:
+- src/librarian/cutover/rewrite.rs sha256:d73de99fe9063de11dabb5186796bfbcad9f234e756298a1009ab25948aae632
+closed: 2026-12-06
 created: 2026-12-05
 entry_kind: bug
 log:
 - '2026-12-05 open created codescout:3b34d05e-1eab-45a3-8e7b-ff91ac1b4237'
+- '2026-12-06 open -> fixed codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
 severity: medium
-status_since: 2026-12-05
-anchors:
-- src/librarian/cutover/rewrite.rs sha256:d73de99fe9063de11dabb5186796bfbcad9f234e756298a1009ab25948aae632
+status_since: 2026-12-06
 ---
 
 **Observed (2026-12-05, O2 migration run, claude-plugins).** The export `claude-plugins:174d8de0` made two kinds of wrong rewrite:
@@ -28,3 +30,7 @@ anchors:
 **The gate keeps moving.** After a repository's export, any new commit that writes a bare token, or that makes a duplicate key unique, makes `cutover build` refuse again. In codescout on 2026-12-06 a peer's harnesses entry (`68e74a441`, the bare `OB-1` token) did it within a day of the export. The live derived index refreshes on its own, so the refusal matters only to a later `cutover build`, but each such commit needs an export and a commit before that build runs.
 
 **Workaround.** Exclude harness-dictated subtrees (`*/skills`) in `.codescout/key-space.toml` before the export; write cross-scope ids as inline code.
+
+## Closed
+
+Repairs done (`eduplanner-ui:535d5149`, `backend-kotlin:e39f54667`, `claude-plugins:1256b74e`), and the export code is deleted on branch e8-6 (`d61a68179`).
