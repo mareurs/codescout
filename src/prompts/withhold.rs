@@ -110,6 +110,13 @@ pub fn withhold_prose(text: &str, withheld: &[String]) -> String {
         dropped_since_last = false;
         out.push(unit);
     }
+    // A cut that reaches the end leaves the blank lines before it at the tail; the caller joins
+    // the next segment with its own. Blank lines that end the source after a kept unit stay.
+    if dropped_since_last {
+        while out.last().is_some_and(|u| u.kind == Kind::Blank) {
+            out.pop();
+        }
+    }
     out.iter().flat_map(|u| u.lines.iter().copied()).collect()
 }
 
@@ -243,7 +250,7 @@ mod tests {
         let text = "## Keep\n\n- symbols\n\n## Deeper guidance\n\nA → get_guide(\"box\").\nB → get_guide(\"scribe\").\n";
         assert_eq!(
             withhold_prose(text, &w(&["get_guide"])),
-            "## Keep\n\n- symbols\n\n"
+            "## Keep\n\n- symbols\n"
         );
     }
 
@@ -271,6 +278,19 @@ mod tests {
         assert_eq!(
             withhold_prose(text, &w(&["grep"])),
             "Query:\n\n```\nread_file(\"@tool_x\")\n```\n\nEnd.\n"
+        );
+    }
+
+    #[test]
+    fn a_cut_that_reaches_the_end_leaves_no_blank_tail() {
+        assert_eq!(
+            withhold_prose("- a\n\n- memory\n", &w(&["memory"])),
+            "- a\n"
+        );
+        // Blank lines that end the source after a kept unit stay.
+        assert_eq!(
+            withhold_prose("- memory\n- a\n\n", &w(&["memory"])),
+            "- a\n\n"
         );
     }
 
