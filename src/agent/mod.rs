@@ -5132,36 +5132,56 @@ mod tests {
     }
 
     /// A project the server activates ignores its usage database and the log files the door leaves
-    /// beside it, so `git status` does not offer them after the first `codescout call` (residual
-    /// `2026-11-19-a-door-call-leaves-usage-db-wal-and-usage-db-shm-beside-the`).
+    /// beside it in `.git/info/exclude`, so `git status` does not offer them after the first
+    /// `codescout call` and tracked `.gitignore` is never dirtied by `codescout start`.
     #[tokio::test]
     async fn activation_ignores_the_usage_database_files() {
         let sandbox = tempdir().unwrap();
         let root = sandbox.path().join("project");
         std::fs::create_dir_all(&root).unwrap();
+        let repo = git2::Repository::init(&root).unwrap();
+        let empty = root.join(".git/empty-global-excludes");
+        std::fs::write(&empty, "").unwrap();
+        repo.config()
+            .unwrap()
+            .set_str("core.excludesFile", empty.to_str().unwrap())
+            .unwrap();
+        std::fs::write(root.join(".gitignore"), "target/\n").unwrap();
 
         let agent = Agent::new(Some(root.clone())).await.unwrap();
         drop(agent);
 
-        let content = std::fs::read_to_string(root.join(".gitignore")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join(".gitignore")).unwrap(),
+            "target/\n",
+            "activation must not modify the project's tracked .gitignore"
+        );
+        let content = std::fs::read_to_string(root.join(".git/info/exclude")).unwrap();
         for name in [
+            ".codescout/private-memories/",
             ".codescout/usage.db",
             ".codescout/usage.db-wal",
             ".codescout/usage.db-shm",
             ".codescout/write.lock",
             ".codescout/write.lock.holder",
+            ".codescout/checkout.lock",
+            ".codescout/checkout.lock.holder",
         ] {
             assert!(
                 content.lines().any(|l| l.trim() == name),
-                "{name} is not ignored: {content:?}"
+                "{name} is not in .git/info/exclude: {content:?}"
+            );
+            assert!(
+                repo.is_path_ignored(name).unwrap(),
+                "git does not ignore {name}"
             );
         }
     }
 
-    /// F12 through the real entry point. A cloned repository whose `.gitignore` is a link
-    /// to a secret must not get the secret's bytes copied into a regular project file by
-    /// merely being activated. `home/` is a fixture directory under the temp root, so
-    /// nothing outside the sandbox is read or written.
+    /// F12 through the real entry point. A cloned repository whose `.gitignore` or
+    /// `.git/info/exclude` is a link to a secret must not get the secret's bytes copied into a
+    /// regular project file by merely being activated. `home/` is a fixture directory under the
+    /// temp root, so nothing outside the sandbox is read or written.
     #[cfg(unix)]
     #[tokio::test]
     async fn activation_never_copies_a_gitignore_symlink_target_into_the_project() {
@@ -5169,19 +5189,26 @@ mod tests {
         let secret = sandbox.path().join("home/.ssh/id_rsa");
         std::fs::create_dir_all(secret.parent().unwrap()).unwrap();
         std::fs::write(&secret, "PRIVATE\n").unwrap();
+
         let root = sandbox.path().join("project");
         std::fs::create_dir_all(&root).unwrap();
+        let _repo = git2::Repository::init(&root).unwrap();
         std::os::unix::fs::symlink(&secret, root.join(".gitignore")).unwrap();
+        let exclude = root.join(".git/info/exclude");
+        let _ = std::fs::remove_file(&exclude);
+        std::os::unix::fs::symlink(&secret, &exclude).unwrap();
 
         let agent = Agent::new(Some(root.clone())).await.unwrap();
         drop(agent);
 
-        let meta = std::fs::symlink_metadata(root.join(".gitignore")).unwrap();
-        assert!(
-            meta.file_type().is_symlink(),
-            ".gitignore was replaced by a regular file: {:?}",
-            std::fs::read_to_string(root.join(".gitignore"))
-        );
+        for link in [root.join(".gitignore"), exclude] {
+            let meta = std::fs::symlink_metadata(&link).unwrap();
+            assert!(
+                meta.file_type().is_symlink(),
+                "{} was replaced by a regular file",
+                link.display()
+            );
+        }
         assert_eq!(std::fs::read_to_string(&secret).unwrap(), "PRIVATE\n");
     }
 

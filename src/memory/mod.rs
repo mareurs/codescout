@@ -42,18 +42,22 @@ use std::path::{Path, PathBuf};
 /// predicate again.
 pub use crate::util::shrink_guard::{ShrinkReport, SHRINK_GUARD_MIN_BYTES};
 
-/// What activating a project adds to its root `.gitignore`: the private memory store, the usage
-/// database and the log files the door leaves beside it (`codescout call` does not checkpoint at
-/// close, so `usage.db-wal` and `usage.db-shm` stay on disk after a call; seen untracked in a
-/// scratch repository on 2026-11-20, residual
+/// What activating a project adds to the repository's local `.git/info/exclude`: the private
+/// memory store, the usage database and the log files the door leaves beside it (`codescout call`
+/// does not checkpoint at close, so `usage.db-wal` and `usage.db-shm` stay on disk after a call;
+/// seen untracked in a scratch repository on 2026-11-20, residual
 /// `2026-11-19-a-door-call-leaves-usage-db-wal-and-usage-db-shm-beside-the`), and the write lock
 /// with its holder record (the server and every CLI command that writes create them; seen
 /// untracked after a `codescout box new` in a scratch repository on 2026-11-21, residual
-/// `2026-11-21-a-make-in-a-fresh-repository-leaves-codescout-write-lock-and`), and the checkout lock
-/// with its holder record (every document write on an opted-in checkout creates them; residual
-/// `2026-11-26-a-document-write-on-an-opted-in-checkout-leaves-codescout`). Spelled like
+/// `2026-11-21-a-make-in-a-fresh-repository-leaves-codescout-write-lock-and`), and the checkout
+/// lock with its holder record (every document write on an opted-in checkout creates them;
+/// residual `2026-11-26-a-document-write-on-an-opted-in-checkout-leaves-codescout`). Spelled like
 /// `private-memories/` (no leading slash): each entry holds a slash, so git anchors it to the
-/// project root either way.
+/// repository root either way.
+///
+/// Activation writes these to `.git/info/exclude` rather than the tracked root `.gitignore` so
+/// starting the server in a repository that never adopted codescout leaves tracked files and
+/// `git status` clean. Explicit project adoption (`onboarding`) writes shared rules to `.gitignore`.
 const IGNORED_AT_ACTIVATION: [&str; 8] = [
     ".codescout/private-memories/",
     ".codescout/usage.db",
@@ -74,10 +78,10 @@ pub(crate) const LOCK_IGNORES: [&str; 4] = [
     ".codescout/checkout.lock.holder",
 ];
 
-/// What [`append_to_root_gitignore`] did.
+/// What [`append_to_root_gitignore`] (and [`append_to_ignore_file`]) did.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum RootGitignore {
-    /// The root `.gitignore` is a link, a directory or another non-regular file: not read, not written.
+    /// The ignore file is a link, a directory or another non-regular file: not read, not written.
     NotRegular,
     /// Every entry was present already.
     Unchanged,
@@ -85,19 +89,18 @@ pub(crate) enum RootGitignore {
     Written,
 }
 
-/// Append the `entries` the root `.gitignore` lacks, in ONE atomic write, after `comment` when
-/// given. An entry is present when `present(line, entry)` holds for some line. The file is read
-/// and replaced only when it is absent or a regular file: a link at it (a hostile clone can ship
+/// Append the `entries` that `path` lacks, in ONE atomic write, after `comment` when given. An
+/// entry is present when `present(line, entry)` holds for some line. The file is read and replaced
+/// only when it is absent or a regular file: a link at it (a hostile clone can ship
 /// `.gitignore -> ~/.ssh/id_rsa`) is never followed.
-pub(crate) fn append_to_root_gitignore(
-    project_root: &Path,
+fn append_to_ignore_file(
+    path: &Path,
     entries: &[&str],
     comment: Option<&str>,
     present: impl Fn(&str, &str) -> bool,
 ) -> Result<RootGitignore> {
-    let path = project_root.join(".gitignore");
-    let existing = match std::fs::symlink_metadata(&path) {
-        Ok(m) if m.file_type().is_file() => std::fs::read_to_string(&path)?,
+    let existing = match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_file() => std::fs::read_to_string(path)?,
         Ok(_) => return Ok(RootGitignore::NotRegular),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e.into()),
@@ -122,8 +125,45 @@ pub(crate) fn append_to_root_gitignore(
         content.push_str(entry);
         content.push('\n');
     }
-    crate::util::fs::atomic_write(&path, &content)?;
+    crate::util::fs::atomic_write(path, &content)?;
     Ok(RootGitignore::Written)
+}
+
+/// Append the `entries` the root `.gitignore` lacks, in ONE atomic write, after `comment` when
+/// given. Used by explicit project onboarding (`src/tools/onboarding.rs`), not server activation.
+pub(crate) fn append_to_root_gitignore(
+    project_root: &Path,
+    entries: &[&str],
+    comment: Option<&str>,
+    present: impl Fn(&str, &str) -> bool,
+) -> Result<RootGitignore> {
+    append_to_ignore_file(&project_root.join(".gitignore"), entries, comment, present)
+}
+
+/// Locate the repository-local exclude file (`<git-common-dir>/info/exclude`) and the
+/// workdir-relative forward-slash prefix for `project_root` (empty when `project_root` IS
+/// the repository workdir).
+///
+/// Returns `None` when `project_root` is outside any git repository, inside a bare repository,
+/// or not under the discovered repository's workdir. Using `repo.commondir()` rather than
+/// `repo.path()` matches `git rev-parse --git-path info/exclude`: linked worktrees share the
+/// main repository's `info/exclude`, while normal repositories and submodules resolve to their
+/// own git directory.
+fn resolve_git_exclude(project_root: &Path) -> Option<(PathBuf, String)> {
+    let repo = git2::Repository::discover(project_root).ok()?;
+    let workdir = repo.workdir()?;
+    let canon_workdir = std::fs::canonicalize(workdir).ok()?;
+    let canon_root = std::fs::canonicalize(project_root).ok()?;
+    let rel = canon_root.strip_prefix(&canon_workdir).ok()?;
+    let prefix = rel
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/");
+    Some((repo.commondir().join("info").join("exclude"), prefix))
 }
 
 /// Per-project memory store.
@@ -175,9 +215,9 @@ impl MemoryStore {
 
     /// Open (or create) the private memory store for a project root.
     /// Private memories are gitignored — not shared with teammates.
-    /// Automatically adds `.codescout/private-memories/` to `.gitignore`, and with it the usage
-    /// database and the log files the door leaves beside it ([`IGNORED_AT_ACTIVATION`]), in one
-    /// write.
+    /// Automatically adds `.codescout/private-memories/` to the repository's local
+    /// `.git/info/exclude`, and with it the usage database, lock files, and side files
+    /// ([`IGNORED_AT_ACTIVATION`]), in one write, without touching the tracked `.gitignore`.
     pub fn open_private(project_root: &Path) -> Result<Self> {
         let memories_dir = project_root.join(".codescout").join("private-memories");
         std::fs::create_dir_all(&memories_dir)?;
@@ -185,37 +225,81 @@ impl MemoryStore {
         Ok(Self { memories_dir })
     }
 
-    /// Make sure every one of `entries` is ignored by git, in ONE write of `.gitignore`, without
-    /// ever following a link at it.
+    /// Make sure every one of `entries` is ignored by git, in ONE write of the repository's local
+    /// `<git-common-dir>/info/exclude`, without ever touching the tracked `.gitignore` or
+    /// following a link at `commondir`, `info`, or `exclude`.
     ///
-    /// The root `.gitignore` is read and rewritten only when it is absent or a regular
-    /// file. Anything else (a link — a hostile clone can ship `.gitignore -> ~/.ssh/id_rsa`
-    /// — a dangling link, a directory) is left exactly as found: not read through, and not
-    /// replaced by a regular file carrying the target's bytes, which is what
-    /// [`crate::util::fs::atomic_write`] over an existing link would do. Activation must
-    /// not fail on such a project, so [`Self::ignore_from_inside`] puts a `.gitignore` of
-    /// `*` inside the store's own directory instead (for an entry that is a file, such as the
-    /// usage database, there is no such directory: it is skipped with a logged reason).
+    /// When `project_root` is outside any git repository, nothing is written. When `project_root`
+    /// is a sub-project below the repository workdir, each entry is prefixed with the
+    /// workdir-relative path so `info/exclude` ignores the sub-project's `.codescout/` files.
+    ///
+    /// The exclude file is read and rewritten only when it is absent or a regular file under a
+    /// real `commondir/info` directory. Anything else (a symlink, a dangling link, a directory,
+    /// or a read-only `.git` mount) is left untouched: activation must not fail on such a project,
+    /// so [`Self::ignore_from_inside`] puts a `.gitignore` of `*` inside each directory entry
+    /// instead (for a file entry, such as the usage database, there is no such directory: it is
+    /// skipped with a logged reason).
     ///
     /// A line spelled with a leading slash (`/x`) counts as `x`: for an entry that holds a slash
-    /// git anchors both to the root, so a project that already anchors its entries is not given a
-    /// second spelling. One write, because each write of the file is one observed effect.
+    /// git anchors both to the repository root, so an existing anchored spelling is not
+    /// duplicated. One write, because each write of the file is one observed effect.
     ///
-    /// **What is guaranteed.** Either the root `.gitignore` carries each entry, or the store
-    /// directory holds a regular `.gitignore` of exactly `*\n`. When the fallback cannot
-    /// establish that (a linked `.codescout` or store directory, an existing
-    /// `.gitignore` there with other content or of another type), nothing is changed, a
+    /// **What is guaranteed.** Inside a git repository, either `<git-common-dir>/info/exclude`
+    /// carries each entry, or each directory entry holds a regular `.gitignore` of exactly `*\n`.
+    /// When the fallback cannot establish that (a linked `.codescout` or store directory, an
+    /// existing `.gitignore` there with other content or of another type), nothing is changed, a
     /// warning is logged, and the store is NOT known to be ignored.
     fn ensure_gitignored(project_root: &Path, entries: &[&str]) -> Result<()> {
-        let gitignore_path = project_root.join(".gitignore");
+        let Some((exclude_path, prefix)) = resolve_git_exclude(project_root) else {
+            return Ok(());
+        };
+        let anchored: Vec<String> = if prefix.is_empty() {
+            entries.iter().map(|e| (*e).to_string()).collect()
+        } else {
+            entries.iter().map(|e| format!("{prefix}/{e}")).collect()
+        };
+        let entry_refs: Vec<&str> = anchored.iter().map(String::as_str).collect();
         let same_line = |l: &str, entry: &str| {
             l.trim().trim_start_matches('/') == entry.trim_start_matches('/')
         };
-        if append_to_root_gitignore(project_root, entries, None, same_line)?
-            == RootGitignore::NotRegular
-        {
+
+        let info_dir = exclude_path
+            .parent()
+            .expect("info/exclude always has an info/ parent");
+        let common_dir = info_dir
+            .parent()
+            .expect("commondir/info always has a commondir parent");
+
+        let info_ready = match std::fs::symlink_metadata(common_dir) {
+            Ok(m) if m.file_type().is_dir() => match std::fs::symlink_metadata(info_dir) {
+                Ok(m) if m.file_type().is_dir() => Ok(()),
+                Ok(_) => Err("info directory is not a real directory".to_string()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    std::fs::create_dir(info_dir).map_err(|err| err.to_string())
+                }
+                Err(e) => Err(e.to_string()),
+            },
+            Ok(_) => Err("git common directory is not a real directory".to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+
+        let fallback_reason = match info_ready {
+            Err(why) => Some(why),
+            Ok(()) => match append_to_ignore_file(&exclude_path, &entry_refs, None, same_line) {
+                Ok(RootGitignore::Written | RootGitignore::Unchanged) => None,
+                Ok(RootGitignore::NotRegular) => Some("not a regular file".to_string()),
+                Err(e) => Some(e.to_string()),
+            },
+        };
+
+        if let Some(reason) = fallback_reason {
+            tracing::warn!(
+                "could not update {} ({}); falling back to self-ignoring directories",
+                exclude_path.display(),
+                reason
+            );
             for entry in entries {
-                Self::ignore_from_inside(project_root, entry, &gitignore_path)?;
+                Self::ignore_from_inside(project_root, entry, &exclude_path)?;
             }
         }
         Ok(())
@@ -612,6 +696,24 @@ mod tests {
         (dir, store)
     }
 
+    /// Initialize an in-process git repository with `core.excludesFile` pointed at an empty
+    /// file so `is_path_ignored` assertions depend only on the repository's own `.gitignore`
+    /// and `.git/info/exclude`, never on the host machine's global excludes.
+    fn init_git_repo(root: &Path) -> git2::Repository {
+        let repo = git2::Repository::init(root).unwrap();
+        let empty = root.join(".git/empty-global-excludes");
+        std::fs::write(&empty, "").unwrap();
+        repo.config()
+            .unwrap()
+            .set_str("core.excludesFile", empty.to_str().unwrap())
+            .unwrap();
+        repo
+    }
+
+    fn git_exclude_path(root: &Path) -> PathBuf {
+        root.join(".git/info/exclude")
+    }
+
     #[test]
     fn open_private_creates_private_memories_dir() {
         let dir = tempdir().unwrap();
@@ -620,19 +722,64 @@ mod tests {
     }
 
     #[test]
-    fn open_private_adds_to_gitignore() {
+    fn open_private_outside_git_repo_writes_no_gitignore() {
         let dir = tempdir().unwrap();
+        assert!(
+            git2::Repository::discover(dir.path()).is_err(),
+            "temp dir must sit outside any git repository"
+        );
         MemoryStore::open_private(dir.path()).unwrap();
-        let content = std::fs::read_to_string(dir.path().join(".gitignore")).unwrap();
+        assert!(
+            !dir.path().join(".gitignore").exists(),
+            "activation outside a git repo must not create .gitignore"
+        );
+    }
+
+    #[test]
+    fn open_private_adds_to_git_info_exclude_and_leaves_gitignore_untouched() {
+        let dir = tempdir().unwrap();
+        let repo = init_git_repo(dir.path());
+        std::fs::write(dir.path().join(".gitignore"), "target/\n").unwrap();
+
+        MemoryStore::open_private(dir.path()).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(".gitignore")).unwrap(),
+            "target/\n",
+            "tracked .gitignore must remain byte-identical"
+        );
+        let content = std::fs::read_to_string(git_exclude_path(dir.path())).unwrap();
+        assert!(content.contains(".codescout/private-memories/"));
+        for entry in IGNORED_AT_ACTIVATION {
+            assert!(
+                repo.is_path_ignored(entry).unwrap(),
+                "git must ignore {entry} via info/exclude: {content:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn open_private_does_not_create_gitignore_when_absent_in_git_repo() {
+        let dir = tempdir().unwrap();
+        let _repo = init_git_repo(dir.path());
+
+        MemoryStore::open_private(dir.path()).unwrap();
+
+        assert!(
+            !dir.path().join(".gitignore").exists(),
+            "activation must not create a root .gitignore"
+        );
+        let content = std::fs::read_to_string(git_exclude_path(dir.path())).unwrap();
         assert!(content.contains(".codescout/private-memories/"));
     }
 
     #[test]
-    fn open_private_does_not_duplicate_gitignore_entry() {
+    fn open_private_does_not_duplicate_exclude_entry() {
         let dir = tempdir().unwrap();
+        let _repo = init_git_repo(dir.path());
         MemoryStore::open_private(dir.path()).unwrap();
         MemoryStore::open_private(dir.path()).unwrap();
-        let content = std::fs::read_to_string(dir.path().join(".gitignore")).unwrap();
+        let content = std::fs::read_to_string(git_exclude_path(dir.path())).unwrap();
         let count = content
             .lines()
             .filter(|l| l.trim() == ".codescout/private-memories/")
@@ -643,8 +790,9 @@ mod tests {
     #[test]
     fn usage_db_ignore_adds_the_database_and_its_log_files() {
         let dir = tempdir().unwrap();
+        let repo = init_git_repo(dir.path());
         MemoryStore::open_private(dir.path()).unwrap();
-        let content = std::fs::read_to_string(dir.path().join(".gitignore")).unwrap();
+        let content = std::fs::read_to_string(git_exclude_path(dir.path())).unwrap();
         for name in [
             ".codescout/usage.db",
             ".codescout/usage.db-wal",
@@ -655,18 +803,20 @@ mod tests {
                 1,
                 "{name} must be ignored once: {content:?}"
             );
+            assert!(repo.is_path_ignored(name).unwrap(), "{name} not ignored");
         }
     }
 
     /// The write lock and its holder record are runtime files that the server and every CLI
-    /// command that writes create under `.codescout/`; a project the server activates ignores them,
-    /// so `git add -A` after a `codescout box new` does not commit them (residual
-    /// `2026-11-21-a-make-in-a-fresh-repository-leaves-codescout-write-lock-and`).
+    /// command that writes create under `.codescout/`; a project the server activates ignores them
+    /// in `.git/info/exclude`, so `git add -A` does not commit them while tracked `.gitignore`
+    /// stays untouched.
     #[test]
     fn activation_ignores_the_write_lock_and_its_holder_record() {
         let dir = tempdir().unwrap();
+        let repo = init_git_repo(dir.path());
         MemoryStore::open_private(dir.path()).unwrap();
-        let content = std::fs::read_to_string(dir.path().join(".gitignore")).unwrap();
+        let content = std::fs::read_to_string(git_exclude_path(dir.path())).unwrap();
         for name in [
             ".codescout/write.lock",
             ".codescout/write.lock.holder",
@@ -678,37 +828,39 @@ mod tests {
                 1,
                 "{name} must be ignored once: {content:?}"
             );
+            assert!(repo.is_path_ignored(name).unwrap(), "{name} not ignored");
         }
     }
 
     #[test]
     fn usage_db_ignore_does_not_duplicate_and_keeps_other_lines() {
         let dir = tempdir().unwrap();
-        std::fs::write(dir.path().join(".gitignore"), "target/").unwrap();
+        let _repo = init_git_repo(dir.path());
+        let exclude = git_exclude_path(dir.path());
+        std::fs::write(&exclude, "target/").unwrap();
         MemoryStore::open_private(dir.path()).unwrap();
-        let once = std::fs::read_to_string(dir.path().join(".gitignore")).unwrap();
+        let once = std::fs::read_to_string(&exclude).unwrap();
         MemoryStore::open_private(dir.path()).unwrap();
-        let twice = std::fs::read_to_string(dir.path().join(".gitignore")).unwrap();
+        let twice = std::fs::read_to_string(&exclude).unwrap();
         assert_eq!(once, twice, "a second run changes nothing");
         assert!(once.starts_with("target/\n"), "{once:?}");
     }
 
-    /// This repository spells the three lines with a leading slash. They name the same files, so
-    /// activating it must not rewrite its tracked `.gitignore`.
+    /// Lines already spelled with a leading slash in `.git/info/exclude` name the same files,
+    /// so activating must not duplicate them.
     #[test]
     fn usage_db_ignore_accepts_a_line_spelled_with_a_leading_slash() {
         let dir = tempdir().unwrap();
+        let _repo = init_git_repo(dir.path());
+        let exclude = git_exclude_path(dir.path());
         let own = "/.codescout/private-memories/\n/.codescout/usage.db\n/.codescout/usage.db-wal\n/.codescout/usage.db-shm\n/.codescout/write.lock\n/.codescout/write.lock.holder\n/.codescout/checkout.lock\n/.codescout/checkout.lock.holder\n";
-        std::fs::write(dir.path().join(".gitignore"), own).unwrap();
+        std::fs::write(&exclude, own).unwrap();
         MemoryStore::open_private(dir.path()).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join(".gitignore")).unwrap(),
-            own
-        );
+        assert_eq!(std::fs::read_to_string(&exclude).unwrap(), own);
     }
 
-    /// A `.gitignore` that is a link to a secret is neither read through nor replaced, and the
-    /// activation does not fail on it (the contract of `ensure_gitignored`).
+    /// A `.gitignore` that is a link to a secret is never even touched by activation, whether
+    /// inside or outside a git repository.
     #[cfg(unix)]
     #[test]
     fn usage_db_ignore_leaves_a_gitignore_link_alone() {
@@ -718,6 +870,7 @@ mod tests {
         std::fs::write(&secret, "PRIVATE\n").unwrap();
         let root = sandbox.path().join("project");
         std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        let _repo = init_git_repo(&root);
         std::os::unix::fs::symlink(&secret, root.join(".gitignore")).unwrap();
 
         MemoryStore::open_private(&root).unwrap();
@@ -730,32 +883,126 @@ mod tests {
     }
 
     #[test]
-    fn open_private_appends_to_existing_gitignore() {
+    fn open_private_appends_to_existing_info_exclude() {
         let dir = tempdir().unwrap();
-        std::fs::write(dir.path().join(".gitignore"), "target/\n").unwrap();
+        let _repo = init_git_repo(dir.path());
+        let exclude = git_exclude_path(dir.path());
+        std::fs::write(&exclude, "target/\n").unwrap();
         MemoryStore::open_private(dir.path()).unwrap();
-        let content = std::fs::read_to_string(dir.path().join(".gitignore")).unwrap();
+        let content = std::fs::read_to_string(&exclude).unwrap();
         assert!(content.contains("target/\n"));
         assert!(content.contains(".codescout/private-memories/"));
     }
-    /// A regular `.gitignore` whose last line has no newline keeps that line and gains
+
+    /// A regular `.git/info/exclude` whose last line has no newline keeps that line and gains
     /// ours on a line of its own — the normal path the leaf-link guard must not disturb.
     #[test]
-    fn open_private_appends_after_a_gitignore_with_no_trailing_newline() {
+    fn open_private_appends_after_an_info_exclude_with_no_trailing_newline() {
         let dir = tempdir().unwrap();
-        std::fs::write(dir.path().join(".gitignore"), "target/").unwrap();
+        let _repo = init_git_repo(dir.path());
+        let exclude = git_exclude_path(dir.path());
+        std::fs::write(&exclude, "target/").unwrap();
         MemoryStore::open_private(dir.path()).unwrap();
         assert_eq!(
-            std::fs::read_to_string(dir.path().join(".gitignore")).unwrap(),
+            std::fs::read_to_string(&exclude).unwrap(),
             "target/\n.codescout/private-memories/\n.codescout/usage.db\n.codescout/usage.db-wal\n.codescout/usage.db-shm\n.codescout/write.lock\n.codescout/write.lock.holder\n.codescout/checkout.lock\n.codescout/checkout.lock.holder\n"
         );
     }
 
-    /// F12. A hostile repository ships `.gitignore` as a link to a secret. Activation reads
-    /// that file to decide whether to append the private-memories entry, and the append
-    /// used to be written back as a REGULAR file — the target's bytes copied into a
-    /// tracked project file. The link must survive, the target must be untouched, and no
-    /// regular file in the project may carry the target's bytes.
+    /// Linked worktrees share `<main>/.git/info/exclude` (git's common dir), not the per-worktree
+    /// gitdir and never `.gitignore`.
+    #[test]
+    fn open_private_in_linked_worktree_writes_common_info_exclude() {
+        let sandbox = tempdir().unwrap();
+        let main_root = sandbox.path().join("main");
+        std::fs::create_dir_all(&main_root).unwrap();
+        let main_repo = init_git_repo(&main_root);
+        let sig = git2::Signature::now("Test", "test@example.com").unwrap();
+        let tree_id = main_repo.treebuilder(None).unwrap().write().unwrap();
+        let tree = main_repo.find_tree(tree_id).unwrap();
+        main_repo
+            .commit(Some("HEAD"), &sig, &sig, "init", &tree, &[])
+            .unwrap();
+        drop(tree);
+
+        let wt_root = sandbox.path().join("linked-wt");
+        main_repo.worktree("linked-wt", &wt_root, None).unwrap();
+        std::fs::write(wt_root.join(".gitignore"), "dist/\n").unwrap();
+
+        MemoryStore::open_private(&wt_root).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(wt_root.join(".gitignore")).unwrap(),
+            "dist/\n",
+            "worktree .gitignore must stay untouched"
+        );
+        assert!(
+            !main_root.join(".gitignore").exists(),
+            "main .gitignore must not be created"
+        );
+        assert!(
+            !main_root
+                .join(".git/worktrees/linked-wt/info/exclude")
+                .exists(),
+            "linked worktree must write common info/exclude, not per-worktree gitdir"
+        );
+        let common_exclude = std::fs::read_to_string(git_exclude_path(&main_root)).unwrap();
+        assert!(common_exclude.contains(".codescout/private-memories/"));
+
+        let wt_repo = git2::Repository::open(&wt_root).unwrap();
+        for entry in IGNORED_AT_ACTIVATION {
+            assert!(
+                wt_repo.is_path_ignored(entry).unwrap(),
+                "linked worktree must ignore {entry} via common info/exclude"
+            );
+        }
+    }
+
+    /// Activating a sub-project inside a monorepo writes workdir-relative entries to the
+    /// enclosing repository's `.git/info/exclude` without touching any `.gitignore`.
+    #[test]
+    fn open_private_in_subproject_prefixes_entries_in_common_info_exclude() {
+        let dir = tempdir().unwrap();
+        let repo = init_git_repo(dir.path());
+        let sub = dir.path().join("packages/api");
+        std::fs::create_dir_all(&sub).unwrap();
+
+        MemoryStore::open_private(&sub).unwrap();
+
+        assert!(!dir.path().join(".gitignore").exists());
+        assert!(!sub.join(".gitignore").exists());
+        let content = std::fs::read_to_string(git_exclude_path(dir.path())).unwrap();
+        for entry in IGNORED_AT_ACTIVATION {
+            let expected = format!("packages/api/{entry}");
+            assert!(
+                content.lines().any(|l| l.trim() == expected),
+                "missing {expected} in {content:?}"
+            );
+            assert!(
+                repo.is_path_ignored(&expected).unwrap(),
+                "git must ignore sub-project path {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn open_private_creates_missing_git_info_dir() {
+        let dir = tempdir().unwrap();
+        let repo = init_git_repo(dir.path());
+        let info_dir = dir.path().join(".git/info");
+        if info_dir.exists() {
+            std::fs::remove_dir_all(&info_dir).unwrap();
+        }
+
+        MemoryStore::open_private(dir.path()).unwrap();
+
+        assert!(git_exclude_path(dir.path()).is_file());
+        assert!(repo.is_path_ignored(".codescout/usage.db").unwrap());
+    }
+
+    /// F12. A hostile repository ships `.gitignore` as a link to a secret. Activation must
+    /// never read or rewrite `.gitignore`: the link survives, the target is untouched, and no
+    /// regular file in the project carries the target's bytes.
     #[cfg(unix)]
     #[test]
     fn open_private_never_copies_a_gitignore_symlink_target_into_the_project() {
@@ -765,6 +1012,7 @@ mod tests {
         std::fs::write(&secret, "SECRET-BYTES\n").unwrap();
         let root = sandbox.path().join("project");
         std::fs::create_dir_all(&root).unwrap();
+        let _repo = init_git_repo(&root);
         std::os::unix::fs::symlink(&secret, root.join(".gitignore")).unwrap();
 
         MemoryStore::open_private(&root).expect("a link in .gitignore must not refuse activation");
@@ -791,62 +1039,132 @@ mod tests {
         }
     }
 
-    /// Declining to touch the root `.gitignore` must not leave the private store
-    /// committable: the store then ignores itself, with a file that is written
-    /// exclusively and so cannot be pointed elsewhere.
+    /// Same F12 guarantee applied to `.git/info/exclude`: if a hostile clone plants a symlink at
+    /// `.git/info/exclude`, it is never followed or replaced, no target bytes enter the repo,
+    /// and the private store falls back to ignoring itself.
     #[cfg(unix)]
     #[test]
-    fn open_private_self_ignores_when_the_root_gitignore_is_a_link() {
+    fn open_private_self_ignores_when_info_exclude_is_a_link() {
         let sandbox = tempdir().unwrap();
-        let target = sandbox.path().join("shared-gitignore");
-        std::fs::write(&target, "target/\n").unwrap();
+        let target = sandbox.path().join("shared-exclude");
+        std::fs::write(&target, "SECRET-EXCLUDE\n").unwrap();
         let root = sandbox.path().join("project");
         std::fs::create_dir_all(&root).unwrap();
-        std::os::unix::fs::symlink(&target, root.join(".gitignore")).unwrap();
+        let _repo = init_git_repo(&root);
+        let exclude = git_exclude_path(&root);
+        let _ = std::fs::remove_file(&exclude);
+        std::os::unix::fs::symlink(&target, &exclude).unwrap();
 
         MemoryStore::open_private(&root).unwrap();
 
+        assert!(std::fs::symlink_metadata(&exclude)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "SECRET-EXCLUDE\n"
+        );
         assert_eq!(
             std::fs::read_to_string(root.join(".codescout/private-memories/.gitignore")).unwrap(),
             "*\n"
         );
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), "target/\n");
     }
 
-    /// A dangling link is not "missing": creating the file would replace the link.
+    /// A dangling link at `.git/info/exclude` is not "missing": creating the file would replace
+    /// the link.
     #[cfg(unix)]
     #[test]
-    fn open_private_leaves_a_dangling_gitignore_link_alone() {
+    fn open_private_leaves_a_dangling_info_exclude_link_alone() {
         let sandbox = tempdir().unwrap();
         let root = sandbox.path().join("project");
         std::fs::create_dir_all(&root).unwrap();
-        std::os::unix::fs::symlink(sandbox.path().join("nowhere"), root.join(".gitignore"))
-            .unwrap();
+        let _repo = init_git_repo(&root);
+        let exclude = git_exclude_path(&root);
+        let _ = std::fs::remove_file(&exclude);
+        std::os::unix::fs::symlink(sandbox.path().join("nowhere"), &exclude).unwrap();
 
         MemoryStore::open_private(&root).unwrap();
 
-        assert!(std::fs::symlink_metadata(root.join(".gitignore"))
+        assert!(std::fs::symlink_metadata(&exclude)
             .unwrap()
             .file_type()
             .is_symlink());
         assert!(!sandbox.path().join("nowhere").exists());
     }
 
-    /// A directory at `.gitignore` made activation fail on the read; it must degrade the
-    /// same way a link does.
+    /// A directory at `.git/info/exclude` must degrade the same way a link does.
     #[test]
-    fn open_private_survives_a_gitignore_that_is_a_directory() {
+    fn open_private_survives_an_info_exclude_that_is_a_directory() {
         let dir = tempdir().unwrap();
-        std::fs::create_dir(dir.path().join(".gitignore")).unwrap();
+        let _repo = init_git_repo(dir.path());
+        let exclude = git_exclude_path(dir.path());
+        let _ = std::fs::remove_file(&exclude);
+        std::fs::create_dir(&exclude).unwrap();
 
         MemoryStore::open_private(dir.path()).unwrap();
 
-        assert!(dir.path().join(".gitignore").is_dir());
+        assert!(exclude.is_dir());
         assert_eq!(
             std::fs::read_to_string(dir.path().join(".codescout/private-memories/.gitignore"))
                 .unwrap(),
             "*\n"
         );
+    }
+
+    /// A symlinked `.git/info` directory is never followed: activation degrades to self-ignore.
+    #[cfg(unix)]
+    #[test]
+    fn open_private_never_follows_a_symlinked_git_info_dir() {
+        let sandbox = tempdir().unwrap();
+        let outside = sandbox.path().join("outside-info");
+        std::fs::create_dir_all(&outside).unwrap();
+        let root = sandbox.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let _repo = init_git_repo(&root);
+        let info_dir = root.join(".git/info");
+        std::fs::remove_dir_all(&info_dir).unwrap();
+        std::os::unix::fs::symlink(&outside, &info_dir).unwrap();
+
+        MemoryStore::open_private(&root).unwrap();
+
+        assert!(
+            !outside.join("exclude").exists(),
+            "activation wrote through symlinked .git/info"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join(".codescout/private-memories/.gitignore")).unwrap(),
+            "*\n"
+        );
+    }
+
+    /// When `.git/info` is not writable (e.g. a sandbox mounting `.git/` read-only), activation
+    /// must not fail: it logs a warning and falls back to self-ignoring `.codescout/private-memories/`.
+    #[cfg(unix)]
+    #[test]
+    fn open_private_degrades_gracefully_when_info_dir_is_read_only() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempdir().unwrap();
+        let _repo = init_git_repo(dir.path());
+        let info_dir = dir.path().join(".git/info");
+        let _ = std::fs::remove_file(info_dir.join("exclude"));
+        std::fs::set_permissions(&info_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        let result = MemoryStore::open_private(dir.path());
+
+        // Restore permissions before asserting so tempdir cleanup always succeeds.
+        let _ = std::fs::set_permissions(&info_dir, std::fs::Permissions::from_mode(0o755));
+
+        result.expect("read-only .git/info must not block activation");
+        // Skip fallback assertion if running as root (root bypasses 0o555 directory permissions).
+        if !info_dir.join("exclude").exists() {
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join(".codescout/private-memories/.gitignore"))
+                    .unwrap(),
+                "*\n"
+            );
+        }
     }
 
     /// The fallback file is itself never written through a link planted at its name.
@@ -859,7 +1177,10 @@ mod tests {
         let root = sandbox.path().join("project");
         let private = root.join(".codescout/private-memories");
         std::fs::create_dir_all(&private).unwrap();
-        std::fs::create_dir(root.join(".gitignore")).unwrap();
+        let _repo = init_git_repo(&root);
+        let exclude = git_exclude_path(&root);
+        let _ = std::fs::remove_file(&exclude);
+        std::fs::create_dir(&exclude).unwrap();
         std::os::unix::fs::symlink(&victim, private.join(".gitignore")).unwrap();
 
         MemoryStore::open_private(&root).unwrap();
@@ -882,7 +1203,10 @@ mod tests {
         std::fs::create_dir_all(&outside).unwrap();
         let root = sandbox.path().join("project");
         std::fs::create_dir_all(root.join(".codescout")).unwrap();
-        std::fs::create_dir(root.join(".gitignore")).unwrap();
+        let _repo = init_git_repo(&root);
+        let exclude = git_exclude_path(&root);
+        let _ = std::fs::remove_file(&exclude);
+        std::fs::create_dir(&exclude).unwrap();
         std::os::unix::fs::symlink(&outside, root.join(".codescout/private-memories")).unwrap();
 
         MemoryStore::open_private(&root).expect("activation must not fail");
@@ -902,7 +1226,10 @@ mod tests {
         std::fs::create_dir_all(&outside).unwrap();
         let root = sandbox.path().join("project");
         std::fs::create_dir_all(&root).unwrap();
-        std::fs::create_dir(root.join(".gitignore")).unwrap();
+        let _repo = init_git_repo(&root);
+        let exclude = git_exclude_path(&root);
+        let _ = std::fs::remove_file(&exclude);
+        std::fs::create_dir(&exclude).unwrap();
         std::os::unix::fs::symlink(&outside, root.join(".codescout")).unwrap();
 
         MemoryStore::open_private(&root).expect("activation must not fail");

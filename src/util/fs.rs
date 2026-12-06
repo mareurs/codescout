@@ -330,7 +330,7 @@ fn fresh_staging_nonce() -> String {
 /// redirects both this create and the closing rename (measured), exactly as it redirects any
 /// path-based write. For the write tools that is the write classifier's job
 /// (`util::path_security`, which resolves the parent); a caller that bypasses it — for example
-/// `MemoryStore::ensure_gitignored` (`memory/mod.rs`) writing `.gitignore` — gets no parent
+/// `append_to_root_gitignore` (`memory/mod.rs`) writing `.gitignore` — gets no parent
 /// protection from this function.
 ///
 /// `private` creates the file `0600` (Unix; the umask can only narrow that) instead of the
