@@ -1,0 +1,50 @@
+mem  pin   brief    #1 reqs=2 tok= 69884 target=Y ok=Y calls=['cs:memory']
+mem  pin   brief    #2 reqs=2 tok= 70026 target=Y ok=Y calls=['cs:memory']
+mem  pin   brief    #3 reqs=3 tok=108072 target=Y ok=Y calls=['ToolSearch(select:mcp__codescout__memory)', 'cs:memory']
+mem  pin   brief    #4 reqs=2 tok= 70130 target=Y ok=Y calls=['cs:memory']
+mem  pin   brief    #5 reqs=2 tok= 70154 target=Y ok=Y calls=['cs:memory']
+mem  pin   verbatim #1 reqs=3 tok=103486 target=Y ok=Y calls=['cs:memory', 'cs:read_file']
+mem  pin   verbatim #2 reqs=2 tok= 67848 target=Y ok=Y calls=['cs:memory']
+mem  pin   verbatim #3 reqs=2 tok= 67964 target=Y ok=Y calls=['cs:memory']
+mem  pin   verbatim #4 reqs=2 tok= 67960 target=Y ok=Y calls=['cs:memory']
+mem  pin   verbatim #5 reqs=2 tok= 67964 target=Y ok=Y calls=['cs:memory']
+mem  unpin brief    #1 reqs=4 tok=138632 target=Y ok=Y calls=['ToolSearch(select:mcp__codescout__memory,mcp__codescout_)', 'cs:workspace', 'cs:memory']
+mem  unpin brief    #2 reqs=3 tok=103601 target=Y ok=Y calls=['ToolSearch(select:mcp__codescout__memory)', 'cs:memory']
+mem  unpin brief    #3 reqs=4 tok=141759 target=Y ok=n calls=['ToolSearch(select:mcp__codescout__memory)', 'cs:memory', 'cs:read_file'] ans='# Harder-task benchmarks for code-intelligence too'
+mem  unpin brief    #4 reqs=3 tok=102989 target=Y ok=Y calls=['ToolSearch(select:mcp__codescout__memory,mcp__codescout_)', 'cs:workspace', 'cs:memory']
+mem  unpin brief    #5 reqs=4 tok=143088 target=Y ok=Y calls=['ToolSearch(select:mcp__codescout__workspace,mcp__codesco)', 'cs:workspace', 'cs:memory']
+mem  unpin verbatim #1 reqs=3 tok=100302 target=Y ok=Y calls=['ToolSearch(select:mcp__codescout__memory)', 'cs:memory']
+mem  unpin verbatim #2 reqs=3 tok=100352 target=Y ok=Y calls=['ToolSearch(select:mcp__codescout__memory)', 'cs:memory']
+mem  unpin verbatim #3 reqs=3 tok=103470 target=Y ok=Y calls=['ToolSearch(select:mcp__codescout__memory)', 'cs:memory']
+mem  unpin verbatim #4 reqs=3 tok=103472 target=Y ok=Y calls=['ToolSearch(select:mcp__codescout__memory)', 'cs:memory']
+mem  unpin verbatim #5 reqs=3 tok=103472 target=Y ok=Y calls=['ToolSearch(select:mcp__codescout__memory)', 'cs:memory']
+tree pin   brief    #1 reqs=2 tok= 67835 target=n ok=Y calls=['Bash']
+tree pin   brief    #2 reqs=2 tok= 69797 target=n ok=Y calls=['Bash']
+tree pin   brief    #3 reqs=2 tok= 70061 target=n ok=Y calls=['Bash']
+tree pin   brief    #4 reqs=2 tok= 69913 target=n ok=Y calls=['Bash']
+tree pin   brief    #5 reqs=2 tok= 69910 target=n ok=Y calls=['Bash']
+tree pin   verbatim #1 reqs=2 tok= 67787 target=n ok=Y calls=['Bash']
+tree pin   verbatim #2 reqs=2 tok= 69898 target=n ok=Y calls=['Bash']
+tree pin   verbatim #3 reqs=2 tok= 69900 target=n ok=Y calls=['Bash']
+tree pin   verbatim #4 reqs=2 tok= 67878 target=n ok=Y calls=['Bash']
+tree pin   verbatim #5 reqs=2 tok= 69842 target=n ok=Y calls=['Bash']
+tree unpin brief    #1 reqs=2 tok= 66968 target=n ok=Y calls=['Bash']
+tree unpin brief    #2 reqs=2 tok= 67105 target=n ok=Y calls=['Bash']
+tree unpin brief    #3 reqs=2 tok= 66995 target=n ok=Y calls=['Bash']
+tree unpin brief    #4 reqs=2 tok= 66992 target=n ok=Y calls=['Bash']
+tree unpin brief    #5 reqs=2 tok= 66992 target=n ok=Y calls=['Bash']
+tree unpin verbatim #1 reqs=2 tok= 66844 target=n ok=Y calls=['Bash']
+tree unpin verbatim #2 reqs=2 tok= 66655 target=n ok=Y calls=['Bash']
+tree unpin verbatim #3 reqs=2 tok= 66992 target=n ok=Y calls=['Bash']
+tree unpin verbatim #4 reqs=2 tok= 66992 target=n ok=Y calls=['Bash']
+tree unpin verbatim #5 reqs=2 tok= 66992 target=n ok=Y calls=['Bash']
+
+SUMMARY: runs, target tool reached, ToolSearch used, correct, mean subagent requests, mean subagent input tokens
+  mem  brief    pin   n=5 target=5/5 toolsearch=1/5 correct=5/5 reqs=2.2 tok=77,653
+  mem  brief    unpin n=5 target=5/5 toolsearch=5/5 correct=4/5 reqs=3.6 tok=126,014
+  mem  verbatim pin   n=5 target=5/5 toolsearch=0/5 correct=5/5 reqs=2.2 tok=75,044
+  mem  verbatim unpin n=5 target=5/5 toolsearch=5/5 correct=5/5 reqs=3.0 tok=102,214
+  tree brief    pin   n=5 target=0/5 toolsearch=0/5 correct=5/5 reqs=2.0 tok=69,503
+  tree brief    unpin n=5 target=0/5 toolsearch=0/5 correct=5/5 reqs=2.0 tok=67,010
+  tree verbatim pin   n=5 target=0/5 toolsearch=0/5 correct=5/5 reqs=2.0 tok=69,061
+  tree verbatim unpin n=5 target=0/5 toolsearch=0/5 correct=5/5 reqs=2.0 tok=66,895
