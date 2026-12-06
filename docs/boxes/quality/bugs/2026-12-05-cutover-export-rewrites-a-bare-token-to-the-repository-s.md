@@ -21,4 +21,6 @@ anchors:
 
 **Expected.** A bare token is rewritten only when the text gives evidence for the ledger (the same document, a ledger the document already cites, or a confirmed rule), or the report lists it for review instead of rewriting it. A file under a harness-dictated skill folder, or one the report marks as read by code, keeps its path links unless the operator opts in.
 
+**The gate keeps moving.** After a repository's export, any new commit that writes a bare token, or that makes a duplicate key unique, makes `cutover build` refuse again. In codescout on 2026-12-06 a peer's harnesses entry (`68e74a441`, the bare `OB-1` token) did it within a day of the export. The live derived index refreshes on its own, so the refusal matters only to a later `cutover build`, but each such commit needs an export and a commit before that build runs.
+
 **Workaround.** Exclude harness-dictated subtrees (`*/skills`) in `.codescout/key-space.toml` before the export; write cross-scope ids as inline code.
