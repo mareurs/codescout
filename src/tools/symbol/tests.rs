@@ -17,7 +17,6 @@ use crate::fs::uri_to_path;
 use crate::fs::{
     classify_reference_path, format_library_path, resolve_library_roots, tag_external_path,
 };
-use crate::lsp::SymbolInfo;
 use crate::symbol::edit::{
     apply_text_edits, blank_follows_insert, clamp_range_to_parent, editing_end_line,
     editing_end_line_strict, editing_start_line, find_insert_before_line, text_sweep, write_lines,
@@ -27,6 +26,7 @@ use crate::symbol::query::{
     find_unique_symbol_by_name_path, is_lead_in_line, matches_kind_filter, symbol_name_matches,
     symbol_to_json, validate_symbol_position, validate_symbol_range,
 };
+use crate::symbol_model::SymbolInfo;
 use crate::tools::{Tool, ToolContext};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -203,7 +203,7 @@ async fn symbols_project_wide_uses_workspace_symbol() {
 /// validate_symbol_range must return Err with "suspicious range".
 #[test]
 fn validate_symbol_range_rejects_degenerate_range() {
-    use crate::lsp::SymbolKind;
+    use crate::symbol_model::SymbolKind;
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("lib.rs");
     // 3-line function (0-indexed lines 0..2)
@@ -234,7 +234,7 @@ fn validate_symbol_range_rejects_degenerate_range() {
 /// Non-degenerate range (start != end) → validate_symbol_range accepts it.
 #[test]
 fn validate_symbol_range_accepts_good_range() {
-    use crate::lsp::SymbolKind;
+    use crate::symbol_model::SymbolKind;
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("lib.rs");
     std::fs::write(&file, "fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n").unwrap();
@@ -261,7 +261,7 @@ fn validate_symbol_range_accepts_good_range() {
 /// This is the BUG-018 pattern: start != end but end < AST end.
 #[test]
 fn validate_symbol_range_rejects_truncated_end_line() {
-    use crate::lsp::SymbolKind;
+    use crate::symbol_model::SymbolKind;
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("lib.rs");
     // 3-line function (0-indexed lines 0..2)
@@ -296,7 +296,7 @@ fn validate_symbol_range_rejects_truncated_end_line() {
 
 #[test]
 fn validate_symbol_range_rejects_degenerate_python() {
-    use crate::lsp::SymbolKind;
+    use crate::symbol_model::SymbolKind;
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("lib.py");
     std::fs::write(
@@ -329,7 +329,7 @@ fn validate_symbol_range_rejects_degenerate_python() {
 
 #[test]
 fn validate_symbol_range_rejects_degenerate_typescript() {
-    use crate::lsp::SymbolKind;
+    use crate::symbol_model::SymbolKind;
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("lib.ts");
     std::fs::write(
@@ -362,7 +362,7 @@ fn validate_symbol_range_rejects_degenerate_typescript() {
 
 #[test]
 fn validate_symbol_range_rejects_degenerate_go() {
-    use crate::lsp::SymbolKind;
+    use crate::symbol_model::SymbolKind;
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("lib.go");
     std::fs::write(
@@ -392,7 +392,7 @@ fn validate_symbol_range_rejects_degenerate_go() {
 
 #[test]
 fn validate_symbol_range_rejects_degenerate_rust_with_doc() {
-    use crate::lsp::SymbolKind;
+    use crate::symbol_model::SymbolKind;
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("lib.rs");
     // Doc comment on line 0; fn keyword on line 1.
@@ -426,7 +426,7 @@ fn validate_symbol_range_rejects_degenerate_rust_with_doc() {
 
 #[test]
 fn validate_symbol_range_picks_correct_function() {
-    use crate::lsp::SymbolKind;
+    use crate::symbol_model::SymbolKind;
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("lib.rs");
     // `add` at lines 0-2, `multiply` at lines 4-6.
@@ -464,7 +464,7 @@ fn validate_symbol_range_picks_correct_function() {
 
 #[test]
 fn validate_symbol_range_accepts_when_ast_unavailable() {
-    use crate::lsp::SymbolKind;
+    use crate::symbol_model::SymbolKind;
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("lib.rs");
     std::fs::write(&file, "fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n").unwrap();
@@ -492,7 +492,7 @@ fn validate_symbol_range_accepts_when_ast_unavailable() {
 
 #[test]
 fn validate_symbol_range_recurses_into_children() {
-    use crate::lsp::SymbolKind;
+    use crate::symbol_model::SymbolKind;
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("lib.rs");
     // `distance` is a method inside `impl Point` — it will be a child symbol.
@@ -1107,7 +1107,7 @@ fn symbols_in_tree() {
     let symbols = vec![SymbolInfo {
         name: "Foo".into(),
         name_path: "Foo".into(),
-        kind: crate::lsp::SymbolKind::Struct,
+        kind: crate::symbol_model::SymbolKind::Struct,
         file: PathBuf::from("test.rs"),
         start_line: 0,
         end_line: 5,
@@ -1115,7 +1115,7 @@ fn symbols_in_tree() {
         children: vec![SymbolInfo {
             name: "bar".into(),
             name_path: "Foo/bar".into(),
-            kind: crate::lsp::SymbolKind::Method,
+            kind: crate::symbol_model::SymbolKind::Method,
             file: PathBuf::from("test.rs"),
             start_line: 2,
             end_line: 4,
@@ -1139,7 +1139,7 @@ fn find_symbol_by_name_path_exact_match() {
     let symbols = vec![SymbolInfo {
         name: "MyStruct".to_string(),
         name_path: "MyStruct".to_string(),
-        kind: crate::lsp::SymbolKind::Struct,
+        kind: crate::symbol_model::SymbolKind::Struct,
         file: test_file.clone(),
         start_line: 0,
         end_line: 10,
@@ -1147,7 +1147,7 @@ fn find_symbol_by_name_path_exact_match() {
         children: vec![SymbolInfo {
             name: "my_method".to_string(),
             name_path: "MyStruct/my_method".to_string(),
-            kind: crate::lsp::SymbolKind::Method,
+            kind: crate::symbol_model::SymbolKind::Method,
             file: test_file,
             start_line: 2,
             end_line: 5,
@@ -1185,7 +1185,7 @@ fn symbol_name_matches_generic_types() {
     let make_sym = |name: &str, name_path: &str| SymbolInfo {
         name: name.to_string(),
         name_path: name_path.to_string(),
-        kind: crate::lsp::SymbolKind::Struct,
+        kind: crate::symbol_model::SymbolKind::Struct,
         file: std::env::temp_dir().join("test.ts"),
         start_line: 0,
         end_line: 10,
@@ -1223,7 +1223,7 @@ fn symbol_name_matches_suffix_at_word_boundary() {
     let make_sym = |name: &str, name_path: &str| SymbolInfo {
         name: name.to_string(),
         name_path: name_path.to_string(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: std::env::temp_dir().join("test.rs"),
         start_line: 0,
         end_line: 10,
@@ -1272,7 +1272,7 @@ fn symbol_name_matches_qualifier_elided_in_a_middle_segment() {
     let make_sym = |name: &str, name_path: &str| SymbolInfo {
         name: name.to_string(),
         name_path: name_path.to_string(),
-        kind: crate::lsp::SymbolKind::Method,
+        kind: crate::symbol_model::SymbolKind::Method,
         file: std::env::temp_dir().join("test.rs"),
         start_line: 0,
         end_line: 10,
@@ -1333,7 +1333,7 @@ fn symbol_name_matches_kotlin_backtick_normalization() {
     let make_sym = |name: &str, name_path: &str| SymbolInfo {
         name: name.to_string(),
         name_path: name_path.to_string(),
-        kind: crate::lsp::SymbolKind::Method,
+        kind: crate::symbol_model::SymbolKind::Method,
         file: std::env::temp_dir().join("Test.kt"),
         start_line: 0,
         end_line: 10,
@@ -1388,7 +1388,7 @@ fn find_symbol_by_name_path_generic_types() {
         SymbolInfo {
             name: "IRepository<T, ID>".to_string(),
             name_path: "IRepository<T, ID>".to_string(),
-            kind: crate::lsp::SymbolKind::Interface,
+            kind: crate::symbol_model::SymbolKind::Interface,
             file: test_file.clone(),
             start_line: 0,
             end_line: 20,
@@ -1396,7 +1396,7 @@ fn find_symbol_by_name_path_generic_types() {
             children: vec![SymbolInfo {
                 name: "findById".to_string(),
                 name_path: "IRepository<T, ID>/findById".to_string(),
-                kind: crate::lsp::SymbolKind::Method,
+                kind: crate::symbol_model::SymbolKind::Method,
                 file: test_file.clone(),
                 start_line: 2,
                 end_line: 3,
@@ -1411,7 +1411,7 @@ fn find_symbol_by_name_path_generic_types() {
         SymbolInfo {
             name: "IRepositoryExtended".to_string(),
             name_path: "IRepositoryExtended".to_string(),
-            kind: crate::lsp::SymbolKind::Interface,
+            kind: crate::symbol_model::SymbolKind::Interface,
             file: test_file,
             start_line: 22,
             end_line: 30,
@@ -1444,7 +1444,7 @@ fn find_unique_symbol_by_name_path_errors_on_ambiguous_name() {
     let make_method = |parent: &str, name: &str| SymbolInfo {
         name: name.to_string(),
         name_path: format!("{}/{}", parent, name),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: test_file.clone(),
         start_line: 0,
         end_line: 5,
@@ -1457,7 +1457,7 @@ fn find_unique_symbol_by_name_path_errors_on_ambiguous_name() {
         SymbolInfo {
             name: "ToolA".to_string(),
             name_path: "ToolA".to_string(),
-            kind: crate::lsp::SymbolKind::Struct,
+            kind: crate::symbol_model::SymbolKind::Struct,
             file: test_file.clone(),
             start_line: 0,
             end_line: 20,
@@ -1469,7 +1469,7 @@ fn find_unique_symbol_by_name_path_errors_on_ambiguous_name() {
         SymbolInfo {
             name: "ToolB".to_string(),
             name_path: "ToolB".to_string(),
-            kind: crate::lsp::SymbolKind::Struct,
+            kind: crate::symbol_model::SymbolKind::Struct,
             file: test_file.clone(),
             start_line: 25,
             end_line: 45,
@@ -1528,7 +1528,7 @@ fn find_unique_symbol_by_name_path_suggests_leaf_matches() {
     let make_child = |parent: &str, name: &str| SymbolInfo {
         name: name.to_string(),
         name_path: format!("{}/{}", parent, name),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: test_file.clone(),
         start_line: 1,
         end_line: 5,
@@ -1540,7 +1540,7 @@ fn find_unique_symbol_by_name_path_suggests_leaf_matches() {
     let symbols = vec![SymbolInfo {
         name: "impl Catalog<T>".to_string(),
         name_path: "impl Catalog<T>".to_string(),
-        kind: crate::lsp::SymbolKind::Object,
+        kind: crate::symbol_model::SymbolKind::Object,
         file: test_file.clone(),
         start_line: 0,
         end_line: 20,
@@ -1589,7 +1589,7 @@ fn at_line_breaks_a_tie_no_name_can_break() {
     let blk = |start: u32, end: u32| SymbolInfo {
         name: "CodeEmbedderAdapter".to_string(),
         name_path: "CodeEmbedderAdapter".to_string(),
-        kind: crate::lsp::SymbolKind::Object,
+        kind: crate::symbol_model::SymbolKind::Object,
         file: test_file.clone(),
         start_line: start,
         end_line: end,
@@ -1666,7 +1666,7 @@ fn replace_symbol_with_ambiguous_name_path_returns_error() {
     let make_method = |parent: &str, name: &str| SymbolInfo {
         name: name.to_string(),
         name_path: format!("{}/{}", parent, name),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: test_file.clone(),
         start_line: 0,
         end_line: 5,
@@ -1679,7 +1679,7 @@ fn replace_symbol_with_ambiguous_name_path_returns_error() {
         SymbolInfo {
             name: "ToolA".to_string(),
             name_path: "ToolA".to_string(),
-            kind: crate::lsp::SymbolKind::Struct,
+            kind: crate::symbol_model::SymbolKind::Struct,
             file: test_file.clone(),
             start_line: 0,
             end_line: 20,
@@ -1691,7 +1691,7 @@ fn replace_symbol_with_ambiguous_name_path_returns_error() {
         SymbolInfo {
             name: "ToolB".to_string(),
             name_path: "ToolB".to_string(),
-            kind: crate::lsp::SymbolKind::Struct,
+            kind: crate::symbol_model::SymbolKind::Struct,
             file: test_file.clone(),
             start_line: 25,
             end_line: 45,
@@ -1732,7 +1732,7 @@ fn find_unique_resolves_trait_impl_method_by_qualified_name_path() {
     let method = |np: &str, line: u32| SymbolInfo {
         name: "fmt".to_string(),
         name_path: np.to_string(),
-        kind: crate::lsp::SymbolKind::Method,
+        kind: crate::symbol_model::SymbolKind::Method,
         file: f.clone(),
         start_line: line,
         end_line: line + 5,
@@ -2060,7 +2060,7 @@ fn collect_matching_matches_name_path() {
     let symbols = vec![SymbolInfo {
         name: "MyStruct".into(),
         name_path: "MyStruct".into(),
-        kind: crate::lsp::SymbolKind::Struct,
+        kind: crate::symbol_model::SymbolKind::Struct,
         file: PathBuf::from("test.rs"),
         start_line: 0,
         end_line: 10,
@@ -2068,7 +2068,7 @@ fn collect_matching_matches_name_path() {
         children: vec![SymbolInfo {
             name: "my_method".into(),
             name_path: "MyStruct/my_method".into(),
-            kind: crate::lsp::SymbolKind::Method,
+            kind: crate::symbol_model::SymbolKind::Method,
             file: PathBuf::from("test.rs"),
             start_line: 2,
             end_line: 5,
@@ -2297,7 +2297,7 @@ fn collect_matching_slash_pattern_precision() {
     let symbols = vec![SymbolInfo {
         name: "MyStruct".into(),
         name_path: "MyStruct".into(),
-        kind: crate::lsp::SymbolKind::Struct,
+        kind: crate::symbol_model::SymbolKind::Struct,
         file: PathBuf::from("test.rs"),
         start_line: 0,
         end_line: 10,
@@ -2305,7 +2305,7 @@ fn collect_matching_slash_pattern_precision() {
         children: vec![SymbolInfo {
             name: "my_method".into(),
             name_path: "MyStruct/my_method".into(),
-            kind: crate::lsp::SymbolKind::Method,
+            kind: crate::symbol_model::SymbolKind::Method,
             file: PathBuf::from("test.rs"),
             start_line: 2,
             end_line: 5,
@@ -2339,7 +2339,7 @@ fn collect_matching_slash_pattern_precision() {
 
 #[test]
 fn matches_kind_filter_function_group() {
-    use crate::lsp::SymbolKind;
+    use crate::symbol_model::SymbolKind;
     assert!(matches_kind_filter(&SymbolKind::Function, "function"));
     assert!(matches_kind_filter(&SymbolKind::Method, "function"));
     assert!(matches_kind_filter(&SymbolKind::Constructor, "function"));
@@ -2396,7 +2396,7 @@ fn filter_variable_symbols_preserves_non_variable_children() {
 
 #[test]
 fn matches_kind_filter_struct_vs_class() {
-    use crate::lsp::SymbolKind;
+    use crate::symbol_model::SymbolKind;
     assert!(matches_kind_filter(&SymbolKind::Class, "class"));
     assert!(!matches_kind_filter(&SymbolKind::Struct, "class"));
     assert!(matches_kind_filter(&SymbolKind::Struct, "struct"));
@@ -2405,7 +2405,7 @@ fn matches_kind_filter_struct_vs_class() {
 
 #[test]
 fn matches_kind_filter_module_group() {
-    use crate::lsp::SymbolKind;
+    use crate::symbol_model::SymbolKind;
     assert!(matches_kind_filter(&SymbolKind::Module, "module"));
     assert!(matches_kind_filter(&SymbolKind::Namespace, "module"));
     assert!(matches_kind_filter(&SymbolKind::Package, "module"));
@@ -2414,7 +2414,7 @@ fn matches_kind_filter_module_group() {
 
 #[test]
 fn collect_matching_with_kind_filter_class_only() {
-    use crate::lsp::SymbolKind;
+    use crate::symbol_model::SymbolKind;
     let symbols = vec![
         SymbolInfo {
             name: "WeeklyGrid".into(),
@@ -2471,7 +2471,7 @@ fn collect_matching_with_kind_filter_class_only() {
 
 #[test]
 fn collect_matching_kind_filter_none_returns_all_matching() {
-    use crate::lsp::SymbolKind;
+    use crate::symbol_model::SymbolKind;
     let symbols = vec![
         SymbolInfo {
             name: "foo".into(),
@@ -2568,11 +2568,11 @@ fn make_search_symbols_hint_contains_top_file_and_kind_and_offset() {
 
 // ── symbol_to_json field contract ────────────────────────────────────────
 
-fn make_test_sym(name: &str, detail: Option<&str>) -> crate::lsp::SymbolInfo {
-    crate::lsp::SymbolInfo {
+fn make_test_sym(name: &str, detail: Option<&str>) -> crate::symbol_model::SymbolInfo {
+    crate::symbol_model::SymbolInfo {
         name: name.to_string(),
         name_path: name.to_string(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: std::path::PathBuf::from("src/foo.rs"),
         start_line: 0,
         end_line: 5,
@@ -3555,10 +3555,10 @@ fn after_gets_a_blank_line_before_the_new_code_only_when_the_previous_line_holds
 
 #[test]
 fn editing_start_line_uses_range_start_line_when_present() {
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "foo".to_string(),
         name_path: "foo".to_string(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: std::path::PathBuf::from("test.rs"),
         start_line: 8,
         end_line: 12,
@@ -3586,10 +3586,10 @@ fn editing_start_line_uses_range_start_line_when_present() {
 
 #[test]
 fn editing_start_line_falls_back_to_heuristic_when_none() {
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "foo".to_string(),
         name_path: "foo".to_string(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: std::path::PathBuf::from("test.rs"),
         start_line: 3,
         end_line: 5,
@@ -3616,10 +3616,10 @@ fn editing_start_line_walks_back_to_block_comment_opener_when_lsp_range_is_mid_c
     // line inside a KDoc block, not at the `/**` opener. If editing_start_line trusts
     // this blindly, replace_symbol leaves `/**\n * preamble\n *\n` behind — an unclosed
     // block comment that cascades into Kotlin "Unresolved reference" compile errors.
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "createSolver".to_string(),
         name_path: "Stage1SolverConfigFactory/createSolver".to_string(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: std::path::PathBuf::from("Stage1SolverConfigFactory.kt"),
         start_line: 6, // "fun createSolver("
         end_line: 9,
@@ -3648,10 +3648,10 @@ fn editing_start_line_walks_back_to_block_comment_opener_when_lsp_range_is_mid_c
 fn editing_start_line_does_not_walk_back_from_attribute_even_if_lsp_range_set() {
     // Regression: attributes (#[attr]) must NOT trigger the block-comment walk-back.
     // range_start_line = Some(5) pointing to `#[ignore]` must be used as-is.
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "foo".to_string(),
         name_path: "foo".to_string(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: std::path::PathBuf::from("test.rs"),
         start_line: 8,
         end_line: 12,
@@ -3682,10 +3682,10 @@ fn editing_start_line_does_not_walk_back_from_attribute_even_if_lsp_range_set() 
 /// leaves the old doc comments orphaned and duplicates them.
 #[test]
 fn editing_start_line_walks_back_past_doc_comments_when_range_misses_them() {
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "is_source_path".to_string(),
         name_path: "is_source_path".to_string(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: std::path::PathBuf::from("test.rs"),
         start_line: 5, // `pub fn is_source_path(...)` — selectionRange
         end_line: 9,
@@ -3715,10 +3715,10 @@ fn editing_start_line_walks_back_past_doc_comments_when_range_misses_them() {
 /// further past a blank line into unrelated code.
 #[test]
 fn editing_start_line_trusts_range_when_it_already_covers_docs() {
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "foo".to_string(),
         name_path: "foo".to_string(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: std::path::PathBuf::from("test.rs"),
         start_line: 5,
         end_line: 7,
@@ -3748,10 +3748,10 @@ fn editing_start_line_trusts_range_when_it_already_covers_docs() {
 /// the LLM's `new_body` starts at `impl` (matching what `symbols` shows).
 #[test]
 fn editing_start_line_does_not_walk_back_to_outer_attribute_on_impl_block() {
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "impl SomeTrait for SomeType".to_string(),
         name_path: "impl SomeTrait for SomeType".to_string(),
-        kind: crate::lsp::SymbolKind::Object,
+        kind: crate::symbol_model::SymbolKind::Object,
         file: std::path::PathBuf::from("test.rs"),
         start_line: 2,
         end_line: 6,
@@ -3779,10 +3779,10 @@ fn editing_start_line_does_not_walk_back_to_outer_attribute_on_impl_block() {
 /// to include docs in new_body.
 #[test]
 fn editing_start_line_walks_back_when_docs_exist_above_attribute_on_impl() {
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "impl SomeTrait for SomeType".to_string(),
         name_path: "impl SomeTrait for SomeType".to_string(),
-        kind: crate::lsp::SymbolKind::Object,
+        kind: crate::symbol_model::SymbolKind::Object,
         file: std::path::PathBuf::from("test.rs"),
         start_line: 3,
         end_line: 6,
@@ -3841,10 +3841,10 @@ async fn another_test() {
     std::fs::write(&file, source).unwrap();
 
     // Simulate what LSP returns for `write_produces_valid_framing`
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "write_produces_valid_framing".to_string(),
         name_path: "tests/write_produces_valid_framing".to_string(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: file.clone(),
         start_line: 12, // `async fn write_produces_valid_framing` (0-indexed)
         end_line: 17,   // closing `}` of write_produces_valid_framing
@@ -3896,10 +3896,10 @@ println!(\"{}\", x + y);
     std::fs::write(&file, source).unwrap();
 
     // Simulate LSP returning end_line at the last statement (line 3) instead of `}` (line 4)
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "foo".to_string(),
         name_path: "foo".to_string(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: file.clone(),
         start_line: 0,
         end_line: 3, // WRONG — points to last statement, not `}`
@@ -3945,10 +3945,10 @@ mod tests {
 
     // LSP truncates to the assert_eq! call's own last line (`        );`, line 8),
     // one short of the real closing brace (`    }`, line 9).
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "target_test".to_string(),
         name_path: "tests/target_test".to_string(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: file.clone(),
         start_line: 3,
         end_line: 8, // WRONG — points to `);`, not closing `}` (line 9)
@@ -3988,10 +3988,10 @@ fn broken() {\n\
 ";
     std::fs::write(&file, source).unwrap();
 
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "target".to_string(),
         name_path: "target".to_string(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: file.clone(),
         start_line: 0,
         end_line: 3, // LSP short-reports: last statement, not `}`
@@ -4029,10 +4029,10 @@ fn broken() {\n\
 ";
     std::fs::write(&file, source).unwrap();
 
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "target".to_string(),
         name_path: "target".to_string(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: file.clone(),
         start_line: 0,
         end_line: 4, // LSP over-reports: includes `fn broken()` line
@@ -4064,10 +4064,10 @@ fn editing_end_line_strict_returns_none_when_ast_cannot_find_symbol() {
 
     // Pretend LSP reported a symbol that the AST cannot find — the dangerous
     // pre-fix path returned `sym.end_line` (LSP's bogus value) silently.
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "ghost_fn".to_string(),
         name_path: "ghost_fn".to_string(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: file.clone(),
         start_line: 0,
         end_line: 1,
@@ -4152,10 +4152,10 @@ fn editing_end_line_strict_returns_some_when_ast_finds_symbol() {
     let file = dir.path().join("test.rs");
     std::fs::write(&file, "fn target() {\n    let x = 1;\n    let y = 2;\n}\n").unwrap();
 
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "target".to_string(),
         name_path: "target".to_string(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: file.clone(),
         start_line: 0,
         end_line: 3,
@@ -4243,10 +4243,10 @@ fn clamp_range_to_parent_simulates_bug_044_impl_method_overshoot() {
 /// should NOT walk back past the blank line into `write_message`'s closing `}`.
 #[test]
 fn editing_start_line_mod_tests_does_not_eat_preceding_function() {
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "tests".to_string(),
         name_path: "tests".to_string(),
-        kind: crate::lsp::SymbolKind::Module,
+        kind: crate::symbol_model::SymbolKind::Module,
         file: std::path::PathBuf::from("test.rs"),
         start_line: 7, // `mod tests {`
         end_line: 15,
@@ -4281,10 +4281,10 @@ fn editing_start_line_mod_tests_does_not_eat_preceding_function() {
 /// the preceding function's closing `}`.
 #[test]
 fn editing_start_line_mod_tests_no_range_stops_at_blank_line() {
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "tests".to_string(),
         name_path: "tests".to_string(),
-        kind: crate::lsp::SymbolKind::Module,
+        kind: crate::symbol_model::SymbolKind::Module,
         file: std::path::PathBuf::from("test.rs"),
         start_line: 5, // `mod tests {` (0-indexed)
         end_line: 8,
@@ -4315,10 +4315,10 @@ fn editing_start_line_mod_tests_no_range_stops_at_blank_line() {
 /// preceding function's closing `}`.
 #[test]
 fn editing_start_line_mod_tests_no_blank_line_between_functions() {
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "tests".to_string(),
         name_path: "tests".to_string(),
-        kind: crate::lsp::SymbolKind::Module,
+        kind: crate::symbol_model::SymbolKind::Module,
         file: std::path::PathBuf::from("test.rs"),
         start_line: 4, // `mod tests {`
         end_line: 8,
@@ -4367,10 +4367,10 @@ fn validate_symbol_position_detects_stale_positions() {
     ];
 
     // Symbol for impl SourceFilter — correct in original file
-    let sym_impl = crate::lsp::SymbolInfo {
+    let sym_impl = crate::symbol_model::SymbolInfo {
         name: "SourceFilter".to_string(),
         name_path: "impl SourceFilter".to_string(),
-        kind: crate::lsp::SymbolKind::Struct,
+        kind: crate::symbol_model::SymbolKind::Struct,
         file: std::path::PathBuf::from("test.rs"),
         start_line: 6, // `impl SourceFilter {` in ORIGINAL file
         end_line: 10,
@@ -4432,10 +4432,10 @@ fn validate_symbol_position_catches_start_line_inside_preceding_function() {
     ];
 
     // Correct position: start_line=6, range_start_line=5
-    let sym_correct = crate::lsp::SymbolInfo {
+    let sym_correct = crate::symbol_model::SymbolInfo {
         name: "tests".to_string(),
         name_path: "tests".to_string(),
-        kind: crate::lsp::SymbolKind::Module,
+        kind: crate::symbol_model::SymbolKind::Module,
         file: std::path::PathBuf::from("test.rs"),
         start_line: 6,
         end_line: 10,
@@ -4452,10 +4452,10 @@ fn validate_symbol_position_catches_start_line_inside_preceding_function() {
     // Stale position: start_line=2 (inside preceding function body).
     // Old check: "tests" appears at line 6 which is within [min(5,2)..11] → passes WRONGLY.
     // New check: [2..5] does not contain "tests" → correctly detected as stale.
-    let sym_stale = crate::lsp::SymbolInfo {
+    let sym_stale = crate::symbol_model::SymbolInfo {
         name: "tests".to_string(),
         name_path: "tests".to_string(),
-        kind: crate::lsp::SymbolKind::Module,
+        kind: crate::symbol_model::SymbolKind::Module,
         file: std::path::PathBuf::from("test.rs"),
         start_line: 2, // stale — points inside `read` method body
         end_line: 10,
@@ -4488,10 +4488,10 @@ fn validate_symbol_position_accepts_lead_in_paren_close() {
         "        old_body();", // 4
         "    }",               // 5
     ];
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "target".to_string(),
         name_path: "target".to_string(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: std::path::PathBuf::from("test.rs"),
         start_line: 0,
         end_line: 5,
@@ -4515,10 +4515,10 @@ fn validate_symbol_position_accepts_lead_in_blank_line() {
         "    body();",   // 2
         "}",             // 3
     ];
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "target".to_string(),
         name_path: "target".to_string(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: std::path::PathBuf::from("test.rs"),
         start_line: 0,
         end_line: 3,
@@ -4538,10 +4538,10 @@ fn validate_symbol_position_accepts_lead_in_rust_attribute() {
         "mod tests {",  // 1
         "}",            // 2
     ];
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "tests".to_string(),
         name_path: "tests".to_string(),
-        kind: crate::lsp::SymbolKind::Module,
+        kind: crate::symbol_model::SymbolKind::Module,
         file: std::path::PathBuf::from("test.rs"),
         start_line: 0,
         end_line: 2,
@@ -4561,10 +4561,10 @@ fn validate_symbol_position_accepts_lead_in_python_decorator() {
         "def my_func():", // 1
         "    pass",       // 2
     ];
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "my_func".to_string(),
         name_path: "my_func".to_string(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: std::path::PathBuf::from("test.py"),
         start_line: 0,
         end_line: 2,
@@ -4588,10 +4588,10 @@ fn validate_symbol_position_accepts_lead_in_kdoc_continuation() {
         " */",                   // 2
         "fun target() {}",       // 3
     ];
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "target".to_string(),
         name_path: "target".to_string(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: std::path::PathBuf::from("test.kt"),
         start_line: 1,
         end_line: 3,
@@ -4620,10 +4620,10 @@ fn validate_symbol_position_catches_lead_in_with_distant_name() {
         "",                     // 8
         "fn target() {}",       // 9 — too far for the 6-line window
     ];
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "target".to_string(),
         name_path: "target".to_string(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: std::path::PathBuf::from("test.rs"),
         start_line: 0,
         end_line: 9,
@@ -4651,10 +4651,10 @@ fn validate_symbol_position_accepts_multiline_signature() {
         "    body()",        // 4
         "}",                 // 5
     ];
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "long_name".to_string(),
         name_path: "long_name".to_string(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: std::path::PathBuf::from("test.rs"),
         start_line: 0,
         end_line: 5,
@@ -4702,10 +4702,10 @@ fn is_lead_in_line_classification() {
 #[test]
 fn validate_symbol_position_accepts_valid_position() {
     let lines = vec!["/// doc comment", "pub fn my_function() {", "    body", "}"];
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "my_function".to_string(),
         name_path: "my_function".to_string(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: std::path::PathBuf::from("test.rs"),
         start_line: 1,
         end_line: 3,
@@ -4722,10 +4722,10 @@ fn editing_start_line_discards_walkback_when_no_block_comment_opener() {
     // Validate the safety net: if range_start_line points to a `*`-prefixed line
     // that is NOT inside a /** */ block (e.g. a Rust dereference or raw pointer),
     // the walk-back should be discarded and the original range_start_line returned.
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "foo".to_string(),
         name_path: "foo".to_string(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: std::path::PathBuf::from("test.rs"),
         start_line: 3,
         end_line: 5,
@@ -4751,10 +4751,10 @@ fn editing_start_line_discards_walkback_when_no_block_comment_opener() {
 #[test]
 fn symbol_to_json_body_includes_attributes_when_range_start_line_set() {
     let source = "#[test]\n/// A doc comment\nfn foo() {\n    body();\n}\n";
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "foo".into(),
         name_path: "foo".into(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: std::path::PathBuf::from("src/lib.rs"),
         start_line: 2, // fn keyword (0-indexed)
         end_line: 4,   // closing }
@@ -4782,10 +4782,10 @@ fn symbol_to_json_body_includes_attributes_when_range_start_line_set() {
 #[test]
 fn symbol_to_json_includes_body_start_line() {
     let source = "#[test]\nfn foo() {}\n";
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "foo".into(),
         name_path: "foo".into(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: std::path::PathBuf::from("src/lib.rs"),
         start_line: 1,
         end_line: 1,
@@ -4806,10 +4806,10 @@ fn symbol_to_json_includes_body_start_line() {
 #[test]
 fn symbol_to_json_body_uses_heuristic_when_range_start_line_none() {
     let source = "#[test]\nfn foo() {\n    body();\n}\n";
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "foo".into(),
         name_path: "foo".into(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: std::path::PathBuf::from("src/lib.rs"),
         start_line: 1, // fn keyword
         end_line: 3,
@@ -4829,10 +4829,10 @@ fn symbol_to_json_body_uses_heuristic_when_range_start_line_none() {
 #[test]
 fn symbol_to_json_body_start_line_equals_start_line_when_no_attributes() {
     let source = "fn foo() {\n    body();\n}\n";
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "foo".into(),
         name_path: "foo".into(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: std::path::PathBuf::from("src/lib.rs"),
         start_line: 0,
         end_line: 2,
@@ -4857,10 +4857,10 @@ fn symbol_to_json_body_start_line_equals_start_line_when_no_attributes() {
 #[test]
 fn symbol_to_json_no_body_start_line_when_include_body_false() {
     let source = "#[test]\nfn foo() {}\n";
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "foo".into(),
         name_path: "foo".into(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: std::path::PathBuf::from("src/lib.rs"),
         start_line: 1,
         end_line: 1,
@@ -4884,10 +4884,10 @@ fn symbol_to_json_no_body_start_line_when_include_body_false() {
 fn symbol_to_json_body_includes_only_doc_comments() {
     // Symbol with only doc comments (no attributes)
     let source = "/// Doc line 1\n/// Doc line 2\nfn foo() {}\n";
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "foo".into(),
         name_path: "foo".into(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: std::path::PathBuf::from("src/lib.rs"),
         start_line: 2, // fn keyword
         end_line: 2,
@@ -4917,10 +4917,10 @@ fn symbol_to_json_body_includes_only_doc_comments() {
 #[test]
 fn symbol_to_json_body_includes_multiline_attribute() {
     let source = "#[cfg(\n    target_os = \"linux\"\n)]\nfn foo() {}\n";
-    let sym = crate::lsp::SymbolInfo {
+    let sym = crate::symbol_model::SymbolInfo {
         name: "foo".into(),
         name_path: "foo".into(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: std::path::PathBuf::from("src/lib.rs"),
         start_line: 3, // fn keyword
         end_line: 3,
@@ -4950,10 +4950,10 @@ fn symbol_to_json_body_includes_multiline_attribute() {
 fn symbol_to_json_child_body_also_uses_full_range() {
     // Parent with a child that has its own attributes
     let source = "impl Foo {\n    #[test]\n    fn bar() {}\n}\n";
-    let child = crate::lsp::SymbolInfo {
+    let child = crate::symbol_model::SymbolInfo {
         name: "bar".into(),
         name_path: "Foo/bar".into(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: std::path::PathBuf::from("src/lib.rs"),
         start_line: 2, // fn bar
         end_line: 2,
@@ -4962,10 +4962,10 @@ fn symbol_to_json_child_body_also_uses_full_range() {
         range_start_line: Some(1), // #[test]
         detail: None,
     };
-    let parent = crate::lsp::SymbolInfo {
+    let parent = crate::symbol_model::SymbolInfo {
         name: "Foo".into(),
         name_path: "Foo".into(),
-        kind: crate::lsp::SymbolKind::Struct,
+        kind: crate::symbol_model::SymbolKind::Struct,
         file: std::path::PathBuf::from("src/lib.rs"),
         start_line: 0,
         end_line: 3,
@@ -5178,7 +5178,8 @@ fn replace_symbol_format_compact_shows_range() {
 /// it. The response used to say `status: ok` and `replaced_lines` only.
 #[tokio::test]
 async fn edit_code_replace_reports_a_symbol_the_body_added_outside_the_target() {
-    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider, SymbolInfo, SymbolKind};
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
 
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
@@ -6603,7 +6604,7 @@ async fn declaration_only_ctx(
     extra_refs: usize,
 ) -> (tempfile::TempDir, ToolContext) {
     use crate::lsp::mock::{MockLspClient, MockLspProvider};
-    use crate::lsp::{SymbolInfo, SymbolKind};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
 
     let dir = tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
@@ -7169,7 +7170,8 @@ fn format_find_references_five_or_fewer_no_trailer() {
 
 #[tokio::test]
 async fn symbols_falls_back_to_document_symbols_on_bad_workspace_range() {
-    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider, SymbolInfo, SymbolKind};
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
 
     let dir = tempfile::tempdir().unwrap();
     let src_dir = dir.path().join("src");
@@ -7565,7 +7567,7 @@ async fn symbol_at_returns_both_fields_by_default() {
 
 #[test]
 fn find_matching_symbol_finds_top_level() {
-    use crate::lsp::SymbolKind;
+    use crate::symbol_model::SymbolKind;
     let symbols = vec![SymbolInfo {
         name: "foo".to_string(),
         name_path: "foo".to_string(),
@@ -7585,7 +7587,7 @@ fn find_matching_symbol_finds_top_level() {
 
 #[test]
 fn find_matching_symbol_finds_nested_child() {
-    use crate::lsp::SymbolKind;
+    use crate::symbol_model::SymbolKind;
     let child = SymbolInfo {
         name: "bar".to_string(),
         name_path: "Foo/bar".to_string(),
@@ -7617,7 +7619,7 @@ fn find_matching_symbol_finds_nested_child() {
 
 #[test]
 fn find_matching_symbol_returns_none_on_name_mismatch() {
-    use crate::lsp::SymbolKind;
+    use crate::symbol_model::SymbolKind;
     let symbols = vec![SymbolInfo {
         name: "foo".to_string(),
         name_path: "foo".to_string(),
@@ -7636,7 +7638,7 @@ fn find_matching_symbol_returns_none_on_name_mismatch() {
 
 #[test]
 fn find_matching_symbol_returns_none_when_line_too_far() {
-    use crate::lsp::SymbolKind;
+    use crate::symbol_model::SymbolKind;
     let symbols = vec![SymbolInfo {
         name: "foo".to_string(),
         name_path: "foo".to_string(),
@@ -7664,7 +7666,8 @@ fn find_matching_symbol_returns_none_when_line_too_far() {
 )]
 #[tokio::test]
 async fn symbols_propagates_error_when_fallback_also_fails() {
-    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider, SymbolInfo, SymbolKind};
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
 
     let dir = tempfile::tempdir().unwrap();
     let src_dir = dir.path().join("src");
@@ -7741,7 +7744,8 @@ async fn symbols_propagates_error_when_fallback_also_fails() {
 /// correctly, and REPORT the repair (never silently).
 #[tokio::test]
 async fn edit_code_replace_repairs_truncated_lsp_range_from_ast() {
-    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider, SymbolInfo, SymbolKind};
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
 
     let dir = tempfile::tempdir().unwrap();
     let src_dir = dir.path().join("src");
@@ -7853,7 +7857,8 @@ async fn edit_code_replace_repairs_truncated_lsp_range_from_ast() {
 /// on deletion and survives rewording, which is the whole trade.
 #[tokio::test]
 async fn a_replace_whose_body_renames_is_told_to_use_rename() {
-    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider, SymbolInfo, SymbolKind};
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
 
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
@@ -8072,7 +8077,8 @@ fn the_several_symbols_refusal_hint_carries_its_calls_ready_to_send() {
 /// checked for Python while reproducing this); the several-names shape did not.
 #[tokio::test]
 async fn a_python_replace_whose_body_declares_several_methods_is_told_so() {
-    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider, SymbolInfo, SymbolKind};
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
 
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("tests")).unwrap();
@@ -8182,7 +8188,8 @@ async fn a_python_replace_whose_body_declares_several_methods_is_told_so() {
 /// nested inside the target is not adjacent to it; it is part of it.
 #[tokio::test]
 async fn edit_code_remove_deletes_a_non_empty_module_and_names_its_children() {
-    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider, SymbolInfo, SymbolKind};
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
 
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
@@ -8318,7 +8325,8 @@ fn impl_block_fixture() -> &'static str {
 /// the IL-2 structural gate for exactly this edit.
 #[tokio::test]
 async fn edit_code_remove_deletes_an_impl_block_and_names_its_methods() {
-    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider, SymbolInfo, SymbolKind};
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
 
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
@@ -8421,7 +8429,8 @@ async fn edit_code_remove_deletes_an_impl_block_and_names_its_methods() {
 /// `keep_me` is not a child of the impl block however far the range runs.
 #[tokio::test]
 async fn edit_code_remove_still_refuses_when_an_overshooting_range_swallows_a_sibling() {
-    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider, SymbolInfo, SymbolKind};
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
 
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
@@ -10351,7 +10360,7 @@ fn collect_matching_skips_function_children_when_pushed() {
     // the function name (e.g. Python parameters) must not be returned as
     // separate hits. Even when the predicate matches both, the parent's body
     // already contains the children verbatim, so emitting them is duplication.
-    use crate::lsp::SymbolKind;
+    use crate::symbol_model::SymbolKind;
     let symbols = vec![SymbolInfo {
         name: "complete_text".into(),
         name_path: "complete_text".into(),
@@ -10415,7 +10424,7 @@ fn collect_matching_skips_function_children_when_pushed() {
 fn collect_matching_keeps_class_method_descendants() {
     // Counterexample: Class/Struct/Module/Interface keep recursing — their
     // methods are independent navigation targets, not sub-locations.
-    use crate::lsp::SymbolKind;
+    use crate::symbol_model::SymbolKind;
     let symbols = vec![SymbolInfo {
         name: "Foo".into(),
         name_path: "Foo".into(),
@@ -10831,7 +10840,7 @@ async fn a_path_scoped_zero_names_a_file_whose_language_server_would_not_start()
 #[tokio::test]
 async fn references_warns_when_the_answer_omits_even_the_declaration() {
     use crate::lsp::mock::{MockLspClient, MockLspProvider};
-    use crate::lsp::{SymbolInfo, SymbolKind};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
     use crate::tools::symbol::references::References;
 
     let dir = tempdir().unwrap();
@@ -10881,7 +10890,7 @@ async fn references_warns_when_the_answer_omits_even_the_declaration() {
 #[tokio::test]
 async fn references_on_an_unused_file_local_symbol_that_returns_its_declaration_stays_bare() {
     use crate::lsp::mock::{MockLspClient, MockLspProvider};
-    use crate::lsp::{SymbolInfo, SymbolKind};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
     use crate::tools::symbol::references::References;
 
     let dir = tempdir().unwrap();
@@ -10957,7 +10966,7 @@ async fn references_on_an_unused_file_local_symbol_that_returns_its_declaration_
 #[tokio::test]
 async fn references_with_only_the_declaration_is_cross_checked_against_other_files() {
     use crate::lsp::mock::{MockLspClient, MockLspProvider};
-    use crate::lsp::{SymbolInfo, SymbolKind};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
     use crate::tools::symbol::references::References;
 
     let dir = tempdir().unwrap();
@@ -11850,7 +11859,8 @@ fn indent_unit_refusal_names_both_units_and_both_repairs() {
 /// A one-method `impl` with the method registered in a mock LSP. `a` starts on line 2 (0-based)
 /// and ends on line 4; its name is at column 7, which is what position validation checks.
 async fn reindent_fixture() -> (tempfile::TempDir, ToolContext, std::path::PathBuf) {
-    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider, SymbolInfo, SymbolKind};
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
 
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
@@ -12145,7 +12155,8 @@ async fn edit_code_replace_splices_the_body_as_written_when_reindent_is_false() 
 #[cfg(unix)]
 #[tokio::test]
 async fn edit_code_replace_on_a_leaf_symlink_replaces_the_link_and_spares_the_victim() {
-    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider, SymbolInfo, SymbolKind};
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
 
     let dir = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
@@ -12215,7 +12226,8 @@ async fn edit_code_replace_on_a_leaf_symlink_replaces_the_link_and_spares_the_vi
 /// to `leaf` (`a` -> `b`), the path spelled as the tool passed it.
 #[cfg(unix)]
 async fn rename_over_leaf_ctx(dir: &tempfile::TempDir, leaf: &std::path::Path) -> ToolContext {
-    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider, SymbolInfo, SymbolKind};
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
 
     let method = SymbolInfo {
         name: "a".to_string(),
@@ -12630,7 +12642,8 @@ async fn replace_project(
     end_line: u32,
     start_col: u32,
 ) -> (tempfile::TempDir, ToolContext) {
-    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider, SymbolInfo, SymbolKind};
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
 
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
@@ -13322,10 +13335,10 @@ async fn a_zero_under_a_path_names_the_file_where_the_symbol_lives() {
     let (a, b) = (src.join("a.rs"), src.join("b.rs"));
     std::fs::write(&a, "fn beta() {}\n").unwrap();
     std::fs::write(&b, "fn alpha() {}\n").unwrap();
-    let alpha = crate::lsp::SymbolInfo {
+    let alpha = crate::symbol_model::SymbolInfo {
         name: "alpha".to_string(),
         name_path: "alpha".to_string(),
-        kind: crate::lsp::SymbolKind::Function,
+        kind: crate::symbol_model::SymbolKind::Function,
         file: b.clone(),
         start_line: 0,
         end_line: 0,

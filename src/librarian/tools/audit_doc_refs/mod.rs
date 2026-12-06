@@ -1634,7 +1634,8 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn lsp_wiring_resolves_real_symbol_end_to_end() {
-        use crate::lsp::{MockLspClient, MockLspProvider, SymbolInfo, SymbolKind};
+        use crate::lsp::{MockLspClient, MockLspProvider};
+        use crate::symbol_model::{SymbolInfo, SymbolKind};
 
         let tmp = TempDir::new().unwrap();
         std::fs::write(tmp.path().join("foo.py"), "def bar():\n    pass\n").unwrap();

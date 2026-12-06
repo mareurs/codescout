@@ -154,7 +154,7 @@ pub(super) fn count_files_by_subdir(
 /// Kinds included: Class, Struct, Interface, Enum, Object.
 /// Returns sorted, deduplicated names.
 pub(super) fn ast_class_names_for_dir(dir: &Path) -> Vec<String> {
-    use crate::lsp::symbols::SymbolKind;
+    use crate::symbol_model::SymbolKind;
 
     let walker = ignore::WalkBuilder::new(dir)
         .max_depth(Some(1))

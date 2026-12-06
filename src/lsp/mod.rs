@@ -9,7 +9,7 @@ pub mod manager_provider;
 pub mod mock;
 pub(crate) mod progress;
 pub mod servers;
-pub mod symbols;
+mod symbols;
 pub(crate) mod watch_fanout;
 pub use mock::{MockLspClient, MockLspProvider};
 pub mod call_hierarchy;
@@ -21,7 +21,6 @@ pub mod transport;
 
 pub use client::{LspClient, LspServerConfig};
 pub use manager::LspManager;
-pub use symbols::{SymbolInfo, SymbolKind};
 
 /// Languages whose LSP servers are pre-warmed on project activation.
 /// Kotlin takes 30–60 s to start. The first `references` on a cold rust-analyzer waits 17 to 35 s

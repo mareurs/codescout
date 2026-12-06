@@ -22,7 +22,7 @@ use tree_sitter_python;
 use tree_sitter_rust;
 use tree_sitter_typescript;
 
-use crate::lsp::symbols::SymbolInfo;
+use crate::symbol_model::SymbolInfo;
 pub use indent::has_indentation_errors;
 pub use parser::has_syntax_errors;
 pub use parser::DocstringInfo;

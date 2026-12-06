@@ -7,7 +7,7 @@ use anyhow::{anyhow, Result};
 use std::path::{Path, PathBuf};
 use tree_sitter::{Node, Parser};
 
-use crate::lsp::symbols::{SymbolInfo, SymbolKind};
+use crate::symbol_model::{SymbolInfo, SymbolKind};
 
 /// Information about a docstring or comment associated with a symbol.
 #[derive(Debug, Clone)]

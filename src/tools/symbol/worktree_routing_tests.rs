@@ -11,7 +11,7 @@
 use super::*;
 use crate::agent::Agent;
 use crate::lsp::mock::{MockLspClient, RootRecordingProvider};
-use crate::lsp::{SymbolInfo, SymbolKind};
+use crate::symbol_model::{SymbolInfo, SymbolKind};
 use crate::tools::{Tool, ToolContext};
 use serde_json::json;
 use std::path::{Path, PathBuf};

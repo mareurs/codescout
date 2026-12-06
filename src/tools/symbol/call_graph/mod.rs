@@ -433,9 +433,9 @@ impl CachedResolver {
 /// Recursively search a `SymbolInfo` tree for a definition whose `name` or
 /// `name_path` matches `symbol`. Returns the first hit found in DFS order.
 fn find_named_def<'a>(
-    syms: &'a [crate::lsp::SymbolInfo],
+    syms: &'a [crate::symbol_model::SymbolInfo],
     symbol: &str,
-) -> Option<&'a crate::lsp::SymbolInfo> {
+) -> Option<&'a crate::symbol_model::SymbolInfo> {
     for s in syms {
         if s.name == symbol || s.name_path == symbol {
             return Some(s);
@@ -1632,7 +1632,7 @@ mod tests {
     /// A class is not a function the callees fallback can analyze; an actual leaf is.
     #[tokio::test]
     async fn recoverable_hop_failure_is_disclosed_without_losing_edges_or_warning_on_a_leaf() {
-        use crate::lsp::{SymbolInfo, SymbolKind};
+        use crate::symbol_model::{SymbolInfo, SymbolKind};
 
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
@@ -1751,7 +1751,7 @@ mod tests {
         tune: impl FnOnce(MockLspClient) -> MockLspClient,
         tool_timeout_secs: Option<u64>,
     ) -> (tempfile::TempDir, ToolContext) {
-        use crate::lsp::{SymbolInfo, SymbolKind};
+        use crate::symbol_model::{SymbolInfo, SymbolKind};
 
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
@@ -1911,7 +1911,7 @@ mod tests {
     /// walk must reach `upper` at depth 2.
     #[tokio::test]
     async fn a_caller_placed_by_workspace_symbol_is_asked_about_at_its_name() {
-        use crate::lsp::{SymbolInfo, SymbolKind};
+        use crate::symbol_model::{SymbolInfo, SymbolKind};
 
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();

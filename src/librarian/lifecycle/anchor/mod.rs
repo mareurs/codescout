@@ -11,7 +11,7 @@ use std::path::Path;
 use sha2::{Digest, Sha256};
 
 use crate::librarian::preview::headings;
-use crate::lsp::symbols::SymbolInfo;
+use crate::symbol_model::SymbolInfo;
 
 pub mod document;
 mod prepare;

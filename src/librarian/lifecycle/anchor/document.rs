@@ -7,7 +7,7 @@ use std::path::Path;
 
 use super::{parse_target, target_text, Anchor, KEY_ANCHORS};
 use crate::librarian::frontmatter;
-use crate::lsp::symbols::SymbolInfo;
+use crate::symbol_model::SymbolInfo;
 
 /// The folders whose Markdown files may carry anchors.
 pub const DOC_ROOTS: [&str; 2] = ["docs/superpowers/specs", "docs/superpowers/plans"];

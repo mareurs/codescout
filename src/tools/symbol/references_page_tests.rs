@@ -22,7 +22,7 @@ use tempfile::tempdir;
 
 use crate::agent::Agent;
 use crate::lsp::mock::{MockLspClient, MockLspProvider};
-use crate::lsp::{SymbolInfo, SymbolKind};
+use crate::symbol_model::{SymbolInfo, SymbolKind};
 use crate::tools::symbol::references::References;
 use crate::tools::{Tool, ToolContext};
 

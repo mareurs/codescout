@@ -1,7 +1,7 @@
 use crate::e2e::expectations::{load_expectations, LangExpectation};
 use codescout::agent::Agent;
 use codescout::lsp::manager::LspManager;
-use codescout::lsp::symbols::SymbolKind;
+use codescout::symbol_model::SymbolKind;
 use codescout::tools::grep::Grep;
 use codescout::tools::symbol::{References, Symbols};
 use codescout::tools::{Tool, ToolContext};
@@ -400,7 +400,10 @@ async fn run_tree_sitter_signatures(
 
 /// Mirror of the deleted `ListFunctions` filter: functions and methods, nested ones
 /// included, in the same JSON shape the previous assertion matched against.
-fn collect_function_signatures(symbols: &[codescout::lsp::SymbolInfo], out: &mut Vec<Value>) {
+fn collect_function_signatures(
+    symbols: &[codescout::symbol_model::SymbolInfo],
+    out: &mut Vec<Value>,
+) {
     for sym in symbols {
         if matches!(sym.kind, SymbolKind::Function | SymbolKind::Method) {
             let mut map = serde_json::Map::new();

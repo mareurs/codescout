@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::lsp::SymbolInfo;
+use crate::symbol_model::SymbolInfo;
 
 /// Abstract interface over LSP operations used by tools.
 /// `LspClient` implements this; `MockLspClient` implements it for tests.

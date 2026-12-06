@@ -1,7 +1,8 @@
 //! Placement of a next hop; a display name alone is never a concrete queue key.
 use std::path::Path;
 
-use crate::lsp::{ops::LspClientOps, SymbolInfo};
+use crate::lsp::ops::LspClientOps;
+use crate::symbol_model::SymbolInfo;
 use crate::tools::symbol::call_edges::resolver::{Definition, Direction, Edge, EdgeSource};
 use crate::tools::symbol::scan_budget::{is_compiled_twin, scan_walk, ScanBudget, ScanCoverage};
 

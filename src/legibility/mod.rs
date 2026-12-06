@@ -2,7 +2,7 @@
 //! and the AST symbol index. Pure: (db conn, project root) -> ranked candidates.
 //! Phase 2a of docs/superpowers/specs/2026-06-13-dzo-friction-probes-design.md.
 
-use crate::lsp::symbols::{SymbolInfo, SymbolKind};
+use crate::symbol_model::{SymbolInfo, SymbolKind};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::Path;

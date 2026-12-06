@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde_json::json;
 
 use crate::lsp::mock::MockLspClient;
-use crate::lsp::{SymbolInfo, SymbolKind};
+use crate::symbol_model::{SymbolInfo, SymbolKind};
 use crate::tools::symbol::overview_uses::{attach_uses, count_uses, Uses, MAX_IN_FLIGHT};
 
 fn sym(name: &str, kind: SymbolKind, file: &std::path::Path, line: u32) -> SymbolInfo {
@@ -221,7 +221,7 @@ mod overview {
     use super::{at, sym};
     use crate::agent::Agent;
     use crate::lsp::mock::{MockLspClient, MockLspProvider};
-    use crate::lsp::SymbolKind;
+    use crate::symbol_model::SymbolKind;
     use crate::tools::symbol::Symbols;
     use crate::tools::{Tool, ToolContext};
 

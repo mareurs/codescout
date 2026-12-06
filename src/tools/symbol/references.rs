@@ -127,7 +127,7 @@ async fn resolve_binding_by_position(
     lang: &str,
     name: &str,
     text: &str,
-    symbols: &[crate::lsp::SymbolInfo],
+    symbols: &[crate::symbol_model::SymbolInfo],
 ) -> Option<(u32, u32)> {
     // A name_path with '/' addresses a nested symbol; there is no single
     // identifier to probe for.
@@ -283,16 +283,15 @@ pub(crate) fn corroboration_incomplete_warning(
 /// timeout.
 // cap-class: NOT_A_CAP — bound on how long a cold call waits for the server to warm; it picks when the partial answer is returned, never what an answer contains
 pub(crate) const FIRST_CALL_SETTLE_WAIT: std::time::Duration = std::time::Duration::from_secs(45);
-/// Bound on the call-hierarchy cross-check after the call has waited for the server: on a cold
-/// server a call-hierarchy request can retry `-32800` for minutes by itself (`LspClient::request`:
-/// cold retries of 3 s x attempt, 3 s x (1 + ... + 10) = 165 s on Linux, each request up to 30 s),
-/// which would push the call past the server's tool timeout. When the wait ended by its deadline
-/// the cross-check is skipped instead.
+/// Bound on the best-effort call-hierarchy completeness cross-check (both warm and waited calls):
+/// on common Rust identifiers (e.g. `record`, measured at 23.5 s on a warm rust-analyzer) or a
+/// cold server retrying `-32800`, `callHierarchy/incomingCalls` can re-scan the workspace and
+/// double tool latency, while normal symbols complete in 1–70 ms. Bounding unconditionally at 5 s
+/// preserves defense-in-depth on fast symbols and lets `InFlightRequest` send `$/cancelRequest`
+/// on slow ones. When a settle wait hit its deadline the cross-check is skipped instead.
 // cap-class: NOT_A_CAP — bound on a best-effort cross-check's time; skipping it only drops an extra warning
 pub(crate) const CALL_HIERARCHY_BOUND: std::time::Duration = std::time::Duration::from_secs(5);
-/// Margin kept free of the server's tool timeout, for answering after the last LSP request. The
-/// cross-check of a call that did not wait is bounded by the timeout minus this and the time
-/// already spent.
+/// Margin kept free of the server's tool timeout, for answering after the last LSP request.
 // cap-class: NOT_A_CAP — safety margin under the server's tool timeout; never part of a result
 pub(crate) const TOOL_TIMEOUT_MARGIN: std::time::Duration = std::time::Duration::from_secs(5);
 /// Pause between two settle attempts. Each attempt already re-asks an empty answer inside the
@@ -426,15 +425,12 @@ fn evaluate_attempt(
     // is final, so a used file-local `helper` named in another file returns at once with the plain
     // warning. `NoLocations` contradicts the request itself and waits regardless of the window.
     //
-    // Known limit of that window (docs/issues/2026-10-30-references-treats-every-new-mux-
-    // connection-as-a-cold-server-and-re-asks-for-5-s.md): it is a clock on the CLIENT, not a
-    // reading of the server. A spawned stdio client starts it when `initialize` returns; a mux
-    // socket client never runs `initialize`, so it starts it at connection (`LspClient::connect*`
-    // leave `init_completed_at` unset). So (1) on the mux path a fresh connection to a long-warm
-    // shared server finds the window open: one wasted wait, at most `FIRST_CALL_SETTLE_WAIT`, then
-    // the client is marked done; (2) on either path a client older than the window whose server
-    // starts indexing again, or a stdio server still importing after 5 minutes (kotlin-lsp), finds
-    // it closed: no wait, the plain warning at once.
+    // Window anchor (`LspClient::in_cold_start_window`): a spawned stdio client starts it when
+    // `initialize` returns; a mux socket client anchors to the server's real init age (`init_age_ms`)
+    // reported by the mux on connect, falling back to connect time only for older mux processes
+    // that omit `init_age_ms`. Remaining limit: a server still importing after 5 minutes
+    // (e.g. kotlin-lsp) or re-indexing later finds the window closed and returns the plain warning
+    // at once.
     let unsettled = pending
         && match settle {
             Settle::Settled => false,
@@ -832,13 +828,14 @@ impl References {
         // textDocument/references can silently undercount for some symbol shapes.
         // callHierarchy/incomingCalls does not share the gap, and call sites are a
         // strict subset of references — so more call sites than references found is
-        // proof of an incomplete reference set. Cheap: one prepare_call_hierarchy
-        // (None for non-callable symbols → skipped) plus one incoming_calls.
+        // proof of an incomplete reference set. Fast on unique identifiers (1–70 ms),
+        // but on common Rust identifiers (e.g. `record`, measured at 23.5 s on a warm
+        // server) or a cold server retrying -32800 it can re-scan the whole workspace.
         //
-        // It is bounded, because a cold server can retry -32800 here for minutes on its own: by
-        // CALL_HIERARCHY_BOUND after a settle wait, otherwise by what is left of the tool
-        // timeout. It is skipped once the wait hit its deadline: the call is already near the
-        // server's tool timeout.
+        // Always bounded by `CALL_HIERARCHY_BOUND.min(budget_left)` (5 s max): keeps
+        // full defense-in-depth on fast symbols while cancelling slow cross-checks via
+        // `$/cancelRequest` instead of doubling latency. Skipped once a settle wait
+        // hit its deadline.
         let budget_left = tool_budget.saturating_sub(started.elapsed());
         if !waited_out && !budget_left.is_zero() {
             let cross_check = async {
@@ -856,11 +853,7 @@ impl References {
                     }
                 }
             };
-            let bound = if waited {
-                CALL_HIERARCHY_BOUND.min(budget_left)
-            } else {
-                budget_left
-            };
+            let bound = CALL_HIERARCHY_BOUND.min(budget_left);
             let _ = tokio::time::timeout(bound, cross_check).await;
         }
 

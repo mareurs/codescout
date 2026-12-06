@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::lsp::ops::{LspClientOps, LspProvider};
-use crate::lsp::SymbolInfo;
+use crate::symbol_model::SymbolInfo;
 
 /// Counts a request that is dropped before `finish` is called: the mock's picture of a request
 /// the client cancels on the wire.

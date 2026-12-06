@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use tree_sitter::{Node, Parser};
 
-use crate::lsp::symbols::{SymbolInfo, SymbolKind};
+use crate::symbol_model::{SymbolInfo, SymbolKind};
 
 /// Extend the `end_line` of every Python `Constant`/`Variable` symbol that names the
 /// target of an assignment statement to that statement's last line. Recurses into

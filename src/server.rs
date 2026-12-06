@@ -5224,7 +5224,8 @@ mod tests {
     /// explicitly forced reduction. Future tools cannot inherit a textual claim.
     #[tokio::test]
     async fn every_content_bearing_tool_runs_its_shrink_guard_before_writing() {
-        use crate::lsp::{MockLspClient, MockLspProvider, SymbolInfo, SymbolKind};
+        use crate::lsp::{MockLspClient, MockLspProvider};
+        use crate::symbol_model::{SymbolInfo, SymbolKind};
         use serde_json::json;
 
         let (dir, server) = make_server().await;

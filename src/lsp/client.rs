@@ -361,7 +361,7 @@ pub(crate) fn convert_document_symbols(
     symbols: &[lsp_types::DocumentSymbol],
     file: &PathBuf,
     parent_path: &str,
-) -> Vec<super::SymbolInfo> {
+) -> Vec<crate::symbol_model::SymbolInfo> {
     symbols
         .iter()
         .map(|ds| {
@@ -375,7 +375,7 @@ pub(crate) fn convert_document_symbols(
                 .as_ref()
                 .map(|c| convert_document_symbols(c, file, &name_path))
                 .unwrap_or_default();
-            super::SymbolInfo {
+            crate::symbol_model::SymbolInfo {
                 name: ds.name.clone(),
                 name_path: name_path.clone(),
                 kind: ds.kind.into(),
@@ -397,10 +397,10 @@ pub(crate) fn convert_document_symbols(
 /// symbols enter codescout, so every consumer agrees on the correct span.
 /// BUG docs/issues/archive/2026-09-24-python-multiline-constant-range-is-its-first-line.md
 fn with_python_ranges(
-    mut symbols: Vec<super::SymbolInfo>,
+    mut symbols: Vec<crate::symbol_model::SymbolInfo>,
     language_id: &str,
     path: &Path,
-) -> Vec<super::SymbolInfo> {
+) -> Vec<crate::symbol_model::SymbolInfo> {
     if language_id == "python" {
         if let Ok(source) = std::fs::read_to_string(path) {
             crate::ast::python_ranges::extend_python_assignment_ranges(&mut symbols, &source);
@@ -412,8 +412,10 @@ fn with_python_ranges(
 /// [`with_python_ranges`] for a flat `workspace/symbol` result spanning many files:
 /// each Python file holding a variable-like symbol is read and parsed once, and only
 /// that file's symbols are matched against it. Order is preserved — it is the ranking.
-fn with_python_ranges_by_file(mut symbols: Vec<super::SymbolInfo>) -> Vec<super::SymbolInfo> {
-    use super::symbols::SymbolKind;
+fn with_python_ranges_by_file(
+    mut symbols: Vec<crate::symbol_model::SymbolInfo>,
+) -> Vec<crate::symbol_model::SymbolInfo> {
+    use crate::symbol_model::SymbolKind;
     let mut files: Vec<PathBuf> = symbols
         .iter()
         .filter(|s| matches!(s.kind, SymbolKind::Constant | SymbolKind::Variable))
@@ -599,6 +601,11 @@ pub struct LspClient {
     /// construction — otherwise a slow kotlin-lsp init (5+ min Gradle import)
     /// consumes the whole budget before the first user request.
     pub(crate) init_completed_at: std::sync::OnceLock<std::time::Instant>,
+    /// Elapsed time since the shared mux server finished `initialize`, reported
+    /// by the mux in its connect `init` message (`init_age_ms`). `None` for
+    /// direct stdio clients and for older mux processes that omit the field
+    /// (which fall back conservatively to `started_at`).
+    mux_init_age: Option<std::time::Duration>,
     /// The server's announced start-up work (`$/progress`), read off its notifications. It
     /// decides how long a `null` answer is re-asked in the cold-start window; see
     /// [`ProgressTracker`].
@@ -867,6 +874,7 @@ impl LspClient {
             stderr_lines,
             started_at: std::time::Instant::now(),
             init_completed_at: std::sync::OnceLock::new(),
+            mux_init_age: None,
             progress,
             references_warmup_done: AtomicBool::new(false),
             null_runs: NullRuns::default(),
@@ -947,6 +955,10 @@ impl LspClient {
             tracing::warn!("Mux init message missing 'result' field, using default capabilities");
             lsp_types::ServerCapabilities::default()
         };
+        let mux_init_age = init_msg
+            .get("init_age_ms")
+            .and_then(|v| v.as_u64())
+            .map(std::time::Duration::from_millis);
 
         // Spawn reader task — dispatches responses to pending senders.
         let pending_clone = pending.clone();
@@ -985,6 +997,7 @@ impl LspClient {
             stderr_lines: Arc::new(StdMutex::new(Vec::new())),
             started_at: std::time::Instant::now(),
             init_completed_at: std::sync::OnceLock::new(),
+            mux_init_age,
             progress,
             references_warmup_done: AtomicBool::new(false),
             null_runs: NullRuns::default(),
@@ -994,13 +1007,23 @@ impl LspClient {
 
     /// Whether this client is inside its cold-start window, where a server is still
     /// loading and transient non-answers are expected. Shared by `request`'s error
-    /// retry and `document_symbols`' null-answer retry, so both read one clock.
+    /// retry, `document_symbols`/`references` null-answer retry, and `References`'s
+    /// first-call settle wait, so all read one clock.
     ///
-    /// Anchored at init completion if we have it; otherwise at construction time,
-    /// so in-flight init requests (and socket clients, which never run `initialize`)
-    /// still get the patient window.
+    /// Anchored at:
+    /// 1. The mux server's real init age (`mux_init_age + started_at.elapsed()`) when
+    ///    connected to a mux that reports `init_age_ms` — so a fresh session attaching
+    ///    to a long-warm mux skips wasted 45 s settle waits and 3 s × N cold retries,
+    ///    while a session attaching to a genuinely cold mux still gets the remainder
+    ///    of the window.
+    /// 2. `init_completed_at` for direct stdio clients once `initialize` finishes.
+    /// 3. `started_at` otherwise (in-flight stdio init, or legacy/scripted mux peers
+    ///    that omit `init_age_ms`).
     pub(crate) fn in_cold_start_window(&self) -> bool {
         const COLD_START_WINDOW: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+        if let Some(age) = self.mux_init_age {
+            return age.saturating_add(self.started_at.elapsed()) < COLD_START_WINDOW;
+        }
         let anchor = self.init_completed_at.get().unwrap_or(&self.started_at);
         anchor.elapsed() < COLD_START_WINDOW
     }
@@ -1409,7 +1432,10 @@ impl LspClient {
     /// `textDocument/documentSymbol` which requires one request per file.
     /// Returns a flat list (no hierarchy); `container_name` is preserved in
     /// `name_path` when available.
-    pub async fn workspace_symbols(&self, query: &str) -> Result<Vec<super::SymbolInfo>> {
+    pub async fn workspace_symbols(
+        &self,
+        query: &str,
+    ) -> Result<Vec<crate::symbol_model::SymbolInfo>> {
         let params = lsp_types::WorkspaceSymbolParams {
             query: query.to_string(),
             work_done_progress_params: Default::default(),
@@ -1438,7 +1464,7 @@ impl LspClient {
                         }
                         _ => si.name.clone(),
                     };
-                    super::SymbolInfo {
+                    crate::symbol_model::SymbolInfo {
                         name: si.name,
                         name_path,
                         kind: si.kind.into(),
@@ -1601,7 +1627,7 @@ impl LspClient {
         &self,
         path: &Path,
         language_id: &str,
-    ) -> Result<Vec<super::SymbolInfo>> {
+    ) -> Result<Vec<crate::symbol_model::SymbolInfo>> {
         // Check for drift BEFORE did_open, not after — the ordering is the whole fix.
         //
         // On SOCKET transport `did_open` skips its already-open early return (the mux
@@ -1694,7 +1720,7 @@ impl LspClient {
                         }
                         _ => si.name.clone(),
                     };
-                    super::SymbolInfo {
+                    crate::symbol_model::SymbolInfo {
                         name: si.name.clone(),
                         name_path,
                         kind: si.kind.into(),
@@ -2405,7 +2431,10 @@ struct Point {
     async fn document_symbols_from_a_slow_starting_server(
         null_seconds: u32,
         announce: bool,
-    ) -> (Result<Vec<crate::lsp::SymbolInfo>>, std::time::Duration) {
+    ) -> (
+        Result<Vec<crate::symbol_model::SymbolInfo>>,
+        std::time::Duration,
+    ) {
         document_symbols_in(tempdir().unwrap(), null_seconds, announce).await
     }
 
@@ -2415,7 +2444,10 @@ struct Point {
         dir: tempfile::TempDir,
         null_seconds: u32,
         announce: bool,
-    ) -> (Result<Vec<crate::lsp::SymbolInfo>>, std::time::Duration) {
+    ) -> (
+        Result<Vec<crate::symbol_model::SymbolInfo>>,
+        std::time::Duration,
+    ) {
         let file = dir.path().join("lib.rs");
         std::fs::write(&file, "fn ready_symbol() {}\n").unwrap();
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2984,6 +3016,7 @@ struct Point {
             stderr_lines: Arc::new(StdMutex::new(Vec::new())),
             started_at: std::time::Instant::now(),
             init_completed_at: std::sync::OnceLock::new(),
+            mux_init_age: None,
             progress: Arc::new(ProgressTracker::default()),
             references_warmup_done: AtomicBool::new(false),
             null_runs: NullRuns::default(),
@@ -3345,10 +3378,10 @@ struct Point {
     /// A variable-like symbol as pyright reports it: name-only range at `(line, 0)`.
     fn name_only(
         name: &str,
-        kind: super::super::symbols::SymbolKind,
+        kind: crate::symbol_model::SymbolKind,
         file: &Path,
-    ) -> super::super::SymbolInfo {
-        super::super::SymbolInfo {
+    ) -> crate::symbol_model::SymbolInfo {
+        crate::symbol_model::SymbolInfo {
             name: name.into(),
             name_path: name.into(),
             kind,
@@ -3364,7 +3397,7 @@ struct Point {
 
     #[test]
     fn with_python_ranges_widens_a_multi_line_constant_for_python_only() {
-        use super::super::symbols::SymbolKind;
+        use crate::symbol_model::SymbolKind;
         let dir = tempdir().unwrap();
         let py = dir.path().join("m.py");
         std::fs::write(&py, "MARKERS = (\n    \"a\",\n)\n").unwrap();
@@ -3390,7 +3423,7 @@ struct Point {
 
     #[test]
     fn with_python_ranges_by_file_scopes_each_parse_to_its_own_file_and_keeps_order() {
-        use super::super::symbols::SymbolKind;
+        use crate::symbol_model::SymbolKind;
         let dir = tempdir().unwrap();
         let multi = dir.path().join("a.py");
         let single = dir.path().join("b.py");
@@ -3422,7 +3455,7 @@ struct Point {
 
     #[test]
     fn flat_symbol_information_builds_name_path_from_container() {
-        use crate::lsp::SymbolInfo;
+        use crate::symbol_model::SymbolInfo;
         use lsp_types::{
             Location, Position, Range, SymbolInformation, SymbolKind as LspSymbolKind, Uri,
         };
@@ -3711,6 +3744,7 @@ struct Point {
             stderr_lines: Arc::new(StdMutex::new(Vec::new())),
             started_at: std::time::Instant::now(),
             init_completed_at: std::sync::OnceLock::new(),
+            mux_init_age: None,
             progress: Arc::new(ProgressTracker::default()),
             references_warmup_done: AtomicBool::new(false),
             null_runs: NullRuns::default(),
@@ -5823,5 +5857,77 @@ struct Point {
             idle_timeout_secs: Some(42),
         };
         assert_eq!(cfg.idle_timeout_secs, Some(42));
+    }
+
+    /// Spawn a minimal Unix socket peer that sends `init_msg` on accept and stays open.
+    #[cfg(unix)]
+    async fn scripted_init_peer(init_msg: Value) -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempdir().unwrap();
+        let sock = dir.path().join("init-peer.sock");
+        let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+        tokio::spawn(async move {
+            if let Ok((stream, _)) = listener.accept().await {
+                let (_read_half, mut write_half) = stream.into_split();
+                let _ = transport::write_message(&mut write_half, &init_msg).await;
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            }
+        });
+        (dir, sock)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn socket_client_exits_cold_start_window_when_mux_reports_warm_init_age() {
+        let (dir, sock) = scripted_init_peer(json!({
+            "type": "init",
+            "result": { "capabilities": {} },
+            "registered_capabilities": [],
+            "init_age_ms": 5 * 60 * 1000,
+        }))
+        .await;
+        let client = LspClient::connect(&sock, dir.path().to_path_buf())
+            .await
+            .unwrap();
+        assert!(
+            !client.in_cold_start_window(),
+            "a mux warm for 5 min must not put a newly connected client in the cold-start window"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn socket_client_stays_in_cold_start_window_when_mux_reports_fresh_init_age() {
+        let (dir, sock) = scripted_init_peer(json!({
+            "type": "init",
+            "result": { "capabilities": {} },
+            "registered_capabilities": [],
+            "init_age_ms": 1_000,
+        }))
+        .await;
+        let client = LspClient::connect(&sock, dir.path().to_path_buf())
+            .await
+            .unwrap();
+        assert!(
+            client.in_cold_start_window(),
+            "a mux initialized 1 s ago must keep connecting clients in the cold-start window"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn socket_client_falls_back_to_cold_start_window_when_mux_omits_init_age() {
+        let (dir, sock) = scripted_init_peer(json!({
+            "type": "init",
+            "result": { "capabilities": {} },
+            "registered_capabilities": [],
+        }))
+        .await;
+        let client = LspClient::connect(&sock, dir.path().to_path_buf())
+            .await
+            .unwrap();
+        assert!(
+            client.in_cold_start_window(),
+            "legacy mux peers without init_age_ms must stay conservatively in the cold-start window"
+        );
     }
 }

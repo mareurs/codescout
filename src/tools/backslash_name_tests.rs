@@ -233,7 +233,7 @@ async fn symbol_at_definition_names_the_real_file() {
 /// embedded-identifier check flags.
 #[tokio::test]
 async fn rename_corruption_hint_names_the_real_file() {
-    use crate::lsp::{SymbolInfo, SymbolKind};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     std::fs::create_dir_all(root.join("src")).unwrap();
@@ -295,7 +295,7 @@ async fn rename_corruption_hint_names_the_real_file() {
 /// The main `references` result names each location's file under the name the file has.
 #[tokio::test]
 async fn references_locations_name_the_real_file() {
-    use crate::lsp::{SymbolInfo, SymbolKind};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     std::fs::create_dir_all(root.join("src")).unwrap();
@@ -341,7 +341,7 @@ async fn references_locations_name_the_real_file() {
 /// the file has. The language server edits only the declaration; the sweep finds the other file.
 #[tokio::test]
 async fn rename_textual_matches_name_the_real_file() {
-    use crate::lsp::{SymbolInfo, SymbolKind};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     std::fs::create_dir_all(root.join("src")).unwrap();
@@ -405,7 +405,7 @@ async fn rename_textual_matches_name_the_real_file() {
 /// A name search reports each symbol's file under the name the file has.
 #[tokio::test]
 async fn symbols_name_search_names_the_real_file() {
-    use crate::lsp::{SymbolInfo, SymbolKind};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     std::fs::create_dir_all(root.join("src")).unwrap();

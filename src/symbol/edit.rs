@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::lsp::SymbolInfo;
+use crate::symbol_model::SymbolInfo;
 
 /// Compute the true start of a symbol declaration for editing (remove/replace).
 ///
@@ -40,7 +40,7 @@ use crate::lsp::SymbolInfo;
 /// `range_start_line`. This keeps the fix language-agnostic — it covers Kotlin, Java,
 /// Scala, and any future LSP with the same quirk — without risking false positives
 /// in languages where `*`-prefixed lines have non-comment meaning (e.g. Rust `*mut`).
-pub fn editing_start_line(sym: &crate::lsp::SymbolInfo, lines: &[&str]) -> usize {
+pub fn editing_start_line(sym: &crate::symbol_model::SymbolInfo, lines: &[&str]) -> usize {
     if let Some(r) = sym.range_start_line {
         let r = r as usize;
         if r < lines.len() {
@@ -223,7 +223,7 @@ pub fn skip_lead_region(lines: &[&str], start: usize, end: usize, class: LeadCla
 ///
 /// When AST and LSP disagree by more than a small threshold, logs a warning
 /// so large mismatches are visible under `RUST_LOG=warn`.
-pub fn editing_end_line(sym: &crate::lsp::SymbolInfo) -> u32 {
+pub fn editing_end_line(sym: &crate::symbol_model::SymbolInfo) -> u32 {
     if let Some(ast_end) = ast_confirmed_end_line(sym) {
         // cap-class: NOT_A_CAP — logging threshold only; the end line returned is identical either side of it
         const DISAGREE_THRESHOLD: u32 = 64;
@@ -253,14 +253,14 @@ pub fn editing_end_line(sym: &crate::lsp::SymbolInfo) -> u32 {
 /// - `find_ast_end_line_in` cannot pinpoint the symbol — either it's missing
 ///   from the AST entirely (severe syntax errors broke the parse tree) or
 ///   ambiguous (multiple same-name siblings without a `name_path` tiebreaker).
-pub fn editing_end_line_strict(sym: &crate::lsp::SymbolInfo) -> Option<u32> {
+pub fn editing_end_line_strict(sym: &crate::symbol_model::SymbolInfo) -> Option<u32> {
     ast_confirmed_end_line(sym)
 }
 
 /// Internal: returns the AST-confirmed end line for `sym`, or `None` if any
 /// step of the AST resolution fails. Shared by [`editing_end_line`] (lenient
 /// — falls back to LSP) and [`editing_end_line_strict`] (refuses).
-fn ast_confirmed_end_line(sym: &crate::lsp::SymbolInfo) -> Option<u32> {
+fn ast_confirmed_end_line(sym: &crate::symbol_model::SymbolInfo) -> Option<u32> {
     let source = match std::fs::read_to_string(&sym.file) {
         Ok(s) => s,
         Err(err) => {
@@ -323,9 +323,9 @@ pub fn clamp_range_to_parent(
 /// Used by `replace_symbol` / `remove_symbol` to compare pre- vs post-write
 /// symbol sets and detect dropped siblings (BUG-044).
 pub fn collect_all_name_paths(
-    syms: &[crate::lsp::SymbolInfo],
+    syms: &[crate::symbol_model::SymbolInfo],
 ) -> std::collections::HashSet<String> {
-    fn walk(syms: &[crate::lsp::SymbolInfo], out: &mut std::collections::HashSet<String>) {
+    fn walk(syms: &[crate::symbol_model::SymbolInfo], out: &mut std::collections::HashSet<String>) {
         for s in syms {
             out.insert(s.name_path.clone());
             walk(&s.children, out);
@@ -346,12 +346,12 @@ pub fn collect_all_name_paths(
 ///
 /// docs/issues/2026-10-30-edit-code-replace-with-a-multi-symbol-body-adds-the-extra-symbols-and-the-response-does-not-say-so.md
 pub fn added_outside_target(
-    pre: &[crate::lsp::SymbolInfo],
-    post: &[crate::lsp::SymbolInfo],
+    pre: &[crate::symbol_model::SymbolInfo],
+    post: &[crate::symbol_model::SymbolInfo],
     target: &str,
 ) -> Vec<String> {
     use std::collections::HashMap;
-    fn tally(syms: &[crate::lsp::SymbolInfo], out: &mut HashMap<String, usize>) {
+    fn tally(syms: &[crate::symbol_model::SymbolInfo], out: &mut HashMap<String, usize>) {
         for s in syms {
             *out.entry(s.name_path.clone()).or_insert(0) += 1;
             tally(&s.children, out);
@@ -434,12 +434,12 @@ pub fn split_target_subtree(
 /// result, which leaves them in the sibling set: unresolvable means unproven, and
 /// the guard should keep watching a symbol it cannot vouch for.
 pub fn descendant_ast_paths(
-    pre_ast: &[crate::lsp::SymbolInfo],
-    target: &crate::lsp::SymbolInfo,
+    pre_ast: &[crate::symbol_model::SymbolInfo],
+    target: &crate::symbol_model::SymbolInfo,
 ) -> Vec<String> {
     fn walk(
-        pre_ast: &[crate::lsp::SymbolInfo],
-        kids: &[crate::lsp::SymbolInfo],
+        pre_ast: &[crate::symbol_model::SymbolInfo],
+        kids: &[crate::symbol_model::SymbolInfo],
         out: &mut Vec<String>,
     ) {
         for k in kids {
@@ -635,7 +635,7 @@ pub fn corruption_verdict(
 /// so we cannot match by `name_path` directly. Matching by simple name + start-line is
 /// the same heuristic used by `find_ast_end_line_in`.
 pub fn find_ast_name_path(
-    ast_syms: &[crate::lsp::SymbolInfo],
+    ast_syms: &[crate::symbol_model::SymbolInfo],
     lsp_name: &str,
     lsp_start: u32,
 ) -> Option<String> {
@@ -1126,7 +1126,7 @@ pub fn apply_text_edits(content: &str, edits: &[lsp_types::TextEdit]) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lsp::SymbolKind;
+    use crate::symbol_model::SymbolKind;
     use std::collections::HashSet;
 
     fn sym(name_path: &str) -> SymbolInfo {

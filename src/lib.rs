@@ -70,6 +70,7 @@ pub mod socket_discovery;
 pub mod sqlite_vec_ext;
 pub mod sqlite_wal;
 pub mod symbol;
+pub mod symbol_model;
 pub mod tools;
 pub mod transcripts;
 pub mod usage;

@@ -12,7 +12,7 @@
 use super::*;
 use crate::agent::Agent;
 use crate::lsp::mock::{MockLspClient, MockLspProvider};
-use crate::lsp::{SymbolInfo, SymbolKind};
+use crate::symbol_model::{SymbolInfo, SymbolKind};
 use crate::tools::{Tool, ToolContext};
 use serde_json::{json, Value};
 use std::path::Path;

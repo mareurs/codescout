@@ -16,11 +16,14 @@ impl crate::lsp::ops::LspClientOps for LspClient {
         &self,
         path: &std::path::Path,
         language_id: &str,
-    ) -> anyhow::Result<Vec<crate::lsp::SymbolInfo>> {
+    ) -> anyhow::Result<Vec<crate::symbol_model::SymbolInfo>> {
         LspClient::document_symbols(self, path, language_id).await
     }
 
-    async fn workspace_symbols(&self, query: &str) -> anyhow::Result<Vec<crate::lsp::SymbolInfo>> {
+    async fn workspace_symbols(
+        &self,
+        query: &str,
+    ) -> anyhow::Result<Vec<crate::symbol_model::SymbolInfo>> {
         LspClient::workspace_symbols(self, query).await
     }
 

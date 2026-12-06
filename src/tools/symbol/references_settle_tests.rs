@@ -16,7 +16,7 @@ use tempfile::tempdir;
 use crate::agent::Agent;
 use crate::lsp::mock::{MockLspClient, MockLspProvider};
 use crate::lsp::ops::LspClientOps;
-use crate::lsp::{SymbolInfo, SymbolKind};
+use crate::symbol_model::{SymbolInfo, SymbolKind};
 use crate::tools::symbol::references::References;
 use crate::tools::ToolContext;
 
@@ -623,10 +623,11 @@ async fn a_wait_that_ran_out_makes_no_call_hierarchy_calls() {
     assert_eq!(fx.client.incoming_calls_count.load(Ordering::SeqCst), 0);
 }
 
-/// (q) PAUSED time: a call that did not wait (the server answered fully at once) still bounds its
-/// cross-check, by what is left of the tool timeout less the margin (55 s of 60 s).
+/// (q) PAUSED time: a call that did not wait (the server answered fully at once) still caps its
+/// best-effort call-hierarchy cross-check at `CALL_HIERARCHY_BOUND` (5 s), not the full remaining
+/// 55 s tool budget — so a slow `incomingCalls` on a common identifier cannot double tool latency.
 #[tokio::test(start_paused = true)]
-async fn a_hanging_cross_check_without_a_wait_is_cut_by_the_tool_budget() {
+async fn a_hanging_cross_check_without_a_wait_is_cut_at_call_hierarchy_bound() {
     let s = Duration::from_secs;
     let fx = fixture_with(
         true,
@@ -646,11 +647,39 @@ async fn a_hanging_cross_check_without_a_wait_is_cut_by_the_tool_budget() {
         .await
         .unwrap();
 
+    let elapsed = started.elapsed();
     assert_eq!(result["total"].as_u64(), Some(2), "{result}");
     assert!(
-        started.elapsed() <= Duration::from_millis(55_500),
-        "{:?}",
-        started.elapsed()
+        elapsed >= s(5) && elapsed <= Duration::from_millis(5_500),
+        "warm cross-check must be cut at CALL_HIERARCHY_BOUND (5 s), got {elapsed:?}"
+    );
+}
+
+/// (q2) PAUSED time: when the remaining tool budget is tighter than `CALL_HIERARCHY_BOUND` (e.g.
+/// an 8 s configured tool timeout minus 5 s margin = 3 s budget), the tighter `budget_left` wins.
+#[tokio::test(start_paused = true)]
+async fn a_hanging_cross_check_respects_tighter_tool_budget_than_call_hierarchy_bound() {
+    use crate::tools::Tool;
+    let s = Duration::from_secs;
+    let fx = fixture_configured(
+        true,
+        |d, e| vec![Ok(vec![d.clone(), e.clone()])],
+        |m| m.with_call_hierarchy_delay(s(3_600)),
+        Some(8),
+    )
+    .await;
+    let started = tokio::time::Instant::now();
+
+    let result = References
+        .call(json!({ "symbol": "helper", "path": "src/lib.rs" }), &fx.ctx)
+        .await
+        .unwrap();
+
+    let elapsed = started.elapsed();
+    assert_eq!(result["total"].as_u64(), Some(2), "{result}");
+    assert!(
+        elapsed >= s(3) && elapsed <= Duration::from_millis(3_500),
+        "tighter tool budget (8 - 5 = 3 s) must cap cross-check before 5 s, got {elapsed:?}"
     );
 }
 

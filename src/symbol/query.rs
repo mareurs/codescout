@@ -6,7 +6,7 @@
 use serde_json::{json, Value};
 
 use crate::error::RecoverableError;
-use crate::lsp::SymbolInfo;
+use crate::symbol_model::SymbolInfo;
 use crate::util::fs::display_path;
 
 use crate::tools::ToolContext;
@@ -26,8 +26,8 @@ pub const KIND_FILTERS: [&str; 8] = [
 
 /// Returns true if the symbol's kind matches the given filter string.
 /// Unknown filter values return true (no filtering).
-pub fn matches_kind_filter(kind: &crate::lsp::SymbolKind, filter: &str) -> bool {
-    use crate::lsp::SymbolKind as K;
+pub fn matches_kind_filter(kind: &crate::symbol_model::SymbolKind, filter: &str) -> bool {
+    use crate::symbol_model::SymbolKind as K;
     match filter {
         "function" => matches!(kind, K::Function | K::Method | K::Constructor),
         "class" => matches!(kind, K::Class),
@@ -93,9 +93,9 @@ pub fn collect_matching(
         let suppress = pushed
             && matches!(
                 sym.kind,
-                crate::lsp::SymbolKind::Function
-                    | crate::lsp::SymbolKind::Method
-                    | crate::lsp::SymbolKind::Constructor
+                crate::symbol_model::SymbolKind::Function
+                    | crate::symbol_model::SymbolKind::Method
+                    | crate::symbol_model::SymbolKind::Constructor
             );
         if !suppress {
             // Always recurse so nested matches inside filtered-out parents are still found.

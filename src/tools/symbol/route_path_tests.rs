@@ -83,7 +83,8 @@ fn the_full_tree_call_reads_back_to_the_directory_glob() {
 mod unix_only {
     use super::*;
     use crate::agent::Agent;
-    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider, SymbolInfo, SymbolKind};
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
     use crate::tools::symbol::{EditCode, Symbols};
     use crate::tools::{Tool, ToolContext};
     use serde_json::json;

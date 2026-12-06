@@ -5,7 +5,8 @@
 //! LSP range quirks (over-extension, degenerate ranges, lead-in artifacts).
 
 use codescout::agent::Agent;
-use codescout::lsp::{MockLspClient, MockLspProvider, SymbolInfo, SymbolKind};
+use codescout::lsp::{MockLspClient, MockLspProvider};
+use codescout::symbol_model::{SymbolInfo, SymbolKind};
 use codescout::tools::symbol::{EditCode, SymbolAt, Symbols};
 use codescout::tools::{Tool, ToolContext};
 use serde_json::json;
@@ -2830,7 +2831,7 @@ async fn remove_symbol_range_start_line_excludes_doc_comment() {
 /// child with name_path "my_fn/local_var" matched a query for "my_fn".
 #[tokio::test]
 async fn symbols_name_path_does_not_return_local_variable_children() {
-    use codescout::lsp::SymbolKind;
+    use codescout::symbol_model::SymbolKind;
 
     let src = "fn my_fn() {\n    let local_var = 1;\n}\n";
 

@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 use crate::ast;
 use crate::error::RecoverableError;
-use crate::lsp::SymbolInfo;
+use crate::symbol_model::SymbolInfo;
 use crate::tools::output::{OutputGuard, OutputMode};
 use crate::tools::{
     is_regex_like, optional_bool_param, optional_u64_param, OutputForm, Tool, ToolContext,
@@ -875,10 +875,13 @@ impl WalkAudit {
 /// destroyed at the point it was created, so no care downstream could recover it — which
 /// is why the fix has to be here and not in the caller.
 fn lang_outcome(
-    attempt: Result<anyhow::Result<Vec<crate::lsp::SymbolInfo>>, tokio::time::error::Elapsed>,
+    attempt: Result<
+        anyhow::Result<Vec<crate::symbol_model::SymbolInfo>>,
+        tokio::time::error::Elapsed,
+    >,
     lang: &str,
     budget: std::time::Duration,
-) -> Option<Vec<crate::lsp::SymbolInfo>> {
+) -> Option<Vec<crate::symbol_model::SymbolInfo>> {
     match attempt {
         Ok(Ok(symbols)) => Some(symbols),
         Ok(Err(e)) => {
@@ -1767,9 +1770,9 @@ pub(crate) fn focus_single_symbol(matches: &mut [Value], root: &std::path::Path)
 
 /// Find a symbol by name anywhere in an extracted symbol tree (DFS, first match).
 fn find_symbol_recursive<'a>(
-    syms: &'a [crate::lsp::SymbolInfo],
+    syms: &'a [crate::symbol_model::SymbolInfo],
     name: &str,
-) -> Option<&'a crate::lsp::SymbolInfo> {
+) -> Option<&'a crate::symbol_model::SymbolInfo> {
     for s in syms {
         if s.name == name {
             return Some(s);
@@ -2267,7 +2270,7 @@ mod project_search_cost_tests {
         let path = std::path::Path::new("Foo.kt");
         let symbols = crate::ast::extract_symbols_from_text(src, path).expect("kotlin parses");
         let mut names = Vec::new();
-        fn walk(s: &[crate::lsp::SymbolInfo], out: &mut Vec<String>) {
+        fn walk(s: &[crate::symbol_model::SymbolInfo], out: &mut Vec<String>) {
             for x in s {
                 out.push(x.name.to_lowercase());
                 walk(&x.children, out);

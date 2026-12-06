@@ -544,7 +544,7 @@ impl Tool for Grep {
         if context_lines == 0 && !hit_cap {
             use std::collections::HashMap;
             use std::path::PathBuf;
-            let mut cache: HashMap<PathBuf, Vec<crate::lsp::symbols::SymbolInfo>> = HashMap::new();
+            let mut cache: HashMap<PathBuf, Vec<crate::symbol_model::SymbolInfo>> = HashMap::new();
             for m in matches.iter_mut() {
                 let (Some(file), Some(line)) = (
                     m.get("file").and_then(|v| v.as_str()).map(PathBuf::from),
@@ -1208,7 +1208,7 @@ fn build_grep_regex(
 
 /// Innermost symbol whose (full) line range contains `line0` (0-indexed).
 /// Recurses into children; returns the fully-qualified `name_path`.
-fn enclosing_symbol(symbols: &[crate::lsp::symbols::SymbolInfo], line0: u32) -> Option<String> {
+fn enclosing_symbol(symbols: &[crate::symbol_model::SymbolInfo], line0: u32) -> Option<String> {
     for s in symbols {
         let start = s.range_start_line.unwrap_or(s.start_line);
         if line0 >= start && line0 <= s.end_line {
@@ -3605,7 +3605,7 @@ mod tests {
 
     #[test]
     fn enclosing_symbol_returns_innermost_name_path() {
-        use crate::lsp::symbols::{SymbolInfo, SymbolKind};
+        use crate::symbol_model::{SymbolInfo, SymbolKind};
         fn sym(name_path: &str, start: u32, end: u32, children: Vec<SymbolInfo>) -> SymbolInfo {
             SymbolInfo {
                 name: name_path.rsplit('/').next().unwrap().to_string(),

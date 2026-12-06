@@ -342,7 +342,7 @@ fn unique_basename_path(raw_ref: &str, ctx: &ResolveCtx<'_>) -> Option<std::path
 /// Matches the bare `name` or the slash-joined `name_path`, so both
 /// `src/server.rs::from_parts` and `src/server.rs::CodeScoutServer/from_parts`
 /// resolve — `is_symbol_suffix` already admits `/`, so docs use both shapes.
-fn symbol_tree_contains(syms: &[crate::lsp::SymbolInfo], name: &str) -> bool {
+fn symbol_tree_contains(syms: &[crate::symbol_model::SymbolInfo], name: &str) -> bool {
     syms.iter()
         .any(|s| s.name == name || s.name_path == name || symbol_tree_contains(&s.children, name))
 }
@@ -582,7 +582,7 @@ fn resolve_module_path_v1(_c: &RefCandidate, _ctx: &ResolveCtx<'_>) -> Resolutio
 }
 /// `document_symbols` answers remembered for one [`DocSymbolMemoScope`], per (language, file).
 type DocSymbolMemo =
-    std::collections::HashMap<(String, std::path::PathBuf), Vec<crate::lsp::SymbolInfo>>;
+    std::collections::HashMap<(String, std::path::PathBuf), Vec<crate::symbol_model::SymbolInfo>>;
 
 thread_local! {
     static DOC_SYMBOLS: std::cell::RefCell<Option<DocSymbolMemo>> =
@@ -613,11 +613,14 @@ impl Drop for DocSymbolMemoScope {
 
 fn remembered_doc_symbols(
     key: &(String, std::path::PathBuf),
-) -> Option<Vec<crate::lsp::SymbolInfo>> {
+) -> Option<Vec<crate::symbol_model::SymbolInfo>> {
     DOC_SYMBOLS.with(|m| m.borrow().as_ref().and_then(|m| m.get(key).cloned()))
 }
 
-fn remember_doc_symbols(key: (String, std::path::PathBuf), syms: &[crate::lsp::SymbolInfo]) {
+fn remember_doc_symbols(
+    key: (String, std::path::PathBuf),
+    syms: &[crate::symbol_model::SymbolInfo],
+) {
     DOC_SYMBOLS.with(|m| {
         if let Some(memo) = m.borrow_mut().as_mut() {
             memo.insert(key, syms.to_vec());
@@ -1762,7 +1765,7 @@ mod tests {
     #[test]
     fn resolver_resolved_when_lsp_returns_matching_symbol() {
         use crate::lsp::mock::{MockLspClient, MockLspProvider};
-        use crate::lsp::{SymbolInfo, SymbolKind};
+        use crate::symbol_model::{SymbolInfo, SymbolKind};
         let tmp = TempDir::new().unwrap();
         std::fs::write(tmp.path().join("foo.rs"), "pub fn bar() {}\n").unwrap();
         let client = MockLspClient::new().with_symbols(
@@ -1803,7 +1806,7 @@ mod tests {
     #[test]
     fn a_files_symbols_are_asked_once_inside_a_memo_scope_however_many_refs_cite_it() {
         use crate::lsp::mock::{MockLspClient, MockLspProvider};
-        use crate::lsp::{SymbolInfo, SymbolKind};
+        use crate::symbol_model::{SymbolInfo, SymbolKind};
         use std::sync::atomic::Ordering::SeqCst;
         let tmp = TempDir::new().unwrap();
         let file = tmp.path().join("foo.rs");
@@ -1866,7 +1869,7 @@ mod tests {
     #[test]
     fn resolver_resolves_a_symbol_nested_under_its_impl_block() {
         use crate::lsp::mock::{MockLspClient, MockLspProvider};
-        use crate::lsp::{SymbolInfo, SymbolKind};
+        use crate::symbol_model::{SymbolInfo, SymbolKind};
         let tmp = TempDir::new().unwrap();
         std::fs::write(
             tmp.path().join("foo.rs"),

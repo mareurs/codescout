@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::lsp::ops::LspClientOps;
-use crate::lsp::{SymbolInfo, SymbolKind};
+use crate::symbol_model::{SymbolInfo, SymbolKind};
 
 /// The budget of one overview, from the horizon decision.
 // cap-class: NOT_A_CAP — a deadline on the counting pass, not a bound on the rows returned; a row it does not reach shows `uses=?` and the `[uses]` line says the count is partial, so nothing shortened is presented as complete
