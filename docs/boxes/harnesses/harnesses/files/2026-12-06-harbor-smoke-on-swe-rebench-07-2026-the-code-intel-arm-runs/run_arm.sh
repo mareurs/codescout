@@ -50,7 +50,10 @@ case "$arm" in
   bare) ;;
   code-intel)
     [ -x "$DATA/bundle/bin/cs-mcp" ] || { echo "no bundle: run scripts/build.sh" >&2; exit 2; }
-    args+=(--mounts-json "[{\"type\":\"bind\",\"source\":\"$DATA/bundle\",\"target\":\"/opt/cs\",\"read_only\":true}]"
+    mounts="{\"type\":\"bind\",\"source\":\"$DATA/bundle\",\"target\":\"/opt/cs\",\"read_only\":true}"
+    # Pre-built indexes (scripts/prebuild_index.sh); cs-mcp picks the one of the task's HEAD.
+    [ -d "$DATA/index" ] && mounts+=",{\"type\":\"bind\",\"source\":\"$DATA/index\",\"target\":\"/opt/cs-index\",\"read_only\":true}"
+    args+=(--mounts-json "[$mounts]"
            --mcp-config "$here/mcp-code-intel.json") ;;
   *) echo "unknown arm: $arm (bare|code-intel)" >&2; exit 2 ;;
 esac

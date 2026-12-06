@@ -11,6 +11,7 @@ container and grades the trial with the task's verifier. The two arms differ onl
 | `cs-mcp` | The MCP command in the container. It sets `PATH` and a writable `FASTEMBED_CACHE_DIR`, because Harbor's MCP config drops `env`. |
 | `mcp-code-intel.json` | The MCP config of the code-intel arm: `codescout start` with `--only-tool` for `read_file`, `symbols`, `references`, `symbol_at`, `call_graph`, `edit_code`, `search_by_description`. |
 | `run_arm.sh <bare\|code-intel> <job> <task>...` | Runs one arm. Env: `CLAUDE_TOKEN_FILE` (required), `MODEL`, `K`, `N_CONCURRENT`, `BUDGET_USD`, `DATASET`, `EXTRA`. |
+| `prebuild_index.sh <task>...` | Builds each task's semantic index on the host, in the task's own image and path, into `$DATA/index/<git HEAD>/`. Env: `CPUS` (8), `MEM` (24g). agno: 792 s at 16 CPUs. |
 | `summarize.py <jobs dir>` | One JSON row per trial: reward (or `EXC:<type>`), cost, tokens, tool calls by name from Claude Code's own session log. |
 
 ## Layout
@@ -23,6 +24,7 @@ container and grades the trial with the task's verifier. The two arms differ onl
 ```bash
 cd $DATA/datasets && harbor datasets download ibragim-badertdinov/swe-rebench-07-2026
 scripts/build.sh                       # bundle from codescout HEAD
+CPUS=16 scripts/prebuild_index.sh agno-agi__agno-8148   # the index search_by_description needs
 CLAUDE_TOKEN_FILE=~/.config/s5/token scripts/run_arm.sh bare       smoke-bare agno-agi__agno-8148
 CLAUDE_TOKEN_FILE=~/.config/s5/token scripts/run_arm.sh code-intel smoke-ci   agno-agi__agno-8148
 python3 -I scripts/summarize.py jobs
@@ -41,11 +43,15 @@ python3 -I scripts/summarize.py jobs
 
 ## Known limits
 
-- `search_by_description` needs an index, and the arm withholds the `index` tool. Building it in
-  the trial is not possible for a large repository (agno, 4,684 files: killed after 17 min at
-  1 CPU / 4 GB; more than 25 min and more than 15 GiB at 8 CPUs / 16 GB).
+- `search_by_description` needs an index, and the arm withholds the `index` tool. A build in the
+  trial is not possible for a large repository (agno, 4,684 files: killed after 1,047 s at
+  1 CPU / 4 GB; 1,273 s at 8 CPUs / 16 GB; 792 s at 16 CPUs / 24 GB). So `prebuild_index.sh`
+  builds it on the host, `run_arm.sh` mounts `$DATA/index` at `/opt/cs-index`, and `cs-mcp`
+  copies the index of the repository's `HEAD` into `.codescout` before the server starts. The
+  arm's cost does not include the index build: say so in any write-up.
 - `codescout start` appends 8 lines to the repository's tracked `.gitignore`. The SWE-rebench
-  verifier grades in place, so the grade does not change; a patch-based grader would see it.
+  verifier grades in place, so the grade does not change, but the agent sees it (smoke-ci-2 spent
+  2 calls on `git diff` / `git checkout .gitignore`).
 - Task containers get 1 CPU and 4 GB (`task.toml`), so a language server is slow on a cold start
   (pyright `references`: 13 s on agno).
 - The bundle needs glibc 2.36 or newer in the task image (Debian 12 base).
