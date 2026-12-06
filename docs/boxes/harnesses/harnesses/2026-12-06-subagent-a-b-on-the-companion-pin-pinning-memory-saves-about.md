@@ -41,3 +41,7 @@ status_since: 2026-12-06
 **Caveats:** n=5 per cell, one model, two small tasks; the tree task (count the files of one folder) may not stand for the overviews `tree` is used for. Cache pricing is not modelled: most of the repeated prefix is a cache read. Side observation: in 12 of 40 headless runs the main agent's final result was empty, because it replied before the subagent's SubagentHandback message arrived; the subagent transcripts hold the answers.
 
 **For codescout:** The data supports keeping `memory` in `PIN` and gives no support for keeping `tree` there. The guidance line that tells a subagent to ToolSearch a codescout tool costs a request when the tool is already pinned.
+
+## Now
+
+2026-12-06: acted on, with the operator's approval. claude-plugins:2d2a27e6 removes `tree` from `PIN` (about 436 tokens per request), keeps `memory`, and makes the SessionStart line offer only deferred tools to ToolSearch (`select:mcp__codescout__references,mcp__codescout__workspace` while the pin is active; `symbols` too when block_reads is false). `PIN` and the block_reads rule now live in `codescout-companion/hooks/core/pin.mjs`. Live in a profile only after a `release.sh` of codescout-companion and a restart.

@@ -99,7 +99,7 @@ a path source.
 are always registered** (`ReadFile`, `Tree`, `Grep`, `CreateFile`, `EditFile`, `RunCommand`,
 `Onboarding`, `ApproveWrite`, `Symbols`, `References`, `SymbolAt`, `CallGraph`, `EditCode`,
 `Memory`, `SemanticSearch` registered as `search_by_description`, `Index`, `Workspace`,
-`GetGuide`), plus **`doc` and `librarian`** from `crate::librarian::adapters_for(lib_ctx)` when
+`GetGuide`), plus **`doc` and `librarian`** from `crate::tools::librarian_adapter::adapters_for(lib_ctx)` when
 librarian over MCP is enabled at runtime (it is compiled into every build; this checkout sets
 `[librarian] doc_over_mcp = false`, leaving 18 MCP tools) — bringing the default advertised
 surface on a repo without `doc_over_mcp = false` to **20 tools**. Two more are

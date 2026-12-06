@@ -8,6 +8,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-11-repo-relative-artifact-key-design.md`; decisions D9, D11, D12 in `docs/research/2026-11-22-artifact-identity-e6-e8-remeasure.md`; ADR `docs/boxes/knowledge/adr/2026-11-24-the-artifact-identity-series-ends-on-the-derived-index-alone.md`; ADR `docs/boxes/knowledge/adr/2026-11-29-the-catalog-audit-trail-is-deleted-with-the-old-catalog-git.md`; state memo `.codescout/memories/artifact-identity-state.md` (STATE 2026-11-29, E7e-5, holds the E8 list).
 
+**Read first, before any migration step:** `codescout box runtime/context-migration list --kind lesson`. The open lessons of the migration box apply to every export, build and tracker move.
+
 ## What the scout and the controller found (2026-11-30)
 
 Measured on `experiments` at `05b0ec800`. "Checked" means the controller read the lines in this session; "scout" means a read-only scout reported it and the controller did not re-read it.

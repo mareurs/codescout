@@ -7,8 +7,8 @@ tags: [progressive-disclosure, envelope, context-cost, guides]
 topic: response envelope composition
 anchors:
 - src/librarian/tools/get.rs#call sha256:47b0099c748d700cfa7590746d4ebac177eaf52e42308de3cc6aa2b4c73aa559
-- src/librarian/adapter.rs#LibrarianAdapter/format_compact sha256:2178946efc381ad49827cf8ce82d81682f649555d49009fc1174f3ac88ed27fa
-- src/librarian/adapter.rs#LibrarianAdapter/json_path_hint sha256:2f7c44d208d7d6401e331bdc1564a8613bd7d2ea9315cac78d6dac825ac79d26
+- src/tools/librarian_adapter.rs#LibrarianAdapter/format_compact sha256:2178946efc381ad49827cf8ce82d81682f649555d49009fc1174f3ac88ed27fa
+- src/tools/librarian_adapter.rs#LibrarianAdapter/json_path_hint sha256:2f7c44d208d7d6401e331bdc1564a8613bd7d2ea9315cac78d6dac825ac79d26
 - src/tools/core/types.rs#Tool/relevant_guide_topic sha256:5ce2055e048c12460437dcdd1e66c85fb113cccd229464d8328550629e0f4e1d
 - src/tools/core/types.rs#Tool/call_content sha256:0211d5abaf316f108fc2c19fa02cdb5cb7370380c4322189019a754eda0452dd
 ---
@@ -231,7 +231,7 @@ reason found only by reading the trait:
 
 `relevant_guide_topic`'s own comment says it from the other side: *"Result-based rather
 than input-based because `call_content` moves `input` into `call()` before the hint is
-computed"* (`src/librarian/adapter.rs:331-333`). The `selector_key` hook exists precisely
+computed"* (`src/tools/librarian_adapter.rs`). The `selector_key` hook exists precisely
 to carry a cheap projection across that boundary, and `call_content` already computes it
 at `src/tools/core/types.rs:827`, before `input` is consumed.
 
@@ -262,7 +262,7 @@ Raised by a peer session 2026-09-01 and verified here independently. Section-gra
 blocked one layer *below* routing, at `selector_key`: `Shape::matches`
 (`src/prompts/guide_index.rs:179`) opens `let Some(sel) = sel else { return false };`, and
 its own comment states that rejecting `None` is deliberate and must not become a wildcard.
-`selector_key` is overridden in only five tools — `src/librarian/adapter.rs` (×2),
+`selector_key` is overridden in only five tools — `src/tools/librarian_adapter.rs` (×2),
 `src/tools/create_file.rs`, `src/tools/edit_file/mod.rs`, `src/tools/memory/mod.rs` — so
 `read_markdown` returns the trait default `None` and can never match a declared section.
 Change 3 does not touch that layer and does not claim to.

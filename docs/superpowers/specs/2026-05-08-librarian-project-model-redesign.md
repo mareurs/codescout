@@ -4,7 +4,7 @@ anchors:
 - src/librarian/current_project.rs#resolve sha256:faef7c48243b692bd3995118b604caa67c05d699e643c3a7c5e5254daf1b7fac
 - src/librarian/tools/scope.rs#Scope sha256:e9a2e5de4a135f19840bf78311bff47f972f0ebfa30a5fc0bb311075dcd515e1
 - src/librarian/tools/scope.rs#ScopeApplied sha256:e6548d3d7b886d7a0d7ebfdb47474b768f148e46018d3728e1fa25ef5639bda1
-- src/librarian/adapter.rs#impl LibrarianAdapter/derive_ctx sha256:d9865a1fdb70c4a1cba8fdcd25c3e4cb4586b1b74401db6848d5ae118dab3d34
+- src/tools/librarian_adapter.rs#impl LibrarianAdapter/derive_ctx sha256:d039f18efce5c3d0bbe9d6c177cedae966fa029e14d37f1922464d55fe6c4951
 ---
 
 # Librarian Project-Model Redesign

@@ -47,13 +47,11 @@ use crate::cli::text_fields::{
 use crate::cli::{open_ctx, read_at_or_stdin, write_lock, CommonOpts};
 use crate::engines::coordinator::{Emitted, PostCtx};
 use crate::engines::emitters::emit_guide_sections;
-use crate::librarian::adapter::{
-    bridge_recoverable_error, librarian_call_is_write, librarian_content_topic,
-    librarian_param_aliases,
-};
+use crate::librarian::adapter::{bridge_recoverable_error, librarian_call_is_write};
 use crate::librarian::tools::{all_tools, ToolContext};
 use crate::tools::action_selector_key;
 use crate::tools::guide_ledger::GuideLedger;
+use crate::tools::librarian_adapter::{librarian_content_topic, librarian_param_aliases};
 use crate::tools::param_alias::normalize_params;
 
 /// The tools the door runs. Another tool joins by one more name, after someone has checked that it

@@ -2,7 +2,7 @@
 
 pub mod adapter;
 pub(crate) mod advertised;
-pub use adapter::{adapters_for, try_build_runtime_with};
+pub use adapter::try_build_runtime_with;
 
 pub mod classify;
 pub(crate) mod code_refs;
