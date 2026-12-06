@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: mitigated
+status: fixed
 title: state_at seeds the past frontmatter from the current row, so a field no event patched shows its value of today
 closed: 2026-11-22
 created: 2026-11-22
@@ -8,8 +8,9 @@ entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 - '2026-11-22 open -> mitigated codescout:e15cfd75-25a3-45d1-a567-17b50775b833'
+- '2026-12-06 mitigated -> fixed codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
 severity: low
-status_since: 2026-11-22
+status_since: 2026-12-06
 unverified: 'RESOLVED: the cause was read and then confirmed by a test whose row holds the status the event left (the old test did not model that); the result now names the seeded fields. Not established: the values at the cutoff are still the row of today, so a reader who ignores the list gets the same wrong value; seeding from git at the cutoff commit is not built and not checked; how often a real artifact is affected is not measured; the CLI formatter in src/cli/format.rs does not print the new fields.'
 ---
 
@@ -57,6 +58,10 @@ Trust only `status`, and only for artifacts whose status changes all went throug
 
 - **SHA:** 7dad0e1d0 (experiments)
 - **patch-id:** 03cccd8046aa006b32f062af11ffe2a63679ebf2
+- **SHA:** `f715f17bcc9a7989816493d572449b77a8e9e482` (`experiments`)
+- **patch-id:** `915e8d71bb02cea360f3684a40e6c5b0ea40442b`
+- **SHA:** `a56d679e166a3521500a21930c73a7838eaab393` (`experiments`)
+- **patch-id:** `a0b31c15080851ac8b0b9225259a2d280608d738`
 
 ## Resume
 
