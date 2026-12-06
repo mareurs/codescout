@@ -11,12 +11,88 @@ hash = "0ebe0b9c7d4bfe6cf3de6a36a8df33d1dcb8117cc30a1342fc36c10498068ed5"
 
 [[anchors]]
 path = "docs/superpowers/plans/2026-11-27-artifact-identity-plan-e7d-the-worktree-overlay-goes.md"
-hash = "1519b49c8e584c50b01c24e6aa66e64305aee0e9b81bb860d0abce56c0f517b3"
+hash = "84770010161f455c1aeda0d7d69a76437ec83de3623256dd1b974032514e2933"
 
 [[anchors]]
 path = "docs/superpowers/specs/2026-11-25-typed-state-file-homes-design.md"
-hash = "7d53d735fab71b31be99ff7cf76c1e2619b605dafabc8e8fdef946c72d59d771"
+hash = "d2d0e0a9d710edff5adc11f142e3c0812f7c968d2eeb7e5a6c7c332d6dbbdd0c"
 
 [[anchors]]
 path = "docs/boxes/knowledge/adr/2026-11-24-the-artifact-identity-series-ends-on-the-derived-index-alone.md"
 hash = "955614ce9b860ad85604d62ef5855a6a3def43b42250f49a30cd8b1309077b04"
+
+[[anchors]]
+path = "docs/superpowers/plans/2026-12-04-artifact-identity-plan-e8-5-catalog-is-deleted.md"
+hash = "aeff5c840087c4d192c7d80beaa09912d1eb2271c1fe932e8485af6e4466a834"
+
+[[anchors]]
+path = "src/librarian/old_fixture.rs"
+hash = "925537a98a7d42c49a64cd31f9ad84254857a896bf5ba55fcc4496ccb3139433"
+
+[[anchors]]
+path = "docs/ROADMAP.md"
+hash = "b506c396509ca3d56b6c99b5c55f941675086c96160396b03f698fc17dd4d3fa"
+
+[[anchors]]
+path = "docs/superpowers/plans/2026-12-04-artifact-identity-plan-e8-4-toolcontext-catalog-is-removed.md"
+hash = "d33a6b4cfc2d9e4fa88085a281a53ed56c7af07f8c93aa0929479aa69891e0f4"
+
+[[anchors]]
+path = "docs/superpowers/plans/2026-12-04-artifact-identity-plan-e8-3-the-audit-trail-goes.md"
+hash = "e6d019355a87dacfe80cc8399ad3d0b87ec0b987aea4d936d130581fcf3f4fac"
+
+[[anchors]]
+path = "docs/superpowers/plans/2026-12-02-artifact-identity-plan-e8-2-the-live-readers-drop-the-catalog.md"
+hash = "18170f91c2dc0e56bebc4e6d5436d2a8f33fc406fa3a1492959b3aa785d9ab3f"
+
+[[anchors]]
+path = "docs/boxes/knowledge/adr/2026-12-03-a-16-hex-artifact-id-citation-is-a-legacy-form-reported-at.md"
+hash = "7f4270be8c47c34d1b167736c3c0fb52111777e2addb026220bf0988dfbea9f8"
+
+[[anchors]]
+path = "docs/superpowers/plans/2026-12-01-artifact-identity-plan-e8-1c-the-old-write-side-is-deleted.md"
+hash = "f9c0e0d7837307c296946aa20965fd205abcd55a434ae92f3c0f199a87c54ae4"
+
+[[anchors]]
+path = "docs/superpowers/plans/2026-11-30-artifact-identity-plan-e8-roadmap-the-old-catalog-is-deleted.md"
+hash = "afb3c7049dfad06dec41c126a9c9908ae414ca6ab357c1c60bba8d72c7dd9590"
+
+[[anchors]]
+path = "docs/superpowers/plans/2026-11-30-artifact-identity-plan-e8-0-live-code-leaves-the-catalog-module.md"
+hash = "4ee0f7c916dfb7ef321ebd2c192e575ee873e4411431fafa424822f57585ea36"
+
+[[anchors]]
+path = "docs/superpowers/plans/2026-11-29-artifact-identity-plan-e7e5-the-old-read-arms-are-deleted.md"
+hash = "b3208357e5b62b4d0cccb03f8c0c347822cbad276167e321719abe39182544ba"
+
+[[anchors]]
+path = "docs/TAXONOMY.md"
+hash = "5a18f4ddf2f7b02567e7e1ab9c9d20625d60b535147f1bbdda9d155a0200ba4b"
+
+[[anchors]]
+path = "src/cli/doc.rs"
+hash = "7ae3be562bbfb212878e456554bb0b81f6e419e466451de1c91c4e855f6bfed2"
+
+[[anchors]]
+path = "docs/superpowers/plans/2026-11-28-artifact-identity-plan-e7e4-the-refresh-workflow-is-deleted.md"
+hash = "3ac940dbe5d94393f5294bb9424cc5cf9490ecd418be491277a23854d9e88115"
+
+[[anchors]]
+path = "docs/superpowers/plans/2026-11-28-artifact-identity-plan-e7e3-context-reads-the-derived-index-only.md"
+hash = "c7f0572fde24c7e2a554a5c23316467adc54a26dfcc91027fb70fefa8fa571a0"
+
+[[anchors]]
+path = "docs/superpowers/plans/2026-11-28-artifact-identity-plan-e7e2-a-hex-id-outside-the-checkout-refuses.md"
+hash = "7a8e99ca30f2e2cc68c421f289acbd1476e14a6d85094ecc1c84e8395758faa3"
+
+[[anchors]]
+path = ".codescout/key-space.toml"
+hash = "c99cde9176f69c68e7045d1b4cb38b87d3f8e3a84ea2b0907adcab0f065e6725"
+
+[[anchors]]
+path = "src/librarian/tools/mod.rs"
+hash = "e07cad084fb574dcd958c252904f7511c8d3b0b605904ed522eb82839e7930dd"
+
+[[anchors]]
+path = "docs/superpowers/plans/2026-11-27-artifact-identity-plan-e7e1-reads-never-fall-back-to-the-old-catalog.md"
+hash = "bee7d71668a8e7be6fd8abd512f235fc900f5aa68d25fae9bf73c29a23b1f245"
