@@ -9810,6 +9810,12 @@ mod tests {
             !instructions.contains("## Deeper guidance"),
             "{instructions}"
         );
+        // A cut leaves no run of blank lines that the uncut text does not have.
+        assert!(
+            !full_instructions.contains("\n\n\n\n"),
+            "{full_instructions:?}"
+        );
+        assert!(!instructions.contains("\n\n\n\n"), "{instructions:?}");
         assert!(instructions.len() < full_instructions.len());
 
         let result = server
