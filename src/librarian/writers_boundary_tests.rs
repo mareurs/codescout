@@ -330,6 +330,33 @@ fn no_catalog_module_exists() {
     }
 }
 
+/// The one-time migration from the old catalog is done (E8-6 T4), and its source is deleted: the
+/// `cutover` and `derive-shadow` subcommands, the cutover planner and writer, the shadow diff, the
+/// old-catalog reader and the old-catalog test fixture. None of these paths exists. Each is named,
+/// so a file brought back under any one of them turns this red.
+// mutation: restore `src/librarian/derived/old_catalog.rs` (or any path below).
+#[test]
+fn no_migration_module_exists() {
+    for rel in [
+        "src/librarian/cutover",
+        "src/librarian/cutover.rs",
+        "src/cli/cutover.rs",
+        "src/cli/derive_shadow.rs",
+        "src/librarian/derived/diff.rs",
+        "src/librarian/derived/old_catalog.rs",
+        "src/librarian/old_fixture.rs",
+        "tests/cli_cutover.rs",
+        "tests/cli_derive_shadow.rs",
+        "tests/fixtures/old-catalog-schema.sql",
+        "tests/fixtures/old-catalog-vec.sql",
+    ] {
+        assert!(
+            !repo_file(rel).exists(),
+            "{rel} exists; the migration from the old catalog is done and its source is deleted"
+        );
+    }
+}
+
 /// Every `.rs` file under `src/librarian/` but this one, which names the guarded words.
 fn librarian_rust_files() -> Vec<std::path::PathBuf> {
     let mut files = Vec::new();

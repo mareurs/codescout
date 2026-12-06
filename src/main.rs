@@ -406,64 +406,6 @@ enum Commands {
     /// Run the command for the live list rather than trusting a count here.
     Doctor(codescout::cli::doctor::DoctorArgs),
 
-    /// Measure how far a derived index of one commit is from the machine's old catalog.
-    /// Builds the derived index of `--rev` into a scratch file in a temporary directory, opens
-    /// the old catalog read-only (it is never created or migrated, and nothing is written to it
-    /// or its `-wal`) and prints counts and the first rows of each cause (`--json`: every row).
-    /// The old catalog is `--old-db`, else `LIBRARIAN_DB`, else `librarian/catalog.db` in the
-    /// local data directory. Give `--old-root <path>` (repeatable, absolute) for each other
-    /// spelling of this repository's root that old rows carry, such as a symlink. A root above
-    /// the repository is refused.
-    /// Reads git objects, not the working tree. Exits 0 whenever it compared, 2 and prints
-    /// `NOT COMPARED — <reason>` when it could not: no old catalog, one it cannot read, a
-    /// `-wal` or `-shm` file, or a `-journal` file with bytes, beside it that no running server
-    /// explains (stop every codescout process and checkpoint it, or run this while a server
-    /// holds it), none of whose
-    /// rows lies under this repository or an `--old-root`, no git repository, a `--project` that
-    /// cannot be resolved, a `--rev` that names no commit, a commit whose `.codescout/repo.toml`,
-    /// `librarian.toml` or `key-space.toml` does not parse or is a symlink, or a scratch
-    /// directory that cannot be created or would lie inside the repository (point TMPDIR
-    /// elsewhere).
-    DeriveShadow(codescout::cli::derive_shadow::DeriveShadowArgs),
-
-    /// Move the facts that only the old catalog holds into committed files, then build the new
-    /// derived catalog. Three subcommands: `cutover plan` is the dry run (it prints what would
-    /// move and what could not, and writes nothing); `cutover export` writes the plan into the
-    /// working tree and keeps the report beside the old catalog; `cutover build` builds the new
-    /// catalog from `HEAD` in the file `.codescout/derived.db` in the git root of this checkout,
-    /// and refuses while a plan of `HEAD` would still change a file, so run it after the commit.
-    /// Each checkout has its own file. A second `build` rebuilds the same file. Git must ignore
-    /// the file: add the line `/.codescout/derived.db*` to `.gitignore` or to the repository's
-    /// `info/exclude`. The tool never commits, stages or moves anything in git: commit the
-    /// exported files yourself.
-    /// The old catalog is `--old-db`, else `LIBRARIAN_DB`, else `librarian/catalog.db` in the
-    /// local data directory. It is opened read-only and never changed. While a codescout server
-    /// holds it open (its `-wal` and `-shm` beside it), the run reads a snapshot of it, written
-    /// with `VACUUM INTO` into a temporary directory beside it and removed at the end; the
-    /// snapshot is as large as the catalog. A `derived.db` beside the
-    /// old catalog is unused: delete it. Give `--old-root <path>` (repeatable, absolute) for each
-    /// other spelling of this repository's root that old rows carry. The plan reads `HEAD`, not
-    /// the working tree: commit or stash first. `export` refuses a file that changed since
-    /// `HEAD`, and refuses the whole run while another process holds the project write lock, or
-    /// once `.codescout/derived.db` exists, because export runs before the build. Exits 0 when
-    /// the run did what it was asked, 1 when `export` refused some files or could not write its
-    /// report files, 2 and prints the reason when it did not run: no old catalog, a lone `-wal`
-    /// or `-shm` file or a non-empty `-journal` file beside it (stop every codescout process and
-    /// checkpoint it), a snapshot that cannot be written, a catalog that a process opened or
-    /// wrote while it was read without a snapshot, no git repository, a `HEAD`
-    /// whose `.codescout/repo.toml` or `key-space.toml` does not parse, or, for `export`, a new
-    /// catalog that already exists or a project write lock that is held (or whose file cannot be
-    /// opened); or, for `build`, an export that is not committed yet, a `HEAD` that moved after
-    /// the plan, a repository that does not ignore `.codescout/derived.db` and its side files, a
-    /// link at `.codescout` or at one of those files, a directory at one of those files, on Unix
-    /// a file with more than one hard link, a file that git tracks (run `git rm --cached` on it,
-    /// then commit), a `.codescout`
-    /// that is not a directory of this checkout, a `.codescout/derived.db` that is not a new
-    /// catalog or was made by a newer codescout, a checkout whose `.codescout` directory cannot
-    /// be written, or a state in which the tool cannot inspect `.codescout` or one of the files,
-    /// cannot read the git index, or cannot tell whether git ignores the file.
-    Cutover(codescout::cli::cutover::CutoverArgs),
-
     /// Move a flat tracker into a box collection, `docs/boxes/<box>/<collection>/`, one tracker
     /// at a time. `trackers
     /// inventory <path>...` reads the sources at `HEAD` and prints their records, sections,
@@ -811,12 +753,6 @@ async fn run_main() -> Result<()> {
         Commands::Doctor(args) => {
             codescout::cli::doctor::run(args).await?;
         }
-        Commands::DeriveShadow(args) => {
-            codescout::cli::derive_shadow::run(args).await?;
-        }
-        Commands::Cutover(args) => {
-            codescout::cli::cutover::run(args).await?;
-        }
         Commands::Trackers(args) => {
             codescout::cli::trackers::run(args).await?;
         }
@@ -938,6 +874,25 @@ mod tests {
             &["codescout", "call", "nope", "help"][..],
         ] {
             assert_eq!(kind(args), None, "{args:?} must reach the call door");
+        }
+    }
+
+    /// The migration from the old catalog is done and its subcommands are gone (E8-6 T4):
+    /// `cutover` and `derive-shadow` are not subcommands, so clap refuses them as such. `Cli`
+    /// has no external-subcommand catch-all, so the kind is `InvalidSubcommand`, not a generic
+    /// parse error that any malformed line also gives.
+    // mutation: restore `Commands::Cutover` or `Commands::DeriveShadow`.
+    #[test]
+    fn the_migration_subcommands_are_gone() {
+        for args in [
+            &["codescout", "cutover", "plan"][..],
+            &["codescout", "derive-shadow"][..],
+        ] {
+            assert_eq!(
+                kind(args),
+                Some(ErrorKind::InvalidSubcommand),
+                "{args:?} must be refused as an unknown subcommand"
+            );
         }
     }
 }

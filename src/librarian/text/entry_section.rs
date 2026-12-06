@@ -4,7 +4,7 @@
 //! documents through `ReadDoor` and `today_iso` reads the clock.
 //!
 //! The allocator `append_entry` runs (`entry_alloc::allocate`), the prefix-owner refusal of
-//! `doc(create)`, `doc(update)` and `rekey_prefix`, and the cutover call these.
+//! `doc(create)`, `doc(update)` and `rekey_prefix` call these.
 
 use crate::librarian::tools::LibrarianRecoverableError;
 use anyhow::Result;
@@ -1015,7 +1015,7 @@ mod tests {
     }
 
     /// The section text is built in one place: `splice_pending_section` inserts exactly what
-    /// `render_pending_section` returns, so the cutover renders a recovered entry as a live write does.
+    /// `render_pending_section` returns.
     #[test]
     fn render_pending_section_is_the_text_splice_inserts() {
         let doc = "# L\n\n## U-1 — first\n\nx\n\n## Template for new entries\n";

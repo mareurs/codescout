@@ -487,6 +487,11 @@ pub(crate) const TWIN_READ_BY_PROGRAM: &str =
 /// are read only for a tracker, since an entry document defines its own token in its title and a
 /// spec names tokens in its headings. The `single_writer` flag is not read: it is a writer's
 /// habit, and the rule does not depend on it.
+///
+/// `event_create` applies the two halves in this order, apart: [`twin_kind_refusal`] (in
+/// `refuse_twinless`), then [`shared_document_refusal`] (in `preflight_twin`). This composition
+/// is kept for the tests, which pin both halves through one call.
+#[cfg(test)]
 pub(crate) fn twin_home_refusal(doc: &str, kind: &str) -> Option<&'static str> {
     twin_kind_refusal(kind).or_else(|| shared_document_refusal(doc).map(SharedReason::as_str))
 }
@@ -501,7 +506,7 @@ pub(crate) enum SharedReason {
 }
 
 impl SharedReason {
-    /// The reason text a refusal and a cutover item carry.
+    /// The reason text a refusal carries.
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::FrontmatterUnparsed => "not a single-writer document: frontmatter does not parse",
@@ -520,7 +525,7 @@ impl std::fmt::Display for SharedReason {
 /// `None` when the document with text `doc` holds one record or one subject; else the reason it is a
 /// shared document: `"not a single-writer document: frontmatter does not parse"`, `"… a ledger"` or
 /// `"… a collection index"`, judged in that order. The one predicate behind `twin_home_refusal`, the
-/// refusals of `event_create` and `doc(link)` and the cutover's exports (E7b-1 R1).
+/// refusals of `event_create` and `doc(link)` (E7b-1 R1).
 pub(crate) fn shared_document_refusal(doc: &str) -> Option<SharedReason> {
     let Ok((fm, _)) = frontmatter::parse(doc) else {
         return Some(SharedReason::FrontmatterUnparsed);

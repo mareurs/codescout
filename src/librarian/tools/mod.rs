@@ -150,7 +150,7 @@ pub struct ToolContext {
 /// current project, its `git_root` opens as a git repository, and the root `.gitignore` committed
 /// at `HEAD` has a line equal to [`IGNORE_LINE`] once its trailing whitespace is trimmed (E4a-R4,
 /// E4a-R17). Otherwise `None` (no project, or a checkout that has not opted in): a repository that
-/// has not committed the line (no cutover has run there) has not opted in, and neither has one with
+/// has not committed the line has not opted in, and neither has one with
 /// an unborn `HEAD`, no `.gitignore` at `HEAD`, or one that is not UTF-8. A `git_root` with no
 /// repository at it (git2's `NotFound`; the repository is not searched for upward) is no checkout.
 /// A read tells a checkout that has not opted in from the other two through

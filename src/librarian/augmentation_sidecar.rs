@@ -182,20 +182,6 @@ pub fn render(sidecar: &AugmentationSidecar) -> Result<String> {
     serde_yml::to_string(sidecar).context("serializing augmentation sidecar")
 }
 
-/// `content` with its `expects_augmentation:` frontmatter key set to `sidecar_rel`, the body byte
-/// for byte. The block is re-serialised by `frontmatter::write` (first-class fields first, extras
-/// after, comments dropped), as `doctor fix=export_augmentations` does. An error when `content` has
-/// no frontmatter block or one that does not parse.
-pub(crate) fn declaration_stamped(content: &str, sidecar_rel: &str) -> Result<String> {
-    let (fm, body) = crate::librarian::frontmatter::parse(content)?;
-    let mut fm = fm.ok_or_else(|| anyhow::anyhow!("no frontmatter block"))?;
-    fm.extra.insert(
-        "expects_augmentation".to_string(),
-        serde_json::Value::String(sidecar_rel.to_string()),
-    );
-    Ok(crate::librarian::frontmatter::write(&fm, body))
-}
-
 /// What an artifact's `expects_augmentation:` frontmatter value actually says.
 ///
 /// Three states, not two, because the shape now travels: an artifact can declare that it
@@ -279,29 +265,6 @@ mod tests {
             history_cap: Some(20),
             owner: None,
         }
-    }
-
-    /// The stamp is `frontmatter::parse` then `frontmatter::write`: the parsed block equals the
-    /// input's plus the key, and the body is untouched. The block's text is re-serialised, so the
-    /// assertion is on the parse, never on bytes of the block.
-    #[test]
-    fn declaration_stamped_parses_to_the_same_frontmatter_plus_the_key() {
-        let content = "---\n# a comment\nkind: tracker\nstatus: open\nentry_prefix: F\n\
-                       entry_high_water_F: 3\n---\n\n# Body\n\n```\n---\nnot: frontmatter\n---\n```\n\n\n";
-        let stamped = declaration_stamped(content, "docs/augmentations/docs-a.yaml").unwrap();
-        let (before, body_before) = crate::librarian::frontmatter::parse(content).unwrap();
-        let (after, body_after) = crate::librarian::frontmatter::parse(&stamped).unwrap();
-        let mut want = before.unwrap();
-        want.extra.insert(
-            "expects_augmentation".to_owned(),
-            serde_json::Value::String("docs/augmentations/docs-a.yaml".to_owned()),
-        );
-        assert_eq!(after.unwrap(), want);
-        assert_eq!(body_after, body_before, "the body is byte for byte");
-        assert!(stamped.ends_with(body_before));
-        // No block, or one that does not parse: an error, never a document with a second block.
-        assert!(declaration_stamped("# no frontmatter\n", "x.yaml").is_err());
-        assert!(declaration_stamped("---\nkind: [unclosed\n---\n\nbody\n", "x.yaml").is_err());
     }
 
     /// A sidecar written while `render_template` was a field still parses: the key is an unknown

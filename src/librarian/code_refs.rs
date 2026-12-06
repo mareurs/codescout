@@ -99,20 +99,6 @@ impl CodeRefs {
             .or_else(|| self.code_block(rel_path))
     }
 
-    /// E7a O3: `Some(why)` when a program reads the markdown file at `rel_path`, so an edit of its
-    /// text is listed in the report: a path that code names ([`CodeRefs::code_block`], first, since
-    /// it names the place), a dot directory or an mdBook page ([`CodeRefs::rewrite_block`]), and a
-    /// root `CLAUDE.md` or `AGENTS.md`, which a harness loads by name.
-    pub fn read_block(&self, rel_path: &str) -> Option<String> {
-        self.code_block(rel_path)
-            .or_else(|| self.rewrite_block(rel_path))
-            .or_else(|| {
-                let parts = components(rel_path);
-                matches!(parts.as_slice(), [name] if name == "CLAUDE.md" || name == "AGENTS.md")
-                    .then(|| "a harness loads the root instruction file by name".to_owned())
-            })
-    }
-
     /// D12 (1): `Some(why)` when code of `HEAD` names the path of the markdown file at
     /// `rel_path`, as `code names its path at <path>:<line>` or `code in its folder names the
     /// file at <path>:<line>`. A dot directory and an mdBook are not looked at here.

@@ -1,17 +1,13 @@
-//! The checkout guard: the refusals that run before the new catalog (`.codescout/derived.db` in a
-//! checkout) is opened for a write, and that `codescout cutover build` and the derived reader share
-//! (E1-R12), and [`open_refusal`], the text of an open that failed. Each refusal is one line and
-//! names no absolute path.
+//! The checkout guard: the refusals that run before the derived index (`.codescout/derived.db` in
+//! a checkout) and its sidecars are opened for a write, which the derived reader runs (E1-R12), and
+//! [`open_refusal`], the text of an open that failed. Each refusal is one line and names no
+//! absolute path.
 
 use std::path::Path;
 
 use anyhow::{anyhow, bail, Result};
 
 use super::schema::DERIVED_CATALOG_REL;
-
-/// The suffixes of the files SQLite keeps beside a database while a process has it open or after
-/// one stopped without closing it.
-pub(crate) const SIDE_FILE_SUFFIXES: [&str; 3] = ["-wal", "-shm", "-journal"];
 
 /// The line that makes git ignore the new catalog and the three side files SQLite keeps beside it.
 pub(crate) const IGNORE_LINE: &str = "/.codescout/derived.db*";
@@ -235,8 +231,8 @@ fn has_other_hard_links(meta: &std::fs::Metadata) -> bool {
     }
 }
 
-/// Refuse unless git ignores the new catalog and its three side files, from any source
-/// (`.gitignore`, the repository's `info/exclude`, `core.excludesFile`). `build` writes them in the
+/// Refuse unless git ignores the derived index and its three side files, from any source
+/// (`.gitignore`, the repository's `info/exclude`, `core.excludesFile`). A build writes them in the
 /// working tree, and a file that git does not ignore can be committed by the next `git add -A`.
 pub(crate) fn refuse_unless_ignored(repo: &git2::Repository) -> Result<()> {
     refuse_names_unless_ignored(repo, &CATALOG_NAMES)
@@ -256,7 +252,7 @@ fn refuse_names_unless_ignored(repo: &git2::Repository, names: &[&str]) -> Resul
         if !ignored {
             bail!(
                 "git does not ignore {DERIVED_CATALOG_REL} and its side files in this checkout, \
-                 and build writes them there. Add the line {IGNORE_LINE} to .gitignore or to the \
+                 and codescout writes them there. Add the line {IGNORE_LINE} to .gitignore or to the \
                  repository's info/exclude (git rev-parse --git-path info/exclude prints it), then \
                  run this again"
             );
@@ -312,7 +308,9 @@ mod tests {
     #[test]
     fn the_catalog_names_and_the_ignore_line_follow_the_one_relative_path() {
         assert_eq!(CATALOG_NAMES[0], DERIVED_CATALOG_REL);
-        let sides: Vec<String> = SIDE_FILE_SUFFIXES
+        // The files SQLite keeps beside a database while a process has it open or after one
+        // stopped without closing it.
+        let sides: Vec<String> = ["-wal", "-shm", "-journal"]
             .iter()
             .map(|suffix| format!("{DERIVED_CATALOG_REL}{suffix}"))
             .collect();
@@ -353,8 +351,8 @@ mod tests {
         let gitignore = include_str!("../../../.gitignore");
         assert!(
             gitignore.lines().any(|line| line == IGNORE_LINE),
-            "the root .gitignore has no line equal to {IGNORE_LINE}: build refuses in this \
-             repository until git ignores the new catalog"
+            "the root .gitignore has no line equal to {IGNORE_LINE}: the derived index refuses \
+             this repository until git ignores it"
         );
     }
 
@@ -387,6 +385,208 @@ mod tests {
         assert_eq!(
             err.to_string(),
             ".codescout in this checkout cannot be inspected: permission denied"
+        );
+    }
+
+    /// A one-commit checkout at a canonical root with an empty `.codescout`, and git's global
+    /// excludes pointed at an empty file, so only the rules a test writes count.
+    fn checkout() -> (tempfile::TempDir, std::path::PathBuf, git2::Repository) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let repo = repo_with(&root, &[("a.md", FILE, b"# A\n")]);
+        let empty = root.join(".git/no-global-excludes");
+        std::fs::write(&empty, "").unwrap();
+        repo.config()
+            .unwrap()
+            .set_str("core.excludesFile", empty.to_str().unwrap())
+            .unwrap();
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        (dir, root, repo)
+    }
+
+    /// The refusal `refuse_unsafe_catalog_path` gives for `root`.
+    fn unsafe_refusal(repo: &git2::Repository, root: &Path) -> String {
+        refuse_unsafe_catalog_path(repo, root)
+            .expect_err("the path is refused")
+            .to_string()
+    }
+
+    // mutation: drop the directory link check, or the `is_dir` arm for `.codescout`.
+    #[cfg(unix)]
+    #[test]
+    fn a_codescout_that_is_a_link_or_a_file_is_refused() {
+        let (_dir, root, repo) = checkout();
+        let outside = tempfile::tempdir().unwrap();
+        let codescout = root.join(".codescout");
+        std::fs::remove_dir(&codescout).unwrap();
+        std::os::unix::fs::symlink(outside.path(), &codescout).unwrap();
+        assert_eq!(
+            unsafe_refusal(&repo, &root),
+            ".codescout in this checkout is a link, and the derived index is written only inside \
+             the checkout. Replace the link with a directory, then run this again"
+        );
+
+        std::fs::remove_file(&codescout).unwrap();
+        std::fs::write(&codescout, b"not a directory").unwrap();
+        assert_eq!(
+            unsafe_refusal(&repo, &root),
+            ".codescout in this checkout is not a directory. Replace it with a directory, then \
+             run this again"
+        );
+        assert_eq!(std::fs::read(&codescout).unwrap(), b"not a directory");
+    }
+
+    // mutation: check the catalog file only, not its side files (a side-file name passes).
+    #[cfg(unix)]
+    #[test]
+    fn a_link_or_a_hard_link_at_any_catalog_name_is_refused() {
+        for name in CATALOG_NAMES {
+            let (_dir, root, repo) = checkout();
+            let outside = tempfile::tempdir().unwrap();
+            let target = outside.path().join("target");
+            std::os::unix::fs::symlink(&target, root.join(name)).unwrap();
+            assert_eq!(
+                unsafe_refusal(&repo, &root),
+                format!(
+                    "{name} is a link, and a write does not go through a link. Remove it, then \
+                     run this again"
+                )
+            );
+            std::fs::remove_file(root.join(name)).unwrap();
+
+            std::fs::write(&target, b"outside").unwrap();
+            if std::fs::hard_link(&target, root.join(name)).is_err() {
+                continue; // the file systems refuse a hard link across them
+            }
+            assert_eq!(
+                unsafe_refusal(&repo, &root),
+                format!(
+                    "{name} has more than one hard link, and a write would reach the same file \
+                     under its other name. Remove it, then run this again"
+                )
+            );
+            assert_eq!(std::fs::read(&target).unwrap(), b"outside");
+        }
+    }
+
+    // mutation: treat an error other than NotFound at a catalog name as "absent".
+    #[cfg(unix)]
+    #[test]
+    fn a_catalog_name_that_cannot_be_inspected_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        struct Restore(std::path::PathBuf);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+        let (_dir, root, repo) = checkout();
+        let codescout = root.join(".codescout");
+        let _restore = Restore(codescout.clone());
+        std::fs::set_permissions(&codescout, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let denied = std::fs::symlink_metadata(root.join(CATALOG_NAMES[0]))
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+        if !denied {
+            return; // running as root: a mode does not stop the stat
+        }
+        assert_eq!(
+            unsafe_refusal(&repo, &root),
+            ".codescout/derived.db cannot be inspected: permission denied"
+        );
+    }
+
+    // mutation: limit the index check to the first name, or read stage 0 of the index only.
+    #[test]
+    fn a_tracked_or_conflicted_catalog_name_is_refused() {
+        for name in CATALOG_NAMES {
+            let (_dir, root, repo) = checkout();
+            std::fs::write(root.join(name), b"committed").unwrap();
+            let mut index = repo.index().unwrap();
+            index.add_path(Path::new(name)).unwrap();
+            index.write().unwrap();
+            assert_eq!(
+                unsafe_refusal(&repo, &root),
+                format!(
+                    "{name} is tracked by git, and a write would overwrite a committed file. Run \
+                     git rm --cached {name}, commit, then run this again"
+                )
+            );
+            assert_eq!(std::fs::read(root.join(name)).unwrap(), b"committed");
+        }
+
+        // A merge that stopped on the catalog leaves it at stages 2 and 3 and no stage 0.
+        let (_dir, root, repo) = checkout();
+        let mut index = repo.index().unwrap();
+        for (stage, bytes) in [(2u16, &b"ours"[..]), (3, b"theirs")] {
+            index
+                .add(&git2::IndexEntry {
+                    ctime: git2::IndexTime::new(0, 0),
+                    mtime: git2::IndexTime::new(0, 0),
+                    dev: 0,
+                    ino: 0,
+                    mode: 0o100644,
+                    uid: 0,
+                    gid: 0,
+                    file_size: bytes.len() as u32,
+                    id: repo.blob(bytes).unwrap(),
+                    flags: stage << 12,
+                    flags_extended: 0,
+                    path: DERIVED_CATALOG_REL.as_bytes().to_vec(),
+                })
+                .unwrap();
+        }
+        index.write().unwrap();
+        let index = repo.index().unwrap();
+        let stages: Vec<i32> = (0..=3)
+            .filter(|s| index.get_path(Path::new(DERIVED_CATALOG_REL), *s).is_some())
+            .collect();
+        assert_eq!(stages, [2, 3], "the index holds a conflict and no stage 0");
+        assert!(
+            unsafe_refusal(&repo, &root).starts_with(
+                ".codescout/derived.db is tracked by git, and a write would overwrite"
+            ),
+            "{}",
+            unsafe_refusal(&repo, &root)
+        );
+    }
+
+    // mutation: check `derived.db` only, not its side files; read a git error as "ignored".
+    #[test]
+    fn the_catalog_and_every_side_file_must_be_ignored_and_a_git_error_is_refused() {
+        let (_dir, root, repo) = checkout();
+        let not_ignored = "git does not ignore .codescout/derived.db and its side files in this \
+                           checkout, and codescout writes them there. Add the line \
+                           /.codescout/derived.db* to .gitignore or to the repository's \
+                           info/exclude (git rev-parse --git-path info/exclude prints it), then \
+                           run this again";
+        let refusal = |repo: &git2::Repository| {
+            refuse_unless_ignored(repo)
+                .expect_err("not ignored")
+                .to_string()
+        };
+        // No rule at all.
+        assert_eq!(refusal(&repo), not_ignored);
+        // A rule for the file alone: its side files are not ignored.
+        let exclude = root.join(".git/info/exclude");
+        std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+        std::fs::write(&exclude, "/.codescout/derived.db\n").unwrap();
+        let repo = git2::Repository::open(&root).unwrap();
+        assert_eq!(refusal(&repo), not_ignored);
+        // The line the refusal names, in the repository's own `info/exclude`.
+        std::fs::write(&exclude, format!("{IGNORE_LINE}\n")).unwrap();
+        let repo = git2::Repository::open(&root).unwrap();
+        refuse_unless_ignored(&repo).expect("the line ignores all four names");
+
+        // libgit2 reads `core.ignorecase` for every ignore lookup and fails on a value that is
+        // not a boolean.
+        repo.config()
+            .unwrap()
+            .set_str("core.ignorecase", "maybe")
+            .unwrap();
+        let repo = git2::Repository::open(&root).unwrap();
+        assert_eq!(
+            refusal(&repo),
+            "git cannot tell whether .codescout/derived.db is ignored in this checkout"
         );
     }
 }
