@@ -3,7 +3,7 @@
 
 [[anchors]]
 path = "docs/superpowers/specs/2026-11-11-repo-relative-artifact-key-design.md"
-hash = "fa2da5095388c9f4f08c210b0086b5a2d82707d7a550962d27001a208f419bf8"
+hash = "5b6739b51669ad4fff5dbff44dd96700d9bf504c5e73f966ba6b45d86245d342"
 
 [[anchors]]
 path = "docs/research/2026-11-22-artifact-identity-e6-e8-remeasure.md"
@@ -19,19 +19,15 @@ hash = "d2d0e0a9d710edff5adc11f142e3c0812f7c968d2eeb7e5a6c7c332d6dbbdd0c"
 
 [[anchors]]
 path = "docs/boxes/knowledge/adr/2026-11-24-the-artifact-identity-series-ends-on-the-derived-index-alone.md"
-hash = "955614ce9b860ad85604d62ef5855a6a3def43b42250f49a30cd8b1309077b04"
+hash = "52c377c6a7a6d2f434fdef4eaf8c47a902029f934f088d5983960f2db89653d2"
 
 [[anchors]]
 path = "docs/superpowers/plans/2026-12-04-artifact-identity-plan-e8-5-catalog-is-deleted.md"
 hash = "aeff5c840087c4d192c7d80beaa09912d1eb2271c1fe932e8485af6e4466a834"
 
 [[anchors]]
-path = "src/librarian/old_fixture.rs"
-hash = "925537a98a7d42c49a64cd31f9ad84254857a896bf5ba55fcc4496ccb3139433"
-
-[[anchors]]
 path = "docs/ROADMAP.md"
-hash = "b506c396509ca3d56b6c99b5c55f941675086c96160396b03f698fc17dd4d3fa"
+hash = "4343ab6fbf4a724ce856a70fd00a570419bc16f6739380305293bae5dddf0d29"
 
 [[anchors]]
 path = "docs/superpowers/plans/2026-12-04-artifact-identity-plan-e8-4-toolcontext-catalog-is-removed.md"
@@ -55,7 +51,7 @@ hash = "f9c0e0d7837307c296946aa20965fd205abcd55a434ae92f3c0f199a87c54ae4"
 
 [[anchors]]
 path = "docs/superpowers/plans/2026-11-30-artifact-identity-plan-e8-roadmap-the-old-catalog-is-deleted.md"
-hash = "afb3c7049dfad06dec41c126a9c9908ae414ca6ab357c1c60bba8d72c7dd9590"
+hash = "09a222f28c523e77ff71107598bf601687a341cfd0acb5efe46e09f780bae204"
 
 [[anchors]]
 path = "docs/superpowers/plans/2026-11-30-artifact-identity-plan-e8-0-live-code-leaves-the-catalog-module.md"
@@ -91,8 +87,12 @@ hash = "c99cde9176f69c68e7045d1b4cb38b87d3f8e3a84ea2b0907adcab0f065e6725"
 
 [[anchors]]
 path = "src/librarian/tools/mod.rs"
-hash = "e07cad084fb574dcd958c252904f7511c8d3b0b605904ed522eb82839e7930dd"
+hash = "42f973002db704dda393704523165566d7e4acd87f93d08bf0a423aabee5c693"
 
 [[anchors]]
 path = "docs/superpowers/plans/2026-11-27-artifact-identity-plan-e7e1-reads-never-fall-back-to-the-old-catalog.md"
 hash = "bee7d71668a8e7be6fd8abd512f235fc900f5aa68d25fae9bf73c29a23b1f245"
+
+[[anchors]]
+path = "docs/superpowers/plans/2026-12-06-artifact-identity-plan-e8-6-the-migration-source-goes.md"
+hash = "17d7d37cb8f59ba571d5e2128d86b6f68876906def22b92cc08ed0fa314f0269"

@@ -58,8 +58,7 @@ separate modules declared in `src/lib.rs` (`src/usage/` is the MCP-call-only usa
     derived/         — the derived index: built from a commit's markdown, rebuilt from the files
     text/            — committed-text grammars and the pure halves of the writers (no database)
     identity/ lifecycle/ tracker_migration/ — document keys, box entries, `codescout trackers`
-    cutover/         — `codescout cutover`: reads an old catalog file by raw SQL (with
-                       `derived/old_catalog.rs`); no code creates or migrates one
+    code_refs.rs     — which markdown files a tool other than the markdown scanner reads by path
     tools/           — one file per verb: artifact.rs, find.rs, get.rs, create.rs,
                        update.rs, mv.rs, delete.rs, rekey_prefix.rs, link.rs, graph.rs,
                        append_entry.rs, update_entry.rs, augment.rs, event_create.rs,
