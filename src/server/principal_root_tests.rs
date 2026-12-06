@@ -52,7 +52,7 @@ async fn call_as(
 async fn read_marker(server: &CodeScoutServer, principal: Option<&str>) -> String {
     let mut arguments = serde_json::json!({"path": "marker.txt"});
     if let Some(principal) = principal {
-        arguments[crate::tools::session_key::PRINCIPAL_ARG_KEY] = serde_json::json!(principal);
+        arguments[crate::session_key::PRINCIPAL_ARG_KEY] = serde_json::json!(principal);
     }
     call_as(server, "read_file", arguments, serde_json::json!({})).await
 }
@@ -271,7 +271,7 @@ async fn a_relative_write_lands_under_the_callers_root() {
 /// Records what `current_agent_caller` answers inside a dispatched call.
 #[derive(Default)]
 pub(crate) struct CallerProbe {
-    pub(crate) seen: std::sync::Mutex<Vec<Option<crate::tools::session_key::Caller>>>,
+    pub(crate) seen: std::sync::Mutex<Vec<Option<crate::session_key::Caller>>>,
 }
 
 #[async_trait::async_trait]
@@ -293,14 +293,14 @@ impl crate::tools::Tool for CallerProbe {
         self.seen
             .lock()
             .unwrap()
-            .push(crate::tools::session_key::current_agent_caller());
+            .push(crate::session_key::current_agent_caller());
         Ok(serde_json::json!("ok"))
     }
 }
 
 #[tokio::test]
 async fn a_tool_call_can_ask_who_its_agent_caller_is() {
-    use crate::tools::session_key::Caller;
+    use crate::session_key::Caller;
     let (dir, mut server) = make_server().await;
     let probe = std::sync::Arc::new(CallerProbe::default());
     server.tools.push(probe.clone());

@@ -2,7 +2,7 @@
 anchors:
 - src/tools/guide_ledger.rs#GuideLedger/re_arm sha256:dc2760bd06a4d46e0082b1bc06e6a649dae717ba4c5168925ed2c2067b4085d5
 - src/tools/guide_ledger.rs#GuideLedger/expire_idle sha256:a5dd7a4ae00c3581a2a4dd9188aad3bde70017ff3ec5ea6e51b1733259e298f5
-- src/tools/session_key.rs#resolve sha256:f539bf4b99e5b87fc843b72d6a1308c0879fad2f54ec7528959f0550563cb137
+- src/session_key.rs#resolve sha256:f539bf4b99e5b87fc843b72d6a1308c0879fad2f54ec7528959f0550563cb137
 - src/tools/guide_rearm.rs#GuideRearmInbox sha256:8722b03bcea6cfdca94fcccd9cf033f8422136475093834941e3a1d351f22fb4
 ---
 

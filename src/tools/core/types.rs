@@ -350,7 +350,7 @@ pub(super) async fn displaced_default_notice(
     if ctx.workspace_override.is_some() {
         return None;
     }
-    let caller = crate::tools::session_key::current_caller();
+    let caller = crate::session_key::current_caller();
     ctx.agent.displaced_default_notice(caller.as_deref()).await
 }
 

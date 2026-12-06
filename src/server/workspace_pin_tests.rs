@@ -674,7 +674,7 @@ async fn a_refused_pin_is_attributed_to_its_caller_like_an_ordinary_call() {
     let pin = missing.to_string_lossy().to_string();
     let stamped = || {
         let mut args = serde_json::json!({"action": "list"});
-        args[crate::tools::session_key::PRINCIPAL_ARG_KEY] = serde_json::json!("conv-A/testagent");
+        args[crate::session_key::PRINCIPAL_ARG_KEY] = serde_json::json!("conv-A/testagent");
         args
     };
 

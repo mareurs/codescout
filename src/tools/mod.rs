@@ -49,7 +49,6 @@ pub(crate) mod route_path_tests_util;
 pub mod run_command;
 pub mod section_coverage;
 pub mod semantic;
-pub mod session_key;
 pub mod symbol;
 pub mod tree;
 pub use onboarding::Onboarding;

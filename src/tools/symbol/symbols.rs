@@ -23,11 +23,36 @@ use crate::fs::{
     format_library_path, get_path_param, is_glob, resolve_glob_for, resolve_library_roots, LspTimer,
 };
 use crate::symbol::query::{
-    collect_matching, matches_kind_filter, resolve_range_via_document_symbols, symbol_name_matches,
+    collect_matching, find_matching_symbol, matches_kind_filter, symbol_name_matches,
     symbol_to_json, validate_symbol_range,
 };
 
 pub struct Symbols;
+
+/// When `workspace/symbol` returns a degenerate range, attempt to resolve the
+/// correct range by querying `textDocument/documentSymbol` for the symbol's file.
+/// Returns the corrected SymbolInfo if found, None otherwise.
+pub(super) async fn resolve_range_via_document_symbols(
+    sym: &SymbolInfo,
+    ctx: &ToolContext,
+) -> Option<SymbolInfo> {
+    let lang = crate::ast::detect_language(&sym.file)?;
+    let language_id = crate::lsp::servers::lsp_language_id(lang);
+    let root = ctx
+        .agent
+        .require_project_root_for(ctx.workspace_override.as_deref())
+        .await
+        .ok()?;
+    let mux_override = ctx
+        .agent
+        .lsp_mux_override(ctx.workspace_override.as_deref(), lang)
+        .await;
+    // A symbol inside a linked worktree needs a server rooted at that worktree.
+    let root = crate::util::path_security::lsp_root_for(&root, &sym.file);
+    let client = ctx.lsp.get_or_start(lang, &root, mux_override).await.ok()?;
+    let doc_symbols = client.document_symbols(&sym.file, language_id).await.ok()?;
+    find_matching_symbol(&doc_symbols, &sym.name, sym.start_line)
+}
 
 // cap-class: RESULT_CAP symbols.find_results — probed
 const FIND_SYMBOL_MAX_RESULTS: usize = 50;

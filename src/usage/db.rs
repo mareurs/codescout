@@ -471,7 +471,7 @@ pub struct BufferLinkage<'a> {
 pub struct MeasurementLinkage<'a> {
     /// The `claudecode/toolUseId` a client asserted on this request's `_meta`, if any.
     /// Record-only: nothing reads this back into behavior today. See
-    /// `crate::tools::session_key::tool_use_id_from_meta`.
+    /// `crate::session_key::tool_use_id_from_meta`.
     pub tool_use_id: Option<&'a str>,
     /// JSON array of which post-phase engine attached what to this response, from
     /// `crate::usage::deliveries::to_column`. Record-only. `None` (NULL) means the

@@ -134,8 +134,7 @@ async fn resolving_a_range_for_a_symbol_of_a_linked_worktree_asks_for_the_worktr
     let fx = fixture().await;
     let file = fx.repo.join(WT_REL);
     let _ =
-        crate::symbol::query::resolve_range_via_document_symbols(&function_f_in(&file), &fx.ctx)
-            .await;
+        super::symbols::resolve_range_via_document_symbols(&function_f_in(&file), &fx.ctx).await;
     assert_eq!(fx.asked_roots(), vec![fx.wt.clone()]);
 }
 
@@ -144,8 +143,7 @@ async fn resolving_a_range_for_a_symbol_of_the_project_asks_for_the_project_root
     let fx = fixture().await;
     let file = fx.repo.join(MAIN_REL);
     let _ =
-        crate::symbol::query::resolve_range_via_document_symbols(&function_f_in(&file), &fx.ctx)
-            .await;
+        super::symbols::resolve_range_via_document_symbols(&function_f_in(&file), &fx.ctx).await;
     assert_eq!(fx.asked_roots(), vec![fx.repo.clone()]);
 }
 /// A directory overview picks the server per file, on its own loop in `list_overview`.

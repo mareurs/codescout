@@ -145,7 +145,7 @@ impl ServerEnv {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty()),
             session_id_explicit: std::env::var("CODESCOUT_SESSION_ID").ok(),
-            harness_session_ids: crate::tools::session_key::HARNESS_SESSION_VARS
+            harness_session_ids: crate::session_key::HARNESS_SESSION_VARS
                 .iter()
                 .filter_map(|name| std::env::var(name).ok().map(|v| (*name, v)))
                 .collect(),
@@ -172,7 +172,7 @@ struct CallAgent {
     /// The stamped or recorded principal.
     principal: Option<String>,
     /// See `session_key::current_agent_caller`.
-    agent: Option<crate::tools::session_key::Caller>,
+    agent: Option<crate::session_key::Caller>,
     /// The root this caller's unpinned call resolves to.
     root: Option<std::path::PathBuf>,
 }
@@ -292,7 +292,7 @@ pub struct CodeScoutServer {
         dead_code,
         reason = "read by tasks 2/4/5 of guide-ledger-phase-b-identity"
     )]
-    session_key: crate::tools::session_key::SessionKey,
+    session_key: crate::session_key::SessionKey,
     /// Pid-keyed rendezvous slot published at construction so a companion hook
     /// can stamp a fresh conversation id into an already-running server.
     ///
@@ -508,7 +508,7 @@ impl CodeScoutServer {
         // The ledger's key is resolved separately from the usage-correlation id
         // above: usage tolerates a collision between two windows on one repo,
         // the ledger does not. See the plan's Ruling 3 and spec §1.
-        let session_key = crate::tools::session_key::resolve(
+        let session_key = crate::session_key::resolve(
             env.session_id_explicit.clone(),
             env.harness_session_ids.clone(),
         );
@@ -516,7 +516,7 @@ impl CodeScoutServer {
             tracing::info!(
                 "no conversation id available (checked CODESCOUT_SESSION_ID and {:?}); \
                      guide ledger is in-process only and re-arms after idle",
-                crate::tools::session_key::HARNESS_SESSION_VARS,
+                crate::session_key::HARNESS_SESSION_VARS,
             );
         }
         // Per-USER state, not per-project: the ledger follows the conversation,
@@ -1281,9 +1281,9 @@ impl CodeScoutServer {
                 None => return Err(McpError::internal_error(format!("write gate: {}", e), None)),
             },
         };
-        let session = crate::tools::session_key::resolve(
+        let session = crate::session_key::resolve(
             std::env::var("CODESCOUT_SESSION_ID").ok(),
-            crate::tools::session_key::HARNESS_SESSION_VARS
+            crate::session_key::HARNESS_SESSION_VARS
                 .iter()
                 .filter_map(|v| std::env::var(v).ok().map(|val| (*v, val))),
         );
@@ -1951,14 +1951,14 @@ impl CodeScoutServer {
         // records the principal under the call's tool-use id instead.
         let stamp = req.arguments.take().and_then(|arguments| {
             let mut arguments = Value::Object(arguments);
-            let stamp = crate::tools::session_key::principal_from_arguments(&mut arguments);
+            let stamp = crate::session_key::principal_from_arguments(&mut arguments);
             if let Value::Object(map) = arguments {
                 req.arguments = Some(map);
             }
             stamp
         });
         let principal = stamp.or_else(|| {
-            crate::tools::session_key::tool_use_id_from_meta(meta)
+            crate::session_key::tool_use_id_from_meta(meta)
                 .and_then(|id| self.agent_records.take_call(&id))
         });
 
@@ -1973,21 +1973,19 @@ impl CodeScoutServer {
             // A principal wins; else the OpenCode session, which is a subagent when a
             // link names its parent.
             match &principal {
-                Some(principal) => Some(crate::tools::session_key::Caller {
+                Some(principal) => Some(crate::session_key::Caller {
                     key: principal.clone(),
                     // `<session_id>/<agent_id>`: only a subagent's holds the second part.
                     is_subagent: principal.contains('/'),
                     root: None,
                 }),
-                None => {
-                    crate::tools::session_key::opencode_session_from_meta(meta).map(|session| {
-                        crate::tools::session_key::Caller {
-                            is_subagent: self.agent_records.parent_of(&session).is_some(),
-                            key: session,
-                            root: None,
-                        }
-                    })
-                }
+                None => crate::session_key::opencode_session_from_meta(meta).map(|session| {
+                    crate::session_key::Caller {
+                        is_subagent: self.agent_records.parent_of(&session).is_some(),
+                        key: session,
+                        root: None,
+                    }
+                }),
             }
         };
         let root = match &agent {
@@ -2081,11 +2079,11 @@ impl CodeScoutServer {
         // makes `req` unusable as a whole afterwards, and `meta` is the only
         // other field anything on this path needs.
         let asserted_conversation =
-            crate::tools::session_key::conversation_from_meta(req.meta.as_ref().map(|m| &m.0));
+            crate::session_key::conversation_from_meta(req.meta.as_ref().map(|m| &m.0));
         // Record-only — see `db::MeasurementLinkage`. Read here, beside the
         // conversation key, for the same reason: `req.arguments` moves next.
         let asserted_tool_use_id =
-            crate::tools::session_key::tool_use_id_from_meta(req.meta.as_ref().map(|m| &m.0));
+            crate::session_key::tool_use_id_from_meta(req.meta.as_ref().map(|m| &m.0));
 
         let mut input: Value = Self::parse_input(req.arguments);
 
@@ -2492,9 +2490,8 @@ impl CodeScoutServer {
             },
         );
 
-        let tool_call_fut = crate::tools::session_key::scope_caller(caller, tool_call_fut);
-        let tool_call_fut =
-            crate::tools::session_key::scope_agent_caller(agent_caller, tool_call_fut);
+        let tool_call_fut = crate::session_key::scope_caller(caller, tool_call_fut);
+        let tool_call_fut = crate::session_key::scope_agent_caller(agent_caller, tool_call_fut);
 
         let tool_call_fut = crate::tools::invocation_context::scope(native, tool_call_fut);
 
@@ -14672,7 +14669,7 @@ mod guide_hint_tests {
             if let Some(id) = conversation {
                 let mut meta = serde_json::Map::new();
                 meta.insert(
-                    crate::tools::session_key::CONVERSATION_META_KEYS[0].to_string(),
+                    crate::session_key::CONVERSATION_META_KEYS[0].to_string(),
                     json!(id),
                 );
                 params["_meta"] = Value::Object(meta);
@@ -14735,7 +14732,7 @@ mod guide_hint_tests {
         });
         let mut meta = serde_json::Map::new();
         meta.insert(
-            crate::tools::session_key::TOOL_USE_ID_META_KEY.to_string(),
+            crate::session_key::TOOL_USE_ID_META_KEY.to_string(),
             json!("toolu_srv1"),
         );
         params["_meta"] = Value::Object(meta);
@@ -15094,10 +15091,7 @@ mod guide_hint_tests {
             let mut arguments = serde_json::Map::new();
             arguments.insert("command".to_string(), json!("echo hi"));
             if let Some(p) = principal {
-                arguments.insert(
-                    crate::tools::session_key::PRINCIPAL_ARG_KEY.to_string(),
-                    json!(p),
-                );
+                arguments.insert(crate::session_key::PRINCIPAL_ARG_KEY.to_string(), json!(p));
             }
             let params = json!({
                 "name": "run_command",
@@ -15172,7 +15166,7 @@ mod guide_hint_tests {
             principal: Option<&str>,
         ) -> String {
             if let Some(p) = principal {
-                arguments[crate::tools::session_key::PRINCIPAL_ARG_KEY] = json!(p);
+                arguments[crate::session_key::PRINCIPAL_ARG_KEY] = json!(p);
             }
             let req: CallToolRequestParams =
                 serde_json::from_value(json!({"name": tool, "arguments": arguments})).unwrap();
@@ -15328,7 +15322,7 @@ mod guide_hint_tests {
         principal: Option<&str>,
     ) -> Vec<rmcp::model::Content> {
         if let Some(p) = principal {
-            arguments[crate::tools::session_key::PRINCIPAL_ARG_KEY] = json!(p);
+            arguments[crate::session_key::PRINCIPAL_ARG_KEY] = json!(p);
         }
         let req: CallToolRequestParams =
             serde_json::from_value(json!({"name": tool, "arguments": arguments})).unwrap();
@@ -15510,10 +15504,7 @@ mod guide_hint_tests {
             let mut arguments = serde_json::Map::new();
             arguments.insert("command".to_string(), json!("echo hi"));
             if let Some(p) = principal {
-                arguments.insert(
-                    crate::tools::session_key::PRINCIPAL_ARG_KEY.to_string(),
-                    json!(p),
-                );
+                arguments.insert(crate::session_key::PRINCIPAL_ARG_KEY.to_string(), json!(p));
             }
             let params = json!({
                 "name": "run_command",
@@ -15579,10 +15570,7 @@ mod guide_hint_tests {
             let mut arguments = serde_json::Map::new();
             arguments.insert("command".to_string(), json!("echo hi"));
             if let Some(p) = principal {
-                arguments.insert(
-                    crate::tools::session_key::PRINCIPAL_ARG_KEY.to_string(),
-                    json!(p),
-                );
+                arguments.insert(crate::session_key::PRINCIPAL_ARG_KEY.to_string(), json!(p));
             }
             let params = json!({
                 "name": "run_command",
@@ -16882,7 +16870,7 @@ mod guide_hint_tests {
         let server =
             CodeScoutServer::from_parts_with_env(agent, LspManager::new_arc(), false, env).await;
         let as_subagent = |mut args: Value| {
-            args[crate::tools::session_key::PRINCIPAL_ARG_KEY] = json!("conv-A/testagent");
+            args[crate::session_key::PRINCIPAL_ARG_KEY] = json!("conv-A/testagent");
             args
         };
 
@@ -17072,7 +17060,7 @@ mod guide_hint_tests {
         let server =
             CodeScoutServer::from_parts_with_env(agent, LspManager::new_arc(), false, env).await;
         let as_subagent = |mut args: Value| {
-            args[crate::tools::session_key::PRINCIPAL_ARG_KEY] = json!("conv-A/testagent");
+            args[crate::session_key::PRINCIPAL_ARG_KEY] = json!("conv-A/testagent");
             args
         };
 
@@ -17129,7 +17117,7 @@ mod guide_hint_tests {
         let server =
             CodeScoutServer::from_parts_with_env(agent, LspManager::new_arc(), false, env).await;
         let as_subagent = |mut args: Value| {
-            args[crate::tools::session_key::PRINCIPAL_ARG_KEY] = json!("conv-A/testagent");
+            args[crate::session_key::PRINCIPAL_ARG_KEY] = json!("conv-A/testagent");
             args
         };
 
@@ -17183,10 +17171,7 @@ mod guide_hint_tests {
             let mut arguments = serde_json::Map::new();
             arguments.insert("command".to_string(), json!("echo hi"));
             if let Some(p) = principal {
-                arguments.insert(
-                    crate::tools::session_key::PRINCIPAL_ARG_KEY.to_string(),
-                    json!(p),
-                );
+                arguments.insert(crate::session_key::PRINCIPAL_ARG_KEY.to_string(), json!(p));
             }
             let params = json!({
                 "name": "run_command",
@@ -17275,7 +17260,7 @@ mod guide_hint_tests {
             arguments.insert("command".to_string(), json!(command));
             arguments.insert("effect".to_string(), json!("read"));
             arguments.insert(
-                crate::tools::session_key::PRINCIPAL_ARG_KEY.to_string(),
+                crate::session_key::PRINCIPAL_ARG_KEY.to_string(),
                 json!(principal),
             );
             let params = json!({
@@ -17349,10 +17334,7 @@ mod guide_hint_tests {
                 arguments.insert("run_in_background".to_string(), json!(true));
             }
             if let Some(p) = principal {
-                arguments.insert(
-                    crate::tools::session_key::PRINCIPAL_ARG_KEY.to_string(),
-                    json!(p),
-                );
+                arguments.insert(crate::session_key::PRINCIPAL_ARG_KEY.to_string(), json!(p));
             }
             let params = json!({
                 "name": "run_command",
@@ -17470,8 +17452,7 @@ mod guide_hint_tests {
             CodeScoutServer::from_parts_with_env(agent, LspManager::new_arc(), false, env).await;
         let as_principal = |name: &'static str| {
             move |mut args: Value| {
-                args[crate::tools::session_key::PRINCIPAL_ARG_KEY] =
-                    json!(format!("conv-A/{name}"));
+                args[crate::session_key::PRINCIPAL_ARG_KEY] = json!(format!("conv-A/{name}"));
                 args
             }
         };
@@ -17554,7 +17535,7 @@ mod guide_hint_tests {
         let server =
             CodeScoutServer::from_parts_with_env(agent, LspManager::new_arc(), false, env).await;
         let as_fork = |mut args: Value| {
-            args[crate::tools::session_key::PRINCIPAL_ARG_KEY] = json!("conv-A/forkagent");
+            args[crate::session_key::PRINCIPAL_ARG_KEY] = json!("conv-A/forkagent");
             args
         };
 

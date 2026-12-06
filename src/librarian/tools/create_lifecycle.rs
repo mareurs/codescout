@@ -300,7 +300,7 @@ pub(super) async fn entry_mode(
             body: a.body.as_deref(),
         },
         today,
-        &crate::tools::session_key::resolve_actor(),
+        &crate::session_key::resolve_actor(),
     )
     .map_err(|problems| problems_refusal(&problems))?;
     check_key(root, &entry.rel_path, &entry.key, KeyOwner::Entry)?;

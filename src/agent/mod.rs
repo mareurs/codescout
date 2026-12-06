@@ -188,7 +188,7 @@ pub struct AgentInner {
     /// carries a `concurrent_activation_warning`. The third element is the
     /// activating CALLER — `IC-17` layer 2, the owner field that lets the
     /// guard compare identity instead of substituting wall-clock proximity for
-    /// it. It is the per-call principal (`crate::tools::session_key::current_caller`),
+    /// it. It is the per-call principal (`crate::session_key::current_caller`),
     /// NOT the process's `CLAUDE_CODE_SESSION_ID`: that is one value for the
     /// whole process, so a parent and every subagent it spawns share it and
     /// comparing it can only ever say "same caller". `None` means the caller did

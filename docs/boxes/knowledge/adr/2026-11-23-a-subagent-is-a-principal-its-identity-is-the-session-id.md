@@ -3,8 +3,8 @@ kind: entry
 status: accepted
 title: 'A subagent is a principal: its identity is the session id plus the agent id, stamped on each call'
 anchors:
-- src/tools/session_key.rs#principal_from_arguments sha256:f828da024ee55c58107caefb609895a102a3f6b6ef1b01e0b2c313d6ea36697b
-- src/tools/session_key.rs#PRINCIPAL_ARG_KEY sha256:5fce871f574332cfa32ddc5dbe1af46466b09a9cf8e88bf71b4fa11d7f26bf51
+- src/session_key.rs#principal_from_arguments sha256:f828da024ee55c58107caefb609895a102a3f6b6ef1b01e0b2c313d6ea36697b
+- src/session_key.rs#PRINCIPAL_ARG_KEY sha256:5fce871f574332cfa32ddc5dbe1af46466b09a9cf8e88bf71b4fa11d7f26bf51
 - src/tools/guide_ledger.rs#GuideLedger/seed_inherited sha256:e72d4f2dbba5a4ad495b7ec6cc49ab7b76a4096bde1f60aa162379abbb796886
 - src/server.rs#CodeScoutServer/poll_guide_rearm sha256:4f351d7e7774de97f648286e05fec44b8ca787d81515acc9847c51896c435856
 confidence: high

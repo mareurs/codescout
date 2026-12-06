@@ -9,8 +9,6 @@ use crate::error::RecoverableError;
 use crate::symbol_model::SymbolInfo;
 use crate::util::fs::display_path;
 
-use crate::tools::ToolContext;
-
 /// The `kind` values `symbols` accepts. `matches_kind_filter` treats any other string as "no
 /// filter", so a caller must be refused before that fallback is reached.
 pub const KIND_FILTERS: [&str; 8] = [
@@ -602,31 +600,6 @@ pub fn count_symbols_by_name_path(symbols: &[SymbolInfo], name_path: &str) -> us
             self_hit + count_symbols_by_name_path(&s.children, name_path)
         })
         .sum()
-}
-
-/// When `workspace/symbol` returns a degenerate range, attempt to resolve the
-/// correct range by querying `textDocument/documentSymbol` for the symbol's file.
-/// Returns the corrected SymbolInfo if found, None otherwise.
-pub async fn resolve_range_via_document_symbols(
-    sym: &SymbolInfo,
-    ctx: &ToolContext,
-) -> Option<SymbolInfo> {
-    let lang = crate::ast::detect_language(&sym.file)?;
-    let language_id = crate::lsp::servers::lsp_language_id(lang);
-    let root = ctx
-        .agent
-        .require_project_root_for(ctx.workspace_override.as_deref())
-        .await
-        .ok()?;
-    let mux_override = ctx
-        .agent
-        .lsp_mux_override(ctx.workspace_override.as_deref(), lang)
-        .await;
-    // A symbol inside a linked worktree needs a server rooted at that worktree.
-    let root = crate::util::path_security::lsp_root_for(&root, &sym.file);
-    let client = ctx.lsp.get_or_start(lang, &root, mux_override).await.ok()?;
-    let doc_symbols = client.document_symbols(&sym.file, language_id).await.ok()?;
-    find_matching_symbol(&doc_symbols, &sym.name, sym.start_line)
 }
 
 /// Recursively search a document symbol tree for a symbol matching `name`

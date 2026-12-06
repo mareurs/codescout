@@ -22,7 +22,7 @@ path = "src/tools/guide_rearm.rs"
 hash = "4f6a8049776f2bd3d8d8e3dc88c702c38859b41cc267cfbdc8e996855f627253"
 
 [[anchors]]
-path = "src/tools/session_key.rs"
+path = "src/session_key.rs"
 hash = "5dfbcff4790c61726d4b08d060454b25fb9364afef6c79fe9b1eae3b002de91a"
 
 [[anchors]]

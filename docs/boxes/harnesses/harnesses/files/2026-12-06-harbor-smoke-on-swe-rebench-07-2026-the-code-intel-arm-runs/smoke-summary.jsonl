@@ -1,0 +1,4 @@
+{"job": "smoke-bare-1", "task": "ibragim-badertdinov/agno-agi__agno-8148", "reward": "EXC:NetworkConnectionError", "cost_usd": 0, "in": 0, "cache": 0, "out": 0, "calls": 0, "codescout_calls": 0, "tools": {}}
+{"job": "smoke-bare-2", "task": "ibragim-badertdinov/agno-agi__agno-8148", "reward": 0.0, "cost_usd": 0.2371, "in": 368180, "cache": 322549, "out": 2232, "calls": 8, "codescout_calls": 0, "tools": {"Bash": 8}}
+{"job": "smoke-ci-1", "task": "ibragim-badertdinov/agno-agi__agno-8148", "reward": 1.0, "cost_usd": 0.2738, "in": 416662, "cache": 364848, "out": 3013, "calls": 8, "codescout_calls": 0, "tools": {"Bash": 8}}
+{"job": "smoke-ci-2", "task": "ibragim-badertdinov/agno-agi__agno-8148", "reward": 0.0, "cost_usd": 0.1868, "in": 672508, "cache": 648982, "out": 2785, "calls": 13, "codescout_calls": 0, "tools": {"Bash": 13}}

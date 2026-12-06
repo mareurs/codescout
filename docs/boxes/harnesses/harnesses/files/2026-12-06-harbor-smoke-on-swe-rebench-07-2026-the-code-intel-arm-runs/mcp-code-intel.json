@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "codescout": {
+      "type": "stdio",
+      "command": "/opt/cs/bin/cs-mcp",
+      "args": [
+        "start",
+        "--only-tool", "read_file",
+        "--only-tool", "symbols",
+        "--only-tool", "references",
+        "--only-tool", "symbol_at",
+        "--only-tool", "call_graph",
+        "--only-tool", "edit_code",
+        "--only-tool", "search_by_description"
+      ]
+    }
+  }
+}
