@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::librarian::augmentation_sidecar::declared_sidecar;
+use crate::librarian::code_refs::{paths_named_in, CodeRefs, LINK_MODE};
 use crate::librarian::cutover::entries::{
     other_params, params_of, recover_params_entries, refuse_entries, Params,
 };
