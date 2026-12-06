@@ -1,7 +1,7 @@
 ---
 kind: entry
 status: live
-title: codescout costs about 4.9K tokens per Claude Code request; its own pin list, not Claude Code, picks the 10 up-front tools
+title: codescout costs about 6.6K tokens per Claude Code request; its own pin list, not Claude Code, picks the 10 up-front tools
 created: 2026-12-05
 entry_kind: finding
 evidence: primary
@@ -10,6 +10,7 @@ harnesses:
 - codescout
 log:
 - '2026-12-05 live created codescout:2949336f-b74a-4446-860a-29e1bd819b72'
+- '2026-12-06 edited:title codescout:2949336f-b74a-4446-860a-29e1bd819b72'
 retrieved: 2026-12-05
 source: scripts/probe_tool_surface.py; codescout-companion hooks/register.ts
 status_since: 2026-12-05
@@ -37,3 +38,7 @@ status_since: 2026-12-05
 **Caveats:** Tokens are the bytes/4 estimate, not a tokenizer count. `usage.db` keeps 30 days and records MCP calls only, so counts are floors, and low use may mean "not discovered" rather than "not needed" (trap 3 of [[2026-11-26-what-does-the-tools-list-surface-cost-per-request-per-tool]]). The up-front set was observed in one session (profile claude-kat). The prompt is cached across turns, so the dollar cost per request is lower than the token count suggests; not measured here.
 
 **For codescout:** Against HarnessTax ([[2026-12-05-harnesstax-claude-code-s-extra-cost-comes-from-tool]]), where Claude Code's first call is about 33.5K tokens, the up-front set adds about 15 % (a ratio of two estimates). Moving `memory` and `tree` out of `PIN` would save about 3.7K chars (about 0.9K tokens) per request, but the pin exists because subagents do not load deferred tools, so a change needs a subagent test first.
+
+## Now
+
+2026-12-06: corrected. Claude Code's own `/context` count (its table is headed "Estimated usage") gives the 10 up-front codescout tools 6,616 tokens per request, not the ~4.9K of the bytes/4 estimate in the body: JSON schemas run near 3 chars per token. Per tool: edit_file 1.3K, symbols 916, memory 835, edit_code 824, read_file 588, grep 514, search_by_description 507, tree 436, run_command 392, create_file 304. The 8 deferred tools would add 2,367. Against HarnessTax's ~33.5K-token first call, the up-front set is about 20 %, not 15 %. A captured request (llm-proxy `scripts/capture_tool_schemas.py`) confirms that the main agent and its subagents both receive the same 10 schemas. The subagent A/B on the pin: [[2026-12-06-subagent-a-b-on-the-companion-pin-pinning-memory-saves-about]].
