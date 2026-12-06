@@ -43,3 +43,5 @@ status_since: 2026-12-05
 **Unanchored:** no code implements it yet; the live `tools/list` matched the gate's 17 tools on 2026-12-05.
 
 **Why it matters later:** It is the first boundary work. It comes before Box v2's `ready --claim`, composite templates and `freeze`.
+
+**Dependency reported 2026-12-06 (by session overseer-bb, not verified in this repository):** the overseer's rulings design (`overseer:7e44971`, `docs/boxes/overseer/design/2026-12-06-rulings-a-rule-row-closed-as-write-now-or-contradicts.md`) relies on this behaviour: after the derived-index opt-in, `box new` writes the readmes and commits nothing; until that commit, `add` writes the entry file without committing it; after it, `add` commits only its own entry from a private index; and `box decisions --json` lists an uncommitted entry too. A change to any of these is a contract change for the overseer.
