@@ -269,7 +269,7 @@ pub(crate) fn open_refusal(e: &rusqlite::Error) -> anyhow::Error {
     use rusqlite::ErrorCode;
     match e.sqlite_error_code() {
         Some(ErrorCode::NotADatabase) => anyhow!(
-            "{DERIVED_CATALOG_REL} is not a new catalog: it is not a database, or it holds \
+            "{DERIVED_CATALOG_REL} is not a derived index: it is not a database, or it holds \
              another database's tables. Move it away, then run this again"
         ),
         Some(ErrorCode::SchemaChanged) => {

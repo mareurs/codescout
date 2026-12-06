@@ -42,8 +42,9 @@ Nothing fails. You just quietly get less.
 
 **No server path or CLI verb reads or writes a `catalog.db`.** A server start opens no catalog
 and creates none, so a fresh machine has no `catalog.db`, and nothing needs one to travel. A
-`catalog.db` that an older build wrote under `~/.local/share/librarian/` is read by nothing;
-removing it is the operator's call. The committed `.codescout/audit/*.jsonl` shards stay in git
+`catalog.db` that an older build wrote under `~/.local/share/librarian/` is read only by
+`bundled/file-provenance.py`, to resolve 16-hex ids in old transcripts (without the file they
+stay UNKNOWN); removing it is the operator's call. The committed `.codescout/audit/*.jsonl` shards stay in git
 as read-only history that nothing reads.
 
 **A document moved on the other host arrives as a rename.** The derived index follows the
