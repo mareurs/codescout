@@ -375,6 +375,40 @@ async fn a_key_cite_of_a_document_the_index_holds_renders_its_key() {
     );
 }
 
+/// R23, K6: a cite qualified with another repository's name is refused, with the one text of
+/// `another_repository_refusal`, and the ledger stays as it was.
+// mutation: drop the `source != NAME_COMMITTED || name != qualifier` test in `cite_by_key`, so
+// the qualifier is ignored and the key resolves here.
+#[tokio::test]
+async fn a_cite_qualified_with_another_repository_is_refused_and_writes_nothing() {
+    let (_tmp, root, ctx) = super::testfixture::mixed_umbrella(&[
+        (LEDGER, &plain_ledger()),
+        (CONVENTIONS, CONVENTIONS_TEXT),
+    ]);
+    let before = read(&root.join(LEDGER));
+
+    let msg = refusal(
+        append(
+            &ctx,
+            with_cites(
+                section_args("Foreign"),
+                &["[[some-other-repo/conventions]]"],
+            ),
+        )
+        .await,
+    );
+
+    assert!(
+        msg.contains("`[[some-other-repo/conventions]]` names another repository"),
+        "{msg}"
+    );
+    assert_eq!(
+        read(&root.join(LEDGER)),
+        before,
+        "a refused cite writes nothing"
+    );
+}
+
 /// A call with a path cite writes the line; the answer's `cites` holds the `[[key]]` form.
 #[tokio::test]
 async fn an_append_with_a_cite_writes_the_line() {
