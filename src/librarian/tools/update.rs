@@ -3165,9 +3165,8 @@ text
         assert!(consumed.is_empty(), "no children to consume: {consumed:?}");
     }
 
-    /// A spec at `rel_path` whose sidecar declares `append_mode` and `history_cap`, in a checkout
-    /// whose index reads the committed files alone, so
-    /// the seed commits both files.
+    /// A spec at `rel_path` whose sidecar declares `append_mode` and `history_cap`: the index reads
+    /// that shape from the committed sidecar alone, so the seed commits both files.
     /// Returns its key.
     async fn seed_with_augment(
         ctx: &ToolContext,

@@ -103,9 +103,9 @@ pub(crate) fn refuse_read_with_no_index(ctx: &ToolContext, args: &Value) -> Resu
 /// The internal spellings of `id` that `action` reads as the document it names, beside
 /// [`key_fields`]: `artifact_id` for `event_list` and `state_at` (the door copies `id` into it,
 /// `state_at::Args` takes `id` as its alias, and `timeline` and `state_at` read it). The schema does
-/// not advertise it, but a key there takes the rule `id` has, so that it is not read as a raw id
-/// (bug `2026-11-22-event-list-with-a-document-key-in-artifact-id-answers-count`: `event_list`
-/// answered an empty page and `state_at` "artifact not found").
+/// not advertise it, but a non-empty value there names a document as `id` does, so
+/// [`refuse_read_with_no_index`] refuses the call on a checkout with no index before the verb
+/// opens anything (bug `2026-11-22-event-list-with-a-document-key-in-artifact-id-answers-count`).
 fn id_aliases(action: &str) -> &'static [&'static str] {
     match action {
         "event_list" | "state_at" => &["artifact_id"],

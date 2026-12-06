@@ -5558,8 +5558,9 @@ mod tests {
         );
     }
 
-    /// A box write on an entry file the index holds no row for runs on the derived arm, which
-    /// reads the file and needs no row: the change is written to the file.
+    /// A box write on an entry file written by hand (no `doc(create)` made it) runs on the derived
+    /// arm: the refreshed index lays the working-tree file over the commit, and the change is
+    /// written to the file.
     #[tokio::test]
     async fn a_write_on_an_entry_file_with_no_old_catalog_row_writes_it() {
         let fx = fixture().await;
