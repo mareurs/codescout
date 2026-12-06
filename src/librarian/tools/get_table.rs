@@ -36,7 +36,7 @@ pub(super) struct ReadmeTable {
 /// The table of the collection whose readme is at `full`, the session's git root joined with the
 /// document's index path (`get_derived::subject`). `Ok(None)` when `full` is not a collection
 /// readme: `get` answers as it does for any document. Refused: a collection that does not load
-/// (never a table; see [`load_refusal`]), and a readme no root of the session holds.
+/// (never a table; see [`load_refusal`]).
 pub(super) fn readme_table(ctx: &ToolContext, full: &Path) -> Result<Option<ReadmeTable>> {
     let Some((root, rel_path)) = load_root_and_rel_path(ctx, full)? else {
         return Ok(None);
@@ -103,18 +103,17 @@ fn load_refusal(e: &CollectionLoadError, placement: &Placement, root: &Path) -> 
 /// `get`, the only caller, passes the session's `git_root` joined with the index path, which
 /// `git_root` holds first, so it does not reach that arm.
 ///
-/// Why `get` does not hold the root and path itself: a document of the derived index can sit
-/// below a nested checkout of the session's checkout. The index lists every `.md` blob of the
-/// commit and skips no directory of the checkout (no `.worktrees/`, no nested repository; it drops
-/// only `.md` files below a box's `scripts/`, `files/` and `.hidden/` folders,
-/// `derived::scan::scan_commit`), so a tracked `.worktrees/x/docs/boxes/b/b/readme.md` is a
-/// document with that `rel_path`, and when
-/// `.worktrees/x` is a repository of its own (it holds a `.git`), `root_and_rel_path` narrows the
-/// root to it and the table comes from that checkout's entries. That case is contrived: it arises
-/// when a path is committed first and a `.git` is created there later, because git will not add a
-/// file below an existing nested repository. With the session's root alone the path does not place
-/// (`layout::place` reads `docs/boxes/` at its start) and the readme has no
-/// table. A readme no root holds is refused; any other file no root holds is `Ok(None)`.
+/// Why `get` does not hold the root and path itself: a document of the derived index can sit below
+/// a nested checkout of the session's checkout. The index lists every `.md` blob of the commit and
+/// skips no directory of the checkout (no `.worktrees/`, no nested repository; it drops only `.md`
+/// files below a box's `scripts/`, `files/` and `.hidden/` folders, `derived::scan::scan_commit`),
+/// so a tracked `.worktrees/x/docs/boxes/b/b/readme.md` is a document with that `rel_path`, and
+/// when `.worktrees/x` is a repository of its own (it holds a `.git`), `root_and_rel_path` narrows
+/// the root to it and the table comes from that checkout's entries. That case is contrived: it
+/// arises when a path is committed first and a `.git` is created there later, because git will not
+/// add a file below an existing nested repository. With the session's root alone the path does not
+/// place (`layout::place` reads `docs/boxes/` at its start) and the readme has no table. A readme
+/// no root holds is refused; any other file no root holds is `Ok(None)`.
 fn load_root_and_rel_path(ctx: &ToolContext, full: &Path) -> Result<Option<(PathBuf, String)>> {
     let cp = ctx.current_project.as_deref();
     let main_root = cp.and_then(|c| c.main_root.as_ref());
