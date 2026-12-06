@@ -471,7 +471,7 @@ impl CodeScoutServer {
             if let Some(lib_ctx) =
                 crate::librarian::try_build_runtime_with(lsp.clone(), &env.librarian).await
             {
-                let adapters = crate::librarian::adapters_for(lib_ctx);
+                let adapters = crate::tools::librarian_adapter::adapters_for(lib_ctx);
                 // The box route of `memory` calls `doc` in-process, so it gets the registered
                 // tool itself. Without the runtime the slot stays empty and box actions refuse.
                 match adapters.iter().find(|t| t.name() == "doc") {

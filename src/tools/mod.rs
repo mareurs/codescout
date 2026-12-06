@@ -27,6 +27,7 @@ pub(crate) mod provenance_fence_context;
 pub(crate) mod self_path;
 
 pub mod job_record;
+pub mod librarian_adapter;
 pub mod library;
 pub mod libtest_compact;
 pub mod markdown;

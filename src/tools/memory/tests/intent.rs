@@ -862,13 +862,13 @@ async fn edit_with_an_absent_old_string_names_the_dirs_it_searched() {
 mod with_a_doc_tool {
     use super::*;
 
-    use crate::librarian::adapter::adapters_for;
     use crate::librarian::derived_vectors::test_support::{
         InMemoryDerivedFactory, InMemoryDerivedStore,
     };
     use crate::librarian::embedding::EmbeddingService;
     use crate::librarian::tools::TestToolContextBuilder;
     use crate::librarian::workspace::Root;
+    use crate::tools::librarian_adapter::adapters_for;
 
     const VECTOR: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
 

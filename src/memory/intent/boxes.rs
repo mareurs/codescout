@@ -2031,7 +2031,6 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
-    use crate::librarian::adapter::adapters_for;
     use crate::librarian::derived_vectors::test_support::{
         InMemoryDerivedFactory, InMemoryDerivedStore,
     };
@@ -2039,6 +2038,7 @@ mod tests {
     use crate::librarian::embedding::EmbeddingService;
     use crate::librarian::tools::TestToolContextBuilder;
     use crate::librarian::workspace::Root;
+    use crate::tools::librarian_adapter::adapters_for;
     use crate::tools::{Tool, ToolContext};
 
     const VECTOR: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
