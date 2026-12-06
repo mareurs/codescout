@@ -150,13 +150,13 @@ rb.sh: REFUSING — the fetch of origin/$branch failed, so this script cannot te
 
   That records a decision instead of hiding a question. After it, verify the binary
   BEHAVIOURALLY rather than trusting the build — mtime and exit status are uninformative
-  in both directions (F-6's table). Run it from a scratch directory outside any git
-  repository, not from this checkout: in a checkout that has opted in to the derived
+  in both directions (F-6's table). Run it from a scratch git repository outside this checkout,
+  not from this checkout: in a checkout that has opted in to the derived
   index (the committed \`/.codescout/derived.db*\` ignore line) the CLI reads that index,
-  and the first read builds <git root>/.codescout/derived.db. In a directory with no git
-  repository it reads only the empty old catalog that LIBRARIAN_DB names:
+  and the first read builds <git root>/.codescout/derived.db. A scratch git repository that
+  commits that ignore line has an empty index, so the command exits 0 with count 0:
 
-      ( cd "\$(mktemp -d)" && LIBRARIAN_DB="\$(mktemp -u)" codescout doc find --kind tracker )
+      ( d="\$(mktemp -d)" && git init -q "\$d" && cd "\$d" && echo '/.codescout/derived.db*' > .gitignore && git add .gitignore && git commit -q -m init && codescout doc find --kind tracker )
 EOF
     [ "${CODESCOUT_RB_ACK:-}" = "behind" ] || exit 2
     echo "rb.sh: CODESCOUT_RB_ACK=behind set — building on an unverified tree." >&2

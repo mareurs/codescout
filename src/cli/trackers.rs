@@ -783,7 +783,7 @@ async fn apply_run(req: &ApplyRequest<'_>, cwd: &Path, env: &ApplyEnv) -> Result
     let head = read_head(&repo, &commit, &mapping, &work.untracked)?;
     let mut reasons = mapping_problems(&mapping, &head.inventory);
 
-    // 3. Preconditions (b) readers, (d) not shallow.
+    // 3. Preconditions (a) readers, (c) not shallow.
     reasons.extend(readers(&mapping, &head.inventory));
     if is_shallow(&repo) {
         reasons.push(SHALLOW.to_string());
@@ -801,7 +801,7 @@ async fn apply_run(req: &ApplyRequest<'_>, cwd: &Path, env: &ApplyEnv) -> Result
     };
     reasons.extend(plan.problems.iter().cloned());
 
-    // 3(c) needs the plan's paths, and step 6 decides each path before anything is written.
+    // 3(b) needs the plan's paths, and step 6 decides each path before anything is written.
     let dirty = dirty_paths(&git_root, &work.changed, &plan);
     let refused_paths: BTreeSet<String> = dirty.iter().map(|(p, _)| p.clone()).collect();
     reasons.extend(dirty.into_iter().map(|(_, reason)| reason));
@@ -1181,7 +1181,7 @@ fn first_heading_token(text: &str) -> Option<String> {
         .map(|(token, _)| token)
 }
 
-/// Precondition (b): each non-markdown file that names a source and is classed `reader`.
+/// Precondition (a): each non-markdown file that names a source and is classed `reader`.
 /// (A file with no class is a `mapping_problems` line.)
 fn readers(m: &Mapping, inv: &Inventory) -> Vec<String> {
     let files: BTreeSet<&str> = inv
@@ -1202,7 +1202,7 @@ fn readers(m: &Mapping, inv: &Inventory) -> Vec<String> {
         .collect()
 }
 
-/// Precondition (d). A linked worktree keeps `shallow` in the common dir, where libgit2's
+/// Precondition (c). A linked worktree keeps `shallow` in the common dir, where libgit2's
 /// `is_shallow` does not look (as `blame_dates` checks it). `metadata` reads no content.
 fn is_shallow(repo: &git2::Repository) -> bool {
     let common = std::fs::metadata(repo.commondir().join("shallow"))
@@ -1211,7 +1211,7 @@ fn is_shallow(repo: &git2::Repository) -> bool {
     repo.is_shallow() || common
 }
 
-/// Precondition (c): every changed path under `docs/trackers/` (the sources) or in the target
+/// Precondition (b): every changed path under `docs/trackers/` (the sources) or in the target
 /// collection folder is one the plan writes or deletes (a previous run's output), and no other
 /// path the plan writes has a change, so a restore of apply's list cannot destroy another
 /// session's work. A changed path elsewhere whose working text already equals the planned text

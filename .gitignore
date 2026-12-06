@@ -88,7 +88,7 @@ crates/*/.codescout/checkout.lock
 crates/*/.codescout/checkout.lock.holder
 /.codescout/debug.log*
 /.codescout/diagnostic-*.log
-# the derived catalog of this checkout: built by `codescout cutover build`, derivable from git
+# the derived catalog of this checkout: built on the first read, derivable from git
 /.codescout/derived.db*
 /.codescout/libraries.json
 .codescout/embeddings

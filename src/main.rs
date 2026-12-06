@@ -392,18 +392,11 @@ enum Commands {
     /// This is not a sandbox: a script has your full rights.
     Py(codescout::cli::py::PyArgs),
 
-    /// Scan the librarian catalog for invariant violations — path form, ADS
-    /// colons, `..` segments, missing files, worktree-scoped rows, entry
-    /// validity, claim liveness and more. Read-only by default; `--fix=<repair>`
-    /// runs one of six opt-in repairs, each a dry run until `--confirm`. Output
-    /// is a JSON report with per-check violation counts. Manual cadence — run
-    /// after large refactors or when downstream LIKE queries return unexpected
-    /// empty sets.
-    ///
-    /// Deliberately does NOT enumerate every check: this text named four of
-    /// them, which read as the whole set, and the drift is tracked as
-    /// `docs/issues/archive/2026-09-02-doctor-doc-surfaces-describe-six-of-its-twenty-three-checks.md`.
-    /// Run the command for the live list rather than trusting a count here.
+    /// Scan each checkout's derived index for invariant violations: document keys, augmentation
+    /// sidecars, statement validity, bug records and more. Read-only: to add a missing sidecar,
+    /// author it by hand and commit it. Output is a JSON report with per-check violation
+    /// counts. Manual cadence — run after large refactors. The report is the live list of
+    /// checks; this text does not enumerate them.
     Doctor(codescout::cli::doctor::DoctorArgs),
 
     /// Move a flat tracker into a box collection, `docs/boxes/<box>/<collection>/`, one tracker
@@ -893,6 +886,41 @@ mod tests {
                 Some(ErrorKind::InvalidSubcommand),
                 "{args:?} must be refused as an unknown subcommand"
             );
+        }
+    }
+
+    /// `doctor` only reads, so neither its own help nor the command list offers a repair:
+    /// `--fix` and `--confirm` are no flags and the text says nothing of repairing.
+    // mutation: restore the old `Doctor` doc comment ("--fix=<repair>", "--confirm").
+    #[test]
+    fn the_doctor_help_offers_no_repair() {
+        use clap::CommandFactory;
+        let mut cmd = super::Cli::command();
+        let top = cmd.render_long_help().to_string();
+        let doctor = cmd
+            .find_subcommand_mut("doctor")
+            .expect("doctor is a subcommand")
+            .render_long_help()
+            .to_string();
+        let row = top
+            .lines()
+            .filter(|l| l.trim_start().starts_with("doctor "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(!row.is_empty(), "no doctor row in codescout --help:\n{top}");
+        for word in ["--fix", "--confirm"] {
+            assert!(
+                !top.contains(word),
+                "codescout --help names `{word}`:\n{top}"
+            );
+        }
+        for (what, text) in [
+            ("the doctor row of codescout --help", &row),
+            ("codescout doctor --help", &doctor),
+        ] {
+            for word in ["--fix", "--confirm", "repair"] {
+                assert!(!text.contains(word), "{what} names `{word}`:\n{text}");
+            }
         }
     }
 }

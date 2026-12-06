@@ -302,6 +302,10 @@ fn the_tool_context_holds_no_catalog() {
     );
     let librarian = std::fs::read_to_string(repo_file("src/librarian/mod.rs")).unwrap();
     assert!(
+        !ctx.contains("old_catalog"),
+        "ToolContext has an `old_catalog` field; it holds no old-catalog connection:\n{ctx}"
+    );
+    assert!(
         !live_part(&librarian).contains("Catalog::open"),
         "src/librarian/mod.rs opens a Catalog outside its test modules; a server start opens none"
     );
