@@ -124,7 +124,7 @@ fn whole_text_handle(
 /// refused as ambiguous, and a clipped prefix can match an earlier heading first, so a route is
 /// offered only when it lands where it says; the range route beside it always does.
 fn heading_route_lands(text: &str, query: &str, line: usize) -> bool {
-    crate::tools::file_summary::resolve_section_range(text, query)
+    crate::markdown::headings::resolve_section_range(text, query)
         .is_ok_and(|range| range.heading_line == line)
 }
 
@@ -149,7 +149,7 @@ fn read_markdown_multi_heading(
     let mut seen_ranges = Vec::new();
 
     for query in &heading_queries {
-        let section = crate::tools::file_summary::extract_markdown_section(text, query)?;
+        let section = crate::markdown::headings::extract_markdown_section(text, query)?;
         seen_headings.push(
             section
                 .breadcrumb
@@ -245,7 +245,7 @@ fn read_markdown_multi_heading(
     });
 
     // Coverage hint
-    let all_headings = crate::tools::file_summary::parse_all_headings(text);
+    let all_headings = crate::markdown::headings::parse_all_headings(text);
     if !all_headings.is_empty() {
         let all_texts: Vec<String> = all_headings.iter().map(|h| h.text.clone()).collect();
         if let Ok(mut cov) = ctx.section_coverage.lock() {
@@ -393,13 +393,13 @@ fn read_markdown_single_heading(
     heading_query: &str,
 ) -> Result<Value> {
     let section_result =
-        match crate::tools::file_summary::extract_markdown_section(text, heading_query) {
+        match crate::markdown::headings::extract_markdown_section(text, heading_query) {
             Ok(s) => s,
             Err(e) => {
                 let msg = e.message.clone();
                 if msg.contains("not found") {
                     let headings_json: Vec<serde_json::Value> =
-                        crate::tools::file_summary::parse_all_headings(text)
+                        crate::markdown::headings::parse_all_headings(text)
                             .iter()
                             .map(|h| serde_json::json!({"h": h.text, "l": h.line}))
                             .collect();
@@ -477,7 +477,7 @@ fn read_markdown_single_heading(
         // `line_range` and the range route all name the same lines in the file and in the
         // handle. (The handle used to hold ONLY this section, and these numbers were then
         // stated in its frame, the section's first line as 1.)
-        let all_headings = crate::tools::file_summary::parse_all_headings(text);
+        let all_headings = crate::markdown::headings::parse_all_headings(text);
         let nested: Vec<serde_json::Value> = all_headings
             .iter()
             .filter(|h| h.line > start_ln && h.line <= end_ln)
@@ -755,7 +755,7 @@ fn read_markdown_default_tiers(
 ) -> Result<Value> {
     let total_lines = text.lines().count();
     let oversized = crate::tools::body_alone_overflows(text);
-    let all_headings = crate::tools::file_summary::parse_all_headings(text);
+    let all_headings = crate::markdown::headings::parse_all_headings(text);
     let oversized_by_headings = all_headings.len() > crate::tools::HEADINGS_HARD_CAP;
 
     let md_cov = crate::tools::read_file::markdown_coverage(text, resolved, ctx, None, None, None);

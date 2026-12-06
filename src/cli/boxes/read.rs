@@ -30,10 +30,10 @@ use crate::librarian::lifecycle::log::LogEvent;
 use crate::librarian::lifecycle::ranking::{hint, rank_key, rank_values, EntryTimes};
 use crate::librarian::lifecycle::schema::FieldType;
 use crate::librarian::lifecycle::timeline::{anchor_reasons, load::hash_in_worktree};
+use crate::markdown::headings::{extract_markdown_section, parse_all_headings, HeadingQuery};
 use crate::memory::intent::boxes::{
     box_query, entry_section_heading, linked_worktree, normalise, DocDoor,
 };
-use crate::tools::file_summary::{extract_markdown_section, parse_all_headings, HeadingQuery};
 
 /// The longest title a `list` line shows, in characters, the `…` that marks a cut included.
 const TITLE_CLIP: usize = 100;

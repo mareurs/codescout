@@ -38,7 +38,7 @@ pub const SOURCE: &str = include_str!("source.md");
 /// their own line, modulo leading/trailing whitespace. Prose that quotes
 /// the marker shape inline (e.g. `"never put `<!-- @surface foo -->` in
 /// body text"`) does not match. Mirrors the editor-side gate in
-/// [`crate::tools::markdown::edit_markdown::extract_surface_markers`] (F-7).
+/// [`crate::markdown::section_edit::extract_surface_markers`] (F-7).
 /// Both stem from the same `source.md` structural pattern; both must use
 /// the same line-anchoring discipline to stay consistent. See F-5 in
 /// `docs/trackers/prompt-guide-refactor-session-log.md` for the bug-class

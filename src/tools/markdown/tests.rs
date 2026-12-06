@@ -73,7 +73,7 @@ async fn read_markdown_large_no_headings_hint_pivots_to_line_ranges() {
     );
 }
 
-use super::edit_markdown::{
+use crate::markdown::section_edit::{
     find_consumed_subsections, perform_scoped_edit, perform_section_edit, perform_section_edit_ext,
     PlannedEdit,
 };
@@ -553,7 +553,7 @@ fn batch_edit_action_requires_new_string() {
         "old_string": "hello",
         "content": "goodbye",
     }]);
-    let err = super::edit_markdown::plan_batch(doc, edits.as_array().unwrap(), false)
+    let err = crate::markdown::section_edit::plan_batch(doc, edits.as_array().unwrap(), false)
         .expect_err("batch edit without new_string must be refused")
         .to_string();
     assert!(
@@ -580,7 +580,7 @@ fn batch_edit_ambiguous_old_string_is_refused_and_located() {
         "old_string": "row one",
         "new_string": "row X",
     }]);
-    let err = super::edit_markdown::plan_batch(doc, edits.as_array().unwrap(), false)
+    let err = crate::markdown::section_edit::plan_batch(doc, edits.as_array().unwrap(), false)
         .expect_err("an ambiguous old_string must be refused in batch mode too")
         .to_string();
     assert!(err.contains("found 2 times"), "{err}");
@@ -1273,8 +1273,8 @@ async fn an_insert_before_with_a_leading_heading_still_adds_the_section() {
 fn insert_before_heading_detection_uses_the_first_non_blank_line() {
     let content = HEADINGLESS_INSERT_FIXTURE;
     let plan = |body: &str| {
-        let off = super::edit_markdown::LineOffsets::new(content);
-        super::edit_markdown::plan_section_edit(
+        let off = crate::markdown::section_edit::LineOffsets::new(content);
+        crate::markdown::section_edit::plan_section_edit(
             content,
             &off,
             "## Second",
@@ -1723,7 +1723,7 @@ fn scoped_edit_preamble_sentinel_does_not_reach_into_the_first_section() {
 /// sentinel is named at all. Do not read a green here as "the docs are good".
 #[test]
 fn every_caller_facing_surface_names_the_preamble_sentinel() {
-    use crate::tools::markdown::edit_markdown::{plan_batch, PREAMBLE_SENTINEL};
+    use crate::markdown::section_edit::{plan_batch, PREAMBLE_SENTINEL};
 
     // The production path first: this is the error a caller actually hits, and the only
     // assertion here that pins the sentinel's VALUE rather than the concept's name. It
@@ -1895,7 +1895,7 @@ fn scoped_edit_consuming_trailing_newline_preserves_following_heading() {
         !result.contains("new line## B"),
         "scoped edit fused onto the following heading: {result:?}"
     );
-    let headings = crate::tools::file_summary::parse_all_headings(&result);
+    let headings = crate::markdown::headings::parse_all_headings(&result);
     let heading_texts: Vec<&str> = headings.iter().map(|h| h.text.as_str()).collect();
     assert!(
         heading_texts.contains(&"## B"),
@@ -2461,7 +2461,7 @@ fn insert_after_without_trailing_newline_preserves_following_heading() {
         !result.contains("new entry## Constraint Stream Patterns"),
         "inserted content fused onto the following heading: {result:?}"
     );
-    let headings = crate::tools::file_summary::parse_all_headings(&result);
+    let headings = crate::markdown::headings::parse_all_headings(&result);
     let heading_texts: Vec<&str> = headings.iter().map(|h| h.text.as_str()).collect();
     assert!(
         heading_texts.contains(&"## Constraint Stream Patterns"),
@@ -3294,7 +3294,7 @@ async fn heading_not_found_error_uses_single_quotes_not_debug() {
 
 #[test]
 fn frontmatter_set_flips_status_in_place() {
-    use super::edit_markdown::apply_frontmatter_mutation;
+    use crate::markdown::section_edit::apply_frontmatter_mutation;
     let src = "---\nstatus: open\nopened: 2026-04-24\nclosed:\n---\n\n# BUG: ...\nbody\n";
     let param = json!({"set": {"status": "fixed", "closed": "2026-05-17"}});
     let out = apply_frontmatter_mutation(src, &param).unwrap();
@@ -3306,7 +3306,7 @@ fn frontmatter_set_flips_status_in_place() {
 
 #[test]
 fn frontmatter_delete_removes_key_preserves_body() {
-    use super::edit_markdown::apply_frontmatter_mutation;
+    use crate::markdown::section_edit::apply_frontmatter_mutation;
     let src = "---\nstatus: open\nlegacy_field: yes\n---\nbody\n";
     let param = json!({"delete": ["legacy_field"]});
     let out = apply_frontmatter_mutation(src, &param).unwrap();
@@ -3315,7 +3315,7 @@ fn frontmatter_delete_removes_key_preserves_body() {
 
 #[test]
 fn frontmatter_set_and_delete_combined_atomic() {
-    use super::edit_markdown::apply_frontmatter_mutation;
+    use crate::markdown::section_edit::apply_frontmatter_mutation;
     let src = "---\nstatus: open\nlegacy: x\n---\nbody\n";
     let param = json!({"set": {"status": "fixed"}, "delete": ["legacy"]});
     let out = apply_frontmatter_mutation(src, &param).unwrap();
@@ -3324,7 +3324,7 @@ fn frontmatter_set_and_delete_combined_atomic() {
 
 #[test]
 fn frontmatter_set_bootstraps_block_on_file_without_frontmatter() {
-    use super::edit_markdown::apply_frontmatter_mutation;
+    use crate::markdown::section_edit::apply_frontmatter_mutation;
     let src = "# Title\n\nbody\n";
     let param = json!({"set": {"status": "fixed", "kind": "bug"}});
     let out = apply_frontmatter_mutation(src, &param).unwrap();
@@ -3335,7 +3335,7 @@ fn frontmatter_set_bootstraps_block_on_file_without_frontmatter() {
 
 #[test]
 fn frontmatter_bootstrap_does_not_double_blank_when_body_already_blank_first() {
-    use super::edit_markdown::apply_frontmatter_mutation;
+    use crate::markdown::section_edit::apply_frontmatter_mutation;
     let src = "\nbody\n";
     let param = json!({"set": {"status": "fixed"}});
     let out = apply_frontmatter_mutation(src, &param).unwrap();
@@ -3344,7 +3344,7 @@ fn frontmatter_bootstrap_does_not_double_blank_when_body_already_blank_first() {
 
 #[test]
 fn frontmatter_bootstrap_on_empty_file_produces_block_only() {
-    use super::edit_markdown::apply_frontmatter_mutation;
+    use crate::markdown::section_edit::apply_frontmatter_mutation;
     let src = "";
     let param = json!({"set": {"status": "fixed"}});
     let out = apply_frontmatter_mutation(src, &param).unwrap();
@@ -3353,7 +3353,7 @@ fn frontmatter_bootstrap_on_empty_file_produces_block_only() {
 
 #[test]
 fn frontmatter_delete_only_on_file_without_frontmatter_is_noop() {
-    use super::edit_markdown::apply_frontmatter_mutation;
+    use crate::markdown::section_edit::apply_frontmatter_mutation;
     let src = "# Title\n\nbody\n";
     let param = json!({"delete": ["legacy_field"]});
     let out = apply_frontmatter_mutation(src, &param).unwrap();
@@ -3362,7 +3362,7 @@ fn frontmatter_delete_only_on_file_without_frontmatter_is_noop() {
 
 #[test]
 fn frontmatter_empty_set_and_delete_rejected() {
-    use super::edit_markdown::apply_frontmatter_mutation;
+    use crate::markdown::section_edit::apply_frontmatter_mutation;
     let src = "---\nstatus: open\n---\nbody\n";
     let param = json!({});
     let err = apply_frontmatter_mutation(src, &param)
@@ -3373,7 +3373,7 @@ fn frontmatter_empty_set_and_delete_rejected() {
 
 #[test]
 fn frontmatter_param_not_object_rejected() {
-    use super::edit_markdown::apply_frontmatter_mutation;
+    use crate::markdown::section_edit::apply_frontmatter_mutation;
     let src = "---\nstatus: open\n---\nbody\n";
     let param = json!("not an object");
     let err = apply_frontmatter_mutation(src, &param)
@@ -3507,7 +3507,7 @@ fn replace_preserves_asterisk_hr_separator() {
 
 #[test]
 fn line_offsets_maps_indices_to_byte_starts() {
-    use super::edit_markdown::LineOffsets;
+    use crate::markdown::section_edit::LineOffsets;
     // "a\nb\nc" -> lines ["a","b","c"], starts at 0,2,4; past-end = len 5
     let off = LineOffsets::new("a\nb\nc");
     assert_eq!(off.line_start(0), 0);
@@ -3519,7 +3519,7 @@ fn line_offsets_maps_indices_to_byte_starts() {
 
 #[test]
 fn line_offsets_handles_trailing_newline() {
-    use super::edit_markdown::LineOffsets;
+    use crate::markdown::section_edit::LineOffsets;
     // "a\nb\n" -> split yields ["a","b",""], 3 lines; len = 4
     let off = LineOffsets::new("a\nb\n");
     assert_eq!(off.line_start(0), 0);
@@ -3530,7 +3530,7 @@ fn line_offsets_handles_trailing_newline() {
 
 #[test]
 fn line_offsets_reproduces_join_boundaries() {
-    use super::edit_markdown::{join_lines, LineOffsets};
+    use crate::markdown::section_edit::{join_lines, LineOffsets};
     // Invariant the whole design rests on: content[..line_start(i)] == join_lines(&lines[..i])
     let content = "# H\n\nbody line\n## Sub\nmore\n";
     let lines: Vec<&str> = content.split('\n').collect();
@@ -3553,14 +3553,14 @@ fn detect_overlaps_allows_disjoint_and_boundary_inserts() {
         edit_index: order,
         order,
     };
-    assert!(super::edit_markdown::detect_overlaps(&[e(0, 5, 0), e(5, 10, 1)]).is_ok());
+    assert!(crate::markdown::section_edit::detect_overlaps(&[e(0, 5, 0), e(5, 10, 1)]).is_ok());
     let ins = PlannedEdit {
         span: 5..5,
         replacement: "I".into(),
         edit_index: 1,
         order: 1,
     };
-    assert!(super::edit_markdown::detect_overlaps(&[e(0, 5, 0), ins]).is_ok());
+    assert!(crate::markdown::section_edit::detect_overlaps(&[e(0, 5, 0), ins]).is_ok());
 }
 
 #[test]
@@ -3577,7 +3577,7 @@ fn detect_overlaps_rejects_true_intersection() {
         edit_index: 1,
         order: 1,
     };
-    let err = super::edit_markdown::detect_overlaps(&[a, b])
+    let err = crate::markdown::section_edit::detect_overlaps(&[a, b])
         .unwrap_err()
         .to_string();
     assert!(
@@ -3600,7 +3600,7 @@ fn detect_overlaps_rejects_interior_insert() {
         edit_index: 1,
         order: 1,
     };
-    assert!(super::edit_markdown::detect_overlaps(&[span, ins]).is_err());
+    assert!(crate::markdown::section_edit::detect_overlaps(&[span, ins]).is_err());
 }
 
 #[test]
@@ -3620,7 +3620,7 @@ fn apply_planned_edits_splices_end_to_start() {
             order: 0,
         },
     ];
-    let out = super::edit_markdown::apply_planned_edits(original, edits);
+    let out = crate::markdown::section_edit::apply_planned_edits(original, edits);
     assert_eq!(out.trim_end_matches('\n'), "01XY45ZZ89");
 }
 
@@ -3641,7 +3641,7 @@ fn apply_planned_edits_orders_coincident_inserts_by_order() {
             order: 0,
         },
     ];
-    let out = super::edit_markdown::apply_planned_edits(original, edits);
+    let out = crate::markdown::section_edit::apply_planned_edits(original, edits);
     assert_eq!(out.trim_end_matches('\n'), "AabB");
 }
 
@@ -3655,19 +3655,23 @@ fn batch_coincident_insert_and_span_is_order_independent() {
     let ins = json!({"heading":"B","action":"insert_before","content":"## INSERTED"});
     let rem = json!({"heading":"B","action":"remove"});
 
-    let out1 = super::edit_markdown::apply_planned_edits(
+    let out1 = crate::markdown::section_edit::apply_planned_edits(
         doc,
-        super::edit_markdown::plan_batch(
+        crate::markdown::section_edit::plan_batch(
             doc,
             json!([ins.clone(), rem.clone()]).as_array().unwrap(),
             false,
         )
         .unwrap(),
     );
-    let out2 = super::edit_markdown::apply_planned_edits(
+    let out2 = crate::markdown::section_edit::apply_planned_edits(
         doc,
-        super::edit_markdown::plan_batch(doc, json!([rem, ins]).as_array().unwrap(), false)
-            .unwrap(),
+        crate::markdown::section_edit::plan_batch(
+            doc,
+            json!([rem, ins]).as_array().unwrap(),
+            false,
+        )
+        .unwrap(),
     );
 
     assert_eq!(
@@ -3689,7 +3693,7 @@ fn batch_coincident_insert_and_span_is_order_independent() {
 #[test]
 fn plan_section_edit_replace_matches_legacy_output() {
     let content = "# Doc\n\n## A\nold body\n\n## B\ntail\n";
-    let legacy = super::edit_markdown::perform_section_edit_ext(
+    let legacy = crate::markdown::section_edit::perform_section_edit_ext(
         content,
         "## A",
         "replace",
@@ -3698,8 +3702,8 @@ fn plan_section_edit_replace_matches_legacy_output() {
         false,
     )
     .unwrap();
-    let off = super::edit_markdown::LineOffsets::new(content);
-    let planned = super::edit_markdown::plan_section_edit(
+    let off = crate::markdown::section_edit::LineOffsets::new(content);
+    let planned = crate::markdown::section_edit::plan_section_edit(
         content,
         &off,
         "## A",
@@ -3711,7 +3715,7 @@ fn plan_section_edit_replace_matches_legacy_output() {
     )
     .unwrap();
     assert_eq!(
-        super::edit_markdown::apply_planned_edits(content, planned),
+        crate::markdown::section_edit::apply_planned_edits(content, planned),
         legacy
     );
 }
@@ -3724,16 +3728,17 @@ fn plan_section_edit_insert_after_and_remove_match_legacy() {
         ("insert_before", Some("## added"), None),
         ("remove", None, None),
     ] {
-        let legacy =
-            super::edit_markdown::perform_section_edit_ext(content, "## A", action, arg, at, false)
-                .unwrap();
-        let off = super::edit_markdown::LineOffsets::new(content);
-        let planned = super::edit_markdown::plan_section_edit(
+        let legacy = crate::markdown::section_edit::perform_section_edit_ext(
+            content, "## A", action, arg, at, false,
+        )
+        .unwrap();
+        let off = crate::markdown::section_edit::LineOffsets::new(content);
+        let planned = crate::markdown::section_edit::plan_section_edit(
             content, &off, "## A", action, arg, at, false, 0,
         )
         .unwrap();
         assert_eq!(
-            super::edit_markdown::apply_planned_edits(content, planned),
+            crate::markdown::section_edit::apply_planned_edits(content, planned),
             legacy,
             "mismatch for action {action}"
         );
@@ -3746,7 +3751,7 @@ fn plan_section_edit_insert_after_last_section_matches_legacy() {
     // file ending in '\n'. insert_idx == lines.len(); legacy emits a blank line
     // before the inserted text and the span model must reproduce it via the "\n" prefix.
     let content = "## A\nbody\n"; // A is the last (and only) section
-    let legacy = super::edit_markdown::perform_section_edit_ext(
+    let legacy = crate::markdown::section_edit::perform_section_edit_ext(
         content,
         "## A",
         "insert_after",
@@ -3755,8 +3760,8 @@ fn plan_section_edit_insert_after_last_section_matches_legacy() {
         false,
     )
     .unwrap();
-    let off = super::edit_markdown::LineOffsets::new(content);
-    let planned = super::edit_markdown::plan_section_edit(
+    let off = crate::markdown::section_edit::LineOffsets::new(content);
+    let planned = crate::markdown::section_edit::plan_section_edit(
         content,
         &off,
         "## A",
@@ -3768,7 +3773,7 @@ fn plan_section_edit_insert_after_last_section_matches_legacy() {
     )
     .unwrap();
     assert_eq!(
-        super::edit_markdown::apply_planned_edits(content, planned),
+        crate::markdown::section_edit::apply_planned_edits(content, planned),
         legacy,
         "insert_after on the last section must reproduce legacy EOF blank-line behavior"
     );
@@ -3780,15 +3785,17 @@ fn plan_scoped_edit_and_legacy_agree_on_refusal_and_on_edit() {
     // mode — an ambiguous old_string is refused — so parity is asserted on BOTH sides
     // of the new contract, not just the surviving one.
     let content = "## A\nrow one\nrow one\n## B\n";
-    let off = super::edit_markdown::LineOffsets::new(content);
+    let off = crate::markdown::section_edit::LineOffsets::new(content);
 
     // Ambiguous: both paths refuse, and refuse identically.
-    let legacy_err =
-        super::edit_markdown::perform_scoped_edit(content, "## A", "row one", "row X", false)
-            .unwrap_err();
-    let planned_err =
-        super::edit_markdown::plan_scoped_edit(content, &off, "## A", "row one", "row X", false, 0)
-            .unwrap_err();
+    let legacy_err = crate::markdown::section_edit::perform_scoped_edit(
+        content, "## A", "row one", "row X", false,
+    )
+    .unwrap_err();
+    let planned_err = crate::markdown::section_edit::plan_scoped_edit(
+        content, &off, "## A", "row one", "row X", false, 0,
+    )
+    .unwrap_err();
     assert_eq!(legacy_err.to_string(), planned_err.to_string());
     assert!(
         legacy_err.to_string().contains("found 2 times"),
@@ -3797,7 +3804,7 @@ fn plan_scoped_edit_and_legacy_agree_on_refusal_and_on_edit() {
 
     // Unambiguous: both paths edit, to the same bytes. Without this half the test
     // would still pass if the planner had been changed to refuse everything.
-    let legacy = super::edit_markdown::perform_scoped_edit(
+    let legacy = crate::markdown::section_edit::perform_scoped_edit(
         content,
         "## A",
         "row one\nrow one",
@@ -3805,7 +3812,7 @@ fn plan_scoped_edit_and_legacy_agree_on_refusal_and_on_edit() {
         false,
     )
     .unwrap();
-    let planned = super::edit_markdown::plan_scoped_edit(
+    let planned = crate::markdown::section_edit::plan_scoped_edit(
         content,
         &off,
         "## A",
@@ -3816,7 +3823,7 @@ fn plan_scoped_edit_and_legacy_agree_on_refusal_and_on_edit() {
     )
     .unwrap();
     assert_eq!(
-        super::edit_markdown::apply_planned_edits(content, planned),
+        crate::markdown::section_edit::apply_planned_edits(content, planned),
         legacy
     );
 }
@@ -3825,12 +3832,14 @@ fn plan_scoped_edit_and_legacy_agree_on_refusal_and_on_edit() {
 fn plan_scoped_edit_replace_all_matches_legacy() {
     let content = "## A\nx\nx\n## B\nx\n"; // only the two x's under A should change
     let legacy =
-        super::edit_markdown::perform_scoped_edit(content, "## A", "x", "y", true).unwrap();
-    let off = super::edit_markdown::LineOffsets::new(content);
+        crate::markdown::section_edit::perform_scoped_edit(content, "## A", "x", "y", true)
+            .unwrap();
+    let off = crate::markdown::section_edit::LineOffsets::new(content);
     let planned =
-        super::edit_markdown::plan_scoped_edit(content, &off, "## A", "x", "y", true, 0).unwrap();
+        crate::markdown::section_edit::plan_scoped_edit(content, &off, "## A", "x", "y", true, 0)
+            .unwrap();
     assert_eq!(
-        super::edit_markdown::apply_planned_edits(content, planned),
+        crate::markdown::section_edit::apply_planned_edits(content, planned),
         legacy
     );
 }
@@ -3838,8 +3847,10 @@ fn plan_scoped_edit_replace_all_matches_legacy() {
 #[test]
 fn plan_scoped_edit_missing_old_string_errors() {
     let content = "## A\nbody\n";
-    let off = super::edit_markdown::LineOffsets::new(content);
-    let err = super::edit_markdown::plan_scoped_edit(content, &off, "## A", "nope", "z", false, 0);
+    let off = crate::markdown::section_edit::LineOffsets::new(content);
+    let err = crate::markdown::section_edit::plan_scoped_edit(
+        content, &off, "## A", "nope", "z", false, 0,
+    );
     assert!(err.is_err());
 }
 
@@ -3852,14 +3863,20 @@ fn batch_rename_heading_and_add_row_is_order_independent() {
     let addrow = json!({"heading":"The 7 cases","action":"edit",
         "old_string":"| 7 | seven |","new_string":"| 7 | seven |\n| 8 | eight |"});
 
-    let plan_a =
-        super::edit_markdown::plan_batch(doc, json!([rename, addrow]).as_array().unwrap(), false)
-            .unwrap();
-    let plan_b =
-        super::edit_markdown::plan_batch(doc, json!([addrow, rename]).as_array().unwrap(), false)
-            .unwrap();
-    let out_a = super::edit_markdown::apply_planned_edits(doc, plan_a);
-    let out_b = super::edit_markdown::apply_planned_edits(doc, plan_b);
+    let plan_a = crate::markdown::section_edit::plan_batch(
+        doc,
+        json!([rename, addrow]).as_array().unwrap(),
+        false,
+    )
+    .unwrap();
+    let plan_b = crate::markdown::section_edit::plan_batch(
+        doc,
+        json!([addrow, rename]).as_array().unwrap(),
+        false,
+    )
+    .unwrap();
+    let out_a = crate::markdown::section_edit::apply_planned_edits(doc, plan_a);
+    let out_b = crate::markdown::section_edit::apply_planned_edits(doc, plan_b);
 
     assert_eq!(out_a, out_b, "batch must be order-independent");
     assert!(
@@ -3878,7 +3895,7 @@ fn batch_true_overlap_is_rejected() {
         {"heading":"A","action":"replace","content":"brand new"},
         {"heading":"A","action":"edit","old_string":"hello","new_string":"HELLO"}
     ]);
-    let res = super::edit_markdown::plan_batch(doc, arr.as_array().unwrap(), false);
+    let res = crate::markdown::section_edit::plan_batch(doc, arr.as_array().unwrap(), false);
     assert!(
         res.is_err(),
         "overlapping replace+edit on same section must be rejected"
@@ -3899,13 +3916,13 @@ fn batch_mixed_actions_scrambled_order_is_stable() {
         {"heading":"A","action":"insert_after","content":"after-a","at":"after-heading-line"},
         {"heading":"C","action":"edit","old_string":"ccc","new_string":"CCC"}
     ]);
-    let out1 = super::edit_markdown::apply_planned_edits(
+    let out1 = crate::markdown::section_edit::apply_planned_edits(
         doc,
-        super::edit_markdown::plan_batch(doc, edits.as_array().unwrap(), false).unwrap(),
+        crate::markdown::section_edit::plan_batch(doc, edits.as_array().unwrap(), false).unwrap(),
     );
-    let out2 = super::edit_markdown::apply_planned_edits(
+    let out2 = crate::markdown::section_edit::apply_planned_edits(
         doc,
-        super::edit_markdown::plan_batch(doc, rev.as_array().unwrap(), false).unwrap(),
+        crate::markdown::section_edit::plan_batch(doc, rev.as_array().unwrap(), false).unwrap(),
     );
     assert_eq!(out1, out2, "disjoint edits must be permutation-invariant");
     assert!(
@@ -3916,7 +3933,7 @@ fn batch_mixed_actions_scrambled_order_is_stable() {
 
 #[test]
 fn similarity_ranks_closeness() {
-    use super::edit_markdown::similarity;
+    use crate::markdown::section_edit::similarity;
     assert!((similarity("abc", "abc") - 1.0).abs() < 1e-9);
     let a = "_Last refresh: `8481bea`_";
     let b = "_Last refresh: `ddf8215`_";
@@ -3929,7 +3946,7 @@ fn similarity_ranks_closeness() {
 
 #[test]
 fn render_visible_whitespace_marks_invisibles() {
-    use super::edit_markdown::render_visible_whitespace;
+    use crate::markdown::section_edit::render_visible_whitespace;
     assert_eq!(render_visible_whitespace("a b\tc"), "a·b→c");
     assert_eq!(render_visible_whitespace("x\u{00A0}y"), "x⟨NBSP⟩y");
     assert_eq!(render_visible_whitespace("trail "), "trail·");
@@ -3937,7 +3954,7 @@ fn render_visible_whitespace_marks_invisibles() {
 
 #[test]
 fn classify_whitespace_diff_names_the_culprit() {
-    use super::edit_markdown::classify_whitespace_diff;
+    use crate::markdown::section_edit::classify_whitespace_diff;
     let c = classify_whitespace_diff("a b", "a\u{00A0}b").unwrap();
     assert!(
         c.to_lowercase().contains("non-breaking") || c.contains("U+00A0"),
@@ -3960,7 +3977,7 @@ fn classify_whitespace_diff_names_the_culprit() {
 
 #[test]
 fn line_in_code_block_detects_fence_and_indent() {
-    use super::edit_markdown::line_in_code_block;
+    use crate::markdown::section_edit::line_in_code_block;
     let section = "## H\nprose\n```\ncode line\n```\nmore prose\n    indented code\n";
     let lines: Vec<&str> = section.split('\n').collect();
     let idx = |t: &str| lines.iter().position(|l| *l == t).unwrap();
@@ -3972,7 +3989,7 @@ fn line_in_code_block_detects_fence_and_indent() {
 
 #[test]
 fn line_in_code_block_detects_tilde_fence() {
-    use super::edit_markdown::line_in_code_block;
+    use crate::markdown::section_edit::line_in_code_block;
     let section = "## H\nprose\n~~~\ncode line\n~~~\nmore prose\n";
     let lines: Vec<&str> = section.split('\n').collect();
     let idx = |t: &str| lines.iter().position(|l| *l == t).unwrap();
@@ -3983,7 +4000,7 @@ fn line_in_code_block_detects_tilde_fence() {
 
 #[test]
 fn diagnose_visible_drift_shows_want_have_and_tier() {
-    use super::edit_markdown::diagnose_scoped_miss;
+    use crate::markdown::section_edit::diagnose_scoped_miss;
     let section = "## State\n\n_Last refresh: `ddf8215`_\n";
     let e = diagnose_scoped_miss(section, "_Last refresh: `8481bea`_", "## State");
     let msg = e.to_string();
@@ -4004,7 +4021,7 @@ fn diagnose_visible_drift_shows_want_have_and_tier() {
 
 #[test]
 fn diagnose_whitespace_tier_classifies_and_flags_code() {
-    use super::edit_markdown::diagnose_scoped_miss;
+    use crate::markdown::section_edit::diagnose_scoped_miss;
     let section = "## H\n```\nlet x =\u{00A0}1;\n```\n";
     let e = diagnose_scoped_miss(section, "let x = 1;", "## H");
     let msg = e.to_string();
@@ -4024,7 +4041,7 @@ fn diagnose_whitespace_tier_classifies_and_flags_code() {
 
 #[test]
 fn diagnose_giant_old_string_bails_to_no_close_cheaply() {
-    use super::edit_markdown::diagnose_scoped_miss;
+    use crate::markdown::section_edit::diagnose_scoped_miss;
     // Pins the I1 perf guard: a section line HIGHLY similar to an OVERSIZED
     // old_string. Without the OLD_STRING_CAP guard the fuzzy pass scores ~1.0
     // and classifies `visible_drift`; WITH the guard, an old_string longer than
@@ -4043,7 +4060,7 @@ fn diagnose_giant_old_string_bails_to_no_close_cheaply() {
 
 #[test]
 fn diagnose_no_close_nudges_heading() {
-    use super::edit_markdown::diagnose_scoped_miss;
+    use crate::markdown::section_edit::diagnose_scoped_miss;
     let section = "## State\n\n_Last refresh: `ddf8215`_\n";
     let e = diagnose_scoped_miss(section, "completely unrelated content xyz", "## State");
     assert_eq!(
@@ -4057,7 +4074,7 @@ fn diagnose_no_close_nudges_heading() {
 }
 #[test]
 fn diagnose_empty_old_string_gets_own_tier() {
-    use super::edit_markdown::diagnose_scoped_miss;
+    use crate::markdown::section_edit::diagnose_scoped_miss;
     let section = "## State\n\n_Last refresh: `ddf8215`_\n";
     let e = diagnose_scoped_miss(section, "", "## State");
     assert_eq!(
@@ -4072,7 +4089,7 @@ fn diagnose_empty_old_string_gets_own_tier() {
 
 #[test]
 fn diagnose_section_too_many_lines_gets_own_tier() {
-    use super::edit_markdown::diagnose_scoped_miss;
+    use crate::markdown::section_edit::diagnose_scoped_miss;
     let section = format!("## H\n{}", "line\n".repeat(401));
     let e = diagnose_scoped_miss(&section, "line", "## H");
     assert_eq!(
@@ -4087,7 +4104,7 @@ fn diagnose_section_too_many_lines_gets_own_tier() {
 
 #[test]
 fn diagnose_section_too_many_bytes_gets_own_tier() {
-    use super::edit_markdown::diagnose_scoped_miss;
+    use crate::markdown::section_edit::diagnose_scoped_miss;
     // One line, well under the 400-line cap, but over the 64 KB byte cap.
     let section = format!("## H\n{}\n", "y".repeat(70_000));
     let e = diagnose_scoped_miss(&section, "needle", "## H");
@@ -4103,7 +4120,7 @@ fn diagnose_section_too_many_bytes_gets_own_tier() {
 
 #[test]
 fn diagnose_old_string_longer_than_section_gets_own_tier() {
-    use super::edit_markdown::diagnose_scoped_miss;
+    use crate::markdown::section_edit::diagnose_scoped_miss;
     let section = "## H\none\ntwo\n";
     let old_string = "one\ntwo\nthree\nfour\nfive\n";
     let e = diagnose_scoped_miss(section, old_string, "## H");
@@ -4121,7 +4138,7 @@ fn diagnose_old_string_longer_than_section_gets_own_tier() {
 fn diagnose_causes_produce_pairwise_distinguishable_messages() {
     // The bug this pins: six bail-out causes collapsed into one identical message.
     // Any two causes sharing a message text means the collapse crept back in.
-    use super::edit_markdown::diagnose_scoped_miss;
+    use crate::markdown::section_edit::diagnose_scoped_miss;
     let long_section = format!("## H\n{}", "line\n".repeat(401));
     let big_section = format!("## H\n{}\n", "y".repeat(70_000));
     let small_section = "## H\none\ntwo\n";
@@ -4261,7 +4278,7 @@ fn plan_batch_invalid_and_missing_action_both_name_the_edit_action() {
     let snapshot = "# Doc\n\n## A\nalpha body\n";
 
     let invalid = vec![json!({"heading": "## A", "action": "probe_invalid", "content": "x"})];
-    let msg = super::edit_markdown::plan_batch(snapshot, &invalid, false)
+    let msg = crate::markdown::section_edit::plan_batch(snapshot, &invalid, false)
         .expect_err("an action no branch dispatches must be refused")
         .to_string();
     assert!(
@@ -4274,7 +4291,7 @@ fn plan_batch_invalid_and_missing_action_both_name_the_edit_action() {
     );
 
     let missing = vec![json!({"heading": "## A", "content": "x"})];
-    let msg = super::edit_markdown::plan_batch(snapshot, &missing, false)
+    let msg = crate::markdown::section_edit::plan_batch(snapshot, &missing, false)
         .expect_err("a missing action must be refused")
         .to_string();
     assert!(
@@ -4302,7 +4319,11 @@ fn every_advertised_batch_action_actually_dispatches() {
         for (k, v) in extra.as_object().unwrap() {
             entry[k] = v.clone();
         }
-        let out = super::edit_markdown::plan_batch(snapshot, std::slice::from_ref(&entry), false);
+        let out = crate::markdown::section_edit::plan_batch(
+            snapshot,
+            std::slice::from_ref(&entry),
+            false,
+        );
         assert!(
             out.is_ok(),
             "action {action:?} is advertised by the invalid-action error but did not \

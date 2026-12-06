@@ -54,6 +54,7 @@ pub mod library;
 pub mod logging;
 pub mod lsp;
 pub mod map;
+pub mod markdown;
 pub mod mcp_resources;
 pub mod memory;
 pub mod migrate;

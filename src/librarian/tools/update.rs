@@ -264,7 +264,7 @@ fn apply_body_edits(working: &str, edits: &[Value], consumed: &mut Vec<String>) 
                 format!("body_edits[{i}]: missing required 'action' field"),
                 format!(
                     "Allowed actions: {}.",
-                    crate::tools::markdown::edit_markdown::SECTION_EDIT_ACTIONS.join(", ")
+                    crate::markdown::section_edit::SECTION_EDIT_ACTIONS.join(", ")
                 ),
             )
         })?;
@@ -272,14 +272,14 @@ fn apply_body_edits(working: &str, edits: &[Value], consumed: &mut Vec<String>) 
         // string falls through the `else` arm below to `plan_section_edit`, whose own
         // four-member message (correct for its direct callers, which never dispatch `edit`)
         // is re-prefixed on the way out and reads as though this function composed it.
-        crate::tools::markdown::edit_markdown::require_dispatchable_action(
+        crate::markdown::section_edit::require_dispatchable_action(
             action,
             &format!("body_edits[{i}]: "),
         )?;
         // 1-indexed selector among identical headings — the only way to reach either of
         // two byte-identical ones. `body_edits` is a managed artifact's ONLY edit
         // surface, so without this such a section would be permanently uneditable.
-        let query = crate::tools::file_summary::HeadingQuery::new(
+        let query = crate::markdown::headings::HeadingQuery::new(
             heading,
             edit["occurrence"].as_u64().map(|n| n as usize),
         );
@@ -291,13 +291,13 @@ fn apply_body_edits(working: &str, edits: &[Value], consumed: &mut Vec<String>) 
                     "Pass {action: \"edit\", heading, old_string, new_string, replace_all?}.",
                 )
             })?;
-            let new_string = crate::tools::markdown::edit_markdown::require_new_string(
+            let new_string = crate::markdown::section_edit::require_new_string(
                 edit,
                 &format!("body_edits[{i}]: "),
                 "content",
             )?;
             let replace_all = edit["replace_all"].as_bool().unwrap_or(false);
-            crate::tools::markdown::edit_markdown::perform_scoped_edit(
+            crate::markdown::section_edit::perform_scoped_edit(
                 &buf,
                 query,
                 old_string,
@@ -305,7 +305,7 @@ fn apply_body_edits(working: &str, edits: &[Value], consumed: &mut Vec<String>) 
                 replace_all,
             )
             .map_err(|e| {
-                crate::tools::markdown::edit_markdown::prefix_scoped_error(
+                crate::markdown::section_edit::prefix_scoped_error(
                     e,
                     &format!("body_edits[{i}]: "),
                     "Check heading name and old_string content.",
@@ -319,7 +319,7 @@ fn apply_body_edits(working: &str, edits: &[Value], consumed: &mut Vec<String>) 
             // calls that do the wiping.
             if action == "replace" {
                 if let Ok(victims) =
-                    crate::tools::markdown::edit_markdown::find_consumed_subsections(&buf, query)
+                    crate::markdown::section_edit::find_consumed_subsections(&buf, query)
                 {
                     if !victims.is_empty() {
                         if edit["include_subsections"].as_bool().unwrap_or(false) {
@@ -338,7 +338,7 @@ fn apply_body_edits(working: &str, edits: &[Value], consumed: &mut Vec<String>) 
                     }
                 }
             }
-            crate::tools::markdown::edit_markdown::perform_section_edit_ext(
+            crate::markdown::section_edit::perform_section_edit_ext(
                 &buf,
                 query,
                 action,

@@ -1758,7 +1758,7 @@ pub(super) fn markdown_coverage(
     start_line: Option<u64>,
     end_line: Option<u64>,
 ) -> Option<serde_json::Value> {
-    let all_headings = crate::tools::file_summary::parse_all_headings(text);
+    let all_headings = crate::markdown::headings::parse_all_headings(text);
     if all_headings.is_empty() {
         return None;
     }
@@ -1767,7 +1767,7 @@ pub(super) fn markdown_coverage(
     // Determine which headings were "seen" based on the read mode.
     let seen: Vec<String> = if let Some(query) = heading_query {
         // Single heading read — only that section.
-        match crate::tools::file_summary::resolve_section_range(text, query) {
+        match crate::markdown::headings::resolve_section_range(text, query) {
             Ok(range) => vec![range.heading_text],
             Err(_) => vec![],
         }

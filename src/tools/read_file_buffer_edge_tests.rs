@@ -849,7 +849,7 @@ async fn a_forced_markdown_range_whose_coverage_fits_alone_but_not_beside_the_pa
                 .collect();
             let text = format!("# Top\n{wide}\n{sections}");
             // `coverage` as the read reports it: `Top` is read (primed below), the rest unread.
-            let unread: Vec<String> = crate::tools::file_summary::parse_all_headings(&text)
+            let unread: Vec<String> = crate::markdown::headings::parse_all_headings(&text)
                 .into_iter()
                 .map(|h| h.text)
                 .filter(|t| t != "Top")

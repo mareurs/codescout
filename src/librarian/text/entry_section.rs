@@ -732,7 +732,7 @@ pub(crate) fn splice_pending_section(
     caller: &str,
 ) -> Result<String> {
     let section_text = render_pending_section(id, level, s)?;
-    let with_section = crate::tools::markdown::edit_markdown::perform_section_edit_ext(
+    let with_section = crate::markdown::section_edit::perform_section_edit_ext(
         doc,
         &s.anchor_heading,
         "insert_before",

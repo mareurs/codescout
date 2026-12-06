@@ -1,4 +1,8 @@
 use super::*;
+use crate::markdown::headings::{
+    extract_markdown_section, parse_all_headings, resolve_section_range, strip_inline_formatting,
+    HeadingQuery,
+};
 
 #[test]
 fn detect_rust_as_source() {

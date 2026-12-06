@@ -3,7 +3,7 @@
 //! `read_markdown::read`).
 
 pub(crate) mod edit_markdown;
-mod frontmatter;
+
 pub(crate) mod read_markdown;
 
 pub(crate) use edit_markdown::{edit, LONG_DOCS};

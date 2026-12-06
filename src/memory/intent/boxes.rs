@@ -36,9 +36,9 @@ use crate::librarian::lifecycle::file_contract::{gate_status, PlannedFile, Statu
 use crate::librarian::lifecycle::naming::{entry_stem, slug, StemError};
 use crate::librarian::lifecycle::schema::{CollectionSchema, KeyStyle};
 use crate::librarian::tools::derived_read::reference_of;
+use crate::markdown::headings::{parse_all_headings, strip_inline_formatting, HeadingInfo};
 use crate::memory::intent::in_scope;
 use crate::memory::intent::text::replace_section;
-use crate::tools::file_summary::{parse_all_headings, strip_inline_formatting, HeadingInfo};
 
 /// The bytes of text the line a split appends to each child adds, besides the key of the index entry:
 /// the `\n\n**Part of:** [[` before the key (17) and the `]]` after it (2). The line break that then

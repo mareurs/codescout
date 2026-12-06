@@ -29,9 +29,9 @@ const OVERFLOW_HEADING_LIMIT: usize = 10;
 /// docs/issues/2026-09-03-a-bare-heading-query-cannot-reach-the-exact-match-tiers.md
 fn find_heading_section<'q>(
     body: &str,
-    query: impl Into<crate::tools::file_summary::HeadingQuery<'q>>,
+    query: impl Into<crate::markdown::headings::HeadingQuery<'q>>,
 ) -> Result<(String, String), crate::error::RecoverableError> {
-    crate::tools::file_summary::extract_markdown_section(body, query)
+    crate::markdown::headings::extract_markdown_section(body, query)
         .map(|r| (r.content, r.heading_text))
 }
 
@@ -534,7 +534,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         if body_selected {
             let (final_body, overflow_meta, body_meta_extra) = if let Some(ref name) = a.heading {
                 let query =
-                    crate::tools::file_summary::HeadingQuery::new(name.as_str(), a.occurrence);
+                    crate::markdown::headings::HeadingQuery::new(name.as_str(), a.occurrence);
                 match find_heading_section(body, query) {
                     Ok((section, bound)) => (section, None, json!({ "heading": bound })),
                     Err(e) => {
