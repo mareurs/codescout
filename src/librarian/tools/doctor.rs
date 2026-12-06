@@ -5092,7 +5092,8 @@ mod tests {
         );
     }
 
-    /// Every file under `root` with its bytes, keyed by its path relative to `root`.
+    /// Every file under `root` with its bytes, keyed by its path relative to `root`; `.git/` is
+    /// skipped: it is git's own state, which doctor never writes and git's background maintenance does.
     fn snapshot(root: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
         fn walk(
             root: &std::path::Path,
@@ -5102,6 +5103,9 @@ mod tests {
             for entry in std::fs::read_dir(dir).unwrap() {
                 let path = entry.unwrap().path();
                 if path.is_dir() {
+                    if path.file_name().is_some_and(|n| n == ".git") {
+                        continue;
+                    }
                     walk(root, &path, out);
                 } else {
                     let rel = path
