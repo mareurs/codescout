@@ -1,4 +1,4 @@
-# Doctor Health &amp; Repair
+# Doctor Health
 
 > ⚠ **Unreleased — on the `experiments` branch only.** Not in v0.15.0 and not on
 > crates.io; the API may change without notice. The full cohort is listed under
@@ -26,11 +26,10 @@ The report carries a `catalog_health` block. Its keys:
 - `cross_root_cites_edges` — citations that cross the scope's boundary;
 - `hint` — one sentence per condition a reader can act on.
 
-## Repair
+## No repair
 
-`doctor` has one `fix`, `export_augmentations`: it writes the shape of each augmentation the
-old catalog on this machine still holds to a sidecar you commit; it is a dry run until
-`confirm=true`.
+`doctor` only reads. A call with a `fix` is refused: author a missing augmentation sidecar by
+hand and commit it.
 
 ## Where this lives
 

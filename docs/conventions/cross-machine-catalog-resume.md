@@ -47,11 +47,9 @@ start opens no catalog and creates none, so a fresh machine has no `catalog.db`,
 needs one to travel. The committed `.codescout/audit/*.jsonl` shards stay in git as read-only
 history that nothing reads.
 
-**No command migrates an old `catalog.db`.** `librarian(action="doctor",
-fix="export_augmentations")` reads only its artifact and augmentation tables, so it exports from a
-catalog an older build last opened. `codescout cutover` needs every table it reads and refuses
-such a catalog with SQLite's reason (`no such table: …`); start an earlier codescout build once,
-whose server start still migrates the catalog, then run `cutover`.
+**No command migrates an old `catalog.db`.** `codescout cutover` needs every table it reads and
+refuses a catalog an older build last opened with SQLite's reason (`no such table: …`); start an
+earlier codescout build once, whose server start still migrates the catalog, then run `cutover`.
 
 **A document moved on the other host arrives as a rename.** The derived index follows the
 file on the next read, so `doc(find)` and `doc(get)` by key see the new path. What can be left

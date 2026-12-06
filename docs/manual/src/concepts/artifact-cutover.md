@@ -17,14 +17,12 @@ observations, manual links, augmentation shapes, and params. The new catalog
 facts into a committed file. When it cannot move a fact, it names the fact in a
 report. Then it builds the new catalog.
 
-A codescout server neither opens nor creates the old catalog. `codescout cutover` and
-`librarian(action="doctor", fix="export_augmentations")` read it read-only, and a machine with
-no `catalog.db` has nothing to move.
+A codescout server neither opens nor creates the old catalog. `codescout cutover` reads it
+read-only, and a machine with no `catalog.db` has nothing to move.
 
 No command migrates the old catalog. `cutover` needs every table it reads and refuses a catalog
 that an older build last opened with SQLite's reason, such as `no such table: artifact_chunk`.
-`doctor fix=export_augmentations` reads only the artifact and augmentation tables, so it exports
-the augmentations of such a catalog as it is. To run `cutover` on it, start an earlier codescout
+To run `cutover` on it, start an earlier codescout
 build once, whose server start still opens and migrates the catalog, then run `cutover`.
 
 ## The three subcommands, in order
@@ -476,7 +474,7 @@ the line is refused with one line telling what to commit.
 | `doc(state_at)` | The file in the tree of the cutoff commit. |
 | `librarian(workspace_state_at)` | The tree of the cutoff commit, at scope `project`, `repo`, `umbrella` or `all`. |
 | `doc(find)` | A structured find at scope `project`, `repo`, `umbrella` or `all`. |
-| `librarian(doctor)` | The documents of each checkout of the scope and the key problems of the index. Only `fix="export_augmentations"` reads the old catalog. |
+| `librarian(doctor)` | The documents of each checkout of the scope and the key problems of the index. |
 | `librarian(link_scan)` | The citation edges of the index, plus the legacy citation forms of the files. |
 | `librarian(audit_doc_refs)` | The key of a document that a 16-hex id names, for the remedy. |
 

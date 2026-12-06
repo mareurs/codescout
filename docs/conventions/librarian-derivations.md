@@ -25,9 +25,10 @@ The removed text is verbatim from commit `4f444dd51`
   `column 1`, `similarit` and `stale`). `librarian-runtime` must still contain
   `expects_augmentation` and `sidecar`. No guide may say a move "preserves `id`".
 
-## librarian § doctor repairs — what each `fix=` mode does
+## librarian § doctor — the report's scope (named § doctor repairs until E8-6)
 
-**Kept in the guide:** the dry-run rule, the scope rule and the table.
+**Kept in the guide:** the scope rule. E8-6 removed the last `fix=` mode and the dry-run rule
+with it; the section was renamed then.
 
 **Pre-cut text — three phrases and a paragraph:**
 
