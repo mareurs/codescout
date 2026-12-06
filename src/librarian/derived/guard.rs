@@ -1,7 +1,7 @@
 //! The checkout guard: the refusals that run before the derived index (`.codescout/derived.db` in
-//! a checkout) and its sidecars are opened for a write, which the derived reader runs (E1-R12), and
-//! [`open_refusal`], the text of an open that failed. Each refusal is one line and names no
-//! absolute path.
+//! a checkout), its vectors store or its build lock is opened for a write (E1-R12), which the
+//! derived reader, the seed, the vectors store and the build lock run, and [`open_refusal`], the
+//! text of an open that failed. Each refusal is one line and names no absolute path.
 
 use std::path::Path;
 
@@ -9,7 +9,8 @@ use anyhow::{anyhow, bail, Result};
 
 use super::schema::DERIVED_CATALOG_REL;
 
-/// The line that makes git ignore the new catalog and the three side files SQLite keeps beside it.
+/// The line that makes git ignore the derived catalog and the three side files SQLite keeps beside
+/// it.
 pub(crate) const IGNORE_LINE: &str = "/.codescout/derived.db*";
 
 /// Whether the repository at `git_root` has opted in to the derived read (E4a-R4, E4a-R17,
@@ -90,7 +91,7 @@ fn opted_in_as(git_root: &Path, lead: impl Fn() -> String, whose: &str) -> Resul
     Ok(text.lines().any(|line| line.trim_end() == IGNORE_LINE))
 }
 
-/// The new catalog and its three side files, relative to the git root. SQLite opens a side file by
+/// The derived catalog and its three side files, relative to the git root. SQLite opens a side file by
 /// name, so a link or a tracked file at any of them is as unsafe as one at the catalog.
 pub(crate) const CATALOG_NAMES: [&str; 4] = [
     ".codescout/derived.db",
@@ -115,10 +116,10 @@ fn catalog_dir_is_the_checkouts(git_root: &Path, canonical_dir: &Path) -> bool {
     canonical_dir == git_root.join(".codescout")
 }
 
-/// Refuse before anything is opened when a write of the new catalog could land outside the
+/// Refuse before anything is opened when a write of one of `names` could land outside the
 /// checkout or on a committed file (E1-R12): a link at `.codescout`, a `.codescout` that is not a
 /// directory or resolves to another directory, a link, a directory, a hard link (on Unix) or an
-/// uninspectable file at the catalog or one of its side files, or one of the four names in the git
+/// uninspectable file at one of `names` (a file and its side files), or one of `names` in the git
 /// index (any stage). The ignore rules cannot see any of these: they match patterns only. A hard
 /// link is a name for a file that another path also names, so a write through it changes that
 /// other file (E1-R12 says "link"; a hard link is one). On a platform without a link count, a hard
@@ -191,7 +192,8 @@ fn refuse_unsafe_paths(
     Ok(())
 }
 
-/// [`refuse_unsafe_paths`] for [`CATALOG_NAMES`]: the refusals before the new catalog is opened.
+/// [`refuse_unsafe_paths`] for [`CATALOG_NAMES`]: the refusals before the checkout's derived
+/// catalog is opened.
 pub(crate) fn refuse_unsafe_catalog_path(repo: &git2::Repository, git_root: &Path) -> Result<()> {
     refuse_unsafe_paths(repo, git_root, &CATALOG_NAMES, "the derived index")
 }
@@ -261,8 +263,8 @@ fn refuse_names_unless_ignored(repo: &git2::Repository, names: &[&str]) -> Resul
     Ok(())
 }
 
-/// Why the new catalog could not be opened, on one line that names no absolute path: the text of
-/// `schema::open` names the file as the caller spelled it.
+/// Why the derived catalog could not be opened, on one line that names no absolute path: the text
+/// of `schema::open` names the file as the caller spelled it.
 pub(crate) fn open_refusal(e: &rusqlite::Error) -> anyhow::Error {
     use rusqlite::ErrorCode;
     match e.sqlite_error_code() {

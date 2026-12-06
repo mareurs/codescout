@@ -639,8 +639,8 @@ pub(crate) fn check_collection(root: &Path, args: &Value) -> Result<()> {
 }
 
 /// Create a collection: run [`checked_collection`], then write the readme with [`write_new`]. The
-/// file carries no `id:`, and its old-catalog row, on a checkout that keeps rows, is the one the
-/// indexer derives from the file. Returns `{"key", "rel_path", "collection"}` plus `id` where the
+/// file carries no `id:`; the derived index reads the document from the file. Returns
+/// `{"key", "rel_path", "collection"}` plus `id` where the
 /// key cannot address the readme. `key` is
 /// the readme's key `<box>-<collection>` and `collection` the address `<box>/<collection>`. The
 /// readme names its own collection, as an entry does, so the flat-tracker guide sections (which
@@ -708,8 +708,7 @@ fn box_readme(
 /// Create a box readme: validate `rel_path` as `docs/boxes/<box>/readme.md` of a box with no readme,
 /// render it from `title`, an optional `summary` in `extra` and the prose in `body`, check the box
 /// key against every key of the checkout, then write it with [`write_new`]. The file carries no
-/// `id:`, and its old-catalog row, on a checkout that keeps rows, is the one the indexer derives
-/// from the file. Returns what
+/// `id:`; the derived index reads the document from the file. Returns what
 /// [`write_new`] returns (`key` is the box key), and `box`, the box key.
 pub(super) async fn box_mode(
     ctx: &ToolContext,

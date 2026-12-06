@@ -215,7 +215,7 @@ Body forensics: a body write records no event; the file and git are the record.
 `doc(action="link")` also writes the line `**<Label>:** [[key]]` under a closing
 `## Relations` heading of the source document, the label being the rel in sentence case
 (`depends_on` gives `Depends on`). The link is that line in the file, an edge of the checkout's
-derived index once indexed; no catalog row is written. The result names the file by `key` and
+derived index once indexed. The result names the file by `key` and
 `rel_path`, and a skipped line returns `text_twin: "skipped: <reason>"`.
 The same link twice leaves one line. A link whose source is a ledger or a
 collection index is refused with the reason, since a line there names no one subject. A link
@@ -240,9 +240,7 @@ so is a 16-hex id in any field (an `id`, a link end, an event target, a cite): n
 document by its key (a cite by its key, `<key>:<TOKEN>` or path); a file the key space keeps out
 has no key. A `create` writes the session's own
 checkout.
-No `doc` write makes or drops an old-catalog row (`create`, `update`, `link`, `append_entry`
-with or without `cites`, `event_create`, `delete`), in a worktree or the main checkout. `update`
-checks an entry-prefix claim against the documents of the checkout, in a worktree too.
+`update` checks an entry-prefix claim against the documents of the checkout, in a worktree too.
 
 Box writes run from a linked worktree of an opted-in checkout too, in its own folder, whatever
 the box's `commit` mode, but not `add` or `edit` with `--attach --hidden` or a `promote` of an
@@ -258,7 +256,7 @@ commits nothing.
 
 Relocate or archive with `doc(action="move", id=<key>, new_rel_path=…)`, never a bare `git mv`.
 `move` renames the file, changes no byte of it except its own `[[old-key]]` and
-`[[old-key:TOKEN]]` citations, and writes no catalog row. A move that changes the key rewrites the
+`[[old-key:TOKEN]]` citations. A move that changes the key rewrites the
 `[[old-key]]` and `[[old-key:TOKEN]]` citations of the checkout's documents, the moved file
 included (`key_citations_rewritten`).
 A bare `git mv` rewrites no citation. `move` needs a checkout that has opted in, and

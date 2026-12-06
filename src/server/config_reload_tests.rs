@@ -998,8 +998,7 @@ async fn the_failed_reload_notice_rides_a_held_destructive_response() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
     std::fs::write(project_toml(&dir), BASE_TOML).unwrap();
-    // An opted-in checkout whose old-catalog rows are kept: a `doc` write needs the first, and
-    // `doc(move)` the second (E7c-1).
+    // An opted-in checkout: a `doc` write needs one.
     crate::librarian::derived::testkit::committed_checkout(
         dir.path(),
         &[(

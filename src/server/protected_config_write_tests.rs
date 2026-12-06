@@ -366,8 +366,7 @@ async fn doc_create_cannot_write_a_security_section_into_a_fresh_project_toml() 
 /// destination is free.
 #[tokio::test]
 async fn doc_move_cannot_turn_a_markdown_file_into_a_security_config() {
-    // An opted-in checkout whose old-catalog rows are kept: a `doc` write needs the first, and
-    // `doc(move)` the second (E7c-1).
+    // An opted-in checkout: a `doc` write needs one.
     let (dir, server) = crate::server::test_support::make_rowed_server().await;
     let (_, created) = call(
         &server,
@@ -381,7 +380,8 @@ async fn doc_move_cannot_turn_a_markdown_file_into_a_security_config() {
     .ok()
     .and_then(|v| v["id"].as_str().or(v["key"].as_str()).map(str::to_string))
     .unwrap_or_else(|| panic!("no id or key in doc(create) result: {created}"));
-    // Replace the whole file with TOML, frontmatter and all: the catalog row stays.
+    // Replace the whole file with TOML, frontmatter and all: the file keeps its name, so `id`
+    // still names it.
     std::fs::write(dir.path().join("staging.md"), ROOT_PROFILE).unwrap();
 
     let (e, t) = call(

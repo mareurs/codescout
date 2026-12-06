@@ -28,7 +28,7 @@ each one's coverage). `status` shows the progress rows of the checkout's vectors
 derived index from it, never the reverse. `create`, `update`, `move`, `delete`,
 `append_entry`, `event_create`, `link` and `rekey_prefix` edit files in the session's own checkout, and box writes go there too. On a checkout that has not committed the
 opt-in line each of these writes, `augment` included, is refused with the line to commit. The
-worktree rules and the `augment` refusal: see [Opted-in checkout](librarian.md#opted-in-checkout). No `doc` write makes an old-catalog row.
+worktree rules and the `augment` refusal: see [Opted-in checkout](librarian.md#opted-in-checkout).
 Every `doc` write on an opted-in checkout holds `.codescout/checkout.lock` for the
 whole call.
 

@@ -40,16 +40,11 @@ reason this page exists:
 
 Nothing fails. You just quietly get less.
 
-**A `catalog.db` that an older build opened still holds a `catalog_audit` table and its
-triggers.** Since E8-1 no live path writes the seven tables they watch, so the table no longer
-grows. Nothing reads it, and it stays in the file until the operator removes the file. A server
-start opens no catalog and creates none, so a fresh machine has no `catalog.db`, and nothing
-needs one to travel. The committed `.codescout/audit/*.jsonl` shards stay in git as read-only
-history that nothing reads.
-
-**No command migrates an old `catalog.db`.** `codescout cutover` needs every table it reads and
-refuses a catalog an older build last opened with SQLite's reason (`no such table: …`); start an
-earlier codescout build once, whose server start still migrates the catalog, then run `cutover`.
+**No server path or CLI verb reads or writes a `catalog.db`.** A server start opens no catalog
+and creates none, so a fresh machine has no `catalog.db`, and nothing needs one to travel. A
+`catalog.db` that an older build wrote under `~/.local/share/librarian/` is read by nothing;
+removing it is the operator's call. The committed `.codescout/audit/*.jsonl` shards stay in git
+as read-only history that nothing reads.
 
 **A document moved on the other host arrives as a rename.** The derived index follows the
 file on the next read, so `doc(find)` and `doc(get)` by key see the new path. What can be left
