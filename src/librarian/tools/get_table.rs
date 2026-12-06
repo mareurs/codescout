@@ -33,10 +33,10 @@ pub(super) struct ReadmeTable {
     pub problems: Vec<String>,
 }
 
-/// The table of the collection whose readme is at `full` (a catalog row's `abs_path`). `Ok(None)`
-/// when `full` is not a collection readme: `get` answers as it does for any document. Refused: a
-/// collection that does not load (never a table; see [`load_refusal`]), and a readme no root of
-/// the session gives a repo-relative path for.
+/// The table of the collection whose readme is at `full`, the session's git root joined with the
+/// document's index path (`get_derived::subject`). `Ok(None)` when `full` is not a collection
+/// readme: `get` answers as it does for any document. Refused: a collection that does not load
+/// (never a table; see [`load_refusal`]), and a readme no root of the session holds.
 pub(super) fn readme_table(ctx: &ToolContext, full: &Path) -> Result<Option<ReadmeTable>> {
     let Some((root, rel_path)) = load_root_and_rel_path(ctx, full)? else {
         return Ok(None);
@@ -94,12 +94,20 @@ fn load_refusal(e: &CollectionLoadError, placement: &Placement, root: &Path) -> 
     LibrarianRecoverableError::new(text)
 }
 
-/// The root the collection of the row at `full` is loaded from, and the row's repo-relative path.
-/// The roots are the session's checkout (`git_root`), a worktree session's main checkout
-/// (`main_root`), then `managed_roots`, matched by `root_and_rel_path` (so the catalog's Windows
-/// spelling is found below a root spelled the native way). A row below `main_root` is read from
-/// the session's checkout (P-R7); any other from the root that holds it. A readme no root holds
-/// is refused; any other file no root holds is `Ok(None)`, today's `get`.
+/// The root the collection of the document at `full` is loaded from, and the document's
+/// repo-relative path. The roots are the session's checkout (`git_root`), a worktree session's
+/// main checkout (`main_root`), then `managed_roots`, matched by `root_and_rel_path`. `get` passes
+/// a path below `git_root`, which is first, so the root found is `git_root` or a nested checkout
+/// below it; the later roots are reached only by a path outside `git_root`.
+///
+/// Why `get` does not hold the root and path itself: a document of the derived index can sit
+/// below a nested checkout of the session's checkout. The index lists every `.md` blob of the
+/// commit and filters nothing by directory (`derived::scan::scan_commit`), so a tracked
+/// `.worktrees/x/docs/boxes/b/b/readme.md` is a document with that `rel_path`, and when
+/// `.worktrees/x` is a repository of its own (it holds a `.git`), `root_and_rel_path` narrows the
+/// root to it and the table comes from that checkout's entries. With the session's root alone the
+/// path does not place (`layout::place` reads `docs/boxes/` at its start) and the readme has no
+/// table. A readme no root holds is refused; any other file no root holds is `Ok(None)`.
 fn load_root_and_rel_path(ctx: &ToolContext, full: &Path) -> Result<Option<(PathBuf, String)>> {
     let cp = ctx.current_project.as_deref();
     let main_root = cp.and_then(|c| c.main_root.as_ref());

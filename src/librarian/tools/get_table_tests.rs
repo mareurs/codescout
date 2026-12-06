@@ -498,6 +498,38 @@ async fn an_ended_collections_readme_gives_a_table() {
     );
 }
 
+/// A readme tracked below a directory that is a repository of its own (`.worktrees/x` holds a
+/// `.git`) is read from that checkout: the index lists the blob at `.worktrees/x/docs/boxes/…`,
+/// which does not place against the session's root, and `load_root_and_rel_path` narrows the root
+/// to the nested checkout, whose own entry `2026-11-02-n` the table shows. Without the `.git`
+/// there is no nested checkout and the readme has no table. This is why `readme_table` takes a
+/// path and finds its root, instead of being handed the session's root.
+#[tokio::test]
+async fn a_readme_below_a_nested_checkout_is_read_from_that_checkout() {
+    const NESTED: &str = ".worktrees/x/docs/boxes/b/b/readme.md";
+    for (nested_git, shows_entry) in [(true, true), (false, false)] {
+        let tmp = project(&[(NESTED, LEDGER)]);
+        let nested = tmp.path().join(".worktrees/x");
+        write(
+            &nested,
+            "docs/boxes/b/b/2026-11-02-n.md",
+            &entry("N", "open", "2026-11-02", ""),
+        );
+        if nested_git {
+            crate::librarian::derived::testkit::git(&nested, &["init", "--quiet"]);
+        }
+        let ctx = mk_ctx(tmp.path());
+
+        let out = get(&ctx, json!({"id": "b"})).await.unwrap();
+
+        assert_eq!(out["rel_path"], json!(NESTED), "{out}");
+        match shows_entry {
+            true => assert!(table(&out).contains("[[2026-11-02-n]] N"), "{out}"),
+            false => assert!(out.get("table").is_none_or(Value::is_null), "{out}"),
+        }
+    }
+}
+
 /// Review focus 5 and P-R7: a worktree session reading a main-checkout readme row gets the
 /// table of its own checkout. The entry `2026-11-02-wt` exists only in the worktree, and
 /// `2026-11-01-main` only in the main checkout.
