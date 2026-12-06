@@ -35,21 +35,10 @@ pub struct DoctorArgs {
     #[arg(long = "fail-on-violations")]
     pub fail_on_violations: bool,
 
-    /// Run a repair instead of the read-only scan: `export_augmentations`, the one fix.
-    ///
-    /// A DRY RUN until `--confirm`. It is why this flag matters from a command line: it
-    /// exists to run on the machine that still holds the augmentation rows, which is often
-    /// not the one you are developing on.
-    #[arg(long)]
+    /// Refused: `doctor` only reads. Accepted so the refusal names the remedy (the scanner's own
+    /// line) rather than clap's "unexpected argument"; help does not list it.
+    #[arg(long, hide = true, num_args = 0..=1, default_missing_value = "")]
     pub fix: Option<String>,
-
-    /// Apply the `--fix` rather than previewing it.
-    #[arg(long)]
-    pub confirm: bool,
-
-    /// `--fix=export_augmentations`: the repo root to export. Omit for the active project's.
-    #[arg(long)]
-    pub root: Option<String>,
 
     /// How wide the scan runs: `project`, `repo` (the enclosing git repo), `umbrella` (every
     /// repo in the configured umbrella) or `all`. `umbrella` and `all` are refused by the scanner
@@ -107,16 +96,9 @@ fn fails_the_gate(report: &Value, fail_on_violations: bool) -> bool {
 fn to_tool_args(args: &DoctorArgs) -> Map<String, Value> {
     let mut out = Map::new();
 
+    // Sent so the scanner refuses it with its own line.
     if let Some(v) = &args.fix {
         out.insert("fix".into(), json!(v));
-    }
-    // Only when set: a fix is a dry run by default, and sending `confirm: false` asserts a
-    // choice the caller did not make.
-    if args.confirm {
-        out.insert("confirm".into(), json!(true));
-    }
-    if let Some(v) = &args.root {
-        out.insert("root".into(), json!(v));
     }
     // Only when set: the scanner owns its default, and a value sent here would assert a scope
     // the caller never chose.
@@ -127,23 +109,12 @@ fn to_tool_args(args: &DoctorArgs) -> Map<String, Value> {
     out
 }
 
-/// Whether this invocation writes, and so takes the project write lock. Mirrors the MCP
-/// `librarian(doctor)` arm of `LibrarianAdapter::is_write` (`fix` present at all, so a dry run
-/// is guarded too): the plain scan is a long read and holds no lock.
-pub(crate) fn takes_the_write_lock(args: &DoctorArgs) -> bool {
-    args.fix.is_some()
-}
-
+/// `doctor` only reads, so it takes no project write lock: the scan is a long read.
 pub async fn run(args: DoctorArgs) -> Result<()> {
     let common = args.common.clone();
     let output = common.output();
     let ctx = open_ctx(&common).await?;
 
-    let _lock = if takes_the_write_lock(&args) {
-        Some(crate::cli::write_lock::take(&ctx, "doctor --fix").await?)
-    } else {
-        None
-    };
     let v = run_with_ctx(&ctx, &args).await?;
 
     // `summary.defects`, NOT `summary.total` — see `fails_the_gate`.
@@ -244,15 +215,10 @@ mod tests {
     fn the_scanner_field_scan_is_not_vacuous() {
         let found = scanner_param_names();
         assert!(
-            found.len() >= 4,
-            "the `struct Args` scan found {} fields — it has gone blind (struct renamed, \
-             or its shape changed), and every coverage claim built on it is now vacuous: \
-             {found:?}",
-            found.len()
-        );
-        assert!(
-            found.contains(&"fix".to_string()),
-            "scan found fields but not `fix`, so it is parsing the wrong struct: {found:?}"
+            found.contains(&"scope".to_string()),
+            "the `struct Args` scan did not find `scope` — it has gone blind (struct renamed, \
+             or its shape changed), or it is parsing the wrong struct, and every coverage claim \
+             built on it is now vacuous: {found:?}"
         );
     }
 
@@ -262,8 +228,6 @@ mod tests {
             common: CommonOpts::default(),
             fail_on_violations: false,
             fix: Some("export_augmentations".into()),
-            confirm: true,
-            root: Some("/tmp/a".into()),
             scope: Some("umbrella".into()),
         };
         let emitted = to_tool_args(&all);
@@ -310,23 +274,14 @@ mod tests {
         let args = DoctorArgs {
             common: CommonOpts::default(),
             fail_on_violations: false,
-            fix: Some("export_augmentations".into()),
-            confirm: false,
-            root: Some("/repo".into()),
+            fix: None,
             scope: Some("repo".into()),
         };
         let out = to_tool_args(&args);
 
         assert_eq!(out.get("scope"), Some(&json!("repo")));
-        assert_eq!(out.get("fix"), Some(&json!("export_augmentations")));
-        assert_eq!(out.get("root"), Some(&json!("/repo")));
-
         // Unset flags must be ABSENT, not null or a default.
-        assert!(
-            !out.contains_key("confirm"),
-            "`--confirm` unset must not send `confirm: false` — a fix is a dry run by \
-             default, and sending the field asserts a choice the caller did not make"
-        );
+        assert!(!out.contains_key("fix"), "{out:?}");
     }
 
     /// A wrapper that lets the real `clap` derive parse `DoctorArgs` from a command line, so the
@@ -382,6 +337,35 @@ mod tests {
             text.contains("umbrella"),
             "the refusal must list what IS accepted: {text}"
         );
+    }
+
+    /// Ruling C at the command line: the hidden `--fix` refuses with the line the `librarian` call
+    /// gives (the scanner's own refusal, so the two cannot differ), and help does not list it;
+    /// `--root` and `--confirm` are no flags.
+    // mutation: drop `hide = true`; drop `default_missing_value` (a bare `--fix` is then clap's
+    // error); let `to_tool_args` drop `fix` (the scan then runs); add `--root` or `--confirm` back.
+    #[tokio::test]
+    async fn the_hidden_fix_flag_refuses_and_root_and_confirm_are_no_flags() {
+        let ctx = crate::librarian::tools::TestToolContextBuilder::new().build();
+        for argv in [&["--fix", "export_augmentations"][..], &["--fix"]] {
+            let args = parse(argv).expect("`--fix` parses, to refuse");
+            let err = run_with_ctx(&ctx, &args)
+                .await
+                .expect_err("`--fix` is refused");
+            assert!(
+                format!("{err:#}").contains(
+                    "doctor only reads; it has no `fix`. Author a missing sidecar by hand and commit it."
+                ),
+                "{argv:?}: {err:#}"
+            );
+        }
+        let help = <Cli as clap::CommandFactory>::command()
+            .render_help()
+            .to_string();
+        assert!(!help.contains("--fix"), "{help}");
+        for argv in [&["--confirm"][..], &["--root", "/r"]] {
+            assert!(parse(argv).is_err(), "{argv:?} is no flag");
+        }
     }
 
     /// Parser and forwarding tests above are necessary but insufficient: the scanner could

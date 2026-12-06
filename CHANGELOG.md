@@ -4,6 +4,10 @@ All notable changes to codescout are documented here.
 
 ## [Unreleased]
 
+### Removed — the migration source (breaking)
+
+- `codescout cutover`, `codescout derive-shadow` and `doctor fix=export_augmentations` are gone. `doctor` with a `fix` argument (or `--fix`) refuses in one line and writes nothing. `trackers apply` no longer reads an old catalog; it accepts and ignores `--no-old-catalog` and `--old-root`.
+
 ### Removed — the old-catalog read arms (breaking)
 
 No read verb reads the old catalog now. A read on a checkout that has not committed `/.codescout/derived.db*` in `.gitignore` is refused in one line that names the line to commit; a read with no current project is refused in one line; neither falls back. `doctor` with no current project refuses in one line too, and its old-catalog scan is gone: an umbrella member whose index is pending, failed or unreadable is named in `summary.served` with its state, gets no row check, and is read by nothing. A member that has not opted in is skipped and named in `hints.not_opted_in`. `librarian(link_scan)` has no `limit` parameter: a call that passes one reports it in `ignored_params`. The `find` hints are `more_in_scope`, `more_in_repo`, `widen_to_umbrella` and `hidden_archived`; `more_in_umbrella`, `more_in_workspace` and the `scope="all"` expand are not emitted. A hex id that names a row outside the checkout still refuses with the same three texts (`id`, `src_id`, `dst_id`); the write and cite doors now recognise that refusal by a typed kind, not by its text.

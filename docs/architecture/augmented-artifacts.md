@@ -65,7 +65,7 @@ An augmented artifact has **three controllable channels**:
 | Channel | Where it lives | Lifecycle | Edited by |
 |---|---|---|---|
 | **Body** | The `.md` file on disk | Written by whoever edits it — **never rendered from params** | A human or an agent, via `edit_file` or `doc(update)` |
-| **Params** | Nowhere new: codescout writes no augmentation params | An older ledger's params lie in the old catalog; `codescout cutover` writes the entries among them into the ledger file, and `codescout trackers` moves a ledger into a box | Not edited: repeating rows live in a box (`codescout box <key> add`) |
+| **Params** | Nowhere new: codescout writes no augmentation params | Entries live in the ledger file; `codescout trackers` moves a ledger into a box | Not edited: repeating rows live in a box (`codescout box <key> add`) |
 | **Prompt** | The sidecar file under `docs/augmentations/` (`prompt`) | Written by hand and committed; carries the LLM-facing instruction | Edit the sidecar and commit it; `doc(action="augment")` is refused |
 
 Plus optional fields stored in the same sidecar:

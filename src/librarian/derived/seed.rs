@@ -11,7 +11,7 @@
 //! target (each the size of the index) are removed when their process is dead
 //! ([`sweep_dead_temporaries`]). The caller passes the catalog path of a checkout (`catalog_of`), so
 //! this file names no catalog path of its own (the tripwire
-//! `only_the_reader_and_the_cutover_use_the_checkouts_catalog_path`).
+//! `only_the_reader_uses_the_checkouts_catalog_path`).
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

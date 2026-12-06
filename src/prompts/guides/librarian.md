@@ -154,17 +154,12 @@ At `umbrella` and `all` scope `find`, `context` and `workspace_state_at` read th
 | `workspace_state_at` | Every artifact as of a commit or timestamp. |
 | `audit_doc_refs` | Lints markdown for stale code refs (paths, symbols, links, line refs); writes no tracker. |
 | `legibility_scan` | Ranks refactor candidates from tool-call friction and the symbol index. `write=true` is refused. |
-| `doctor` | Read-only checks over each checkout's derived index: keys, augmentation sidecars, statement validity, bug records. `fix=export_augmentations` writes sidecars. |
+| `doctor` | Read-only checks over each checkout's derived index: keys, augmentation sidecars, statement validity, bug records. |
 
-### doctor repairs — the one `fix=` mode, and the report's scope
+### doctor — the report's scope
 <!-- serves: librarian.doctor -->
 
-What the `fix` schema does not say:
-
-- `export_augmentations` writes a sidecar only from an augmentation this machine still holds: run
-  it on the machine that has one.
-
-The report is project-scoped too; a foreign finding appears only when a local document
+The report is project-scoped; a foreign finding appears only when a local document
 cites it. File checks read each scope checkout (`project` adds a worktree's main checkout, `repo`
 every checkout, `umbrella` every member) from its own derived index; no other checkout is read.
 `summary.served` names each checkout's source (`derived`,
@@ -220,7 +215,7 @@ Body forensics: a body write records no event; the file and git are the record.
 `doc(action="link")` also writes the line `**<Label>:** [[key]]` under a closing
 `## Relations` heading of the source document, the label being the rel in sentence case
 (`depends_on` gives `Depends on`). The link is that line in the file, an edge of the checkout's
-derived index once indexed; no catalog row is written. The result names the file by `key` and
+derived index once indexed. The result names the file by `key` and
 `rel_path`, and a skipped line returns `text_twin: "skipped: <reason>"`.
 The same link twice leaves one line. A link whose source is a ledger or a
 collection index is refused with the reason, since a line there names no one subject. A link
@@ -245,9 +240,7 @@ so is a 16-hex id in any field (an `id`, a link end, an event target, a cite): n
 document by its key (a cite by its key, `<key>:<TOKEN>` or path); a file the key space keeps out
 has no key. A `create` writes the session's own
 checkout.
-No `doc` write makes or drops an old-catalog row (`create`, `update`, `link`, `append_entry`
-with or without `cites`, `event_create`, `delete`), in a worktree or the main checkout. `update`
-checks an entry-prefix claim against the documents of the checkout, in a worktree too.
+`update` checks an entry-prefix claim against the documents of the checkout, in a worktree too.
 
 Box writes run from a linked worktree of an opted-in checkout too, in its own folder, whatever
 the box's `commit` mode, but not `add` or `edit` with `--attach --hidden` or a `promote` of an
@@ -263,7 +256,7 @@ commits nothing.
 
 Relocate or archive with `doc(action="move", id=<key>, new_rel_path=…)`, never a bare `git mv`.
 `move` renames the file, changes no byte of it except its own `[[old-key]]` and
-`[[old-key:TOKEN]]` citations, and writes no catalog row. A move that changes the key rewrites the
+`[[old-key:TOKEN]]` citations. A move that changes the key rewrites the
 `[[old-key]]` and `[[old-key:TOKEN]]` citations of the checkout's documents, the moved file
 included (`key_citations_rewritten`).
 A bare `git mv` rewrites no citation. `move` needs a checkout that has opted in, and

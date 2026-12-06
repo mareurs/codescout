@@ -68,9 +68,9 @@ does not parse disables it the same way.
 
 ## The vector cache
 
-The librarian keeps the vectors it makes in a cache. The cache is one file, `vector-cache.db`. It is in the same directory as the catalog file. It is not in a repository.
+The librarian keeps the vectors it makes in a cache. The cache is one file, `vector-cache.db`. It is in the librarian data directory: `librarian/` in the local data directory of the platform. It is not in a repository.
 
-The file belongs to one user. Every repository, worktree and profile of that user shares it. If you set `LIBRARIAN_DB`, the cache file moves with the catalog file.
+The file belongs to one user. Every repository, worktree and profile of that user shares it. If you set `LIBRARIAN_DB` to a file path, the cache file is in the directory of that path.
 
 The cache key has two parts. The first part is the embedding setup: the model name, the text budget and the version of the text format. The second part is the exact title and text that the librarian embeds. The same text under a different title, model name, budget or format version does not match. It gets its own vector.
 

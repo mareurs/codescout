@@ -51,13 +51,11 @@ pub async fn try_build_runtime_with(
 /// librarian *tool*, is guarded on the day it is added; opting out is a
 /// deliberate edit to a read set right here.
 ///
-/// **The exception is a long read, and it is not a softening of the rule.**
-/// `doctor` scans the whole catalog in its common form. Guarding it
-/// unconditionally would hold the write lock for the length of a diagnostic
-/// and block every other session's writes behind it — trading this bug for an
-/// availability one. It gets a read-default arm, keyed on its own
-/// schema-documented repair opt-in and over-approximated (on `fix` being
-/// present at all, so a dry run is guarded too).
+/// **`doctor` is a read, and it is a long one.** It writes nothing: a call with a `fix` is
+/// refused by the handler before anything is read (E8-6 Ruling C). Guarding it would hold the
+/// write lock for the length of a diagnostic and block every other session's writes behind it,
+/// and a read-only activation would answer a `fix` with "File writes are disabled" instead of
+/// the refusal that names the remedy.
 ///
 /// docs/issues/archive/2026-09-02-is-write-omits-five-mutating-actions-so-the-write-guard-never-fires.md
 ///
@@ -108,17 +106,14 @@ pub(crate) fn librarian_call_is_write(tool_name: &str, input: &Value) -> bool {
             // fixes is about. Pinned by
             // `librarian_status_is_a_read_or_it_cannot_observe_a_running_reindex`.
             Some(
-                "context" | "tracker_design" | "workspace_state_at" | "status" | "audit_doc_refs",
+                "context" | "tracker_design" | "workspace_state_at" | "status" | "audit_doc_refs"
+                | "doctor",
             ) => false,
             // Conditional arms, and the polarities are NOT uniform — do not
-            // copy one onto another. link_scan and doctor read by
-            // default and opt IN; legibility_scan never writes.
+            // copy one onto another. link_scan reads by default and opts IN;
+            // legibility_scan never writes.
             Some("legibility_scan") => false,
             Some("link_scan") => input.get("write").and_then(Value::as_bool) == Some(true),
-            // Read-default because it is a long full-catalog scan — see the
-            // doc comment. A write mode added to it that does not route
-            // through `fix`, the schema's own repair opt-in, must update this arm.
-            Some("doctor") => input.get("fix").is_some(),
             // reindex, and anything added later.
             _ => true,
         },

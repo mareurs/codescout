@@ -355,7 +355,7 @@ fn init_schema(conn: &Connection, path: Option<&Path>) -> rusqlite::Result<()> {
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     } else if found != SCHEMA_VERSION {
         // Older than this build: only a file that is exactly the v1 or the v2 tables is derived
-        // data this build may drop. Anything else is refused as "not a new catalog", never as
+        // data this build may drop. Anything else is refused as "not a derived index", never as
         // "newer".
         let tables: &[&str] = match found {
             1 => &V1_TABLES,
@@ -394,7 +394,7 @@ fn holds_exactly(conn: &Connection, tables: &[&str]) -> rusqlite::Result<bool> {
 }
 
 /// The refusal of a file below this build's schema that the rebuild does not take. `SQLITE_NOTADB`,
-/// so `guard::open_refusal` says the file is not a new catalog and never that it is newer.
+/// so `guard::open_refusal` says the file is not a derived index and never that it is newer.
 fn refuse_older(found: i64, path: Option<&Path>) -> rusqlite::Error {
     // The path the caller gave, not `conn.path()`: SQLite resolves symlinks in the latter.
     let name = path.map_or_else(

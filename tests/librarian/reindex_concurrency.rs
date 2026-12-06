@@ -183,8 +183,6 @@ async fn assert_reindex_concurrency(set_to: Option<usize>, expected_peak: usize)
         None => service,
     };
     let ctx = ToolContext {
-        // A path in a temporary directory removed at once: no old catalog lies there.
-        old_catalog_path: tempfile::tempdir().unwrap().path().join("catalog.db"),
         workspace: Arc::new(WorkspaceConfig {
             roots: vec![Root {
                 name: "r".into(),

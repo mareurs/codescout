@@ -302,6 +302,10 @@ fn the_tool_context_holds_no_catalog() {
     );
     let librarian = std::fs::read_to_string(repo_file("src/librarian/mod.rs")).unwrap();
     assert!(
+        !ctx.contains("old_catalog"),
+        "ToolContext has an `old_catalog` field; it holds no old-catalog connection:\n{ctx}"
+    );
+    assert!(
         !live_part(&librarian).contains("Catalog::open"),
         "src/librarian/mod.rs opens a Catalog outside its test modules; a server start opens none"
     );
@@ -326,6 +330,33 @@ fn no_catalog_module_exists() {
         assert!(
             !repo_file(rel).exists(),
             "{rel} exists; the old catalog module is deleted"
+        );
+    }
+}
+
+/// The one-time migration from the old catalog is done (E8-6 T4), and its source is deleted: the
+/// `cutover` and `derive-shadow` subcommands, the cutover planner and writer, the shadow diff, the
+/// old-catalog reader and the old-catalog test fixture. None of these paths exists. Each is named,
+/// so a file brought back under any one of them turns this red.
+// mutation: restore `src/librarian/derived/old_catalog.rs` (or any path below).
+#[test]
+fn no_migration_module_exists() {
+    for rel in [
+        "src/librarian/cutover",
+        "src/librarian/cutover.rs",
+        "src/cli/cutover.rs",
+        "src/cli/derive_shadow.rs",
+        "src/librarian/derived/diff.rs",
+        "src/librarian/derived/old_catalog.rs",
+        "src/librarian/old_fixture.rs",
+        "tests/cli_cutover.rs",
+        "tests/cli_derive_shadow.rs",
+        "tests/fixtures/old-catalog-schema.sql",
+        "tests/fixtures/old-catalog-vec.sql",
+    ] {
+        assert!(
+            !repo_file(rel).exists(),
+            "{rel} exists; the migration from the old catalog is done and its source is deleted"
         );
     }
 }

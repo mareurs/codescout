@@ -19,7 +19,7 @@ use serde::Serialize;
 use super::index_rows::{index_tables, normalise_status, record_facts, IndexRow};
 use super::mapping::StatusSource;
 use super::records::{split_source, Possible, Repeat, SourceKind};
-use crate::librarian::cutover::code_refs::paths_named_in;
+use crate::librarian::code_refs::paths_named_in;
 use crate::librarian::frontmatter;
 use crate::librarian::identity::grammar::{extract_spanned, Reference};
 use crate::librarian::identity::key::key_of;

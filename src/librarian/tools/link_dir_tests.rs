@@ -8,9 +8,7 @@
 //! The victim always lives in a SEPARATE `TempDir` bound to a local. Unix-only (links).
 #![cfg(unix)]
 
-use super::{augment, create, delete, doctor, mv, update, TestToolContextBuilder, ToolContext};
-use crate::librarian::old_fixture::OldFixture;
-use crate::librarian::preview::row::TestArtifactRowBuilder;
+use super::{augment, create, delete, mv, update, TestToolContextBuilder, ToolContext};
 use crate::librarian::tools::LibrarianRecoverableError;
 use crate::librarian::workspace::Root;
 use serde_json::json;
@@ -37,37 +35,6 @@ fn derived_repo_with_dir_link(link: &str) -> (TempDir, TempDir, std::path::PathB
 /// below a directory swapped for a link.
 fn path_id(path: &Path) -> String {
     crate::librarian::ids::artifact_id_from_abs(path)
-}
-
-/// Catalog a row at `path` by hand in `cat` and return its id.
-fn catalog_row_in(cat: &OldFixture, path: &Path) -> String {
-    let id = crate::librarian::ids::artifact_id_from_abs(path);
-    cat.upsert_artifact(
-        &TestArtifactRowBuilder::new(&id)
-            .with_abs_path(path)
-            .with_kind("doc")
-            .with_status("draft")
-            .build(),
-    )
-    .unwrap();
-    id
-}
-
-/// A context over `root` whose old catalog holds a row at `path` with an augmentation: what
-/// `doctor fix=export_augmentations` reads. Keep the returned directory alive.
-fn export_ctx(root: &Path, path: &Path) -> (TempDir, ToolContext) {
-    let (machine, old) = crate::librarian::tools::testfixture::old_fixture_seeded(|cat| {
-        let id = catalog_row_in(cat, path);
-        cat.upsert_augmentation(&aug_row(&id)).unwrap();
-    });
-    let ctx = TestToolContextBuilder::new()
-        .with_root(Root {
-            name: "r".into(),
-            path: root.to_path_buf(),
-        })
-        .with_old_catalog_path(old)
-        .build();
-    (machine, ctx)
 }
 
 /// The refusal of a hex id of a file below a link out of the repository: every 16-hex id is
@@ -459,58 +426,11 @@ async fn doc_augment_is_refused_and_leaves_a_sidecar_that_is_an_in_repo_link() {
     );
 }
 
-/// `doctor fix=export_augmentations` CREATES sidecars through `docs/augmentations`; with that
-/// directory a link out of the repo it would create files in the outside directory.
-#[tokio::test]
-async fn doctor_export_does_not_create_sidecars_through_a_directory_link_out_of_the_repo() {
-    let outside = tempfile::tempdir().unwrap();
-    let root = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(root.path().join(".git")).unwrap();
-    std::fs::create_dir_all(root.path().join("docs")).unwrap();
-    std::os::unix::fs::symlink(outside.path(), root.path().join("docs/augmentations")).unwrap();
-    let art = root.path().join("t.md");
-    std::fs::write(&art, "---\nkind: tracker\nstatus: active\n---\n\n# T\n").unwrap();
-    let (_machine, ctx) = export_ctx(root.path(), &art);
-    let root_s = crate::util::fs::RepoPath::from_path(root.path()).into_string();
-
-    let applied = doctor::call(
-        &ctx,
-        json!({"fix": "export_augmentations", "root": root_s, "confirm": true}),
-    )
-    .await
-    .unwrap();
-
-    let created: Vec<_> = std::fs::read_dir(outside.path()).unwrap().collect();
-    assert!(
-        created.is_empty(),
-        "nothing may be created outside: {applied}"
-    );
-    assert!(
-        applied.to_string().contains("outside the repository root"),
-        "{applied}"
-    );
-}
-
 // ======================= round 3: ONE root for "outside" =====================================
 //
 // The managed root (git root first, in move and delete) and the spelled git root at the write door
 // must agree on "outside" exactly where it matters: a monorepo project, a project reached through
 // a link.
-
-/// An augmentation row (a stand-in for "history that exists nowhere else").
-fn aug_row(id: &str) -> crate::librarian::cutover::old_rows::AugmentationRow {
-    crate::librarian::cutover::old_rows::AugmentationRow {
-        artifact_id: id.into(),
-        prompt: "p".into(),
-        params: r#"{"keep":"me"}"#.into(),
-        created_at: "2026-08-01T00:00:00Z".into(),
-        updated_at: "2026-08-01T00:00:00Z".into(),
-        params_schema: None,
-        append_mode: false,
-        history_cap: None,
-        entry_collection: None,
-    }
-}
 
 /// …and `doc(move)` in that project completes: the destination and the source are judged by the
 /// door against the project the link reaches.
@@ -572,66 +492,6 @@ async fn doc_augment_refuses_before_the_upsert_when_the_artifact_lives_behind_a_
         std::fs::read_to_string(s.join("docs/aug/t.yaml")).unwrap(),
         "prompt: OLD\n"
     );
-}
-
-/// LOW 5: the export's own containment call was load-bearing only where the write door has no
-/// root to compare against, which this fixture is (no `.git`). And a row BELOW an outward link
-/// directory wrote its sidecar and then failed to stamp the declaration; refused up front.
-#[tokio::test]
-async fn doctor_export_confines_a_project_with_no_git_dir_and_a_row_below_a_link_directory() {
-    let outside = tempfile::tempdir().unwrap();
-    let root = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(root.path().join("docs")).unwrap();
-    std::os::unix::fs::symlink(outside.path(), root.path().join("docs/augmentations")).unwrap();
-    let art = root.path().join("t.md");
-    std::fs::write(&art, "---\nkind: tracker\nstatus: active\n---\n\n# T\n").unwrap();
-    let (_machine, ctx) = export_ctx(root.path(), &art);
-    let root_s = crate::util::fs::RepoPath::from_path(root.path()).into_string();
-
-    let applied = doctor::call(
-        &ctx,
-        json!({"fix": "export_augmentations", "root": root_s, "confirm": true}),
-    )
-    .await
-    .unwrap();
-
-    assert!(
-        std::fs::read_dir(outside.path()).unwrap().next().is_none(),
-        "{applied}"
-    );
-    assert_eq!(applied["totals"]["exported"], 0, "{applied}");
-}
-
-/// The other half: an ordinary `docs/augmentations`, but the ARTIFACT sits below a link directory
-/// out of the repository. The sidecar is written inside the repo and the stamp then lands in the
-/// OUTSIDE file (no `.git`, so the write door has nothing to compare against), or, with a
-/// `.git`, the stamp is refused AFTER the sidecar was written and an orphan is left.
-#[tokio::test]
-async fn doctor_export_refuses_an_artifact_below_a_link_directory_before_writing_its_sidecar() {
-    let linked = tempfile::tempdir().unwrap();
-    let outside_art = "---\nkind: tracker\nstatus: active\n---\n\n# U\n";
-    std::fs::write(linked.path().join("u.md"), outside_art).unwrap();
-    let root = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink(linked.path(), root.path().join("linkdir")).unwrap();
-    let (_machine, ctx) = export_ctx(root.path(), &root.path().join("linkdir/u.md"));
-    let root_s = crate::util::fs::RepoPath::from_path(root.path()).into_string();
-
-    let applied = doctor::call(
-        &ctx,
-        json!({"fix": "export_augmentations", "root": root_s, "confirm": true}),
-    )
-    .await
-    .unwrap();
-
-    assert_eq!(
-        std::fs::read_to_string(linked.path().join("u.md")).unwrap(),
-        outside_art
-    );
-    assert!(
-        !root.path().join("docs/augmentations").exists(),
-        "no orphan sidecar for an artifact that cannot be stamped: {applied}"
-    );
-    assert_eq!(applied["totals"]["exported"], 0, "{applied}");
 }
 
 /// A prose-ledger `append_entry` in a project reached through a link under another repository is

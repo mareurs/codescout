@@ -604,7 +604,7 @@ mod tests {
         assert_eq!(staging_files(dir.path()), Vec::<String>::new());
     }
 
-    /// `augmentation_sidecar::write` and `repo_name::write` create their file through the door.
+    /// `repo_name::write` creates its file through the door.
     #[test]
     fn a_missing_target_is_created_and_leaves_no_staging_file() {
         let dir = tempfile::tempdir().unwrap();

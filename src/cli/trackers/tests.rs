@@ -1,5 +1,4 @@
 use super::*;
-use crate::librarian::cutover::testkit::{add_doc, add_event, old_catalog_file};
 use crate::librarian::derived::testkit::{repo_with, FILE, LINK};
 use crate::librarian::frontmatter;
 use serde_json::{json, Value};
@@ -608,36 +607,21 @@ fn x_repo() -> Work {
 
 fn test_env() -> ApplyEnv {
     ApplyEnv {
-        librarian_db: None,
-        data_dir: None,
         now: NaiveDate::from_ymd_opt(2026, 11, 16).unwrap(),
         lock_wait: Duration::from_millis(200),
     }
 }
 
 /// Write `mapping` to [`MAPPING`] and run apply from the root.
-async fn apply_with(
-    w: &Work,
-    mapping: &str,
-    json: bool,
-    no_old_catalog: bool,
-    env: &ApplyEnv,
-) -> Outcome {
+async fn run_apply(w: &Work, mapping: &str, json: bool) -> Outcome {
     write_files(&w.root, &[(MAPPING, mapping)]);
     let path = PathBuf::from(MAPPING);
     let req = ApplyRequest {
         mapping: &path,
         project: None,
-        no_old_catalog,
-        old_root: &[],
         json,
     };
-    apply_outcome(&req, &w.root, env).await
-}
-
-/// [`apply_with`] for a repository that never had an old catalog.
-async fn run_apply(w: &Work, mapping: &str, json: bool) -> Outcome {
-    apply_with(w, mapping, json, true, &test_env()).await
+    apply_outcome(&req, &w.root, &test_env()).await
 }
 
 fn read(w: &Work, rel: &str) -> String {
@@ -995,249 +979,54 @@ async fn apply_refuses_a_reader() {
     assert_eq!(out.code, 0, "{}", out.stdout);
 }
 
-/// With no old catalog on the machine, apply refuses and says so, unless
-/// `--no-old-catalog` says the repository never had one. Breaks if a missing catalog is
-/// read as "no facts", if the flag is ignored, or if the text names the path looked at.
-#[tokio::test]
-async fn apply_without_an_old_catalog_refuses_unless_the_flag_is_given() {
-    let w = x_repo();
-    let none = tempfile::tempdir().unwrap();
-    let env = ApplyEnv {
-        librarian_db: Some(none.path().join("catalog.db").into()),
-        data_dir: Some(none.path().to_path_buf()),
-        ..test_env()
-    };
-    let out = apply_with(&w, BASE, false, false, &env).await;
-    assert_eq!(out.code, 1, "{}", out.stdout);
-    assert_eq!(out.stdout, format!("{NO_OLD_CATALOG}\n"));
-    assert!(!out.stdout.contains(none.path().to_str().unwrap()));
-    assert!(!exists(&w, F1_PATH) && exists(&w, X));
-
-    let out = apply_with(&w, BASE, false, true, &env).await;
-    assert_eq!(out.code, 0, "{}", out.stdout);
-}
-
-/// An old catalog whose rows all lie under another repository's root is "no old catalog" for
-/// this repository: the refusal names both the root option and the no-catalog flag.
-/// With the latter flag apply runs. Breaks if `NoOldRowsUnderRoot`
-/// stops the run (exit 2), or if the flag is ignored because a catalog file exists.
-#[tokio::test]
-async fn an_old_catalog_with_rows_only_for_another_repository_counts_as_none() {
-    let w = x_repo();
-    let other = tempfile::tempdir().unwrap();
-    let other_root = std::fs::canonicalize(other.path()).unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let db = std::fs::canonicalize(dir.path())
-        .unwrap()
-        .join("catalog.db");
-    old_catalog_file(&db, |cat| {
-        add_doc(cat, &other_root, "o1", "a.md");
-    });
-    let env = ApplyEnv {
-        librarian_db: Some(db.into()),
-        ..test_env()
-    };
-    let out = apply_with(&w, BASE, false, false, &env).await;
-    assert_eq!(out.code, 1, "{}", out.stdout);
-    assert_eq!(out.stdout, format!("{NO_OLD_ROWS}\n"));
-    assert!(out.stdout.contains("--old-root <absolute path>"));
-    assert!(!exists(&w, F1_PATH) && exists(&w, X));
-
-    let out = apply_with(&w, BASE, false, true, &env).await;
-    assert_eq!(out.code, 0, "{}", out.stdout);
-}
-
-#[test]
-fn apply_accepts_multiple_old_catalog_roots() {
+/// Parse `trackers apply MAPPING --json <extra>` as the binary does, and run it from the root of
+/// a fresh [`x_repo`] with [`BASE`] as the mapping.
+async fn evaluate_apply(extra: &[&str]) -> Outcome {
     use clap::{Args, FromArgMatches};
 
-    let args = TrackersArgs::augment_args(clap::Command::new("trackers"));
-    let matches = args
-        .try_get_matches_from([
-            "trackers",
-            "apply",
-            "map.toml",
-            "--old-root",
-            "/old/checkout",
-            "--old-root",
-            "/alternate/checkout",
-        ])
-        .unwrap();
-    let TrackersAction::Apply { old_root, .. } =
-        TrackersArgs::from_arg_matches(&matches).unwrap().action
-    else {
-        panic!("expected the apply subcommand");
-    };
-    assert_eq!(
-        old_root,
-        [
-            PathBuf::from("/old/checkout"),
-            PathBuf::from("/alternate/checkout")
-        ]
-    );
-}
-
-/// An old catalog that still holds a fact of the source that the cutover writes into it (a
-/// note on a document that is no ledger is spliced into the file) is a refusal; one that holds
-/// only the document row is not. That source has no old link form (`[F-2](x.md)` is
-/// replaced, and its frontmatter gives way to `single_writer`, which declares no augmentation, so
-/// the document is no ledger), because the cutover also rewrites an old link form, and that alone
-/// refuses: the last case. Breaks if the cutover plan is not consulted, or if it is not scoped to
-/// the sources.
-#[tokio::test]
-async fn apply_refuses_a_source_with_catalog_only_facts() {
-    let line = "docs/trackers/x.md: the identity cutover still has catalog facts or old \
-                citation forms to move into this file. Run codescout cutover export, commit \
-                the result, then run this again.\n";
-    let single_writer = X_TRACKER.replace("[F-2](x.md)", "F-2 again").replace(
-        "{title: X log, expects_augmentation: docs/augmentations/docs-trackers-x.yaml}",
-        "{single_writer: true}",
-    );
-    let with_catalog = |w: &Work, event: bool| {
-        let dir = tempfile::tempdir().unwrap();
-        let db = std::fs::canonicalize(dir.path())
-            .unwrap()
-            .join("catalog.db");
-        old_catalog_file(&db, |cat| {
-            add_doc(cat, &w.root, "x1", X);
-            if event {
-                add_event(cat, "e1", "x1", "note", r#"{"text": "hello"}"#);
-            }
-        });
-        let env = ApplyEnv {
-            librarian_db: Some(db.into()),
-            ..test_env()
-        };
-        (dir, env)
-    };
-
-    let w = work_repo(&[(X, &single_writer)]);
-    let (_dir, env) = with_catalog(&w, true);
-    let out = apply_with(&w, BASE, false, false, &env).await;
-    assert_eq!(out.code, 1, "{}", out.stdout);
-    assert_eq!(out.stdout, line);
-    assert!(!exists(&w, F1_PATH) && exists(&w, X));
-
-    let w = work_repo(&[(X, &single_writer)]);
-    let (_dir, env) = with_catalog(&w, false);
-    let out = apply_with(&w, BASE, false, false, &env).await;
-    assert_eq!(out.code, 0, "{}", out.stdout);
-
-    let w = work_repo(&[(X, X_TRACKER)]);
-    let (_dir, env) = with_catalog(&w, false);
-    let out = apply_with(&w, BASE, false, false, &env).await;
-    assert_eq!(out.code, 1, "{}", out.stdout);
-    assert_eq!(out.stdout, line);
-}
-
-#[tokio::test]
-async fn apply_checks_catalog_only_facts_under_an_old_root() {
-    let tracker = X_TRACKER.replace("[F-2](x.md)", "F-2 again").replace(
-        "{title: X log, expects_augmentation: docs/augmentations/docs-trackers-x.yaml}",
-        "{single_writer: true}",
-    );
-    let w = work_repo(&[(X, &tracker)]);
-    let old = tempfile::tempdir().unwrap();
-    let old_root = std::fs::canonicalize(old.path()).unwrap();
-    let db = old_root.join("catalog.db");
-    old_catalog_file(&db, |cat| {
-        add_doc(cat, &old_root, "x1", X);
-        add_event(cat, "e1", "x1", "note", r#"{"text":"only in the catalog"}"#);
-    });
-    let env = ApplyEnv {
-        librarian_db: Some(db.into()),
-        ..test_env()
-    };
+    let mut argv = vec!["trackers", "apply", MAPPING, "--json"];
+    argv.extend_from_slice(extra);
+    let command = TrackersArgs::augment_args(clap::Command::new("trackers"));
+    let matches = command
+        .try_get_matches_from(argv)
+        .unwrap_or_else(|e| panic!("{extra:?}: {e}"));
+    let args = TrackersArgs::from_arg_matches(&matches).unwrap();
+    let w = x_repo();
     write_files(&w.root, &[(MAPPING, BASE)]);
-    let req = ApplyRequest {
-        mapping: Path::new(MAPPING),
-        project: None,
-        no_old_catalog: true,
-        old_root: &[old_root],
-        json: false,
-    };
-    let out = apply_outcome(&req, &w.root, &env).await;
-    assert_eq!(out.code, 1, "{}", out.stdout);
-    assert!(out
-        .stdout
-        .contains("the identity cutover still has catalog facts"));
-    assert!(!exists(&w, F1_PATH) && exists(&w, X));
+    evaluate(&args, &w.root).await
 }
 
-/// A fact the cutover cannot put in a file (a `field_patch` event: a `Skipped` item, "git
-/// history of the file holds it") does not refuse, but the delete
-/// drops it, so `review.dropped` names it. With no such item, `review.dropped` holds no catalog
-/// line. Breaks if such items refuse, or are not listed, or are listed for a catalog that has
-/// none. (A note on the same document is a home since E7a R3, so it would refuse: the first test.)
+/// `--no-old-catalog` and `--old-root <path>` (repeatable) are accepted and ignored, because
+/// older copies of the migrating-trackers skill pass them: a run with them prints what a run
+/// without them prints, and the help of `apply` does not list them.
+// mutation: drop either arg (the parse fails); drop `hide = true` (the help lists it); let
+// either change the run (the outputs differ).
 #[tokio::test]
-async fn a_fact_the_cutover_cannot_home_is_listed_as_dropped() {
-    let no_link = X_TRACKER.replace("[F-2](x.md)", "F-2 again");
-    let with_catalog = |w: &Work, event: bool| {
-        let dir = tempfile::tempdir().unwrap();
-        let db = std::fs::canonicalize(dir.path())
-            .unwrap()
-            .join("catalog.db");
-        old_catalog_file(&db, |cat| {
-            add_doc(cat, &w.root, "x1", X);
-            if event {
-                add_event(cat, "e1", "x1", "field_patch", r#"{"field": "title"}"#);
-            }
-        });
-        let env = ApplyEnv {
-            librarian_db: Some(db.into()),
-            ..test_env()
-        };
-        (dir, env)
-    };
-
-    let w = work_repo(&[(X, &no_link)]);
-    let (_dir, env) = with_catalog(&w, true);
-    let out = apply_with(&w, BASE, true, false, &env).await;
-    assert_eq!(out.code, 0, "{}", out.stdout);
-    assert_eq!(
-        json_of(&out)["review"]["dropped"],
-        json!([
-            "docs/trackers/x.md frontmatter expects_augmentation: \"docs/augmentations/docs-trackers-x.yaml\"",
-            "docs/trackers/x.md frontmatter title: \"X log\"",
-            "a field_patch event on docs/trackers/x.md is not carried (git history of the file \
-             holds it)"
-        ])
-    );
-
-    let w = work_repo(&[(X, &no_link)]);
-    let (_dir, env) = with_catalog(&w, false);
-    let out = apply_with(&w, BASE, true, false, &env).await;
-    assert_eq!(out.code, 0, "{}", out.stdout);
-    assert_eq!(
-        json_of(&out)["review"]["dropped"],
-        json!([
-            "docs/trackers/x.md frontmatter expects_augmentation: \"docs/augmentations/docs-trackers-x.yaml\"",
-            "docs/trackers/x.md frontmatter title: \"X log\""
-        ])
-    );
-
-    // A flat tracker declares an augmentation, so it is a ledger: a note on it has no home, is
-    // listed as dropped, and does not refuse.
-    let w = work_repo(&[(X, &no_link)]);
-    let dir = tempfile::tempdir().unwrap();
-    let db = std::fs::canonicalize(dir.path())
-        .unwrap()
-        .join("catalog.db");
-    old_catalog_file(&db, |cat| {
-        add_doc(cat, &w.root, "x1", X);
-        add_event(cat, "e1", "x1", "note", r#"{"text": "hello"}"#);
-    });
-    let env = ApplyEnv {
-        librarian_db: Some(db.into()),
-        ..test_env()
-    };
-    let out = apply_with(&w, BASE, true, false, &env).await;
-    assert_eq!(out.code, 0, "{}", out.stdout);
-    let dropped = json_of(&out)["review"]["dropped"].to_string();
+async fn the_retired_apply_flags_are_accepted_and_ignored() {
+    let without = evaluate_apply(&[]).await;
+    assert_eq!(without.code, 0, "{}", without.stdout);
     assert!(
-        dropped.contains("a note event on docs/trackers/x.md is not carried")
-            && dropped.contains("not a single-writer document: a ledger"),
-        "{dropped}"
+        json_of(&without)["written"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(F1_PATH)),
+        "{}",
+        without.stdout
+    );
+
+    let with = evaluate_apply(&["--no-old-catalog", "--old-root", "/x", "--old-root", "/y"]).await;
+    assert_eq!((with.code, with.stdout), (without.code, without.stdout));
+
+    let mut command = TrackersArgs::augment_args(clap::Command::new("trackers"));
+    let help = command
+        .find_subcommand_mut("apply")
+        .unwrap()
+        .render_long_help()
+        .to_string();
+    assert!(help.contains("--project"), "{help}");
+    assert!(
+        !help.contains("old-catalog") && !help.contains("old-root"),
+        "{help}"
     );
 }
 
@@ -1691,8 +1480,6 @@ async fn apply_from_a_project_below_the_git_root_reads_repo_relative_paths() {
     let req = ApplyRequest {
         mapping: &mapping,
         project: None,
-        no_old_catalog: true,
-        old_root: &[],
         json: true,
     };
     let out = apply_outcome(&req, &sub, &test_env()).await;

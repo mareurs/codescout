@@ -8,9 +8,8 @@
 //! subcommands are wired into `main`, the exit codes (0 done or clean, 1 refused or not clean),
 //! the JSON shapes, and the files on disk and in `git status`.
 //!
-//! `LIBRARIAN_DB` names a file that does not exist and every apply passes `--no-old-catalog`, so
-//! no run reads the catalog of this machine. `CARGO_BIN_EXE_codescout` makes Cargo build the binary
-//! first, so there is no missing-binary skip branch.
+//! `CARGO_BIN_EXE_codescout` makes Cargo build the binary first, so there is no missing-binary
+//! skip branch.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -21,12 +20,10 @@ use serde_json::{json, Value};
 /// The mapping path, relative to the repository root. `.codescout/` is in `.gitignore`.
 const MAPPING: &str = ".codescout/m.toml";
 
-/// A repository with one commit, and a catalog path that does not exist.
+/// A repository with one commit.
 struct Repo {
     _dir: tempfile::TempDir,
-    _db_dir: tempfile::TempDir,
     root: PathBuf,
-    no_db: PathBuf,
 }
 
 /// `git` in `dir` with the user's configuration shut out. Returns stdout.
@@ -77,8 +74,6 @@ fn repo(files: &[(&str, &str)]) -> Repo {
         .tempdir()
         .unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap();
-    let db_dir = tempfile::tempdir().unwrap();
-    let no_db = db_dir.path().join("catalog.db");
     git(&root, &["init", "-q", "."]);
     write(&root, ".gitignore", ".codescout/\n");
     for (rel, text) in files {
@@ -86,28 +81,28 @@ fn repo(files: &[(&str, &str)]) -> Repo {
     }
     git(&root, &["add", "-A"]);
     git(&root, &["commit", "-q", "-m", "trackers"]);
-    Repo {
-        _dir: dir,
-        _db_dir: db_dir,
-        root,
-        no_db,
-    }
+    Repo { _dir: dir, root }
 }
 
 /// Run `codescout trackers <args> --json` from the repository root. Returns the exit code and the
 /// one JSON object printed. The output must name no absolute path.
 fn trackers(r: &Repo, args: &[&str]) -> (i32, Value) {
+    trackers_env(r, args, &[])
+}
+
+/// [`trackers`] with `env` set in the binary's environment.
+fn trackers_env(r: &Repo, args: &[&str], env: &[(&str, &Path)]) -> (i32, Value) {
     let out = Command::new(env!("CARGO_BIN_EXE_codescout"))
         .current_dir(&r.root)
         .arg("trackers")
         .args(args)
         .arg("--json")
-        .env("LIBRARIAN_DB", &r.no_db)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
+        .envs(env.iter().copied())
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -134,10 +129,10 @@ fn inventory(r: &Repo, sources: &[&str]) -> Value {
     v
 }
 
-/// Write `mapping` to [`MAPPING`] and run `apply` (this repository never had an old catalog).
+/// Write `mapping` to [`MAPPING`] and run `apply`.
 fn apply(r: &Repo, mapping: &str) -> (i32, Value) {
     write(&r.root, MAPPING, mapping);
-    trackers(r, &["apply", MAPPING, "--no-old-catalog"])
+    trackers(r, &["apply", MAPPING])
 }
 
 /// Write `mapping` to [`MAPPING`] and run `check`.
@@ -1163,6 +1158,41 @@ fn the_default_collection_rewrites_old_key_citations_repo_wide() {
     assert_clean(&r, X_MAPPING);
 }
 
+// ---- apply reads no old catalog -------------------------------------------------------------
+
+/// `apply` reads no old catalog: with `LIBRARIAN_DB` and the local data directory
+/// (`$XDG_DATA_HOME/librarian/catalog.db`) each naming a file of garbage bytes, and no flag, it
+/// writes the collection, deletes the source and exits 0. Breaks if apply opens either file (the
+/// bytes are no SQLite database, so the run would stop) or refuses for want of a catalog.
+#[test]
+fn apply_ignores_an_old_catalog_file_on_the_machine() {
+    let r = repo(&[(X_PATH, X_LOG)]);
+    let machine = tempfile::tempdir().unwrap();
+    let garbage = machine.path().join("catalog.db");
+    std::fs::write(&garbage, b"not a database\0\xff\xfe").unwrap();
+    std::fs::create_dir_all(machine.path().join("librarian")).unwrap();
+    std::fs::copy(
+        &garbage,
+        machine.path().join("librarian").join("catalog.db"),
+    )
+    .unwrap();
+    write(&r.root, MAPPING, X_MAPPING);
+
+    let (code, out) = trackers_env(
+        &r,
+        &["apply", MAPPING],
+        &[
+            ("LIBRARIAN_DB", garbage.as_path()),
+            ("XDG_DATA_HOME", machine.path()),
+        ],
+    );
+    assert_eq!(code, 0, "apply: {out}");
+    let written = strs(&out["written"]);
+    assert_eq!(entries(&written, "docs/boxes/quality/x/").len(), 2, "{out}");
+    assert_eq!(strs(&out["deleted"]), [X_PATH], "{out}");
+    assert!(!r.root.join(X_PATH).exists());
+}
+
 // ---- final review: a `files` source whose files carry frontmatter -------------------------
 
 /// Two cluster files with the frontmatter that every real `issue-clusters/IC-*.md` carries.
@@ -1497,7 +1527,7 @@ fn a_mapping_path_with_dot_dot_is_read() {
     std::fs::write(outside_root.join("m.toml"), &mapping).unwrap();
     let rel = format!("../{name}/m.toml");
 
-    let (code, out) = trackers(&r, &["apply", &rel, "--no-old-catalog"]);
+    let (code, out) = trackers(&r, &["apply", &rel]);
     assert_eq!(code, 0, "apply: {out}");
     let (code, out) = trackers(&r, &["check", &rel]);
     assert_eq!(code, 0, "check: {out}");

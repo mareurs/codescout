@@ -5,7 +5,7 @@
 //! none of them is covered by `validate_write_path`. `std::fs::write` follows a leaf link, and
 //! a catalogued row can be one: the indexer no longer catalogs a link out of the repository (the
 //! read door refuses it), but a pulled commit can turn a catalogued file into a link, so a row can
-//! point anywhere the repo's author likes (`catalogued_outward_link` builds exactly that state). These tests are the measured form of
+//! point anywhere the repo's author likes (`derived_outward_link` builds exactly that state). These tests are the measured form of
 //! `docs/issues/2026-10-17-doc-update-writes-through-a-catalogued-symlink-and-rewrites-a-file-outside-the-root.md`
 //! and its sibling sites. The `doc(create)` forms live in `create.rs`'s own tests.
 //!
@@ -15,62 +15,14 @@
 //! elevation to create links.
 #![cfg(unix)]
 
-use super::{doctor, event_create, mv, update, TestToolContextBuilder, ToolContext};
-use crate::librarian::workspace::Root;
+use super::{event_create, mv, update, ToolContext};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 const VICTIM: &str = "---\nkind: spec\nstatus: draft\ntitle: T\n---\n\nbody\n";
 
-/// A project root holding `outward.md`, catalogued (with an augmentation) in an old catalog while
-/// it was a regular file and THEN replaced by a link to a document in a SEPARATE directory: how
-/// such a row exists since the walk stopped cataloguing outward links (the read door refuses them;
-/// a pulled commit can still turn a catalogued file into one). The context reads that old catalog
-/// (`old_catalog_path`). Returns the temp dirs (kept alive: outside, root, the old catalog's), the
-/// context and the victim path.
-fn catalogued_outward_link(victim_text: &str) -> (TempDir, TempDir, TempDir, ToolContext, PathBuf) {
-    let outside = tempfile::tempdir().unwrap();
-    let victim = outside.path().join("elsewhere.md");
-    std::fs::write(&victim, victim_text).unwrap();
-    let root = tempfile::tempdir().unwrap();
-    let link = root.path().join("outward.md");
-    std::fs::write(&link, victim_text).unwrap();
-    let id = crate::librarian::ids::artifact_id_from_abs(&link);
-    let (machine, old) = crate::librarian::tools::testfixture::old_fixture_seeded(|cat| {
-        cat.upsert_artifact_and_mint_slug(&crate::librarian::tools::testfixture::indexed_row(
-            root.path(),
-            "outward.md",
-        ))
-        .unwrap();
-        // The precondition the whole file rests on: the row exists before the swap.
-        assert!(cat.get_artifact(&id).unwrap().is_some());
-        cat.upsert_augmentation(&crate::librarian::cutover::old_rows::AugmentationRow {
-            artifact_id: id.clone(),
-            prompt: "p".into(),
-            params: "{}".into(),
-            created_at: "2026-08-01T00:00:00Z".into(),
-            updated_at: "2026-08-01T00:00:00Z".into(),
-            params_schema: None,
-            append_mode: false,
-            history_cap: None,
-            entry_collection: None,
-        })
-        .unwrap();
-    });
-    std::fs::remove_file(&link).unwrap();
-    std::os::unix::fs::symlink(&victim, &link).unwrap();
-    let ctx = TestToolContextBuilder::new()
-        .with_root(Root {
-            name: "r".into(),
-            path: root.path().to_path_buf(),
-        })
-        .with_old_catalog_path(old)
-        .build();
-    (outside, root, machine, ctx, victim)
-}
-
-/// [`catalogued_outward_link`] on an opted-in checkout, for the `doc(update)` tests (E7c-1):
+/// A project root on an opted-in checkout, for the `doc(update)` tests (E7c-1):
 /// `outward.md` is a committed file, then replaced by a link to a document in a SEPARATE directory.
 /// Returns the outside dir and the checkout's temp dir (kept alive), the checkout root, the context,
 /// the victim path and the hex id of the link's path.
@@ -259,33 +211,6 @@ async fn doc_move_of_a_catalogued_outward_link_is_refused_and_leaves_the_link_an
         "nothing moved: the link is where it was"
     );
     assert!(!root.join("docs/moved.md").exists());
-}
-
-/// `doctor fix=export_augmentations` writes a sidecar and then stamps `expects_augmentation:`
-/// into the ARTIFACT in place. For a link artifact that stamp would land in the outside file, so
-/// the sweep must refuse BEFORE writing the sidecar (else a sidecar nothing declares is left).
-#[tokio::test]
-async fn doctor_export_augmentations_does_not_stamp_the_file_behind_a_catalogued_link() {
-    let victim_text = "---\nkind: tracker\nstatus: draft\n---\n\nbody\n";
-    let (_outside, root, _machine, ctx, victim) = catalogued_outward_link(victim_text);
-    let root_s = crate::util::fs::RepoPath::from_path(root.path()).into_string();
-
-    let applied = doctor::call(
-        &ctx,
-        json!({"fix": "export_augmentations", "root": root_s, "confirm": true}),
-    )
-    .await
-    .unwrap();
-
-    assert_eq!(std::fs::read_to_string(&victim).unwrap(), victim_text);
-    assert!(
-        !root.path().join("docs/augmentations").exists(),
-        "no sidecar may be written for an artifact the sweep cannot stamp: {applied}"
-    );
-    assert!(
-        applied.to_string().contains("symbolic link"),
-        "the refusal is reported, not swallowed: {applied}"
-    );
 }
 
 /// `doc(link, rel="supersedes")` flips the DESTINATION's status in its file through the same

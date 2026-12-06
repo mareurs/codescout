@@ -52,12 +52,20 @@ Each slice leaves a green tree, passes the gate once at integration, and merges 
 | **E8-3** the audit trail goes (O1) | Deletes `catalog/audit/`, `tools/audit_log.rs`, the `audit_log` action, doctor's audit block, `tests/audit_shards_cross_machine.rs`; re-measures `TOOL_SURFACE_CHAR_BUDGET`. Can run before E8-2. | about 4,600 lines | E8-1 |
 | **E8-4** `ToolContext.catalog` is removed | Adds a fixture seam that builds a context with no catalog, drops the field and the startup open (R1 keeps the workspace load). 542 fixture occurrences, 198 builder sites (scout). Split by directory. | the field, the open | E8-1, E8-2, E8-3 |
 | **E8-5** `catalog/` is deleted | Freezes a minimal old-schema fixture and inlines `row_from_sql`, `AugmentationRow`, `AUGMENTATION_COLUMNS` into `cutover/` (R4), then deletes `catalog/` (about 25,000 lines, 451 tests minus the moved ones), `graft.rs`, `migrate_v6.rs`. | `catalog/` | E8-4 |
-| **E8-6** the migration source goes | After the migration run (O2): moves the tracker CLI's cutover imports into `tracker_migration/` (D9 E8b), then deletes `cutover/`, `cli/cutover.rs`, `cli/derive_shadow.rs`, `derived/diff.rs`, `derived/old_catalog.rs`, `DocSource::of_members`, `worktree_registration`, and the cutover manual and guide pages; lists the machine files to remove. | the migration tool | the migration run |
+| **E8-6** the migration source goes | **Done on branch `e8-6` (2026-12-06); not merged into `experiments`.** Plan: `2026-12-06-artifact-identity-plan-e8-6-the-migration-source-goes.md`. Deleted: `cutover/`, `cli/cutover.rs`, `cli/derive_shadow.rs`, `derived/diff.rs`, `derived/old_catalog.rs`, `old_fixture.rs`, the frozen old-schema fixtures, `doctor fix=export_augmentations`, the old-catalog check of `trackers apply`, and the cutover manual page (about 23,200 lines). `code_refs.rs` moved to `src/librarian/` (Ruling A). `DocSource::of_members` stays, because doctor calls it. | the migration tool | the migration run |
 
 ## Operator actions that stay outside every slice
 
 - The migration run (O2): the census, the repository list, each export commit into another repository, and the point of no return that `trackers apply` is. I stop and ask before each.
-- Removing the machine files above and any Qdrant collections named `artifact_chunks_*`. Irreversible and outside the repository: I list them and never delete them.
+- Removing the machine files that only the old catalog used. Irreversible and outside the repository: I list them and never delete them. Nothing in the server reads them after E8-6. Listed with `ls` on 2026-12-06:
+  - `~/.local/share/librarian/catalog.db`, `catalog.db-wal`, `catalog.db-shm`;
+  - the two backups `catalog.db.bak-20260831-preintegration` (with its `-wal` and `-shm`) and `catalog.db.bak-20261111-after-identity-plan-a`;
+  - the snapshot directories `.old-catalog-snapshot-wOiaYa` and `.old-catalog-snapshot-xlku6c`;
+  - the 48 cutover reports `cutover-report-*.json` and `cutover-report-*.md`;
+  - any Qdrant collection named `artifact_chunks_*` (not listed here);
+  - the 0-byte `.codescout/librarian.db` of the main checkout.
+
+  `~/.local/share/librarian/vector-cache.db` stays: it is the live embedding cache (`src/librarian/vector_cache.rs`).
 - The plugin changes from E7e-4 that must land with the release: `claude-plugins` `goal-stop-hook.mjs` and `tracker-hygiene/SKILL.md`; after the release, every MCP server needs `/mcp`.
 
 ## Migration census (O2, 2026-12-04, read-only)
@@ -142,6 +150,17 @@ The export turns working Markdown links into `[[key]]`, which a forge does not r
 ## Carried from E7e-5 (the E8 list)
 
 `timemachine_full_chain` stays ignored until E8; `catalog_degraded`; `DocSource::of_members` and its `Default`; `ReadResolution` (one variant); `get_table::load_root_and_rel_path` dead refusals; `ReplayedState.seeded_from_current_row` and `status_from_current_row`; `cross_root_cites_edges: None` and `Scope::All` in `DoctorScope::new`; `scope_fallback` (bug `2026-11-29-scope-fallback-is-always-false-in-find-context-workspace`); `without_a_catalog_row` (bug `2026-11-29-without-a-catalog-row-maps-an-unknown-artifact-id-error-that`); the E8 text pass (`bundled/file-provenance.py:533`, `adapter.rs` "the old path (no served)", `derived/diff.rs` comments, `docs/TAXONOMY.md:91`, `artifact-cutover.md` history phrases); the suspect ADR `2026-11-24-the-artifact-identity-series-ends-on-the-derived-index-alone` (its anchor `ROWS_STOPPED_REMEDY` is gone).
+
+## The E8 tail (after E8-6)
+
+E8-6 deleted the migration source. These dead paths of the E7e-5 list import none of it, so E8-6 left them (Ruling E of the E8-6 plan). Each is small. File or fix them as one slice. Checked on the tree of branch `e8-6`, 2026-12-06:
+
+- `timemachine_full_chain` (`tests/librarian/timemachine_smoke.rs:141`) is still `#[ignore]` ("waits for E8").
+- `ReadResolution` (`src/librarian/tools/doc_ref.rs:224`) has one variant, `Checkout`; `ReadTarget.old_id` is still there.
+- `get_table::load_root_and_rel_path` (`src/librarian/tools/get_table.rs:103`) keeps its dead refusals.
+- `ReplayedState.seeded_from_current_row` (`src/librarian/tools/state_at.rs:25`) is always empty, and `workspace_state_at` still emits `status_from_current_row`.
+- `DoctorScope::new` sets `cross_root_cites_edges: None` (`src/librarian/tools/doctor/scope.rs:189`).
+- `scope_fallback`: bug `2026-11-29-scope-fallback-is-always-false-in-find-context-workspace` is closed `fixed`; only tests that assert the key is absent name it.
 
 ## Found while executing E8-0 (2026-11-30)
 

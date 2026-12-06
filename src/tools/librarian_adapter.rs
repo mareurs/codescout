@@ -261,7 +261,7 @@ impl crate::tools::Tool for LibrarianAdapter {
     ///   has none today, so the gate runs it: it never holds without text to show.)
     ///
     /// Not widened to dry-run-by-default calls: an unforced `delete`/
-    /// `rekey_prefix`, an unconfirmed `librarian` `fix`. Holding those would buy a
+    /// `rekey_prefix`. Holding those would buy a
     /// stall and no protection.
     fn is_destructive(&self, input: &Value) -> bool {
         let action = input.get("action").and_then(Value::as_str);
@@ -436,7 +436,6 @@ impl LibrarianAdapter {
         });
 
         LibToolContext {
-            old_catalog_path: self.ctx.old_catalog_path.clone(),
             workspace,
             rules: Arc::clone(&self.ctx.rules),
             embedding: self.ctx.embedding.clone(),
@@ -2995,68 +2994,6 @@ mod tests {
         assert_eq!(
             a.relevant_guide_topic(&over),
             Some("progressive-disclosure")
-        );
-    }
-
-    /// A doctor result routes AWAY from `librarian`, so the `fix=` repair modes
-    /// must be documented on the schema — the surface a doctor caller receives.
-    ///
-    /// Both halves are asserted together because either alone is reassuring and
-    /// wrong. `d94dd53d` moved the six modes into a `serves: librarian.doctor`
-    /// guide section and shipped them unreachable: `relevant_guide_topic` picks
-    /// the topic from the RESULT's content via `names_tracker_path`, which scans
-    /// `path` inside `violations`, and a real scan names tracker files — measured
-    /// 2026-08-31, 128 of 138. So the section was never consulted. Restored in
-    /// `c7d66f94`.
-    ///
-    /// **Still true after the same day's fallthrough fix, for a narrower reason.**
-    /// `Tool::call_content` now falls through to the declaring topic when the
-    /// result-based one ships nothing, so § *doctor repairs* IS reachable — on a
-    /// later call. Not on the first tracker-path-naming call of a session, which
-    /// is precisely when a caller forms its first `fix=` call; and a served
-    /// section rides the response it should have informed, never precedes it
-    /// (`docs/issues/2026-08-31-served-guide-sections-arrive-after-the-call-they-inform.md`).
-    /// The schema is the only surface that beats both, which is why these modes
-    /// stay inline rather than moving back into the guide now that the guide can
-    /// reach them.
-    ///
-    /// The existing gate `every_observed_shape_of_a_declaring_topic_has_a_section`
-    /// could not catch this when it was written: it skips non-declaring topics, and
-    /// `tracker-conventions` declared no sections at all, so the routing destination was
-    /// invisible to it by construction. It sees the topic now that it declares, and since
-    /// 2026-10-17 it reads every pre-collapse census row (`artifact.*`, `artifact_augment`,
-    /// `artifact_event.*`, `artifact_refresh.*`) as the `doc.*` shape it became; before that it
-    /// checked only the `librarian.*` rows. A `SECTION_WAIVERS` reason carries each unserved
-    /// shape as a whole word (the bare `doc` shape included), so this test still owns the claim.
-    ///
-    /// Mutations that must kill this: move any mode's semantics out of the `fix`
-    /// description again; or make `names_tracker_path` ignore `violations[].path`,
-    /// which would silently re-point doctor at `librarian` and make the first
-    /// assertion false.
-    #[test]
-    fn doctor_results_route_away_from_librarian_so_fix_modes_stay_in_the_schema() {
-        use crate::librarian::tools::Tool as _;
-
-        // Shaped like a real doctor response: violations carrying tracker paths.
-        let doctor_result = json!({
-            "violations": [{ "check": "missing_file", "path": "docs/trackers/x.md" }]
-        });
-        assert!(
-            names_tracker_path(&doctor_result),
-            "this predicate is what sends a doctor result to `tracker-conventions` \
-             instead of `librarian`; if it stops firing, librarian.md's doctor \
-             sections become reachable and this test's premise is stale"
-        );
-
-        let schema = crate::librarian::tools::librarian::Librarian.input_schema();
-        let desc = schema["properties"]["fix"]["description"]
-            .as_str()
-            .expect("fix must carry a description");
-        assert!(
-            desc.contains("export_augmentations") && desc.contains("sidecar"),
-            "`export_augmentations` must be explained in the fix description, not only \
-             listed in the enum — the enum names the mode, the description is what says what \
-             it DOES, and a doctor caller reaches no guide that carries it: {desc}"
         );
     }
 

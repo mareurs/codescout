@@ -28,21 +28,19 @@ each one's coverage). `status` shows the progress rows of the checkout's vectors
 derived index from it, never the reverse. `create`, `update`, `move`, `delete`,
 `append_entry`, `event_create`, `link` and `rekey_prefix` edit files in the session's own checkout, and box writes go there too. On a checkout that has not committed the
 opt-in line each of these writes, `augment` included, is refused with the line to commit. The
-worktree rules and the `augment` refusal: see [Opted-in checkout](librarian.md#opted-in-checkout). No `doc` write makes an old-catalog row.
+worktree rules and the `augment` refusal: see [Opted-in checkout](librarian.md#opted-in-checkout).
 Every `doc` write on an opted-in checkout holds `.codescout/checkout.lock` for the
 whole call.
 
 ## Where state lives (and what is *not* in the repo)
 
 Each opted-in checkout's derived index and vectors sidecar sit under its `.codescout/`, are
-gitignored, and are rebuilt from the committed files. The old machine-local catalog,
-`librarian/catalog.db` under the platform data directory or wherever `LIBRARIAN_DB` points, is
-read by `librarian(action="doctor", fix="export_augmentations")`.
+gitignored, and are rebuilt from the committed files.
 
 | State | Source of truth | Rebuilt from disk? |
 |---|---|---|
 | Documents (frontmatter, body text, links, events) | the `.md` file | Yes: every read refreshes the derived index from the files |
-| Augmentation **shape** (`prompt`, `params_schema`, `entry_collection`, `append_mode`, `history_cap`) | the sidecar file under `docs/augmentations/`, declared by `expects_augmentation:` and authored by hand | Yes: every use reads the committed sidecar; `librarian(action="doctor", fix="export_augmentations")` writes a missing sidecar from an augmentation the old catalog on this machine still holds |
+| Augmentation **shape** (`prompt`, `params_schema`, `entry_collection`, `append_mode`, `history_cap`) | the sidecar file under `docs/augmentations/`, declared by `expects_augmentation:` and authored by hand | Yes: every use reads the committed sidecar |
 
 - `doc(action="augment")` writes nothing: the sidecar under `docs/augmentations/` is a file you
   write and commit, and `create` refuses `augment` for the same reason.
@@ -51,9 +49,10 @@ read by `librarian(action="doctor", fix="export_augmentations")`.
 - Relocate a file with `doc(action="move")`, a rename: its `expects_augmentation:` declaration
   goes with it.
 
-**Vectors have a cache of their own**, `vector-cache.db` beside the catalog: one file per
-user, shared by every repo, worktree and profile that uses that directory (`LIBRARIAN_DB`
-moves it too). A row is keyed by the exact title and text embedded, the model string, the
+**Vectors have a cache of their own**, `vector-cache.db` in the librarian data directory
+(`librarian/` in the platform's local data directory, or the directory of the file
+`LIBRARIAN_DB` names): one file per user, shared by every repo, worktree and profile that uses
+that directory. A row is keyed by the exact title and text embedded, the model string, the
 text budget and the text-format version; the same text under any other of these never hits.
 Two servers behind one model name share a key, so after the weights behind a name change,
 remove the cache as below and run `reembed=true` in each project.

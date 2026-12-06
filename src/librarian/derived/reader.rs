@@ -670,7 +670,7 @@ mod tests {
         assert_eq!(
             open_refusal_of(&fx),
             format!(
-                "{OPEN_PREFIX}.codescout/derived.db is not a new catalog: it is not a database, \
+                "{OPEN_PREFIX}.codescout/derived.db is not a derived index: it is not a database, \
                  or it holds another database's tables. Move it away, then run this again"
             )
         );
@@ -690,7 +690,7 @@ mod tests {
         assert_eq!(
             open_refusal_of(&fx),
             format!(
-                "{OPEN_PREFIX}.codescout/derived.db is not a new catalog: it is not a database, \
+                "{OPEN_PREFIX}.codescout/derived.db is not a derived index: it is not a database, \
                  or it holds another database's tables. Move it away, then run this again"
             )
         );

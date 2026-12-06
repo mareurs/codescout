@@ -33,8 +33,8 @@ use super::records::{
     Split,
 };
 use super::rewrite::rewrite_record_citations;
+use crate::librarian::augmentation_sidecar::declared_sidecar;
 use crate::librarian::augmentation_sidecar::rel_path_for;
-use crate::librarian::cutover::sidecars::declared_sidecar;
 use crate::librarian::frontmatter;
 use crate::librarian::identity::grammar::{extract, Reference};
 use crate::librarian::lifecycle::address::Address;

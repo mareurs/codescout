@@ -1351,10 +1351,7 @@ mod taxonomy_recipes {
             format!(
                 "{}: params recipe (entry_collection=\"{collection}\") targets `{}`, which {what} — on a \
              fresh clone no augmentation re-attaches, so append_entry refuses it. If the tracker is \
-             yours, commit its shape as a sidecar. `librarian(action=\"doctor\", \
-             fix=\"export_augmentations\")` has NO per-file scope: its dry run lists every un-exported \
-             tracker under the root, other sessions' included, so confirm it only if every file it \
-             lists is yours.",
+             yours, commit its shape as a sidecar.",
                 r.at(),
                 r.target
             )

@@ -127,9 +127,8 @@ const NAME_UNCONFIRMED: &str = "unconfirmed";
 /// Where the rules came from: the commit's own file, then the compiled-in defaults.
 const RULES_SOURCE: &str = "committed+builtin";
 
-/// `parse_note` of a document whose frontmatter did not parse. `pub(super)`: the shadow diff
-/// names the documents whose title the first-H1 rule changes by this note.
-pub(super) const PARSE_NOTE_FRONTMATTER_ERROR: &str = "frontmatter_error";
+/// `parse_note` of a document whose frontmatter did not parse.
+const PARSE_NOTE_FRONTMATTER_ERROR: &str = "frontmatter_error";
 
 /// The tables a build rewrites. `parse_cache` is not here: it caches parse products and is no
 /// part of the answer. The history tables (`history_meta`, `doc_history`) are not here either:
@@ -929,16 +928,6 @@ fn relation_rels(text: &str, spans: &[EventSpan]) -> BTreeMap<u32, String> {
         })
         .map(|(line, label)| (line, rel_of_label(&label)))
         .collect()
-}
-/// [`relation_rels`] of `text` over its own event sections: the `rel` the index gives each line of
-/// a relation paragraph. For a reader that judges a line of a document's text as the build does
-/// (the derived `link_scan`'s dead ids on a `**Rests on:**` paragraph, E4d t4m11).
-pub(crate) fn line_rels(text: &str) -> BTreeMap<u32, String> {
-    let spans: Vec<EventSpan> = parse_event_sections_spanned(text)
-        .iter()
-        .map(|(_, span)| *span)
-        .collect();
-    relation_rels(text, &spans)
 }
 
 /// The row of one event section. The source and the payload are stored as `serde_json::to_string`
@@ -2612,8 +2601,8 @@ mod tests {
         );
     }
 
-    // A `**Cites:**` line that the cutover writes as the last line of an entry is a `cites` edge
-    // whose line lies inside that entry's section (E7a R4).
+    // A `**Cites:**` line written as the last line of an entry is a `cites` edge whose line lies
+    // inside that entry's section (E7a R4).
     #[test]
     fn a_cites_line_at_the_end_of_an_entry_is_a_cites_edge_inside_its_span() {
         let a = "# A\n\n## R-1 \u{2014} one\n\nbody\n\n**Cites:** [[b]]\n\n## R-2 \u{2014} two\n\nbody\n";
@@ -4415,7 +4404,7 @@ mod tests {
     }
 
     /// A measurement, not a regression test: the derived index of THIS checkout's HEAD, built
-    /// through the entry points `derive-shadow` uses and printed with every count. Run it with
+    /// through `BuildInput::from_commit` and `build_full` and printed with every count. Run it with
     /// `cargo test --lib derived_index_of_this_repo -- --ignored --nocapture`.
     #[test]
     #[ignore = "a measurement of this repository's HEAD: run with --ignored --nocapture"]

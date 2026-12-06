@@ -5,14 +5,12 @@ pub(crate) mod advertised;
 pub use adapter::try_build_runtime_with;
 
 pub mod classify;
-pub mod cutover;
+pub(crate) mod code_refs;
 pub mod filter;
 pub mod requirements;
 
 pub mod frontmatter;
 pub mod ids;
-#[cfg(test)]
-pub(crate) mod old_fixture;
 pub mod statements;
 pub mod util;
 
@@ -61,7 +59,8 @@ use anyhow::Result;
 pub struct LibrarianEnv {
     /// `LIBRARIAN_WORKSPACE` — path to workspace.toml. `None` → the default config path.
     pub workspace: Option<std::path::PathBuf>,
-    /// `LIBRARIAN_DB` — catalog path. `None` → the platform data-local default.
+    /// `LIBRARIAN_DB` — a file path whose directory holds the vector cache. `None` → the platform
+    /// data-local default.
     pub db: Option<std::path::PathBuf>,
     /// `LIBRARIAN_EMBED_MODEL`, falling back to the resolved `CODESCOUT_EMBEDDING_MODEL`
     /// family when unset — absent from BOTH disables the embedding service entirely.
@@ -120,14 +119,10 @@ fn parse_embed_concurrency(raw: Option<&str>) -> Option<usize> {
 
 /// Where the machine keeps its librarian files.
 ///
-/// The catalog is whatever `LIBRARIAN_DB` names, or `catalog.db` in the data directory. The
-/// vector cache is named by the machine, never by a catalog that a caller opens: it is
-/// `vector-cache.db` in the directory of `LIBRARIAN_DB` when that has a parent, else in the
-/// data directory.
+/// The vector cache is `vector-cache.db` in the directory of `LIBRARIAN_DB` when that has a
+/// parent, else in the data directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MachinePaths {
-    /// The catalog file.
-    pub catalog: std::path::PathBuf,
     /// The vector cache file.
     pub vector_cache: std::path::PathBuf,
 }
@@ -148,10 +143,6 @@ pub(crate) fn machine_paths(
             .join("librarian"),
     };
     MachinePaths {
-        catalog: match db {
-            Some(db) => db.to_path_buf(),
-            None => dir.join("catalog.db"),
-        },
         vector_cache: dir.join(vector_cache::VECTOR_CACHE_FILE),
     }
 }
@@ -199,7 +190,7 @@ impl LibrarianEnv {
             init_default_workspace: true,
         }
     }
-    /// The machine's catalog and vector cache paths for this environment.
+    /// The machine's vector cache path for this environment.
     pub fn machine_paths(&self) -> MachinePaths {
         machine_paths(self.db.as_deref(), dirs::data_local_dir())
     }
@@ -314,42 +305,25 @@ mod librarian_env_tests {
         assert!(LibrarianEnv::from_env().init_default_workspace);
         assert!(!LibrarianEnv::default().init_default_workspace);
     }
-    // mutation: take the cache from the data dir even when `db` has a parent; drop the `/tmp` fallback;
-    // make the catalog always `<dir>/catalog.db`.
+    // mutation: take the cache from the data dir even when `db` has a parent; drop the `/tmp` fallback.
     #[test]
     fn the_vector_cache_lives_in_the_machine_directory_whatever_catalog_path_is_named() {
         let p = machine_paths(
             Some(Path::new("/m/lib/catalog.db")),
             Some(PathBuf::from("/d")),
         );
-        assert_eq!(
-            (p.catalog, p.vector_cache),
-            (
-                PathBuf::from("/m/lib/catalog.db"),
-                PathBuf::from("/m/lib/vector-cache.db")
-            )
-        );
+        assert_eq!(p.vector_cache, PathBuf::from("/m/lib/vector-cache.db"));
         let p = machine_paths(None, Some(PathBuf::from("/d")));
         assert_eq!(
-            (p.catalog, p.vector_cache),
-            (
-                PathBuf::from("/d/librarian/catalog.db"),
-                PathBuf::from("/d/librarian/vector-cache.db")
-            )
+            p.vector_cache,
+            PathBuf::from("/d/librarian/vector-cache.db")
         );
-        // A `LIBRARIAN_DB` with another file name is the catalog as given, never
-        // `<dir>/catalog.db`: the export reads this path.
+        // A `LIBRARIAN_DB` with another file name: the cache is beside it all the same.
         let p = machine_paths(
             Some(Path::new("/m/lib/other.db")),
             Some(PathBuf::from("/d")),
         );
-        assert_eq!(
-            (p.catalog, p.vector_cache),
-            (
-                PathBuf::from("/m/lib/other.db"),
-                PathBuf::from("/m/lib/vector-cache.db")
-            )
-        );
+        assert_eq!(p.vector_cache, PathBuf::from("/m/lib/vector-cache.db"));
         assert_eq!(
             machine_paths(None, None).vector_cache,
             PathBuf::from("/tmp/librarian/vector-cache.db")
@@ -503,8 +477,6 @@ pub async fn build_tool_context_with(
     rules.extend(classify::default_rules()?);
 
     Ok(tools::ToolContext {
-        // Nothing opens it here: `doctor fix=export_augmentations` reads it per call.
-        old_catalog_path: paths.catalog,
         workspace,
         rules: std::sync::Arc::new(rules),
         embedding,
@@ -715,7 +687,8 @@ path = "/tmp/proj-b"
     }
 
     /// A server start opens no catalog (E8-4 Ruling C): building the context on a machine whose
-    /// catalog path holds no file leaves none there, and none of the files SQLite puts beside one.
+    /// `LIBRARIAN_DB` names a path that holds no file leaves none there, and none of the files
+    /// SQLite puts beside one.
     #[tokio::test]
     async fn a_server_start_creates_no_catalog_file() {
         let tmp = tempfile::TempDir::new().unwrap();
@@ -728,16 +701,11 @@ path = "/tmp/proj-b"
             cwd: Some(tmp.path().to_path_buf()),
             ..Default::default()
         };
-        assert_eq!(env.machine_paths().catalog, catalog);
 
-        let ctx = build_tool_context_with(crate::lsp::LspManager::new_arc(), &env)
+        let _ctx = build_tool_context_with(crate::lsp::LspManager::new_arc(), &env)
             .await
             .expect("an empty workspace file is a valid workspace");
 
-        assert_eq!(
-            ctx.old_catalog_path, catalog,
-            "the export still knows where to look"
-        );
         for path in [
             catalog.clone(),
             catalog.with_extension("db-wal"),
@@ -788,7 +756,6 @@ path = "/tmp/proj-b"
             .await
             .expect("an empty workspace file is a valid workspace");
 
-        assert_eq!(ctx.old_catalog_path, catalog);
         assert_eq!(
             std::fs::read(&catalog).unwrap(),
             bytes,
@@ -803,7 +770,8 @@ path = "/tmp/proj-b"
         }
         drop(ctx);
     }
-    // mutation: open `paths.catalog` in `build_tool_context_with` and keep the connection (as the
+    // mutation: open the file `LIBRARIAN_DB` names (`env.db`) in `build_tool_context_with` and keep
+    // the connection (as the
     // context's old `Catalog` did) -> `catalog.db-shm` exists while the context lives.
 
     #[test]

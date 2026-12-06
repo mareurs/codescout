@@ -6654,7 +6654,7 @@ mod tests {
     /// measured audit keeps has its own guard: `augment_schema_does_not_restate_the_merge_rule_per_field`
     /// and `injected_workspace_description_keeps_the_routing_clause`.
     // cap-class: NOT_A_CAP — test-only ratchet on the advertised tool surface; it bounds no runtime path
-    const TOOL_SURFACE_CHAR_BUDGET: usize = 41_567;
+    const TOOL_SURFACE_CHAR_BUDGET: usize = 40_993;
 
     #[tokio::test]
     async fn tool_surface_under_budget() {
@@ -13270,9 +13270,10 @@ mod tests {
         // structurally cannot reach, and the half that stops the read sets above
         // from reading as "these actions never write".
         //
-        // The polarities are not all the same: link_scan and doctor READ unless a
-        // flag says otherwise, and legibility_scan and audit_doc_refs never write (an explicit
-        // write=true or emit_tracker=true is no write). Copying one
+        // The polarities are not all the same: link_scan READS unless a flag says
+        // otherwise, and legibility_scan, audit_doc_refs and doctor never write (an explicit
+        // write=true or emit_tracker=true is no write, and a doctor `fix` is refused before
+        // anything is read). Copying one
         // arm's polarity onto another inverts a guard silently, so each is pinned
         // in both directions rather than by family.
         if server.tools.iter().any(|t| t.name() == "librarian") {
@@ -13285,14 +13286,11 @@ mod tests {
             assert!(!w(json!({"action": "legibility_scan", "write": true})));
             assert!(!w(json!({"action": "link_scan"})));
             assert!(w(json!({"action": "link_scan", "write": true})));
-            // doctor guards on `fix` ALONE, dry run included — the guard has to
-            // cover the run that decides whether to write, not only the one that
-            // does.
+            // A doctor `fix` is a refusal, not a write: classified as one, a read-only
+            // activation would answer it with "File writes are disabled" instead of the
+            // refusal that names the remedy.
             assert!(!w(json!({"action": "doctor"})));
-            assert!(w(
-                json!({"action": "doctor", "fix": "export_augmentations"})
-            ));
-            assert!(w(
+            assert!(!w(
                 json!({"action": "doctor", "fix": "export_augmentations", "confirm": true})
             ));
         }
@@ -14611,8 +14609,10 @@ mod guide_hint_tests {
         // The discriminator: both sections must really have been delivered, or the total
         // prices some other shape.
         assert!(
-            blocks.iter().any(|b| b.contains("doctor repairs")),
-            "doctor must draw its repairs section, or this fixture prices another shape"
+            blocks
+                .iter()
+                .any(|b| b.contains("doctor — the report's scope")),
+            "doctor must draw its report-scope section, or this fixture prices another shape"
         );
         assert!(
             blocks

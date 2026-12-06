@@ -18,6 +18,8 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+use crate::librarian::frontmatter;
+
 /// Bump when a field's MEANING changes, never merely when one is added — every field
 /// carries `#[serde(default)]` precisely so an older sidecar keeps parsing.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -58,39 +60,24 @@ pub struct AugmentationSidecar {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_cap: Option<i64>,
     /// The repo-relative path of the document that holds this sidecar, `/`-joined. Not part of the
-    /// shape: an old catalog row has no such column, so its projection leaves it `None` and the
-    /// writer that knows the document sets it. [`rel_path_for`] is not injective, so two documents can
-    /// map to one file, and this is how the next writer tells whose file it meets (see
-    /// [`refuse_foreign_owner`]). A file written before the field existed has none.
+    /// shape: [`rel_path_for`] is not injective, so two documents can map to one file, and this
+    /// names whose file it is. A rewrite keeps it. A file written before the field existed has
+    /// none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
 }
 
-/// Where an artifact's sidecar lives by default.
-///
-/// Derived from the artifact's whole repo-relative path with separators flattened to `-`,
-/// NOT from its file stem. A stem is not unique: `docs/research/README.md` is a real
-/// augmented artifact in this repo, and any second augmented `README.md` would have shared
-/// its sidecar — the second export silently overwriting the first's shape, then both
-/// artifacts restoring to it. That is the data-loss class this whole mechanism exists to
-/// prevent, and it was visible only in the export's dry run, never in the code.
-///
-/// Keyed on path rather than on the 16-hex artifact id because the id is `sha256(abs_path)`
-/// and is re-minted by every `doc(action="move")` — archiving is the most common thing
-/// that happens to these files. A move re-derives this name too, but the declaration lives
-/// in frontmatter and travels with the file, so the pair cannot drift apart.
-pub fn path_for(repo_root: &Path, artifact_abs_path: &Path) -> PathBuf {
-    repo_root.join(rel_path_for(repo_root, artifact_abs_path))
-}
-
-/// The repo-relative form written into the artifact's `expects_augmentation:` declaration.
+/// The default sidecar path of an artifact, repo-relative: the form an `expects_augmentation:`
+/// declaration names.
 ///
 /// `docs/trackers/tool-usage-patterns.md` -> `docs/augmentations/docs-trackers-tool-usage-patterns.yaml`.
-/// Verbose, and deliberately so: it is reversible by eye. It is NOT injective: components are
-/// joined with `-`, which is valid inside a component too, so `docs/a-b.md` and `docs/a/b.md`
-/// give one name. A writer must therefore refuse a second document that maps to a path another
-/// one holds (`doctor`'s sidecar export and the cutover planner do). An artifact outside the repo
-/// root (which should not happen, but the catalog spans machines) falls back to the file name alone.
+/// Derived from the artifact's whole repo-relative path with separators flattened to `-`, not from
+/// its file stem: a stem is not unique (`docs/research/README.md` is an augmented artifact in this
+/// repo, and a second augmented `README.md` would share its sidecar). Verbose, and deliberately
+/// so: it is reversible by eye. It is still NOT injective: components are joined with `-`, which is
+/// valid inside a component too, so `docs/a-b.md` and `docs/a/b.md` give one name. The name alone
+/// is therefore no proof of ownership; the document's own declaration is (`retired_sidecar` in
+/// `tracker_migration`). An artifact path outside `repo_root` falls back to the path as given.
 pub fn rel_path_for(repo_root: &Path, artifact_abs_path: &Path) -> String {
     let rel = artifact_abs_path
         .strip_prefix(repo_root)
@@ -107,49 +94,6 @@ pub fn rel_path_for(repo_root: &Path, artifact_abs_path: &Path) -> String {
         stem
     };
     format!("{SIDECAR_DIR}/{stem}.yaml")
-}
-
-/// The owner a sidecar records for `artifact_abs`: its path relative to `repo_root`, joined with
-/// `/` on every platform. A path outside the root is kept whole, as [`rel_path_for`] keeps it.
-pub fn owner_for(repo_root: &Path, artifact_abs: &Path) -> String {
-    artifact_abs
-        .strip_prefix(repo_root)
-        .unwrap_or(artifact_abs)
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
-/// Refuse to replace a sidecar that another document holds.
-///
-/// [`rel_path_for`] is not injective, so `docs/a-b.md` and `docs/a/b.md` map to one file. The file
-/// records its [`AugmentationSidecar::owner`]; a writer for `owner` calls this before it writes. The
-/// refusal needs all three: the file exists and parses, it names an owner other than `owner`, and
-/// that owner's file still exists under `repo_root`. Each other case returns `Ok`:
-/// - no file, or a file that does not parse (the write replaces it, as before);
-/// - no owner, a file written before the field existed (it cannot be told from `owner`'s own);
-/// - an owner whose file is gone, because a path outlives nothing: a document that moved leaves its
-///   old path empty, and its sidecar must follow it.
-pub fn refuse_foreign_owner(repo_root: &Path, sidecar_abs: &Path, owner: &str) -> Result<()> {
-    let Ok(existing) = read(sidecar_abs) else {
-        return Ok(());
-    };
-    let Some(held_by) = existing.owner else {
-        return Ok(());
-    };
-    if held_by == owner || !repo_root.join(&held_by).is_file() {
-        return Ok(());
-    }
-    let sidecar = sidecar_abs
-        .strip_prefix(repo_root)
-        .unwrap_or(sidecar_abs)
-        .display();
-    anyhow::bail!(
-        "its sidecar path {sidecar} is already the sidecar of {held_by}, which still exists: the \
-         name joins the components of a path with `-`, so the two documents share one file; \
-         nothing was written or stamped for this one"
-    )
 }
 
 /// Read a sidecar. A malformed file is an ERROR, not a silent `None`.
@@ -232,36 +176,10 @@ pub fn read_in(root: &Path, rel: &str) -> Result<AugmentationSidecar> {
     )
 }
 
-/// The YAML text of a sidecar: what [`write`] puts on disk.
+/// The YAML text of a sidecar: what `doc(rekey_prefix)` writes to the sidecar file and [`read`]
+/// parses back.
 pub fn render(sidecar: &AugmentationSidecar) -> Result<String> {
     serde_yml::to_string(sidecar).context("serializing augmentation sidecar")
-}
-
-/// `content` with its `expects_augmentation:` frontmatter key set to `sidecar_rel`, the body byte
-/// for byte. The block is re-serialised by `frontmatter::write` (first-class fields first, extras
-/// after, comments dropped), as `doctor fix=export_augmentations` does. An error when `content` has
-/// no frontmatter block or one that does not parse.
-pub(crate) fn declaration_stamped(content: &str, sidecar_rel: &str) -> Result<String> {
-    let (fm, body) = crate::librarian::frontmatter::parse(content)?;
-    let mut fm = fm.ok_or_else(|| anyhow::anyhow!("no frontmatter block"))?;
-    fm.extra.insert(
-        "expects_augmentation".to_string(),
-        serde_json::Value::String(sidecar_rel.to_string()),
-    );
-    Ok(crate::librarian::frontmatter::write(&fm, body))
-}
-
-pub fn write(path: &Path, sidecar: &AugmentationSidecar) -> Result<()> {
-    // A sidecar is a committed file at a repo-relative path, so a repository can ship a link
-    // there; `write_catalogued_file` refuses it rather than following it.
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("creating {}", parent.display()))?;
-    }
-    let yaml = render(sidecar)?;
-    crate::librarian::util::write_catalogued_file(&[], path, yaml)
-        .with_context(|| format!("writing {}", path.display()))?;
-    Ok(())
 }
 
 /// What an artifact's `expects_augmentation:` frontmatter value actually says.
@@ -322,6 +240,16 @@ pub(crate) fn parse_declaration(v: &serde_json::Value) -> Declaration {
     }
 }
 
+/// The sidecar path the frontmatter of `doc_text` declares (`expects_augmentation: <path>.yaml`).
+pub(crate) fn declared_sidecar(doc_text: &str) -> Option<String> {
+    let (fm, _) = frontmatter::parse(doc_text).ok()?;
+    let value = fm?.extra.get("expects_augmentation").cloned()?;
+    match parse_declaration(&value) {
+        Declaration::Declared { sidecar } => sidecar,
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -337,41 +265,6 @@ mod tests {
             history_cap: Some(20),
             owner: None,
         }
-    }
-    /// `render` is the one place a sidecar becomes text: the bytes `write` puts on disk are the
-    /// bytes `render` returns, so the cutover plans a sidecar as a live export would write it.
-    #[test]
-    fn render_is_what_write_puts_on_disk() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = dir.path().join("x.yaml");
-        let sidecar = sidecar();
-        write(&p, &sidecar).unwrap();
-        let rendered = render(&sidecar).unwrap();
-        assert_eq!(std::fs::read_to_string(&p).unwrap(), rendered);
-        assert!(rendered.contains("prompt:"), "{rendered}");
-    }
-
-    /// The stamp is `frontmatter::parse` then `frontmatter::write`: the parsed block equals the
-    /// input's plus the key, and the body is untouched. The block's text is re-serialised, so the
-    /// assertion is on the parse, never on bytes of the block.
-    #[test]
-    fn declaration_stamped_parses_to_the_same_frontmatter_plus_the_key() {
-        let content = "---\n# a comment\nkind: tracker\nstatus: open\nentry_prefix: F\n\
-                       entry_high_water_F: 3\n---\n\n# Body\n\n```\n---\nnot: frontmatter\n---\n```\n\n\n";
-        let stamped = declaration_stamped(content, "docs/augmentations/docs-a.yaml").unwrap();
-        let (before, body_before) = crate::librarian::frontmatter::parse(content).unwrap();
-        let (after, body_after) = crate::librarian::frontmatter::parse(&stamped).unwrap();
-        let mut want = before.unwrap();
-        want.extra.insert(
-            "expects_augmentation".to_owned(),
-            serde_json::Value::String("docs/augmentations/docs-a.yaml".to_owned()),
-        );
-        assert_eq!(after.unwrap(), want);
-        assert_eq!(body_after, body_before, "the body is byte for byte");
-        assert!(stamped.ends_with(body_before));
-        // No block, or one that does not parse: an error, never a document with a second block.
-        assert!(declaration_stamped("# no frontmatter\n", "x.yaml").is_err());
-        assert!(declaration_stamped("---\nkind: [unclosed\n---\n\nbody\n", "x.yaml").is_err());
     }
 
     /// A sidecar written while `render_template` was a field still parses: the key is an unknown
@@ -393,45 +286,15 @@ mod tests {
         assert!(!rendered.contains("render_template"), "{rendered}");
     }
 
+    /// The text [`render`] gives is the file [`read`] parses back to the same sidecar, every
+    /// shape field included: `doc(rekey_prefix)` writes a sidecar as that text.
     #[test]
     fn round_trips_every_shape_field() {
         let s = sidecar();
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("x.yaml");
-        write(&p, &s).unwrap();
+        std::fs::write(&p, render(&s).unwrap()).unwrap();
         assert_eq!(read(&p).unwrap(), s);
-    }
-
-    // ---- a sidecar that is a link is never written through ---------------------------------
-    //
-    // A sidecar is a COMMITTED file at a repo-relative path (`docs/augmentations/*.yaml`), so a
-    // repository can ship a link there and `fs::write` follows it. Victims live in a separate
-    // `TempDir` held by the caller.
-
-    #[cfg(unix)]
-    #[test]
-    fn write_refuses_a_link_to_an_existing_file_and_a_dangling_one() {
-        let outside = tempfile::tempdir().unwrap();
-        let victim = outside.path().join("victim.yaml");
-        std::fs::write(&victim, "VICTIM\n").unwrap();
-        let never = outside.path().join("never-created.yaml");
-        let dir = tempfile::tempdir().unwrap();
-        let to_existing = dir.path().join("a.yaml");
-        let to_missing = dir.path().join("b.yaml");
-        std::os::unix::fs::symlink(&victim, &to_existing).unwrap();
-        std::os::unix::fs::symlink(&never, &to_missing).unwrap();
-        let s = sidecar();
-
-        let e1 = write(&to_existing, &s).expect_err("a link to an existing file is refused");
-        let e2 = write(&to_missing, &s).expect_err("a dangling link is refused");
-
-        assert!(format!("{e1:#}").contains("symbolic link"), "{e1:#}");
-        assert!(format!("{e2:#}").contains("symbolic link"), "{e2:#}");
-        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "VICTIM\n");
-        assert!(
-            !never.exists(),
-            "a dangling link must not have its target created"
-        );
     }
 
     /// The load-bearing exclusion. `params` is live state; committing it would recreate the
@@ -443,11 +306,7 @@ mod tests {
     /// the YAML for a top-level key named exactly `params` answers the question.
     #[test]
     fn a_written_sidecar_carries_no_params_key() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = dir.path().join("x.yaml");
-        write(&p, &sidecar()).unwrap();
-
-        let raw = std::fs::read_to_string(&p).unwrap();
+        let raw = render(&sidecar()).unwrap();
         let parsed: serde_json::Value = serde_yml::from_str(&raw).unwrap();
         let keys: Vec<&str> = parsed
             .as_object()
@@ -515,15 +374,6 @@ mod tests {
             ),
             "docs/augmentations/docs-trackers-tool-usage-patterns.yaml"
         );
-        assert_eq!(
-            path_for(
-                root,
-                Path::new("/repo/docs/trackers/tool-usage-patterns.md")
-            ),
-            Path::new("/repo/docs/augmentations/docs-trackers-tool-usage-patterns.yaml"),
-            "path_for and rel_path_for must agree — the export writes one and stamps the \
-             other, so a disagreement writes a file nothing can find"
-        );
 
         // Same stem, different directories: the collision that motivated this.
         let a = rel_path_for(root, Path::new("/repo/docs/research/README.md"));
@@ -532,21 +382,20 @@ mod tests {
         assert_eq!(a, "docs/augmentations/docs-research-README.yaml");
     }
 
-    /// Every sidecar this repo ships must parse through the same deserializer the restore
-    /// path uses. The tests above round-trip a *synthetic* sidecar; this one is the corpus.
+    /// Every sidecar this repo ships must parse through the same deserializer the readers
+    /// use. The tests above round-trip a *synthetic* sidecar; this one is the corpus.
     ///
-    /// The export writes these files, so it is not the export this guards against — it is a
-    /// HAND edit. A prompt reflowed, a schema pasted in, a `params:` block added by someone
-    /// who reasonably assumed params belong in a file named after the augmentation. Each
-    /// leaves a file that still looks right and re-attaches wrong or not at all — and the
-    /// machine that finds out is the one whose catalog no longer holds the original.
+    /// A sidecar is authored and edited by hand, and a hand edit is what this guards against. A
+    /// prompt reflowed, a schema pasted in, a `params:` block added by someone who reasonably
+    /// assumed params belong in a file named after the augmentation. Each leaves a file that
+    /// still looks right and attaches wrong or not at all.
     #[test]
     fn every_committed_sidecar_parses_and_carries_no_params() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(SIDECAR_DIR);
         assert!(
             dir.is_dir(),
-            "{} is missing — the committed sidecars ARE the recovery path for a catalog \
-             that has lost its augmentations; an empty corpus is a silent pass here",
+            "{} is missing — the committed sidecars are the only home of an augmentation's \
+             shape; an empty corpus is a silent pass here",
             dir.display()
         );
 
@@ -583,5 +432,23 @@ mod tests {
             seen > 0,
             "docs/augmentations/ exists but holds no .yaml files"
         );
+    }
+
+    #[test]
+    fn a_declared_sidecar_path_is_read_from_the_frontmatter() {
+        let doc = |declaration: &str| format!("---\nkind: tracker\n{declaration}\n---\n\n# T\n");
+        assert_eq!(
+            declared_sidecar(&doc("expects_augmentation: docs/augmentations/x.yaml")).as_deref(),
+            Some("docs/augmentations/x.yaml")
+        );
+        for none in [
+            "expects_augmentation: true",
+            "expects_augmentation: no",
+            "status: open",
+        ] {
+            assert_eq!(declared_sidecar(&doc(none)), None, "{none}");
+        }
+        assert_eq!(declared_sidecar("# T\n"), None);
+        assert_eq!(declared_sidecar("---\nkind: [unclosed\n---\n"), None);
     }
 }

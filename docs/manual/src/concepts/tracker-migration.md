@@ -52,8 +52,6 @@ A second run with the same mapping writes nothing and says `already applied`.
 |---|---|
 | `<mapping>` | The mapping file. A relative path starts at the working directory. It can contain `..`. |
 | `--project` | The project directory. Default: the working directory. |
-| `--old-root <path>` | Also read old catalog rows under this absolute checkout path. Repeat for multiple spellings. |
-| `--no-old-catalog` | This repository never had an old catalog. Skips the catalog-facts check when this machine has none. |
 | `--json` | Print the result as one JSON object. |
 
 ### `check`
@@ -169,24 +167,6 @@ With `--json`, a refusal prints `{"refused": [...]}`, one string per reason. A c
 that could not run prints `{"ran": false, "reason": "..."}`. A `check` that ran prints
 `{"clean": ..., "blocking": [...], "shortened": [...], "review": {...}}`.
 
-## When `apply` refuses on the old catalog
-
-`apply` runs the cutover planner to find catalog facts that still need to be written into
-its sources. If the catalog spells the checkout root differently, pass the same repeatable
-`--old-root <absolute path>` values to `cutover` and `trackers apply`. Use `--no-old-catalog`
-only when the repository has no old catalog rows.
-
-Run `cutover export` and commit its result while the flat tracker is still in `HEAD`.
-Once the tracker is deleted, cutover has no source document for its old params rows.
-For a tracker already deleted, recover the source in a checkout of a commit that still
-contains it and review the recovered rows against the migrated collection.
-
-The planner reads a WAL catalog with a WAL file through a consistent SQLite snapshot,
-including committed transactions still in the WAL. With no side files it uses a read-only
-immutable open and refuses if the catalog changes during the read. For side files the
-planner cannot safely snapshot, preserve the catalog and its side files together and follow
-the reported recovery step on a copy.
-
 `check` gives the refusal shape in three cases only:
 
 - the mapping file does not parse;
@@ -196,9 +176,9 @@ the reported recovery step on a copy.
 Any other mapping or plan problem that `apply` refuses is a blocking line of `check`.
 `check` then prints `"clean": false` and exits with code 1.
 
-`check` does not test four preconditions of `apply`: readers in `code_mentions`, catalog
-facts, uncommitted changes, and a shallow clone. A clean `check` does not show that
-`apply` would run.
+`check` does not test three preconditions of `apply`: readers in `code_mentions`,
+uncommitted changes, and a shallow clone. A clean `check` does not show that `apply` would
+run.
 
 ## Late records
 

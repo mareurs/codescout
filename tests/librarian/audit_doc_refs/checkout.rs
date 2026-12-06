@@ -85,8 +85,6 @@ pub fn empty_checkout() -> (tempfile::TempDir, PathBuf) {
 pub fn checkout_ctx(root: PathBuf, name: &str) -> ToolContext {
     ToolContext {
         lsp: codescout::lsp::MockLspProvider::with_client(codescout::lsp::MockLspClient::default()),
-        // A path in a temporary directory removed at once: no old catalog lies there.
-        old_catalog_path: tempfile::tempdir().unwrap().path().join("catalog.db"),
         workspace: Arc::new(WorkspaceConfig {
             roots: vec![Root {
                 name: name.into(),
