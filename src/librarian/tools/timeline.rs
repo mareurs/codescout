@@ -273,16 +273,25 @@ mod derived_tests {
             event("n", "note", 2),
         ]);
 
-        let only = |kinds: Value| json!({"id": "notes", "kinds": kinds});
-        assert_eq!(ids(&listed(&ctx, only(json!(["note"]))).await), ["n", "p"]);
-        assert_eq!(ids(&listed(&ctx, only(json!(["decision"]))).await), ["c"]);
+        let with_kinds = |kinds: Value| json!({"id": "notes", "kinds": kinds});
         assert_eq!(
-            ids(&listed(&ctx, only(json!(["decision", "note"]))).await),
+            ids(&listed(&ctx, with_kinds(json!(["note"]))).await),
+            ["n", "p"]
+        );
+        assert_eq!(
+            ids(&listed(&ctx, with_kinds(json!(["decision"]))).await),
+            ["c"]
+        );
+        assert_eq!(
+            ids(&listed(&ctx, with_kinds(json!(["decision", "note"]))).await),
             ["n", "c", "p"]
         );
-        let none = listed(&ctx, only(json!(["bogus"]))).await;
-        assert!(ids(&none).is_empty(), "{none}");
-        assert_eq!(none["count"], 0, "{none}");
+        // An unknown kind, and a proper prefix of a real one, match nothing.
+        for kind in ["bogus", "not"] {
+            let none = listed(&ctx, with_kinds(json!([kind]))).await;
+            assert!(ids(&none).is_empty(), "{kind}: {none}");
+            assert_eq!(none["count"], 0, "{kind}: {none}");
+        }
     }
 
     // mutation: apply `since` after the page is cut (the old order): the first call below would
