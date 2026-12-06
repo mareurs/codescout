@@ -274,6 +274,10 @@ struct Line {
     status_since: NaiveDate,
     path: String,
     state: State,
+    /// Local keys cited on `**Rests on:**` lines (decisions only; empty for other kinds).
+    rests_on: Vec<String>,
+    /// Local keys cited on `**Supersedes:**` lines (decisions only; empty for other kinds).
+    supersedes: Vec<String>,
     /// Facts that are not reasons: a supersession written whose target is still in force.
     notes: Vec<String>,
 }
@@ -331,19 +335,38 @@ fn reports(
                 .held
                 .iter()
                 .filter(|h| judge::in_force(h.meta))
-                .map(|h| Line {
-                    key: h.doc.key.to_string(),
-                    kind: h.meta.entry_kind.clone(),
-                    status: h.meta.status.clone(),
-                    title: h.meta.title.clone(),
-                    created: h.meta.created,
-                    status_since: h.meta.status_since,
-                    path: h.doc.rel_path.clone(),
-                    state: judge_held(set, h, hash),
-                    notes: live_supersessions(set, h)
-                        .iter()
-                        .map(|old| format!("supersedes [[{old}]], which is still in force"))
-                        .collect(),
+                .map(|h| {
+                    let is_decision = h.meta.entry_kind == load::DECISION_KIND;
+                    Line {
+                        key: h.doc.key.to_string(),
+                        kind: h.meta.entry_kind.clone(),
+                        status: h.meta.status.clone(),
+                        title: h.meta.title.clone(),
+                        created: h.meta.created,
+                        status_since: h.meta.status_since,
+                        path: h.doc.rel_path.clone(),
+                        state: judge_held(set, h, hash),
+                        rests_on: if is_decision {
+                            judge::rests_on(h.doc)
+                                .into_iter()
+                                .map(|k| k.to_string())
+                                .collect()
+                        } else {
+                            Vec::new()
+                        },
+                        supersedes: if is_decision {
+                            judge::supersedes(h.doc)
+                                .into_iter()
+                                .map(|k| k.to_string())
+                                .collect()
+                        } else {
+                            Vec::new()
+                        },
+                        notes: live_supersessions(set, h)
+                            .iter()
+                            .map(|old| format!("supersedes [[{old}]], which is still in force"))
+                            .collect(),
+                    }
                 })
                 .collect();
             BoxReport {
@@ -468,8 +491,8 @@ fn reason_json(reason: &Reason) -> Value {
 
 /// The JSON of `decisions` without `--at`: `{"schema_version", "shown", "verb", "at": null, "boxes": [{"key", "dir",
 /// "in_force", "suspect", "hidden", "decisions": [{"key", "kind", "status", "title", "created",
-/// "status_since", "path", "state", "reasons", "notes"}]}]}`. `state` is `fresh`, `unanchored` or
-/// `suspect`; `reasons` is empty unless it is `suspect`.
+/// "status_since", "path", "state", "reasons", "rests_on", "supersedes", "notes"}]}]}`. `state` is
+/// `fresh`, `unanchored` or `suspect`; `reasons` is empty unless it is `suspect`.
 fn decisions_json(boxes: &[BoxReport]) -> Value {
     let boxes: Vec<Value> = boxes
         .iter()
@@ -492,6 +515,8 @@ fn decisions_json(boxes: &[BoxReport]) -> Value {
                         "path": l.path,
                         "state": state_word(&l.state),
                         "reasons": reasons,
+                        "rests_on": l.rests_on,
+                        "supersedes": l.supersedes,
                         "notes": l.notes,
                     })
                 })
@@ -1860,9 +1885,11 @@ mod tests {
                     "notes",
                     "path",
                     "reasons",
+                    "rests_on",
                     "state",
                     "status",
                     "status_since",
+                    "supersedes",
                     "title"
                 ],
                 "{ON_CHANGE}"
@@ -1961,6 +1988,73 @@ mod tests {
         for (item, expected) in items.iter().zip(per_kind) {
             assert_eq!(keys_of(item), expected, "{ON_CHANGE}: {item}");
         }
+    }
+
+    #[test]
+    fn decisions_json_carries_rests_on_and_supersedes_for_decisions_and_empty_for_laws() {
+        let docs = set(&[
+            (
+                path("s", "2026-11-01-base"),
+                decision("Base", "open", "2026-11-01", "", ""),
+            ),
+            (
+                path("s", "2026-11-01-old"),
+                decision(
+                    "Old",
+                    "superseded",
+                    "2026-11-01",
+                    "closed: 2026-11-05\n",
+                    "",
+                ),
+            ),
+            (
+                path("s", "2026-11-05-cur"),
+                decision(
+                    "Cur",
+                    "open",
+                    "2026-11-05",
+                    "",
+                    "**Rests on:** [[2026-11-01-base]]\n\n\
+                     **Supersedes:** [[2026-11-01-old]]\n\n\
+                     **Context:** [[2026-11-01-noise]]",
+                ),
+            ),
+            (
+                path("s", "2026-11-06-law"),
+                law(
+                    "Law",
+                    "new",
+                    "2026-11-06",
+                    "",
+                    "**Rests on:** [[2026-11-01-base]]\n\n**Supersedes:** [[2026-11-01-old]]",
+                ),
+            ),
+        ]);
+        let o = only("s");
+        let out = decisions_json(&reports(
+            &docs,
+            &box_views(&docs, Some(&o), &["decision", "law"]),
+            &|_| panic!("no anchor"),
+        ));
+        let lines = out["boxes"][0]["decisions"].as_array().unwrap();
+        let by_key = |k: &str| {
+            lines
+                .iter()
+                .find(|l| l["key"] == k)
+                .unwrap_or_else(|| panic!("missing {k} in {out}"))
+        };
+        assert_eq!(
+            by_key("2026-11-05-cur")["rests_on"],
+            json!(["2026-11-01-base"])
+        );
+        assert_eq!(
+            by_key("2026-11-05-cur")["supersedes"],
+            json!(["2026-11-01-old"])
+        );
+        assert_eq!(by_key("2026-11-01-base")["rests_on"], json!([]));
+        assert_eq!(by_key("2026-11-01-base")["supersedes"], json!([]));
+        assert_eq!(by_key("2026-11-06-law")["rests_on"], json!([]));
+        assert_eq!(by_key("2026-11-06-law")["supersedes"], json!([]));
     }
 
     // mutation: `Row::of` finds the successor with `doc_of`, which refuses a key that a plan shares.

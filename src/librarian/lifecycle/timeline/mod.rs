@@ -27,6 +27,8 @@ use load::{AnchorState, Doc, DocSet, Resolution, SUPERSEDED_BY};
 const SUPERSEDED: &str = "superseded";
 /// The status of a decision withdrawn without a successor.
 const DROPPED: &str = "dropped";
+/// The label of the line that names what this decision rests on.
+const RESTS_ON: &str = "Rests on";
 /// The label of the line that names what this decision replaces (a backward label).
 const SUPERSEDES: &str = "Supersedes";
 /// The `entry_kind` of a decision.
@@ -490,6 +492,28 @@ pub fn in_force_at(set: &DocSet, boxes: Option<&[String]>, date: NaiveDate) -> V
         .collect();
     keys.sort();
     keys
+}
+
+/// The local keys this document cites on `**Rests on:**` lines, each once and in the order
+/// written. A citation of the document itself is left out.
+pub fn rests_on(doc: &Doc) -> Vec<Key> {
+    let mut seen = BTreeSet::new();
+    labelled_targets(doc, RESTS_ON)
+        .filter(|key| **key != doc.key)
+        .filter(|key| seen.insert(*key))
+        .cloned()
+        .collect()
+}
+
+/// The local keys this document cites on `**Supersedes:**` lines, each once and in the order
+/// written. A citation of the document itself is left out.
+pub fn supersedes(doc: &Doc) -> Vec<Key> {
+    let mut seen = BTreeSet::new();
+    labelled_targets(doc, SUPERSEDES)
+        .filter(|key| **key != doc.key)
+        .filter(|key| seen.insert(*key))
+        .cloned()
+        .collect()
 }
 
 /// The targets of the decision's `**Supersedes:**` lines that are decisions still in force: the

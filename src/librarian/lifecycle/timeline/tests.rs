@@ -1287,3 +1287,33 @@ fn assess_anchors_is_suspect_for_a_stale_anchor_fresh_for_a_match_and_unanchored
         State::Unanchored
     );
 }
+
+#[test]
+fn rests_on_and_supersedes_return_local_keys_in_order_without_duplicates_or_self_and_ignore_other_labels(
+) {
+    let body = "\
+**Rests on:** [[2026-11-01-second]] and [[2026-11-01-first|alias]]\n\
+and continuation [[2026-11-01-second]] [[2026-11-10-cur]] [[other:2026-11-01-ext]]\n\
+\n\
+**Rests On:** [[2026-11-01-third]]\n\
+\n\
+**Supersedes:** [[2026-11-01-old-b]], [[2026-11-01-old-a]], [[2026-11-01-old-b]], [[2026-11-10-cur]]\n\
+\n\
+**Context:** [[2026-11-01-context-only]]\n\
+\n\
+**Superseded by:** [[2026-11-20-next]]\n";
+    let docs = set(&[(&p("2026-11-10-cur"), &dec("open", "2026-11-10", "", body))]);
+    let doc = doc_of(&docs, "2026-11-10-cur");
+    assert_eq!(
+        rests_on(doc),
+        vec![
+            k("2026-11-01-second"),
+            k("2026-11-01-first"),
+            k("2026-11-01-third"),
+        ]
+    );
+    assert_eq!(
+        supersedes(doc),
+        vec![k("2026-11-01-old-b"), k("2026-11-01-old-a")]
+    );
+}
