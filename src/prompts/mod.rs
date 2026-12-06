@@ -7,6 +7,7 @@
 pub mod builders;
 pub mod guide_index;
 pub mod source;
+pub mod withhold;
 
 /// Static server instructions — tool reference, workflow patterns, steering rules.
 pub const SERVER_INSTRUCTIONS: &str =
@@ -15,7 +16,7 @@ pub const SERVER_INSTRUCTIONS: &str =
 /// The MEASURED client limit for MCP `initialize.instructions`, in **characters**.
 ///
 /// Claude Code cuts the field at exactly 2048 chars (2^11): a live session's delivered
-/// prefix ends mid-token at char 2048 of `build_server_instructions(None)`.
+/// prefix ends mid-token at char 2048 of `build_server_instructions(None, &[])`.
 ///
 /// The unit is characters, not bytes: this surface is dense with em-dashes and arrows,
 /// so `String::len()` over-counts it.
@@ -34,15 +35,22 @@ pub(crate) const CHANNEL_SAFETY_MARGIN: usize = 48;
 /// block, at a line boundary, with the loss named — never a mid-token client cut that
 /// silently drops the `get_guide` pointer list, the mechanism by which a model discovers
 /// deeper guidance exists.
-pub fn build_server_instructions(project_status: Option<&ProjectStatus>) -> String {
-    let mut instructions = SERVER_INSTRUCTIONS.to_string();
+///
+/// `withheld` names the tools this server does not serve (`--only-tool`, `--exclude-tool`): the
+/// static slice and the status lines lose each unit that names one ([`withhold::withhold_prose`]).
+/// Empty, it changes nothing.
+pub fn build_server_instructions(
+    project_status: Option<&ProjectStatus>,
+    withheld: &[String],
+) -> String {
+    let mut instructions = withhold::withhold_prose(SERVER_INSTRUCTIONS, withheld);
 
     if let Some(status) = project_status {
         // Persistent tiers only. The `Substitutable` segments ride the first tool
         // response (`build_status_response_block`), which has no character ceiling —
         // see `persistent_status_segments` for why the split is by what-breaks-if-lost
         // rather than by size.
-        let segments = persistent_status_segments(status);
+        let segments = persistent_status_segments(status, withheld);
         instructions.push_str(&fit_dynamic_block(&instructions, &segments));
     }
 
@@ -273,8 +281,9 @@ fn build_project_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
 /// more segments with the named one, so the names never cost any segment its place. When both
 /// forms cost the same drops, the named one stays. Both channels read the segments from here, so
 /// they never disagree about the form.
-fn persistent_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
-    let mut segments: Vec<StatusSegment> = build_project_status_segments(status)
+fn persistent_status_segments(status: &ProjectStatus, withheld: &[String]) -> Vec<StatusSegment> {
+    let static_part = withhold::withhold_prose(SERVER_INSTRUCTIONS, withheld);
+    let mut segments: Vec<StatusSegment> = served_status_segments(status, withheld)
         .into_iter()
         .filter(|s| s.priority != StatusPriority::Substitutable)
         .collect();
@@ -283,14 +292,33 @@ fn persistent_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
         .position(|s| s.priority == StatusPriority::Map);
     if let (Some(map), Some(at)) = (&status.map, map_at) {
         let drops = |segments: &[StatusSegment]| {
-            drop_plan(SERVER_INSTRUCTIONS, segments).map_or(0, |(_, labels)| labels.len())
+            drop_plan(&static_part, segments).map_or(0, |(_, labels)| labels.len())
         };
         let with_names = drops(&segments);
-        let named = std::mem::replace(&mut segments[at].text, map_text(&map.short));
+        let short = withhold::withhold_prose(&map_text(&map.short), withheld);
+        let named = std::mem::replace(&mut segments[at].text, short);
         if with_names <= drops(&segments) {
             segments[at].text = named;
         }
     }
+    segments
+}
+
+/// [`build_project_status_segments`] cut to the tools the server serves: a segment that codescout
+/// wrote loses each unit that names a withheld tool, and goes when no prose is left. The user's own
+/// text (`UserAuthored`) is not cut: it is their rule, whatever it names.
+fn served_status_segments(status: &ProjectStatus, withheld: &[String]) -> Vec<StatusSegment> {
+    let mut segments = build_project_status_segments(status);
+    if withheld.is_empty() {
+        return segments;
+    }
+    segments.retain_mut(|s| {
+        if s.priority == StatusPriority::UserAuthored {
+            return true;
+        }
+        s.text = withhold::withhold_prose(&s.text, withheld);
+        withhold::holds_prose(&s.text)
+    });
     segments
 }
 
@@ -313,14 +341,19 @@ fn persistent_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
 /// No length cap and no fitting: the response channel has no 2048-character ceiling.
 ///
 /// `carried` names the segments, by label, that the response this block rides already holds,
-/// such as the `memories` of a `workspace(activate)` answer; those are not repeated.
-pub fn build_status_response_block(status: &ProjectStatus, carried: &[&str]) -> Option<String> {
-    let mut body: String = build_project_status_segments(status)
+/// such as the `memories` of a `workspace(activate)` answer; those are not repeated. `withheld`
+/// names the tools the server does not serve, as for [`build_server_instructions`].
+pub fn build_status_response_block(
+    status: &ProjectStatus,
+    carried: &[&str],
+    withheld: &[String],
+) -> Option<String> {
+    let mut body: String = served_status_segments(status, withheld)
         .iter()
         .filter(|s| s.priority == StatusPriority::Substitutable && !carried.contains(&s.label))
         .map(|s| s.text.as_str())
         .collect();
-    for segment in overflowed_segments(status) {
+    for segment in overflowed_segments(status, withheld) {
         body.push_str(&segment.text);
     }
     if body.trim().is_empty() {
@@ -454,9 +487,10 @@ fn fit_dynamic_block(static_part: &str, segments: &[StatusSegment]) -> String {
 /// channel instead. Only `Map` and `UserAuthored` can be here: `Anchor` is never dropped and `Substitutable`
 /// is not persistent. Without this overflow, the user's own project text, when longer than the
 /// dynamic budget, would be named in the trim note and never arrive.
-fn overflowed_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
-    let segments = persistent_status_segments(status);
-    match drop_plan(SERVER_INSTRUCTIONS, &segments) {
+fn overflowed_segments(status: &ProjectStatus, withheld: &[String]) -> Vec<StatusSegment> {
+    let segments = persistent_status_segments(status, withheld);
+    let static_part = withhold::withhold_prose(SERVER_INSTRUCTIONS, withheld);
+    match drop_plan(&static_part, &segments) {
         None => Vec::new(),
         Some((dropped, _)) => segments
             .into_iter()
@@ -1110,7 +1144,7 @@ mod tests {
             workspace: None,
             worktree: None,
         };
-        let result = build_server_instructions(Some(&status));
+        let result = build_server_instructions(Some(&status), &[]);
         assert!(result.contains("## Project Status"));
         // D: explicit activation banner — "Active project" wording surfaces the
         // implicit launch-time activation so agents don't have to infer it from
@@ -1140,7 +1174,7 @@ mod tests {
                 "`{absent}` is Substitutable and must not spend instructions budget, got:\n{result}"
             );
         }
-        let block = build_status_response_block(&status, &[]).expect("substitutable block");
+        let block = build_status_response_block(&status, &[], &[]).expect("substitutable block");
         assert!(block.contains("rust, python"), "{block}");
         assert!(block.contains("architecture, conventions"), "{block}");
         assert!(block.contains("Semantic index:** Built"), "{block}");
@@ -1162,7 +1196,7 @@ mod tests {
             workspace: None,
             worktree: None,
         };
-        let block = build_status_response_block(&status, &[]).expect("substitutable block");
+        let block = build_status_response_block(&status, &[], &[]).expect("substitutable block");
         let line = block
             .lines()
             .find(|l| l.contains("Semantic index:"))
@@ -1194,13 +1228,14 @@ mod tests {
             workspace: None,
             worktree: None,
         };
-        let block = build_status_response_block(&status, &[]).expect("nudges are substitutable");
+        let block =
+            build_status_response_block(&status, &[], &[]).expect("nudges are substitutable");
         assert!(block.contains("run `onboarding`"), "{block}");
         assert!(block.contains("run `index(action='build')`"), "{block}");
 
         // And the anchor still arrives on the persistent channel, so an agent knows which
         // project the nudges are about even after a compaction eats the block.
-        let result = build_server_instructions(Some(&status));
+        let result = build_server_instructions(Some(&status), &[]);
         assert!(
             result.contains("**Active project:** new-project at `/tmp/new`"),
             "{result}"
@@ -1230,7 +1265,7 @@ mod tests {
                 name: Some("x".into()),
             }),
         };
-        let block = build_status_response_block(&status, &[]).expect("substitutable block");
+        let block = build_status_response_block(&status, &[], &[]).expect("substitutable block");
         assert!(
             !block.contains("Active project"),
             "the anchor must stay in the persistent channel: {block}"
@@ -1248,7 +1283,7 @@ mod tests {
         );
 
         // The persistent side carries exactly those three.
-        let result = build_server_instructions(Some(&status));
+        let result = build_server_instructions(Some(&status), &[]);
         assert!(result.contains("**Worktree:** branch `feat/x`"), "{result}");
         assert!(result.contains("## Custom Instructions"), "{result}");
     }
@@ -1492,7 +1527,7 @@ mod tests {
             worktree: None,
         };
 
-        let rendered = build_server_instructions(Some(&status));
+        let rendered = build_server_instructions(Some(&status), &[]);
         assert!(
             rendered.contains("Always run the integration suite before pushing."),
             "the user's own instructions hold the persistent channel — it is the only \
@@ -1505,7 +1540,7 @@ mod tests {
              `memory(action=\"list\")` reproduces it on demand; got:\n{rendered}"
         );
 
-        let block = build_status_response_block(&status, &[]).expect("substitutable block");
+        let block = build_status_response_block(&status, &[], &[]).expect("substitutable block");
         assert!(
             block.contains("architecture, conventions"),
             "the list is not lost, only re-homed — and it arrives WHOLE here: {block}"
@@ -1538,7 +1573,7 @@ mod tests {
             }),
         };
 
-        let rendered = build_server_instructions(Some(&status));
+        let rendered = build_server_instructions(Some(&status), &[]);
         assert!(
             rendered.contains("trimmed"),
             "the fixture must overflow or this test proves nothing; got:\n{rendered}"
@@ -1579,7 +1614,7 @@ mod tests {
             worktree: None,
         };
 
-        let rendered = build_server_instructions(Some(&status));
+        let rendered = build_server_instructions(Some(&status), &[]);
         assert!(
             rendered.contains("status trimmed: custom instructions"),
             "the fixture must overflow the persistent channel, or this test proves nothing; \
@@ -1591,7 +1626,7 @@ mod tests {
              got:\n{rendered}"
         );
 
-        let block = build_status_response_block(&status, &[]).expect("a response block");
+        let block = build_status_response_block(&status, &[], &[]).expect("a response block");
         assert!(
             block.contains(prompt.trim_end()),
             "the prompt that left the persistent channel must arrive in the response block, \
@@ -1615,15 +1650,15 @@ mod tests {
     fn the_status_carries_the_doc_door_only_when_doc_is_not_an_mcp_tool() {
         let mut status = status_with_map(None, None);
         status.doc_over_mcp = false;
-        let block = build_status_response_block(&status, &[]).expect("status block");
+        let block = build_status_response_block(&status, &[], &[]).expect("status block");
         assert!(block.contains(DOOR_RULE), "{block}");
         assert!(
-            !build_server_instructions(Some(&status)).contains(DOOR_RULE),
+            !build_server_instructions(Some(&status), &[]).contains(DOOR_RULE),
             "the door rides the response block, not the 2048-character channel"
         );
 
         status.doc_over_mcp = true;
-        let block = build_status_response_block(&status, &[]).unwrap_or_default();
+        let block = build_status_response_block(&status, &[], &[]).unwrap_or_default();
         assert!(!block.contains("not MCP tools"), "{block}");
 
         let note = door_note("call doc(action=\"find\")", false).expect("a refusal note");
@@ -1656,12 +1691,41 @@ mod tests {
         }
     }
 
+    /// A server that withholds tools cuts the status lines codescout wrote and keeps the user's
+    /// own text whole, whatever it names.
+    #[test]
+    fn withheld_tools_cut_codescout_status_lines_and_keep_the_users_text() {
+        let map = "Project map:\n- commands: memory development-commands\n- bugs: codescout box quality/bugs";
+        let status = status_with_map(Some(map), Some("Always ask `memory` first.".into()));
+        let withheld: Vec<String> = ["memory", "onboarding"].map(String::from).to_vec();
+
+        let instructions = build_server_instructions(Some(&status), &withheld);
+        assert!(
+            instructions.contains("Always ask `memory` first."),
+            "{instructions}"
+        );
+        assert!(
+            !instructions.contains("- commands: memory"),
+            "{instructions}"
+        );
+        assert!(
+            instructions.contains("- bugs: codescout box quality/bugs"),
+            "{instructions}"
+        );
+
+        let uncut = build_status_response_block(&status, &[], &[]).expect("a response block");
+        assert!(uncut.contains("**Memories:**"), "{uncut}");
+        let block = build_status_response_block(&status, &[], &withheld).expect("a response block");
+        assert!(!block.contains("**Memories:**"), "{block}");
+        assert!(block.contains("**Languages:** rust"), "{block}");
+    }
+
     /// The map is persistent: `persistent_status_segments` keeps it, it sits before the user's
     /// prompt, and it is dropped after the prompt is (declared after `UserAuthored`).
     #[test]
     fn the_map_is_in_the_persistent_segments() {
         let status = status_with_map(Some(SMALL_MAP), Some("Use pytest.".into()));
-        let segments = persistent_status_segments(&status);
+        let segments = persistent_status_segments(&status, &[]);
         let labels: Vec<&str> = segments.iter().map(|s| s.label).collect();
         let map_at = labels
             .iter()
@@ -1682,7 +1746,7 @@ mod tests {
 
         let none = status_with_map(None, None);
         assert!(
-            !persistent_status_segments(&none)
+            !persistent_status_segments(&none, &[])
                 .iter()
                 .any(|s| s.label == "map"),
             "no map, no segment"
@@ -1697,7 +1761,7 @@ mod tests {
         assert!(prompt.len() >= 5800, "{}", prompt.len());
         let status = status_with_map(Some(SMALL_MAP), Some(prompt.clone()));
 
-        let rendered = build_server_instructions(Some(&status));
+        let rendered = build_server_instructions(Some(&status), &[]);
         assert!(rendered.contains(SMALL_MAP), "the map stays: {rendered}");
         assert!(
             rendered.contains("status trimmed: custom instructions"),
@@ -1705,7 +1769,7 @@ mod tests {
         );
         assert!(!rendered.contains("Always run the integration suite"));
 
-        let block = build_status_response_block(&status, &[]).expect("a response block");
+        let block = build_status_response_block(&status, &[], &[]).expect("a response block");
         assert!(
             block.contains(prompt.trim_end()),
             "the prompt arrives whole"
@@ -1719,11 +1783,11 @@ mod tests {
     #[test]
     fn a_prompt_that_fits_keeps_both() {
         let status = status_with_map(Some(SMALL_MAP), Some("Use pytest.".into()));
-        let rendered = build_server_instructions(Some(&status));
+        let rendered = build_server_instructions(Some(&status), &[]);
         assert!(rendered.contains(SMALL_MAP), "{rendered}");
         assert!(rendered.contains("Use pytest."), "{rendered}");
         assert!(!rendered.contains("status trimmed"), "{rendered}");
-        let block = build_status_response_block(&status, &[]).expect("memories list");
+        let block = build_status_response_block(&status, &[], &[]).expect("memories list");
         assert!(!block.contains("Project map"), "{block}");
         assert!(!block.contains("Use pytest."), "{block}");
     }
@@ -1738,14 +1802,14 @@ mod tests {
         );
         let status = status_with_map(Some(&big_map), None);
 
-        let rendered = build_server_instructions(Some(&status));
+        let rendered = build_server_instructions(Some(&status), &[]);
         assert!(
             rendered.contains("status trimmed: map"),
             "the trim note names the map: {rendered}"
         );
         assert!(!rendered.contains("Project map"), "{rendered}");
 
-        let block = build_status_response_block(&status, &[]).expect("a response block");
+        let block = build_status_response_block(&status, &[], &[]).expect("a response block");
         assert!(block.contains(big_map.trim_end()), "whole: {block}");
         assert_eq!(block.matches("Project map").count(), 1, "once: {block}");
     }
@@ -1760,7 +1824,7 @@ mod tests {
         ] {
             for map in [SMALL_MAP.to_string(), "- a map row of text\n".repeat(200)] {
                 let status = status_with_map(Some(&map), prompt.clone());
-                let rendered = build_server_instructions(Some(&status));
+                let rendered = build_server_instructions(Some(&status), &[]);
                 assert!(
                     rendered.chars().count()
                         <= CLIENT_INSTRUCTIONS_CHAR_LIMIT - CHANNEL_SAFETY_MARGIN,
@@ -1847,7 +1911,7 @@ mod tests {
         let map = realistic_map();
         let status = realistic_status(&map, "/home/marius/work/claude/codescout", None);
 
-        let rendered = build_server_instructions(Some(&status));
+        let rendered = build_server_instructions(Some(&status), &[]);
         assert!(rendered.contains(&map.named), "named: {rendered}");
         assert!(
             rendered.contains("status trimmed: custom instructions"),
@@ -1858,7 +1922,7 @@ mod tests {
             "{} chars",
             rendered.chars().count()
         );
-        let block = build_status_response_block(&status, &[]).expect("a response block");
+        let block = build_status_response_block(&status, &[], &[]).expect("a response block");
         assert!(
             block.contains(&"y".repeat(5832)),
             "the prompt arrives whole"
@@ -1885,7 +1949,7 @@ mod tests {
             ),
         ] {
             let status = realistic_status(&map, path, Some(main));
-            let rendered = build_server_instructions(Some(&status));
+            let rendered = build_server_instructions(Some(&status), &[]);
             let (kept, other) = if named {
                 (&map.named, &map.short)
             } else {
@@ -1899,7 +1963,7 @@ mod tests {
                 "{} chars",
                 rendered.chars().count()
             );
-            let block = build_status_response_block(&status, &[]).expect("a response block");
+            let block = build_status_response_block(&status, &[], &[]).expect("a response block");
             assert!(!block.contains("Project map"), "{block}");
         }
     }
@@ -1911,7 +1975,7 @@ mod tests {
         let map = realistic_map();
         let mut status = realistic_status(&map, "/home/marius/work/claude/codescout", None);
         status.system_prompt = Some(String::new());
-        let empty: usize = persistent_status_segments(&status)
+        let empty: usize = persistent_status_segments(&status, &[])
             .iter()
             .filter(|s| s.priority != StatusPriority::Map)
             .map(|s| s.text.chars().count())
@@ -1922,11 +1986,11 @@ mod tests {
         let prompt = "z".repeat(room);
         status.system_prompt = Some(prompt.clone());
 
-        let rendered = build_server_instructions(Some(&status));
+        let rendered = build_server_instructions(Some(&status), &[]);
         assert!(rendered.contains(&prompt), "the prompt stays: {rendered}");
         assert!(rendered.contains(&map.short), "short: {rendered}");
         assert!(!rendered.contains("status trimmed"), "{rendered}");
-        let block = build_status_response_block(&status, &[]);
+        let block = build_status_response_block(&status, &[], &[]);
         assert!(
             !block.is_some_and(|b| b.contains("Project map") || b.contains(&prompt)),
             "nothing overflows"
@@ -1941,8 +2005,8 @@ mod tests {
         let mut seen = Vec::new();
         for len in 1..600 {
             let status = realistic_status(&map, &"p".repeat(len), None);
-            let rendered = build_server_instructions(Some(&status));
-            let block = build_status_response_block(&status, &[]).expect("a response block");
+            let rendered = build_server_instructions(Some(&status), &[]);
+            let block = build_status_response_block(&status, &[], &[]).expect("a response block");
             let count =
                 rendered.matches("Project map").count() + block.matches("Project map").count();
             assert_eq!(count, 1, "path length {len}: {rendered}\n{block}");
@@ -1978,14 +2042,14 @@ mod tests {
         assert!(map.chars().count() + 2 > room);
         let status = status_with_map(Some(&map), None);
 
-        let rendered = build_server_instructions(Some(&status));
+        let rendered = build_server_instructions(Some(&status), &[]);
         assert!(
             rendered.contains("status trimmed: map"),
             "the note names the map: {rendered}"
         );
         assert!(!rendered.contains("Project map"), "{rendered}");
         assert!(rendered.chars().count() <= CLIENT_INSTRUCTIONS_CHAR_LIMIT - CHANNEL_SAFETY_MARGIN);
-        let block = build_status_response_block(&status, &[]).expect("a response block");
+        let block = build_status_response_block(&status, &[], &[]).expect("a response block");
         assert!(block.contains(&map), "whole: {block}");
         assert_eq!(block.matches("Project map").count(), 1);
     }
@@ -2048,7 +2112,7 @@ mod tests {
             worktree: None,
         };
 
-        let rendered = build_server_instructions(Some(&status));
+        let rendered = build_server_instructions(Some(&status), &[]);
         assert!(
             rendered.contains("status trimmed: "),
             "the note must name the losses, not just announce one; got:\n{rendered}"
@@ -2062,7 +2126,7 @@ mod tests {
 
         // The `Substitutable` segments are delivered in full on the response channel,
         // not dropped.
-        let block = build_status_response_block(&status, &[]).expect("substitutable block");
+        let block = build_status_response_block(&status, &[], &[]).expect("substitutable block");
         assert!(
             block.contains("kotlin"),
             "the substitutable segments (here the `kotlin` language) must ARRIVE, not be \
@@ -2141,7 +2205,7 @@ mod tests {
             workspace: None,
             worktree: None,
         };
-        let result = build_server_instructions(Some(&status));
+        let result = build_server_instructions(Some(&status), &[]);
         assert!(!result.contains("## Custom Instructions"));
     }
 
@@ -2215,7 +2279,7 @@ mod tests {
             workspace: None,
             worktree: None,
         };
-        let result = build_server_instructions(Some(&status));
+        let result = build_server_instructions(Some(&status), &[]);
         assert!(!result.contains("## Workspace Projects"));
     }
 
@@ -2363,11 +2427,11 @@ mod tests {
              explains itself"
         );
         assert!(
-            !build_server_instructions(Some(&kotlin)).contains("kotlin-lsp"),
+            !build_server_instructions(Some(&kotlin), &[]).contains("kotlin-lsp"),
             "and it must not reach the persistent channel"
         );
         assert!(
-            !build_status_response_block(&kotlin, &[])
+            !build_status_response_block(&kotlin, &[], &[])
                 .unwrap_or_default()
                 .contains("kotlin-lsp"),
             "nor the response channel — no language warning is re-homed somewhere less \
@@ -2408,7 +2472,7 @@ mod tests {
                 name: Some("weekly-pattern".into()),
             }),
         };
-        let result = build_server_instructions(Some(&status));
+        let result = build_server_instructions(Some(&status), &[]);
         assert!(
             result.contains("**Worktree:** branch `weekly-pattern` of `/home/user/repo`"),
             "missing worktree banner, got:\n{result}"
@@ -2436,7 +2500,7 @@ mod tests {
                 name: Some("wt".into()),
             }),
         };
-        let result = build_server_instructions(Some(&status));
+        let result = build_server_instructions(Some(&status), &[]);
         assert!(
             result.contains("**Worktree:** branch `<detached HEAD>` of `/main`"),
             "detached HEAD placeholder missing, got:\n{result}"
@@ -3119,7 +3183,7 @@ mod tests {
             workspace: None,
             worktree: None,
         };
-        let rendered = build_server_instructions(Some(&status));
+        let rendered = build_server_instructions(Some(&status), &[]);
         for &dead in DEPRECATED_TOOL_NAMES {
             assert!(
                 !rendered.contains(dead),
@@ -3144,7 +3208,7 @@ mod tests {
     /// the laws.
     #[test]
     fn rendered_server_instructions_includes_the_iron_laws() {
-        let rendered = build_server_instructions(None);
+        let rendered = build_server_instructions(None, &[]);
         assert!(
             rendered.contains("## Iron Laws"),
             "the Iron Laws are absent from the rendered server instructions, so the \
@@ -3427,7 +3491,7 @@ mod tests {
         .collect();
         surfaces.push((
             "server_instructions".into(),
-            build_server_instructions(None),
+            build_server_instructions(None, &[]),
         ));
         surfaces.push((
             "codescout box help".into(),
@@ -4761,7 +4825,7 @@ mod redesign_invariants {
     use super::*;
 
     /// Maximum **character** length of the static `server_instructions` slice
-    /// (`build_server_instructions(None)`).
+    /// (`build_server_instructions(None, &[])`).
     ///
     /// Sits below `CLIENT_INSTRUCTIONS_CHAR_LIMIT - CHANNEL_SAFETY_MARGIN` (2000) so the
     /// dynamic `## Project Status` block still has room to arrive. `fit_dynamic_block`
@@ -4792,7 +4856,7 @@ mod redesign_invariants {
 
     #[test]
     fn source_md_under_cap() {
-        let rendered = build_server_instructions(None);
+        let rendered = build_server_instructions(None, &[]);
         let chars = rendered.chars().count();
         assert!(
             chars <= STATIC_SLICE_CHAR_BUDGET,
@@ -4876,7 +4940,7 @@ mod redesign_invariants {
 
     /// The gate on the render that ships.
     ///
-    /// `source_md_under_cap` measures `build_server_instructions(None)` — but **every**
+    /// `source_md_under_cap` measures `build_server_instructions(None, &[])` — but **every**
     /// production call passes `Some(&status)`, which appends the whole Project Status
     /// block. A gate on the bare render alone measures a string nobody receives.
     ///
@@ -4901,7 +4965,7 @@ mod redesign_invariants {
             worktree: None,
         };
 
-        let rendered = build_server_instructions(Some(&status));
+        let rendered = build_server_instructions(Some(&status), &[]);
         let chars = rendered.chars().count();
         let ceiling =
             crate::prompts::CLIENT_INSTRUCTIONS_CHAR_LIMIT - crate::prompts::CHANNEL_SAFETY_MARGIN;
@@ -4944,7 +5008,7 @@ mod redesign_invariants {
             workspace: None,
             worktree: None,
         };
-        let rendered = build_server_instructions(Some(&status));
+        let rendered = build_server_instructions(Some(&status), &[]);
         assert!(
             rendered.contains("- **Active project:** x at `/tmp/x`\n"),
             "{rendered}"
@@ -4953,7 +5017,7 @@ mod redesign_invariants {
             !rendered.contains("status trimmed"),
             "no trim note when nothing was trimmed"
         );
-        let block = build_status_response_block(&status, &[]).expect("substitutable block");
+        let block = build_status_response_block(&status, &[], &[]).expect("substitutable block");
         assert!(
             block.contains("- **Memories:** architecture, conventions\n"),
             "{block}"
@@ -4980,7 +5044,7 @@ mod redesign_invariants {
             workspace: None,
             worktree: None,
         };
-        let whole = build_status_response_block(&status, &[]).expect("a block");
+        let whole = build_status_response_block(&status, &[], &[]).expect("a block");
         assert!(
             whole.contains(
                 "- **Memories:** architecture (+ research/ 2; memory(action=\"list\") names them)\n"
@@ -4988,7 +5052,7 @@ mod redesign_invariants {
             "{whole}"
         );
         let beside =
-            build_status_response_block(&status, &["languages", "memories", "index status"])
+            build_status_response_block(&status, &["languages", "memories", "index status"], &[])
                 .expect("the custom instructions still need a channel");
         assert!(!beside.contains("**Memories:**"), "{beside}");
         assert!(!beside.contains("**Languages:**"), "{beside}");
@@ -5022,7 +5086,7 @@ mod redesign_invariants {
         let usable =
             crate::prompts::CLIENT_INSTRUCTIONS_CHAR_LIMIT - crate::prompts::CHANNEL_SAFETY_MARGIN;
 
-        let plain = build_server_instructions(Some(&base));
+        let plain = build_server_instructions(Some(&base), &[]);
         assert!(
             !plain.contains("trimmed"),
             "a perfectly ordinary project must not trim anything:\n{plain}"
@@ -5040,7 +5104,7 @@ mod redesign_invariants {
             }),
             ..base
         };
-        let with_wt = build_server_instructions(Some(&wt));
+        let with_wt = build_server_instructions(Some(&wt), &[]);
         let wt_free = usable - with_wt.chars().count();
 
         assert!(
@@ -5117,7 +5181,7 @@ mod redesign_invariants {
     /// or a model reads it as a fact about every session.
     #[test]
     fn the_source_file_shell_block_is_described_as_a_strict_mode_gate() {
-        let slice = build_server_instructions(None);
+        let slice = build_server_instructions(None, &[]);
         let line = slice
             .lines()
             .find(|l| l.contains("cat/sed/awk"))
@@ -5355,7 +5419,7 @@ mod redesign_invariants {
 
     #[test]
     fn every_iron_law_has_do_instead() {
-        let rendered = build_server_instructions(None);
+        let rendered = build_server_instructions(None, &[]);
         // Iron Laws section uses "NEVER X → Y" format. Each NEVER line must
         // have an arrow on the same line or within the next 2 lines.
         for (i, line) in rendered.lines().enumerate() {
@@ -5381,7 +5445,7 @@ mod redesign_invariants {
 
     #[test]
     fn server_instructions_mentions_get_guide() {
-        let rendered = build_server_instructions(None);
+        let rendered = build_server_instructions(None, &[]);
         assert!(
             rendered.contains("get_guide"),
             "system prompt must mention get_guide for discoverability"
@@ -5403,7 +5467,7 @@ mod redesign_invariants {
     /// instead: `read_file` serves a source range whatever symbol it overlaps.
     #[test]
     fn il1_does_not_carry_the_refuted_overlap_clause() {
-        let rendered = build_server_instructions(None);
+        let rendered = build_server_instructions(None, &[]);
         // Everything before Iron Law 2's marker is the header plus IL1.
         let il1 = rendered
             .split("2. NEVER")
@@ -5440,7 +5504,7 @@ mod redesign_invariants {
     /// `scenarios/call-graph-routing/`.
     #[test]
     fn quickref_does_not_carry_the_refuted_call_graph_routing() {
-        let rendered = build_server_instructions(None);
+        let rendered = build_server_instructions(None, &[]);
         let quickref = rendered
             .split("## Search/Edit decision quickref")
             .nth(1)
@@ -5474,7 +5538,7 @@ mod redesign_invariants {
         // it. A prose needle such as `doc(action="event_create")` occurs nowhere — the
         // guide writes `doc(action="event_create", id="...", event={...})` — so it could
         // never fire.
-        let rendered = build_server_instructions(None);
+        let rendered = build_server_instructions(None, &[]);
         assert!(
             !rendered.contains("<!-- serves: doc.event_create"),
             "librarian guide content should not be in instructions; \

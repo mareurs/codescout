@@ -198,6 +198,11 @@ pub struct CodeScoutServer {
     /// reconstructing the server. `get_info()` is sync so we read-lock;
     /// `refresh_instructions()` write-locks after each `activate_project`.
     instructions: Arc<parking_lot::RwLock<String>>,
+    /// The tools the startup selection (`--only-tool`, `--exclude-tool`) withheld, by name. Empty
+    /// when every tool is served. Codescout's own prose is cut to the served tools with it: the
+    /// instructions, the status lines and every trailing block of a response
+    /// ([`crate::prompts::withhold`]).
+    withheld_tools: Arc<Vec<String>>,
     section_coverage: Arc<std::sync::Mutex<crate::tools::section_coverage::SectionCoverage>>,
     /// Session-scoped set of guide topics already hinted to the model.
     /// `workspace(action="activate")` touches this conditionally, not always:
@@ -420,7 +425,7 @@ impl CodeScoutServer {
         // on the agent here, before any tool context clones it.
         let agent = agent.with_guard_mode(env.guard_mode);
         let status = agent.project_status().await;
-        let instructions = crate::prompts::build_server_instructions(status.as_ref());
+        let instructions = crate::prompts::build_server_instructions(status.as_ref(), &[]);
         let mut tools: Vec<Arc<dyn Tool>> = vec![
             // File tools (fully implemented)
             Arc::new(ReadFile),
@@ -621,6 +626,7 @@ impl CodeScoutServer {
             output_buffer,
             tools,
             instructions: Arc::new(parking_lot::RwLock::new(instructions)),
+            withheld_tools: Arc::new(Vec::new()),
             section_coverage,
             base_ledger_key,
             parked_ledgers: Arc::new(parking_lot::Mutex::new(std::collections::HashMap::new())),
@@ -650,7 +656,9 @@ impl CodeScoutServer {
         self.last_activity.clone()
     }
 
-    fn select_tools(&mut self, selection: &McpToolSelection) -> Result<()> {
+    /// Keep only the selected tools, and cut codescout's own prose to them: the instructions here,
+    /// the status block and the trailing blocks of each response through `withheld_tools`.
+    async fn select_tools(&mut self, selection: &McpToolSelection) -> Result<()> {
         let (names, keep) = match selection {
             McpToolSelection::All => return Ok(()),
             McpToolSelection::Only(names) => (names, true),
@@ -662,13 +670,69 @@ impl CodeScoutServer {
                 "Unknown MCP tool in startup selection: {name}"
             );
         }
-        self.tools.retain(|tool| {
+        let selected = |tool: &Arc<dyn Tool>| {
             names
                 .iter()
                 .any(|name| Self::canonical_tool_name(name) == tool.name())
                 == keep
-        });
+        };
+        let withheld: Vec<String> = self
+            .tools
+            .iter()
+            .filter(|tool| !selected(tool))
+            .map(|tool| tool.name().to_owned())
+            .collect();
+        self.tools.retain(selected);
+        self.withheld_tools = Arc::new(withheld);
+        self.refresh_instructions().await;
         Ok(())
+    }
+
+    /// Cut the blocks after a response's first to the tools this server serves.
+    ///
+    /// The first block is the tool's answer and stays whole. Every later block is codescout's own
+    /// prose: the auto-delivered guides, the rules, the notices. A block cut down to its markers
+    /// goes, and when a guide block goes, the answer's `_guide_hint` that announces it goes too.
+    fn withhold_trailing_blocks(&self, mut result: CallToolResult) -> CallToolResult {
+        if self.withheld_tools.is_empty() || result.content.len() < 2 {
+            return result;
+        }
+        let mut guide_dropped = false;
+        let mut kept = Vec::with_capacity(result.content.len());
+        for (i, block) in std::mem::take(&mut result.content).into_iter().enumerate() {
+            let Some(text) = block.as_text().map(|t| t.text.clone()).filter(|_| i > 0) else {
+                kept.push(block);
+                continue;
+            };
+            let cut = crate::prompts::withhold::withhold_prose(&text, &self.withheld_tools);
+            if !crate::prompts::withhold::holds_prose(&cut) {
+                guide_dropped |= text.contains("<!-- auto-injected get_guide(");
+            } else if cut == text {
+                kept.push(block);
+            } else {
+                kept.push(Content::text(cut));
+            }
+        }
+        if guide_dropped {
+            if let Some(first) = kept.first_mut() {
+                let answer = first
+                    .as_text()
+                    .and_then(|t| serde_json::from_str::<Value>(&t.text).ok());
+                if let Some(mut answer) = answer {
+                    let removed = answer
+                        .as_object_mut()
+                        .and_then(|o| o.remove("_guide_hint"))
+                        .is_some();
+                    if removed {
+                        if let Ok(text) = serde_json::to_string_pretty(&answer) {
+                            *first = Content::text(text);
+                        }
+                    }
+                }
+            }
+        }
+        result.content = kept;
+        result
     }
 
     fn canonical_tool_name(name: &str) -> &str {
@@ -1374,7 +1438,11 @@ impl CodeScoutServer {
         {
             if let Some(status) = self.agent.project_status().await {
                 let carried = status_segments_carried(tool_name, &call_result);
-                let block = crate::prompts::build_status_response_block(&status, &carried);
+                let block = crate::prompts::build_status_response_block(
+                    &status,
+                    &carried,
+                    &self.withheld_tools,
+                );
                 if block.is_some() || !carried.is_empty() {
                     self.status_block_emitted_since_activation
                         .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -1417,7 +1485,8 @@ impl CodeScoutServer {
     /// (e.g. memories written by a just-completed onboarding run).
     async fn refresh_instructions(&self) {
         let status = self.agent.project_status().await;
-        let new_instructions = crate::prompts::build_server_instructions(status.as_ref());
+        let new_instructions =
+            crate::prompts::build_server_instructions(status.as_ref(), &self.withheld_tools);
         *self.instructions.write() = new_instructions;
     }
 
@@ -2584,6 +2653,9 @@ impl CodeScoutServer {
                 .store(false, std::sync::atomic::Ordering::Relaxed);
         }
 
+        // Before `post_process`, whose status block is cut by the prompts layer, which keeps the
+        // user's custom instructions whole.
+        let call_result = self.withhold_trailing_blocks(call_result);
         let call_result = if !is_subagent {
             self.post_process(call_result, &req.name, ctx.workspace_override.as_deref())
                 .await
@@ -4193,7 +4265,7 @@ pub async fn run_with_tool_selection(
             }
             tracing::info!("codescout MCP server ready (stdio)");
             let mut server = CodeScoutServer::from_parts(agent, lsp.clone(), debug).await;
-            server.select_tools(&selection)?;
+            server.select_tools(&selection).await?;
 
             // Opt-in idle shutdown. Neither channel codescout can watch will ever fire for a
             // session whose client has been abandoned but not exited: stdin stays open because
@@ -4278,7 +4350,7 @@ pub async fn run_with_tool_selection(
 
             // Build the server once (async), then clone per session.
             let mut server = CodeScoutServer::from_parts(agent, lsp.clone(), debug).await;
-            server.select_tools(&selection)?;
+            server.select_tools(&selection).await?;
 
             let ct = tokio_util::sync::CancellationToken::new();
             let service = StreamableHttpService::new(
@@ -7490,7 +7562,7 @@ mod tests {
             worktree: None,
         };
         let status_block =
-            crate::prompts::build_status_response_block(&status, &[]).unwrap_or_default();
+            crate::prompts::build_status_response_block(&status, &[], &[]).unwrap_or_default();
         assert!(
             status_block.contains("## Workspace Projects"),
             "fixture must actually render the workspace table, or this surface is inert \
@@ -9619,6 +9691,7 @@ mod tests {
         let mut startup = server.clone();
         startup
             .select_tools(&McpToolSelection::Only(vec!["semantic_search".into()]))
+            .await
             .unwrap();
         let startup_tools = startup.advertised_mcp_tools(&caps);
         assert_eq!(startup_tools.len(), 1);
@@ -9630,12 +9703,14 @@ mod tests {
         let mut regular = server;
         assert!(regular
             .select_tools(&McpToolSelection::Exclude(vec!["typo".into()]))
+            .await
             .is_err());
         assert!(regular.find_tool("search_by_description").is_some());
         regular
             .select_tools(&McpToolSelection::Exclude(vec![
                 "search_by_description".into()
             ]))
+            .await
             .unwrap();
         assert!(regular
             .advertised_mcp_tools(&caps)
@@ -9644,6 +9719,126 @@ mod tests {
         assert!(regular.find_tool("search_by_description").is_none());
         assert!(regular.find_tool("semantic_search").is_none());
         assert!(regular.find_tool("grep").is_some());
+    }
+
+    /// The seven tools of the code-intel arm of the Stage 4b eval.
+    const CODE_INTEL: [&str; 7] = [
+        "read_file",
+        "symbols",
+        "references",
+        "symbol_at",
+        "call_graph",
+        "edit_code",
+        "search_by_description",
+    ];
+
+    /// The first tool in `withheld` that `text` still names: cutting `text` for it alone would
+    /// change it. `None` when the text names none of them.
+    fn first_withheld_named(text: &str, withheld: &[String]) -> Option<String> {
+        withheld
+            .iter()
+            .find(|tool| {
+                crate::prompts::withhold::withhold_prose(text, std::slice::from_ref(tool)) != text
+            })
+            .cloned()
+    }
+
+    #[tokio::test]
+    async fn a_selection_cuts_the_instructions_and_every_trailing_block_to_the_served_tools() {
+        let (dir, mut server) = make_server().await;
+        std::fs::write(dir.path().join("notes.md"), "# Notes\n\nOne line.\n").unwrap();
+        let full_instructions = server.instructions.read().clone();
+
+        // The control: the same first call on a server that serves every tool carries the session
+        // opener, so the selected server below has a guide block to cut.
+        let (control_dir, control) = make_server().await;
+        std::fs::write(control_dir.path().join("notes.md"), "# Notes\n").unwrap();
+        let uncut = control
+            .call_tool_by_name("read_file", serde_json::json!({ "path": "notes.md" }))
+            .await
+            .expect("dispatch ok");
+        assert!(
+            uncut
+                .content
+                .iter()
+                .skip(1)
+                .any(|c| c.as_text().is_some_and(|t| t
+                    .text
+                    .contains("<!-- auto-injected get_guide('project-activation-bootstrap')"))),
+            "the fixture must deliver the opener on the first call: {:?}",
+            uncut.content
+        );
+
+        server
+            .select_tools(&McpToolSelection::Only(
+                CODE_INTEL.iter().map(|s| s.to_string()).collect(),
+            ))
+            .await
+            .unwrap();
+        let withheld = server.withheld_tools.as_ref().clone();
+        for tool in [
+            "memory",
+            "get_guide",
+            "grep",
+            "run_command",
+            "edit_file",
+            "workspace",
+        ] {
+            assert!(
+                withheld.iter().any(|w| w == tool),
+                "{tool} not withheld: {withheld:?}"
+            );
+        }
+
+        let instructions = server.instructions.read().clone();
+        assert_eq!(
+            first_withheld_named(&instructions, &withheld),
+            None,
+            "{instructions}"
+        );
+        // What the arm keeps: the source-reading law, the prohibition-only mention of `grep` on
+        // the `references` route, and no empty `## Deeper guidance` heading.
+        assert!(
+            instructions.contains("NEVER full-read source"),
+            "{instructions}"
+        );
+        assert!(
+            instructions.contains("references(symbol, path) — NOT grep"),
+            "{instructions}"
+        );
+        assert!(
+            !instructions.contains("## Deeper guidance"),
+            "{instructions}"
+        );
+        assert!(instructions.len() < full_instructions.len());
+
+        let result = server
+            .call_tool_by_name("read_file", serde_json::json!({ "path": "notes.md" }))
+            .await
+            .expect("dispatch ok");
+        assert!(result.content.len() >= 2, "{:?}", result.content);
+        for block in result.content.iter().skip(1) {
+            let text = &block.as_text().expect("a text block").text;
+            assert_eq!(first_withheld_named(text, &withheld), None, "{text}");
+        }
+        let guide_kept = result.content.iter().skip(1).any(|c| {
+            c.as_text()
+                .is_some_and(|t| t.text.contains("<!-- auto-injected get_guide("))
+        });
+        let primary = &result.content[0].as_text().unwrap().text;
+        assert!(
+            guide_kept || !primary.contains("_guide_hint"),
+            "the answer announces a guide block that was cut: {primary}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_full_selection_leaves_the_instructions_unchanged() {
+        let (_dir, mut server) = make_server().await;
+        let before = server.instructions.read().clone();
+        server.select_tools(&McpToolSelection::All).await.unwrap();
+        assert!(server.withheld_tools.is_empty());
+        assert_eq!(*server.instructions.read(), before);
     }
 
     /// Why a `path~` selector served by `tool` could never match, or `None` if it can.
