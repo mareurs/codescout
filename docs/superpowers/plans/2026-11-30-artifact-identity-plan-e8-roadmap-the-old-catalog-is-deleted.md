@@ -151,16 +151,21 @@ The export turns working Markdown links into `[[key]]`, which a forge does not r
 
 `timemachine_full_chain` stays ignored until E8; `catalog_degraded`; `DocSource::of_members` and its `Default`; `ReadResolution` (one variant); `get_table::load_root_and_rel_path` dead refusals; `ReplayedState.seeded_from_current_row` and `status_from_current_row`; `cross_root_cites_edges: None` and `Scope::All` in `DoctorScope::new`; `scope_fallback` (bug `2026-11-29-scope-fallback-is-always-false-in-find-context-workspace`); `without_a_catalog_row` (bug `2026-11-29-without-a-catalog-row-maps-an-unknown-artifact-id-error-that`); the E8 text pass (`bundled/file-provenance.py:533`, `adapter.rs` "the old path (no served)", `derived/diff.rs` comments, `docs/TAXONOMY.md:91`, `artifact-cutover.md` history phrases); the suspect ADR `2026-11-24-the-artifact-identity-series-ends-on-the-derived-index-alone` (its anchor `ROWS_STOPPED_REMEDY` is gone).
 
+Of this list, `timemachine_full_chain`, `ReadResolution`, `load_root_and_rel_path`, `seeded_from_current_row` and `status_from_current_row`, `cross_root_cites_edges` and `scope_fallback` were settled in E8-7; see the next section for each outcome.
+
 ## The E8 tail (after E8-6)
 
-E8-6 deleted the migration source. These dead paths of the E7e-5 list import none of it, so E8-6 left them (Ruling E of the E8-6 plan). Each is small. File or fix them as one slice. Checked on the tree of branch `e8-6`, 2026-12-06:
+E8-6 deleted the migration source. These paths of the E7e-5 list import none of it, so E8-6 left them (Ruling E of the E8-6 plan). E8-7 (plan `docs/superpowers/plans/2026-12-06-artifact-identity-plan-e8-7-the-e8-tail.md`, branch `e8-7`, base `76794ee76`) took them as one slice. Done, one line per item with its outcome and commit:
 
-- `timemachine_full_chain` (`tests/librarian/timemachine_smoke.rs:141`) is still `#[ignore]` ("waits for E8").
-- `ReadResolution` (`src/librarian/tools/doc_ref.rs:224`) has one variant, `Checkout`; `ReadTarget.old_id` is still there.
-- `get_table::load_root_and_rel_path` (`src/librarian/tools/get_table.rs:103`) keeps its dead refusals.
-- `ReplayedState.seeded_from_current_row` (`src/librarian/tools/state_at.rs:25`) is always empty, and `workspace_state_at` still emits `status_from_current_row`.
-- `DoctorScope::new` sets `cross_root_cites_edges: None` (`src/librarian/tools/doctor/scope.rs:189`).
-- `scope_fallback`: bug `2026-11-29-scope-fallback-is-always-false-in-find-context-workspace` is closed `fixed`; only tests that assert the key is absent name it.
+- `timemachine_full_chain` (`tests/librarian/timemachine_smoke.rs`): deleted in `ff647876c`. Each of its 18 steps was matched to a running test first; two tests were added for what only the parked test pinned, `a_note_without_a_string_text_is_refused_and_writes_nothing` (`note.text required`) and `event_list_kinds_keeps_only_those_kinds_newest_first` (the `kinds` filter), in `ee96dae1c` and `0f3994eff`. Steps 17 and 18 pinned the old dual write, which the derived path does not have; `event_create_derived_tests.rs` pins the refusal of a `superseded_by` event. `a_plain_document_reads_stale_after_its_review_known_wrong` stays: it pins the open bug `2026-11-24-freshness-reads-a-reviewed-event-as-stale-when-the-event-is`.
+- `ReadResolution` (one variant, `Checkout`): deleted in `f264f80c6`; `resolve_for_read` returns the `ReadTarget`. The roadmap was wrong about `ReadTarget.old_id`: it is live (`get_derived.rs` and `context_derived.rs` read it) and stays.
+- `get_table::load_root_and_rel_path`: kept, `20d2faed0`. The roadmap was wrong that it keeps dead refusals. `derived/scan.rs` skips no directory, so a tracked `.worktrees/x/docs/boxes/b/b/readme.md` is a document of the index, and when `.worktrees/x` has its own `.git` the narrowing in `root_and_rel_path` (`tools/mod.rs`) reads the table from the nested checkout. Its doc comment says so, and the new test `a_readme_below_a_nested_checkout_is_read_from_that_checkout` pins it.
+- `ReplayedState.seeded_from_current_row` and the `status_from_current_row` key of the `workspace_state_at` items: deleted in `a56d679e1`, with the test that pinned the key. The key was always false, so an agent-visible response loses one key.
+- `cross_root_cites_edges: None` in `DoctorScope::new`: kept, not dead. The roadmap was wrong. `DoctorScope::new` leaves it `None` at `Scope::All` on purpose (`src/librarian/tools/doctor/scope.rs:105-110`), and `doctor.rs` reads it (about lines 846 and 910).
+- `scope_fallback` (bug `2026-11-29-scope-fallback-is-always-false-in-find-context-workspace`, closed `fixed`): the five assertions that the key is absent were deleted in `a56d679e1`; no test names it now.
+- The comment sweep: comments that told the old catalog's history now state what the code does (`8d146efc5`, `044916569`). `git grep -niE "old catalog|old-catalog|old_catalog" -- 'src/*.rs'` went from 131 hits to 50. The 50 are guard assertions (`src/librarian/writers_boundary_tests.rs`, 23), docs and tests of the hidden ignored flags (`src/cli/trackers.rs`, 7), guards and strings of `src/prompts/mod.rs` (7), `delete_derived_tests.rs` (9), and a few assertion strings and function names.
+
+Not done in E8-7: `link_scan::diff` and its constant `CITES_REL` have no user in `src/` or `tests/` (a dead module, a code change); the test names and a panic text in `read_gate_tests.rs` and `src/memory/intent/boxes.rs` and the comments of `tests/cli_doc.rs` still tell the old-catalog story. The state memo lists them under NEXT.
 
 ## Found while executing E8-0 (2026-11-30)
 
