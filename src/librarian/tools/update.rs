@@ -741,7 +741,7 @@ fn prepare_file_edit(
             &original,
             patch,
             chrono::Utc::now().date_naive(),
-            &crate::tools::session_key::resolve_actor(),
+            &crate::session_key::resolve_actor(),
         )?,
         None => None,
     };

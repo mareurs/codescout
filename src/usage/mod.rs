@@ -23,6 +23,27 @@ use rmcp::model::Content;
 use serde_json::Value;
 use std::time::Instant;
 
+/// The effect a `run_command` caller DECLARES for its command: `"write"` (the default) or
+/// `"read"`, or `None` when `effect` is present but is neither.
+///
+/// **Absent means write.** Nothing can derive a shell command's effect from its string — that
+/// is the halting problem wearing a costume — so the safe reading of silence is the mutating
+/// one: a command is a write unless its caller says otherwise
+/// (`docs/issues/archive/2026-09-20-run-command-never-overrides-is-write.md`).
+///
+/// **Recorded, never enforced.** The value lands in `usage.db`'s `effect_class` so telemetry
+/// can separate `ls` from `git reset --hard`; it does NOT take the write lock. One definition,
+/// read by `run_command`'s `call` (which refuses `None`) and by the usage recorder (which then
+/// records no class rather than guessing one).
+pub(crate) fn declared_effect(input: &Value) -> Option<&'static str> {
+    match input.get("effect") {
+        None | Some(Value::Null) => Some("write"),
+        Some(Value::String(s)) if s == "write" => Some("write"),
+        Some(Value::String(s)) if s == "read" => Some("read"),
+        Some(_) => None,
+    }
+}
+
 /// The build a dropped-row line names: the `sha`, with `+dirty` when the tree was not clean.
 pub(crate) fn build_label() -> String {
     let build = db::BuildProvenance::current();
@@ -445,7 +466,7 @@ impl UsageRecorder {
                 // input carrying one declares nothing. Shares `declared_effect` with the tool's
                 // own validation, so the recorder and the refusal agree on what a class is.
                 (tool_name == "run_command")
-                    .then(|| crate::tools::run_command::declared_effect(input))
+                    .then(|| declared_effect(input))
                     .flatten(),
                 // Extracted unconditionally, never behind `self.debug` — same rationale as
                 // the buffer linkage above: this is a column, not something a debug-only
@@ -2682,6 +2703,37 @@ mod content_tests {
                 "blocks": [{"sha256": "00", "bytes": 1}],
                 "hint": true,
             }])
+        );
+    }
+
+    /// `effect` is the caller's declaration of what the command does to files. Absent means
+    /// WRITE — a shell command is a write unless someone says otherwise, because nothing can
+    /// derive it from the command string (`docs/issues/archive/2026-09-20-run-command-never-overrides-is-write.md`).
+    /// `None` for anything else, so `call` can refuse it and the recorder records no class
+    /// rather than guessing one.
+    #[test]
+    fn declared_effect_defaults_to_write_and_accepts_only_read_or_write() {
+        use serde_json::json;
+        assert_eq!(
+            declared_effect(&json!({"command": "ls"})),
+            Some("write"),
+            "absent must mean write"
+        );
+        assert_eq!(
+            declared_effect(&json!({"command": "ls", "effect": "read"})),
+            Some("read")
+        );
+        assert_eq!(
+            declared_effect(&json!({"command": "ls", "effect": "write"})),
+            Some("write")
+        );
+        assert_eq!(
+            declared_effect(&json!({"command": "ls", "effect": "delete"})),
+            None
+        );
+        assert_eq!(
+            declared_effect(&json!({"command": "ls", "effect": true})),
+            None
         );
     }
 }

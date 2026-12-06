@@ -248,26 +248,6 @@ fn parse_timeout_input(input: &Value) -> (u64, Option<String>) {
     (30, None)
 }
 
-/// The effect a `run_command` caller DECLARES for its command: `"write"` (the default) or
-/// `"read"`, or `None` when `effect` is present but is neither.
-///
-/// **Absent means write.** Nothing can derive a shell command's effect from its string — that
-/// is the halting problem wearing a costume — so the safe reading of silence is the mutating
-/// one: a command is a write unless its caller says otherwise
-/// (`docs/issues/archive/2026-09-20-run-command-never-overrides-is-write.md`).
-///
-/// **Recorded, never enforced.** The value lands in `usage.db`'s `effect_class` so telemetry
-/// can separate `ls` from `git reset --hard`; it does NOT take the write lock — see
-/// [`RunCommand`]'s `is_write`. One definition, read by `call` (which refuses `None`) and by
-/// the usage recorder (which then records no class rather than guessing one).
-pub(crate) fn declared_effect(input: &Value) -> Option<&'static str> {
-    match input.get("effect") {
-        None | Some(Value::Null) => Some("write"),
-        Some(Value::String(s)) if s == "write" => Some("write"),
-        Some(Value::String(s)) if s == "read" => Some("read"),
-        Some(_) => None,
-    }
-}
 /// The terminal filters, as `detect_terminal_filter` knows them. Only worded into the foreground
 /// refusal below; `pipe_refusal_names_every_terminal_filter_the_capture_knows` keeps the two in step.
 const TERMINAL_FILTER_NAMES: &str =
@@ -426,7 +406,7 @@ impl Tool for RunCommand {
             use super::output_buffer::OutputBuffer;
 
             let command = super::require_str_param(&input, "command")?;
-            if declared_effect(&input).is_none() {
+            if crate::usage::declared_effect(&input).is_none() {
                 return Err(crate::error::RecoverableError::with_hint(
                 format!("unknown `effect`: {}", input["effect"]),
                 "`effect` is \"read\" or \"write\" (the default when omitted). It is recorded in \
@@ -625,36 +605,6 @@ mod effect_tests {
                 workspace_override: None,
             },
         )
-    }
-
-    /// `effect` is the caller's declaration of what the command does to files. Absent means
-    /// WRITE — a shell command is a write unless someone says otherwise, because nothing can
-    /// derive it from the command string (`docs/issues/archive/2026-09-20-run-command-never-overrides-is-write.md`).
-    /// `None` for anything else, so `call` can refuse it and the recorder records no class
-    /// rather than guessing one.
-    #[test]
-    fn declared_effect_defaults_to_write_and_accepts_only_read_or_write() {
-        assert_eq!(
-            declared_effect(&json!({"command": "ls"})),
-            Some("write"),
-            "absent must mean write"
-        );
-        assert_eq!(
-            declared_effect(&json!({"command": "ls", "effect": "read"})),
-            Some("read")
-        );
-        assert_eq!(
-            declared_effect(&json!({"command": "ls", "effect": "write"})),
-            Some("write")
-        );
-        assert_eq!(
-            declared_effect(&json!({"command": "ls", "effect": "delete"})),
-            None
-        );
-        assert_eq!(
-            declared_effect(&json!({"command": "ls", "effect": true})),
-            None
-        );
     }
 
     /// An `effect` outside the two classes is refused before anything runs, naming both valid

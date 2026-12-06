@@ -1024,7 +1024,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         });
         let self_session = registry
             .as_ref()
-            .and_then(|r| r.resolve_self(crate::tools::rendezvous::parent_pid() as i64));
+            .and_then(|r| r.resolve_self(crate::platform::parent_pid() as i64));
         let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
         if let Some(hint) = claim_hint(items, self_session, &today) {
             response["hints"]["claimable"] = hint;

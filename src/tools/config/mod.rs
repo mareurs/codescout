@@ -246,9 +246,7 @@ impl Tool for ActivateProject {
         let read_only = optional_bool_param(&input, "read_only");
 
         // A subagent moves only itself: it never reaches the server-wide activation below.
-        if let Some(caller) =
-            crate::tools::session_key::current_agent_caller().filter(|c| c.is_subagent)
-        {
+        if let Some(caller) = crate::session_key::current_agent_caller().filter(|c| c.is_subagent) {
             return activate_for_subagent(path, caller, ctx).await;
         }
 
@@ -335,7 +333,7 @@ impl Tool for ActivateProject {
             // A by-id switch moves where unpinned calls resolve exactly as a path
             // activation does, so it is recorded and guarded the same way. It was not,
             // which left this move invisible to the harmed party's notice.
-            let caller = crate::tools::session_key::current_caller();
+            let caller = crate::session_key::current_caller();
             let concurrent_warning = ctx
                 .agent
                 .note_activation(&project_root, caller.as_deref())
@@ -438,7 +436,7 @@ impl Tool for ActivateProject {
         };
         let already_home = matches!(scenario, HintScenario::AlreadyHome);
 
-        let caller = crate::tools::session_key::current_caller();
+        let caller = crate::session_key::current_caller();
         let concurrent_warning = ctx.agent.note_activation(&root, caller.as_deref()).await;
         timer.lap("note_activation");
         let auto_registered = crate::library::auto_register::auto_register_deps(&root, ctx).await;
@@ -1133,7 +1131,7 @@ fn repo_name_note(
 /// guide ledger and activation record as they are.
 async fn activate_for_subagent(
     path: &str,
-    caller: crate::tools::session_key::Caller,
+    caller: crate::session_key::Caller,
     ctx: &ToolContext,
 ) -> anyhow::Result<Value> {
     let member_refusal = || {

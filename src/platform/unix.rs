@@ -337,6 +337,11 @@ pub fn process_alive(pid: u32) -> bool {
     unsafe { libc::kill(target, 0) == 0 }
 }
 
+pub fn parent_pid() -> u32 {
+    // SAFETY: getppid takes no arguments and cannot fail.
+    unsafe { libc::getppid() as u32 }
+}
+
 pub fn lsp_binary_name(base: &str) -> String {
     base.to_string()
 }

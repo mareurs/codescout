@@ -52,7 +52,8 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::{declared_effect, parse_bool_param, ToolContext};
+use super::{parse_bool_param, ToolContext};
+use crate::usage::declared_effect;
 
 /// Longest one `git` call may take before the observation is abandoned.
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(2);

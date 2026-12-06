@@ -260,7 +260,7 @@ impl SessionRegistry {
     /// claim is worse than an absent one, because absence invites a peer to ask while a
     /// confident wrong answer stops the next reader looking.
     pub fn resolve_self(&self, parent_pid: i64) -> Option<&str> {
-        // 0 is `rendezvous::parent_pid()`'s Windows sentinel for "no getppid here",
+        // 0 is `platform::parent_pid()`'s Windows sentinel for "no getppid here",
         // whose own doc argues a zero must degrade to "never matched" rather than to a
         // wrong match. That reasoning holds only if consumers honour it — this is the
         // consumer half. No real session runs under pid 0 either, so both readings
@@ -498,7 +498,7 @@ mod tests {
         assert_eq!(reg.resolve_self(4242), Some("sid-mine"));
     }
 
-    /// The Windows contract, pinned rather than skipped. `rendezvous::parent_pid()` is
+    /// The Windows contract, pinned rather than skipped. `platform::parent_pid()` is
     /// `#[cfg(windows)] -> 0` BY DESIGN, arguing a zero degrades to "never matched"
     /// rather than to a WRONG match. That reasoning only holds if every consumer treats
     /// 0 as unknown, so this asserts the consumer's half of it.

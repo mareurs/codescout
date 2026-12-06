@@ -66,6 +66,7 @@ pub mod platform;
 pub mod prompts;
 pub mod retrieval;
 pub mod server;
+pub mod session_key;
 pub mod socket_discovery;
 pub mod sqlite_vec_ext;
 pub mod sqlite_wal;

@@ -14,7 +14,7 @@ anchors:
 - scripts/measure/join.py#build_events sha256:40f5d9f104f2b3e106bb18f8d38929419d735e609e26e815238bd5a035765644
 - scripts/measure/transcripts.py#attribute_entries sha256:97123f0e8d98ebcccbfaf6624df4772f58911fbf208d61b4fe563d02603af82d
 - scripts/measure/miner.py#candidates sha256:5e5d5598e679d3d217535695265c8030e041f448b6a619d5f56e3780fb420f39
-- src/tools/session_key.rs#tool_use_id_from_meta sha256:6cd176292dba5124498ac31b337f977c75a9d12917e3f47892ca68ebb60a01e1
+- src/session_key.rs#tool_use_id_from_meta sha256:6cd176292dba5124498ac31b337f977c75a9d12917e3f47892ca68ebb60a01e1
 - src/usage/db.rs#open_db sha256:c5bde7c3c659abaca239acbc9afd19588acbf5e2ad16e601a73feb8432896158
 - scripts/measure/observability.py#finalize_bounds sha256:862fe5f1e74f785efcf84eddc0f68eaac0b47d476b5cb81d2a308d6b97f38afa
 ---

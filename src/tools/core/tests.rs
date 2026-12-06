@@ -646,7 +646,7 @@ async fn call_as(ctx: &ToolContext, caller: &str, result: serde_json::Value) -> 
         result,
         user_summary: None,
     };
-    crate::tools::session_key::scope_caller(
+    crate::session_key::scope_caller(
         Some(caller.to_string()),
         tool.call_content(serde_json::json!({}), ctx),
     )
@@ -722,7 +722,7 @@ async fn a_notice_block_beside_a_non_object_result_starts_on_its_own_line() {
         result: serde_json::json!([1, 2, 3]),
         user_summary: None,
     };
-    let blocks = crate::tools::session_key::scope_caller(
+    let blocks = crate::session_key::scope_caller(
         Some("sess-1".to_string()),
         tool.call_content(serde_json::json!({}), &ctx),
     )

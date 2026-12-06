@@ -129,7 +129,7 @@ impl Rendezvous {
         let pid = std::process::id();
         let entry = Entry {
             pid,
-            ppid: parent_pid(),
+            ppid: crate::platform::parent_pid(),
             started_at: chrono::Utc::now(),
             cwd: std::env::current_dir()
                 .map(|p| p.display().to_string())
@@ -256,56 +256,6 @@ impl Rendezvous {
         self.current = Some(session.clone());
         Some(session)
     }
-}
-
-#[cfg(unix)]
-pub(crate) fn parent_pid() -> u32 {
-    // SAFETY: getppid takes no arguments and cannot fail.
-    unsafe { libc::getppid() as u32 }
-}
-
-#[cfg(windows)]
-pub(crate) fn parent_pid() -> u32 {
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
-        TH32CS_SNAPPROCESS,
-    };
-
-    let pid = std::process::id();
-
-    // SAFETY: TH32CS_SNAPPROCESS with a 0 pid snapshots every running process;
-    // th32ProcessID is ignored for this flag per the Win32 docs.
-    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
-    if snapshot == INVALID_HANDLE_VALUE {
-        // No getppid here — the hook walks ancestry itself, so a zero degrades
-        // to "never matched" rather than to a WRONG match, the safe direction.
-        return 0;
-    }
-
-    let mut entry = PROCESSENTRY32W {
-        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
-        ..Default::default()
-    };
-
-    let mut ppid = 0u32;
-    // SAFETY: `entry` is zero-initialized with `dwSize` set as the API requires;
-    // `snapshot` is the valid handle returned above, closed once below either way.
-    unsafe {
-        if Process32FirstW(snapshot, &mut entry) != 0 {
-            loop {
-                if entry.th32ProcessID == pid {
-                    ppid = entry.th32ParentProcessID;
-                    break;
-                }
-                if Process32NextW(snapshot, &mut entry) == 0 {
-                    break;
-                }
-            }
-        }
-        CloseHandle(snapshot);
-    }
-    ppid
 }
 
 /// What a new slot carries forward from its conversation's predecessor slots. See

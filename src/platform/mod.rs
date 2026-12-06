@@ -87,6 +87,12 @@ pub fn process_alive(pid: u32) -> bool {
     imp::process_alive(pid)
 }
 
+/// Parent process ID of the current process (`getppid` on Unix; ToolHelp snapshot on Windows,
+/// returning `0` when the snapshot fails).
+pub fn parent_pid() -> u32 {
+    imp::parent_pid()
+}
+
 /// The files that processes on this machine hold open, as the targets of the readable
 /// `/proc/<pid>/fd/*` symlinks (Linux). The set is complete for the processes this user may
 /// inspect, and only for those: entries that cannot be read (other users' processes, a
