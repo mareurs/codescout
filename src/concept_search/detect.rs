@@ -3,7 +3,8 @@
 
 use serde::Serialize;
 
-/// Bumped whenever a rule or weight changes, so recorded verdicts stay comparable.
+/// Bumped whenever a rule, a weight, `THRESHOLD` or `FLOOR_SCORE` changes, so
+/// recorded verdicts stay comparable.
 pub const DETECTOR_VERSION: u32 = 1;
 /// Provisional; set at the calibration gate.
 pub const THRESHOLD: f32 = 0.5;
@@ -72,6 +73,25 @@ const REGEX_CHARS: &[char] = &[
     '\\', '^', '$', '.', '*', '+', '?', '(', ')', '[', ']', '{', '}',
 ];
 const CODE_TOKENS: &[&str] = &["::", "->", "=>", "__", "#[", "&&"];
+/// Copied from `cs_heuristics.py::_DEFINITION_FIRST_WORDS`.
+const DEFINITION_FIRST_WORDS: &[&str] = &[
+    "function",
+    "class",
+    "fn",
+    "def",
+    "export",
+    "const",
+    "let",
+    "var",
+    "interface",
+    "struct",
+    "enum",
+    "type",
+    "impl",
+    "import",
+    "pub",
+    "async",
+];
 const QUESTION_WORDS: &[&str] = &["how", "where", "what", "why", "which", "when", "who"];
 
 /// Copied from `cs_heuristics.py::_FUNCTION_WORDS` (claude-plugins/buddy/scripts).
@@ -124,20 +144,27 @@ pub fn detect(event: &GrepEvent) -> Verdict {
     if ws.len() < 2 {
         return Verdict::veto("one_word");
     }
+    let alternation = pattern.contains('|');
+    if DEFINITION_FIRST_WORDS.contains(&ws[0].to_ascii_lowercase().as_str()) {
+        return Verdict::veto("definition_keyword");
+    }
+    if ws.iter().any(|w| w.chars().count() < 2) {
+        return Verdict::veto("short_word");
+    }
     if ws.iter().any(|w| {
         has_inner_capital(w) || w.contains('_') || !w.bytes().all(|b| b.is_ascii_alphabetic())
     }) {
         return Verdict::veto("identifier");
     }
-    if ws
-        .iter()
-        .all(|w| w.len() > 1 && w.bytes().all(|b| b.is_ascii_uppercase()))
-    {
+    if ws.iter().all(|w| w.bytes().all(|b| b.is_ascii_uppercase())) {
         return Verdict::veto("all_caps");
     }
-    let alternation = pattern.contains('|');
     if !alternation {
-        let first = ws[0].to_ascii_lowercase();
+        let first_word = ws[0];
+        if first_word.starts_with(|c: char| c.is_ascii_uppercase()) {
+            return Verdict::veto("literal_message");
+        }
+        let first = first_word.to_ascii_lowercase();
         let question = QUESTION_WORDS.contains(&first.as_str());
         if !question
             && ws
@@ -246,6 +273,103 @@ mod tests {
         let mut e = ev("route|forward");
         e.scope = Scope::Buffer;
         assert_eq!(detect(&e).reason, "scope_buffer");
+    }
+
+    fn reason(pattern: &str) -> &'static str {
+        detect(&ev(pattern)).reason
+    }
+
+    #[test]
+    fn a_definition_keyword_opener_does_not_fire() {
+        assert_eq!(reason("fn main"), "definition_keyword");
+        assert_eq!(reason("struct Config"), "definition_keyword");
+        assert_eq!(reason("class|function"), "definition_keyword");
+    }
+
+    #[test]
+    fn a_capitalised_message_does_not_fire() {
+        assert_eq!(reason("Permission denied"), "literal_message");
+        assert_eq!(reason("Internal Server Error"), "literal_message");
+        assert_eq!(reason("Connection refused"), "literal_message");
+    }
+
+    #[test]
+    fn a_capitalised_alternation_is_not_a_message() {
+        assert!(detect(&ev("Route|forward")).fires(THRESHOLD));
+    }
+
+    #[test]
+    fn todo_is_one_word() {
+        assert_eq!(reason("TODO"), "one_word");
+    }
+
+    #[test]
+    fn a_one_letter_word_does_not_fire() {
+        assert_eq!(reason("a|b"), "short_word");
+        assert_eq!(reason("I|O"), "short_word");
+    }
+
+    #[test]
+    fn a_code_token_does_not_fire() {
+        assert_eq!(reason("foo::bar baz"), "code_token");
+        assert_eq!(reason("a => b"), "code_token");
+    }
+
+    #[test]
+    fn a_glob_and_an_outside_scope_never_fire() {
+        let mut e = ev("route|forward");
+        e.scope = Scope::Glob;
+        assert_eq!(detect(&e).reason, "scope_glob");
+        e.scope = Scope::Outside;
+        assert_eq!(detect(&e).reason, "scope_outside");
+    }
+
+    #[test]
+    fn a_path_scope_can_fire() {
+        let mut e = ev("route|forward");
+        e.scope = Scope::Path("src/".to_string());
+        assert!(detect(&e).fires(THRESHOLD));
+    }
+
+    #[test]
+    fn ignore_case_adds_to_a_phrase() {
+        let base = detect(&ev("retry backoff")).score;
+        let mut e = ev("retry backoff");
+        e.ignore_case = true;
+        let v = detect(&e);
+        assert!(v.signals.contains(&"ignore_case_words"));
+        assert!((v.score - base - 0.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn many_hits_add_a_tenth() {
+        let base = detect(&ev("route|forward")).score;
+        let mut e = ev("route|forward");
+        e.hits = Some(GrepHits {
+            lines: 201,
+            ..Default::default()
+        });
+        let v = detect(&e);
+        assert!(v.signals.contains(&"many_hits"));
+        assert!((v.score - base - 0.1).abs() < 1e-6);
+        e.hits = Some(GrepHits {
+            lines: 200,
+            ..Default::default()
+        });
+        assert!(!detect(&e).signals.contains(&"many_hits"));
+    }
+
+    #[test]
+    fn the_score_never_exceeds_one() {
+        let mut e = ev("route|forward");
+        e.ignore_case = true;
+        e.hits = Some(GrepHits {
+            lines: 0,
+            ..Default::default()
+        });
+        let v = detect(&e);
+        assert!(v.score <= 1.0);
+        assert!((v.score - 1.0).abs() < 1e-6);
     }
 
     #[test]
