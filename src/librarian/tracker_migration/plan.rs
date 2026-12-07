@@ -35,7 +35,6 @@ use super::records::{
 use super::rewrite::rewrite_record_citations;
 use crate::librarian::augmentation_sidecar::declared_sidecar;
 use crate::librarian::augmentation_sidecar::rel_path_for;
-use crate::librarian::frontmatter;
 use crate::librarian::identity::grammar::{extract, Reference};
 use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::collection::collection_readme;
@@ -49,6 +48,7 @@ use crate::librarian::lifecycle::schema::{
 use crate::librarian::lifecycle::write::{
     entry_template, render_entry, NewEntry, RenderRules, WriteProblem,
 };
+use crate::markdown::frontmatter;
 
 /// One source file at `HEAD`, as the CLI read it. A `files` source arrives as one `Whole` source
 /// per markdown file, with `fixed_stem` set to its lowercase file stem (plan P-R2).

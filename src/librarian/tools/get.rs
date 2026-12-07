@@ -4,8 +4,8 @@ use serde_json::{json, Value};
 
 use super::{LibrarianRecoverableError, ToolContext};
 
-use crate::librarian::frontmatter;
 use crate::librarian::preview::headings;
+use crate::markdown::frontmatter;
 
 use crate::librarian::filter::{eval, FilterNode};
 

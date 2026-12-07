@@ -215,7 +215,7 @@ pub(crate) fn in_url_word(text: &str, range: &Range<usize>) -> bool {
 
 /// Byte length of the leading YAML frontmatter block, as `link_scan::extract` computes it.
 fn frontmatter_end(text: &str) -> usize {
-    match crate::librarian::frontmatter::parse(text) {
+    match crate::markdown::frontmatter::parse(text) {
         Ok((_, body)) => text.len() - body.len(),
         Err(_) => 0,
     }

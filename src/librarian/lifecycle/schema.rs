@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use chrono::NaiveDate;
 
-use crate::librarian::frontmatter::Frontmatter;
+use crate::markdown::frontmatter::Frontmatter;
 
 /// How a collection ages, as its readme says in `lifetime`: a ledger lives on, a stream must end,
 /// a scratch box belongs to one session.
@@ -387,7 +387,7 @@ pub const TABLE_COLUMNS: &[&str] = &[
 fn is_reserved_field_name(name: &str) -> bool {
     TABLE_COLUMNS.contains(&name)
         || super::entry::RESERVED.contains(&name)
-        || crate::librarian::frontmatter::RESERVED_KEYS.contains(&name)
+        || crate::markdown::frontmatter::RESERVED_KEYS.contains(&name)
 }
 
 /// The frontmatter keys of a collection readme that [`parse_schema`] reads, besides `title`.
@@ -2277,7 +2277,7 @@ mod tests {
         let all = TABLE_COLUMNS
             .iter()
             .chain(crate::librarian::lifecycle::entry::RESERVED.iter())
-            .chain(crate::librarian::frontmatter::RESERVED_KEYS.iter());
+            .chain(crate::markdown::frontmatter::RESERVED_KEYS.iter());
         for name in all {
             let readme = format!("{base}fields:\n  {name}: {{type: list}}\n");
             let errs = parse_schema(&fm(&readme)).unwrap_err();

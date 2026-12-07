@@ -33,8 +33,8 @@ use serde::{Deserialize, Serialize};
 use super::entry::KEY_ARCHIVED;
 use super::layout::{BOXES_DIR, FILES_DIR, HIDDEN_DIR, SCRIPTS_FOLDER};
 use super::schema::{Lifetime, KEY_LIFETIME};
-use crate::librarian::frontmatter::{self, Frontmatter};
 use crate::librarian::identity::key::{is_folder_index, key_of, Key, KeyError};
+use crate::markdown::frontmatter::{self, Frontmatter};
 
 #[cfg(test)]
 mod tests;

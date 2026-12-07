@@ -112,7 +112,7 @@ fn embed_items(
         let by_token = match door.text(&root.join(&chunk.rel_path)) {
             Ok(text) => {
                 // Over the body: the frontmatter holds no entry.
-                let body = crate::librarian::frontmatter::parse(&text)
+                let body = crate::markdown::frontmatter::parse(&text)
                     .map(|(_, body)| body)
                     .unwrap_or(text.as_str());
                 crate::librarian::entry_token::entry_titles_by_token(body)

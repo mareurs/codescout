@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use tempfile::TempDir;
 
 use super::ToolContext;
-use crate::librarian::frontmatter;
+use crate::markdown::frontmatter;
 
 const README: &str = "docs/boxes/d/d/readme.md";
 const ENTRY: &str = "docs/boxes/d/d/2026-11-01-pick-x.md";

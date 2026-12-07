@@ -1826,7 +1826,7 @@ fn nearest_titles(entries: &[Entry], wanted: &str) -> Vec<String> {
 /// then makes no claim about lines.
 fn body_start_line(path: &str, body: &str) -> Option<usize> {
     let file = std::fs::read_to_string(path).ok()?;
-    let (_, rest) = crate::librarian::frontmatter::parse(&file).ok()?;
+    let (_, rest) = crate::markdown::frontmatter::parse(&file).ok()?;
     let from = file.len() - rest.len();
     let at = from + file[from..].find(body)?;
     Some(file[..at].matches('\n').count() + 1)
@@ -2382,7 +2382,7 @@ mod tests {
         );
         let text = read(&path);
         assert!(text.contains(SECTIONS), "the body is the entry's: {text}");
-        let (fm, _) = crate::librarian::frontmatter::parse(&text).unwrap();
+        let (fm, _) = crate::markdown::frontmatter::parse(&text).unwrap();
         assert_eq!(
             fm.unwrap().extra.get("entry_kind"),
             Some(&json!("finding")),
@@ -3688,9 +3688,9 @@ mod tests {
         .unwrap();
 
         let after = read(&path);
-        let (fm, body) = crate::librarian::frontmatter::parse(&after).unwrap();
+        let (fm, body) = crate::markdown::frontmatter::parse(&after).unwrap();
         assert_eq!(fm.unwrap().status.as_deref(), Some("done"), "{after}");
-        let (_, old_body) = crate::librarian::frontmatter::parse(&before).unwrap();
+        let (_, old_body) = crate::markdown::frontmatter::parse(&before).unwrap();
         assert!(
             body.starts_with(old_body.trim_end()),
             "the sections the entry had are untouched: {after}"
@@ -3803,9 +3803,9 @@ mod tests {
             .unwrap();
 
         let after = read(&path);
-        let (fm, body) = crate::librarian::frontmatter::parse(&after).unwrap();
+        let (fm, body) = crate::markdown::frontmatter::parse(&after).unwrap();
         assert_eq!(fm.unwrap().status.as_deref(), Some("done"), "{after}");
-        let (_, old_body) = crate::librarian::frontmatter::parse(&before).unwrap();
+        let (_, old_body) = crate::markdown::frontmatter::parse(&before).unwrap();
         assert_eq!(body, old_body, "the body is as it was: {after}");
         assert!(!after.contains("## Closed"), "{after}");
         assert_eq!(answer["status"], json!("done"), "{answer}");
@@ -4284,7 +4284,7 @@ mod tests {
         .unwrap();
         let path = path_of(&answer);
         let before_text = read(&path);
-        let (_, body_before) = crate::librarian::frontmatter::parse(&before_text).unwrap();
+        let (_, body_before) = crate::markdown::frontmatter::parse(&before_text).unwrap();
 
         box_set(
             &door(&fx).await,
@@ -4299,7 +4299,7 @@ mod tests {
         .unwrap_or_else(|e| panic!("box_set: {e:#}"));
 
         let after = read(&path);
-        let (fm, body) = crate::librarian::frontmatter::parse(&after).unwrap();
+        let (fm, body) = crate::markdown::frontmatter::parse(&after).unwrap();
         let fm = fm.unwrap();
         assert_eq!(fm.title.as_deref(), Some("Cache policy, v2"), "{after}");
         assert_eq!(fm.extra.get("severity"), Some(&json!("high")), "{after}");
@@ -4630,7 +4630,7 @@ mod tests {
     }
 
     fn status_of_file(text: &str) -> String {
-        let (fm, _) = crate::librarian::frontmatter::parse(text).unwrap();
+        let (fm, _) = crate::markdown::frontmatter::parse(text).unwrap();
         fm.unwrap().status.unwrap()
     }
 
@@ -4875,7 +4875,7 @@ mod tests {
         .unwrap_or_else(|e| panic!("box_set: {e:#}"));
 
         let after = read(&path);
-        let (fm, _) = crate::librarian::frontmatter::parse(&after).unwrap();
+        let (fm, _) = crate::markdown::frontmatter::parse(&after).unwrap();
         let fm = fm.unwrap();
         assert_eq!(fm.status.as_deref(), Some("zombie"), "{after}");
         assert_eq!(

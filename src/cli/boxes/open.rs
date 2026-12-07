@@ -24,7 +24,6 @@ use super::readme;
 use super::root::{candidates, Candidate, ROOT_LEDGER};
 use super::scratch::{self, ScratchAction, ScratchLine};
 use crate::cli::hot_view::{self, HotViewArgs, Outcome};
-use crate::librarian::frontmatter;
 use crate::librarian::identity::key::{is_folder_index, Key};
 use crate::librarian::identity::repo_name;
 use crate::librarian::lifecycle::address::Address;
@@ -38,6 +37,7 @@ use crate::librarian::lifecycle::hot_view::hot_view as build_hot_view;
 use crate::librarian::lifecycle::layout::BOXES_DIR;
 use crate::librarian::lifecycle::resident;
 use crate::librarian::lifecycle::schema::Lifetime;
+use crate::markdown::frontmatter;
 use crate::util::git_env::GIT_REDIRECTING_ENV;
 
 /// The index of the root box, repo-relative.

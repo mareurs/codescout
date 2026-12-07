@@ -18,13 +18,13 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::librarian::frontmatter::{self, Frontmatter};
 use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::collection::collection_readme;
 use crate::librarian::lifecycle::schema::{
     Lifetime, KEY_LIFETIME, KEY_TEMPLATE, KEY_TEMPLATE_VERSION, SCHEMA_KEYS,
 };
 use crate::librarian::read_door::{ReadDoor, ReadError};
+use crate::markdown::frontmatter::{self, Frontmatter};
 
 /// Where a repository keeps its templates, relative to the repository root.
 pub const TEMPLATES_DIR: &str = ".codescout/box/templates";

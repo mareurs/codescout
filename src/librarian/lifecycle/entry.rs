@@ -14,8 +14,8 @@ use serde_json::Value;
 use super::anchor::{Anchor, KEY_ANCHORS};
 use super::log::{LogItem, KEY_LOG};
 use super::schema::{CollectionSchema, FieldType, StatusClass};
-use crate::librarian::frontmatter::Frontmatter;
 use crate::librarian::statements::{parse_validity, Validity};
+use crate::markdown::frontmatter::Frontmatter;
 
 /// The frontmatter key that marks an entry archived: `archived: <YYYY-MM-DD>`.
 pub const KEY_ARCHIVED: &str = "archived";

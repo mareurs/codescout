@@ -880,7 +880,7 @@ struct MemorySetup {
 /// The `statuses` of the readme at `root`/`dir` in the order the file has them.
 fn statuses_in_file_order(root: &Path, dir: &str) -> Option<Map<String, Value>> {
     let text = std::fs::read_to_string(root.join(dir).join("readme.md")).ok()?;
-    let (fm, _) = crate::librarian::frontmatter::parse(&text).ok()?;
+    let (fm, _) = crate::markdown::frontmatter::parse(&text).ok()?;
     match fm?.extra.get("statuses")? {
         Value::Object(map) => Some(map.clone()),
         _ => None,

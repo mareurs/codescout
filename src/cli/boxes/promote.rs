@@ -351,7 +351,7 @@ fn source_of(root: &Path, key: &str, entry: &str) -> Result<Source, Refusal> {
     }
     let text = std::fs::read_to_string(root.join(&row.node.rel_path))
         .map_err(|e| Refusal::new(format!("{}: {e}", row.node.rel_path)))?;
-    let (_, body) = crate::librarian::frontmatter::parse(&text)
+    let (_, body) = crate::markdown::frontmatter::parse(&text)
         .map_err(|e| Refusal::new(format!("{}: {e}", row.node.rel_path)))?;
     Ok(Source {
         key: entry_key.to_string(),

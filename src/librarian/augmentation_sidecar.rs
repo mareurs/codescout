@@ -18,7 +18,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-use crate::librarian::frontmatter;
+use crate::markdown::frontmatter;
 
 /// Bump when a field's MEANING changes, never merely when one is added — every field
 /// carries `#[serde(default)]` precisely so an older sidecar keeps parsing.

@@ -96,7 +96,7 @@ fn evaluate_inner(args: &AnchorsArgs, cwd: &Path) -> Result<Outcome, String> {
     }
     let text = std::fs::read_to_string(root.join(&rel))
         .map_err(|e| format!("cannot read {rel}: {e}; give a document that exists"))?;
-    if let Err(e) = crate::librarian::frontmatter::parse(&text) {
+    if let Err(e) = crate::markdown::frontmatter::parse(&text) {
         return Err(format!(
             "{rel} has a frontmatter that does not parse ({e}); fix the YAML by hand, then run again"
         ));
@@ -130,7 +130,7 @@ fn doc_rel(root: &Path, start: &Path, doc: &Path) -> Result<String, String> {
 }
 
 fn status_of(text: &str) -> Option<String> {
-    crate::librarian::frontmatter::parse(text)
+    crate::markdown::frontmatter::parse(text)
         .ok()
         .and_then(|(fm, _)| fm)
         .and_then(|fm| fm.status)

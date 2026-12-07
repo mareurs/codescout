@@ -853,9 +853,9 @@ mod tests {
 /// must be one `call` accepts. Spec: docs/superpowers/specs/2026-09-27-taxonomy-append-recipes-test-design.md.
 #[cfg(test)]
 mod taxonomy_recipes {
-    use crate::librarian::frontmatter::{self, Frontmatter};
     use crate::librarian::text::entry_section::declared_prefixes_from_frontmatter;
     use crate::librarian::tools::doctor::{parse_declaration, Declaration};
+    use crate::markdown::frontmatter::{self, Frontmatter};
     use crate::util::librarian_guard::is_citable_entry_prefix;
     use crate::util::markdown_fence::FenceState;
     use std::path::{Path, PathBuf};

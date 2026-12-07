@@ -185,7 +185,7 @@ struct Candidate {
 /// the same `Err(_) => 0` fallback as [`entry_sections`], so a block it refuses is
 /// body here too and the two agree about which headings count.
 fn frontmatter_last_line(text: &str) -> u32 {
-    match crate::librarian::frontmatter::parse(text) {
+    match crate::markdown::frontmatter::parse(text) {
         Ok((_, body)) => text[..text.len() - body.len()].lines().count() as u32,
         Err(_) => 0,
     }

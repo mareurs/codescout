@@ -1,7 +1,6 @@
 use serde_json::{json, Value};
 
 use super::*;
-use crate::librarian::frontmatter::{self, Frontmatter};
 use crate::librarian::lifecycle::collection::collection_readme;
 use crate::librarian::lifecycle::schema::parse_schema;
 use crate::librarian::tracker_migration::mapping::{
@@ -9,6 +8,7 @@ use crate::librarian::tracker_migration::mapping::{
     SourceSpec, StatusSource,
 };
 use crate::librarian::tracker_migration::records::partition_problems;
+use crate::markdown::frontmatter::{self, Frontmatter};
 
 const X: &str = "docs/trackers/x.md";
 const F1_PATH: &str = "docs/boxes/quality/x/2026-08-01-first-thing.md";

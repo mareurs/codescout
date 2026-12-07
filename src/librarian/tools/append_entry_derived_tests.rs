@@ -200,7 +200,7 @@ async fn two_reserve_only_appends_get_two_ids_and_the_mark_holds_the_second() {
     }
     assert_eq!(
         read(&root.join(LEDGER)),
-        crate::librarian::frontmatter::upsert_int_line(&original, "entry_high_water_F", 2).unwrap(),
+        crate::markdown::frontmatter::upsert_int_line(&original, "entry_high_water_F", 2).unwrap(),
         "the mark is the only change"
     );
 }

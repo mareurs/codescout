@@ -26,7 +26,6 @@ use super::templates;
 use super::{not_done, write, BoxArgs, Session};
 use crate::cli::hot_view::{one_line, Outcome};
 use crate::cli::text_fields::read_source;
-use crate::librarian::frontmatter;
 use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::collection::{
     collection_readme, load_collection_dir, LoadedCollection,
@@ -36,6 +35,7 @@ use crate::librarian::lifecycle::schema::{
     StatusClass, KEY_LIFETIME, KEY_TEMPLATE, KEY_TEMPLATE_VERSION,
 };
 use crate::librarian::lifecycle::write::{change_status, new_entry, EntryFile, NewEntry};
+use crate::markdown::frontmatter;
 use crate::util::fs::{atomic_write, write_new_utf8};
 
 /// The name of the template and of the box and collection inside a scratch folder.

@@ -63,7 +63,7 @@ pub(super) enum DeclaredSidecar {
 /// The sidecar the document text `text` declares in `expects_augmentation:`.
 pub(super) fn declared_sidecar_of(text: &str) -> DeclaredSidecar {
     use crate::librarian::augmentation_sidecar::{parse_declaration, Declaration};
-    let Some(raw) = crate::librarian::frontmatter::parse(text)
+    let Some(raw) = crate::markdown::frontmatter::parse(text)
         .ok()
         .and_then(|(fm, _)| fm)
         .and_then(|fm| fm.extra.get("expects_augmentation").cloned())

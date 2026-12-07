@@ -127,7 +127,7 @@ struct Args {
 /// upserted, a `null` value deletes the key, omitted keys are preserved
 /// (round-trip-safe). No-op when the patch carries no `extra`.
 fn merge_extra(
-    fm: &mut crate::librarian::frontmatter::Frontmatter,
+    fm: &mut crate::markdown::frontmatter::Frontmatter,
     extra: &Option<std::collections::BTreeMap<String, serde_json::Value>>,
 ) {
     if let Some(map) = extra {
@@ -146,7 +146,7 @@ fn merge_extra(
 /// Shared by all three of `call`'s frontmatter-touching branches (full-body
 /// overwrite, `body_edits` with frontmatter change, and plain in-place patch).
 fn apply_frontmatter_patch(
-    fm: &mut crate::librarian::frontmatter::Frontmatter,
+    fm: &mut crate::markdown::frontmatter::Frontmatter,
     patch: &UpdatePatch,
 ) {
     if let Some(v) = &patch.status {
@@ -188,7 +188,7 @@ fn patch_changes_frontmatter(patch: &UpdatePatch) -> bool {
 /// scalar's own line and leave every other byte of the document alone.
 ///
 /// Returns `None` — meaning "fall back to
-/// [`crate::librarian::frontmatter::rewrite_frontmatter_normalizing`]" — whenever
+/// [`crate::markdown::frontmatter::rewrite_frontmatter_normalizing`]" — whenever
 /// a splice cannot express the patch:
 ///
 /// - `owners` and `tags` are first-class fields that the splice does not read back, so they
@@ -219,7 +219,7 @@ fn try_preserving_frontmatter_patch(doc: &str, patch: &UpdatePatch) -> Option<St
         // `?` on the first key that has no line: an all-or-nothing splice. A
         // partial one would leave the block half-spliced and half-stale, which is
         // worse than one honest re-serialization.
-        out = crate::librarian::frontmatter::replace_scalar_line(&out, key, value)?;
+        out = crate::markdown::frontmatter::replace_scalar_line(&out, key, value)?;
         spliced = true;
     }
     // Each `extra` key is written in its own block: a list or a map (or `null`, which removes the
@@ -227,9 +227,9 @@ fn try_preserving_frontmatter_patch(doc: &str, patch: &UpdatePatch) -> Option<St
     // the splice cannot bound makes the whole patch fall back, like a missing scalar line does.
     for (key, value) in patch.extra.iter().flatten() {
         out = match value {
-            Value::String(s) => crate::librarian::frontmatter::replace_scalar_line(&out, key, s)?,
+            Value::String(s) => crate::markdown::frontmatter::replace_scalar_line(&out, key, s)?,
             Value::Array(_) | Value::Object(_) | Value::Null => {
-                crate::librarian::frontmatter::splice_value_key(&out, key, value)?
+                crate::markdown::frontmatter::splice_value_key(&out, key, value)?
             }
             _ => return None,
         };
@@ -777,7 +777,7 @@ fn prepare_file_edit(
             .as_ref()
             .and_then(|e| e.get("closed"))
             .is_some_and(has_date);
-        let in_file = crate::librarian::frontmatter::parse(&original)
+        let in_file = crate::markdown::frontmatter::parse(&original)
             .ok()
             .and_then(|(fm, _)| fm)
             .is_some_and(|fm| fm.extra.get("closed").is_some_and(has_date));
@@ -796,14 +796,14 @@ fn prepare_file_edit(
     // patch on a file that holds text: such a file is its body, and a block of `kind` would be
     // written around a file nobody asked to change that way.
     // Placed after the `closed` stamp above, which writes a field into the patch.
-    let original = if crate::librarian::frontmatter::parse(&original)?.0.is_none()
+    let original = if crate::markdown::frontmatter::parse(&original)?.0.is_none()
         && (original.trim().is_empty() || patch_changes_frontmatter(patch))
     {
-        let seed = crate::librarian::frontmatter::Frontmatter {
+        let seed = crate::markdown::frontmatter::Frontmatter {
             kind: Some(facts.kind.clone()),
             ..Default::default()
         };
-        crate::librarian::frontmatter::write(&seed, &original)
+        crate::markdown::frontmatter::write(&seed, &original)
     } else {
         original
     };
@@ -865,7 +865,7 @@ fn prepare_file_edit(
     let mut untouched_rows: Vec<String> = Vec::new();
 
     let new_content = if let Some(new_body) = &patch.body {
-        let (fm_opt, old_body) = crate::librarian::frontmatter::parse(&original)?;
+        let (fm_opt, old_body) = crate::markdown::frontmatter::parse(&original)?;
         let has_block = fm_opt.is_some();
         let mut fm = fm_opt.unwrap_or_default();
         apply_frontmatter_patch(&mut fm, patch);
@@ -880,7 +880,7 @@ fn prepare_file_edit(
             }
             _ => new_body.clone(),
         };
-        let rendered_body = crate::librarian::frontmatter::render_body(&actual_body);
+        let rendered_body = crate::markdown::frontmatter::render_body(&actual_body);
         // A body overwrite has no business re-emitting the frontmatter, and a
         // field patch alongside it usually splices. Fall back to `write` only
         // when a splice cannot express the change — an absent key, a sequence
@@ -897,20 +897,19 @@ fn prepare_file_edit(
             rendered_body.trim_start_matches('\n').to_string()
         } else {
             preserved_head
-                .and_then(|head| crate::librarian::frontmatter::replace_body(&head, &rendered_body))
-                .unwrap_or_else(|| crate::librarian::frontmatter::write(&fm, &rendered_body))
+                .and_then(|head| crate::markdown::frontmatter::replace_body(&head, &rendered_body))
+                .unwrap_or_else(|| crate::markdown::frontmatter::write(&fm, &rendered_body))
         }
     } else if let Some(edits) = &patch.body_edits {
         let mut working = original.clone();
         if patch_changes_frontmatter(patch) {
             working = match try_preserving_frontmatter_patch(&working, patch) {
                 Some(preserved) => preserved,
-                None => crate::librarian::frontmatter::rewrite_frontmatter_normalizing(
-                    &working,
-                    |fm| {
+                None => {
+                    crate::markdown::frontmatter::rewrite_frontmatter_normalizing(&working, |fm| {
                         apply_frontmatter_patch(fm, patch);
-                    },
-                )?,
+                    })?
+                }
             };
         }
         let edited = apply_body_edits(&working, edits, &mut consumed_subsections)?;
@@ -923,7 +922,7 @@ fn prepare_file_edit(
         match try_preserving_frontmatter_patch(&original, patch) {
             Some(preserved) => preserved,
             None => {
-                crate::librarian::frontmatter::rewrite_frontmatter_normalizing(&original, |fm| {
+                crate::markdown::frontmatter::rewrite_frontmatter_normalizing(&original, |fm| {
                     apply_frontmatter_patch(fm, patch);
                 })?
             }
@@ -989,7 +988,7 @@ const WRITABLE_FIELDS: &[&str] = &["status", "title", "topic", "time_scope"];
 
 /// Set the [`WRITABLE_FIELDS`] member `field` of `fm` to `value` when it is a string; any other
 /// value leaves the field as it was.
-fn set_field(fm: &mut crate::librarian::frontmatter::Frontmatter, field: &str, value: &Value) {
+fn set_field(fm: &mut crate::markdown::frontmatter::Frontmatter, field: &str, value: &Value) {
     let Some(s) = value.as_str() else {
         return;
     };
@@ -1074,7 +1073,7 @@ pub(crate) fn write_field_to_file(
                 "check file permissions",
             ),
         })?;
-    let current = crate::librarian::frontmatter::parse(&original)
+    let current = crate::markdown::frontmatter::parse(&original)
         .ok()
         .and_then(|(fm, _)| fm)
         .and_then(|fm| match field {
@@ -1087,7 +1086,7 @@ pub(crate) fn write_field_to_file(
     if value.as_str().is_some() && current.as_deref() == value.as_str() {
         return Ok(None);
     }
-    let written = crate::librarian::frontmatter::rewrite_frontmatter_normalizing(&original, |fm| {
+    let written = crate::markdown::frontmatter::rewrite_frontmatter_normalizing(&original, |fm| {
         set_field(fm, field, value)
     })
     .map_err(|e| {
@@ -2390,7 +2389,7 @@ text
         .unwrap();
 
         let on_disk = std::fs::read_to_string(tmp.path().join("scoped.md")).unwrap();
-        let (fm, _) = crate::librarian::frontmatter::parse(&on_disk).unwrap();
+        let (fm, _) = crate::markdown::frontmatter::parse(&on_disk).unwrap();
         assert_eq!(fm.unwrap().time_scope.as_deref(), Some("2026-Q3"));
     }
 
@@ -2413,7 +2412,7 @@ text
 
         let read_extra = |path: &std::path::Path| {
             let s = std::fs::read_to_string(path).unwrap();
-            crate::librarian::frontmatter::parse(&s)
+            crate::markdown::frontmatter::parse(&s)
                 .unwrap()
                 .0
                 .unwrap()
@@ -2743,7 +2742,7 @@ text
                 .unwrap();
 
             let content = std::fs::read_to_string(&path).unwrap();
-            let (fm, _) = crate::librarian::frontmatter::parse(&content).unwrap();
+            let (fm, _) = crate::markdown::frontmatter::parse(&content).unwrap();
             let fm = fm.unwrap_or_else(|| panic!("no frontmatter for {patch}:\n{content}"));
             // The derived arm mints no id (E6a): the block holds the kind the index holds.
             assert_eq!(fm.id, None, "{patch}:\n{content}");

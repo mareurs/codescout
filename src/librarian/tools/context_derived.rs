@@ -488,7 +488,7 @@ pub(super) fn pack_derived(
         let Ok(content) = door.text(&abs_path) else {
             continue;
         };
-        let body = match crate::librarian::frontmatter::parse(&content) {
+        let body = match crate::markdown::frontmatter::parse(&content) {
             Ok((_, body)) => body.to_string(),
             Err(_) => content.clone(),
         };

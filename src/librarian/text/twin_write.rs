@@ -32,7 +32,7 @@ pub(crate) fn document_label(abs_path: &std::path::Path) -> String {
 /// The number a parsed frontmatter block carries under `key`, accepting a number or a string:
 /// a hand-written or previously-quoted value is honoured rather than read as absent, because
 /// reading it as absent is exactly the id reissue the committed mark exists to prevent.
-fn mark_in(fm: Option<&crate::librarian::frontmatter::Frontmatter>, key: &str) -> Option<u64> {
+fn mark_in(fm: Option<&crate::markdown::frontmatter::Frontmatter>, key: &str) -> Option<u64> {
     fm.and_then(|f| f.extra.get(key)).and_then(|v| match v {
         Value::Number(n) => n.as_u64(),
         Value::String(s) => s.trim().parse().ok(),
@@ -44,7 +44,7 @@ fn mark_in(fm: Option<&crate::librarian::frontmatter::Frontmatter>, key: &str) -
 /// or a numeric string. `None` when the document has no frontmatter, none that parses, or no
 /// such key.
 pub(crate) fn frontmatter_mark(doc: &str, id_prefix: &str) -> Option<u64> {
-    let (fm, _) = crate::librarian::frontmatter::parse(doc).ok()?;
+    let (fm, _) = crate::markdown::frontmatter::parse(doc).ok()?;
     mark_in(fm.as_ref(), &entry_high_water_key(id_prefix))
 }
 
@@ -64,7 +64,7 @@ pub(crate) fn entry_text(
     write_mark: bool,
     caller: &str,
 ) -> Result<String> {
-    let (fm, body) = match crate::librarian::frontmatter::parse(doc) {
+    let (fm, body) = match crate::markdown::frontmatter::parse(doc) {
         Ok(parsed) => parsed,
         Err(e) if write_mark => {
             return Err(LibrarianRecoverableError::new(format!("{caller}: {e}")));
@@ -78,7 +78,7 @@ pub(crate) fn entry_text(
         // mark, walking the counter backwards.
         let hw_key = entry_high_water_key(id_prefix);
         let mark = mark_in(fm.as_ref(), &hw_key).map_or(num, |m| m.max(num));
-        crate::librarian::frontmatter::upsert_int_line(doc, &hw_key, mark).ok_or_else(|| {
+        crate::markdown::frontmatter::upsert_int_line(doc, &hw_key, mark).ok_or_else(|| {
             LibrarianRecoverableError::with_hint(
                 format!("{caller}: {label} has no frontmatter block to record `{hw_key}` in"),
                 "A ledger's high-water mark is COMMITTED state, so the file needs a \

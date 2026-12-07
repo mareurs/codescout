@@ -9,7 +9,6 @@ pub(crate) mod code_refs;
 pub mod filter;
 pub mod requirements;
 
-pub mod frontmatter;
 pub mod ids;
 pub mod statements;
 pub mod util;

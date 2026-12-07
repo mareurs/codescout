@@ -6,40 +6,34 @@
 //! and anchors/aliases are out of scope — if they're ever needed, replace this module
 //! with `serde_yaml` and revisit.
 
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use serde_json::Value;
 
 #[derive(Debug)]
-pub struct Frontmatter {
+pub struct RawFrontmatter {
     pub lines: Vec<String>,
-    pub body_start_line_idx: usize,
+    pub body_start: usize,
+    pub open_eol: &'static str,
 }
 
-/// Extract a frontmatter block from the start of a markdown file.
+/// Extract a frontmatter block from the start of a markdown file using the shared
+/// [`super::scan_frontmatter`] delimiter framer.
 ///
-/// Returns `Ok(None)` if no frontmatter is present (file does not start with
-/// `---`). Returns `Err` if the file starts with `---` but no closing delimiter
-/// is found — better to surface a malformed file than to silently truncate it.
-pub fn extract_frontmatter(content: &str) -> Result<Option<Frontmatter>> {
-    let lines: Vec<&str> = content.lines().collect();
-    if lines.first().map(|l| l.trim_end()) != Some("---") {
+/// Returns `Ok(None)` if no frontmatter is present (file does not start with `---\n` or
+/// `---\r\n`). Returns `Err` if the file starts with a frontmatter fence but no closing
+/// delimiter is found — better to surface a malformed file than to silently truncate it.
+pub fn extract_frontmatter(content: &str) -> Result<Option<RawFrontmatter>> {
+    let Some(bounds) = super::scan_frontmatter(content)? else {
         return Ok(None);
-    }
-    let end_idx = lines
-        .iter()
-        .enumerate()
-        .skip(1)
-        .find(|(_, l)| l.trim_end() == "---")
-        .map(|(i, _)| i)
-        .ok_or_else(|| {
-            anyhow!(
-                "frontmatter is malformed — file starts with `---` but no closing `---` delimiter found"
-            )
-        })?;
-    let block: Vec<String> = lines[1..end_idx].iter().map(|s| s.to_string()).collect();
-    Ok(Some(Frontmatter {
+    };
+    let block: Vec<String> = content[bounds.yaml_start..bounds.yaml_end]
+        .lines()
+        .map(str::to_string)
+        .collect();
+    Ok(Some(RawFrontmatter {
         lines: block,
-        body_start_line_idx: end_idx + 1,
+        body_start: bounds.body_start,
+        open_eol: bounds.open_eol,
     }))
 }
 
@@ -142,28 +136,22 @@ pub fn apply_ops(
 }
 
 /// Splice a rewritten frontmatter block back into the original content,
-/// preserving the body (and any trailing newline behaviour of the original).
-pub fn splice_back(original: &str, new_block: &[String], fm: &Frontmatter) -> String {
-    let lines: Vec<&str> = original.lines().collect();
-    let body: Vec<&str> = lines.iter().skip(fm.body_start_line_idx).copied().collect();
+/// preserving the body bytes, line endings, and trailing-newline behaviour verbatim.
+pub fn splice_back(original: &str, new_block: &[String], fm: &RawFrontmatter) -> String {
+    let body = &original[fm.body_start..];
+    let eol = fm.open_eol;
 
-    let mut out = String::new();
-    out.push_str("---\n");
+    let mut out = String::with_capacity(original.len());
+    out.push_str("---");
+    out.push_str(eol);
     for line in new_block {
         out.push_str(line);
-        out.push('\n');
+        out.push_str(eol);
     }
-    out.push_str("---\n");
-    for line in &body {
-        out.push_str(line);
-        out.push('\n');
-    }
-    // Preserve trailing-newline absence if the original didn't have one.
-    if !original.ends_with('\n') {
-        // pop the last '\n' we just added
-        if out.ends_with('\n') {
-            out.pop();
-        }
+    out.push_str("---");
+    if !body.is_empty() || original.ends_with('\n') {
+        out.push_str(eol);
+        out.push_str(body);
     }
     out
 }
@@ -306,7 +294,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn fm(content: &str) -> Frontmatter {
+    fn fm(content: &str) -> RawFrontmatter {
         extract_frontmatter(content).unwrap().unwrap()
     }
 
@@ -321,9 +309,7 @@ mod tests {
         let src = "---\nstatus: open\nseverity: medium\n---\n# Title\nbody\n";
         let f = fm(src);
         assert_eq!(f.lines, vec!["status: open", "severity: medium"]);
-        // Lines: 0=`---`, 1=`status:…`, 2=`severity:…`, 3=`---`, 4=`# Title`
-        // Body starts at line 4.
-        assert_eq!(f.body_start_line_idx, 4);
+        assert_eq!(&src[f.body_start..], "# Title\nbody\n");
     }
 
     #[test]

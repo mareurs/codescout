@@ -24,7 +24,6 @@ use std::rc::Rc;
 use anyhow::{anyhow, bail};
 use chrono::NaiveDate;
 
-use crate::librarian::frontmatter;
 use crate::librarian::identity::key::{key_of, Key};
 use crate::librarian::lifecycle::anchor::{hash_text, AnchorTarget, Source};
 use crate::librarian::lifecycle::checks::local_target;
@@ -36,6 +35,7 @@ use crate::librarian::lifecycle::scan::{
 };
 use crate::librarian::lifecycle::tree::closed_of;
 use crate::librarian::read_door::{self, ReadDoor, ReadError};
+use crate::markdown::frontmatter;
 
 /// The `entry_kind` of a decision.
 pub const DECISION_KIND: &str = "decision";

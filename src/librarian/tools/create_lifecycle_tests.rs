@@ -11,7 +11,7 @@ use super::create::{call, preflight};
 use super::testfixture::{derived_ctx, plain};
 use super::{Tool as _, ToolContext};
 use crate::librarian::current_project::CurrentProject;
-use crate::librarian::frontmatter;
+use crate::markdown::frontmatter;
 
 const DIR: &str = "docs/boxes/d/d";
 const README: &str = "docs/boxes/d/d/readme.md";

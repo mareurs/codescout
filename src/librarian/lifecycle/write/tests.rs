@@ -102,12 +102,12 @@ fn crlf_lines_split_like_lf_lines() {
 
 // ---- new_entry -------------------------------------------------------------------------------
 
-use crate::librarian::frontmatter::{self, Frontmatter};
 use crate::librarian::lifecycle::entry::{parse_entry, validate_entry, EntryError, EntryMeta};
 use crate::librarian::lifecycle::naming::StemError;
 use crate::librarian::lifecycle::schema::{parse_schema, CollectionSchema, FieldType};
 use crate::librarian::lifecycle::testkit::{d, fm};
 use crate::librarian::statements::Validity;
+use crate::markdown::frontmatter::{self, Frontmatter};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -824,7 +824,7 @@ fn a_reserved_name_refusal_names_the_reserved_set_and_never_advises_declaring_it
                 .unwrap_or_else(|| panic!("{name}: {problems:?}"))
                 .to_string();
             assert!(!text.contains("declare it under fields"), "{text}");
-            for reserved in crate::librarian::frontmatter::RESERVED_KEYS
+            for reserved in crate::markdown::frontmatter::RESERVED_KEYS
                 .iter()
                 .chain(crate::librarian::lifecycle::entry::RESERVED.iter())
             {
@@ -976,7 +976,7 @@ fn a_blank_line_or_a_comment_inside_the_old_list_does_not_leave_old_anchors_behi
         let read = crate::librarian::lifecycle::anchor::document::read_doc_anchors(&out);
         assert_eq!(read.anchors, std::slice::from_ref(&a), "gap {gap:?}: {out}");
         let cleared = set_document_anchors(&doc, &[]).unwrap();
-        let (fm, _) = crate::librarian::frontmatter::parse(&cleared).unwrap();
+        let (fm, _) = crate::markdown::frontmatter::parse(&cleared).unwrap();
         let fm = fm.expect("the frontmatter still parses after the list is cleared");
         assert_eq!(fm.title.as_deref(), Some("T"), "gap {gap:?}: {cleared}");
         assert!(!fm.extra.contains_key("anchors"), "gap {gap:?}: {cleared}");

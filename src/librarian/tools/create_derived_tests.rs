@@ -72,7 +72,7 @@ fn sha_of(path: &Path) -> String {
 /// The `id:` the frontmatter of the file at `path` declares.
 fn frontmatter_id(path: &Path) -> Option<String> {
     let text = std::fs::read_to_string(path).unwrap();
-    let (fm, _) = crate::librarian::frontmatter::parse(&text).unwrap();
+    let (fm, _) = crate::markdown::frontmatter::parse(&text).unwrap();
     fm.unwrap().id
 }
 

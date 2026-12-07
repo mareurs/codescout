@@ -9,8 +9,8 @@ use std::path::Path;
 
 use super::address::Address;
 use super::layout::{below_boxes, folder_key, PlacementError, BOXES_DIR};
-use crate::librarian::frontmatter;
 use crate::librarian::identity::key::{is_folder_index, Key};
+use crate::markdown::frontmatter;
 
 /// The `kind` a box readme carries.
 pub const BOX_KIND: &str = "box";

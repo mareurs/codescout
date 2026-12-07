@@ -18,13 +18,13 @@ use super::index_rows::table_cells;
 use super::inventory::{dropped_frontmatter, dropped_frontmatter_line};
 use super::plan::{expected_body, MigrationPlan, OwnedRange, Owner, Review};
 use super::records::{heading_token, partition_problems, Lines, PartitionProblem};
-use crate::librarian::frontmatter;
 use crate::librarian::identity::grammar::{extract, Reference};
 use crate::librarian::identity::key::is_folder_index;
 use crate::librarian::lifecycle::checks::{check, CheckPolicy, Finding};
 use crate::librarian::lifecycle::collection::LoadedCollection;
 use crate::librarian::lifecycle::entry::{class_of, parse_entry, KEY_ARCHIVED};
 use crate::librarian::lifecycle::schema::StatusClass;
+use crate::markdown::frontmatter;
 
 /// What a check reads. The CLI fills it from `HEAD`, the disk and the plan it re-plans from
 /// `HEAD`; a test fills it by hand.

@@ -12,8 +12,8 @@ use super::entry::{parse_entry, validate_entry, EntryMeta, EntryProblem, RESERVE
 use super::log::{actor_token, LogEvent, LogItem, KEY_LOG};
 use super::naming::{entry_rel_path, entry_stem, slug, StemError, RESERVED_STEM};
 use super::schema::{CollectionSchema, StatusClass, TABLE_COLUMNS};
-use crate::librarian::frontmatter::{self, Frontmatter, RESERVED_KEYS};
 use crate::librarian::identity::key::Key;
+use crate::markdown::frontmatter::{self, Frontmatter, RESERVED_KEYS};
 use crate::util::markdown_fence::FenceState;
 
 /// Why a write function refused to produce a document. Every text has the shape

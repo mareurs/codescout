@@ -145,7 +145,7 @@ pub struct PendingSection {
 /// value for that), so a surviving one was hand-written, and `append_entry` names the bound
 /// when it meets it.
 pub(crate) fn declared_prefixes_from_frontmatter(
-    fm: Option<&crate::librarian::frontmatter::Frontmatter>,
+    fm: Option<&crate::markdown::frontmatter::Frontmatter>,
 ) -> Vec<String> {
     raw_declared_prefixes(fm)
         .into_iter()
@@ -188,7 +188,7 @@ pub(crate) fn refuse_undeclared_prefix(
 /// Every non-empty `entry_prefix` value as written, citable or not — what a declaration
 /// SAYS, for the paths that must see a bad one in order to refuse or report it.
 pub(crate) fn raw_declared_prefixes(
-    fm: Option<&crate::librarian::frontmatter::Frontmatter>,
+    fm: Option<&crate::markdown::frontmatter::Frontmatter>,
 ) -> Vec<String> {
     match fm.and_then(|f| f.extra.get(ENTRY_PREFIX_KEY)) {
         Some(Value::String(s)) if !s.trim().is_empty() => vec![s.trim().to_string()],
@@ -220,7 +220,7 @@ pub const EXTERNAL_PREFIX_KEY: &str = "external_prefix";
 /// nothing for that entry — which leaves every consumer in its conservative state
 /// (doctor keeps firing; the uniqueness check simply sees no external owner).
 pub(crate) fn declared_external_prefixes(
-    fm: Option<&crate::librarian::frontmatter::Frontmatter>,
+    fm: Option<&crate::markdown::frontmatter::Frontmatter>,
 ) -> Vec<(String, String)> {
     let Some(Value::Object(map)) = fm.and_then(|f| f.extra.get(EXTERNAL_PREFIX_KEY)) else {
         return Vec::new();
@@ -252,7 +252,7 @@ pub const SHARED_ENTRY_PREFIXES: &[&str] = &["F", "W"];
 /// RAW `entry_prefix` values, uncitable ones included: a claim of `DCTX` must reach
 /// [`refuse_taken_prefixes_among`] to be refused, and filtering it here would wave it through.
 pub(crate) fn claimed_prefixes(extra: &std::collections::BTreeMap<String, Value>) -> Vec<String> {
-    let fm = crate::librarian::frontmatter::Frontmatter {
+    let fm = crate::markdown::frontmatter::Frontmatter {
         extra: extra.clone(),
         ..Default::default()
     };
@@ -293,7 +293,7 @@ pub(crate) fn prefix_owners_among(
         if !text.contains(ENTRY_PREFIX_KEY) && !text.contains(EXTERNAL_PREFIX_KEY) {
             continue;
         }
-        let fm = crate::librarian::frontmatter::parse(&text)
+        let fm = crate::markdown::frontmatter::parse(&text)
             .ok()
             .and_then(|(fm, _)| fm);
         let Some(fm) = fm else { continue };
@@ -517,7 +517,7 @@ pub const SNAPSHOT_ANCHOR_KEY: &str = "snapshot_anchor";
 /// `extra` rather than a typed field, so a caller declares this with the same
 /// `doc(action="update", patch={extra: …})` surface that already exists.
 pub(crate) fn declared_snapshot_anchor(
-    fm: Option<&crate::librarian::frontmatter::Frontmatter>,
+    fm: Option<&crate::markdown::frontmatter::Frontmatter>,
 ) -> Option<String> {
     match fm.and_then(|f| f.extra.get(SNAPSHOT_ANCHOR_KEY)) {
         Some(Value::String(s)) if !s.trim().is_empty() => Some(s.trim().to_string()),
@@ -641,7 +641,7 @@ fn resolve_row_anchor(doc: &str, anchor: &RowAnchor, id: &str, caller: &str) -> 
     let declared = match anchor {
         RowAnchor::Explicit(line) => return Ok(line.clone()),
         RowAnchor::Declared => {
-            let (fm, _) = crate::librarian::frontmatter::parse(doc).unwrap_or((None, doc));
+            let (fm, _) = crate::markdown::frontmatter::parse(doc).unwrap_or((None, doc));
             declared_snapshot_anchor(fm.as_ref()).ok_or_else(|| {
                 LibrarianRecoverableError::with_hint(
                     format!(
@@ -980,7 +980,7 @@ mod tests {
     #[test]
     fn declared_snapshot_anchor_reads_the_frontmatter_key_and_rejects_blanks() {
         let parse = |doc: &str| {
-            let (fm, _) = crate::librarian::frontmatter::parse(doc).unwrap();
+            let (fm, _) = crate::markdown::frontmatter::parse(doc).unwrap();
             declared_snapshot_anchor(fm.as_ref())
         };
         assert_eq!(
@@ -1245,7 +1245,7 @@ mod tests {
                 "---\nkind: tracker\nentry_prefix: r\n---\n\n# L\n",
             ),
         ] {
-            let (fm, _body) = crate::librarian::frontmatter::parse(doc).unwrap();
+            let (fm, _body) = crate::markdown::frontmatter::parse(doc).unwrap();
             let librarian_side = declared_prefixes_from_frontmatter(fm.as_ref());
             let guard_side = crate::util::librarian_guard::declared_entry_prefixes(doc);
             assert_eq!(

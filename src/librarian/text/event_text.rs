@@ -27,7 +27,7 @@
 //! - `mutates` is one line, `**Mutates:** [[a]] [[b]]`, right after the comment. It is absent when
 //!   the list is empty.
 
-use crate::librarian::frontmatter;
+use crate::markdown::frontmatter;
 use crate::util::markdown_fence::FenceState;
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};

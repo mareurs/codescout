@@ -3,7 +3,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{LibrarianRecoverableError, ToolContext};
-use crate::librarian::frontmatter::Frontmatter;
+use crate::markdown::frontmatter::Frontmatter;
 
 pub(super) fn validate_rel_path(rel: &str) -> Result<()> {
     use std::path::{Component, Path};
@@ -129,7 +129,7 @@ impl ExtraKeySurface {
 /// for input whose intent is unambiguous; here the caller has said the same thing
 /// twice through two channels, and the right correction — drop it, or drop the
 /// typed parameter — is a question about what they meant, not a typo to fix.
-/// [`crate::librarian::frontmatter::write`] additionally drops these on the way out
+/// [`crate::markdown::frontmatter::write`] additionally drops these on the way out
 /// so an internal caller cannot write an unreadable file either.
 ///
 /// The hint is `surface`-dependent; see [`ExtraKeySurface`] for why it has to be.
@@ -139,7 +139,7 @@ pub(crate) fn reject_reserved_extra_keys(
     extra: &std::collections::BTreeMap<String, serde_json::Value>,
     surface: ExtraKeySurface,
 ) -> Result<()> {
-    let clashes = crate::librarian::frontmatter::reserved_keys_in_extra(extra);
+    let clashes = crate::markdown::frontmatter::reserved_keys_in_extra(extra);
     if clashes.is_empty() {
         return Ok(());
     }
@@ -171,7 +171,7 @@ pub(crate) fn reject_reserved_extra_keys(
     hint.push_str(&format!(
         "Reserved: {}. `extra` is for keys outside the schema (opened, closed, \
          severity, owner, related, …).",
-        crate::librarian::frontmatter::RESERVED_KEYS.join(", ")
+        crate::markdown::frontmatter::RESERVED_KEYS.join(", ")
     ));
 
     Err(LibrarianRecoverableError::with_hint(
@@ -187,7 +187,7 @@ pub(crate) fn reject_reserved_extra_keys(
 /// [`call`] composes the file as `frontmatter::write(&fm, "\n{body}\n")`, so a body
 /// whose first line is `---` produces a **second** block below the catalog's. Unlike
 /// the duplicate-key case in [`reject_reserved_extra_keys`], the result parses fine —
-/// [`crate::librarian::frontmatter::parse`] reads the first block and hands the second
+/// [`crate::markdown::frontmatter::parse`] reads the first block and hands the second
 /// back as body text — which is precisely why nothing failed. Three harms, all silent,
 /// measured on a real reproduction 2026-09-01:
 ///
@@ -209,7 +209,7 @@ pub(crate) fn reject_reserved_extra_keys(
 /// here the two channels disagree often enough to make that concrete: merging would have
 /// to pick a winner for `status`, and picking is a question about what the caller meant.
 ///
-/// **The predicate is [`crate::librarian::frontmatter::parse`]'s own**
+/// **The predicate is [`crate::markdown::frontmatter::parse`]'s own**
 /// (`starts_with("---\n")`), deliberately, rather than a new one: a guard recognising a
 /// different set of bodies than the reader does would add a third grammar to a namespace
 /// that already has two — the `IC-6` shape this repo has 27 instances of. **The escape,
@@ -647,9 +647,9 @@ pub(super) async fn write_new(
                 time_scope: art.time_scope.clone(),
                 extra,
             };
-            crate::librarian::frontmatter::write(
+            crate::markdown::frontmatter::write(
                 &fm,
-                &crate::librarian::frontmatter::render_body(body),
+                &crate::markdown::frontmatter::render_body(body),
             )
         }
     };
@@ -1605,7 +1605,7 @@ mod tests {
 
         let abs = tmp.path().join("trackers/scoped.md");
         let on_disk = std::fs::read_to_string(&abs).unwrap();
-        let (fm, _) = crate::librarian::frontmatter::parse(&on_disk).unwrap();
+        let (fm, _) = crate::markdown::frontmatter::parse(&on_disk).unwrap();
         assert_eq!(fm.unwrap().time_scope.as_deref(), Some("2026-W25"));
     }
     #[tokio::test]
@@ -1628,7 +1628,7 @@ mod tests {
 
         let abs = tmp.path().join("trackers/topical.md");
         let on_disk = std::fs::read_to_string(&abs).unwrap();
-        let (fm, _) = crate::librarian::frontmatter::parse(&on_disk).unwrap();
+        let (fm, _) = crate::markdown::frontmatter::parse(&on_disk).unwrap();
         assert_eq!(fm.unwrap().topic.as_deref(), Some("auth middleware"));
     }
 
@@ -1652,7 +1652,7 @@ mod tests {
 
         let abs = tmp.path().join("trackers/custom.md");
         let on_disk = std::fs::read_to_string(&abs).unwrap();
-        let (fm, _) = crate::librarian::frontmatter::parse(&on_disk).unwrap();
+        let (fm, _) = crate::markdown::frontmatter::parse(&on_disk).unwrap();
         let fm = fm.unwrap();
         assert_eq!(
             fm.extra.get("origin_session_id"),

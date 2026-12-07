@@ -5,11 +5,11 @@ use std::path::Path;
 
 use super::{BoxRow, MapSources};
 use crate::cli::boxes::root::ROOT_LEDGER;
-use crate::librarian::frontmatter;
 use crate::librarian::identity::key::is_folder_index;
 use crate::librarian::lifecycle::box_folder::collection_addresses;
 use crate::librarian::lifecycle::collection::is_live_collection;
 use crate::librarian::lifecycle::schema::parse_schema;
+use crate::markdown::frontmatter;
 
 /// The sources of the map of the repository checked out at `root`: it reads `root` as given, so
 /// a linked worktree reads its own boxes. No box entry is read.

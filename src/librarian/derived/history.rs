@@ -55,7 +55,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use super::build::PARSER_VERSION;
 use crate::git::{diff_trees, DiffStatus};
-use crate::librarian::frontmatter;
+use crate::markdown::frontmatter;
 
 /// The pathspec of every diff: markdown files, at any depth.
 const PATHSPEC: &str = "*.md";

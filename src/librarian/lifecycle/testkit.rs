@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use super::layout::{place, BOXES_DIR};
 use super::tree::DocInput;
-use crate::librarian::frontmatter::{self, Frontmatter};
 use crate::librarian::identity::key::Key;
+use crate::markdown::frontmatter::{self, Frontmatter};
 
 /// Parse `yaml` (the body of a frontmatter block, newline-terminated) into a `Frontmatter`.
 pub(crate) fn fm(yaml: &str) -> Frontmatter {

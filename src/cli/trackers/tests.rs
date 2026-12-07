@@ -1,6 +1,6 @@
 use super::*;
 use crate::librarian::derived::testkit::{repo_with, FILE, LINK};
-use crate::librarian::frontmatter;
+use crate::markdown::frontmatter;
 use serde_json::{json, Value};
 
 struct Fixture {

@@ -257,7 +257,7 @@ fn plan_sidecar(
     report: &mut RekeyReport,
 ) -> Result<Option<SidecarWrite>> {
     use crate::librarian::augmentation_sidecar as sc;
-    let declared = crate::librarian::frontmatter::parse(ledger_text)
+    let declared = crate::markdown::frontmatter::parse(ledger_text)
         .ok()
         .and_then(|(fm, _)| fm)
         .and_then(|fm| fm.extra.get("expects_augmentation").cloned());

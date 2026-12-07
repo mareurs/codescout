@@ -108,7 +108,7 @@ fn frontmatter_id(text: &str) -> Option<&str> {
 /// the allocator are how the R-N ledger came to reuse nine ids.
 ///
 /// **Hand-parsed, not `serde_yml`, on purpose.** This guard sits in `util`, which does not
-/// import from `src/librarian/`, so it cannot call `crate::librarian::frontmatter`. The librarian
+/// import from `src/librarian/`, so it cannot call `crate::markdown::frontmatter`. The librarian
 /// is compiled into every build, `--no-default-features` included; the split is a layering choice
 /// that no lane enforces.
 /// That is also why [`frontmatter_id`] hand-parses `id:`.

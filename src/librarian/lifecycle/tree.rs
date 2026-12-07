@@ -15,8 +15,8 @@ use super::entry::{parse_date, parse_entry, EntryError, EntryMeta, KEY_ARCHIVED}
 use super::layout::{place, Placement, PlacementError, Role, BOXES_DIR};
 use super::relations::{relations_outside_events, Relation};
 use super::schema::{parse_schema, CollectionSchema, SchemaError};
-use crate::librarian::frontmatter::{self, Frontmatter};
 use crate::librarian::identity::key::{key_of, Key};
+use crate::markdown::frontmatter::{self, Frontmatter};
 
 /// One document handed to [`LifecycleTree::build`]: its repo-relative path and its text.
 /// The identity index's input type, shared so both models read one document set.

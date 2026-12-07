@@ -74,7 +74,6 @@ use crate::librarian::classify::{
     classify, default_rules, load_rules, CompiledRule, PROJECT_RULES_REL,
 };
 use crate::librarian::derived::chunk::{build_chunks, ChunkRow};
-use crate::librarian::frontmatter::{self, Frontmatter};
 use crate::librarian::identity::grammar::{extract, Citation, Reference};
 use crate::librarian::identity::index::{DocInput, IndexProblem, KeyIndex, Resolution};
 use crate::librarian::identity::key::{key_of, Key, KeyError};
@@ -86,6 +85,7 @@ use crate::librarian::statements::Validity;
 use crate::librarian::text::event_text::{parse_event_sections_spanned, EventSpan, EventText};
 use crate::librarian::tools::doctor::{parse_declaration, Declaration};
 use crate::librarian::tools::link_scan::extract::entry_sections;
+use crate::markdown::frontmatter::{self, Frontmatter};
 
 /// Names the version of the parse logic: [`parse_document`] and everything it calls (frontmatter,
 /// entry sections, the citation grammar, chunking, metadata derivation, event sections
@@ -2240,7 +2240,7 @@ mod tests {
         let bare = derive_metadata(rel, None, "# X\n", &rules);
         assert_eq!((bare.kind.as_str(), bare.confidence), ("spec", 0.5));
         let text = "---\nkind: plan\n---\n# X\n\nbody\n";
-        let (fm, body) = crate::librarian::frontmatter::parse(text).unwrap();
+        let (fm, body) = crate::markdown::frontmatter::parse(text).unwrap();
         let meta = derive_metadata(rel, fm.as_ref(), body, &rules);
         assert_eq!((meta.kind.as_str(), meta.confidence), ("plan", 1.0));
     }

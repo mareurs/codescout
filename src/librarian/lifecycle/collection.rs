@@ -21,9 +21,9 @@ use super::layout::{place, Role};
 use super::schema::{parse_schema, CollectionSchema, SchemaError, SCHEMA_KEYS};
 use super::tree::{CollectionNode, DocInput, LifecycleTree, TreeProblem};
 use super::write::entry_template;
-use crate::librarian::frontmatter::{self, Frontmatter};
 use crate::librarian::identity::key::{components, folder_of, is_folder_index};
 use crate::librarian::read_door::{self, ReadError};
+use crate::markdown::frontmatter::{self, Frontmatter};
 
 /// An entry file of a collection that the lenient loaders could not read.
 #[derive(Clone, Debug, PartialEq, Eq)]

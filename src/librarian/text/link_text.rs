@@ -7,9 +7,9 @@
 //! read back from text by [`crate::librarian::lifecycle::relations::relations`]; the derived
 //! index stores none.
 
-use crate::librarian::frontmatter;
 use crate::librarian::lifecycle::relations::{rel_of_label, relation_labels, relations};
 use crate::librarian::text::event_text::{home_lines, splice_under_home};
+use crate::markdown::frontmatter;
 use anyhow::{bail, Result};
 
 /// The heading that is the home of every relation line of a document.

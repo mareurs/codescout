@@ -1,3 +1,5 @@
+pub(crate) mod flat_edit;
+
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
@@ -77,29 +79,58 @@ pub fn reserved_keys_in_extra(
         .collect()
 }
 
-pub fn parse(doc: &str) -> Result<(Option<Frontmatter>, &str)> {
-    let looks_like_fm = doc.starts_with("---\n") || doc.starts_with("---\r\n");
-    if !looks_like_fm {
-        return Ok((None, doc));
-    }
-    let after_open = if doc.starts_with("---\r\n") { 5 } else { 4 };
-    let rest = &doc[after_open..];
+/// Exact byte bounds of a YAML frontmatter block at the start of a markdown document.
+///
+/// The single delimiter framer shared by [`parse`], [`replace_body`], and
+/// [`flat_edit::extract_frontmatter`], so typed reads, preserving splices, and
+/// `edit_file(frontmatter=...)` always agree on whether a document carries frontmatter and where
+/// its YAML and body bytes lie.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FrontmatterBounds {
+    /// Byte offset where the YAML content starts (immediately after opening `---\n` or `---\r\n`).
+    pub yaml_start: usize,
+    /// Byte offset where the YAML content ends (start of the closing `---` line).
+    pub yaml_end: usize,
+    /// Byte offset where the document body starts (immediately after the closing `---` line).
+    pub body_start: usize,
+    /// Line ending used by the opening `---` delimiter (`"\n"` or `"\r\n"`).
+    pub open_eol: &'static str,
+}
+
+/// Locate the opening and closing `---` delimiters of a YAML frontmatter block.
+///
+/// Returns `Ok(None)` when `doc` does not open with `---\n` or `---\r\n`, and `Err` when it opens
+/// with a frontmatter fence that has no closing `---` line.
+pub(crate) fn scan_frontmatter(doc: &str) -> Result<Option<FrontmatterBounds>> {
+    let Some((yaml_start, open_eol)) = frontmatter_open(doc) else {
+        return Ok(None);
+    };
+    let rest = &doc[yaml_start..];
     let mut idx = 0usize;
-    let mut close = None;
     for line in rest.split_inclusive('\n') {
-        let trimmed = line.trim_end_matches(['\r', '\n']);
-        if trimmed == "---" {
-            close = Some((idx, idx + line.len()));
-            break;
+        if line.trim_end_matches(['\r', '\n']) == "---" {
+            return Ok(Some(FrontmatterBounds {
+                yaml_start,
+                yaml_end: yaml_start + idx,
+                body_start: yaml_start + idx + line.len(),
+                open_eol,
+            }));
         }
         idx += line.len();
     }
-    let (yaml_end, body_start) =
-        close.ok_or_else(|| anyhow::anyhow!("frontmatter missing closing `---`"))?;
-    let yaml_src = &rest[..yaml_end];
+    anyhow::bail!(
+        "frontmatter is malformed — file starts with `---` but no closing `---` delimiter found"
+    )
+}
+
+pub fn parse(doc: &str) -> Result<(Option<Frontmatter>, &str)> {
+    let Some(bounds) = scan_frontmatter(doc)? else {
+        return Ok((None, doc));
+    };
+    let yaml_src = &doc[bounds.yaml_start..bounds.yaml_end];
     let fm: Frontmatter = serde_yml::from_str(yaml_src)
         .map_err(|e| anyhow::anyhow!("malformed frontmatter YAML: {e}"))?;
-    Ok((Some(fm), &rest[body_start..]))
+    Ok((Some(fm), &doc[bounds.body_start..]))
 }
 
 /// Number of lines that sit ABOVE `body` in `doc` — the frontmatter block's
@@ -640,23 +671,13 @@ pub fn splice_value_key(doc: &str, key: &str, value: &serde_json::Value) -> Opti
 /// Returns `None` when the document has no frontmatter block to preserve — there
 /// is nothing to protect, and [`write`] is then the right call.
 pub fn replace_body(doc: &str, new_body: &str) -> Option<String> {
-    let (after_open, _) = frontmatter_open(doc)?;
-
-    let rest = &doc[after_open..];
-    let mut idx = 0usize;
-    for line in rest.split_inclusive('\n') {
-        if line.trim_end_matches(['\r', '\n']) == "---" {
-            // Past the closing delimiter's own line ending: everything before this
-            // point is the author's frontmatter, byte for byte.
-            let body_start = after_open + idx + line.len();
-            let mut out = String::with_capacity(body_start + new_body.len());
-            out.push_str(&doc[..body_start]);
-            out.push_str(new_body);
-            return Some(out);
-        }
-        idx += line.len();
-    }
-    None
+    let bounds = scan_frontmatter(doc).ok()??;
+    // Past the closing delimiter's own line ending: everything before this
+    // point is the author's frontmatter, byte for byte.
+    let mut out = String::with_capacity(bounds.body_start + new_body.len());
+    out.push_str(&doc[..bounds.body_start]);
+    out.push_str(new_body);
+    Some(out)
 }
 
 #[cfg(test)]
@@ -700,6 +721,50 @@ mod tests {
     fn rejects_malformed_yaml() {
         let doc = "---\nkind: [unclosed\n---\nbody\n";
         assert!(parse(doc).is_err());
+    }
+
+    #[test]
+    fn typed_parse_and_flat_edit_agree_on_every_framing_case() {
+        let cases = [
+            "# no frontmatter\nbody\n",
+            "---\nkind: spec\nstatus: open\n---\n\nbody\n",
+            "---\r\nkind: spec\r\nstatus: open\r\n---\r\n\r\nbody\r\n",
+            "---\nkind: spec\n---",
+            "---\n\n---\nbody\n",
+            "---   \nkind: spec\n---\nbody\n",
+            "---\nkind: spec\nno closing delimiter\n",
+        ];
+        for doc in cases {
+            let typed = parse(doc);
+            let flat = flat_edit::extract_frontmatter(doc);
+            match (&typed, &flat) {
+                (Ok((Some(_), typed_body)), Ok(Some(raw))) => {
+                    assert_eq!(
+                        &doc[raw.body_start..],
+                        *typed_body,
+                        "body mismatch: {doc:?}"
+                    );
+                }
+                (Ok((None, typed_body)), Ok(None)) => {
+                    assert_eq!(*typed_body, doc, "no-fm body mismatch: {doc:?}");
+                }
+                (Err(_), Err(_)) => {}
+                other => panic!("framing diverged on {doc:?}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn flat_edit_splice_back_preserves_crlf_and_eof_without_newline() {
+        let crlf = "---\r\nstatus: open\r\n---\r\nbody\r\n";
+        let raw = flat_edit::extract_frontmatter(crlf).unwrap().unwrap();
+        let out = flat_edit::splice_back(crlf, &["status: fixed".to_string()], &raw);
+        assert_eq!(out, "---\r\nstatus: fixed\r\n---\r\nbody\r\n");
+
+        let eof_no_nl = "---\nstatus: open\n---";
+        let raw = flat_edit::extract_frontmatter(eof_no_nl).unwrap().unwrap();
+        let out = flat_edit::splice_back(eof_no_nl, &["status: fixed".to_string()], &raw);
+        assert_eq!(out, "---\nstatus: fixed\n---");
     }
 
     /// docs/issues/2026-10-17-no-test-validates-the-frontmatter-of-docs-issues-files-a-glued-key-line-and-two-broken-archive-files-went-unnoticed.md

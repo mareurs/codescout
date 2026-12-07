@@ -27,7 +27,6 @@ use crate::librarian::code_refs::{CodeRefs, AUDIT_DIR, DATA_EXTENSIONS, LINK_MOD
 use crate::librarian::current_project::lookup_git_root;
 use crate::librarian::derived::build::key_space_from_commit;
 use crate::librarian::derived::scan::{blob_text, open_commit, scan_commit, Skip};
-use crate::librarian::frontmatter;
 use crate::librarian::identity::key::key_of;
 use crate::librarian::identity::key_space::KeySpace;
 use crate::librarian::lifecycle::collection::{
@@ -55,6 +54,7 @@ use crate::librarian::tracker_migration::records::{heading_token, SourceKind};
 use crate::librarian::util::{
     refuse_catalogued_path_outside_repo, refuse_write_through_symlink, write_catalogued_file,
 };
+use crate::markdown::frontmatter;
 
 #[derive(Debug, Args)]
 pub struct TrackersArgs {

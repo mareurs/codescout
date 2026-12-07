@@ -357,7 +357,7 @@ pub(crate) fn entry_log_at(
             TextAt::Absent | TextAt::NotADocument(_) => return Ok(None),
         },
     };
-    let Ok((Some(fm), _)) = crate::librarian::frontmatter::parse(&text) else {
+    let Ok((Some(fm), _)) = crate::markdown::frontmatter::parse(&text) else {
         return Ok(None);
     };
     if !is_entry_frontmatter(&fm) {

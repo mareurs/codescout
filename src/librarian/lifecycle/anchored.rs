@@ -17,7 +17,7 @@ use super::anchor::document::{in_scope, read_doc_anchors, DOC_ROOTS};
 use super::box_folder::collection_addresses;
 use super::collection::load_collection_dir_lenient;
 use super::listing::rows;
-use crate::librarian::frontmatter;
+use crate::markdown::frontmatter;
 
 /// A live entry or document that anchors a file.
 #[derive(Debug, Clone, PartialEq, Eq)]

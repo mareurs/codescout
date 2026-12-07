@@ -17,13 +17,13 @@ use super::create::{reject_reserved_extra_keys, ExtraKeySurface};
 use super::create_lifecycle::{problems_text, ref_refusal};
 use super::update::UpdatePatch;
 use super::LibrarianRecoverableError;
-use crate::librarian::frontmatter;
 use crate::librarian::lifecycle::collection::load_collection_dir;
 use crate::librarian::lifecycle::entry::{parse_date, KEY_ARCHIVED};
 use crate::librarian::lifecycle::layout::{place, Role};
 use crate::librarian::lifecycle::refs::{evaluate, Evaluated, Targets};
 use crate::librarian::lifecycle::schema::StatusClass;
 use crate::librarian::lifecycle::write::{read_entry, update_entry, UpdateSpec, WriteProblem};
+use crate::markdown::frontmatter;
 
 /// An entry after its frontmatter change: the new document, and one line per `ref` value that was
 /// read as a bare key.

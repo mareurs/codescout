@@ -233,7 +233,7 @@ pub(crate) fn rekey_ledger_text(
     own_key: Option<&str>,
     report: &mut RekeyReport,
 ) -> Result<Option<String>> {
-    let (frontmatter, body) = crate::librarian::frontmatter::parse(text)?;
+    let (frontmatter, body) = crate::markdown::frontmatter::parse(text)?;
 
     // A target the ledger already declares would name a prefix twice and merge two counters into
     // one. Refused in a preview as in an apply, before anything is computed.
@@ -299,7 +299,7 @@ pub(crate) fn rekey_ledger_text(
     // `rekey_frontmatter` just rewrote — and returns `None` when there is none to preserve,
     // in which case the body IS the document.
     let new_doc = if frontmatter.is_some() {
-        crate::librarian::frontmatter::replace_body(&with_frontmatter, &out).ok_or_else(|| {
+        crate::markdown::frontmatter::replace_body(&with_frontmatter, &out).ok_or_else(|| {
             LibrarianRecoverableError::new(format!(
                 "rekey_prefix: `{shown}` parsed as having frontmatter but its block could not be \
                  preserved"

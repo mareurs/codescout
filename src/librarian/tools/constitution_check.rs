@@ -10,9 +10,9 @@ use std::path::Path;
 use anyhow::Result;
 use serde_json::Value;
 
-use crate::librarian::frontmatter;
 use crate::librarian::lifecycle::collection::{load_collection_lenient, CollectionLoadError};
 use crate::librarian::read_door;
+use crate::markdown::frontmatter;
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct MatchedRule {

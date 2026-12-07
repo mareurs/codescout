@@ -1415,7 +1415,7 @@ fn retired_where_it_lies(abs_path: &str, text: &str) -> bool {
     use crate::librarian::lifecycle::entry::KEY_ARCHIVED;
     in_archive_dir(Path::new(abs_path))
         || matches!(
-            crate::librarian::frontmatter::parse(text),
+            crate::markdown::frontmatter::parse(text),
             Ok((Some(fm), _)) if fm.extra.contains_key(KEY_ARCHIVED)
         )
 }
@@ -1996,7 +1996,7 @@ fn scan_entry_prefix_declared_twice(scope: &mut scope::DoctorScope) -> Result<Ve
         let Some(text) = scope.read_text(&doc.abs_path) else {
             continue;
         };
-        let Ok((Some(fm), _)) = crate::librarian::frontmatter::parse(&text) else {
+        let Ok((Some(fm), _)) = crate::markdown::frontmatter::parse(&text) else {
             continue;
         };
         let claimed: Vec<String> = claimed_prefixes(&fm.extra)
@@ -2691,7 +2691,7 @@ fn scan_cited_prefix_with_no_definer(scope: &mut scope::DoctorScope) -> Result<V
         known_prefixes.extend(ex.declared_prefixes.iter().cloned());
         // One reader, shared with `refuse_taken_prefixes_among`, so this check and the uniqueness
         // guard can never disagree about what a file declares.
-        let fm = crate::librarian::frontmatter::parse(&text)
+        let fm = crate::markdown::frontmatter::parse(&text)
             .ok()
             .and_then(|(fm, _)| fm);
         for (prefix, authority) in
@@ -3152,7 +3152,7 @@ fn scan_terminal_status_with_caveat(scope: &mut scope::DoctorScope) -> Result<Ve
         let Some(content) = scope.read_text(abs_path) else {
             continue;
         };
-        let Ok((Some(fm), _)) = crate::librarian::frontmatter::parse(&content) else {
+        let Ok((Some(fm), _)) = crate::markdown::frontmatter::parse(&content) else {
             continue;
         };
         let Some(raw) = fm.extra.get("unverified") else {
@@ -3405,7 +3405,7 @@ pub(crate) fn declares_fix_anchor(content: &str) -> bool {
 /// Whether the frontmatter carries a non-empty `no_fix_commit:` — the author's statement that
 /// nothing was committed, so no anchor can exist. Empty counts as absent, like `unverified:`.
 fn declares_no_fix_commit(content: &str) -> bool {
-    let Ok((Some(fm), _)) = crate::librarian::frontmatter::parse(content) else {
+    let Ok((Some(fm), _)) = crate::markdown::frontmatter::parse(content) else {
         return false;
     };
     match fm.extra.get("no_fix_commit") {
@@ -3546,7 +3546,7 @@ pub(crate) fn in_archive_dir(path: &Path) -> bool {
 pub(crate) fn is_bug_record(kind: &str, content: &str) -> bool {
     match kind {
         "bug" => true,
-        "entry" => crate::librarian::frontmatter::parse(content)
+        "entry" => crate::markdown::frontmatter::parse(content)
             .ok()
             .and_then(|(fm, _)| fm)
             .and_then(|fm| {
@@ -4094,7 +4094,7 @@ fn scan_non_terminal_status_with_fix_anchor(
         if anchors.is_empty() {
             continue;
         }
-        if let Ok((Some(fm), _)) = crate::librarian::frontmatter::parse(&content) {
+        if let Ok((Some(fm), _)) = crate::markdown::frontmatter::parse(&content) {
             if let Some(raw) = fm.extra.get("unverified") {
                 let declared = match raw {
                     Value::Null => String::new(),
@@ -4790,7 +4790,7 @@ fn scan_claim_liveness(
         let Some(content) = scope.read_text(path) else {
             continue;
         };
-        let claimed_by = match crate::librarian::frontmatter::parse(&content) {
+        let claimed_by = match crate::markdown::frontmatter::parse(&content) {
             Ok((Some(fm), _)) => fm.extra.get("claimed_by").and_then(|v| match v {
                 Value::String(s) => Some(s.trim().to_string()),
                 Value::Null => None,

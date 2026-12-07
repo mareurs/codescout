@@ -9,9 +9,9 @@ use sha2::{Digest, Sha256};
 
 use super::core::Session;
 use super::templates;
-use crate::librarian::frontmatter;
 use crate::librarian::identity::key::is_folder_index;
 use crate::librarian::lifecycle::write::{split_sections, Section};
+use crate::markdown::frontmatter;
 use crate::tools::guide_ledger::{GuideLedger, BOX_README_TOPIC};
 
 /// The most bytes a readme body may hold before `check` reports it. The span measured is the bytes

@@ -69,7 +69,7 @@ pub fn entry_sections(text: &str) -> Vec<EntrySection> {
     // scratch: reuse the exact byte-offset computation `extract()` uses (same
     // function, same `Err(_) => 0` fallback), then convert that offset to a line
     // number with the `line_starts`/`line_of` helpers `extract()` already shares.
-    let frontmatter_end = match crate::librarian::frontmatter::parse(text) {
+    let frontmatter_end = match crate::markdown::frontmatter::parse(text) {
         Ok((_, body)) => text.len() - body.len(),
         Err(_) => 0,
     };
@@ -546,7 +546,7 @@ fn scan_events(text: &str, ranges: bool, sink: &mut impl FnMut(CitationSpan)) ->
     // logic `frontmatter::parse` already uses.
     let opts = Options::ENABLE_TABLES;
     let line_starts = line_starts(text);
-    let frontmatter_end = match crate::librarian::frontmatter::parse(text) {
+    let frontmatter_end = match crate::markdown::frontmatter::parse(text) {
         Ok((_, body)) => text.len() - body.len(),
         Err(_) => 0,
     };

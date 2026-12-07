@@ -17,7 +17,6 @@ use serde_json::{json, Value};
 
 use super::create::{is_iso_date, validate_rel_path, write_new, Args, Content, NewArtifact};
 use super::{LibrarianRecoverableError, ToolContext};
-use crate::librarian::frontmatter::{self, Frontmatter};
 use crate::librarian::identity::key::{key_of, Key, KeyError};
 use crate::librarian::identity::key_space::{self, KEY_SPACE_FILE_REL};
 use crate::librarian::lifecycle::box_folder::{
@@ -33,6 +32,7 @@ use crate::librarian::lifecycle::refs::{evaluate, Evaluated, RefProblem, Targets
 use crate::librarian::lifecycle::scan::list_checkout_paths;
 use crate::librarian::lifecycle::schema::{SchemaError, KEY_LIFETIME};
 use crate::librarian::lifecycle::write::{new_entry, NewEntry, WriteProblem};
+use crate::markdown::frontmatter::{self, Frontmatter};
 
 /// The catalog kind, and the frontmatter `kind`, of an entry.
 const ENTRY_KIND: &str = "entry";

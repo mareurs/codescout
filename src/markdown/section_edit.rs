@@ -7,7 +7,7 @@ use std::ops::Range;
 use anyhow::Result;
 use serde_json::Value;
 
-use super::frontmatter;
+use super::frontmatter::flat_edit as frontmatter;
 use crate::error::RecoverableError;
 
 // ── edit_markdown ────────────────────────────────────────────────────────────

@@ -57,7 +57,7 @@ pub(crate) fn allocate(
     id_prefix: &str,
     section: Option<&PendingSection>,
 ) -> Result<Allocation> {
-    let (fm, body) = crate::librarian::frontmatter::parse(doc)
+    let (fm, body) = crate::markdown::frontmatter::parse(doc)
         .map_err(|e| LibrarianRecoverableError::new(format!("allocate_entry_id: {e}")))?;
     let declared = declared_prefixes_from_frontmatter(fm.as_ref());
     if !declared.iter().any(|d| d == id_prefix) {

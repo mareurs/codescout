@@ -19,7 +19,6 @@ use super::not_done;
 use super::topics::{declares_topics, topic_counts};
 use crate::cli::hot_view::{one_line, Outcome};
 use crate::error::RecoverableError;
-use crate::librarian::frontmatter;
 use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::collection::{
     load_collection_lenient, CollectionLoadError, LoadedCollection, Unread,
@@ -30,6 +29,7 @@ use crate::librarian::lifecycle::log::LogEvent;
 use crate::librarian::lifecycle::ranking::{hint, rank_key, rank_values, EntryTimes};
 use crate::librarian::lifecycle::schema::FieldType;
 use crate::librarian::lifecycle::timeline::{anchor_reasons, load::hash_in_worktree};
+use crate::markdown::frontmatter;
 use crate::markdown::headings::{extract_markdown_section, parse_all_headings, HeadingQuery};
 use crate::memory::intent::boxes::{
     box_query, entry_section_heading, linked_worktree, normalise, DocDoor,
