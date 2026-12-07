@@ -82,7 +82,7 @@ calibrated first on recorded history by simulation.
   analyze-usage skill's clear step.
 - The semantic core is `Retriever::search_code` / `search_code_overlay` (`src/retrieval/search.rs`). The worktree
   handling sits in `src/tools/semantic/semantic_search.rs`.
-- A new project has no index. The feature degrades to "not attached, recorded as `no_index`".
+- A new project has no index. The feature degrades to "not attached, recorded as `search_error`" with the error text.
 
 ## Approaches
 
@@ -111,14 +111,16 @@ A pure function, no I/O:
 ```
 detect(input: &GrepEvent) -> Verdict
 GrepEvent { source, pattern, ignore_case, fixed_string, scope: Scope, hit_lines: Option<usize>,
-            hit_files: Option<usize>, prior_patterns: &[String] }  // same session's recent grep patterns, newest first
+            hit_files: Option<usize> }
 Scope     { Project, Path(String), Glob, Buffer, Outside }
 Verdict   { score: f32, fired: bool, signals: Vec<Signal>, query: Option<String>, reason: &'static str }
 ```
 
 - **Signals** (each named and weighted; weights and threshold come out of the simulation): an alternation of plain
-  words; several plain words with `-i`; a plain multi-word phrase; a zero-hit or a very large hit result; a repeat of
-  related words in `prior_patterns`.
+  words; several plain words with `-i`; a plain multi-word phrase; a zero-hit or a very large hit result.
+  A "repeat of related words in the same session" signal is not in v1: it needs session state that `ToolContext`
+  does not carry (adding a field touches every struct literal of the type). The probe reports how many wins sit in
+  a run of related greps, which says whether v2 needs it.
 - **Vetoes** (hard "not a concept", before scoring): regex metacharacters other than `|` between plain words;
   code tokens (`::`, `->`, `=>`, `__`, `(`); an identifier shape (camelCase, PascalCase, snake_case); an all-caps
   keyword phrase (`CREATE TABLE`); prose function words (quoted text); a string literal; a `Buffer`, `Glob` or
@@ -140,11 +142,13 @@ grep found 0 lines; this looks like a concept search, so search_by_description("
   …
 ```
 
-- A separate content block after the tool's own result, added by an override of `call_content` on `Grep` and on
-  `RunCommand` that still calls `run_post`. The tool's own block is unchanged.
+- A separate content block after the tool's own result. A `Tool` trait method `concept_event` (default `None`,
+  implemented by `Grep` and `RunCommand`) captures the event before `call`; the default `call_content` runs the
+  attachment after `call`, beside the async `doc_drift` lookup and before `run_post`, so no tool overrides
+  `call_content`. The tool's own block is unchanged.
 - No hit above the floor, a timeout, no index, an embedder error or the switch off: no block, and the row says which.
-- The search reuses the worktree-aware path of `search_by_description`. The builder cuts that path out of
-  `semantic_search.rs` into a function both callers share, and does not copy it.
+- The search calls `SemanticSearch.call` in-process with `{query, limit, path}`, which reuses the worktree, archive
+  and error handling of `search_by_description` without copying it.
 - `FLOOR_SCORE` and the detector threshold are the two calibrated constants.
 
 ### 3. The `run_command` path
@@ -160,19 +164,20 @@ One row per detector decision on both paths, fired or not, also when the switch 
 
 | column | meaning |
 |---|---|
-| `id`, `called_at` | as in `tool_calls` |
-| `source` | `mcp_grep`, `run_command`, `replay` |
-| `cc_session_id`, `agent_id`, `tool_use_id` | joins to `tool_calls` and to the transcript |
+| `id`, `called_at`, `tool_call_id` | as in `tool_calls`; the id of the call's `tool_calls` row (NULL for `replay`) |
+| `source` | `mcp_grep`, `run_command` (a replay writes JSONL, never this table) |
+| session ids | not copied: `tool_call_id` joins to the `tool_calls` row, which holds `cc_session_id`, `agent_id`, `tool_use_id` |
 | `detector_version` | `DETECTOR_VERSION` |
 | `pattern`, `query`, `scope` | the grep pattern; the derived query (NULL when not fired); the scope kind |
 | `score`, `fired`, `signals_json`, `reason` | the verdict |
 | `grep_hit_lines`, `grep_hit_files`, `grep_files_json` | the grep's own result (files capped, my call: 50) |
-| `outcome` | `not_concept`, `off`, `attached`, `no_hits`, `no_index`, `timeout`, `embed_error` |
+| `outcome`, `error` | `not_concept`, `off`, `attached`, `no_hits`, `timeout`, `search_error`; the error text of a `search_error` (it tells a missing index from an embedder failure) |
 | `hits_json` | `[{path, start_line, end_line, score}]` of the attached hits |
 | `attached_bytes`, `search_ms` | cost |
 
-- The tool fills the row's verdict and result; the recorder adds the session ids through a task-local sink, as
-  `DELIVERY_SINK` does, and writes the row next to the `tool_calls` row.
+- The attachment puts its decision into a fifth task-local sink beside `DELIVERY_SINK` in
+  `UsageRecorder::record_content`; `write_content` writes the row right after the `tool_calls` insert, with
+  `tool_call_id = conn.last_insert_rowid()`, as `job_ends::row_written` does.
 - A recording failure never fails the call.
 - Retention: 30 days, pruned with `tool_calls` (my call).
 - A row with `outcome = off` records what would have fired. That gives the control arm of an A/B its own fire rate.
@@ -232,7 +237,6 @@ cannot give.
 ## Left to the builder
 
 - The exact signal list, as long as every signal is named in `signals_json` and versioned.
-- How the shared worktree-aware search function is cut out of `semantic_search.rs`.
 - Where the transcript extractor lives (Python next to the probe entry, or a mode of `codescout transcripts`).
 - The replay entry point's shape (a hidden CLI subcommand or a test binary), as long as it calls the same `detect`
   and `attach`.
