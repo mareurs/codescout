@@ -3,14 +3,14 @@
 # hold-publish.sh - record "my work is not ready to publish" for the current session.
 #
 # A hold is a blob in the repo of the current directory:
-#   Claude: refs/holds/<sid> (legacy); Codex: refs/holds/_codex/<sid>.
-# The public Codex token is codex:<sid>; a bare token always means legacy Claude.
+#   Claude: refs/holds/<sid> (legacy); Codex: refs/holds/_codex/<sid>; agy: refs/holds/_agy/<sid>.
+# The public Codex token is codex:<sid> and the agy token agy:<sid>; a bare token always means legacy Claude.
 #   reason: <text>
 #   set-at: <UTC ISO-8601>
 #   head: <sha at hold time>
 # The pre-push guard reads these refs (OB-20).
 #
-#   hold-publish.sh set [reason...]   hold the resolved Claude or Codex root session; with no
+#   hold-publish.sh set [reason...]   hold the resolved Claude, Codex or agy root session; with no
 #                                     reason, an existing hold keeps its reason
 #   hold-publish.sh release [sid]     drop a hold (default: the caller's own)
 #   hold-publish.sh list              one row per hold: sid, LIVE|gone|?, age, reason
@@ -42,7 +42,7 @@ fi
 case "$cmd" in
     set)
         if [ -z "$sid" ] || ! ref="$(publish_hold_ref "$sid")"; then
-            printf 'hold-publish: CLAUDE_CODE_SESSION_ID / CODEX_SESSION_ID or explicit context is missing or invalid; cannot record a hold\n' >&2
+            printf 'hold-publish: CLAUDE_CODE_SESSION_ID / CODEX_SESSION_ID / ANTIGRAVITY_CONVERSATION_ID or explicit context is missing or invalid; cannot record a hold\n' >&2
             exit 2
         fi
         # Flatten: a newline would shift the blob's fixed line layout, a tab would break `list` columns.
@@ -67,11 +67,11 @@ case "$cmd" in
         in_repo || exit 2
         target="${1:-$sid}"
         if [ -z "$target" ] || ! ref="$(publish_hold_ref "$target")"; then
-            printf 'hold-publish: no session id to release (pass a legacy sid or codex:<sid>, or provide session context)\n' >&2
+            printf 'hold-publish: no session id to release (pass a legacy sid, codex:<sid> or agy:<sid>, or provide session context)\n' >&2
             exit 0
         fi
         case "$ref" in
-            refs/holds/_codex/*)
+            refs/holds/_*/*)
                 git show-ref --exists "$ref" >/dev/null 2>&1
                 rc=$?
                 case "$rc" in

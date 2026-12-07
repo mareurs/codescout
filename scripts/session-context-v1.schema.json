@@ -20,6 +20,7 @@
       "enum": [
         "claude-code",
         "codex",
+        "agy",
         "manual"
       ]
     },

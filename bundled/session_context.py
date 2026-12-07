@@ -60,7 +60,7 @@ def validate_context(value: object, workspace: Path) -> ContextResolution:
     version = value["schema_version"]
     if type(version) not in (int, float) or version != 1:
         return _failure("unsupported", "unsupported schema_version")
-    if value["harness"] not in ("claude-code", "codex", "manual"):
+    if value["harness"] not in ("claude-code", "codex", "agy", "manual"):
         return _failure("unsupported", "unsupported harness")
     if value["source"] not in ("native-hook", "native-env", "explicit"):
         return _failure("unsupported", "unsupported source")
@@ -83,17 +83,46 @@ def validate_context(value: object, workspace: Path) -> ContextResolution:
         actual, value["source"], value["harness_version"]), "")
 
 
+def _agy_root(environ: Mapping[str, str], conversation: str) -> str | None:
+    """The root conversation of an agy shell. A subagent's shell has its own id in
+    ANTIGRAVITY_CONVERSATION_ID and the root in ANTIGRAVITY_SOURCE_METADATA. Absent metadata
+    leaves the conversation itself as the root; metadata without a readable root is None,
+    because a subagent read as its own root would slip past its root's publish hold."""
+    raw = environ.get("ANTIGRAVITY_SOURCE_METADATA")
+    if not raw:
+        return conversation
+    try:
+        meta = json.loads(raw)
+    except ValueError:
+        return None
+    root = meta.get("rootConversationId") if isinstance(meta, dict) else None
+    return root if _nonempty(root) else None
+
+
+_NATIVE_ROOTS = (("claude-code", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_SESSION_ID"),
+                 ("agy", "ANTIGRAVITY_CONVERSATION_ID"))
+
+
 def _native_context(workspace: Path, environ: Mapping[str, str]) -> ContextResolution:
-    claude = environ.get("CLAUDE_CODE_SESSION_ID")
-    codex = environ.get("CODEX_SESSION_ID")
-    if claude and codex:
-        return _failure("conflicting", "both CLAUDE_CODE_SESSION_ID and CODEX_SESSION_ID are present")
-    if not claude and not codex:
+    present = [(h, k, environ[k]) for h, k in _NATIVE_ROOTS if environ.get(k)]
+    if len(present) > 1:
+        names = [k for _, k, _ in present]
+        joined = " and ".join(names) if len(names) == 2 else ", ".join(names[:-1]) + " and " + names[-1]
+        return _failure("conflicting", ("both " if len(names) == 2 else "") + joined + " are present")
+    if not present:
         return _failure("missing", "no native root identity; use --context or --check")
-    harness, root = ("claude-code", claude) if claude else ("codex", codex)
-    thread = environ.get("CODEX_THREAD_ID") if codex else None
-    agent = thread if thread and thread != root else None
-    version = environ.get("CODEX_VERSION") if codex else None
+    harness, _, root = present[0]
+    agent = version = None
+    if harness == "codex":
+        thread = environ.get("CODEX_THREAD_ID")
+        agent = thread if thread and thread != root else None
+        version = environ.get("CODEX_VERSION")
+    elif harness == "agy":
+        conversation, root = root, _agy_root(environ, root)
+        if root is None:
+            return _failure("unsupported", "ANTIGRAVITY_SOURCE_METADATA has no rootConversationId")
+        agent = conversation if conversation != root else None
+        version = environ.get("ANTIGRAVITY_LS_VERSION")
     return validate_context({
         "schema_version": 1, "harness": harness, "session_id": root,
         "agent_id": agent, "workspace": str(workspace), "source": "native-env",

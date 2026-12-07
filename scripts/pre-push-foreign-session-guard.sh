@@ -25,8 +25,8 @@
 #
 # It covers the pusher, and the author half is a HOLD. An author who is told to withhold a
 # commit records that with `scripts/hold-publish.sh set <reason>`, which writes a ref
-# refs/holds/<sid> for Claude or refs/holds/_codex/<sid> for Codex in the shared repo.
-# Codex trailer/release tokens are codex:<sid>. This guard refuses any commit carrying a held
+# refs/holds/<sid> for Claude, refs/holds/_codex/<sid> for Codex or refs/holds/_agy/<sid> for agy
+# in the shared repo. Codex and agy trailer/release tokens are codex:<sid> and agy:<sid>. This guard refuses any commit carrying a held
 # Session-Id or Co-Authored-Session-Id, and CODESCOUT_PUSH_ACK does not override it: the ack is the pusher's authority
 # over someone else's work, the hold is the author saying not yet. The author, or the operator,
 # lifts it with `scripts/hold-publish.sh release <sid>`. The hold logic sits between the
@@ -227,7 +227,7 @@ held_sid_of() {
         case "$hold_no" in *",$_t,"*) continue ;; esac
         _ref="$(publish_hold_ref "$_t")" || { hold_unlistable=1; continue; }
         case "$_ref" in
-            refs/holds/_codex/*)
+            refs/holds/_*/*)
                 # rev-parse collapses a corrupt loose ref into its "absent" exit 1.
                 # --exists separates absence (2) from a lookup failure (1).
                 git show-ref --exists "$_ref" >/dev/null 2>&1 </dev/null

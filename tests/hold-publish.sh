@@ -13,7 +13,7 @@
 set -uo pipefail
 
 # Each case declares its own harness; never inherit an enclosing Codex/explicit context.
-unset CODEX_SESSION_ID CODEX_THREAD_ID CODESCOUT_CONTEXT_FILE
+unset CODEX_SESSION_ID CODEX_THREAD_ID CODESCOUT_CONTEXT_FILE ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_SOURCE_METADATA
 
 SCRIPT="$(cd "$(dirname "$0")/../scripts" && pwd)/hold-publish.sh"
 SID="aaaaaaaa-1111-2222-3333-444444444444"

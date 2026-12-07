@@ -43,6 +43,8 @@
 # Fixtures are synthetic transcripts against a real throwaway git repo: the window is
 # derived from `git log -1 --format=%cI`, so it cannot be tested without one.
 set -u
+# An agy (Antigravity CLI) shell sets ANTIGRAVITY_*: a native root that would conflict with the ids set below.
+unset ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_SOURCE_METADATA
 
 SRC="$(cd "$(dirname "$0")/../bundled" && pwd)"
 TOOL="$SRC/attribute-red.py"

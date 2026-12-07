@@ -635,9 +635,9 @@ foreign_writer() {
         IFS=, read -ra parts <<< "$sids"
         for s in "${parts[@]}"; do
             [ -n "$s" ] || continue
-            # A Codex commit's trailer is `codex:<id>` while usage.db (and `$sid` below) hold the
+            # A Codex or agy commit's trailer is `codex:<id>` or `agy:<id>` while usage.db (and `$sid` below) hold the
             # BARE id: strip one host qualifier so a writer's own commit closes its write.
-            case "$s" in codex:*) s="${s#codex:}" ;; claude-code:*) s="${s#claude-code:}" ;; esac
+            case "$s" in codex:*) s="${s#codex:}" ;; agy:*) s="${s#agy:}" ;; claude-code:*) s="${s#claude-code:}" ;; esac
             [ -n "$s" ] || continue
             [ "${lastc[$s]:-0}" -ge "$ct" ] || lastc[$s]="$ct"
         done

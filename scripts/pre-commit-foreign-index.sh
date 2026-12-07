@@ -747,11 +747,11 @@ fi
             echo "      $owner"
             echo "          LIVE — ${info#*|} (pid ${info%%|*})"
             echo "          SendMessage(to: \"uds:/run/user/$(id -u)/cc-socks/${info%%|*}.sock\")"
-        elif [ "${owner#codex:}" != "$owner" ]; then
+        elif [ "${owner#codex:}" != "$owner" ] || [ "${owner#agy:}" != "$owner" ]; then
             # resolve_session searches only the Claude registry, so "not found" proves nothing about a
-            # Codex owner, and `projects/<encoded>/codex:<id>.jsonl` cannot exist.
+            # Codex or agy owner, and `projects/<encoded>/codex:<id>.jsonl` cannot exist.
             echo "      $owner"
-            echo "          Codex session — liveness not checked (the registry is Claude-only)"
+            echo "          $(case "$owner" in codex:*) echo Codex ;; *) echo agy ;; esac) session — liveness not checked (the registry is Claude-only)"
         else
             echo "      $owner"
             echo "          NOT LIVE — a dead incarnation, not an abandoned file."

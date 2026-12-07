@@ -27,7 +27,7 @@ def main() -> int:
         return 0
     if not re.fullmatch(r"[A-Za-z0-9-]+", context.session_id):
         print(f"publish-identity: invalid session id {context.session_id} in "
-              "CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID or explicit context; "
+              "CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID or explicit context; "
               "expected [A-Za-z0-9-]+", file=sys.stderr)
         return 2
     principal = principal_key(context.harness, context.session_id)

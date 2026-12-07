@@ -44,7 +44,8 @@ def write_context(root, name="context with spaces.json", **patch):
 
 def clean_env(**patch):
     env = dict(os.environ)
-    for key in ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "CODESCOUT_CONTEXT_FILE"):
+    for key in ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "CODESCOUT_CONTEXT_FILE",
+                "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_SOURCE_METADATA"):
         env.pop(key, None)
     return env | patch
 
@@ -83,6 +84,69 @@ def test_codex_native_version_and_opaque_identity(ctx, root):
     result = ctx.resolve_context(root, {"CODEX_SESSION_ID": "opaque:id", "CODEX_VERSION": "0.160.0"})
     assert result.context.session_id == "opaque:id"
     assert result.context.harness_version == "0.160.0"
+
+
+def agy_meta(conversation, root):
+    # The shape agy 1.5 puts in a run_command shell (measured 2026-12-07).
+    return json.dumps({"tool": {"conversationId": conversation}, "conversationId": conversation,
+                       "stepIndex": 2, "rootConversationId": root})
+
+
+@pytest.mark.parametrize("env,session,agent", [
+    ({"ANTIGRAVITY_CONVERSATION_ID": "root"}, "root", None),
+    ({"ANTIGRAVITY_CONVERSATION_ID": "root",
+      "ANTIGRAVITY_SOURCE_METADATA": agy_meta("root", "root")}, "root", None),
+    ({"ANTIGRAVITY_CONVERSATION_ID": "child",
+      "ANTIGRAVITY_SOURCE_METADATA": agy_meta("child", "root")}, "root", "child"),
+    ({"ANTIGRAVITY_CONVERSATION_ID": "child", "ANTIGRAVITY_SOURCE_METADATA": ""}, "child", None),
+])
+def test_agy_native_root_and_subagent(ctx, root, env, session, agent):
+    result = ctx.resolve_context(root, env | {"ANTIGRAVITY_LS_VERSION": "cli-1.5.0"})
+    assert result.state == "available"
+    assert result.context.harness == "agy"
+    assert result.context.session_id == session
+    assert result.context.agent_id == agent
+    assert result.context.source == "native-env"
+    assert result.context.harness_version == "cli-1.5.0"
+
+
+@pytest.mark.parametrize("meta", ["{", "[]", agy_meta("child", ""), agy_meta("child", 7),
+                                  json.dumps({"conversationId": "child", "root": "root"})])
+def test_agy_metadata_without_a_readable_root_fails_closed(ctx, root, meta):
+    # Read as its own root, a subagent would commit past its root's publish hold.
+    result = ctx.resolve_context(root, {"ANTIGRAVITY_CONVERSATION_ID": "child",
+                                        "ANTIGRAVITY_SOURCE_METADATA": meta})
+    assert result.state == "unsupported"
+    assert result.context is None
+    assert "rootConversationId" in result.reason
+
+
+@pytest.mark.parametrize("env,names", [
+    ({"ANTIGRAVITY_SOURCE_METADATA": agy_meta("child", "root")}, None),
+    ({"CLAUDE_CODE_SESSION_ID": "a", "ANTIGRAVITY_CONVERSATION_ID": "b"},
+     "both CLAUDE_CODE_SESSION_ID and ANTIGRAVITY_CONVERSATION_ID are present"),
+    ({"CODEX_SESSION_ID": "a", "ANTIGRAVITY_CONVERSATION_ID": "a"},
+     "both CODEX_SESSION_ID and ANTIGRAVITY_CONVERSATION_ID are present"),
+    ({"CLAUDE_CODE_SESSION_ID": "a", "CODEX_SESSION_ID": "b", "ANTIGRAVITY_CONVERSATION_ID": "c"},
+     "CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID and ANTIGRAVITY_CONVERSATION_ID are present"),
+])
+def test_agy_metadata_alone_is_missing_and_two_roots_conflict(ctx, root, env, names):
+    result = ctx.resolve_context(root, env)
+    assert result.context is None
+    if names is None:
+        assert result.state == "missing"
+    else:
+        assert result.state == "conflicting"
+        assert result.reason == names
+
+
+def test_explicit_agy_context_must_match_native_root(ctx, root):
+    path = write_context(root, harness="agy", session_id="root", agent_id="child")
+    native = {"ANTIGRAVITY_CONVERSATION_ID": "child",
+              "ANTIGRAVITY_SOURCE_METADATA": agy_meta("child", "root")}
+    assert ctx.resolve_context(root, native, path).state == "available"
+    other = write_context(root, name="other.json", harness="agy", session_id="other")
+    assert ctx.resolve_context(root, native, other).state == "conflicting"
 
 
 @pytest.mark.parametrize("version", [2, 1.5, "1", True, None])

@@ -26,7 +26,7 @@
 # than none, because it teaches readers to ignore it.
 set -uo pipefail
 # Each case declares its own identity; never inherit an enclosing Claude/Codex/explicit context.
-unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID CODEX_THREAD_ID CODESCOUT_CONTEXT_FILE
+unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID CODEX_THREAD_ID CODESCOUT_CONTEXT_FILE ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_SOURCE_METADATA
 
 SELF_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PROBE="$SELF_ROOT/scripts/mutation-probe.sh"

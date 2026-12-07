@@ -28,7 +28,7 @@
 # that.
 # This suite supplies Claude fixture identities; never inherit a caller's Codex/context identity.
 set -u
-unset CODEX_SESSION_ID CODEX_THREAD_ID CODESCOUT_CONTEXT_FILE
+unset CODEX_SESSION_ID CODEX_THREAD_ID CODESCOUT_CONTEXT_FILE ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_SOURCE_METADATA
 
 SRC="$(cd "$(dirname "$0")/../bundled" && pwd)"
 TOOL="$SRC/fmt-mine.sh"

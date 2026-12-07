@@ -18,6 +18,8 @@
 #   tests/session-bridge-vendored-core.sh     # non-zero exit on any failure
 
 set -uo pipefail
+# An agy (Antigravity CLI) shell sets ANTIGRAVITY_*: a native root that would conflict with the ids set below.
+unset ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_SOURCE_METADATA
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SYNC="$ROOT/scripts/sync-session-bridge-hooks.sh"

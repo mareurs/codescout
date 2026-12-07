@@ -2,7 +2,7 @@
 
 Codescout accepts version 1 context: `harness`, opaque root `session_id`, nullable `agent_id`, canonical absolute Git `workspace`, `source`, and nullable `harness_version`. Identity is `<harness>:<session_id>`; a child's thread ID is metadata and keeps its root principal.
 
-`CLAUDE_CODE_SESSION_ID` and `CODEX_SESSION_ID` are native roots. Simultaneous values conflict, even if equal. `CODEX_THREAD_ID` alone is insufficient. Use an absolute `--context` path or `CODESCOUT_CONTEXT_FILE` for explicit context. Conflicting CLI/environment files or disagreement with native identity fail closed. The invocation's Git root is authoritative; an inherited foreign `REPO_ROOT` cannot redirect formatter attribution.
+`CLAUDE_CODE_SESSION_ID`, `CODEX_SESSION_ID` and `ANTIGRAVITY_CONVERSATION_ID` (agy, Antigravity CLI) are native roots. Two values at once conflict, even if equal. `CODEX_THREAD_ID` alone is insufficient. An agy subagent's shell carries its own id in `ANTIGRAVITY_CONVERSATION_ID` and the root in the JSON of `ANTIGRAVITY_SOURCE_METADATA` (`rootConversationId`): the root is the principal and the subagent id is `agent_id`. Absent metadata leaves the conversation id as the root; metadata without a readable `rootConversationId` is `unsupported` and fails closed, because a subagent read as its own root would commit past its root's publish hold. Use an absolute `--context` path or `CODESCOUT_CONTEXT_FILE` for explicit context. Conflicting CLI/environment files or disagreement with native identity fail closed. The invocation's Git root is authoritative; an inherited foreign `REPO_ROOT` cannot redirect formatter attribution.
 
 ## Modes and outcomes
 
@@ -35,7 +35,7 @@ Native Codex MCP sessionId/threadId automatically reach spawned commands. Fresh,
 
 ## Commit guards and Codex sessions
 
-Five commit-safety scripts accept a Codex session besides a Claude session: `commit-mine.sh`, `git-safe-reset.sh`, `mutation-probe.sh`, `pre-commit-foreign-index.sh` and `post-index-change-stage-log.sh`. All resolve identity through `scripts/publish-identity.sh`: `publish_identity` (the principal), `publish_principal_equal` (comparison) and `publish_principal_root` (strip one host qualifier).
+Five commit-safety scripts accept a Codex or an agy session besides a Claude session: `commit-mine.sh`, `git-safe-reset.sh`, `mutation-probe.sh`, `pre-commit-foreign-index.sh` and `post-index-change-stage-log.sh`. All resolve identity through `scripts/publish-identity.sh`: `publish_identity` (the principal), `publish_principal_equal` (comparison) and `publish_principal_root` (strip one host qualifier). An agy session follows the Codex rules below with the token `agy:<root id>` and the hold ref `refs/holds/_agy/<root id>` (`tests/test_agy_publish_hold.py`). agy writes through codescout's MCP server are not recorded with an id (that server gets none from agy), so the formatter and the stage-log cannot name an agy writer.
 
 - Owner format. The stage-log owner is the bare id for Claude and `codex:<root id>` for Codex. It is `-` when identity is missing, conflicting, invalid, or the resolver cannot run. The write record in `usage.db` stores BARE ids for both hosts (no harness column), so every comparison strips one leading `codex:` or `claude-code:` first. `-` and empty never equal anything. A same-id collision across hosts counts as one writer; this trade-off is accepted.
 - Ack token. A Codex peer is acked as `CODESCOUT_INDEX_ACK="codex:<id>"`; a bare id for that peer is refused. A Codex writer found through the write record shows up with its bare id (see the limitations below).
@@ -45,6 +45,7 @@ Five commit-safety scripts accept a Codex session besides a Claude session: `com
 
 Known limitations:
 
+- The box CLI resolves its own session in Rust (`Session::from_env`, `src/cli/boxes/core.rs`), which reads only `CLAUDE_CODE_SESSION_ID` and `CODEX_SESSION_ID`. An agy session therefore has no session for `box flush` and `box scratch`, and with a Claude id beside an agy id the box CLI takes the Claude id where the commit hooks report a conflict.
 - A Codex writer attributed through `usage.db` has a bare owner. The guard's refusal therefore describes it with the Claude liveness text, and the pre-push hold lookup maps its co-author token to `refs/holds/<id>` instead of `refs/holds/_codex/<id>`. The real fix is recording the harness in `usage.db` (the spec's option 3); it is not done.
 - The guard reads the resolver's stdout and stderr separately: the identity comes from stdout only, and the refusal reason from stderr. A warning on stderr (a Python startup or shutdown notice) cannot become an identity. This closed finding N1; `classify_ignores_resolver_stderr` in `tests/hooks-discrimination.sh` pins it.
 - No live Codex session ran these scripts. All verification is by source tests and fixtures.

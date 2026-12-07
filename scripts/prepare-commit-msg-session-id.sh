@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Stamp resolved root session ownership into commits.
-# Claude keeps its legacy bare Session-Id; Codex uses codex:<sid>.
+# Claude keeps its legacy bare Session-Id; Codex uses codex:<sid> and agy uses agy:<sid>.
 # Context resolution rejects competing native/explicit roots before editing the message.
 # Historical motivation and the preserved trailer replay/coauthor policy follow.
 #
@@ -135,7 +135,7 @@ while IFS= read -r _tok; do
     bare_co="${bare_co:+$bare_co,}$_tok"
 done < <(git interpret-trailers --parse "$msg_file" \
     | sed -n 's/^Co-Authored-Session-Id:[[:space:]]*//p' \
-    | grep -Ev '^(codex:|claude-code:|-$|$)')
+    | grep -Ev '^(codex:|agy:|claude-code:|-$|$)')
 if [ -n "$bare_co" ]; then
     echo "prepare-commit-msg-session-id: Co-Authored-Session-Id has a token with no harness prefix" \
         "($bare_co). The publish guard reads it as a Claude Code session. If a Codex thread wrote the" \
