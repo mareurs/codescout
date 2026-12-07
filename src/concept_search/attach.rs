@@ -158,15 +158,38 @@ pub async fn attach(
     }
     let start = Instant::now();
     let owned = owned_ctx(ctx);
-    let res = run_with_timeout(SEARCH_TIMEOUT, move || async move {
-        crate::tools::semantic::SemanticSearch
-            .call(input, &owned)
+    let res = match canned_search() {
+        Some(v) => Ok(Ok(v)),
+        None => {
+            run_with_timeout(SEARCH_TIMEOUT, move || async move {
+                crate::tools::semantic::SemanticSearch
+                    .call(input, &owned)
+                    .await
+            })
             .await
-    })
-    .await;
+        }
+    };
     d.search_ms = Some(start.elapsed().as_millis() as u64);
     let block = finish(&mut d, res, &query, policy);
     (d, block)
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    /// Test seam: a canned `search_by_description` result for the scoped future, so a test
+    /// reaches the attached path without an embedder.
+    pub(crate) static CANNED_SEARCH: Value;
+}
+
+/// The canned search result of the current test scope, `None` in production and elsewhere.
+#[cfg(test)]
+fn canned_search() -> Option<Value> {
+    CANNED_SEARCH.try_with(Value::clone).ok()
+}
+
+#[cfg(not(test))]
+fn canned_search() -> Option<Value> {
+    None
 }
 
 /// Record the search result on the decision and render the block: `Some`

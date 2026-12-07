@@ -136,3 +136,68 @@ fn the_description_names_the_concept_block() {
         "With [concept_search] enabled, a concept-shaped pattern also gets search_by_description hits in a second block."
     ));
 }
+
+/// The raw text of a block (`texts` quotes it as JSON).
+fn raw(b: &rmcp::model::Content) -> String {
+    serde_json::to_value(b).unwrap()["text"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+#[tokio::test]
+async fn an_attached_search_puts_its_block_right_after_the_untouched_primary_block() {
+    use crate::concept_search::attach::CANNED_SEARCH;
+    let on = project(Some(true));
+    let off = project(Some(false));
+    let input = json!({ "pattern": "route|forward|resume" });
+    let canned = json!({ "results": [
+        { "file_path": "src/elsewhere.rs", "start_line": 3, "end_line": 9, "score": 0.81 }
+    ]});
+    let ctx_on = ctx_for(on.path(), None).await;
+    let (blocks_on, decision) = CANNED_SEARCH
+        .scope(canned, grep_with_sink(&ctx_on, input.clone()))
+        .await;
+    let (blocks_off, _) = grep_with_sink(&ctx_for(off.path(), None).await, input).await;
+
+    assert_eq!(
+        blocks_on.len(),
+        blocks_off.len() + 1,
+        "{:?}",
+        texts(&blocks_on)
+    );
+    assert_eq!(
+        raw(&blocks_on[0]),
+        raw(&blocks_off[0]),
+        "primary byte-identical"
+    );
+    let second = raw(&blocks_on[1]);
+    assert!(
+        second.contains("search_by_description(\"route forward resume\")"),
+        "{second}"
+    );
+    assert!(second.contains("src/elsewhere.rs:3-9"), "{second}");
+    assert_eq!(
+        blocks_on[2..].iter().map(raw).collect::<Vec<_>>(),
+        blocks_off[1..].iter().map(raw).collect::<Vec<_>>(),
+        "every later block is the switch-off one"
+    );
+    let d = decision.unwrap();
+    assert_eq!(d.outcome, Outcome::Attached, "{d:?}");
+    assert_eq!(d.attached_bytes, second.len());
+}
+
+#[tokio::test]
+async fn a_pin_with_no_project_config_reads_the_switch_as_off_and_the_call_succeeds() {
+    // The failed-read arm of the switch (`with_project_at` erroring after a successful grep)
+    // cannot be reached from here: the grep resolves the same pin first and would fail itself.
+    // The nearest reachable case is a pin with no `project.toml`, which gives the default.
+    let active = project(Some(true));
+    let bare = tempfile::tempdir().unwrap();
+    std::fs::write(bare.path().join("a.rs"), "fn route() {}\nfn forward() {}\n").unwrap();
+    let ctx = ctx_for(active.path(), Some(bare.path())).await;
+    let (blocks, decision) =
+        grep_with_sink(&ctx, json!({ "pattern": "route|forward|resume" })).await;
+    assert!(!blocks.is_empty());
+    assert_eq!(decision.unwrap().outcome, Outcome::Off);
+}
