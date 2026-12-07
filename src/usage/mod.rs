@@ -1,5 +1,6 @@
 pub(crate) mod attribution_outcome;
 pub(crate) mod completeness_cause;
+pub(crate) mod concept_rows;
 pub mod db;
 pub(crate) mod deliveries;
 pub(crate) mod door;
@@ -171,39 +172,49 @@ impl UsageRecorder {
         // The observed-effect sink (`observed`) is scoped the same way, for the same
         // reasons: a fresh `None` per call, drained inside the scope. NULL is "nothing was
         // observed"; only `run_command` calls that declared `read` ever write it.
-        let ((((result, delivered), observed_changed), attribution), cause) =
-            completeness_cause::CAUSE_SINK
+        let (((((result, delivered), observed_changed), attribution), cause), concept) =
+            concept_rows::CONCEPT_SINK
                 .scope(std::cell::RefCell::new(None), async {
-                    let out = attribution_outcome::ATTRIBUTION_SINK
+                    let out = completeness_cause::CAUSE_SINK
                         .scope(std::cell::RefCell::new(None), async {
-                            let out = observed::OBSERVED_SINK
+                            let out = attribution_outcome::ATTRIBUTION_SINK
                                 .scope(std::cell::RefCell::new(None), async {
-                                    let out = deliveries::DELIVERY_SINK
+                                    let out = observed::OBSERVED_SINK
                                         .scope(std::cell::RefCell::new(None), async {
-                                            let r = f().await;
-                                            (
-                                                r,
-                                                deliveries::DELIVERY_SINK
-                                                    .with(|s| s.borrow_mut().take()),
-                                            )
+                                            let out = deliveries::DELIVERY_SINK
+                                                .scope(std::cell::RefCell::new(None), async {
+                                                    let r = f().await;
+                                                    (
+                                                        r,
+                                                        deliveries::DELIVERY_SINK
+                                                            .with(|s| s.borrow_mut().take()),
+                                                    )
+                                                })
+                                                .await;
+                                            (out, observed::OBSERVED_SINK.with(|s| *s.borrow()))
                                         })
                                         .await;
-                                    (out, observed::OBSERVED_SINK.with(|s| *s.borrow()))
+                                    // The attribution sink is the third of the same shape: a fresh `None`
+                                    // per call, drained inside its scope. NULL is "the engine did not
+                                    // start"; only a `run_command` that reached the engine ever writes it.
+                                    (
+                                        out,
+                                        attribution_outcome::ATTRIBUTION_SINK.with(|s| *s.borrow()),
+                                    )
                                 })
                                 .await;
-                            // The attribution sink is the third of the same shape: a fresh `None`
-                            // per call, drained inside its scope. NULL is "the engine did not
-                            // start"; only a `run_command` that reached the engine ever writes it.
-                            (
-                                out,
-                                attribution_outcome::ATTRIBUTION_SINK.with(|s| *s.borrow()),
-                            )
+                            // The cause sink is the fourth of the same shape: a fresh `None` per call,
+                            // drained inside its scope. NULL is "no cause recorded": the answer carried
+                            // no warning, or its tool does not name one yet.
+                            (out, completeness_cause::CAUSE_SINK.with(|s| *s.borrow()))
                         })
                         .await;
-                    // The cause sink is the fourth of the same shape: a fresh `None` per call,
-                    // drained inside its scope. NULL is "no cause recorded": the answer carried
-                    // no warning, or its tool does not name one yet.
-                    (out, completeness_cause::CAUSE_SINK.with(|s| *s.borrow()))
+                    // The concept sink is the fifth of the same shape: a fresh `None` per call,
+                    // drained inside its scope. No row is "no concept decision was made".
+                    (
+                        out,
+                        concept_rows::CONCEPT_SINK.with(|s| s.borrow_mut().take()),
+                    )
                 })
                 .await;
         let latency_ms = start.elapsed().as_millis() as i64;
@@ -223,6 +234,7 @@ impl UsageRecorder {
                 observed_changed,
                 attribution,
                 cause,
+                concept.as_ref(),
             )
             .await
         {
@@ -267,6 +279,7 @@ impl UsageRecorder {
                 input,
                 workspace_override,
                 &result,
+                None,
                 None,
                 None,
                 None,
@@ -342,7 +355,7 @@ impl UsageRecorder {
         }
     }
 
-    // Ten parameters since `attribution` joined; `db::write_record`, which
+    // Eleven parameters since `concept` joined; `db::write_record`, which
     // this feeds, carries the same allow.
     #[allow(clippy::too_many_arguments)]
     async fn write_content(
@@ -357,6 +370,7 @@ impl UsageRecorder {
         observed_changed: Option<bool>,
         attribution: Option<attribution_outcome::Recorded>,
         cause: Option<completeness_cause::Cause>,
+        concept: Option<&crate::concept_search::Decision>,
     ) -> Result<()> {
         let (project_root, head_sha) = self
             .agent
@@ -517,8 +531,16 @@ impl UsageRecorder {
         // A background start: the job ends later, so its row cannot hold the exit now. Hand the
         // row to `job_ends`, which writes the exit when the supervisor reports it, or now when
         // the job has already ended.
+        let call_id = conn.last_insert_rowid();
         if let Some(key) = &facts.command_job {
-            job_ends::row_written(&conn, key, &db_root, conn.last_insert_rowid());
+            job_ends::row_written(&conn, key, &db_root, call_id);
+        }
+        // Best-effort and last: a failed concept row is logged, never raised, so it can
+        // neither fail the call nor turn the saved `tool_calls` row into a reported drop.
+        if let Some(d) = concept {
+            if let Err(error) = concept_rows::row_written(&conn, d, call_id) {
+                tracing::warn!(%error, "concept_searches row not written");
+            }
         }
         Ok(())
     }
@@ -2703,6 +2725,133 @@ mod content_tests {
                 "blocks": [{"sha256": "00", "bytes": 1}],
                 "hint": true,
             }])
+        );
+    }
+
+    fn concept_decision(files: usize) -> crate::concept_search::Decision {
+        use crate::concept_search::{Decision, GrepHits, Outcome, Scope, Source, Verdict};
+        Decision {
+            source: Source::McpGrep,
+            pattern: "how does retry work".to_string(),
+            scope: Scope::File("src/a.rs".to_string()),
+            verdict: Verdict {
+                score: 0.7,
+                vetoed: false,
+                signals: vec!["multi_word"],
+                query: Some("how does retry work".to_string()),
+                reason: "fires",
+            },
+            fired: true,
+            hits_in: Some(GrepHits {
+                lines: 3,
+                files: (0..files).map(|i| format!("src/f{i}.rs")).collect(),
+            }),
+            outcome: Outcome::NoHits,
+            error: None,
+            attached: Vec::new(),
+            attached_bytes: 0,
+            search_ms: Some(12),
+        }
+    }
+
+    async fn run_with_concept(
+        decision: Option<crate::concept_search::Decision>,
+    ) -> (tempfile::TempDir, rusqlite::Connection) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        let agent = crate::agent::Agent::new(Some(dir.path().to_path_buf()))
+            .await
+            .unwrap();
+        let recorder = UsageRecorder::new(
+            agent,
+            false,
+            "test-session".to_string(),
+            "cc-test".to_string(),
+            None,
+            None,
+        );
+        let _ = recorder
+            .record_content(
+                "grep",
+                &serde_json::json!({"pattern": "x"}),
+                None,
+                || async move {
+                    if let Some(d) = decision {
+                        crate::usage::concept_rows::record(d);
+                    }
+                    Ok(vec![Content::text("ok")])
+                },
+            )
+            .await;
+        let conn = crate::usage::db::open_db(dir.path()).unwrap();
+        (dir, conn)
+    }
+
+    #[tokio::test]
+    async fn a_concept_decision_recorded_in_scope_becomes_a_row_linked_to_its_call() {
+        let (_dir, conn) = run_with_concept(Some(concept_decision(2))).await;
+        let call_id: i64 = conn
+            .query_row("SELECT id FROM tool_calls", [], |r| r.get(0))
+            .unwrap();
+        let (n, tcid, outcome, pattern, fired, scope, source): (
+            i64,
+            i64,
+            String,
+            String,
+            i64,
+            String,
+            String,
+        ) = conn
+            .query_row(
+                "SELECT COUNT(*), tool_call_id, outcome, pattern, fired, scope, source \
+                 FROM concept_searches",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(tcid, call_id);
+        assert_eq!(outcome, "no_hits");
+        assert_eq!(pattern, "how does retry work");
+        assert_eq!(fired, 1);
+        assert_eq!(scope, "file");
+        assert_eq!(source, "mcp_grep");
+    }
+
+    #[tokio::test]
+    async fn a_call_with_no_concept_decision_writes_no_concept_row() {
+        let (_dir, conn) = run_with_concept(None).await;
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM concept_searches", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0);
+    }
+
+    #[tokio::test]
+    async fn grep_files_json_is_capped_at_50() {
+        let (_dir, conn) = run_with_concept(Some(concept_decision(80))).await;
+        let (json, files): (String, i64) = conn
+            .query_row(
+                "SELECT grep_files_json, grep_hit_files FROM concept_searches",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        let v: Vec<String> = serde_json::from_str(&json).unwrap();
+        assert_eq!(v.len(), 50);
+        assert_eq!(
+            files, 80,
+            "the count is the real one, only the list is capped"
         );
     }
 

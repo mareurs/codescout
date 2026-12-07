@@ -19,7 +19,7 @@ pub fn open_db(project_root: &Path) -> Result<Connection> {
     let conn = Connection::open(&path)?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
     crate::sqlite_wal::switch_to_wal(&conn, std::time::Duration::from_secs(5))?;
-    // Exactly two tables are created here, and the analyze-usage skill's clear step is
+    // Three tables are created here, and the analyze-usage skill's clear step is
     // pinned to that set (`analyze_usage_clear_step_names_exactly_the_tables_open_db_creates`).
     // `call_edges` is deliberately not one of them: its live store is
     // `.codescout/call_edges.db` (`tools/symbol/call_edges/cache.rs`). A `usage.db`
@@ -42,7 +42,20 @@ pub fn open_db(project_root: &Path) -> Result<Connection> {
             reason            TEXT NOT NULL,
             handshake_ms      INTEGER NOT NULL,
             first_response_ms INTEGER
-        );",
+        );
+
+        CREATE TABLE IF NOT EXISTS concept_searches (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            called_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f','now')),
+            tool_call_id INTEGER NOT NULL, source TEXT NOT NULL, detector_version INTEGER NOT NULL,
+            pattern TEXT NOT NULL, query TEXT, scope TEXT NOT NULL,
+            score REAL NOT NULL, fired INTEGER NOT NULL, signals_json TEXT NOT NULL, reason TEXT NOT NULL,
+            grep_hit_lines INTEGER, grep_hit_files INTEGER, grep_files_json TEXT,
+            outcome TEXT NOT NULL, error TEXT, hits_json TEXT,
+            attached_bytes INTEGER NOT NULL DEFAULT 0, search_ms INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_concept_searches_called_at ON concept_searches(called_at);
+        CREATE INDEX IF NOT EXISTS idx_concept_searches_tool_call_id ON concept_searches(tool_call_id);",
     )?;
 
     // Migration: add traceability columns (v0.9)
@@ -757,6 +770,9 @@ pub fn write_record<'a, B: Into<BuildProvenance<'a>>>(
         // The INSERT above was committed. Returning this error would turn a saved
         // row into a reported drop and make a retry write the same row twice.
         Err(error) => tracing::warn!(%error, "usage retention sweep failed"),
+    }
+    if let Err(error) = conn.execute(CONCEPT_RETENTION_SWEEP_SQL, []) {
+        tracing::warn!(%error, "concept_searches retention sweep failed");
     }
     Ok(())
 }
@@ -1505,6 +1521,10 @@ const BACKFILL_UNCLASSIFIED_SQL: &str = "SELECT id, tool_name, error_msg FROM to
 /// `the_retention_sweeps_are_served_by_the_called_at_index` plans exactly the SQL that runs.
 const RETENTION_SWEEP_SQL: &str =
     "DELETE FROM tool_calls WHERE called_at < datetime('now', '-30 days')";
+
+/// The same 30-day sweep for `concept_searches`, served by `idx_concept_searches_called_at`.
+const CONCEPT_RETENTION_SWEEP_SQL: &str =
+    "DELETE FROM concept_searches WHERE called_at < datetime('now', '-30 days')";
 
 /// The same sweep when the buddy plugin's `pika_observations` table exists: a row an
 /// observation still points at is spared, because usage.db never enables foreign keys and its
@@ -5727,16 +5747,26 @@ mod tests {
             rows.map(|r| r.unwrap()).collect::<Vec<_>>().join(" | ")
         }
         fn assert_both_use_the_index(conn: &Connection, when: &str) {
-            for (label, sql) in [
-                ("without a pika_observations table", RETENTION_SWEEP_SQL),
+            for (label, sql, index) in [
+                (
+                    "without a pika_observations table",
+                    RETENTION_SWEEP_SQL,
+                    "idx_tool_calls_called_at",
+                ),
                 (
                     "sparing rows pika_observations points at",
                     RETENTION_SWEEP_SPARING_PIKA_SQL,
+                    "idx_tool_calls_called_at",
+                ),
+                (
+                    "of concept_searches",
+                    CONCEPT_RETENTION_SWEEP_SQL,
+                    "idx_concept_searches_called_at",
                 ),
             ] {
                 let plan = plan(conn, sql);
                 assert!(
-                    plan.contains("idx_tool_calls_called_at"),
+                    plan.contains(index),
                     "{when}: the retention sweep {label} must be served by the called_at \
                      index, so a call does not scan the whole table while it holds the write \
                      lock; plan: {plan}"
@@ -5755,8 +5785,11 @@ mod tests {
         assert_both_use_the_index(&conn, "on a fresh database");
 
         // A file created by a build without the index gets it on the next open.
-        conn.execute_batch("DROP INDEX IF EXISTS idx_tool_calls_called_at;")
-            .unwrap();
+        conn.execute_batch(
+            "DROP INDEX IF EXISTS idx_tool_calls_called_at; \
+             DROP INDEX IF EXISTS idx_concept_searches_called_at;",
+        )
+        .unwrap();
         drop(conn);
         let conn = open_db(dir.path()).unwrap();
         assert_both_use_the_index(&conn, "after re-opening a file that lacks it");
