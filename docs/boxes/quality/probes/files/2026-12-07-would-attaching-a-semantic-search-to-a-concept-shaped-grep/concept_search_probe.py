@@ -665,7 +665,7 @@ def grep_files_of(e, root, exists=None):
     gfiles = set((e["hits"] or {}).get("files") or [])
     sf = None
     sc = e.get("scope") or {}
-    if sc.get("kind") == "path" and isinstance(sc.get("path"), str):
+    if sc.get("kind") in ("path", "file") and isinstance(sc.get("path"), str):
         p = norm_path(sc["path"], root) or sc["path"]
         if not has_wildcard(p) and exists(p):
             sf = p
@@ -1056,6 +1056,8 @@ def self_test():
     # a directory scope pins no file; a scope file that is gone at HEAD pins none
     assert grep_files_of({"hits": None, "scope": {"kind": "path", "path": "src"}}, root, exists)[1] is None
     assert grep_files_of({"hits": None, "scope": {"kind": "path", "path": "src/gone.rs"}}, root, exists)[1] is None
+    # the v2 replay reports an existing single file as kind "file": the same rule as kind "path"
+    assert grep_files_of({"hits": None, "scope": {"kind": "file", "path": "src/seen.rs"}}, root, exists)[1] == "src/seen.rs"
     # float32 scores compare with slack: 0.699999988 fires at 0.7
     rec = {"vetoed": False, "score": 0.699999988, "hits": [{"path": "a", "score": None}],
            "win": {f: True for f in FLOORS}, "win_all": {f: True for f in FLOORS}, "sample": False}
