@@ -21,6 +21,7 @@ read-only mounts:
 | `run_arm.sh <bare\|code-intel\|full> <job> <task>...` | Runs one arm. Env: `CLAUDE_TOKEN_FILE` (required), `MODEL`, `K`, `N_CONCURRENT`, `BUDGET_USD`, `DATASET`, `INDEX_DIR`, `EXTRA`. |
 | `prebuild_index.sh <task>...` | Builds each task's semantic index on the host, in the task's own image and path, into `$INDEX_DIR/<git HEAD>/` (default `$DATA/index`). Env: `CPUS` (8), `MEM` (24g), `INDEX_DIR`. A build that fails or skips any chunk is reported `FAILED` and gets no `.complete`. |
 | `summarize.py <jobs dir>` | One JSON row per trial: reward (or `EXC:<type>`), cost, tokens, tool calls by name from Claude Code's own session log. |
+| `analyze_pair.py <rows.jsonl>` | The verdict of the paired run by its plan: per-task cost ratios and pass-rate differences against bare, bootstrap over tasks (95%, seed 7), the kill / keep / inconclusive rule, and the per-arm table. Input: the `summarize.py` rows of the arm jobs. |
 
 ## Layout
 
