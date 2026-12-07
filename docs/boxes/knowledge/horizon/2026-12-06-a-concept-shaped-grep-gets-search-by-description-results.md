@@ -28,3 +28,7 @@ when: next
 **Experiment that judges it:** on Harbor tasks, replay the greps of recorded trajectories through the detector, and count how often the detector fires and how often the gold-patch files are in the attached hits but not in the grep hits. Then run an arm with the attachment on against the code-intel arm without it. Blind spot: a replay does not show whether the agent reads the attached hits.
 
 **Cost:** each attached search adds an embedding call and about 1 to 2 KB to the answer. A false detection adds noise to a precise grep, which costs tokens and trust. It needs an index, which a new project does not have.
+
+## Now
+
+Spec docs/superpowers/specs/2026-12-07-concept-grep-search-design.md is implemented (Tasks 1-9; the probe has simulate and live modes). Open follow-ups: retire the other concept advice (the prompt and hook text the attachment replaces), and the Harbor plugins arm A/B that tests whether the attachment changes an agent's next opens.

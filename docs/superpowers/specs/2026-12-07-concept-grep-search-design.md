@@ -9,7 +9,7 @@ anchors:
 # A concept-shaped grep gets semantic results attached, and every decision is recorded
 
 **Date:** 2026-12-07
-**Status:** Draft — awaiting review
+**Status:** Implemented
 **Source:** horizon entry [[2026-12-06-a-concept-shaped-grep-gets-search-by-description-results]]
 **Component:** a new `src/concept_search/` module, `src/tools/grep.rs`, `src/tools/run_command/mod.rs`, `src/usage/db.rs`,
 `src/usage/` (a task-local sink), `.codescout/project.toml` (one key), a simulation probe in `quality/probes`

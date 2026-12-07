@@ -8,7 +8,14 @@ Rust command; this script never reimplements a detector rule) and labels each ev
 agent opened next.
 
     codescout py <script> simulate [--days 30] [--k 5] [--sample 500] [--seed 7] [--max-events N]
+    codescout py <script> live [--days 14] [--k 5]
     codescout py <script> --self-test
+
+LIVE MODE reads the recorded `concept_searches` rows (outcome 'attached') joined to `tool_calls`
+by tool_call_id: an attached row is FOLLOWED when one of the next K `tool_calls` rows of the same
+cc_session_id names (input.path or input.file_path) a file of hits_json that grep_files_json does
+not list. Limit: a withheld search_by_description result still logs 'attached', so the rate is a
+proxy, not proof the agent saw the block.
 
 WHAT EACH PREDICATE LITERALLY COUNTS
   event      one grep the agent ran, from one of four sources:
@@ -1062,16 +1069,147 @@ def self_test():
     rec = {"vetoed": False, "score": 0.699999988, "hits": [{"path": "a", "score": None}],
            "win": {f: True for f in FLOORS}, "win_all": {f: True for f in FLOORS}, "sample": False}
     assert cell([rec], [], [], 0.7, 0.0)["fired"] == 1
+    live_self_test()
     print("self-test ok")
+
+# ----------------------------------------------------------------------------- live mode
+
+
+def _json_list(s):
+    try:
+        v = json.loads(s) if s else []
+    except (TypeError, ValueError):
+        return []
+    return v if isinstance(v, list) else []
+
+
+def _opened(input_json, root):
+    """The project-relative file one `tool_calls` row names in input.path or input.file_path."""
+    try:
+        inp = json.loads(input_json) if input_json else {}
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(inp, dict):
+        return None
+    for key in ("path", "file_path"):
+        n = norm_path(inp.get(key), root)
+        if n:
+            return n
+    return None
+
+
+def live_stats(conn, root, days, k):
+    """Outcome counts and followed/not-followed numbers of the recorded `concept_searches` rows."""
+    outcomes = collections.Counter()
+    attached = []
+    for tcid, source, outcome, hits_json, grep_json, nbytes, sid in conn.execute(
+        "select c.tool_call_id, c.source, c.outcome, c.hits_json, c.grep_files_json, c.attached_bytes,"
+        " t.cc_session_id from concept_searches c left join tool_calls t on t.id = c.tool_call_id"
+        " where c.called_at >= datetime('now', ?) order by c.id",
+        ("-%d day" % days,),
+    ).fetchall():
+        outcomes[outcome] += 1
+        if outcome != "attached":
+            continue
+        hit_files = {norm_path(h.get("path"), root) for h in _json_list(hits_json) if isinstance(h, dict)}
+        hit_files.discard(None)
+        grep_files = {norm_path(p, root) for p in _json_list(grep_json)}
+        new_files = hit_files - grep_files
+        followed = False
+        if sid:
+            nxt = conn.execute(
+                "select input_json from tool_calls where cc_session_id = ? and id > ? order by id limit ?",
+                (sid, tcid, k),
+            ).fetchall()
+            followed = any(_opened(r[0], root) in new_files for r in nxt if _opened(r[0], root))
+        attached.append({"source": source, "followed": followed, "bytes": nbytes or 0, "no_session": not sid})
+    return outcomes, attached
+
+
+def live_report(conn, root, days, k):
+    outcomes, att = live_stats(conn, root, days, k)
+    out = ["LIVE concept-search outcomes, last %d days, K=%d" % (days, k)]
+    out.append("outcomes: " + (", ".join("%s=%d" % kv for kv in sorted(outcomes.items())) or "none"))
+    if not att:
+        out.append("0 attached: no concept_searches row with outcome 'attached' in the window "
+                   "(the feature is opt-in: [concept_search] enabled)")
+    else:
+        def line(label, rows):
+            f = sum(r["followed"] for r in rows)
+            return "%s: %d attached, %d followed (%s), mean attached_bytes %.0f" % (
+                label, len(rows), f, pct(f / len(rows)), sum(r["bytes"] for r in rows) / len(rows))
+        out.append(line("all", att))
+        for s in sorted({r["source"] for r in att}):
+            out.append(line("  source " + s, [r for r in att if r["source"] == s]))
+        ns = sum(r["no_session"] for r in att)
+        if ns:
+            out.append("%d attached rows carry no cc_session_id: counted as not followed" % ns)
+    out.append("LIMIT: outcome 'attached' means the attachment was built and logged, not that the agent "
+               "saw it: a withheld search_by_description result still logs 'attached'. 'followed' is a "
+               "proxy: a later call named a file the attachment listed and the grep did not show.")
+    return "\n".join(out)
+
+
+def live(args):
+    root = project_root()
+    path = os.path.join(root, ".codescout", "usage.db")
+    if not os.path.exists(path):
+        text = "no usage.db at %s: 0 attached" % path
+    else:
+        conn = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+        try:
+            text = live_report(conn, root, args.days, args.k)
+        except sqlite3.OperationalError as e:
+            text = "usage.db has no concept_searches table (%s): 0 attached" % e
+        finally:
+            conn.close()
+    print(text)
+    return text
+
+
+def live_self_test():
+    root = "/proj"
+    c = sqlite3.connect(":memory:")
+    c.executescript(
+        "create table tool_calls (id integer primary key, tool_name text, input_json text, cc_session_id text);"
+        "create table concept_searches (id integer primary key autoincrement,"
+        " called_at text default (strftime('%Y-%m-%d %H:%M:%f','now')), tool_call_id integer, source text,"
+        " outcome text, hits_json text, grep_files_json text, attached_bytes integer);")
+    def tc(i, tool, inp, sid="S1"):
+        c.execute("insert into tool_calls values (?,?,?,?)", (i, tool, json.dumps(inp), sid))
+    def cs(tcid, source, outcome, hits, grep, nbytes):
+        c.execute("insert into concept_searches (tool_call_id, source, outcome, hits_json, grep_files_json,"
+                  " attached_bytes) values (?,?,?,?,?,?)",
+                  (tcid, source, outcome, json.dumps([{"path": h} for h in hits]), json.dumps(grep), nbytes))
+    # A (id 1): attached [a.rs, b.rs], grep showed b.rs; the agent opens a.rs next: followed
+    tc(1, "grep", {"pattern": "x"}); tc(2, "read_file", {"path": "a.rs"})
+    cs(1, "mcp_grep", "attached", ["a.rs", "b.rs"], ["b.rs"], 400)
+    # B (id 3): attached [c.rs]; the agent opens only b.rs and a file of another session: not followed
+    tc(3, "grep", {"pattern": "y"}); tc(4, "read_file", {"path": "b.rs"})
+    tc(5, "read_file", {"file_path": "/proj/c.rs"}, "S2")
+    cs(3, "run_command", "attached", ["c.rs"], [], 200)
+    # C: a row of another outcome counts only in the outcome tally
+    cs(3, "run_command", "no_hits", [], [], 0)
+    outs, att = live_stats(c, root, 14, 5)
+    assert outs == {"attached": 2, "no_hits": 1}, outs
+    assert [(r["source"], r["followed"]) for r in att] == [("mcp_grep", True), ("run_command", False)], att
+    text = live_report(c, root, 14, 5)
+    assert "all: 2 attached, 1 followed" in text and "mean attached_bytes 300" in text, text
+    assert "withheld" in text
+    # K bounds the window: with K=0 nothing is followed
+    assert sum(r["followed"] for r in live_stats(c, root, 14, 0)[1]) == 0
+    # zero rows: a clean line, no failure
+    c.execute("delete from concept_searches")
+    assert "0 attached" in live_report(c, root, 14, 5)
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description="Calibration probe of the concept-grep search: replay recorded greps through the "
         "real detector and search, label each by what the agent opened next. See the module docstring.")
-    ap.add_argument("mode", nargs="?", choices=["simulate"])
+    ap.add_argument("mode", nargs="?", choices=["simulate", "live"])
     ap.add_argument("--self-test", action="store_true", help="run the label/dedup fixture and exit")
-    ap.add_argument("--days", type=int, default=30)
+    ap.add_argument("--days", type=int, default=None, help="window in days (simulate 30, live 14)")
     ap.add_argument("--k", type=int, default=5, help="next K calls that count as 'opened next'")
     ap.add_argument("--sample", type=int, default=500, help="vetoed/low-score events searched anyway")
     ap.add_argument("--seed", type=int, default=7)
@@ -1082,8 +1220,13 @@ def main(argv=None):
     if args.self_test:
         self_test()
         return 0
-    if args.mode != "simulate":
-        ap.error("give `simulate` or --self-test")
+    if args.mode is None:
+        ap.error("give `simulate`, `live` or --self-test")
+    if args.mode == "live":
+        args.days = args.days or 14
+        live(args)
+        return 0
+    args.days = args.days or 30
     text = simulate(args)
     if args.out:
         with open(args.out, "w") as f:
