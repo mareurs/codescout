@@ -152,7 +152,7 @@ pub async fn attach(
         .clone()
         .unwrap_or_else(|| event.pattern.clone());
     let mut input = json!({ "query": query, "limit": SEARCH_LIMIT });
-    if let Scope::Path(p) = &event.scope {
+    if let Scope::Path(p) | Scope::File(p) = &event.scope {
         input["path"] = json!(p);
     }
     let start = Instant::now();
@@ -433,6 +433,25 @@ mod tests {
             assert_eq!(d.search_ms, None);
             assert!(block.is_none());
         }
+    }
+
+    #[tokio::test]
+    async fn a_file_scope_is_vetoed_unless_forced_and_then_searches_that_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_in(dir.path()).await;
+        let mut e = ev("route|forward|resume");
+        e.scope = Scope::File("src/main.rs".to_string());
+        let (d, block) = attach(&ctx, e.clone(), &policy(true)).await;
+        assert!(!d.fired);
+        assert_eq!(d.verdict.reason, "scope_file");
+        assert_eq!(d.outcome, Outcome::NotConcept);
+        assert_eq!(d.search_ms, None);
+        assert!(block.is_none());
+        let mut p = policy(true);
+        p.force_search = true;
+        let (d, _) = attach(&ctx, e, &p).await;
+        assert!(!d.fired);
+        assert!(d.search_ms.is_some());
     }
 
     #[tokio::test]

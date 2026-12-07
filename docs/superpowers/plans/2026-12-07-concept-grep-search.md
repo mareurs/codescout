@@ -53,13 +53,13 @@ anchors:
 **Interfaces:**
 - Produces:
   ```rust
-  pub const DETECTOR_VERSION: u32 = 1;
-  pub const THRESHOLD: f32 = 0.5;      // provisional; set at the calibration gate (Task 5)
-  pub const FLOOR_SCORE: f32 = 0.0;    // provisional; set at the calibration gate (Task 5)
+  pub const DETECTOR_VERSION: u32 = 2;
+  pub const THRESHOLD: f32 = 0.6;      // calibration gate 2026-12-07 (probe entry in quality/probes)
+  pub const FLOOR_SCORE: f32 = 0.0;    // stays 0.0: the default search stack returns no hit scores
   #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)] #[serde(rename_all = "snake_case")]
   pub enum Source { McpGrep, RunCommand }
   #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)] #[serde(rename_all = "snake_case", tag = "kind", content = "path")]
-  pub enum Scope { Project, Path(String), Glob, Buffer, Outside }
+  pub enum Scope { Project, Path(String), File(String), Glob, Buffer, Outside }
   #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
   pub struct GrepHits { pub lines: usize, pub files: Vec<String> }
   #[derive(Debug, Clone)]
@@ -74,7 +74,7 @@ anchors:
   ```
 
 Rules `detect` applies, in order (the reason string is the first rule that decides):
-- Veto `scope_buffer` / `scope_glob` / `scope_outside` for those scopes.
+- Veto `scope_buffer` / `scope_glob` / `scope_outside` / `scope_file` for those scopes (`File` is a grep scoped to one existing file: a search scoped to it can only return the file the agent already greps).
 - Veto `regex_syntax` if the pattern contains any of `\ ^ $ . * + ? ( ) [ ] { }` (checked before the word count: `fn\s+main` is one whitespace-free word).
 - Veto `code_token` if it contains `::`, `->`, `=>`, `__`, `#[`, `&&`.
 - Split the pattern into words on `|` and whitespace. Fewer than 2 words → veto `one_word`.
@@ -89,7 +89,7 @@ Rules `detect` applies, in order (the reason string is the first rule that decid
 
 - [ ] **Step 1: Write the failing tests** in `detect.rs`, each building a `GrepEvent` with `Scope::Project`, `hits: None` unless named:
   - `an_alternation_of_plain_words_fires`: `route|forward|resume` → `fires(THRESHOLD)`, `signals` contains `"alternation"`, `query == Some("route forward resume")`.
-  - `a_lowercase_phrase_fires`: `retry backoff logic` → fires, `"phrase"`.
+  - `a_lowercase_phrase_fires`: `retry backoff logic` with `ignore_case` → fires, `"phrase"` (a plain phrase scores 0.5, below the 0.6 threshold).
   - `create_table_does_not_fire`: `CREATE TABLE` → `vetoed`, `reason == "all_caps"`.
   - `an_identifier_does_not_fire`: `parseConfig|load_config` → `reason == "identifier"`.
   - `a_regex_does_not_fire`: `fn\s+main` → `reason == "regex_syntax"`.
@@ -99,6 +99,7 @@ Rules `detect` applies, in order (the reason string is the first rule that decid
   - `a_buffer_scope_never_fires`: `route|forward` with `Scope::Buffer` → `reason == "scope_buffer"`.
   - `zero_hits_raise_the_score`: same pattern with `hits: Some(GrepHits{lines:0, ..})` scores 0.2 above `hits: None`.
   - Added in fix round 1: `a_definition_keyword_opener_does_not_fire` (`fn main`, `struct Config`), `a_capitalised_message_does_not_fire` (`Permission denied`, `Internal Server Error`), `a_capitalised_alternation_is_not_a_message`, `todo_is_one_word`, `a_one_letter_word_does_not_fire` (`a|b`), `a_code_token_does_not_fire`, `a_glob_and_an_outside_scope_never_fire`, `a_path_scope_can_fire`, `ignore_case_adds_to_a_phrase`, `many_hits_add_a_tenth`, `the_score_never_exceeds_one`.
+  - Added at the calibration gate: `a_file_scope_never_fires` (`Scope::File` → `reason == "scope_file"`), `the_threshold_is_0_6_so_a_plain_phrase_does_not_fire` (phrase 0.5 does not fire; alternation scores exactly the f32 `THRESHOLD` and fires).
 - [ ] **Step 2: Run** `scripts/with-slot.sh cargo test concept_search::detect` — expect compile failure (module missing).
 - [ ] **Step 3: Implement** the types and `detect` / `query_words` in `detect.rs`; `mod.rs` re-exports them.
 - [ ] **Step 4: Run** the same command — expect all 21 PASS.
@@ -127,7 +128,7 @@ Rules `detect` applies, in order (the reason string is the first rule that decid
   ```
 
 Decisions:
-- `pending_from_grep_input`: `pattern` (string, required), `ignore_case` (bool). Scope: `path` starting with `@` → `Buffer`; a `glob` key → `Glob`; an absolute `path` not under `root` → `Outside`; another `path` → `Path(path relative to root)`; none or `"."` → `Project`.
+- `pending_from_grep_input`: `pattern` (string, required), `ignore_case` (bool). Scope: `path` starting with `@` → `Buffer`; a `glob` key → `Glob`; an absolute `path` not under `root` → `Outside`; another `path` → `Path(path relative to root)`, or `File(..)` when it is an existing file under `root` (calibration gate; `root` None keeps `Path`); none or `"."` → `Project`.
 - `pending_from_command`: drop one leading `cd <dir> &&`; take the text before the first depth-0 pipe; tokenize; command word (path prefix stripped) must be `grep`, `egrep`, `fgrep` or `rg`, else `None`. Flags: `-i`/`--ignore-case`; `-F`/`--fixed-strings` and `fgrep` → `fixed_string`; `-e PAT`/`-ePAT`/`--regexp=PAT` give the pattern; combined short flags (`-rni`) are split; value-taking flags come from `grep --help` / `rg --help` (per command: `-r` and `-E` take a value only in `rg`; `-A -B -C -m` both; rg `-g -t -T -j -M -d`; long `--glob --iglob --include --exclude --exclude-dir --type --max-depth --color ...`); `-g`, `--glob`, `--iglob`, `--include` → `Glob`; `-f`/`--file` (patterns from a file) → `None`; the first non-flag word is the pattern when no `-e`; the rest are paths. Shell redirection words (`2>/dev/null`, `2>&1`, `>f`, bare `>` with its target) are dropped; the command ends at the first unquoted `;`, `&&` or `||`. A backslash inside double quotes → `None` (`posix_tokenize` drops it, so the parsed pattern would differ from the shell's). `piped` is true when a depth-0 pipe exists. Scope: any `@` path → `Buffer`; glob → `Glob`; a `cd` to an absolute directory outside the root, or a path starting with `..` → `Outside`; two or more paths → `Project`. `grep` with no path and no `-r`/`-R` reads stdin → `None`. Tokenize error → `None`.
 - `hits_from_grep_value`: `lines` = `total`; files from `file_groups[].file`, else `matches[].file` (distinct, in order), else `files[].file` when `files` is an array.
 - `hits_from_stdout`: exit code 1 → zero hits; otherwise `lines` = non-empty lines, files = distinct text before the first `:` of each line (the whole line when it has no `:`), a leading `./` stripped, an all-digit prefix (a single-file `-n` grep) skipped; an absolute path stays absolute.

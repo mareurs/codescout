@@ -35,6 +35,8 @@ impl Pending {
 
 /// Scope of one search path: `@` buffer ref, absolute path outside the root,
 /// otherwise the path (relative to the root when it lies under it); `.` is the project.
+/// A path that is an existing file under `root` is `Scope::File`; a directory, or a
+/// path that does not exist (it may be gone at HEAD), stays `Scope::Path`.
 fn scope_of_path(path: &str, root: Option<&Path>) -> Scope {
     if path.starts_with('@') {
         return Scope::Buffer;
@@ -46,16 +48,22 @@ fn scope_of_path(path: &str, root: Option<&Path>) -> Scope {
     if p.components().next() == Some(std::path::Component::ParentDir) {
         return Scope::Outside;
     }
-    if p.is_absolute() {
-        if let Some(root) = root {
-            return match p.strip_prefix(root) {
-                Ok(rel) if rel.as_os_str().is_empty() => Scope::Project,
-                Ok(rel) => Scope::Path(rel.to_string_lossy().into_owned()),
-                Err(_) => Scope::Outside,
-            };
+    let rel = if p.is_absolute() {
+        match root {
+            Some(root) => match p.strip_prefix(root) {
+                Ok(rel) if rel.as_os_str().is_empty() => return Scope::Project,
+                Ok(rel) => rel.to_string_lossy().into_owned(),
+                Err(_) => return Scope::Outside,
+            },
+            None => path.to_string(),
         }
+    } else {
+        path.to_string()
+    };
+    match root {
+        Some(root) if root.join(&rel).is_file() => Scope::File(rel),
+        _ => Scope::Path(rel),
     }
-    Scope::Path(path.to_string())
 }
 
 pub(crate) fn lenient_bool(v: Option<&Value>) -> bool {
@@ -420,6 +428,37 @@ mod tests {
             Scope::Path("src".into())
         );
         assert!(pending_from_grep_input(&json!({"path":"src"}), None).is_none());
+    }
+
+    #[test]
+    fn a_file_under_the_root_is_file_scope_a_dir_or_a_missing_path_is_path_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/x.rs"), "x").unwrap();
+        let root = Some(dir.path());
+        assert_eq!(
+            scope_of_path("src/x.rs", root),
+            Scope::File("src/x.rs".into())
+        );
+        let abs = dir.path().join("src/x.rs");
+        assert_eq!(
+            scope_of_path(abs.to_str().unwrap(), root),
+            Scope::File("src/x.rs".into())
+        );
+        assert_eq!(scope_of_path("src", root), Scope::Path("src".into()));
+        assert_eq!(
+            scope_of_path("src/gone.rs", root),
+            Scope::Path("src/gone.rs".into())
+        );
+        // No root: nothing to test existence against, so it stays a path.
+        assert_eq!(
+            scope_of_path("src/x.rs", None),
+            Scope::Path("src/x.rs".into())
+        );
+        let p = pending_from_command("grep -n \"a b\" src/x.rs", root).unwrap();
+        assert_eq!(p.scope, Scope::File("src/x.rs".into()));
+        let p = pending_from_grep_input(&json!({"pattern":"a b","path":"src/x.rs"}), root).unwrap();
+        assert_eq!(p.scope, Scope::File("src/x.rs".into()));
     }
 
     #[test]

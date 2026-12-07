@@ -5,10 +5,14 @@ use serde::Serialize;
 
 /// Bumped whenever a rule, a weight, `THRESHOLD` or `FLOOR_SCORE` changes, so
 /// recorded verdicts stay comparable.
-pub const DETECTOR_VERSION: u32 = 1;
-/// Provisional; set at the calibration gate.
-pub const THRESHOLD: f32 = 0.5;
-/// Provisional; set at the calibration gate.
+pub const DETECTOR_VERSION: u32 = 2;
+/// Set at the calibration gate on 2026-12-07 from the replay simulation; see the
+/// probe entry `2026-12-07-would-attaching-a-semantic-search-to-a-concept-shaped-grep`
+/// in the quality/probes box. A plain phrase (0.5) stays below it; an alternation
+/// (0.6) or a phrase with another signal fires.
+pub const THRESHOLD: f32 = 0.6;
+/// Stays 0.0: the default hybrid search stack returns no hit scores, so a floor
+/// cannot be calibrated (same probe entry, 2026-12-07). The code path stays.
 pub const FLOOR_SCORE: f32 = 0.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -22,7 +26,11 @@ pub enum Source {
 #[serde(rename_all = "snake_case", tag = "kind", content = "path")]
 pub enum Scope {
     Project,
+    /// A directory (or a path that does not exist on disk).
     Path(String),
+    /// An existing single file: a search scoped to it can only return the file
+    /// the agent already greps, so the detector vetoes it.
+    File(String),
     Glob,
     Buffer,
     Outside,
@@ -129,6 +137,7 @@ pub fn detect(event: &GrepEvent) -> Verdict {
         Scope::Buffer => return Verdict::veto("scope_buffer"),
         Scope::Glob => return Verdict::veto("scope_glob"),
         Scope::Outside => return Verdict::veto("scope_outside"),
+        Scope::File(_) => return Verdict::veto("scope_file"),
         Scope::Project | Scope::Path(_) => {}
     }
     let pattern = event.pattern.as_str();
@@ -231,9 +240,34 @@ mod tests {
 
     #[test]
     fn a_lowercase_phrase_fires() {
-        let v = detect(&ev("retry backoff logic"));
+        let mut e = ev("retry backoff logic");
+        e.ignore_case = true;
+        let v = detect(&e);
         assert!(v.fires(THRESHOLD));
         assert!(v.signals.contains(&"phrase"));
+    }
+
+    #[test]
+    fn a_file_scope_never_fires() {
+        let mut e = ev("route|forward");
+        e.scope = Scope::File("src/main.rs".to_string());
+        let v = detect(&e);
+        assert!(v.vetoed);
+        assert_eq!(v.reason, "scope_file");
+        assert!(!v.fires(THRESHOLD));
+    }
+
+    #[test]
+    fn the_threshold_is_0_6_so_a_plain_phrase_does_not_fire() {
+        assert_eq!(THRESHOLD, 0.6f32);
+        let phrase = detect(&ev("retry backoff logic"));
+        assert_eq!(phrase.score, 0.5f32);
+        assert!(!phrase.fires(THRESHOLD));
+        let alt = detect(&ev("route|forward"));
+        // The alternation score is the literal 0.6f32: equality with the
+        // threshold must fire, with no float drift.
+        assert_eq!(alt.score, THRESHOLD);
+        assert!(alt.fires(THRESHOLD));
     }
 
     #[test]
