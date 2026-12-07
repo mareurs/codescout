@@ -5562,7 +5562,7 @@ mod tests {
     /// arm: the refreshed index lays the working-tree file over the commit, and the change is
     /// written to the file.
     #[tokio::test]
-    async fn a_write_on_an_entry_file_with_no_old_catalog_row_writes_it() {
+    async fn a_write_on_an_entry_file_written_by_hand_writes_it() {
         let fx = fixture().await;
         write_box_on_disk(&fx, "probe");
         let path = write_entry_on_disk(&fx, "probe", "2026-11-20-by-hand", "Written by hand");
@@ -5570,7 +5570,7 @@ mod tests {
 
         let answer = box_now(&door(&fx).await, "probe", "Written by hand", "x")
             .await
-            .unwrap_or_else(|e| panic!("a write on an entry file with no row: {e:#}"));
+            .unwrap_or_else(|e| panic!("a write on an entry file written by hand: {e:#}"));
 
         assert_eq!(answer["box"], json!("probe"), "{answer}");
         let after = read(&path);

@@ -279,7 +279,7 @@ async fn a_semantic_find_on_a_checkout_that_has_not_opted_in_refuses() {
 /// read (`doc_ref::refuse_read_with_no_index`) checks the opt-in before the verb resolves the key.
 /// Mutation: drop the `derived_checkout_for_read` call of `refuse_read_with_no_index`.
 #[tokio::test]
-async fn a_key_in_the_id_of_a_read_is_refused_before_the_old_catalog_resolves_it() {
+async fn a_key_in_the_id_of_a_read_is_refused_in_a_checkout_that_has_not_opted_in() {
     let (_tmp, _root, ctx, _id) = not_opted_in();
 
     for action in ["get", "graph", "state_at", "event_list"] {
