@@ -2135,4 +2135,38 @@ mod tests {
             json!({"done": false, "failed": "no", "wrote": ["docs/boxes/work/readme.md"]})
         );
     }
+
+    /// A `box new` refused because the checkout has not opted in to the derived index must exit 2
+    /// and leave nothing written — in particular, no `.codescout/write.lock` or
+    /// `.codescout/write.lock.holder` untracked in a clean repository.
+    #[tokio::test]
+    async fn box_new_refused_without_opt_in_leaves_no_write_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        crate::librarian::derived::testkit::committed_checkout(root, &[("README.md", "# Probe\n")]);
+        let args = BoxArgs {
+            project: Some(root.to_path_buf()),
+            json: false,
+            help: false,
+            root_form: false,
+            key: Some("new".to_string()),
+            verb: Some("worklog".to_string()),
+            args: vec![
+                "probe/notes".to_string(),
+                "--title".to_string(),
+                "Probe".to_string(),
+            ],
+        };
+        let out = create(&args, root).await;
+        assert_eq!(out.code, 2, "expected refusal exit 2: {}", out.stdout);
+        assert!(
+            out.stdout.contains("has not opted in"),
+            "expected opt-in refusal: {}",
+            out.stdout
+        );
+        assert!(
+            !root.join(".codescout").exists(),
+            "refused box new must not create .codescout/ or write.lock"
+        );
+    }
 }

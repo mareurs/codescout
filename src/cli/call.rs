@@ -499,6 +499,13 @@ async fn run_tool(
     input: Value,
 ) -> anyhow::Result<Value> {
     let _lock = if librarian_call_is_write(tool, &input) {
+        // Refuse an un-opted-in checkout before taking the project write lock, so exit 2 writes
+        // nothing (no `.codescout/write.lock` or `write.lock.holder` left untracked in a repo that
+        // never adopted codescout). When `repo` is set, leave the check to the handler so a foreign
+        // `repo` is still refused before opt-in (E7c-1 R8).
+        if tool == "doc" && input.get("repo").is_none() {
+            crate::librarian::tools::derived_checkout_for_write(ctx)?;
+        }
         let action = input.get("action").and_then(Value::as_str).unwrap_or("");
         Some(write_lock::take(ctx, &format!("call {tool}.{action}")).await?)
     } else {
