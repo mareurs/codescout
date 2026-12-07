@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: done
 title: link_scan hex_id test flakes when the temp path's hash sorts below its fixed id 0123456789abcdef
+closed: 2026-12-07
 created: 2026-12-05
 entry_kind: bug
 log:
 - '2026-12-05 open created codescout:e3a26c2d-0ae0-44fb-8117-42e084102d9f'
+- '2026-12-07 open -> done codescout:932ac8e9-8d09-4045-a04b-882f544e2e6a'
 severity: low
-status_since: 2026-12-05
+status_since: 2026-12-07
 ---
 
 **Symptom:** `librarian::tools::link_scan::derived_report_tests::link_scan_reports_every_hex_id_as_a_legacy_form_named_by_its_path` failed once in the DEFAULT lane of `./scripts/gate.sh` on 2026-12-05. The LEAN lane of the same run passed it, and a rerun of the test alone passed.
@@ -16,4 +18,4 @@ status_since: 2026-12-05
 
 **Rate:** the order flips whenever the hash sorts below `0123456789abcdef`, about 0x0123456789abcdef / 2^64 ≈ 0.44% of runs per lane.
 
-**Fix direction:** compare the items without depending on the hash's value: build `want` sorted by the same `(line, form, raw)` key, or put the fixed id on a different line from the hashed one. The production order is fine.
+**Fix (2026-12-07):** sorted `want["items"]` in `src/librarian/tools/link_scan/derived_report_tests.rs` by the same `(line, form, raw)` key used by `derived_report.rs`. Verified with `cargo test --lib -- link_scan::derived_report_tests::` and `cargo clippy` (default + `--no-default-features`).

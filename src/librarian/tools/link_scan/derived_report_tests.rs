@@ -196,13 +196,22 @@ fn hex_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
 async fn link_scan_reports_every_hex_id_as_a_legacy_form_named_by_its_path() {
     let (_tmp, root) = hex_fixture();
     let at = |line: u32, raw: &str, cite_as: Value| json!({"key": "a", "rel_path": "docs/a.md", "line": line, "form": "hex_id", "raw": raw, "cite_as": cite_as});
+    let target_id = id_at(&root, "docs/target.md");
+    let mut items = vec![
+        at(3, "0123456789abcdef", Value::Null),
+        at(3, &target_id, json!("[[target]]")),
+        at(6, "fedcba9876543210", Value::Null),
+    ];
+    items.sort_by(|a, b| {
+        (a["line"].as_u64(), a["form"].as_str(), a["raw"].as_str()).cmp(&(
+            b["line"].as_u64(),
+            b["form"].as_str(),
+            b["raw"].as_str(),
+        ))
+    });
     let want = json!({
         "hex_id": 3, "path_link": 0, "stem_token": 0, "double_qualified": 0,
-        "items": [
-            at(3, "0123456789abcdef", Value::Null),
-            at(3, &id_at(&root, "docs/target.md"), json!("[[target]]")),
-            at(6, "fedcba9876543210", Value::Null),
-        ],
+        "items": items,
     });
     let out = super::call(&derived_ctx(plain(&root)), json!({}))
         .await
