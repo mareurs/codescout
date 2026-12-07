@@ -4,13 +4,16 @@ codescout ships with a companion Claude Code plugin at
 **`../claude-plugins/codescout-companion/`** that is **always active** when working
 on codescout. `CLAUDE.md` carries only the one critical behavioral fact (native
 file/shell tools on source are hard-denied — use codescout MCP tools); the full
-hook inventory lives here. Source of truth is the plugin's own `hooks/hooks.json`.
+hook inventory lives here. Sources of truth: the plugin's `hooks/hooks.json` (`hooks`: the session,
+prompt, compaction and Stop hooks Claude Code runs as commands) and the mod it names under `modules`,
+`hooks/register.ts`, which Claude Code runs in-engine for every tool hook. Codex reads
+`hooks/codex-hooks.json` instead (companion `aa2379b0`).
 
 ## What it does (headline hooks)
 
 - `SessionStart` hook (`hooks/session-start.mjs`) — injects tool guidance + memory hints into every session; also emits a tracker-hygiene overdue nudge (reads `next-sweep-due` from `docs/trackers/tracker-hygiene-log.md`)
 - `SubagentStart` hook (`hooks/subagent-guidance.mjs`) — same for all subagents
-- `PreToolUse` hook on `Grep|Glob|Read|Bash|Edit|Write` (`hooks/pre-tool-guard.mjs`) — **hard-denies (`permissionDecision: deny`) native Read/Grep/Glob/Edit/Write on source files and native Bash**, redirecting to codescout MCP tools
+- Tool hooks in the mod (`hooks/register.ts`, `tool.call` on `Grep|Glob|Read|Bash|Edit|Write`, guard group `core/pre-tool.mjs`) — **deny native Read/Grep/Glob/Edit/Write on source files and native Bash**, redirecting to codescout MCP tools. The mod also rewrites the native tools' descriptions to name the codescout tool (`tool.describe`), keeps the codescout tools out of ToolSearch's deferred list, and refuses `Monitor` where `run_command` can take its place. The mod runs in Claude Code's engine and needs no `node`; the `hooks` entries run `node`.
 
 ## Background-job continuation across harnesses
 
@@ -54,7 +57,7 @@ for ev,es in (d.get('hooks') or d).items():
 **PreCompact:**
 - `constitution-epoch-bump.mjs` — bumps the constitution epoch across a compaction; observed firing in this session's `/compact`.
 
-**PreToolUse (guards — hard `permissionDecision: deny`):**
+**PreToolUse (guards — hard `permissionDecision: deny`):** in Claude Code these checks run in the mod, as `tool.call` hooks of `hooks/register.ts` with the same groups (`core/pre-tool.mjs`, `core/edit-guards.mjs`); the `PreToolUse` entries below are the command form Codex runs from `hooks/codex-hooks.json`. Re-derive from `register.ts` (`grep -n "on('tool" hooks/register.ts`) and `codex-hooks.json`.
 - `mcp__codescout__(edit_code|edit_file|edit_markdown|create_file)` → `worktree-write-guard.mjs` — blocks codescout write tools when in a git worktree until `workspace(activate)` has run (clears the `.cs-worktree-pending` marker).
 - `Edit|Write|mcp__codescout__(edit_code|edit_file|create_file)` → `constitution-guard.mjs` — buddy-constitution write guard. Note the matcher is **not** the same set as `worktree-write-guard`'s: it adds native `Edit`/`Write` and omits `edit_file`.
 - `Grep|Glob|Read|Bash|Edit|Write` → `pre-tool-guard.mjs` — **hard-denies native Read/Grep/Glob/Edit/Write on source files and all native Bash**, redirecting to codescout MCP tools.
