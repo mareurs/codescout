@@ -688,13 +688,17 @@ impl CodeScoutServer {
         Ok(())
     }
 
-    /// Cut the blocks after a response's first to the tools this server serves.
+    /// Cut codescout's own prose in a tool response to the tools this server serves.
     ///
-    /// The first block is the tool's answer and stays whole. Every later block is codescout's own
-    /// prose: the auto-delivered guides, the rules, the notices. A block cut down to its markers
-    /// goes, and when a guide block goes, the answer's `_guide_hint` that announces it goes too.
+    /// - Trailing blocks (`content[1..]`) are codescout's own prose (auto-delivered guides, rules,
+    ///   notices): cut whole via `withhold_prose`, and when a guide block goes, the answer's
+    ///   `_guide_hint` that announces it goes too.
+    /// - The primary block (`content[0]`) keeps its user/code payload verbatim, while its own
+    ///   hint/status lines (top-level JSON `"hint"`, or compact-text `  Hint: ` / `  Warning: ` /
+    ///   `  Note: ` lines) drop sentences that direct the caller to a withheld tool (such as
+    ///   `Run index(action="build").` when `index` is withheld).
     fn withhold_trailing_blocks(&self, mut result: CallToolResult) -> CallToolResult {
-        if self.withheld_tools.is_empty() || result.content.len() < 2 {
+        if self.withheld_tools.is_empty() || result.content.is_empty() {
             return result;
         }
         let mut guide_dropped = false;
@@ -713,20 +717,41 @@ impl CodeScoutServer {
                 kept.push(Content::text(cut));
             }
         }
-        if guide_dropped {
-            if let Some(first) = kept.first_mut() {
-                let answer = first
-                    .as_text()
-                    .and_then(|t| serde_json::from_str::<Value>(&t.text).ok());
-                if let Some(mut answer) = answer {
-                    let removed = answer
-                        .as_object_mut()
-                        .and_then(|o| o.remove("_guide_hint"))
-                        .is_some();
-                    if removed {
+        if let Some(first) = kept.first_mut() {
+            if let Some(raw_text) = first.as_text().map(|t| t.text.clone()) {
+                if let Ok(mut answer) = serde_json::from_str::<Value>(&raw_text) {
+                    let mut changed = false;
+                    if let Some(obj) = answer.as_object_mut() {
+                        if guide_dropped && obj.remove("_guide_hint").is_some() {
+                            changed = true;
+                        }
+                        if let Some(hint) = obj.get("hint").and_then(|v| v.as_str()) {
+                            let cut = crate::prompts::withhold::withhold_hint_text(
+                                hint,
+                                &self.withheld_tools,
+                            );
+                            if cut != hint {
+                                if cut.is_empty() {
+                                    obj.remove("hint");
+                                } else {
+                                    obj.insert("hint".to_string(), Value::String(cut));
+                                }
+                                changed = true;
+                            }
+                        }
+                    }
+                    if changed {
                         if let Ok(text) = serde_json::to_string_pretty(&answer) {
                             *first = Content::text(text);
                         }
+                    }
+                } else {
+                    let cut = crate::prompts::withhold::withhold_compact_state_lines(
+                        &raw_text,
+                        &self.withheld_tools,
+                    );
+                    if cut != raw_text {
+                        *first = Content::text(cut);
                     }
                 }
             }
@@ -9793,11 +9818,25 @@ mod tests {
             None,
             "{instructions}"
         );
-        // What the arm keeps: the source-reading law, the prohibition-only mention of `grep` on
-        // the `references` route, and no empty `## Deeper guidance` heading.
+        // What the arm keeps: the source-reading law (including `cat/sed/awk` even when
+        // `run_command` is withheld), the `edit_code` quickref bullet even when `edit_file` is
+        // withheld, the prohibition-only mention of `grep` on the `references` route, and no
+        // empty `## Deeper guidance` heading.
         assert!(
             instructions.contains("NEVER full-read source"),
             "{instructions}"
+        );
+        assert!(
+            instructions.contains("cat/sed/awk"),
+            "cat/sed/awk must survive withholding run_command: {instructions}"
+        );
+        assert!(
+            instructions.contains("Structural code edit → edit_code"),
+            "edit_code quickref must survive withholding edit_file: {instructions}"
+        );
+        assert!(
+            !instructions.contains("edit_file"),
+            "withheld edit_file must not appear in code-intel instructions: {instructions}"
         );
         assert!(
             instructions.contains("references(symbol, path) — NOT grep"),
@@ -9842,6 +9881,39 @@ mod tests {
         server.select_tools(&McpToolSelection::All).await.unwrap();
         assert!(server.withheld_tools.is_empty());
         assert_eq!(*server.instructions.read(), before);
+    }
+
+    #[tokio::test]
+    async fn a_selection_withholding_index_strips_index_directives_from_primary_hints() {
+        let (_dir, mut server) = make_server().await;
+        server
+            .select_tools(&McpToolSelection::Only(
+                CODE_INTEL.iter().map(|s| s.to_string()).collect(),
+            ))
+            .await
+            .unwrap();
+
+        let compact = CallToolResult::success(vec![Content::text(
+            "0 results\n\n  Hint: No chunks are indexed under project id `agno`. Run index(action=\"build\").",
+        )]);
+        let filtered = server.withhold_trailing_blocks(compact);
+        let text = &filtered.content[0].as_text().unwrap().text;
+        assert_eq!(
+            text,
+            "0 results\n\n  Hint: No chunks are indexed under project id `agno`."
+        );
+
+        let json_res = CallToolResult::success(vec![Content::text(
+            serde_json::json!({
+                "error": "not indexed",
+                "hint": "No chunks indexed. Run index(action=\"build\")."
+            })
+            .to_string(),
+        )]);
+        let filtered_json = server.withhold_trailing_blocks(json_res);
+        let parsed: Value =
+            serde_json::from_str(&filtered_json.content[0].as_text().unwrap().text).unwrap();
+        assert_eq!(parsed["hint"], "No chunks indexed.");
     }
 
     /// Why a `path~` selector served by `tool` could never match, or `None` if it can.
