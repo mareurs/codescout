@@ -110,10 +110,17 @@ A pure function, no I/O:
 
 ```
 detect(input: &GrepEvent) -> Verdict
-GrepEvent { source, pattern, ignore_case, fixed_string, scope: Scope, hit_lines: Option<usize>,
-            hit_files: Option<usize> }
-Scope     { Project, Path(String), Glob, Buffer, Outside }
-Verdict   { score: f32, fired: bool, signals: Vec<Signal>, query: Option<String>, reason: &'static str }
+GrepEvent { source, pattern, ignore_case, fixed_string, pipe_alternates, scope: Scope,
+            hits: Option<GrepHits { lines, files }> }
+Scope     { Project, Path(String), File(String), Glob, Buffer, Outside }
+Verdict   { score: f32, vetoed: bool, signals: Vec<&'static str>, query: Option<String>, reason: &'static str }
+```
+
+`pipe_alternates`: a `|` in `pattern` separates alternatives. True for the MCP `grep`, `rg`, `grep -E`/`-P`,
+`egrep` and several `-e` patterns (joined with `|`); false for plain `grep` (BRE, where a bare `|` is a literal)
+and under `-F`/`fgrep`.
+
+```
 ```
 
 - **Signals** (each named and weighted; weights and threshold come out of the simulation): an alternation of plain
@@ -123,11 +130,13 @@ Verdict   { score: f32, fired: bool, signals: Vec<Signal>, query: Option<String>
   a run of related greps, which says whether v2 needs it.
 - **Vetoes** (hard "not a concept", before scoring): regex metacharacters other than `|` between plain words;
   code tokens (`::`, `->`, `=>`, `__`, `(`); an identifier shape (camelCase, PascalCase, snake_case); an all-caps
-  keyword phrase (`CREATE TABLE`); prose function words (quoted text); a string literal; a `Buffer`, `Glob` or
-  `Outside` scope (my call: a grep that narrow has a specific intent, and the semantic index cannot follow a glob
+  keyword phrase (`CREATE TABLE`); prose function words (quoted text); a string literal; a literal pipe
+  (`literal_pipe`: a `|` where `pipe_alternates` is false, so the pattern is text to find, not a keyword list); a
+  `File`, `Buffer`, `Glob` or `Outside` scope (my call: a grep that narrow has a specific intent, and the semantic index cannot follow a glob
   or a buffer).
 - **`query`**: the pattern turned into words (`route|forward|resume` → `route forward resume`).
-- **`DETECTOR_VERSION`**: a constant recorded with every row.
+- **`DETECTOR_VERSION`**: a constant recorded with every row. It is 3: version 3 stopped scoring a literal `|`
+  (`grep -F 'a|b'`, BRE `grep 'a|b'`) as an alternation.
 - The buddy heuristic (`cs_heuristics.py::_check_grep_for_concept`) is the seed for the vetoes.
 
 ### 2. The attachment — `src/concept_search/attach.rs`
@@ -138,9 +147,12 @@ below `FLOOR_SCORE` and hits whose file is already among the grep's hit files. T
 
 ```
 grep found 0 lines; this looks like a concept search, so search_by_description("route forward resume") adds:
-  src/server/forward.rs:40-88  0.71  fn forward_request
+  src/server/forward.rs:40-88  0.71
   …
 ```
+
+The line count reads "1 line" when it is one. A hit without a line prints the path alone, with no `:start-end`; a
+hit without a score (the default hybrid stack returns none) has no score column.
 
 - A separate content block after the tool's own result. A `Tool` trait method `concept_event` (default `None`,
   implemented by `Grep` and `RunCommand`) captures the event before `call`; the default `call_content` runs the
@@ -240,6 +252,13 @@ cannot give.
 - Where the transcript extractor lives (Python next to the probe entry, or a mode of `codescout transcripts`).
 - The replay entry point's shape (a hidden CLI subcommand or a test binary), as long as it calls the same `detect`
   and `attach`.
+
+## Known limits
+
+- In the MCP `grep` context mode, `total` counts the shown blocks (a bug fix made it so), so the `many_hits`
+  signal undercounts there. Giving the detector the real match count needs a new result field.
+- A buffer or outside-project grep is vetoed by its scope, so it never fires; the `attach` early return for those
+  scopes only matters under `force_search`, and its `not_concept` outcome is accurate. Nothing to fix.
 
 ## Follow-ups
 

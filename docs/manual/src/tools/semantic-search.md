@@ -100,9 +100,10 @@ Two parameter details are easy to get wrong:
 Field order is identity → location → metadata → content, so the bulk payload
 comes last.
 
-**There is no `score` field, and no `language` field.** Both appeared in earlier
-versions of this page and neither is emitted today. The `score` omission is
-deliberate rather than an oversight: fused ranks come from Reciprocal Rank Fusion,
+**There is no `language` field, and `score` is present only when it measures
+relevance** (a cross-encoder with `CODESCOUT_RERANK=1`, or a dense-only stack);
+otherwise `score_note` says why there is none. The default hybrid stack omits it
+deliberately rather than by oversight: fused ranks come from Reciprocal Rank Fusion,
 which sums `1/(k + rank)` across legs. Those values are **rank-derived, not
 similarity-derived** — they are not comparable across queries and carry no
 absolute meaning, so a threshold like "above 0.85 is a strong match" would be
