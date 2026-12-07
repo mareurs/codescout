@@ -5737,7 +5737,7 @@ fn decisions_lists_the_decisions_in_force_with_their_state() {
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
     assert_eq!(
         shown,
-        "decisions: l (docs/boxes/l/l): 2 in force, 1 suspect, 1 hidden (superseded or dropped)\n\
+        "decisions: l (docs/boxes/l/l): 2 in force, 1 suspect, 1 hidden (superseded, dropped or promoted)\n\
          - [[2026-11-02-moved]] open since 2026-11-02, suspect: Moved one\n\
          \x20   anchor src/lib.rs#beta changed\n\
          - [[2026-11-01-fresh]] open since 2026-11-01, fresh: Fresh one\n\
@@ -5767,7 +5767,7 @@ fn decisions_lists_the_decisions_in_force_with_their_state() {
     let out = boxed(&fx, &["e", "decisions"]);
     assert_eq!(
         text(&out.stdout),
-        "decisions: e (docs/boxes/e/e): 0 in force, 0 suspect, 0 hidden (superseded or dropped)\n"
+        "decisions: e (docs/boxes/e/e): 0 in force, 0 suspect, 0 hidden (superseded, dropped or promoted)\n"
     );
 }
 

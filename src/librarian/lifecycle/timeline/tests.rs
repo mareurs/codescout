@@ -227,6 +227,70 @@ fn a_dropped_decision_names_how_it_ended() {
     );
 }
 
+/// Bug 2026-12-07-box-decisions-lists-a-promoted-decision-as-in-force-so-a: a sprint box ends a
+/// decision as `promoted` when its content moves to a box that lasts. The decision then lives in
+/// the target, so it leaves force in the source, and a citer is told where it went.
+#[test]
+fn a_promoted_decision_leaves_force_and_names_where_it_went() {
+    let promoted = |body: &str| {
+        dec(
+            "promoted",
+            "2026-11-20",
+            &format!(
+                "closed: 2026-11-20\n{}",
+                log(&[
+                    "2026-11-01 open created me",
+                    "2026-11-20 open -> promoted me"
+                ])
+            ),
+            body,
+        )
+    };
+    let citer = dec("open", "2026-11-10", "", "**Rests on:** [[2026-11-01-b]]");
+    let to_entry = set(&[
+        (
+            &p("2026-11-01-b"),
+            &promoted("## Closed\n\n**Promoted to:** [[2026-11-20-adr]]"),
+        ),
+        (&p("2026-11-02-a"), &citer),
+    ]);
+    let b = meta_of(&to_entry, "2026-11-01-b");
+    assert!(!in_force(b));
+    assert_eq!(left_force_on(b), Some(d("2026-11-20")));
+    let State::Suspect(reasons) = assess(&to_entry, doc_of(&to_entry, "2026-11-02-a"), &tree(&[]))
+    else {
+        panic!("a decision promoted after the citer's status_since makes it suspect")
+    };
+    assert_eq!(
+        reasons,
+        vec![Reason::RestsOnEnded {
+            key: k("2026-11-01-b"),
+            how: Ended::PromotedTo(Some(k("2026-11-20-adr"))),
+        }]
+    );
+    assert_eq!(
+        reasons[0].to_string(),
+        "rests on [[2026-11-01-b]], which was promoted to [[2026-11-20-adr]]"
+    );
+
+    // A `**Promoted to:**` line may name a file, which is no key.
+    let to_file = set(&[
+        (
+            &p("2026-11-01-b"),
+            &promoted("## Closed\n\n**Promoted to:** docs/x.md"),
+        ),
+        (&p("2026-11-02-a"), &citer),
+    ]);
+    let State::Suspect(reasons) = assess(&to_file, doc_of(&to_file, "2026-11-02-a"), &tree(&[]))
+    else {
+        panic!("a decision promoted to a file also makes its citer suspect")
+    };
+    assert_eq!(
+        reasons[0].to_string(),
+        "rests on [[2026-11-01-b]], which was promoted"
+    );
+}
+
 #[test]
 fn a_non_decision_target_counts_by_its_closed_date() {
     let bug = "---\ntitle: bug\nclosed: 2026-11-20\n---\nbody\n";

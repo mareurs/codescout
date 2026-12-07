@@ -27,6 +27,11 @@ use load::{AnchorState, Doc, DocSet, Resolution, SUPERSEDED_BY};
 const SUPERSEDED: &str = "superseded";
 /// The status of a decision withdrawn without a successor.
 const DROPPED: &str = "dropped";
+/// The status of a decision whose content moved to a box that lasts (a sprint box ends its
+/// decisions so); the decision lives on in the target its `**Promoted to:**` line names.
+const PROMOTED: &str = "promoted";
+/// The label of the line that names where a promoted entry went.
+const PROMOTED_TO: &str = "Promoted to";
 /// The label of the line that names what this decision rests on.
 const RESTS_ON: &str = "Rests on";
 /// The label of the line that names what this decision replaces (a backward label).
@@ -36,19 +41,19 @@ const DECISION: &str = load::DECISION_KIND;
 /// Why a cited file reads as unreadable when the loader never tried it.
 const NOT_LOADED: &str = "not loaded";
 
-/// Whether the decision is in force: any status except `superseded` and `dropped`. A `done` or
-/// `adopted` decision is in force, and so is an archived one.
+/// Whether the decision is in force: any status except `superseded`, `dropped` and `promoted`. A
+/// `done` or `adopted` decision is in force, and so is an archived one.
 pub fn in_force(meta: &EntryMeta) -> bool {
-    meta.status != SUPERSEDED && meta.status != DROPPED
+    !is_ending(&meta.status)
 }
 
 fn is_ending(status: &str) -> bool {
-    status == SUPERSEDED || status == DROPPED
+    status == SUPERSEDED || status == DROPPED || status == PROMOTED
 }
 
 /// The date the decision left force: the date of the first `log` item whose new status is
-/// `superseded` or `dropped`; for an entry with no such item, its `closed` date when its status is
-/// one of them. The `closed` date of a `done` decision is not such a date.
+/// `superseded`, `dropped` or `promoted`; for an entry with no such item, its `closed` date when its
+/// status is one of them. The `closed` date of a `done` decision is not such a date.
 pub fn left_force_on(meta: &EntryMeta) -> Option<NaiveDate> {
     let logged = meta.log.iter().find(|item| match &item.event {
         LogEvent::Created { status } => is_ending(status),
@@ -78,6 +83,9 @@ pub enum Ended {
     SupersededBy(Option<Key>),
     /// A decision withdrawn without a successor.
     Dropped,
+    /// A decision whose content moved to a box that lasts; `None` when its `**Promoted to:**` line
+    /// names a file or nothing, not an entry.
+    PromotedTo(Option<Key>),
     /// Any other document, closed on this date.
     Closed(NaiveDate),
 }
@@ -112,6 +120,8 @@ impl fmt::Display for Reason {
                     Ended::SupersededBy(Some(new)) => write!(f, "was superseded by [[{new}]]"),
                     Ended::SupersededBy(None) => write!(f, "was superseded"),
                     Ended::Dropped => write!(f, "was dropped"),
+                    Ended::PromotedTo(Some(to)) => write!(f, "was promoted to [[{to}]]"),
+                    Ended::PromotedTo(None) => write!(f, "was promoted"),
                     Ended::Closed(date) => write!(f, "closed {}", date.format("%Y-%m-%d")),
                 }
             }
@@ -172,10 +182,10 @@ fn ended_after(cited: &Doc, since: NaiveDate) -> Option<Ended> {
         if ended_on(meta)? <= since {
             return None;
         }
-        Some(if meta.status == DROPPED {
-            Ended::Dropped
-        } else {
-            Ended::SupersededBy(successor(cited))
+        Some(match meta.status.as_str() {
+            DROPPED => Ended::Dropped,
+            PROMOTED => Ended::PromotedTo(labelled_targets(cited, PROMOTED_TO).next().cloned()),
+            _ => Ended::SupersededBy(successor(cited)),
         })
     } else {
         cited

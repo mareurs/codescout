@@ -410,7 +410,7 @@ fn decisions_text(boxes: &[BoxReport]) -> String {
             out.push('\n');
         }
         out.push_str(&format!(
-            "decisions: {} ({}): {} in force, {} suspect, {} hidden (superseded or dropped)\n",
+            "decisions: {} ({}): {} in force, {} suspect, {} hidden (superseded, dropped or promoted)\n",
             b.key,
             b.dir,
             b.in_force.len(),
@@ -470,6 +470,9 @@ fn reason_json(reason: &Reason) -> Value {
                     json!({"how": "superseded", "by": by.as_ref().map(key_json)})
                 }
                 Ended::Dropped => json!({"how": "dropped"}),
+                Ended::PromotedTo(to) => {
+                    json!({"how": "promoted", "to": to.as_ref().map(key_json)})
+                }
                 Ended::Closed(date) => json!({"how": "closed", "closed": day(*date)}),
             };
             json!({"kind": "rests_on_ended", "key": key_json(key), "ended": how, "text": text})
@@ -675,8 +678,8 @@ fn outcome(json: bool, value: Value, text: String) -> Outcome {
 
 /// `decisions`: the decisions in force of the box `key` (`None`: of every box, archived streams
 /// included), each fresh, suspect with its reasons, or unanchored, then the count of decisions
-/// hidden because they were superseded or dropped. `--at YYYY-MM-DD` lists what was in force on
-/// that date instead. The working tree is read, never written.
+/// hidden because they were superseded, dropped or promoted. `--at YYYY-MM-DD` lists what was in
+/// force on that date instead. The working tree is read, never written.
 pub fn decisions(root: &Path, key: Option<&str>, args: &[String], json: bool) -> Result<Outcome> {
     let (args, json) = without_json(args, json);
     let (opts, notes) = match parse_args(Verb::Decisions, &args) {
@@ -1312,7 +1315,7 @@ mod tests {
         });
         assert_eq!(
             decisions_text(&boxes),
-            "decisions: l (docs/boxes/l/l): 1 in force, 1 suspect, 0 hidden (superseded or dropped)\n\
+            "decisions: l (docs/boxes/l/l): 1 in force, 1 suspect, 0 hidden (superseded, dropped or promoted)\n\
              - [[2026-11-01-keep]] (law) in-force since 2026-11-01, suspect: Keep it\n\
              \x20   anchor src/a.rs changed\n\
              next, for a changed anchor: commit the file, then codescout box <box> reaffirm <entry> --anchor <file>\n"
@@ -1392,7 +1395,7 @@ mod tests {
         });
         assert_eq!(
             decisions_text(&boxes),
-            "decisions: l (docs/boxes/l/l): 1 in force, 1 suspect, 0 hidden (superseded or dropped)\n\
+            "decisions: l (docs/boxes/l/l): 1 in force, 1 suspect, 0 hidden (superseded, dropped or promoted)\n\
              - [[2026-11-01-keep]] (law) in-force since 2026-11-01, suspect: Keep it\n\
              \x20   anchor src/a.rs is gone: file is missing\n"
         );
@@ -1498,7 +1501,7 @@ mod tests {
         // Newest first. The superseded decision is hidden, the count says so.
         assert_eq!(
             decisions_text(&boxes),
-            "decisions: s (docs/boxes/s/s): 4 in force, 1 suspect, 1 hidden (superseded or dropped)\n\
+            "decisions: s (docs/boxes/s/s): 4 in force, 1 suspect, 1 hidden (superseded, dropped or promoted)\n\
              - [[2026-11-05-new]] open since 2026-11-05, unanchored: New one\n\
              - [[2026-11-03-plain]] open since 2026-11-03, unanchored: Plain one\n\
              - [[2026-11-02-moved]] done since 2026-11-02, suspect: Moved one\n\
@@ -1525,7 +1528,7 @@ mod tests {
         let boxes = reports(&docs, &box_views(&docs, Some(&o), &DECISIONS), &tree);
         assert_eq!(
             decisions_text(&boxes),
-            "decisions: s (docs/boxes/s/s): 0 in force, 0 suspect, 0 hidden (superseded or dropped)\n"
+            "decisions: s (docs/boxes/s/s): 0 in force, 0 suspect, 0 hidden (superseded, dropped or promoted)\n"
         );
     }
 
@@ -1702,6 +1705,10 @@ mod tests {
                 key: key("k"),
                 how: Ended::Closed(date("2026-11-02")),
             },
+            Reason::RestsOnEnded {
+                key: key("k"),
+                how: Ended::PromotedTo(Some(key("t"))),
+            },
             Reason::RestsOnAmbiguous {
                 key: key("k"),
                 count: 2,
@@ -1729,6 +1736,7 @@ mod tests {
                 "rests_on_ended",
                 "rests_on_ended",
                 "rests_on_ended",
+                "rests_on_ended",
                 "rests_on_ambiguous",
                 "rests_on_missing",
                 "rests_on_unreadable",
@@ -1742,6 +1750,7 @@ mod tests {
             how(&reasons[4]),
             json!({"how": "closed", "closed": "2026-11-02"})
         );
+        assert_eq!(how(&reasons[5]), json!({"how": "promoted", "to": "t"}));
     }
 
     #[test]
