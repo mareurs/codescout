@@ -10,7 +10,7 @@ status_since: 2026-12-05
 ---
 
 **What happened or what I chose:** Accepted by the operator on 2026-12-05.
-- Every Box v2 surface (`box context`, `ready --claim`, composite templates, `freeze`) is read through the `--json` read contract and its pinned key sets ([[2026-12-05-codescout-publishes-a-versioned-read-contract-for-box]]).
+- Every Box v2 surface (`box context`, `ready --claim`, composite templates, `freeze`) is read through the `--json` read contract and its pinned key sets ([[2026-12-07-codescout-publishes-a-versioned-read-contract-for-box]]).
 - A separate `cs-box` crate waits until a repository other than codescout uses the box.
 
 **Context:** The overseer is the first outside reader, and both repositories now test the contract: codescout pins the key sets (`37ce43b24`), and the overseer asserts the keys and `schema_version` against the live binary (`overseer:6ec84e2`, `overseer:8802ce1`). Inside codescout, `cli` imports `librarian` 253 times and `tools` imports it 14 times, so a crate today is a large cut with no outside consumer to serve.
@@ -27,7 +27,7 @@ status_since: 2026-12-05
 
 **Confidence:** high.
 
-**Scope:** Covers how box output reaches readers outside the crate. It does not cover the Box v2 data model (kind traits, leaf boxes), which [[2026-12-04-target-v2-workspace-dag-cs-core-to-feature-gated-cs-box-and]] holds.
+**Scope:** Covers how box output reaches readers outside the crate. It does not cover the Box v2 data model (kind traits, leaf boxes), which [[2026-12-07-box-v2-is-deferred-kind-traits-leaf-and-composite-boxes]] holds.
 
 **Unanchored:** a boundary rule; its anchor is the read-contract test, `the_read_json_of_decisions_and_timeline_carries_its_schema_version_and_pinned_keys` in `src/cli/boxes/timeline.rs`.
 

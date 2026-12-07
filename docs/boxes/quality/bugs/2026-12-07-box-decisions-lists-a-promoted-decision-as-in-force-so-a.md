@@ -1,15 +1,18 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: box decisions lists a promoted decision as in force, so a decision promoted from a sprint box to adr counts twice
+anchors:
+- src/librarian/lifecycle/timeline/mod.rs sha256:b7d114b656293a2913508063fbe541c1c42dd22012c2298c943f342edf83e8bb
+closed: 2026-12-07
 created: 2026-12-07
 entry_kind: bug
 log:
 - '2026-12-07 open created codescout:75840d0b-294c-4395-8871-c0310db04460'
+- '2026-12-07 open -> landed codescout:75840d0b-294c-4395-8871-c0310db04460'
+- '2026-12-07 landed -> fixed codescout:75840d0b-294c-4395-8871-c0310db04460'
 severity: medium
 status_since: 2026-12-07
-anchors:
-- src/librarian/lifecycle/timeline/mod.rs sha256:b7d114b656293a2913508063fbe541c1c42dd22012c2298c943f342edf83e8bb
 ---
 
 **Summary:** `codescout box decisions` treats only `superseded` and `dropped` as ending a decision's force. A sprint box ends a decision as `promoted` (its readme: "It ends `promoted` to `adr`"), so a promoted decision is listed as in force in the sprint box and again in the box it went to. A decision promoted to a residual (taken out of force on purpose) also stays listed as in force. Readers affected: an agent reading `decisions`, and the overseer, which reads `box decisions --json` as "what is in force".
@@ -33,3 +36,12 @@ The first one is also `accepted` in `knowledge/adr` as `2026-12-07-codescout-pub
 **Tests added:** none.
 
 **Resume:** decide the reading; then a failing test in `src/librarian/lifecycle/timeline/tests.rs` with a `promoted` decision, and tell the overseer if its History view counts change.
+
+## Fix provenance
+
+- **SHA:** `711fdc4890aaf3b9174d69f406f3e7d755e243e3` (`experiments`)
+- **patch-id:** `71138bcab8504291b472678300af2793372055fb`
+
+## Closed
+
+Fixed in 711fdc489: `promoted` is a third ending (in_force, left_force_on), and a citer of a promoted decision is suspect with Ended::PromotedTo naming the `**Promoted to:**` target. Regression test: src/librarian/lifecycle/timeline/tests.rs a_promoted_decision_leaves_force_and_names_where_it_went (red on `assertion failed: !in_force(b)` before the fix). Verified with a binary built from the fix: carbon-migration 7 -> 5 in force; after repointing three citations, 0 suspect. `done` stays in force (pinned by an existing test). The overseer skips timeline rows whose status is not superseded or dropped (../overseer/src/sources/history.ts:225), so a promoted decision shows only at its target there.
