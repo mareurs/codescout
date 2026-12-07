@@ -153,7 +153,8 @@ fn run_cmd(tmp: &TempDir) -> Command {
     // The CLI also reads the derived index of the repository it runs in (E4c1-R7): a process
     // left in the cargo test's cwd would build and write `<this checkout>/.codescout/derived.db`,
     // and three of them at once lock each other out. The scratch directory is a plain tempdir,
-    // no repository, so the old catalog is read.
+    // no repository, so a verb that reads there is refused as not opted in and writes no
+    // `derived.db`.
     cmd.env_remove("CLAUDE_CODE_SESSION_ID");
     cmd.env_remove("CODESCOUT_SESSION_ID");
     cmd.env("XDG_STATE_HOME", tmp.path().join("state"));
@@ -205,7 +206,7 @@ fn doc_find_semantic_falls_back_to_codescout_embedding_model() {
     // set — the pre-check must not report "requires the embedding service", since
     // LibrarianEnv::from_env now falls back to that family (Task 6, 2026-09-18).
     // The command may still fail LATER for an unrelated reason (no reachable server
-    // for this bogus model name, an empty catalog, ...) — this asserts only that the
+    // for this bogus model name, a directory that has not opted in, ...) — this asserts only that the
     // PRE-CHECK'S OWN message is absent, isolating "did the fallback satisfy the
     // gate" from "did semantic search actually run end to end", which is a separate
     // concern already covered elsewhere.
@@ -300,11 +301,10 @@ fn the_old_artifact_subcommand_is_gone() {
         .stderr(predicate::str::contains("unrecognized subcommand"));
 }
 
-/// Parse the name of the new document out of a `doc create` JSON envelope: its `id` (the old
-/// catalog's create result carries one), else its `key` (a derived write result names the document
-/// by key where a key can address it, E4c-2). The tool returns
-/// `{"id":"...","abs_path":"...","tracker_hint":...?}` — adjust this helper if the envelope shape
-/// changes.
+/// Parse the name of the new document out of a `doc create` JSON envelope: its `id` when it carries
+/// one, else its `key` (a write result names the document by key where a key can address it,
+/// E4c-2). The tool returns `{"key":"...","rel_path":"...","tracker_hint":...?}` — adjust this helper
+/// if the envelope shape changes.
 fn extract_created_id(stdout: &str) -> String {
     let parsed: serde_json::Value = serde_json::from_str(stdout)
         .unwrap_or_else(|e| panic!("create stdout is not JSON: {stdout}\nerror: {e}"));
@@ -1173,12 +1173,12 @@ fn codescout_doc_flags_and_errors_are_unchanged() {
 //
 // An opted-in repository is one whose root `.gitignore` carries the derived index's ignore line
 // at `HEAD` (`derived_checkout`). The CLI then reads `<git root>/.codescout/derived.db`, building
-// it on the first read, like the server. A repository that has not opted in, or has no git, reads
-// the old catalog and writes no `derived.db`.
+// it on the first read, like the server. A read of a repository that has not opted in, or has no
+// git, is refused and writes no `derived.db`.
 
 /// The ignore line a repository commits to opt in (`IGNORE_LINE` in `derived::guard`, which is
 /// crate-private). If it drifts, every test below that expects the derived index fails: the
-/// repository reads the old catalog and writes no `derived.db`.
+/// repository has not opted in, so its read is refused and writes no `derived.db`.
 const OPT_IN_LINE: &str = "/.codescout/derived.db*";
 
 /// A committed document with the frontmatter the derived items show.
@@ -1294,8 +1294,8 @@ fn reference(v: &serde_json::Value) -> serde_json::Value {
     }
 }
 
-/// The old id of the file `rel` under `root`: the id the old catalog keys it by, which a derived
-/// read shows as `id` while it shows one.
+/// The id of the file `rel` under `root`: the hash of its absolute path (`artifact_id_from_abs`),
+/// which a result shows as `id` where it shows one.
 fn id_at(root: &std::path::Path, rel: &str) -> String {
     codescout::librarian::ids::artifact_id_from_abs(&root.join(rel))
 }
@@ -1636,8 +1636,8 @@ fn cli_first_read_of_an_opted_in_repository_builds_the_index_and_logs_only_the_r
 fn cli_event_list_on_an_opted_in_repository_lists_dual_written_notes() {
     let tmp = TempDir::new().unwrap();
     let root = opted_in_repo(&tmp, &[("docs/seed.md", PLAN)]);
-    // A single-writer document takes a note's text twin. `create` writes the file and no
-    // old-catalog row; the derived index lists the file.
+    // A single-writer document takes a note's text twin. `create` writes the file; the derived
+    // index lists it.
     let created = doc_json(
         &tmp,
         &root,
@@ -1672,12 +1672,11 @@ fn cli_event_list_on_an_opted_in_repository_lists_dual_written_notes() {
         ],
     );
     assert_eq!(event["text_twin"], "written", "{event}");
-    // Dual-written: the text is in the document's event section ...
+    // The text is in the document's event section ...
     let file = std::fs::read_to_string(root.join("docs/evt.md")).unwrap();
     assert!(file.contains("dual-marker"), "the section holds it: {file}");
-    // ... and `event list` reads it back from the event sections, not from the catalog: the old
-    // catalog and the index are both removed, so only the file can answer, and the read rebuilds the
-    // index.
+    // ... and `event list` reads it back from the event sections: with the index removed, only the
+    // file can answer, and the read rebuilds the index.
     for suffix in ["", "-wal", "-shm", "-journal"] {
         let _ = std::fs::remove_file(tmp.path().join(format!("cat.db{suffix}")));
         let _ = std::fs::remove_file(root.join(format!(".codescout/derived.db{suffix}")));
@@ -1692,10 +1691,9 @@ fn cli_event_list_on_an_opted_in_repository_lists_dual_written_notes() {
 }
 
 /// Through the CLI in an opted-in repository, `update <key>` and `link <key>` resolve the key,
-/// write, and answer the dispatcher's shape. The other key tests run in a repository with no
-/// opt-in (`keyed_project`), where every verb reads the old catalog. A verb that is not a derived
-/// read (`update`, `link`) resolves its key over the old catalog's rows even here, so the two
-/// documents are created through the CLI, which writes both the file and the row.
+/// write, and answer the dispatcher's shape. The other key tests opt in too (`keyed_project`, then
+/// `opt_in`); `update` and `link` resolve a key over the derived index, so the two documents are
+/// created through the CLI, which writes their files.
 #[test]
 fn cli_update_and_link_by_key_in_an_opted_in_repository_write_and_answer() {
     let tmp = TempDir::new().unwrap();
@@ -1717,7 +1715,7 @@ fn cli_update_and_link_by_key_in_an_opted_in_repository_write_and_answer() {
     // document the way `create` named it (`id`, else `key`).
     let updated = doc_json(&tmp, &root, &["update", "alpha", "--status", "done"]);
     assert_eq!(reference(&updated), reference(&alpha), "{updated}");
-    // An output that carries an `id` carries the old id of the file.
+    // An output that carries an `id` carries the id of the file (`id_at`).
     for named in [&alpha, &updated] {
         if let Some(id) = named.get("id") {
             assert_eq!(
