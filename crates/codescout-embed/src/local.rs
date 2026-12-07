@@ -154,9 +154,90 @@ fn model_cache_dir(configured: Option<std::ffi::OsString>, user_cache: Option<Pa
         .join("fastembed")
 }
 
+/// Maximum number of texts passed to a single `fastembed::TextEmbedding::embed` call.
+///
+/// `fastembed` pads every sequence in a batch to the longest sequence in that batch
+/// (`PaddingStrategy::BatchLongest`, up to 512 tokens on `AllMiniLML6V2Q`) and allocates
+/// ONNX Runtime attention buffers of size `O(batch * max_seq_len^2)` inside a CPU
+/// `BFCArena` that retains its high-water mark for the lifetime of the session. Passing
+/// `sync.rs`'s full 256-chunk flush batch into one call drove `VmHWM` to 5–15 GiB and
+/// OOM-killed 4 GB containers.
+///
+/// - `QuantizationMode::Dynamic` (`AllMiniLML6V2Q`, `NomicEmbedTextV15Q`, ...): `1`.
+///   Measured on 512 real chunks from `agno` (`AllMiniLML6V2Q`, 8 CPUs): `batch=1` drops
+///   peak `VmHWM` from 15,098 MiB to 141.7 MiB (106x), speeds up indexing from 18.6 to
+///   46.1 chunks/s (2.5x; ~5x on 1 CPU), and matches `embed_query`'s batch size of 1 so
+///   `DynamicQuantizeLinear` suffers zero cross-chunk or padding activation drift.
+/// - `QuantizationMode::None` / `Static` (`AllMiniLML6V2`, `JinaEmbeddingsV2BaseCode`, ...):
+///   `8` (after sorting by length so padding stays minimal). Measured on 256 real `agno`
+///   chunks (`AllMiniLML6V2`, 8 CPUs): drops peak `VmHWM` from 2,548 MiB to 270.7 MiB
+///   (9.4x) while raising throughput from 38.3 to 61.7 chunks/s (1.6x).
+const DYNAMIC_MICRO_BATCH: usize = 1;
+const STATIC_MICRO_BATCH: usize = 8;
+
+fn micro_batch_for(quantization: fastembed::QuantizationMode) -> usize {
+    match quantization {
+        fastembed::QuantizationMode::Dynamic => DYNAMIC_MICRO_BATCH,
+        fastembed::QuantizationMode::Static | fastembed::QuantizationMode::None => {
+            STATIC_MICRO_BATCH
+        }
+    }
+}
+
+/// Partition `texts` into length-sorted micro-batches of at most `micro_batch` items, run
+/// `embed_batch` on each micro-batch, and restore the caller's original input order.
+fn embed_in_micro_batches<T, F>(
+    texts: &[String],
+    micro_batch: usize,
+    mut embed_batch: F,
+) -> Result<Vec<T>>
+where
+    F: FnMut(Vec<String>) -> Result<Vec<T>>,
+{
+    if texts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let batch_cap = micro_batch.max(1);
+    if texts.len() <= batch_cap {
+        let out = embed_batch(texts.to_vec())?;
+        anyhow::ensure!(
+            out.len() == texts.len(),
+            "local embedder returned {} vectors for {} inputs",
+            out.len(),
+            texts.len()
+        );
+        return Ok(out);
+    }
+
+    let mut order: Vec<usize> = (0..texts.len()).collect();
+    order.sort_by_key(|&i| texts[i].len());
+
+    let mut slots: Vec<Option<T>> = (0..texts.len()).map(|_| None).collect();
+    for idxs in order.chunks(batch_cap) {
+        let batch: Vec<String> = idxs.iter().map(|&i| texts[i].clone()).collect();
+        let out = embed_batch(batch)?;
+        anyhow::ensure!(
+            out.len() == idxs.len(),
+            "local embedder returned {} vectors for {} inputs",
+            out.len(),
+            idxs.len()
+        );
+        for (&orig_idx, emb) in idxs.iter().zip(out) {
+            slots[orig_idx] = Some(emb);
+        }
+    }
+
+    slots
+        .into_iter()
+        .enumerate()
+        .map(|(i, slot)| slot.ok_or_else(|| anyhow::anyhow!("missing embedding at index {i}")))
+        .collect()
+}
+
 pub struct LocalEmbedder {
     model: Arc<Mutex<fastembed::TextEmbedding>>,
     dims: usize,
+    micro_batch: usize,
 }
 
 impl LocalEmbedder {
@@ -174,6 +255,9 @@ impl LocalEmbedder {
 
     fn new_blocking(model_name: &str) -> Result<Self> {
         let embedding_model = parse_model(model_name)?;
+        let micro_batch = micro_batch_for(fastembed::TextEmbedding::get_quantization_mode(
+            &embedding_model,
+        ));
         let mut opts = fastembed::InitOptions::new(embedding_model).with_cache_dir(
             model_cache_dir(std::env::var_os("FASTEMBED_CACHE_DIR"), dirs::cache_dir()),
         );
@@ -191,6 +275,7 @@ impl LocalEmbedder {
         Ok(Self {
             model: Arc::new(Mutex::new(model)),
             dims,
+            micro_batch,
         })
     }
 
@@ -253,6 +338,7 @@ impl LocalEmbedder {
         Ok(Self {
             model: Arc::new(Mutex::new(model)),
             dims,
+            micro_batch: micro_batch_for(LOCAL_MODEL_QUANTIZATION),
         })
     }
 }
@@ -287,14 +373,18 @@ impl crate::Embedder for LocalEmbedder {
     }
 
     async fn embed(&self, texts: &[&str]) -> Result<Vec<Embedding>> {
+        if texts.is_empty() {
+            return Ok(Vec::new());
+        }
         let owned: Vec<String> = texts.iter().map(|s| s.to_string()).collect();
         let model = Arc::clone(&self.model);
+        let micro_batch = self.micro_batch;
         tokio::task::spawn_blocking(move || {
-            // fastembed 5 changed embed() to &mut self — Mutex serializes access across spawn_blocking tasks
-            model
+            // fastembed 5 changed embed() to &mut self — Mutex serializes access across spawn_blocking tasks.
+            let mut guard = model
                 .lock()
-                .map_err(|e| anyhow::anyhow!("fastembed model lock poisoned: {e}"))?
-                .embed(owned, None)
+                .map_err(|e| anyhow::anyhow!("fastembed model lock poisoned: {e}"))?;
+            embed_in_micro_batches(&owned, micro_batch, |batch| guard.embed(batch, None))
         })
         .await?
     }
@@ -427,6 +517,45 @@ mod tests {
             a[0].iter().any(|x| *x != 0.0),
             "an all-zero vector means the session ran but produced nothing usable"
         );
+    }
+
+    /// Regression test for dynamic-quantization micro-batching: embedding a multi-text batch
+    /// of mixed lengths through `AllMiniLML6V2Q` (`from_dir`) must restore original input order
+    /// and produce vectors bit-for-bit identical to single-text `embed(&[text])` (no padding or
+    /// cross-chunk dynamic-quantization drift).
+    #[tokio::test]
+    async fn from_dir_multi_text_batch_matches_single_text_embeddings() {
+        if std::env::var("CODESCOUT_SKIP_ONNX_TESTS").is_ok() {
+            eprintln!(
+                "SKIP from_dir_multi_text_batch_matches_single_text_embeddings: opt-out is set"
+            );
+            return;
+        }
+        let dir = std::path::PathBuf::from(
+            std::env::var("CODESCOUT_TEST_ONNX_DIR")
+                .expect("set CODESCOUT_TEST_ONNX_DIR, or CODESCOUT_SKIP_ONNX_TESTS=1 to opt out"),
+        );
+        let e = LocalEmbedder::from_dir(&dir)
+            .await
+            .expect("weights must load");
+        let long_fn = format!(
+            "fn long_example() {{\n{}}}\n",
+            "    let x = 1 + 2;\n".repeat(40)
+        );
+        let medium_fn =
+            "pub fn parse_header(line: &str) -> Option<(&str, &str)> { line.split_once(':') }";
+        let short_fn = "fn ok() {}";
+        let batch_inputs = [long_fn.as_str(), short_fn, medium_fn, "const N: usize = 4;"];
+
+        let batched = e.embed(&batch_inputs).await.unwrap();
+        assert_eq!(batched.len(), batch_inputs.len());
+        for (idx, text) in batch_inputs.iter().enumerate() {
+            let single = e.embed(&[text]).await.unwrap();
+            assert_eq!(
+                batched[idx], single[0],
+                "batched vector at index {idx} must match single-text embedding"
+            );
+        }
     }
 
     /// Hub-vs-dir **pooling** parity: `from_dir_blocking` hardcodes
@@ -595,6 +724,117 @@ mod tests {
             std::fs::write(snap.join(f), b"{}").unwrap();
         }
         assert_eq!(resolve_weights_dir(tmp.path()), tmp.path());
+    }
+
+    #[test]
+    fn micro_batch_for_selects_one_for_dynamic_and_bounded_batch_for_static_or_none() {
+        assert_eq!(micro_batch_for(fastembed::QuantizationMode::Dynamic), 1);
+        assert_eq!(
+            micro_batch_for(fastembed::QuantizationMode::Static),
+            STATIC_MICRO_BATCH
+        );
+        assert_eq!(
+            micro_batch_for(fastembed::QuantizationMode::None),
+            STATIC_MICRO_BATCH
+        );
+        assert_eq!(
+            micro_batch_for(fastembed::TextEmbedding::get_quantization_mode(
+                &fastembed::EmbeddingModel::AllMiniLML6V2Q
+            )),
+            1
+        );
+        assert_eq!(
+            micro_batch_for(fastembed::TextEmbedding::get_quantization_mode(
+                &fastembed::EmbeddingModel::AllMiniLML6V2
+            )),
+            STATIC_MICRO_BATCH
+        );
+    }
+
+    #[test]
+    fn embed_in_micro_batches_sorts_by_length_bounds_batch_size_and_restores_order() {
+        let texts: Vec<String> = [200, 5, 120, 10, 180, 3, 90, 50, 150]
+            .into_iter()
+            .enumerate()
+            .map(|(i, len)| format!("{i:02}:{}", "x".repeat(len)))
+            .collect();
+        let mut seen_batches: Vec<Vec<usize>> = Vec::new();
+        let out = embed_in_micro_batches(&texts, 3, |batch| {
+            assert!(!batch.is_empty() && batch.len() <= 3, "got {}", batch.len());
+            seen_batches.push(batch.iter().map(|s| s.len()).collect());
+            Ok(batch)
+        })
+        .unwrap();
+
+        assert_eq!(out, texts, "caller input order must be preserved exactly");
+        assert_eq!(seen_batches.len(), 3);
+        let flattened: Vec<usize> = seen_batches.into_iter().flatten().collect();
+        assert!(
+            flattened.windows(2).all(|w| w[0] <= w[1]),
+            "micro-batches must be length-ordered to minimize padding: {flattened:?}"
+        );
+    }
+
+    #[test]
+    fn embed_in_micro_batches_handles_empty_single_and_unit_batch() {
+        let mut calls = 0usize;
+        let empty: Vec<String> = embed_in_micro_batches(&[], 1, |_| {
+            calls += 1;
+            Ok(vec![])
+        })
+        .unwrap();
+        assert!(empty.is_empty());
+        assert_eq!(calls, 0);
+
+        let one = vec!["fn main() {}".to_string()];
+        let out = embed_in_micro_batches(&one, 8, |b| {
+            calls += 1;
+            Ok(b)
+        })
+        .unwrap();
+        assert_eq!(out, one);
+        assert_eq!(calls, 1);
+
+        // micro_batch=0 clamps to 1 rather than panicking on chunks(0); order stays intact.
+        let five: Vec<String> = vec![
+            "long-chunk-aaaa".into(),
+            "a".into(),
+            "medium-bb".into(),
+            "cc".into(),
+            "longest-chunk-ddddddd".into(),
+        ];
+        let mut unit_sizes = Vec::new();
+        let out = embed_in_micro_batches(&five, 0, |b| {
+            unit_sizes.push(b.len());
+            Ok(b)
+        })
+        .unwrap();
+        assert_eq!(out, five);
+        assert_eq!(unit_sizes, vec![1, 1, 1, 1, 1]);
+    }
+
+    #[test]
+    fn embed_in_micro_batches_rejects_arity_mismatch_and_propagates_errors() {
+        let texts: Vec<String> = vec!["aaa".into(), "b".into(), "cc".into(), "dddd".into()];
+        let err = embed_in_micro_batches(&texts, 2, |_| Ok(vec!["only-one".to_string()]))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("returned 1 vectors for 2 inputs"),
+            "unexpected error: {err}"
+        );
+
+        let mut seen = 0usize;
+        let err = embed_in_micro_batches(&texts, 2, |b| {
+            seen += 1;
+            if seen == 2 {
+                anyhow::bail!("onnx failed on batch 2");
+            }
+            Ok(b)
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("onnx failed on batch 2"), "{err}");
     }
 
     #[test]
