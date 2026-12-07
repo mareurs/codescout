@@ -2957,6 +2957,25 @@ mod content_tests {
         );
     }
 
+    #[tokio::test]
+    async fn the_query_is_stored_only_for_a_row_that_searched() {
+        let mut scored = concept_decision(1);
+        scored.fired = false;
+        scored.search_ms = None;
+        scored.outcome = crate::concept_search::Outcome::NotConcept;
+        let (_dir, conn) = run_with_concept(Some(scored)).await;
+        let q: Option<String> = conn
+            .query_row("SELECT query FROM concept_searches", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(q, None, "a scored, not-fired row has no query (spec §4)");
+
+        let (_dir, conn) = run_with_concept(Some(concept_decision(1))).await;
+        let q: Option<String> = conn
+            .query_row("SELECT query FROM concept_searches", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(q.as_deref(), Some("how does retry work"));
+    }
+
     /// `effect` is the caller's declaration of what the command does to files. Absent means
     /// WRITE — a shell command is a write unless someone says otherwise, because nothing can
     /// derive it from the command string (`docs/issues/archive/2026-09-20-run-command-never-overrides-is-write.md`).

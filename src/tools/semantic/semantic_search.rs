@@ -696,8 +696,10 @@ impl Tool for SemanticSearch {
                  ## Output\n\
                  \n\
                  Each result has `file_path`, `start_line`, `end_line`, and `content`. `source` is\n\
-                 present only when it is not `\"project\"` (e.g. a memory hit). There is no `score`\n\
-                 field. Use `symbols` or `read_file(start_line=N, end_line=M)` for more context\n\
+                 present only when it is not `\"project\"` (e.g. a memory hit). `score` is present only\n\
+                 when it measures relevance (a cross-encoder, `CODESCOUT_RERANK=1`, or a dense-only\n\
+                 stack); otherwise `score_note` says why there is none. Use `symbols` or\n\
+                 `read_file(start_line=N, end_line=M)` for more context\n\
                  around the chunk.\n\
                  \n\
                  ## Worktree response fields (linked git worktree only)\n\

@@ -56,6 +56,11 @@ pub(crate) fn row_written(
     } else {
         serde_json::to_string(&d.attached).ok()
     };
+    // Spec §4: the derived query is stored for a row that searched (fired, or forced), NULL
+    // for one that only scored.
+    let query = (d.fired || d.search_ms.is_some())
+        .then_some(d.verdict.query.as_deref())
+        .flatten();
     conn.execute(
         "INSERT INTO concept_searches (tool_call_id, source, detector_version, pattern, query, \
          scope, score, fired, signals_json, reason, grep_hit_lines, grep_hit_files, \
@@ -66,7 +71,7 @@ pub(crate) fn row_written(
             source,
             crate::concept_search::DETECTOR_VERSION,
             d.pattern,
-            d.verdict.query,
+            query,
             scope,
             f64::from(d.verdict.score),
             d.fired,

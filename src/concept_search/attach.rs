@@ -106,6 +106,7 @@ pub(crate) fn classify(
 
 pub fn render_block(hits_in: Option<&GrepHits>, query: &str, attached: &[AttachedHit]) -> String {
     let found = match hits_in {
+        Some(h) if h.lines == 1 => "grep found 1 line".to_string(),
         Some(h) => format!("grep found {} lines", h.lines),
         None => "grep found an unknown number of lines".to_string(),
     };
@@ -113,11 +114,18 @@ pub fn render_block(hits_in: Option<&GrepHits>, query: &str, attached: &[Attache
         "{found}; this looks like a concept search, so search_by_description(\"{query}\") adds:"
     );
     for h in attached {
-        let score = h.score.map_or("-".to_string(), |s| format!("{s:.2}"));
-        out.push_str(&format!(
-            "\n  {}:{}-{}  {}",
-            h.path, h.start_line, h.end_line, score
-        ));
+        // A hit with no line (0) names the file alone; no score drops the score column.
+        out.push_str(&format!("\n  {}", h.path));
+        if h.start_line > 0 {
+            out.push_str(&format!(
+                ":{}-{}",
+                h.start_line,
+                h.end_line.max(h.start_line)
+            ));
+        }
+        if let Some(s) = h.score {
+            out.push_str(&format!("  {s:.2}"));
+        }
     }
     out
 }
@@ -362,6 +370,7 @@ mod tests {
             pattern: pattern.to_string(),
             ignore_case: false,
             fixed_string: false,
+            pipe_alternates: true,
             scope: Scope::Project,
             hits: Some(GrepHits {
                 lines: 3,
@@ -403,7 +412,21 @@ mod tests {
         ];
         assert_eq!(
             render_block(Some(&hits), "route forward resume", &attached),
-            "grep found 4 lines; this looks like a concept search, so search_by_description(\"route forward resume\") adds:\n  src/x.rs:10-20  0.88\n  docs/y.md:1-5  -"
+            "grep found 4 lines; this looks like a concept search, so search_by_description(\"route forward resume\") adds:\n  src/x.rs:10-20  0.88\n  docs/y.md:1-5"
+        );
+        let one = GrepHits {
+            lines: 1,
+            files: vec![],
+        };
+        let no_line = vec![AttachedHit {
+            path: "z.md".into(),
+            start_line: 0,
+            end_line: 0,
+            score: Some(0.5),
+        }];
+        assert_eq!(
+            render_block(Some(&one), "q q", &no_line),
+            "grep found 1 line; this looks like a concept search, so search_by_description(\"q q\") adds:\n  z.md  0.50"
         );
         assert!(render_block(None, "q q", &attached)
             .starts_with("grep found an unknown number of lines; this looks"));
@@ -499,12 +522,9 @@ mod tests {
         })
         .await;
         assert!(res.is_err(), "expected Elapsed");
-        assert!(pool.try_take().is_none(), "released at the timeout");
+        assert!(pool.try_take().is_none(), "still held after the timeout");
         tokio::time::sleep(Duration::from_millis(1200)).await;
-        assert!(
-            pool.try_take().is_some(),
-            "not released after the search ended"
-        );
+        assert!(pool.try_take().is_some(), "released after the search ended");
     }
 
     #[tokio::test]

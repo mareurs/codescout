@@ -14,11 +14,14 @@ pub struct Pending {
     pub pattern: String,
     pub ignore_case: bool,
     pub fixed_string: bool,
+    /// A `|` in `pattern` separates alternatives; see [`GrepEvent::pipe_alternates`].
+    pub pipe_alternates: bool,
     pub scope: Scope,
     /// The command's stdout is not plain match lines: a depth-0 pipe, another stage after `;`,
     /// `&&` or `||`, a stdout redirect, or an output mode that prints something else than the
-    /// matching lines (`-q`, `-l`, `-L`, `-c`, `--count-matches`, `--json`). Its hit counts are
-    /// unknown. Always false for an MCP `grep` call.
+    /// matching lines (`-q`, `-l`, `-L`, `-c`, `--count-matches`, `--json`, and the ones that
+    /// change the line shape: `-h`, `-Z`, `--heading`, `--stats`). Its hit counts are unknown.
+    /// Always false for an MCP `grep` call.
     pub stdout_not_matches: bool,
 }
 
@@ -29,6 +32,7 @@ impl Pending {
             pattern: self.pattern,
             ignore_case: self.ignore_case,
             fixed_string: self.fixed_string,
+            pipe_alternates: self.pipe_alternates,
             scope: self.scope,
             hits,
         }
@@ -92,6 +96,7 @@ pub fn pending_from_grep_input(input: &Value, root: Option<&Path>) -> Option<Pen
         pattern,
         ignore_case: lenient_bool(input.get("ignore_case")),
         fixed_string: false,
+        pipe_alternates: true,
         scope,
         stdout_not_matches: false,
     })
@@ -153,6 +158,73 @@ const RG_LONG_WITH_VALUE: &[&str] = &[
     "--pre-glob",
     "--ignore-file",
 ];
+
+/// Every long option of GNU grep, for resolving an abbreviation (`--files-with-match`).
+const GREP_LONG_ALL: &[&str] = &[
+    "--after-context",
+    "--basic-regexp",
+    "--before-context",
+    "--binary",
+    "--binary-files",
+    "--byte-offset",
+    "--color",
+    "--colour",
+    "--context",
+    "--count",
+    "--dereference-recursive",
+    "--devices",
+    "--directories",
+    "--exclude",
+    "--exclude-dir",
+    "--exclude-from",
+    "--extended-regexp",
+    "--file",
+    "--files-with-matches",
+    "--files-without-match",
+    "--fixed-regexp",
+    "--fixed-strings",
+    "--group-separator",
+    "--help",
+    "--ignore-case",
+    "--include",
+    "--initial-tab",
+    "--invert-match",
+    "--label",
+    "--line-buffered",
+    "--line-number",
+    "--line-regexp",
+    "--max-count",
+    "--no-filename",
+    "--no-group-separator",
+    "--no-ignore-case",
+    "--no-messages",
+    "--null",
+    "--null-data",
+    "--only-matching",
+    "--perl-regexp",
+    "--quiet",
+    "--recursive",
+    "--regexp",
+    "--silent",
+    "--text",
+    "--unix-byte-offsets",
+    "--version",
+    "--with-filename",
+    "--word-regexp",
+];
+
+/// The GNU grep long option `flag` names: the exact option, else the one option it is a prefix
+/// of. `None` when it is unknown or ambiguous (`--no` fits several).
+fn gnu_long(flag: &str) -> Option<&'static str> {
+    if let Some(exact) = GREP_LONG_ALL.iter().find(|o| **o == flag) {
+        return Some(exact);
+    }
+    let mut fits = GREP_LONG_ALL.iter().filter(|o| o.starts_with(flag));
+    match (fits.next(), fits.next()) {
+        (Some(only), None) => Some(only),
+        _ => None,
+    }
+}
 
 /// The text of a shell stage up to its first unquoted `;`, `&&` or `||`. `None` when a
 /// backslash sits inside a double quote: `posix_tokenize` drops that backslash, so the
@@ -217,7 +289,7 @@ pub fn pending_from_command(command: &str, root: Option<&Path>) -> Option<Pendin
     let first_pipe = crate::tools::command_summary::unquoted_pipes(cmd)
         .into_iter()
         .find(|&(_, depth)| depth == 0);
-    let stdout_not_matches = first_pipe.is_some();
+    let mut stdout_not_matches = first_pipe.is_some();
     let first_stage = match first_pipe {
         Some((i, _)) => &cmd[..i],
         None => cmd,
@@ -225,8 +297,7 @@ pub fn pending_from_command(command: &str, root: Option<&Path>) -> Option<Pendin
     let grep_text = stage_text(first_stage)?;
     // Another stage after an unquoted `;`, `&&` or `||` shares the stdout: its lines are not
     // grep's, the same as a pipe's.
-    let stdout_not_matches = stdout_not_matches || grep_text.len() < first_stage.trim_end().len();
-    let mut stdout_not_matches = stdout_not_matches;
+    stdout_not_matches |= grep_text.len() < first_stage.trim_end().len();
     let tokens = crate::platform::posix_tokenize(grep_text).ok()?;
     let mut words = Vec::with_capacity(tokens.len());
     let mut raw = tokens.into_iter();
@@ -250,6 +321,9 @@ pub fn pending_from_command(command: &str, root: Option<&Path>) -> Option<Pendin
 
     let mut ignore_case = false;
     let mut fixed_string = name == "fgrep";
+    // Where a bare `|` alternates: ripgrep and `egrep` always, `grep -E`/`-P` when given. Plain
+    // `grep` is BRE, where `|` is a literal and `\|` (vetoed as regex syntax) alternates.
+    let mut extended = is_rg || name == "egrep";
     let mut recursive = false;
     let mut glob = false;
     let mut e_patterns: Vec<String> = Vec::new();
@@ -266,10 +340,17 @@ pub fn pending_from_command(command: &str, root: Option<&Path>) -> Option<Pendin
                 Some((f, v)) => (format!("--{f}"), Some(v.to_string())),
                 None => (format!("--{long}"), None),
             };
-            let f = flag.as_str();
+            // GNU grep takes any unambiguous prefix of a long option; ripgrep does not.
+            let f: &str = if is_rg {
+                flag.as_str()
+            } else {
+                gnu_long(&flag).unwrap_or(flag.as_str())
+            };
             match f {
                 "--ignore-case" => ignore_case = true,
                 "--fixed-strings" => fixed_string = true,
+                "--extended-regexp" | "--perl-regexp" => extended = true,
+                "--basic-regexp" => extended = false,
                 "--recursive" | "--dereference-recursive" => recursive = true,
                 // Patterns come from a file: not a keyword query.
                 "--file" => return None,
@@ -279,7 +360,12 @@ pub fn pending_from_command(command: &str, root: Option<&Path>) -> Option<Pendin
                 | "--files-without-match"
                 | "--count"
                 | "--count-matches"
-                | "--json" => stdout_not_matches = true,
+                | "--json"
+                | "--no-filename"
+                | "--null"
+                | "--heading"
+                | "--pretty"
+                | "--stats" => stdout_not_matches = true,
                 _ if LONG_WITH_VALUE.contains(&f)
                     || (is_rg && RG_LONG_WITH_VALUE.contains(&f))
                     || (!is_rg && GREP_LONG_WITH_VALUE.contains(&f)) =>
@@ -316,9 +402,12 @@ pub fn pending_from_command(command: &str, root: Option<&Path>) -> Option<Pendin
                 } else {
                     match c {
                         'q' | 'l' | 'c' => stdout_not_matches = true,
-                        'L' if !is_rg => stdout_not_matches = true,
+                        'L' | 'h' | 'Z' if !is_rg => stdout_not_matches = true,
+                        'I' | '0' | 'p' if is_rg => stdout_not_matches = true,
                         'i' => ignore_case = true,
                         'F' => fixed_string = true,
+                        'E' | 'P' if !is_rg => extended = true,
+                        'G' if !is_rg => extended = false,
                         'R' => recursive = true,
                         'r' if !is_rg => recursive = true,
                         _ => {}
@@ -328,6 +417,7 @@ pub fn pending_from_command(command: &str, root: Option<&Path>) -> Option<Pendin
         }
     }
 
+    let many_e = e_patterns.len() >= 2;
     let (pattern, paths): (String, Vec<String>) = if e_patterns.is_empty() {
         let mut p = positionals.into_iter();
         (p.next()?, p.collect())
@@ -351,11 +441,14 @@ pub fn pending_from_command(command: &str, root: Option<&Path>) -> Option<Pendin
             .first()
             .map_or(Scope::Project, |p| scope_of_path(p, root))
     };
+    // Several `-e` patterns were joined with `|` above: that is alternation in every dialect.
+    let pipe_alternates = many_e || (!fixed_string && extended);
     Some(Pending {
         source: Source::RunCommand,
         pattern,
         ignore_case,
         fixed_string,
+        pipe_alternates,
         scope,
         stdout_not_matches,
     })
@@ -412,8 +505,8 @@ pub fn hits_from_stdout(stdout: &str, exit_code: i64) -> GrepHits {
 }
 
 /// The hit counts of a grep command from its own output, `None` when the output is not (only)
-/// the grep's or does not say: `stdout_not_matches`, no exit code, a signal (negative), or a grep/rg error
-/// (exit 2 or more) with no output. Exit 1 is the one zero-hit case.
+/// the grep's or does not say: `stdout_not_matches`, no exit code, a signal (negative), or a
+/// grep/rg error (exit 2 or more) with no output. Exit 1 is the one zero-hit case.
 pub fn hits_from_command_output(
     stdout: Option<&str>,
     exit_code: Option<i64>,
@@ -794,6 +887,78 @@ mod tests {
         );
         assert!(!cmd(r#"grep -rn "a b" src"#).unwrap().stdout_not_matches);
         assert!(!inp(json!({"pattern":"a b"})).stdout_not_matches);
+    }
+
+    #[test]
+    fn a_flag_that_changes_the_line_shape_marks_the_stdout() {
+        for c in [
+            "grep -rh retry src",
+            "grep -rn --no-filename 'a b' src",
+            "grep -rZ 'a b' src",
+            "grep -r --null 'a b' src",
+            "rg --heading 'a b' src",
+            "rg --stats 'a b' src",
+            "rg -I 'a b' src",
+            "rg --no-filename 'a b' src",
+            "rg --null 'a b' src",
+        ] {
+            assert!(cmd(c).unwrap().stdout_not_matches, "{c}");
+        }
+        assert!(!cmd("grep -rn 'a b' src").unwrap().stdout_not_matches);
+        assert!(!cmd("rg -n 'a b' src").unwrap().stdout_not_matches);
+    }
+
+    #[test]
+    fn a_gnu_long_option_may_be_abbreviated_when_unambiguous() {
+        for c in [
+            "grep -r --files-with-match 'a b' src",
+            "grep -r --coun 'a b' src",
+            "grep -r --no-file 'a b' src",
+        ] {
+            assert!(cmd(c).unwrap().stdout_not_matches, "{c}");
+        }
+        // ambiguous (`--null`, `--null-data`) and unknown prefixes change nothing
+        assert!(!cmd("grep -r --nul 'a b' src").unwrap().stdout_not_matches);
+        // an abbreviated value flag still takes its value
+        assert_eq!(cmd("grep -r --regex 'a b' src").unwrap().pattern, "a b");
+        assert!(cmd("grep -r --fil pats src").is_some_and(|p| p.pattern == "pats"));
+        // ripgrep takes no abbreviations
+        assert!(!cmd("rg --coun 'a b' src").unwrap().stdout_not_matches);
+    }
+
+    #[test]
+    fn a_pipe_alternates_only_where_the_dialect_says_so() {
+        let alt = |c: &str| cmd(c).unwrap().pipe_alternates;
+        assert!(alt("rg 'route|forward' src"));
+        assert!(alt("grep -rE 'route|forward' src"));
+        assert!(alt("grep -rP 'route|forward' src"));
+        assert!(alt("egrep -r 'route|forward' src"));
+        assert!(alt("grep -r -e route -e forward src"));
+        assert!(
+            !alt("grep -r 'route|forward' src"),
+            "BRE: a bare | is literal"
+        );
+        assert!(!alt("grep -rF 'route|forward' src"));
+        assert!(!alt("fgrep -r 'route|forward' src"));
+        assert!(!alt("rg -F 'route|forward' src"));
+        assert!(alt("grep -rE -e route -e forward src"));
+        assert!(inp(json!({"pattern":"a|b"})).pipe_alternates);
+    }
+
+    #[test]
+    fn a_literal_pipe_does_not_fire_as_an_alternation() {
+        use crate::concept_search::detect::detect;
+        let verdict = |c: &str| {
+            let p = cmd(c).unwrap();
+            detect(&p.complete(None))
+        };
+        assert!(verdict("grep -r 'route|forward' src").vetoed);
+        assert_eq!(
+            verdict("grep -rF 'route|forward' src").reason,
+            "literal_pipe"
+        );
+        assert!(!verdict("rg 'route|forward' src").vetoed);
+        assert!(!verdict("grep -rE 'route|forward' src").vetoed);
     }
 
     #[test]

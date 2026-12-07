@@ -6,8 +6,8 @@
 //! `{"id", "error"}` and the run goes on. It never opens `usage.db`.
 //!
 //! Input: `{"id", "source": "mcp_grep"|"run_command", "input": {..tool input..},
-//! "hits": {"lines": N, "files": [..]}|null, "force_search": bool}`. The `stdout_not_matches` flag of a parsed
-//! command is not interpreted here: the hits come from the line.
+//! "hits": {"lines": N, "files": [..]}|null, "force_search": bool}`. The `stdout_not_matches`
+//! flag of a parsed command is not interpreted here: the hits come from the line.
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -59,6 +59,7 @@ async fn warm_up(ctx: &crate::tools::ToolContext) {
         pattern: "warm up".to_string(),
         ignore_case: false,
         fixed_string: false,
+        pipe_alternates: true,
         scope: Scope::Project,
         hits: None,
     };

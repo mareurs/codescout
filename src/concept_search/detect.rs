@@ -5,7 +5,7 @@ use serde::Serialize;
 
 /// Bumped whenever a rule, a weight, `THRESHOLD` or `FLOOR_SCORE` changes, so
 /// recorded verdicts stay comparable.
-pub const DETECTOR_VERSION: u32 = 2;
+pub const DETECTOR_VERSION: u32 = 3;
 /// Set at the calibration gate on 2026-12-07 from the replay simulation; see the
 /// probe entry `2026-12-07-would-attaching-a-semantic-search-to-a-concept-shaped-grep`
 /// in the quality/probes box. A plain phrase (0.5) stays below it; an alternation
@@ -49,6 +49,10 @@ pub struct GrepEvent {
     pub pattern: String,
     pub ignore_case: bool,
     pub fixed_string: bool,
+    /// A `|` in `pattern` separates alternatives: a regex dialect where it does (the MCP
+    /// `grep`, `rg`, `grep -E`/`-P`) or several `-e` patterns we joined. False for `grep -F`
+    /// and BRE `grep`, where a bare `|` is a literal character.
+    pub pipe_alternates: bool,
     pub scope: Scope,
     pub hits: Option<GrepHits>,
 }
@@ -150,6 +154,10 @@ pub fn detect(event: &GrepEvent) -> Verdict {
     if CODE_TOKENS.iter().any(|t| pattern.contains(t)) {
         return Verdict::veto("code_token");
     }
+    // A literal pipe is text to find, not a keyword list.
+    if !event.pipe_alternates && pattern.contains('|') {
+        return Verdict::veto("literal_pipe");
+    }
     let ws = words(pattern);
     if ws.len() < 2 {
         return Verdict::veto("one_word");
@@ -226,6 +234,7 @@ mod tests {
             pattern: pattern.to_string(),
             ignore_case: false,
             fixed_string: false,
+            pipe_alternates: true,
             scope: Scope::Project,
             hits: None,
         }

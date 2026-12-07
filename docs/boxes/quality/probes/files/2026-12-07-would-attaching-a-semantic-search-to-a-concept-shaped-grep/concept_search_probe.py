@@ -1147,8 +1147,17 @@ def live_report(conn, root, days, k):
             out.append("%d attached rows carry no cc_session_id: counted as not followed" % ns)
     out.append("LIMIT: outcome 'attached' means the attachment was built and logged, not that the agent "
                "saw it: a withheld search_by_description result still logs 'attached'. 'followed' is a "
-               "proxy: a later call named a file the attachment listed and the grep did not show.")
+               "proxy: a later call named a file the attachment listed and the grep did not show. "
+               "grep_files_json is capped at GREP_FILES_CAP (50) files, so a shown hit past the cap "
+               "can count as new.")
     return "\n".join(out)
+
+
+def live_error_text(e):
+    """One line for an sqlite3.OperationalError of the live query: a missing table or another failure."""
+    if "no such table: concept_searches" in str(e):
+        return "usage.db has no concept_searches table (%s): 0 attached" % e
+    return "could not read usage.db (%s): no numbers" % e
 
 
 def live(args):
@@ -1161,7 +1170,7 @@ def live(args):
         try:
             text = live_report(conn, root, args.days, args.k)
         except sqlite3.OperationalError as e:
-            text = "usage.db has no concept_searches table (%s): 0 attached" % e
+            text = live_error_text(e)
         finally:
             conn.close()
     print(text)
@@ -1191,12 +1200,27 @@ def live_self_test():
     cs(3, "run_command", "attached", ["c.rs"], [], 200)
     # C: a row of another outcome counts only in the outcome tally
     cs(3, "run_command", "no_hits", [], [], 0)
+    # D (id 6): the only attached file is one the grep showed: opening it is not a follow
+    tc(6, "grep", {"pattern": "z"}, "S3"); tc(7, "read_file", {"path": "d.rs"}, "S3")
+    cs(6, "mcp_grep", "attached", ["d.rs"], ["d.rs"], 100)
+    # E (id 8): the agent opens the new file through input.file_path: followed
+    tc(8, "grep", {"pattern": "w"}, "S4"); tc(9, "read_file", {"file_path": "/proj/e.rs"}, "S4")
+    cs(8, "mcp_grep", "attached", ["e.rs"], [], 100)
+    # F (id 10): no session id: never followed, and reported as such
+    tc(10, "grep", {"pattern": "v"}, None)
+    cs(10, "run_command", "attached", ["f.rs"], [], 100)
     outs, att = live_stats(c, root, 14, 5)
-    assert outs == {"attached": 2, "no_hits": 1}, outs
-    assert [(r["source"], r["followed"]) for r in att] == [("mcp_grep", True), ("run_command", False)], att
+    assert outs == {"attached": 5, "no_hits": 1}, outs
+    assert [(r["source"], r["followed"], r["no_session"]) for r in att] == [
+        ("mcp_grep", True, False), ("run_command", False, False), ("mcp_grep", False, False),
+        ("mcp_grep", True, False), ("run_command", False, True)], att
     text = live_report(c, root, 14, 5)
-    assert "all: 2 attached, 1 followed" in text and "mean attached_bytes 300" in text, text
-    assert "withheld" in text
+    assert "all: 5 attached, 2 followed" in text and "mean attached_bytes 200" in text, text
+    assert "1 attached rows carry no cc_session_id" in text, text
+    assert "withheld" in text and "GREP_FILES_CAP" in text
+    # an error other than a missing table is not reported as one
+    assert "no concept_searches table" in live_error_text(sqlite3.OperationalError("no such table: concept_searches"))
+    assert "no concept_searches table" not in live_error_text(sqlite3.OperationalError("database is locked"))
     # K bounds the window: with K=0 nothing is followed
     assert sum(r["followed"] for r in live_stats(c, root, 14, 0)[1]) == 0
     # zero rows: a clean line, no failure
