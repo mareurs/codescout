@@ -75,11 +75,14 @@ anchors:
 
 Rules `detect` applies, in order (the reason string is the first rule that decides):
 - Veto `scope_buffer` / `scope_glob` / `scope_outside` for those scopes.
-- Split the pattern into words on `|` and whitespace. Fewer than 2 words → veto `one_word`.
-- Veto `regex_syntax` if the pattern contains any of `\ ^ $ . * + ? ( ) [ ] { }`.
+- Veto `regex_syntax` if the pattern contains any of `\ ^ $ . * + ? ( ) [ ] { }` (checked before the word count: `fn\s+main` is one whitespace-free word).
 - Veto `code_token` if it contains `::`, `->`, `=>`, `__`, `#[`, `&&`.
+- Split the pattern into words on `|` and whitespace. Fewer than 2 words → veto `one_word`.
+- Veto `definition_keyword` if the first word (lowercased) is in `cs_heuristics.py::_DEFINITION_FIRST_WORDS` (`fn main`, `struct Config`).
+- Veto `short_word` if any word has fewer than 2 characters (`a|b`).
 - Veto `identifier` if any word has an inner capital (`[a-z][A-Z]`) or an `_`, or is not all ASCII letters.
 - Veto `all_caps` if every word is all upper case and longer than 1 letter (`CREATE TABLE`).
+- Veto `literal_message` for a whitespace phrase (no `|`) whose first word starts with an uppercase letter and is not all caps (`Permission denied`, `Internal Server Error`).
 - Veto `prose` if, for a whitespace phrase (no `|`), any word is in the function-word list copied from `cs_heuristics.py::_FUNCTION_WORDS`, unless the first word is a question word (`how where what why which when who`).
 - Otherwise score the signals and clamp to 1.0: `alternation` 0.6 (words joined by `|`), `phrase` 0.5 (whitespace phrase), `ignore_case_words` +0.2 (`ignore_case` and ≥2 words), `zero_hits` +0.2 (`hits.lines == 0`), `many_hits` +0.1 (`hits.lines > 200`). Reason `scored`.
 - `query` = `query_words(pattern)`: the words joined by one space, in pattern order, case kept; `None` when vetoed.
@@ -95,6 +98,7 @@ Rules `detect` applies, in order (the reason string is the first rule that decid
   - `one_word_does_not_fire`: `retry` → `reason == "one_word"`.
   - `a_buffer_scope_never_fires`: `route|forward` with `Scope::Buffer` → `reason == "scope_buffer"`.
   - `zero_hits_raise_the_score`: same pattern with `hits: Some(GrepHits{lines:0, ..})` scores 0.2 above `hits: None`.
+  - Added in fix round 1: `a_definition_keyword_opener_does_not_fire` (`fn main`, `struct Config`), `a_capitalised_message_does_not_fire` (`Permission denied`, `Internal Server Error`), `a_capitalised_alternation_is_not_a_message`, `todo_is_one_word`, `a_one_letter_word_does_not_fire` (`a|b`), `a_code_token_does_not_fire`, `a_glob_and_an_outside_scope_never_fire`, `a_path_scope_can_fire`, `ignore_case_adds_to_a_phrase`, `many_hits_add_a_tenth`, `the_score_never_exceeds_one`.
 - [ ] **Step 2: Run** `scripts/with-slot.sh cargo test concept_search::detect` — expect compile failure (module missing).
 - [ ] **Step 3: Implement** the types and `detect` / `query_words` in `detect.rs`; `mod.rs` re-exports them.
 - [ ] **Step 4: Run** the same command — expect all 10 PASS.
