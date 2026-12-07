@@ -41,6 +41,22 @@ pub struct ProjectConfig {
     pub lsp: LspSection,
     #[serde(default)]
     pub librarian: LibrarianSection,
+    /// Skipped when default, so a project written by onboarding does not carry the switch.
+    #[serde(default, skip_serializing_if = "ConceptSearchSection::is_default")]
+    pub concept_search: ConceptSearchSection,
+}
+
+/// `[concept_search]`: a concept-shaped `grep` also gets `search_by_description` hits.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ConceptSearchSection {
+    #[serde(default)]
+    pub enabled: bool,
+}
+
+impl ConceptSearchSection {
+    fn is_default(&self) -> bool {
+        !self.enabled
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1013,6 +1029,7 @@ impl ProjectConfig {
             libraries: LibrariesSection::default(),
             lsp: LspSection::default(),
             librarian: LibrarianSection::default(),
+            concept_search: ConceptSearchSection::default(),
         }
     }
 }
@@ -1096,6 +1113,19 @@ name = "demo"
 "#;
     let cfg: ProjectConfig = toml::from_str(toml).unwrap();
     assert!(cfg.lsp.langs.is_empty());
+}
+
+#[test]
+fn project_config_parses_concept_search_enabled() {
+    let cfg: ProjectConfig =
+        toml::from_str("[project]\nname = \"demo\"\n\n[concept_search]\nenabled = true\n").unwrap();
+    assert!(cfg.concept_search.enabled);
+    // Absent section: the switch is off.
+    let cfg: ProjectConfig = toml::from_str("[project]\nname = \"demo\"\n").unwrap();
+    assert!(!cfg.concept_search.enabled);
+    // A project written by onboarding does not carry the default switch.
+    let text = toml::to_string_pretty(&cfg).unwrap();
+    assert!(!text.contains("concept_search"), "{text}");
 }
 
 #[cfg(test)]

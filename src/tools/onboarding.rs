@@ -1656,6 +1656,7 @@ async fn perform_full_onboarding(
             libraries: Default::default(),
             lsp: Default::default(),
             librarian: Default::default(),
+            concept_search: Default::default(),
         };
         // `[security]` is left OUT of the file: the file is merged over the global config, so an
         // explicit table of defaults here would override a stricter global `shell_command_mode`

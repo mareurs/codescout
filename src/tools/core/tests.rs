@@ -4823,3 +4823,36 @@ async fn a_read_of_the_code_file_still_gets_the_box_line_and_no_stale_line() {
     assert!(text.contains(ANCHORED_E2E_HEADER), "{text}");
     assert!(!text.contains("anchors changed since written"), "{text}");
 }
+
+#[test]
+fn the_concept_block_sits_right_after_the_primary_block_and_leaves_it_untouched() {
+    use rmcp::model::Content;
+    let text = |c: &Content| {
+        serde_json::to_value(c).unwrap()["text"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let primary = || Content::text("PRIMARY {\"a\": 1}");
+    let notice = || Content::text("NOTICE");
+    let engine = || vec![Content::text("ENGINE-1"), Content::text("ENGINE-2")];
+
+    let with = assemble_blocks(primary(), Some("CONCEPT".into()), Some(notice()), engine());
+    assert_eq!(
+        with.iter().map(text).collect::<Vec<_>>(),
+        [
+            "PRIMARY {\"a\": 1}",
+            "CONCEPT",
+            "NOTICE",
+            "ENGINE-1",
+            "ENGINE-2"
+        ]
+    );
+
+    // No attachment: exactly the blocks there were before, primary byte-identical.
+    let without = assemble_blocks(primary(), None, Some(notice()), engine());
+    assert_eq!(
+        without.iter().map(text).collect::<Vec<_>>(),
+        ["PRIMARY {\"a\": 1}", "NOTICE", "ENGINE-1", "ENGINE-2"]
+    );
+}

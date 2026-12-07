@@ -21,8 +21,6 @@ tokio::task_local! {
 /// Replace the sink's value: only the last decision of a call is kept, so a call that
 /// records twice writes one row. Outside a scope it does nothing, so a test that calls a
 /// tool directly must not panic.
-// The first non-test caller (grep / run_command attachment) lands with the next task.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn record(decision: Decision) {
     let _ = CONCEPT_SINK.try_with(|sink| *sink.borrow_mut() = Some(decision));
 }

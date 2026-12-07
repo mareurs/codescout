@@ -568,6 +568,57 @@ pub(crate) fn anchored_rel_path(path: &str, root: &std::path::Path) -> Option<St
     )
 }
 
+/// The blocks of a response, in order: the primary block, the concept-search attachment right
+/// after it, a notice that had no object to ride in, then the engines' blocks. Pure, so the
+/// position is testable without a search.
+pub(crate) fn assemble_blocks(
+    primary: Content,
+    concept: Option<String>,
+    notice: Option<Content>,
+    injected: Vec<Content>,
+) -> Vec<Content> {
+    let mut blocks = vec![primary];
+    blocks.extend(concept.map(Content::text));
+    // A result that could not hold the notice carries it beside, never inside.
+    blocks.extend(notice);
+    blocks.extend(injected);
+    blocks
+}
+
+/// The concept-search block of a successful `grep`, or `None`. Reads the switch from the project
+/// the call resolved to (the pin, when there is one), runs the detector and the search, and
+/// records the decision in the call's sink. Every failure becomes the decision's outcome or a
+/// disabled switch: it never fails the call.
+async fn concept_attachment(
+    ctx: &ToolContext,
+    pending: crate::concept_search::Pending,
+    val: &Value,
+) -> Option<String> {
+    use crate::concept_search::{self as cs, Source};
+    let hits = match pending.source {
+        Source::McpGrep => Some(cs::hits_from_grep_value(val)),
+        // Filled in with the `run_command` wiring.
+        Source::RunCommand => None,
+    };
+    let enabled = ctx
+        .agent
+        .with_project_at(ctx.workspace_override.as_deref(), |p| {
+            Ok(p.config.concept_search.enabled)
+        })
+        .await
+        .unwrap_or(false);
+    let policy = cs::Policy {
+        enabled,
+        emit_block: true,
+        threshold: cs::THRESHOLD,
+        floor: cs::FLOOR_SCORE,
+        force_search: false,
+    };
+    let (decision, block) = cs::attach(ctx, pending.complete(hits), &policy).await;
+    crate::usage::concept_rows::record(decision);
+    block
+}
+
 /// Nest the parameter-alias advisory under `corrections.param_aliases` in `obj`,
 /// preserving whatever already lives at `corrections`.
 ///
@@ -1435,6 +1486,19 @@ pub trait Tool: Send + Sync {
     fn is_write(&self, _input: &Value) -> bool {
         false
     }
+
+    /// The grep this call is, when it is one a concept-shaped pattern can be checked on: only
+    /// `grep` answers (and `run_command`, once it opts in). `root` is the resolved project root,
+    /// which decides a file scope by a stat. `call_content` asks with `None` first, and again with
+    /// the root only when this answered, so every other tool pays one `None` check.
+    fn concept_event(
+        &self,
+        _input: &Value,
+        _root: Option<&std::path::Path>,
+    ) -> Option<crate::concept_search::Pending> {
+        None
+    }
+
     /// Returns true if THIS call's first occurrence in a session should be held
     /// until the caller has read the guide section that warns about it.
     ///
@@ -1669,6 +1733,22 @@ pub trait Tool: Send + Sync {
         // Whether this call writes, for the `anchor-teach` engine: captured BEFORE `self.call`
         // consumes `input`, because `is_write` may read it.
         let is_write_call = self.is_write(&input);
+        // The concept-grep candidate of this call, captured BEFORE `self.call` consumes `input`.
+        // Every tool but `grep` answers `None` at once and pays nothing more; only a grep resolves
+        // the project root (one more await) so a file scope is decided by a stat.
+        let concept_pending = match self.concept_event(&input, None) {
+            None => None,
+            Some(blind) => {
+                let root = ctx
+                    .agent
+                    .project_root_for(ctx.workspace_override.as_deref())
+                    .await;
+                match root {
+                    Some(r) => self.concept_event(&input, Some(&r)).or(Some(blind)),
+                    None => Some(blind),
+                }
+            }
+        };
         // The pre-call guide gate. A `serves:` section otherwise rides in the response
         // of the call it informs, which for a destructive call is after the damage:
         // the first such call in a session is held, the section served in its place,
@@ -1852,6 +1932,13 @@ pub trait Tool: Send + Sync {
         for root_prefix in &root_prefixes {
             crate::tools::core::path_strip::strip_paths_in_value(&mut val, root_prefix);
         }
+        // The concept attachment: after the strip, so the grep's files read as the relative paths
+        // the search returns. Never fails the call and never touches `val`: the result is a block
+        // of its own, or nothing.
+        let concept_block: Option<String> = match concept_pending {
+            None => None,
+            Some(pending) => concept_attachment(ctx, pending, &val).await,
+        };
         // AFTER stripping, deliberately: the annotation's whole job is to name
         // the checkout absolutely, and the stripper rewrites project-rooted
         // paths into relative ones.
@@ -2175,10 +2262,7 @@ pub trait Tool: Send + Sync {
         // V2 hard-injection: append the guide content blocks computed above —
         // either the single whole-topic block (non-declaring topic) or the
         // per-section slices / preamble fallback (declaring topic).
-        let mut blocks = vec![primary];
-        // A result that could not hold the notice carries it beside, never inside.
-        blocks.extend(notice_block);
-        blocks.extend(injected);
+        let blocks = assemble_blocks(primary, concept_block, notice_block, injected);
         // Spent only now, and only because a block above carries it.
         if let Some(d) = &displaced {
             if notice_carried {

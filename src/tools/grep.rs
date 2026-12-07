@@ -139,7 +139,15 @@ impl Tool for Grep {
     }
 
     fn description(&self) -> &str {
-        "Regex search across files. Flags: ignore_case, whole_word, glob (\"*.rs\"), include_hidden. mode=\"files\" for per-file counts. Source hits carry their enclosing symbol. context_lines for surrounding code."
+        "Regex search across files. Source hits carry their enclosing symbol. With [concept_search] enabled, a concept-shaped pattern also gets search_by_description hits in a second block."
+    }
+
+    fn concept_event(
+        &self,
+        input: &Value,
+        root: Option<&std::path::Path>,
+    ) -> Option<crate::concept_search::Pending> {
+        crate::concept_search::pending_from_grep_input(input, root)
     }
 
     fn relevant_guide_topic(&self, _result: &Value) -> Option<&str> {
@@ -4621,6 +4629,10 @@ mod route_path_tests;
 #[cfg(test)]
 #[path = "grep_hidden_note_tests.rs"]
 mod hidden_note_tests;
+
+#[cfg(test)]
+#[path = "grep_concept_tests.rs"]
+mod concept_tests;
 
 #[cfg(test)]
 #[path = "grep_file_totals_tests.rs"]
