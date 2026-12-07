@@ -460,6 +460,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn grep_input_with_a_sub_path_keeps_it() {
         let p = inp(json!({"pattern":"a b","path":"src/tools"}));
@@ -855,6 +856,7 @@ mod tests {
         assert!(cmd("rg --file pats.txt src").is_none());
     }
 
+    #[cfg(unix)]
     #[test]
     fn directories_outside_the_root_are_outside() {
         assert_eq!(

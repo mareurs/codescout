@@ -171,7 +171,7 @@ One row per detector decision on both paths, fired or not, also when the switch 
 | `pattern`, `query`, `scope` | the grep pattern; the derived query (NULL when not fired); the scope kind |
 | `score`, `fired`, `signals_json`, `reason` | the verdict |
 | `grep_hit_lines`, `grep_hit_files`, `grep_files_json` | the grep's own result (files capped, my call: 50) |
-| `outcome`, `error` | `not_concept`, `off`, `attached`, `no_hits`, `timeout`, `search_error`; the error text of a `search_error` (it tells a missing index from an embedder failure) |
+| `outcome`, `error` | `not_concept`, `off`, `withheld`, `busy`, `attached`, `no_hits`, `timeout`, `search_error`; `withheld`: the server does not serve `search_by_description`; `busy`: two earlier searches still run, none was made; the error text of a `search_error` (it tells a missing index from an embedder failure) |
 | `hits_json` | `[{path, start_line, end_line, score}]` of the attached hits |
 | `attached_bytes`, `search_ms` | cost |
 

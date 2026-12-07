@@ -16,6 +16,10 @@ pub const SEARCH_LIMIT: usize = 5;
 pub enum Outcome {
     NotConcept,
     Off,
+    /// The server withholds `search_by_description`, so the block it names cannot be followed.
+    Withheld,
+    /// Every search slot still runs an earlier (timed-out) search: this call searches nothing.
+    Busy,
     Attached,
     NoHits,
     Timeout,
@@ -48,6 +52,8 @@ pub struct Decision {
 #[derive(Debug, Clone)]
 pub struct Policy {
     pub enabled: bool,
+    /// Whether this server serves `search_by_description`; false attaches and searches nothing.
+    pub search_served: bool,
     pub emit_block: bool,
     pub threshold: f32,
     pub floor: f32,
@@ -147,6 +153,16 @@ pub async fn attach(
         d.outcome = Outcome::Off;
         return (d, None);
     }
+    // The block names `search_by_description`: a server that withholds it cannot serve the call.
+    if !policy.search_served {
+        d.outcome = Outcome::Withheld;
+        return (d, None);
+    }
+    // Timed-out searches keep running on their threads; bound how many may overlap.
+    let Some(slot) = slots().try_take() else {
+        d.outcome = Outcome::Busy;
+        return (d, None);
+    };
     let query = d
         .verdict
         .query
@@ -162,6 +178,8 @@ pub async fn attach(
         Some(v) => Ok(Ok(v)),
         None => {
             run_with_timeout(SEARCH_TIMEOUT, move || async move {
+                // Held until the search really finishes, not until the caller stops waiting.
+                let _slot = slot;
                 crate::tools::semantic::SemanticSearch
                     .call(input, &owned)
                     .await
@@ -172,6 +190,72 @@ pub async fn attach(
     d.search_ms = Some(start.elapsed().as_millis() as u64);
     let block = finish(&mut d, res, &query, policy);
     (d, block)
+}
+
+/// How many concept searches may run at once, timed-out ones included.
+// cap-class: NOT_A_CAP — bounds concurrent background searches; a call over the bound attaches no advisory block, and the grep's own result is never cut
+const MAX_IN_FLIGHT: usize = 2;
+
+/// A counter of running searches; a [`Slot`] is one of them.
+pub(crate) struct Slots {
+    taken: std::sync::atomic::AtomicUsize,
+    max: usize,
+}
+
+/// One running search; frees its place when dropped.
+pub(crate) struct Slot(std::sync::Arc<Slots>);
+
+impl Slots {
+    pub(crate) fn new(max: usize) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Slots {
+            taken: std::sync::atomic::AtomicUsize::new(0),
+            max,
+        })
+    }
+
+    pub(crate) fn try_take(self: &std::sync::Arc<Self>) -> Option<Slot> {
+        use std::sync::atomic::Ordering::{AcqRel, Acquire};
+        let mut n = self.taken.load(Acquire);
+        loop {
+            if n >= self.max {
+                return None;
+            }
+            match self.taken.compare_exchange_weak(n, n + 1, AcqRel, Acquire) {
+                Ok(_) => return Some(Slot(self.clone())),
+                Err(now) => n = now,
+            }
+        }
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0
+            .taken
+            .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+#[cfg(not(test))]
+fn slots() -> std::sync::Arc<Slots> {
+    static SLOTS: std::sync::OnceLock<std::sync::Arc<Slots>> = std::sync::OnceLock::new();
+    SLOTS.get_or_init(|| Slots::new(MAX_IN_FLIGHT)).clone()
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    /// Test seam: the slot pool of the scoped future, so a test holds every slot without
+    /// starving the tests that run beside it.
+    pub(crate) static SLOT_POOL: std::sync::Arc<Slots>;
+}
+
+/// Tests without a scoped pool share one that is never full.
+#[cfg(test)]
+fn slots() -> std::sync::Arc<Slots> {
+    static SLOTS: std::sync::OnceLock<std::sync::Arc<Slots>> = std::sync::OnceLock::new();
+    SLOT_POOL
+        .try_with(std::sync::Arc::clone)
+        .unwrap_or_else(|_| SLOTS.get_or_init(|| Slots::new(1 << 20)).clone())
 }
 
 #[cfg(test)]
@@ -212,7 +296,7 @@ pub(crate) fn finish(
     policy.emit_block.then_some(block)
 }
 
-/// Run `make()`'s future under `SEARCH_TIMEOUT`. The search body can block its
+/// Run `make()`'s future under `limit`. The search body can block its
 /// poll (synchronous vector-store work), and `timeout` only fires when a poll
 /// returns, so the future runs on a blocking-pool thread and the caller waits
 /// on the join handle: the wait ends at the timeout on any runtime flavour.
@@ -240,7 +324,8 @@ fn owned_ctx(ctx: &ToolContext) -> ToolContext {
         agent: ctx.agent.clone(),
         lsp: ctx.lsp.clone(),
         output_buffer: ctx.output_buffer.clone(),
-        progress: ctx.progress.clone(),
+        // No log notifications from a search the agent did not ask for.
+        progress: None,
         peer: ctx.peer.clone(),
         section_coverage: ctx.section_coverage.clone(),
         guide_hints_emitted: ctx.guide_hints_emitted.clone(),
@@ -288,6 +373,7 @@ mod tests {
     fn policy(enabled: bool) -> Policy {
         Policy {
             enabled,
+            search_served: true,
             emit_block: true,
             threshold: super::super::detect::THRESHOLD,
             floor: super::super::detect::FLOOR_SCORE,
@@ -342,6 +428,83 @@ mod tests {
         assert_eq!(d.outcome, Outcome::Off);
         assert_eq!(d.search_ms, None);
         assert!(block.is_none());
+    }
+
+    fn canned_hit() -> Value {
+        json!({"results": [
+            {"file_path": "src/keep.rs", "start_line": 5, "end_line": 6, "score": 0.7}
+        ]})
+    }
+
+    #[tokio::test]
+    async fn a_server_that_withholds_the_search_attaches_and_searches_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_in(dir.path()).await;
+        let mut p = policy(true);
+        let (d, block) = CANNED_SEARCH
+            .scope(canned_hit(), attach(&ctx, ev("route|forward|resume"), &p))
+            .await;
+        assert_eq!(d.outcome, Outcome::Attached, "control: served attaches");
+        assert!(block.is_some());
+
+        p.search_served = false;
+        let (d, block) = CANNED_SEARCH
+            .scope(canned_hit(), attach(&ctx, ev("route|forward|resume"), &p))
+            .await;
+        assert!(d.fired);
+        assert_eq!(d.outcome, Outcome::Withheld);
+        assert_eq!(d.search_ms, None);
+        assert!(d.attached.is_empty());
+        assert!(block.is_none());
+    }
+
+    #[tokio::test]
+    async fn with_every_slot_held_a_fired_event_records_busy_and_searches_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_in(dir.path()).await;
+        let pool = Slots::new(MAX_IN_FLIGHT);
+        let held: Vec<Slot> = (0..MAX_IN_FLIGHT)
+            .map(|_| pool.try_take().expect("a free slot"))
+            .collect();
+        let p = policy(true);
+        let run = |pool: std::sync::Arc<Slots>| {
+            SLOT_POOL.scope(
+                pool,
+                CANNED_SEARCH.scope(canned_hit(), attach(&ctx, ev("route|forward|resume"), &p)),
+            )
+        };
+        let (d, block) = run(pool.clone()).await;
+        assert!(d.fired);
+        assert_eq!(d.outcome, Outcome::Busy);
+        assert_eq!(d.search_ms, None);
+        assert!(block.is_none());
+
+        drop(held);
+        let (d, _) = run(pool.clone()).await;
+        assert_eq!(d.outcome, Outcome::Attached, "a freed slot searches again");
+        assert!(
+            pool.try_take().is_some(),
+            "the slot is returned after the search"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_timed_out_search_keeps_its_slot_until_it_finishes() {
+        let pool = Slots::new(1);
+        let slot = pool.try_take().unwrap();
+        let res = run_with_timeout(Duration::from_millis(100), move || async move {
+            let _slot = slot;
+            std::thread::sleep(Duration::from_millis(700));
+            Ok(json!({"results": []}))
+        })
+        .await;
+        assert!(res.is_err(), "expected Elapsed");
+        assert!(pool.try_take().is_none(), "released at the timeout");
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        assert!(
+            pool.try_take().is_some(),
+            "not released after the search ended"
+        );
     }
 
     #[tokio::test]

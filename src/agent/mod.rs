@@ -165,6 +165,10 @@ pub struct Agent {
     /// `ServerEnv` by `Agent::with_guard_mode`. Every config this agent hands out carries it.
     /// `Strict` until told otherwise, so an agent built without the edge behaves as before.
     guard_mode: crate::util::path_security::GuardMode,
+    /// False when the startup tool selection withholds `search_by_description`: the concept
+    /// block names that tool, so a server that cannot serve it attaches nothing and searches
+    /// nothing. Shared by every clone; true until [`Agent::withhold_search`] says otherwise.
+    search_served: Arc<std::sync::atomic::AtomicBool>,
 }
 
 pub struct AgentInner {
@@ -1195,6 +1199,7 @@ impl Agent {
             memory_embedder: Arc::new(tokio::sync::OnceCell::new()),
             box_doc: Arc::new(std::sync::OnceLock::new()),
             guard_mode: crate::util::path_security::GuardMode::default(),
+            search_served: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             memory_embedders_by_config: Arc::new(std::sync::Mutex::new(HashMap::new())),
             #[cfg(test)]
             memory_pin_log: Arc::new(std::sync::Mutex::new(Vec::new())),
@@ -1218,6 +1223,18 @@ impl Agent {
     pub fn with_guard_mode(mut self, mode: crate::util::path_security::GuardMode) -> Self {
         self.guard_mode = mode;
         self
+    }
+
+    /// Record that this server withholds `search_by_description` (startup tool selection).
+    pub fn withhold_search(&self) {
+        self.search_served
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether this server serves `search_by_description`.
+    pub fn serves_search(&self) -> bool {
+        self.search_served
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Activate a project by path, replacing the current workspace as the

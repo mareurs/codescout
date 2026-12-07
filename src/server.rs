@@ -683,6 +683,9 @@ impl CodeScoutServer {
             .map(|tool| tool.name().to_owned())
             .collect();
         self.tools.retain(selected);
+        if withheld.iter().any(|n| n == "search_by_description") {
+            self.agent.withhold_search();
+        }
         self.withheld_tools = Arc::new(withheld);
         self.refresh_instructions().await;
         Ok(())
@@ -9881,6 +9884,64 @@ mod tests {
         server.select_tools(&McpToolSelection::All).await.unwrap();
         assert!(server.withheld_tools.is_empty());
         assert_eq!(*server.instructions.read(), before);
+    }
+
+    /// The concept block names `search_by_description`: a server that withholds it must not
+    /// search for or attach the block. Drives the real grep call through the server's own agent.
+    #[tokio::test]
+    async fn a_server_withholding_search_by_description_attaches_no_concept_block() {
+        use crate::concept_search::{attach::CANNED_SEARCH, Outcome};
+        use crate::tools::Tool;
+        use crate::usage::concept_rows::CONCEPT_SINK;
+
+        let toml = "[project]\nname = \"t\"\n\n[concept_search]\nenabled = true\n";
+        let canned = serde_json::json!({"results": [
+            {"file_path": "docs/other.md", "start_line": 1, "end_line": 2, "score": 0.9}
+        ]});
+        let grep_outcome = |server: &CodeScoutServer| {
+            let ctx = crate::server::test_support::shared_ctx(server);
+            let canned = canned.clone();
+            async move {
+                CANNED_SEARCH
+                    .scope(canned, async {
+                        CONCEPT_SINK
+                            .scope(std::cell::RefCell::new(None), async {
+                                let out = crate::tools::grep::Grep
+                                    .call_content(
+                                        serde_json::json!({ "pattern": "route|forward|resume" }),
+                                        &ctx,
+                                    )
+                                    .await
+                                    .unwrap();
+                                let blocks = out
+                                    .iter()
+                                    .filter_map(|c| c.as_text().map(|t| t.text.clone()))
+                                    .collect::<Vec<_>>()
+                                    .join("\n");
+                                let d = CONCEPT_SINK.with(|s| s.borrow_mut().take());
+                                (d.expect("a decision").outcome, blocks)
+                            })
+                            .await
+                    })
+                    .await
+            }
+        };
+
+        let (_dir, control) = make_server_with_project_toml(Some(toml)).await;
+        let (outcome, text) = grep_outcome(&control).await;
+        assert_eq!(outcome, Outcome::Attached, "control: {text}");
+        assert!(text.contains("search_by_description(\"route forward resume\")"));
+
+        let (_dir, mut server) = make_server_with_project_toml(Some(toml)).await;
+        server
+            .select_tools(&McpToolSelection::Exclude(vec![
+                "search_by_description".to_string()
+            ]))
+            .await
+            .unwrap();
+        let (outcome, text) = grep_outcome(&server).await;
+        assert_eq!(outcome, Outcome::Withheld);
+        assert!(!text.contains("search_by_description("), "{text}");
     }
 
     #[tokio::test]

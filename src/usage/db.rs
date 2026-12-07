@@ -568,7 +568,8 @@ fn lock_hold_log_threshold_ms() -> u128 {
 /// Log a slow database write. The elapsed time includes both lock wait and statement work.
 /// Logging is best-effort.
 ///
-/// The line is UTC start time, pid, build, kind (`backfill`, `insert` or `retention_sweep`),
+/// The line is UTC start time, pid, build, kind (`backfill`, `insert`, `retention_sweep` or
+/// `concept_retention_sweep`),
 /// elapsed milliseconds, then detail. Compare that interval with the database attempt time
 /// in the dropped-row error chain to find overlapping writes.
 /// The log lives beside the database identified by `conn.path()`.

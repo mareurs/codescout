@@ -47,8 +47,8 @@ fn error_line(id: Value, msg: impl std::fmt::Display) -> Value {
     json!({ "id": id, "detector_version": DETECTOR_VERSION, "error": msg.to_string() })
 }
 
-/// After a timed-out search the search keeps running in the background; the next search waits
-/// this long so it does not compete with the leftover one.
+/// After a timed-out search the search keeps running in the background (and a `busy` outcome
+/// means earlier ones still do); the next search waits this long so it does not compete with them.
 const SETTLE_AFTER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// One throwaway search through the attach path, so the cold embedder and index load does not
@@ -64,6 +64,7 @@ async fn warm_up(ctx: &crate::tools::ToolContext) {
     };
     let policy = Policy {
         enabled: true,
+        search_served: true,
         emit_block: false,
         threshold: 0.0,
         floor: 0.0,
@@ -121,6 +122,7 @@ async fn replay_line(
     };
     let policy = Policy {
         enabled: true,
+        search_served: true,
         emit_block: false,
         threshold: min_score,
         floor: 0.0,
@@ -189,7 +191,7 @@ pub async fn run(args: ConceptReplayArgs) -> Result<()> {
             tokio::time::sleep(SETTLE_AFTER_TIMEOUT).await;
         }
         let v = replay_line(line, &root, &ctx, args.search_min_score).await;
-        settle = v["outcome"] == "timeout";
+        settle = v["outcome"] == "timeout" || v["outcome"] == "busy";
         // Lock per write, never across an await.
         let mut out = std::io::stdout().lock();
         if writeln!(out, "{v}").and_then(|()| out.flush()).is_err() {

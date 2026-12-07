@@ -593,6 +593,8 @@ fn run_command_hits(
     val: &Value,
     stdout_not_matches: bool,
 ) -> Option<crate::concept_search::GrepHits> {
+    #[cfg(test)]
+    let _ = HIT_COMPUTATIONS.try_with(|n| n.set(n.get() + 1));
     let exit = val.get("exit_code").and_then(Value::as_i64);
     match val.get("output_id").and_then(Value::as_str) {
         Some(id) => {
@@ -628,20 +630,6 @@ async fn concept_attachment(
 ) -> Option<String> {
     use crate::concept_search::{self as cs, Source};
     let stdout_not_matches = pending.stdout_not_matches;
-    let hits = match pending.source {
-        Source::McpGrep => Some(cs::hits_from_grep_value(val)),
-        // The detector vetoes these scopes whatever the hits are, so a command that never
-        // reaches a search is not read (a buffer entry can be tens of MiB).
-        Source::RunCommand
-            if matches!(
-                pending.scope,
-                cs::Scope::Buffer | cs::Scope::Glob | cs::Scope::Outside | cs::Scope::File(_)
-            ) =>
-        {
-            None
-        }
-        Source::RunCommand => run_command_hits(ctx, val, stdout_not_matches),
-    };
     let enabled = ctx
         .agent
         .with_project_at(ctx.workspace_override.as_deref(), |p| {
@@ -649,8 +637,18 @@ async fn concept_attachment(
         })
         .await
         .unwrap_or(false);
+    let hits = match pending.source {
+        Source::McpGrep => Some(cs::hits_from_grep_value(val)),
+        // A veto never depends on the hits, so a vetoed command is not read, and neither is
+        // one with the switch off (a buffer entry can be tens of MiB; its copy is the cost).
+        Source::RunCommand if !enabled || cs::detect(&pending.clone().complete(None)).vetoed => {
+            None
+        }
+        Source::RunCommand => run_command_hits(ctx, val, stdout_not_matches),
+    };
     let policy = cs::Policy {
         enabled,
+        search_served: ctx.agent.serves_search(),
         emit_block: true,
         threshold: cs::THRESHOLD,
         floor: cs::FLOOR_SCORE,
@@ -659,6 +657,12 @@ async fn concept_attachment(
     let (decision, block) = cs::attach(ctx, pending.complete(hits), &policy).await;
     crate::usage::concept_rows::record(decision);
     block
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    /// Test seam: how many times the scoped future computed a `run_command` hit count.
+    pub(crate) static HIT_COMPUTATIONS: std::cell::Cell<usize>;
 }
 
 /// Nest the parameter-alias advisory under `corrections.param_aliases` in `obj`,

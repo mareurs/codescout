@@ -332,6 +332,8 @@ impl Tool for RunCommand {
              unbounded command into a trimmer that the capture cannot serve is refused, and so is \
              every such pipe in the background: run it bare and query the `@cmd_*` buffer. The \
              default mode runs such a pipe untouched.\n\
+             With `[concept_search]` enabled, a `grep`/`rg` command whose pattern reads as a \
+             concept also gets `search_by_description` hits in a second block.\n\
              \n\
              ## Key parameters\n\
              \n\

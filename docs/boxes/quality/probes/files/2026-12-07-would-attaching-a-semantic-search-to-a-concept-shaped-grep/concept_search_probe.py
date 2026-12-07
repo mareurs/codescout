@@ -14,7 +14,8 @@ agent opened next.
 LIVE MODE reads the recorded `concept_searches` rows (outcome 'attached') joined to `tool_calls`
 by tool_call_id: an attached row is FOLLOWED when one of the next K `tool_calls` rows of the same
 cc_session_id names (input.path or input.file_path) a file of hits_json that grep_files_json does
-not list. Limit: a withheld search_by_description result still logs 'attached', so the rate is a
+not list. Limit: an attached row proves a block was sent, not that the agent read it (a server
+that withholds search_by_description logs 'withheld', never 'attached'), so the rate is a
 proxy, not proof the agent saw the block.
 
 WHAT EACH PREDICATE LITERALLY COUNTS

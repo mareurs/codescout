@@ -12,6 +12,10 @@ use crate::usage::concept_rows::CONCEPT_SINK;
 const CONCEPT: &str = "route|forward|resume";
 
 async fn project() -> (tempfile::TempDir, ToolContext) {
+    project_with(true).await
+}
+
+async fn project_with(enabled: bool) -> (tempfile::TempDir, ToolContext) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
@@ -22,7 +26,7 @@ async fn project() -> (tempfile::TempDir, ToolContext) {
     .unwrap();
     std::fs::write(
         dir.path().join(".codescout/project.toml"),
-        "[project]\nname = \"demo\"\n\n[embeddings]\nurl = \"http://127.0.0.1:9/v1\"\n\n[concept_search]\nenabled = true\n",
+        format!("[project]\nname = \"demo\"\n\n[embeddings]\nurl = \"http://127.0.0.1:9/v1\"\n\n[concept_search]\nenabled = {enabled}\n"),
     )
     .unwrap();
     let agent = crate::agent::Agent::new(Some(dir.path().to_path_buf()))
@@ -170,4 +174,34 @@ async fn a_grep_whose_stdout_is_not_its_match_lines_has_no_hit_counts() {
         let d = d.unwrap_or_else(|| panic!("no decision for {c}"));
         assert!(d.hits_in.is_none(), "{c}: {d:?}");
     }
+}
+
+/// `run` inside a scope that counts the hit computations of the call.
+async fn run_counting(ctx: &ToolContext, input: Value) -> (usize, Option<Decision>) {
+    crate::tools::core::types::HIT_COMPUTATIONS
+        .scope(std::cell::Cell::new(0), async {
+            let (_, d) = run(ctx, input).await;
+            (
+                crate::tools::core::types::HIT_COMPUTATIONS.with(std::cell::Cell::get),
+                d,
+            )
+        })
+        .await
+}
+
+#[tokio::test]
+async fn a_command_the_detector_vetoes_or_a_switch_that_is_off_reads_no_output() {
+    let (_dir, on) = project().await;
+    let (reads, d) = run_counting(&on, cmd(&format!("grep -rnE '{CONCEPT}' src"))).await;
+    assert_eq!(reads, 1, "control: a concept grep reads its hits");
+    assert!(d.unwrap().hits_in.is_some());
+
+    let (reads, d) = run_counting(&on, cmd("grep -rnE 'CREATE TABLE' src")).await;
+    assert_eq!(reads, 0, "a vetoed pattern must not be read");
+    assert_eq!(d.unwrap().outcome, Outcome::NotConcept);
+
+    let (_dir, off) = project_with(false).await;
+    let (reads, d) = run_counting(&off, cmd(&format!("grep -rnE '{CONCEPT}' src"))).await;
+    assert_eq!(reads, 0, "a switch that is off must not read the output");
+    assert_eq!(d.unwrap().outcome, Outcome::Off);
 }

@@ -257,9 +257,9 @@ means buffer queries are unavailable too.
 
 | Key | Type | Effect |
 |---|---|---|
-| `enabled` | bool | `true`: a `grep` whose pattern reads as a concept (`route\|forward\|resume`) also gets `search_by_description` hits in a second block. Default `false`. |
+| `enabled` | bool | `true`: a `grep` call, or a `grep`/`rg` command run through `run_command`, whose pattern reads as a concept (`route\|forward\|resume`) also gets `search_by_description` hits in a second block. Default `false`. |
 
-The switch is read from the project the call runs in, so a `workspace=` pin uses its own `project.toml`. A pattern never fires when it is one word, holds regex syntax (`\ ^ $ . * + ? ( ) [ ] { }`), or reads as an identifier, a code token or a literal message. A grep with a `glob`, a grep scoped to a single file (`scope_file`), a buffer or a path outside the project gets no block either.
+The switch is read from the project the call runs in, so a `workspace=` pin uses its own `project.toml`. A pattern never fires when it is one word, holds regex syntax (`\ ^ $ . * + ? ( ) [ ] { }`), or reads as an identifier, a code token or a literal message. A grep with a `glob`, a grep scoped to a single file (`scope_file`), a buffer or a path outside the project gets no block either. Neither does a call on a server that withholds `search_by_description` (`--only-tool`, `--exclude-tool`), nor one made while two earlier, timed-out searches still run.
 
 ---
 
