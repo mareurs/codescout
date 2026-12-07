@@ -4,10 +4,8 @@
 //! The checkout's derived index derives every citation edge from the files on each read, so
 //! there is nothing to materialize: `write=true` is refused and the report reads the index's
 //! edges (`derived_report`). `extract` is the citation grammar of the body text, which
-//! `derived_report` reads for the legacy forms and the index build reads for entry sections;
-//! `diff` holds `CITES_REL`, the `rel` of a citation edge row.
+//! `derived_report` reads for the legacy forms and the index build reads for entry sections.
 
-pub mod diff;
 pub mod extract;
 
 mod derived_report;
