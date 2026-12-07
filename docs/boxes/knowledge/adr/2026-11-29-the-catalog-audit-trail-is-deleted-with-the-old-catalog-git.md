@@ -41,3 +41,7 @@ status_since: 2026-12-04
 ## Reaffirmed
 
 2026-12-04: E8-3 deleted the trail's code: src/librarian/catalog/audit/, tools/audit_log.rs, the audit_log action, the trigger installs and doctor's audit block. A fresh catalog has no audit table. The anchored guard fails when code outside its holders names the trail.
+
+## Amendments
+
+**2026-12-07: the committed shards leave git.** The operator decided to rewrite the history of the public repositories to remove machine and client details. The five shards in `.codescout/audit/` hold 76,890 catalog rows that name hosts and the paths of files in other repositories on the machine, and the replacement rules of the rewrite clean only the terms they list. So the shards are untracked, `/.codescout/audit/` is ignored, the `merge=union` rule in `.gitattributes` is removed, and the rewrite removes the shards from every commit. The decision to delete the trail's code is unchanged. A copy of the shards stays on the operator's machine, outside every repository.

@@ -3,10 +3,6 @@
 # breaking literal-string assertions and snapshot tests.
 * text=auto eol=lf
 
-# Audit shards are append-only line logs, kept as read-only history that nothing reads. Different
-# hosts wrote different files; a union merge keeps the lines of both sides.
-.codescout/audit/*.jsonl merge=union
-
 # Lockfiles and binaries are kept verbatim.
 Cargo.lock binary
 *.png binary

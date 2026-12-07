@@ -9,9 +9,11 @@
 /.mcp.json
 # codescout data dir: ignore generated/personal files, track shareable ones
 # NOT ignored, deliberately: /.codescout/ holds committed, shareable files (memories/,
-# box/templates/, measurements/, and the audit/*.jsonl shards kept as read-only history). Adding a
-# blanket `.codescout/` rule would silently stop sharing them, with no error anywhere — the same
-# shape as the projects/ note above.
+# box/templates/, measurements/). Adding a blanket `.codescout/` rule would silently stop sharing
+# them, with no error anywhere — the same shape as the projects/ note above.
+# The old audit/*.jsonl shards are ignored: they name hosts and the paths of other repositories,
+# and this repository is public (amendment of 2026-12-07 to the ADR on the catalog audit trail).
+/.codescout/audit/
 /.codescout/project.toml
 /.codescout/index-state.json
 # mutation-probe markers: per-session, transient, removed on revert by the
@@ -45,6 +47,7 @@
 # This block is DERIVED from the root block above, never maintained by eye -- adding a root rule
 # without its twin here reds `every_root_codescout_ignore_rule_has_its_crates_twin`
 # (tests/hook_config.rs).
+crates/*/.codescout/audit/
 crates/*/.codescout/call_edges.db
 crates/*/.codescout/cc_session_id
 crates/*/.codescout/code-index.db
