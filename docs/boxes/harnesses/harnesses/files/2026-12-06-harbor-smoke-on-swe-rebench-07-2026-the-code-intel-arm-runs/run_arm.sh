@@ -13,6 +13,8 @@
 #   N_CONCURRENT       default 2
 #   BUDGET_USD         per-trial --max-budget-usd, default 5
 #   DATASET            default $DATA/datasets/swe-rebench-07-2026
+#   INDEX_DIR          pre-built indexes for the code-intel arm, default $DATA/index
+#                      ($DATA/index-coderank: CodeRankEmbed through the cs-embed-relay container)
 #   EXTRA              extra harbor flags (word-split)
 #
 # Both arms: web tools off (the upstream fix is public), bypassPermissions (Harbor's default),
@@ -32,6 +34,7 @@ K=${K:-1}
 N_CONCURRENT=${N_CONCURRENT:-2}
 BUDGET_USD=${BUDGET_USD:-5}
 DATASET=${DATASET:-$DATA/datasets/swe-rebench-07-2026}
+INDEX_DIR=${INDEX_DIR:-$DATA/index}
 
 CLAUDE_CODE_OAUTH_TOKEN=$(tr -d '[:space:]' < "$CLAUDE_TOKEN_FILE")
 export CLAUDE_CODE_OAUTH_TOKEN CLAUDE_FORCE_OAUTH=1
@@ -52,7 +55,7 @@ case "$arm" in
     [ -x "$DATA/bundle/bin/cs-mcp" ] || { echo "no bundle: run scripts/build.sh" >&2; exit 2; }
     mounts="{\"type\":\"bind\",\"source\":\"$DATA/bundle\",\"target\":\"/opt/cs\",\"read_only\":true}"
     # Pre-built indexes (scripts/prebuild_index.sh); cs-mcp picks the one of the task's HEAD.
-    [ -d "$DATA/index" ] && mounts+=",{\"type\":\"bind\",\"source\":\"$DATA/index\",\"target\":\"/opt/cs-index\",\"read_only\":true}"
+    [ -d "$INDEX_DIR" ] && mounts+=",{\"type\":\"bind\",\"source\":\"$INDEX_DIR\",\"target\":\"/opt/cs-index\",\"read_only\":true}"
     args+=(--mounts-json "[$mounts]"
            --mcp-config "$here/mcp-code-intel.json") ;;
   *) echo "unknown arm: $arm (bare|code-intel)" >&2; exit 2 ;;

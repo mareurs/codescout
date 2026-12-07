@@ -17,4 +17,7 @@ head=$(git rev-parse HEAD 2>/dev/null || true)
 if [ -n "$head" ] && [ -f "/opt/cs-index/$head/.complete" ] && [ ! -e .codescout/embeddings ]; then
   mkdir -p .codescout && cp -a "/opt/cs-index/$head/." .codescout/ && rm -f .codescout/.complete
 fi
+# The embedder the mounted indexes were built with (prebuild_index.sh). Absent: the bundled local
+# model, as above.
+if [ -f /opt/cs-index/embed.env ]; then set -a; . /opt/cs-index/embed.env; set +a; fi
 exec "$B/bin/codescout" "$@"
