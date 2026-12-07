@@ -15,6 +15,9 @@ pub struct Pending {
     pub ignore_case: bool,
     pub fixed_string: bool,
     pub scope: Scope,
+    /// The command had a depth-0 pipe, so the grep's output was filtered downstream.
+    /// Always false for an MCP `grep` call.
+    pub piped: bool,
 }
 
 impl Pending {
@@ -40,6 +43,9 @@ fn scope_of_path(path: &str, root: Option<&Path>) -> Scope {
         return Scope::Project;
     }
     let p = Path::new(path);
+    if p.components().next() == Some(std::path::Component::ParentDir) {
+        return Scope::Outside;
+    }
     if p.is_absolute() {
         if let Some(root) = root {
             return match p.strip_prefix(root) {
@@ -77,48 +83,137 @@ pub fn pending_from_grep_input(input: &Value, root: Option<&Path>) -> Option<Pen
         ignore_case: lenient_bool(input.get("ignore_case")),
         fixed_string: false,
         scope,
+        piped: false,
     })
 }
 
-/// Short flags whose value is the rest of the cluster, or the next word.
-const SHORT_WITH_VALUE: &[char] = &['A', 'B', 'C', 'm', 'g', 't', 'e'];
-/// Long flags that take a value (`--flag value` or `--flag=value`).
+/// Short flags whose value is the rest of the cluster, or the next word. Per
+/// `grep --help` (GNU grep) and `rg --help` (ripgrep 16): `-r` and `-E` take a
+/// value only in `rg` (replace, encoding), and are recursion / extended regex in `grep`.
+fn short_takes_value(c: char, is_rg: bool) -> bool {
+    match c {
+        'A' | 'B' | 'C' | 'm' | 'e' | 'f' => true,
+        'g' | 't' | 'T' | 'j' | 'M' | 'd' | 'E' | 'r' => is_rg,
+        'D' => !is_rg,
+        _ => false,
+    }
+}
+/// Long flags that take a value (`--flag value` or `--flag=value`), common to both.
 const LONG_WITH_VALUE: &[&str] = &[
     "--after-context",
     "--before-context",
     "--context",
     "--max-count",
-    "--glob",
+    "--regexp",
+    "--file",
+];
+/// Long flags that take a value in GNU grep only (`grep --help`).
+const GREP_LONG_WITH_VALUE: &[&str] = &[
     "--include",
     "--exclude",
-    "--type",
-    "--regexp",
+    "--exclude-dir",
+    "--exclude-from",
+    "--label",
+    "--binary-files",
+    "--directories",
+    "--devices",
+    "--group-separator",
 ];
+/// Long flags that take a value in ripgrep only (`rg --help`).
+const RG_LONG_WITH_VALUE: &[&str] = &[
+    "--glob",
+    "--iglob",
+    "--type",
+    "--type-not",
+    "--type-add",
+    "--type-clear",
+    "--threads",
+    "--max-depth",
+    "--max-columns",
+    "--encoding",
+    "--replace",
+    "--color",
+    "--colors",
+    "--context-separator",
+    "--path-separator",
+    "--sort",
+    "--sortr",
+    "--engine",
+    "--pre",
+    "--pre-glob",
+    "--ignore-file",
+];
+
+/// The text of a shell stage up to its first unquoted `;`, `&&` or `||`. `None` when a
+/// backslash sits inside a double quote: `posix_tokenize` drops that backslash, so the
+/// parsed pattern would differ from what the shell passes (`"\bfoo\b"` is not `bfoob`).
+fn stage_text(stage: &str) -> Option<&str> {
+    let bytes = stage.as_bytes();
+    let (mut single, mut double, mut i) = (false, false, 0);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if double => return None,
+            b'\\' if !single => i += 1,
+            b'\'' if !double => single = !single,
+            b'"' if !single => double = !double,
+            b';' if !single && !double => return Some(&stage[..i]),
+            b'&' | b'|' if !single && !double && bytes.get(i + 1) == Some(&bytes[i]) => {
+                return Some(&stage[..i]);
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    Some(stage)
+}
+
+/// A shell redirection word: `>f`, `2>/dev/null`, `2>&1`, `&>f`, `<f`, or a bare operator.
+fn is_redirection(tok: &str) -> bool {
+    tok.trim_start_matches(|c: char| c.is_ascii_digit())
+        .starts_with(['<', '>', '&'])
+}
+
+/// A redirection operator with its target in the next word (`>`, `2>>`, `<`).
+fn is_bare_redirection(tok: &str) -> bool {
+    is_redirection(tok)
+        && tok
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '<' || c == '>')
+}
 
 /// The pending grep of a shell command: `grep`, `egrep`, `fgrep` or `rg` as the first
 /// stage of the pipeline (after one leading `cd <dir> &&`), else `None`.
 pub fn pending_from_command(command: &str, root: Option<&Path>) -> Option<Pending> {
     let mut cmd = command.trim();
-    if cmd.starts_with("cd ") {
-        if let Some(i) = cmd.find("&&") {
-            cmd = cmd[i + 2..].trim_start();
+    let mut cd_outside = false;
+    if let Some(rest) = cmd.strip_prefix("cd ") {
+        if let Some(i) = rest.find("&&") {
+            let dir = rest[..i].trim().trim_matches(['"', '\'']);
+            cd_outside = scope_of_path(dir, root) == Scope::Outside;
+            cmd = rest[i + 2..].trim_start();
         }
     }
-    let first_stage = match crate::tools::command_summary::unquoted_pipes(cmd)
+    let first_pipe = crate::tools::command_summary::unquoted_pipes(cmd)
         .into_iter()
-        .find(|&(_, depth)| depth == 0)
-    {
+        .find(|&(_, depth)| depth == 0);
+    let piped = first_pipe.is_some();
+    let first_stage = match first_pipe {
         Some((i, _)) => &cmd[..i],
         None => cmd,
     };
-    let mut tokens = crate::platform::posix_tokenize(first_stage).ok()?;
-    if let Some(i) = tokens
-        .iter()
-        .position(|t| matches!(t.as_str(), "&&" | "||" | ";"))
-    {
-        tokens.truncate(i);
+    let tokens = crate::platform::posix_tokenize(stage_text(first_stage)?).ok()?;
+    let mut words = Vec::with_capacity(tokens.len());
+    let mut raw = tokens.into_iter();
+    while let Some(t) = raw.next() {
+        if is_redirection(&t) {
+            if is_bare_redirection(&t) {
+                raw.next();
+            }
+        } else {
+            words.push(t);
+        }
     }
-    let mut it = tokens.into_iter();
+    let mut it = words.into_iter();
     let word = it.next()?;
     let name = word.rsplit('/').next().unwrap_or(&word);
     if !matches!(name, "grep" | "egrep" | "fgrep" | "rg") {
@@ -144,15 +239,21 @@ pub fn pending_from_command(command: &str, root: Option<&Path>) -> Option<Pendin
                 Some((f, v)) => (format!("--{f}"), Some(v.to_string())),
                 None => (format!("--{long}"), None),
             };
-            match flag.as_str() {
+            let f = flag.as_str();
+            match f {
                 "--ignore-case" => ignore_case = true,
                 "--fixed-strings" => fixed_string = true,
                 "--recursive" | "--dereference-recursive" => recursive = true,
-                f if LONG_WITH_VALUE.contains(&f) => {
+                // Patterns come from a file: not a keyword query.
+                "--file" => return None,
+                _ if LONG_WITH_VALUE.contains(&f)
+                    || (is_rg && RG_LONG_WITH_VALUE.contains(&f))
+                    || (!is_rg && GREP_LONG_WITH_VALUE.contains(&f)) =>
+                {
                     let value = inline.or_else(|| it.next());
                     match f {
                         "--regexp" => e_patterns.extend(value),
-                        "--glob" | "--include" => glob = true,
+                        "--glob" | "--iglob" | "--include" => glob = true,
                         _ => {}
                     }
                 }
@@ -164,25 +265,28 @@ pub fn pending_from_command(command: &str, root: Option<&Path>) -> Option<Pendin
             while i < cluster.len() {
                 let c = cluster[i];
                 i += 1;
-                match c {
-                    'i' => ignore_case = true,
-                    'F' => fixed_string = true,
-                    'r' | 'R' => recursive = true,
-                    c if SHORT_WITH_VALUE.contains(&c) => {
-                        let rest: String = cluster[i..].iter().collect();
-                        let value = if rest.is_empty() {
-                            it.next()
-                        } else {
-                            Some(rest)
-                        };
-                        i = cluster.len();
-                        match c {
-                            'e' => e_patterns.extend(value),
-                            'g' => glob = true,
-                            _ => {}
-                        }
+                if short_takes_value(c, is_rg) {
+                    let rest: String = cluster[i..].iter().collect();
+                    let value = if rest.is_empty() {
+                        it.next()
+                    } else {
+                        Some(rest)
+                    };
+                    i = cluster.len();
+                    match c {
+                        'e' => e_patterns.extend(value),
+                        'f' => return None,
+                        'g' => glob = true,
+                        _ => {}
                     }
-                    _ => {}
+                } else {
+                    match c {
+                        'i' => ignore_case = true,
+                        'F' => fixed_string = true,
+                        'R' => recursive = true,
+                        'r' if !is_rg => recursive = true,
+                        _ => {}
+                    }
                 }
             }
         }
@@ -202,6 +306,10 @@ pub fn pending_from_command(command: &str, root: Option<&Path>) -> Option<Pendin
         Scope::Buffer
     } else if glob {
         Scope::Glob
+    } else if cd_outside {
+        Scope::Outside
+    } else if paths.len() >= 2 {
+        Scope::Project
     } else {
         paths
             .first()
@@ -213,6 +321,7 @@ pub fn pending_from_command(command: &str, root: Option<&Path>) -> Option<Pendin
         ignore_case,
         fixed_string,
         scope,
+        piped,
     })
 }
 
@@ -242,7 +351,10 @@ pub fn hits_from_grep_value(val: &Value) -> GrepHits {
 }
 
 /// Hits of a grep command's stdout: exit code 1 is "no match"; otherwise one hit per
-/// non-empty line, the file being the text before the first `:`.
+/// non-empty line. The file is the text before the first `:` with a leading `./`
+/// stripped, so it compares with the index's relative paths; an absolute path stays
+/// absolute (no root here), and an all-digit prefix (a single-file `-n` grep prints
+/// `12:text`) is a line number, not a file.
 pub fn hits_from_stdout(stdout: &str, exit_code: i64) -> GrepHits {
     if exit_code == 1 {
         return GrepHits::default();
@@ -250,7 +362,11 @@ pub fn hits_from_stdout(stdout: &str, exit_code: i64) -> GrepHits {
     let mut hits = GrepHits::default();
     for line in stdout.lines().filter(|l| !l.is_empty()) {
         hits.lines += 1;
-        let file = line.split(':').next().unwrap_or(line);
+        let prefix = line.split(':').next().unwrap_or(line);
+        let file = prefix.strip_prefix("./").unwrap_or(prefix);
+        if file.is_empty() || file.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
         if !hits.files.iter().any(|f| f == file) {
             hits.files.push(file.to_string());
         }
@@ -447,5 +563,123 @@ mod tests {
         assert_eq!(ev.pattern, "foo");
         assert!(ev.ignore_case);
         assert!(ev.hits.is_some());
+    }
+
+    #[test]
+    fn backslash_in_a_double_quoted_pattern_is_not_an_event() {
+        assert!(cmd(r#"rg "\bfoo bar\b" src"#).is_none());
+        assert!(cmd(r#"rg "\bretry\b|\bbackoff\b" src"#).is_none());
+        // Single quotes keep the backslash, so the regex veto still sees it.
+        let p = cmd(r"rg '\bfoo bar\b' src").unwrap();
+        assert_eq!(p.pattern, r"\bfoo bar\b");
+    }
+
+    #[test]
+    fn stdout_file_names_match_index_paths() {
+        let h = hits_from_stdout("./src/a.rs:1:x\n./src/a.rs:2:y\nsrc/b.rs:3:z\n", 0);
+        assert_eq!(
+            h.files,
+            vec!["src/a.rs".to_string(), "src/b.rs".to_string()]
+        );
+        // A single-file `grep -n` prints `LINE:text`: no file name.
+        let h = hits_from_stdout("2:foo\n17:bar\n", 0);
+        assert_eq!(h.lines, 2);
+        assert!(h.files.is_empty());
+        // An absolute path stays absolute (no root is known here).
+        let h = hits_from_stdout("/proj/src/a.rs:1:x\n", 0);
+        assert_eq!(h.files, vec!["/proj/src/a.rs".to_string()]);
+    }
+
+    #[test]
+    fn piped_is_set_by_a_depth_zero_pipe() {
+        assert!(cmd(r#"grep -rn "a b" src | head -5"#).unwrap().piped);
+        assert!(!cmd(r#"grep -rn "a b" src"#).unwrap().piped);
+        assert!(!inp(json!({"pattern":"a b"})).piped);
+    }
+
+    #[test]
+    fn redirections_are_not_paths() {
+        assert_eq!(
+            cmd("rg 'retry backoff' 2>/dev/null").unwrap().scope,
+            Scope::Project
+        );
+        assert_eq!(
+            cmd("rg 'retry backoff' 2> err.txt src").unwrap().scope,
+            Scope::Path("src".into())
+        );
+        assert_eq!(
+            cmd("rg 'retry backoff' src >out.txt 2>&1").unwrap().scope,
+            Scope::Path("src".into())
+        );
+        assert_eq!(
+            cmd("grep -rn 'a b' . &>/dev/null").unwrap().scope,
+            Scope::Project
+        );
+    }
+
+    #[test]
+    fn a_glued_semicolon_or_a_chain_ends_the_command() {
+        assert_eq!(
+            cmd("grep -rn 'a b' src; echo").unwrap().scope,
+            Scope::Path("src".into())
+        );
+        assert_eq!(
+            cmd("grep -rn 'a b' src && echo hi").unwrap().scope,
+            Scope::Path("src".into())
+        );
+        // A `;` inside quotes belongs to the pattern.
+        assert_eq!(cmd("grep -rn 'a; b' src").unwrap().pattern, "a; b");
+    }
+
+    #[test]
+    fn flags_with_values_do_not_become_paths() {
+        let p = cmd("grep -rn --exclude-dir=target --exclude-dir vendor foo src").unwrap();
+        assert_eq!(
+            (p.pattern.as_str(), p.scope.clone()),
+            ("foo", Scope::Path("src".into()))
+        );
+        let p = cmd("rg --iglob '*.RS' foo").unwrap();
+        assert_eq!(p.scope, Scope::Glob);
+        let p = cmd("rg --color never --max-depth 3 foo src").unwrap();
+        assert_eq!(
+            (p.pattern.as_str(), p.scope.clone()),
+            ("foo", Scope::Path("src".into()))
+        );
+        // `-r` takes a value in rg, and means recursive in grep.
+        let p = cmd("rg -r X foo src").unwrap();
+        assert_eq!(
+            (p.pattern.as_str(), p.scope.clone()),
+            ("foo", Scope::Path("src".into()))
+        );
+        assert!(cmd("grep -r foo").is_some());
+        // Patterns from a file are not a keyword query.
+        assert!(cmd("grep -rf pats.txt src").is_none());
+        assert!(cmd("rg --file pats.txt src").is_none());
+    }
+
+    #[test]
+    fn directories_outside_the_root_are_outside() {
+        assert_eq!(
+            cmd("cd /elsewhere && grep -rn 'a b' .").unwrap().scope,
+            Scope::Outside
+        );
+        assert_eq!(
+            cmd("cd /proj/sub && grep -rn 'a b' .").unwrap().scope,
+            Scope::Project
+        );
+        assert_eq!(
+            cmd("grep -rn 'a b' ../other").unwrap().scope,
+            Scope::Outside
+        );
+        assert_eq!(cmd("rg 'a b' ..").unwrap().scope, Scope::Outside);
+    }
+
+    #[test]
+    fn two_or_more_paths_are_the_project() {
+        assert_eq!(cmd("grep -rn 'a b' src lib").unwrap().scope, Scope::Project);
+        assert_eq!(
+            cmd("grep -rn 'a b' src @cmd_1").unwrap().scope,
+            Scope::Buffer
+        );
     }
 }
