@@ -9,7 +9,7 @@ log:
 status_since: 2026-12-05
 ---
 
-**What happened or what I chose:** Proposed on 2026-12-05 after a read of the codescout-overseer boundary. The operator has not ruled yet.
+**What happened or what I chose:** Proposed on 2026-12-05 after a read of the codescout-overseer boundary. The operator ruled on 2026-12-06 for this direction (R2, see "Revisit 2026-12-06" below); the overseer side is not built yet.
 - codescout boxes hold every decision and task of a repository. `overseer.db` (tables `decision`, `kv`, `summary`, deviations) holds only operational state: what the overseer saw, when, and what it asked.
 - The overseer's planned step 2, the "decision ledger" (`overseer/docs/boxes/overseer/design/2026-12-03-the-overseer-is-the-operator-s-attention-layer...`), becomes an index: each deviation row links to the codescout decision key it deviates from. It does not copy the decision text or keep its own lifecycle.
 

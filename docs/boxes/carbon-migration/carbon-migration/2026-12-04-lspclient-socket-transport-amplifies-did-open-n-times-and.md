@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: done
 title: LspClient Socket transport resends the whole file on every did_open; the socket cold-start window is by design
+closed: 2026-12-07
 created: 2026-12-04
 entry_kind: bug
 log:
 - '2026-12-04 open created codescout:anonymous'
 - '2026-12-04 edited:title codescout:e3a26c2d-0ae0-44fb-8117-42e084102d9f'
-status_since: 2026-12-04
+- '2026-12-07 open -> done codescout:75840d0b-294c-4395-8871-c0310db04460'
+status_since: 2026-12-07
 ---
 
 **What happened or what I chose:** Read-only audit of `src/lsp/client.rs` (HEAD `19643905b`) found two live Socket/Mux bottlenecks explaining why `overview_uses` and `references` stall against `rust-analyzer` / `kotlin-lsp`:
@@ -23,3 +25,7 @@ status_since: 2026-12-04
 **Progress 2026-12-05:**
 - **Part 2 resolved properly:** `src/lsp/mux/process.rs` now records `init_completed_at` on `MuxState` and sends `init_age_ms` in the connect `init` message; `src/lsp/client.rs` anchors `LspClient::in_cold_start_window` to `mux_init_age + started_at.elapsed()` when present (falling back conservatively to `started_at` for legacy/test peers that omit `init_age_ms`). This eliminates all `11 / 11` wasted `45 s` `references` settle waits on warm muxes and avoids `3 s * N` cold retry sleeps on `-32801` while keeping full cold-server protection when a mux is genuinely cold.
 - **Part 1 measured:** A single `didOpen` of `src/server.rs` (`951 KB`) over the live rust-analyzer Unix socket took `6.0 ms` in a Python probe (implying `~290 ms` across 48 symbols in `overview_uses`, negligible compared to the `23.5–45 s` `references` tail). Leaving Part 1 open at low priority.
+
+## Closed
+
+Part 2 resolved (mux side b0f513d20; client side in 5cf5094b9). Part 1 measured on 2026-12-05: one didOpen of src/server.rs (951 KB) over the live socket took 6.0 ms, about 290 ms across 48 symbols, negligible against the 23.5-45 s references tail. No fix is worth its code; closed by the 2026-12-07 review.

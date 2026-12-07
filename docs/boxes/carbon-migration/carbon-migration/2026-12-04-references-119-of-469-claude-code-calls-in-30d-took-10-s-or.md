@@ -24,3 +24,11 @@ status_since: 2026-12-04
    - Yet in `src/tools/symbol/references.rs:859-864`, warm calls (`!waited`) give the best-effort call-hierarchy cross-check the entire remaining `tool_budget` (up to `55 s`) instead of `CALL_HIERARCHY_BOUND` (`5 s`), even though `call_sites_exceed_refs` fired `0 / 1,086` times across all five clients in 30d.
 
 **Why it matters later:** Two zero-surface fixes directly address the preventable tail without regressing cold-server safety: (1) have `src/lsp/mux/process.rs` send `init_age_ms` in its connect `init` message so `LspClient::in_cold_start_window` reflects the mux server's real age (eliminating wasted `45 s` settle waits on warm muxes and `3 s * N` retry sleeps on `-32801`); (2) apply `CALL_HIERARCHY_BOUND.min(budget_left)` (`5 s`) unconditionally to the best-effort call-hierarchy cross-check in `src/tools/symbol/references.rs`, letting `InFlightRequest` cancel slow `incomingCalls` via `$/cancelRequest` while preserving full cross-check coverage on normal `< 100 ms` symbols.
+
+**Progress 2026-12-07 (review, checked in git and the code):** Both fixes are in HEAD and in the installed binary (built 2026-12-07 11:58).
+- Fix (1): the mux half (`init_age_ms` in the connect `init` message) is `b0f513d20`. The client half (`LspClient::mux_init_age`, the anchored `in_cold_start_window` and its three tests) landed earlier, inside `5cf5094b9`, the `symbol_model` refactor, through the shared index.
+- Fix (2): `CALL_HIERARCHY_BOUND.min(budget_left)` for every cross-check (`src/tools/symbol/references.rs`, `let bound = ...`) and its tests (q) and (q2) in `references_settle_tests.rs` also landed inside `5cf5094b9`. A revert of `5cf5094b9` would remove both fixes with the module move.
+- Not measured yet: `usage.db` holds only 6 `references` calls since 2026-12-06, too few to compare with the `119 / 469` baseline.
+- Not addressed by either fix: the concurrent bursts (`47`, `39.5%`) and the server time of `textDocument/references` itself on common identifiers.
+
+**Close when:** a 30-day window after 2026-12-06 with at least about 100 `claude-code` calls shows the share of calls `>= 10 s`; or the Stage 4b verdict drops code-intel. Use of `references` fell to 1-5 calls a day, so this item has low weight until that verdict.

@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: codescout publishes a versioned read contract for box decisions and timeline; the overseer tests it against the live binary
+closed: 2026-12-07
 created: 2026-12-05
 entry_kind: decision
 log:
 - '2026-12-05 open created codescout:e3a26c2d-0ae0-44fb-8117-42e084102d9f'
-status_since: 2026-12-05
+- '2026-12-07 open -> promoted codescout:75840d0b-294c-4395-8871-c0310db04460'
+status_since: 2026-12-07
 ---
 
 **What happened or what I chose:** Proposed on 2026-12-05, revised the same day by reconnaissance ([[2026-12-05-codescout-overseer-boundary-an-unknown-codescout-tool-asks]], [[2026-12-05-codescout-overseer-boundary-a-live-tools-list-probe-measured]]).
@@ -45,3 +47,7 @@ status_since: 2026-12-05
 **Why it matters later:** It is the first boundary work. It comes before Box v2's `ready --claim`, composite templates and `freeze`.
 
 **Dependency reported 2026-12-06 (by session overseer-bb, verified against source 2026-12-06):** the overseer's rulings design (`overseer:7e44971`, `docs/boxes/overseer/design/2026-12-06-rulings-a-rule-row-closed-as-write-now-or-contradicts.md`) relies on this behaviour: after the derived-index opt-in, `box new` writes the readmes and commits nothing (`src/cli/boxes/new.rs:1080-1149`); until that commit, `add` writes the entry file without committing it (`src/cli/boxes/commit.rs:571-576`, `uncommitted_readme`); after it, `add` commits only its own entry from a private index (`src/cli/boxes/commit.rs:578-615`); and `box decisions --json` reads the working tree directly so it lists an uncommitted entry too (`src/cli/boxes/timeline.rs`). A change to any of these is a contract change for the overseer.
+
+## Closed
+
+**Promoted to:** [[2026-12-07-codescout-publishes-a-versioned-read-contract-for-box]]

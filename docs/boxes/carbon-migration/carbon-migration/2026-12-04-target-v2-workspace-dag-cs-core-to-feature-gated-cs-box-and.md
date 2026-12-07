@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: Target v2 workspace DAG (cs-core to feature-gated cs-box) and Box v2 Trait-Typed Relational Packages
+closed: 2026-12-07
 created: 2026-12-04
 entry_kind: decision
 log:
 - '2026-12-04 open created codescout:anonymous'
-status_since: 2026-12-04
+- '2026-12-07 open -> promoted codescout:75840d0b-294c-4395-8871-c0310db04460'
+status_since: 2026-12-07
 ---
 
 **What happened or what I chose:** Based on the cycle-cut audit of all 644 `.rs` files in `src/` and the census of `docs/boxes/` (7 boxes, 39 collections, 1,563 entries) + `.codescout/derived.db` (216.5 MB), we target a 5-crate acyclic workspace DAG (`cs-core` -> `cs-lsp`/`cs-index` -> `cs-mcp` with `--profile code-intel` + feature-gated `cs-box`) and Box v2:
@@ -25,3 +27,7 @@ status_since: 2026-12-04
 - On hold: `box ready --claim`, composite templates and `freeze` wait until the read contract lands ([[2026-12-05-codescout-publishes-a-versioned-read-contract-for-box]]); the overseer is the first outside reader of box output.
 
 **Why it matters later:** Extracting `cs-core` (`RecoverableError`, `detect_worktree_info`, `TelemetrySink`, markdown heading helpers) immediately makes `ast`, `symbol`, `retrieval`, and `lsp` acyclic, while splitting `src/memory/intent/` and non-box `src/cli/` into feature-gated `cs-box` removes `pulldown-cmark`, `ulid`, `jsonschema`, `serde_yml`, and ~75% of `git2`/`rusqlite` call sites from lean builds.
+
+## Closed
+
+**Promoted to:** [[2026-12-07-box-v2-is-deferred-kind-traits-leaf-and-composite-boxes]]
