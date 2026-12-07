@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'A semantic query that carries a path scope runs an exact scan with one vec0 lookup per row: 58.6 s over 215,618 chunks, warm'
 created: 2026-12-02
 entry_kind: bug
 log:
 - '2026-12-02 open created codescout:26bc9a6e-fbfd-4f34-ad97-824155fd9755'
-status_since: 2026-12-02
+- '2026-12-07 open -> done codescout:932ac8e9-8d09-4045-a04b-882f544e2e6a'
+status_since: 2026-12-07
+closed: 2026-12-07
 anchors:
 - src/retrieval/sqlite_code_store.rs#query_within_path sha256:731ac81cedf6fd77d09fac86456237a4e15aa485df2444d35d5352d0826e1c95
 ---
@@ -37,11 +39,16 @@ The perf line above (`codescout::perf`, run with the binary built from `37876649
 
 ## Fix
 
-Not started. Options: scan `code_vec` sequentially (no per-row lookup) and join the payload only for the best rows; or store `file_path` as a vec0 metadata column so the scope becomes part of the KNN; or document the cost and cap the scope size. A caller can avoid the cost today by not passing `path` and filtering the nearest `k <= 4096` chunks itself (what `transcripts search` does).
+Done 2026-12-07 (no schema change / no reindex required). `query_within_path` now counts the scoped rows via `idx_code_chunk_path` first and chooses the fast exact strategy:
+- 0 scoped rows: returns empty immediately without touching `code_vec`.
+- Small scope (`<= SMALL_SCOPE_POINT_LOOKUP_MAX = 128` rows): keeps the per-row `code_vec` point lookups, which beat a full-table scan for tiny scopes.
+- Large scope (`> 128` rows): shares `knn_query` with unscoped `query`, scaling `initial_k` by `ceil(total / scoped)` (with 4x headroom when filtered/selective) up to `VEC0_K_MAX = 4096` and post-filtering on `path_matches` + exclusions in Rust. Whenever `>= limit` scoped rows survive or `fetched < k`, the result is mathematically exact in ~1 C-level `vec0` KNN pass (same ~0.65 s cost as an unscoped query).
+- If `VEC0_K_MAX` is exhausted with `< limit` hits on a large scope, falls back to `query_within_path_sequential_scan`: one sequential scan of `code_vec` (`SELECT chunk_id, embedding FROM code_vec`) checking a `HashSet` of eligible `chunk_id`s and computing Euclidean L2 in Rust, then hydrating only the winning `limit` rows from `code_chunk` (eliminating N per-row `vec0` point lookups even in the worst case).
 
 ## Tests added
 
-None.
+- `large_scope_past_vec0_ceiling_falls_back_to_sequential_scan` (`src/retrieval/sqlite_code_store.rs`): forces a large scope (`> 128` rows) behind `VEC0_K_MAX + 1` closer chunks outside the scope and verifies exact ranking + path exclusion via the sequential scan fallback.
+- `scoped_strategies_agree_on_ranking_and_scores` (`src/retrieval/sqlite_code_store.rs`): asserts identical `chunk_id` order and L2 scores (`< 1e-5`) across `query_within_path_point_lookup`, `knn_query`, and `query_within_path_sequential_scan`, plus sibling-prefix isolation (`src` vs `src-other`).
 
 ## Resume
 

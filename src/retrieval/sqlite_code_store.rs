@@ -36,13 +36,41 @@ use rusqlite::Connection;
 /// sqlite-vec's own ceiling on `k` in a KNN query (`SQLITE_VEC_VEC0_K_MAX`); a larger `k` is an error.
 // cap-class: NOT_A_CAP — an external engine limit on the neighbour count fetched before the post-filter; the page is still cut at `limit`
 const VEC0_K_MAX: usize = 4096;
-use std::collections::HashMap;
+/// Crossover between per-row `code_vec` point lookups and a full-table `vec0` KNN scan.
+/// Point lookups into `vec0` cost ~270 µs/row; below this count they beat a full KNN scan,
+/// above it KNN (and, if KNN hits `VEC0_K_MAX`, a single sequential scan of `code_vec`) wins.
+// cap-class: NOT_A_CAP — query-planner crossover between two exact scoring strategies; neither drops results
+const SMALL_SCOPE_POINT_LOOKUP_MAX: usize = 128;
+
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// Score only eligible rows. The ordinary vec0 KNN has a global k ceiling,
-/// which can return zero for a small path even if that path contains matches.
-fn query_within_path(
+fn path_matches(file_path: &str, scope_path: &str) -> bool {
+    file_path == scope_path
+        || file_path
+            .strip_prefix(scope_path)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Euclidean L2 distance between a `vec0` little-endian `f32` blob and `query`,
+/// matching `sqlite-vec`'s `vec_distance_L2`.
+fn l2_distance_blob(blob: &[u8], query: &[f32]) -> Option<f32> {
+    if blob.len() != query.len().checked_mul(4)? {
+        return None;
+    }
+    let mut sum = 0.0_f64;
+    for (&bytes, &q) in blob.as_chunks::<4>().0.iter().zip(query.iter()) {
+        let v = f32::from_le_bytes(bytes);
+        let d = (v as f64) - (q as f64);
+        sum += d * d;
+    }
+    Some(sum.sqrt() as f32)
+}
+
+/// Exact point-lookup path for small scopes (`<= SMALL_SCOPE_POINT_LOOKUP_MAX` rows).
+#[allow(clippy::too_many_arguments)]
+fn query_within_path_point_lookup(
     conn: &Connection,
     project_id: &str,
     dense: &[f32],
@@ -50,11 +78,9 @@ fn query_within_path(
     exclude_languages: &[String],
     exclude_paths: &[String],
     path: &str,
+    descendant_start: &str,
+    descendant_end: &str,
 ) -> Result<Vec<Hit>> {
-    // '0' follows '/' in ASCII, so this range is precisely the "path/" prefix.
-    // Two disjoint index lookups let SQLite use file_path in both index scans.
-    let descendant_start = format!("{path}/");
-    let descendant_end = format!("{path}0");
     let mut stmt = conn.prepare(
         "WITH scoped AS (
              SELECT * FROM code_chunk WHERE project_id = ?2 AND file_path = ?3
@@ -94,6 +120,247 @@ fn query_within_path(
         },
     )?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// Exact single-pass sequential scan of `code_vec` for a scoped query whose matches
+/// fell past `VEC0_K_MAX` in the global KNN. Avoids N per-row `vec0` point lookups.
+#[allow(clippy::too_many_arguments)]
+fn query_within_path_sequential_scan(
+    conn: &Connection,
+    project_id: &str,
+    dense: &[f32],
+    limit: usize,
+    exclude_languages: &[String],
+    exclude_paths: &[String],
+    path: &str,
+    descendant_start: &str,
+    descendant_end: &str,
+) -> Result<Vec<Hit>> {
+    let mut id_stmt = conn.prepare(
+        "SELECT chunk_id, language, file_path FROM code_chunk
+          WHERE project_id = ?1 AND file_path = ?2
+         UNION ALL
+         SELECT chunk_id, language, file_path FROM code_chunk
+          WHERE project_id = ?1 AND file_path >= ?3 AND file_path < ?4",
+    )?;
+    let mut eligible: HashSet<String> = HashSet::new();
+    let id_rows = id_stmt.query_map(
+        rusqlite::params![project_id, path, descendant_start, descendant_end],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        },
+    )?;
+    for row in id_rows {
+        let (chunk_id, lang, file_path) = row?;
+        if !exclude_languages.contains(&lang) && !exclude_paths.contains(&file_path) {
+            eligible.insert(chunk_id);
+        }
+    }
+    if eligible.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut vec_stmt = conn.prepare("SELECT chunk_id, embedding FROM code_vec")?;
+    let mut scored: Vec<(f32, String)> = Vec::with_capacity(eligible.len().min(limit * 4));
+    let mut rows = vec_stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let chunk_id = row.get_ref(0)?.as_str()?;
+        if !eligible.contains(chunk_id) {
+            continue;
+        }
+        let blob = row.get_ref(1)?.as_blob()?;
+        if let Some(dist) = l2_distance_blob(blob, dense) {
+            scored.push((dist, chunk_id.to_owned()));
+        }
+    }
+    scored.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    scored.truncate(limit);
+
+    let mut hydrate = conn.prepare(
+        "SELECT chunk_id, file_path, start_line, end_line, content
+           FROM code_chunk
+          WHERE chunk_id = ?1",
+    )?;
+    let mut hits = Vec::with_capacity(scored.len());
+    for (distance, chunk_id) in scored {
+        if let Ok(hit) = hydrate.query_row(rusqlite::params![chunk_id], |row| {
+            Ok(Hit {
+                chunk_id: row.get(0)?,
+                file_path: row.get(1)?,
+                start_line: row.get(2)?,
+                end_line: row.get(3)?,
+                content: row.get(4)?,
+                score: 1.0 / (1.0 + distance),
+                rerank_score: None,
+            })
+        }) {
+            hits.push(hit);
+        }
+    }
+    Ok(hits)
+}
+
+/// Score only rows under `path`, choosing the fast exact strategy for the scope size:
+/// - 0 scoped rows → empty immediately;
+/// - small scope (`<= SMALL_SCOPE_POINT_LOOKUP_MAX`) → per-row `vec0` point lookups;
+/// - large scope → `vec0` KNN (selectivity-scaled `k`, doubling up to `VEC0_K_MAX`), which
+///   is mathematically exact whenever `>= limit` scoped rows survive or `fetched < k`;
+///   if `VEC0_K_MAX` is exhausted with `< limit` hits, fall back to a single sequential scan
+///   of `code_vec` rather than N point lookups.
+fn query_within_path(
+    conn: &Connection,
+    project_id: &str,
+    dense: &[f32],
+    limit: usize,
+    exclude_languages: &[String],
+    exclude_paths: &[String],
+    path: &str,
+) -> Result<Vec<Hit>> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    // '0' follows '/' in ASCII, so this range is precisely the "path/" prefix.
+    // Two disjoint index lookups let SQLite use idx_code_chunk_path in both scans.
+    let descendant_start = format!("{path}/");
+    let descendant_end = format!("{path}0");
+    let scoped_count: usize = conn.query_row(
+        "SELECT
+             (SELECT count(*) FROM code_chunk WHERE project_id = ?1 AND file_path = ?2)
+           + (SELECT count(*) FROM code_chunk WHERE project_id = ?1 AND file_path >= ?3 AND file_path < ?4)",
+        rusqlite::params![project_id, path, descendant_start, descendant_end],
+        |r| r.get::<_, i64>(0),
+    )? as usize;
+    if scoped_count == 0 {
+        return Ok(Vec::new());
+    }
+    if scoped_count <= SMALL_SCOPE_POINT_LOOKUP_MAX {
+        return query_within_path_point_lookup(
+            conn,
+            project_id,
+            dense,
+            limit,
+            exclude_languages,
+            exclude_paths,
+            path,
+            &descendant_start,
+            &descendant_end,
+        );
+    }
+
+    let total_count: usize = conn.query_row(
+        "SELECT count(*) FROM code_chunk WHERE project_id = ?1",
+        rusqlite::params![project_id],
+        |r| r.get::<_, i64>(0),
+    )? as usize;
+    let ratio = total_count.saturating_add(scoped_count - 1) / scoped_count;
+    let headroom = if exclude_languages.is_empty() && exclude_paths.is_empty() && ratio == 1 {
+        1
+    } else {
+        4
+    };
+    let initial_k = limit
+        .saturating_mul(ratio)
+        .saturating_mul(headroom)
+        .clamp(1, VEC0_K_MAX);
+
+    if let Some(hits) = knn_query(
+        conn,
+        project_id,
+        dense,
+        limit,
+        initial_k,
+        exclude_languages,
+        exclude_paths,
+        Some(path),
+    )? {
+        return Ok(hits);
+    }
+
+    query_within_path_sequential_scan(
+        conn,
+        project_id,
+        dense,
+        limit,
+        exclude_languages,
+        exclude_paths,
+        path,
+        &descendant_start,
+        &descendant_end,
+    )
+}
+
+/// Run the `vec0` KNN loop, post-filtering by exclusions and optional `path`.
+/// Returns `Some(hits)` when the result is guaranteed complete (`kept.len() >= limit`
+/// or `fetched < k`), or `None` if `k` hit `VEC0_K_MAX` with fewer than `limit` hits
+/// (only returned as `None` when `path` is `Some`, so the caller can fall back to an
+/// exact sequential scan; when `path` is `None`, returns `Some(kept)` at the ceiling).
+#[allow(clippy::too_many_arguments)]
+fn knn_query(
+    conn: &Connection,
+    project_id: &str,
+    dense: &[f32],
+    limit: usize,
+    initial_k: usize,
+    exclude_languages: &[String],
+    exclude_paths: &[String],
+    path: Option<&str>,
+) -> Result<Option<Vec<Hit>>> {
+    let mut stmt = conn.prepare(
+        "SELECT v.distance, c.chunk_id, c.file_path, c.language, c.start_line, c.end_line, c.content
+           FROM code_vec v JOIN code_chunk c ON c.chunk_id = v.chunk_id
+          WHERE v.embedding MATCH vec_f32(?1) AND k = ?3 AND c.project_id = ?2
+          ORDER BY v.distance",
+    )?;
+    let mut k = initial_k.clamp(1, VEC0_K_MAX);
+    loop {
+        let rows = stmt
+            .query_map(
+                rusqlite::params![dense_blob(dense), project_id, k as i64],
+                |row| {
+                    let distance: f64 = row.get(0)?;
+                    Ok((
+                        distance,
+                        Hit {
+                            chunk_id: row.get(1)?,
+                            file_path: row.get(2)?,
+                            start_line: row.get(4)?,
+                            end_line: row.get(5)?,
+                            content: row.get(6)?,
+                            score: 1.0 / (1.0 + distance as f32),
+                            rerank_score: None,
+                        },
+                        row.get::<_, String>(3)?, // language
+                    ))
+                },
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let fetched = rows.len();
+        let mut kept: Vec<Hit> = rows
+            .into_iter()
+            .filter(|(_, hit, lang)| {
+                path.is_none_or(|p| path_matches(&hit.file_path, p))
+                    && !exclude_languages.contains(lang)
+                    && !exclude_paths.contains(&hit.file_path)
+            })
+            .map(|(_, hit, _)| hit)
+            .collect();
+        if kept.len() >= limit || fetched < k {
+            kept.truncate(limit);
+            return Ok(Some(kept));
+        }
+        if k >= VEC0_K_MAX {
+            if path.is_some() {
+                return Ok(None);
+            }
+            kept.truncate(limit);
+            return Ok(Some(kept));
+        }
+        k = k.saturating_mul(2).clamp(1, VEC0_K_MAX);
+    }
 }
 
 pub struct SqliteVecCodeStore {
@@ -344,59 +611,28 @@ impl CodeVectorStore for SqliteVecCodeStore {
         // table, so neither exclusion can be pushed into the KNN (the server stack
         // pre-filters both inside the search). vec0 returns exactly `k` nearest by
         // distance, so when the post-filter leaves fewer than `limit` rows and vec0
-        // returned a full `k`, more rows may exist: double `k` and ask again. The
-        // loop ends when `limit` rows survive or vec0 returns fewer than `k` (the
-        // project has nothing more). Exact parity would require storing language
-        // and file_path as vec0 metadata columns.
-        let mut stmt = conn.prepare(
-            "SELECT v.distance, c.chunk_id, c.file_path, c.language, c.start_line, c.end_line, c.content
-                 FROM code_vec v JOIN code_chunk c ON c.chunk_id = v.chunk_id
-                WHERE v.embedding MATCH vec_f32(?1) AND k = ?3 AND c.project_id = ?2
-                ORDER BY v.distance",
-        )?;
+        // returned a full `k`, more rows may exist: double `k` and ask again.
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
         // Exclusions usually need headroom: start at 4x, as the fixed version did.
-        let mut k = if exclude_languages.is_empty() && exclude_paths.is_empty() {
+        let initial_k = if exclude_languages.is_empty() && exclude_paths.is_empty() {
             limit
         } else {
             limit.saturating_mul(4)
         }
         .min(VEC0_K_MAX);
-        loop {
-            let rows = stmt
-                .query_map(
-                    rusqlite::params![dense_blob(dense), project_id, k as i64],
-                    |row| {
-                        let distance: f64 = row.get(0)?;
-                        Ok((
-                            distance,
-                            Hit {
-                                chunk_id: row.get(1)?,
-                                file_path: row.get(2)?,
-                                start_line: row.get(4)?,
-                                end_line: row.get(5)?,
-                                content: row.get(6)?,
-                                score: 1.0 / (1.0 + distance as f32),
-                                rerank_score: None,
-                            },
-                            row.get::<_, String>(3)?, // language
-                        ))
-                    },
-                )?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            let fetched = rows.len();
-            let mut kept: Vec<Hit> = rows
-                .into_iter()
-                .filter(|(_, hit, lang)| {
-                    !exclude_languages.contains(lang) && !exclude_paths.contains(&hit.file_path)
-                })
-                .map(|(_, hit, _)| hit)
-                .collect();
-            if kept.len() >= limit || fetched < k || k >= VEC0_K_MAX {
-                kept.truncate(limit);
-                return Ok(kept);
-            }
-            k = k.saturating_mul(2).clamp(1, VEC0_K_MAX);
-        }
+        Ok(knn_query(
+            &conn,
+            project_id,
+            dense,
+            limit,
+            initial_k,
+            exclude_languages,
+            exclude_paths,
+            None,
+        )?
+        .unwrap_or_default())
     }
 
     async fn project_index_stats(
@@ -1038,6 +1274,132 @@ mod tests {
             .unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].file_path, "buddy/inside.rs");
+    }
+
+    /// When a scope has more than `SMALL_SCOPE_POINT_LOOKUP_MAX` rows and all of them
+    /// sit past `VEC0_K_MAX` in the global KNN, `query_within_path` falls back to a single
+    /// sequential scan of `code_vec` (instead of N point lookups) and still returns the
+    /// exact nearest chunk inside the scope.
+    #[tokio::test]
+    async fn large_scope_past_vec0_ceiling_falls_back_to_sequential_scan() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = SqliteVecCodeStore::at(tmp.path().to_path_buf());
+        let mut chunks: Vec<_> = (0..=VEC0_K_MAX)
+            .map(|i| {
+                let file = format!("other/{i}.rs");
+                (
+                    payload(&file, "proj", &file, "rust", "h"),
+                    embed(vec![1.0, 0.0]),
+                )
+            })
+            .collect();
+        // More than SMALL_SCOPE_POINT_LOOKUP_MAX rows inside "target/", all farther
+        // than "other/" from [1.0, 0.0]. Index 0 is closest within "target/".
+        let scoped_n = SMALL_SCOPE_POINT_LOOKUP_MAX + 20;
+        for i in 0..scoped_n {
+            let file = format!("target/{i}.rs");
+            let x = 0.5 - (i as f32) * 0.001;
+            let y = 1.0 + (i as f32) * 0.001;
+            chunks.push((
+                payload(&file, "proj", &file, "rust", "h"),
+                embed(vec![x, y]),
+            ));
+        }
+        store.upsert_chunks("c", &chunks).await.unwrap();
+
+        let hits = store
+            .query(
+                "c",
+                "proj",
+                &[1.0, 0.0],
+                &empty_sparse(),
+                2,
+                3.0,
+                true,
+                &[],
+                &["target/0.rs".to_string()],
+                Some("target"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].file_path, "target/1.rs");
+        assert_eq!(hits[1].file_path, "target/2.rs");
+    }
+
+    /// All three exact strategies (point lookup, KNN, sequential scan) must agree on
+    /// ranking and scores on the same dataset.
+    #[tokio::test]
+    async fn scoped_strategies_agree_on_ranking_and_scores() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = SqliteVecCodeStore::at(tmp.path().to_path_buf());
+        let mut chunks = Vec::new();
+        for i in 0..(SMALL_SCOPE_POINT_LOOKUP_MAX + 10) {
+            let file = format!("src/{i}.rs");
+            let off = 0.002 * i as f32;
+            chunks.push((
+                payload(&file, "proj", &file, "rust", "h"),
+                embed(vec![1.0 - off, off, 0.25]),
+            ));
+        }
+        // Sibling prefix must never match `src`.
+        chunks.push((
+            payload("src-other/0.rs", "proj", "src-other/0.rs", "rust", "h"),
+            embed(vec![1.0, 0.0, 0.25]),
+        ));
+        store.upsert_chunks("c", &chunks).await.unwrap();
+
+        let query_vec = [1.0_f32, 0.0, 0.25];
+        let conn = store.conn_for("proj").unwrap();
+        let conn = conn.lock();
+        let pt = query_within_path_point_lookup(
+            &conn,
+            "proj",
+            &query_vec,
+            5,
+            &[],
+            &[],
+            "src",
+            "src/",
+            "src0",
+        )
+        .unwrap();
+        let seq = query_within_path_sequential_scan(
+            &conn,
+            "proj",
+            &query_vec,
+            5,
+            &[],
+            &[],
+            "src",
+            "src/",
+            "src0",
+        )
+        .unwrap();
+        let knn = knn_query(&conn, "proj", &query_vec, 5, 20, &[], &[], Some("src"))
+            .unwrap()
+            .expect("KNN should satisfy limit=5 on src/");
+
+        assert_eq!(pt.len(), 5);
+        for (a, b) in pt.iter().zip(seq.iter()) {
+            assert_eq!(a.chunk_id, b.chunk_id);
+            assert!(
+                (a.score - b.score).abs() < 1e-5,
+                "point={} seq={}",
+                a.score,
+                b.score
+            );
+        }
+        for (a, b) in pt.iter().zip(knn.iter()) {
+            assert_eq!(a.chunk_id, b.chunk_id);
+            assert!(
+                (a.score - b.score).abs() < 1e-5,
+                "point={} knn={}",
+                a.score,
+                b.score
+            );
+        }
+        assert!(knn.iter().all(|h| h.file_path.starts_with("src/")));
     }
 
     #[tokio::test]
