@@ -120,9 +120,6 @@ Verdict   { score: f32, vetoed: bool, signals: Vec<&'static str>, query: Option<
 `egrep` and several `-e` patterns (joined with `|`); false for plain `grep` (BRE, where a bare `|` is a literal)
 and under `-F`/`fgrep`.
 
-```
-```
-
 - **Signals** (each named and weighted; weights and threshold come out of the simulation): an alternation of plain
   words; several plain words with `-i`; a plain multi-word phrase; a zero-hit or a very large hit result.
   A "repeat of related words in the same session" signal is not in v1: it needs session state that `ToolContext`
@@ -180,7 +177,7 @@ One row per detector decision on both paths, fired or not, also when the switch 
 | `source` | `mcp_grep`, `run_command` (a replay writes JSONL, never this table) |
 | session ids | not copied: `tool_call_id` joins to the `tool_calls` row, which holds `cc_session_id`, `agent_id`, `tool_use_id` |
 | `detector_version` | `DETECTOR_VERSION` |
-| `pattern`, `query`, `scope` | the grep pattern; the derived query (NULL when not fired); the scope kind |
+| `pattern`, `query`, `scope` | the grep pattern; the derived query (NULL unless fired or a search ran); the scope kind |
 | `score`, `fired`, `signals_json`, `reason` | the verdict |
 | `grep_hit_lines`, `grep_hit_files`, `grep_files_json` | the grep's own result (files capped, my call: 50) |
 | `outcome`, `error` | `not_concept`, `off`, `withheld`, `busy`, `attached`, `no_hits`, `timeout`, `search_error`; `withheld`: the server does not serve `search_by_description`; `busy`: two earlier searches still run, none was made; the error text of a `search_error` (it tells a missing index from an embedder failure) |
