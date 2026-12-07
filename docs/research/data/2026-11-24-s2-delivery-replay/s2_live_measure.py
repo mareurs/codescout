@@ -8,7 +8,8 @@ named by its collection's address `<box>/<collection>`; a delivery key from a bi
 predates the box layout (`anchored:<collection>/<key>`) is read as that address when exactly
 one box holds the collection.
 
-Only the rows of a binary that has the engine count: the history of `codescout_sha` holds
+Only the rows of a binary that has the engine count: the history of `codescout_sha`, read in the
+codescout clone that holds this script (so <repo root> may be another repository), holds
 5d471e3cb (`git merge-base --is-ancestor`) or, because the branch is rebased, a commit with its
 patch-id 7cf5d66149d0. A dirty build (`codescout_dirty` set) counts too: the shared checkout always
 holds a peer's uncommitted files, so a rule that left every dirty build out counted 8 deliveries
@@ -224,7 +225,9 @@ def main():
     if not has_rows:
         print(f"no tool calls in {path}")
         return 0
-    binaries = Binaries(root, allow, clean_only)
+    # A row's codescout_sha is a commit of codescout, not of the measured repository: check it in the
+    # codescout clone that holds this script, so another repository can be measured.
+    binaries = Binaries(pathlib.Path(__file__).resolve().parent, allow, clean_only)
     # The roots of this repository: the checkout and its linked worktrees. The engine reads the box
     # files of the call's own root, so a row is judged against the entries of that root.
     listed = git(root, "worktree", "list", "--porcelain").stdout.decode().splitlines()
