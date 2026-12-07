@@ -53,7 +53,13 @@ pub(crate) fn infer_shape(v: &Value) -> Shape {
                 return Shape::EventList;
             }
         }
-        if obj.contains_key("items") && obj.contains_key("total") {
+        // `doc(action="find")` answers `{count, items, scope, hints, index?}` (find.rs builds the
+        // one response for the keyword and the semantic path). `scope` is what tells it apart from
+        // an empty event list, which is `{items, count, truncated}`.
+        if obj.get("items").is_some_and(Value::is_array)
+            && obj.contains_key("count")
+            && obj.get("scope").is_some_and(Value::is_object)
+        {
             return Shape::FindResult;
         }
         if obj.contains_key("nodes") && obj.contains_key("edges") {
@@ -151,21 +157,23 @@ fn write_find_table<W: Write>(value: &Value, _no_color: bool, w: &mut W) -> Resu
     }
     // Compute column widths from the data so each row aligns. The first column names the document:
     // its `id`, or its `key` where the derived path leaves `id` out (E4c-2).
-    let mut widths = [8usize, 7, 7, 40]; // id, kind, status, title (rel_path follows wrapped)
+    // Widths count chars, as `{:<w$}` pads by chars: a title with `—` or diacritics aligns and is
+    // cut on a char boundary.
+    let mut widths = [8usize, 7, 7, 40]; // id/key, kind, status, title (rel_path follows wrapped)
     for it in items {
         let id = reference_of(it).unwrap_or_default();
         let kind = it.get("kind").and_then(|v| v.as_str()).unwrap_or("");
         let status = it.get("status").and_then(|v| v.as_str()).unwrap_or("");
         let title = it.get("title").and_then(|v| v.as_str()).unwrap_or("");
-        widths[0] = widths[0].max(id.len());
-        widths[1] = widths[1].max(kind.len());
-        widths[2] = widths[2].max(status.len());
-        widths[3] = widths[3].max(title.len()).min(60);
+        widths[0] = widths[0].max(id.chars().count());
+        widths[1] = widths[1].max(kind.chars().count());
+        widths[2] = widths[2].max(status.chars().count());
+        widths[3] = widths[3].max(title.chars().count()).min(60);
     }
     writeln!(
         w,
         "{:<w0$}  {:<w1$}  {:<w2$}  {:<w3$}  rel_path",
-        "id",
+        "id/key",
         "kind",
         "status",
         "title",
@@ -180,8 +188,9 @@ fn write_find_table<W: Write>(value: &Value, _no_color: bool, w: &mut W) -> Resu
         let status = it.get("status").and_then(|v| v.as_str()).unwrap_or("");
         let title = it.get("title").and_then(|v| v.as_str()).unwrap_or("");
         let rel_path = it.get("rel_path").and_then(|v| v.as_str()).unwrap_or("");
-        let title_trunc = if title.len() > widths[3] {
-            format!("{}…", &title[..widths[3].saturating_sub(1)])
+        let title_trunc = if title.chars().count() > widths[3] {
+            let head: String = title.chars().take(widths[3].saturating_sub(1)).collect();
+            format!("{head}…")
         } else {
             title.to_string()
         };
@@ -199,13 +208,26 @@ fn write_find_table<W: Write>(value: &Value, _no_color: bool, w: &mut W) -> Resu
             w3 = widths[3]
         )?;
     }
-    if let Some(total) = value.get("total").and_then(|v| v.as_u64()) {
-        if (total as usize) > items.len() {
+    // `find` names the rows past this page in `hints.more_in_scope` (absent when there are none).
+    // It counts past `offset + count`, so it is not a total.
+    let more = value
+        .pointer("/hints/more_in_scope")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    if more > 0 {
+        writeln!(
+            w,
+            "\n{more} more match — narrow with --kind / --tag / --filter, or paginate with --offset."
+        )?;
+    }
+    // A semantic page over a store that lacks vectors for some chunks is not the whole answer.
+    if let Some(cov) = value.get("semantic_coverage") {
+        let embedded = cov.get("embedded").and_then(Value::as_u64).unwrap_or(0);
+        let chunks = cov.get("chunks").and_then(Value::as_u64).unwrap_or(0);
+        if embedded < chunks {
             writeln!(
                 w,
-                "\nShowing {} of {} — narrow with --kind / --tag / --filter, or paginate with --offset.",
-                items.len(),
-                total
+                "semantic coverage: {embedded} of {chunks} chunks embedded — this page may be incomplete."
             )?;
         }
     }
@@ -541,7 +563,7 @@ mod tests {
     // A `find` table names each row by its `id`, else its `key`.
     #[test]
     fn the_human_find_table_names_a_row_without_id_by_its_key() {
-        let find = json!({"total": 2, "items": [
+        let find = json!({"count": 2, "scope": {"applied": "project"}, "items": [
             {"kind": "spec", "status": "draft", "title": "A", "key": "a-thing", "rel_path": "docs/a.md"},
             {"id": "0123456789abcdef", "kind": "spec", "status": "draft", "title": "B",
              "key": null, "rel_path": "docs/B.md"},
@@ -696,10 +718,39 @@ mod tests {
         assert!(s.contains("ok"), "expected 'ok' in output; got: {s}");
     }
 
+    // The shape `doc(action="find")` answers: `{count, items, scope, hints}`, with no top-level
+    // `total` (the human table was unreachable while `infer_shape` looked for one). An empty event
+    // list (`{items, count, truncated}`) has no `scope` and is not a find result.
     #[test]
     fn infer_shape_recognises_find_result() {
-        let v = json!({"items": [{"id":"a"}], "total": 1});
+        let v = json!({"count": 1, "items": [{"key": "a"}], "scope": {"applied": "project"}, "hints": {}});
         assert!(matches!(infer_shape(&v), Shape::FindResult));
+        let empty_events = json!({"items": [], "count": 0, "truncated": false});
+        assert!(!matches!(infer_shape(&empty_events), Shape::FindResult));
+        let old = json!({"items": [{"id": "a"}], "total": 1});
+        assert!(matches!(infer_shape(&old), Shape::Unknown));
+    }
+
+    // Past this page `find` names the rest in `hints.more_in_scope`; the footer counts from it. A
+    // title longer than the column is cut on a char boundary (a byte cut panicked on `—`).
+    #[test]
+    fn the_human_find_table_counts_the_rest_from_more_in_scope_and_cuts_titles_by_char() {
+        // 70 two-byte chars: byte 59 falls inside one.
+        let long = "ă".repeat(70);
+        let v = json!({
+            "count": 1,
+            "items": [{"key": "a", "kind": "bug", "status": "open", "title": long, "rel_path": "docs/a.md"}],
+            "scope": {"applied": "project"},
+            "hints": {"more_in_scope": 4},
+        });
+        let s = human(&v);
+        assert!(s.contains("\n4 more match"), "{s}");
+        assert!(s.contains(&format!("{}…", "ă".repeat(59))), "{s}");
+        let last = json!({"count": 1, "items": [{"key": "a"}], "scope": {}, "hints": {}});
+        assert!(
+            !human(&last).contains("more match"),
+            "no footer on the last page"
+        );
     }
 
     #[test]
@@ -780,7 +831,9 @@ mod tests {
                 {"id":"abcd1234","kind":"tracker","status":"active","title":"Ship Feature X","rel_path":"docs/trackers/x.md"},
                 {"id":"bbbb5678","kind":"spec","status":"draft","title":"Design Y","rel_path":"docs/specs/y.md"}
             ],
-            "total": 2
+            "count": 2,
+            "scope": {"applied": "project"},
+            "hints": {}
         });
         let mut buf = Vec::new();
         write_value(

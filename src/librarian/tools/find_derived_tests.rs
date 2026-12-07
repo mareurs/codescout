@@ -186,6 +186,36 @@ async fn committed_documents_are_listed_with_their_keys() {
     );
 }
 
+/// The CLI's human view of a real `find` answer is the table, not the JSON: `infer_shape` once
+/// looked for a top-level `total` that `find` never sends, so `codescout doc find` on a terminal
+/// printed JSON. The footer counts the rest from `hints.more_in_scope`.
+#[tokio::test]
+async fn the_cli_renders_a_real_find_answer_as_the_table() {
+    let notes = md("note", "open", "Notes", "");
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN), ("docs/notes.md", &notes)]);
+    let ctx = derived_ctx(plain(&root));
+
+    let v = found(&ctx, json!({"limit": 1})).await;
+    let mut buf = Vec::new();
+    crate::cli::format::write_value(
+        &v,
+        &crate::cli::format::OutputOpts {
+            json: false,
+            no_color: true,
+        },
+        &mut buf,
+    )
+    .unwrap();
+    let s = String::from_utf8(buf).unwrap();
+    let header = s.lines().next().unwrap_or_default();
+    assert!(
+        header.starts_with("id/key") && header.ends_with("rel_path"),
+        "the table header, not JSON: {s}"
+    );
+    assert!(!s.contains("\"items\""), "{s}");
+    assert!(s.contains("\n1 more match"), "{s}");
+}
+
 /// E4c1-R4: every derived item shows `key` and the git-root-relative `rel_path`, whichever
 /// directory of the checkout the session is in.
 // mutation: `put` skips `rel_path`; `rel_path` is relative to the session's project directory.

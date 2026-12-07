@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: done
 title: the human `codescout doc find` table is unreachable, because `infer_shape` needs a top-level `total` and `find` returns `count`
 created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 open created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
+- '2026-12-07 open -> done codescout:932ac8e9-8d09-4045-a04b-882f544e2e6a'
 severity: low
-status_since: 2026-12-01
+status_since: 2026-12-07
+closed: 2026-12-07
 ---
 
 ## Summary
@@ -39,10 +41,11 @@ The command and output are in Root cause. The tests that reach the branch build 
 1. **Hypothesis:** the CLI unwraps or renames the answer before printing. **Test:** read `run_find` in `src/cli/doc.rs`. **Verdict:** rejected; it prints the value `via_artifact` returned.
 
 ## Fix
-Not started. Make `infer_shape` recognise the find answer by what it has (`items` and `count`, after the stale-list and event-list checks that already come first), and make `write_find_table` read the truncation from `count` and the `catalog` block, or stop promising a table. A test must then build its input from a real `find` answer, not by hand. The decision whether a human table is wanted is the operator's.
+Done 2026-12-07 (operator chose the table). `infer_shape` recognises a find answer by `items` (an array), `count` and a `scope` object, after the event-list check; `scope` keeps an empty event list (`{items, count, truncated}`) out. `write_find_table` counts the rest from `hints.more_in_scope` ("N more match"; it counts past `offset + count`, so it is not a total), prints a partial `semantic_coverage` line, sizes and cuts columns by chars (a byte cut of the title panicked on a multi-byte char), and heads the first column `id/key`. Original plan: Make `infer_shape` recognise the find answer by what it has (`items` and `count`, after the stale-list and event-list checks that already come first), and make `write_find_table` read the truncation from `count` and the `catalog` block, or stop promising a table. A test must then build its input from a real `find` answer, not by hand. The decision whether a human table is wanted is the operator's.
 
 ## Tests added
-None. A regression test would feed `write_value` the `find` answer of a real call (or the exact shape above) and expect the table.
+- `the_cli_renders_a_real_find_answer_as_the_table` (`src/librarian/tools/find_derived_tests.rs`): a real `doc(find)` on an opted-in temp checkout, `limit: 1` of 2, rendered by `write_value` without `--json`: table header, no JSON, `1 more match`.
+- `infer_shape_recognises_find_result` (rebuilt on the real keys; `{items, total}` is now `Unknown`, an empty event list is not a find result) and `the_human_find_table_counts_the_rest_from_more_in_scope_and_cuts_titles_by_char` (`src/cli/format.rs`).
 
 ## Workarounds
 Use `--json`, which prints the answer in full and is what every script should read (`find --json` returns `{items, count, scope, hints, catalog?}`).
