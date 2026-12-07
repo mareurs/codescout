@@ -65,23 +65,21 @@ impl CommonOpts {
     }
 }
 
-/// Build the librarian-mcp `ToolContext`. Honors `--project` by setting
-/// `LIBRARIAN_CWD` before delegating to the shared bootstrap.
+/// Build the librarian-mcp `ToolContext`. Honors `--project` by overriding
+/// `LibrarianEnv::cwd` on the local struct before delegating to the shared
+/// bootstrap — never mutating `LIBRARIAN_CWD` in the process environment, so
+/// concurrent in-process callers (such as parallel tests) cannot race on it.
 ///
 /// The CLI is a one-shot process (unlike the long-running MCP server, which
 /// threads its single shared `LspManager` into `try_build_runtime`) — there
 /// is no pre-existing shared instance to reuse here, so this constructs its
 /// own, mirroring `CodeScoutServer::new`'s own default-path construction.
-///
-/// Thread-safety: `std::env::set_var` is not safe in the presence of other
-/// threads. The codescout binary runs one command per process, so the racy
-/// window does not exist in practice. If a future refactor moves CLI dispatch
-/// into a long-running context (e.g. a REPL), this must change.
 pub async fn open_ctx(opts: &CommonOpts) -> Result<crate::librarian::tools::ToolContext> {
+    let mut env = crate::librarian::LibrarianEnv::from_env();
     if let Some(p) = opts.project.as_ref() {
-        std::env::set_var("LIBRARIAN_CWD", p);
+        env.cwd = Some(p.clone());
     }
-    open_ctx_with(&crate::librarian::LibrarianEnv::from_env()).await
+    open_ctx_with(&env).await
 }
 
 /// The CLI's context for `env`: the shared bootstrap's, as the MCP server builds it, so the CLI
@@ -212,6 +210,51 @@ mod tests {
             cli.tool_timeout_secs,
             crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
             "the CLI keeps the default tool timeout"
+        );
+    }
+
+    /// `open_ctx` passes `--project` via `LibrarianEnv::cwd` rather than `std::env::set_var` on
+    /// `LIBRARIAN_CWD`, so concurrent in-process callers resolve their own checkouts without
+    /// racing or mutating the process environment.
+    #[tokio::test]
+    async fn open_ctx_passes_project_as_value_without_mutating_process_env() {
+        use crate::librarian::derived::guard::IGNORE_LINE;
+        use crate::librarian::derived::testkit::committed_checkout;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        let root_a = base.join("checkout-a");
+        let root_b = base.join("checkout-b");
+        let ignore = format!("{IGNORE_LINE}\n");
+        committed_checkout(&root_a, &[(".gitignore", &ignore), ("docs/a.md", "# A\n")]);
+        committed_checkout(&root_b, &[(".gitignore", &ignore), ("docs/b.md", "# B\n")]);
+
+        let before = std::env::var_os("LIBRARIAN_CWD");
+        let opts_a = CommonOpts {
+            project: Some(root_a.clone()),
+            json: false,
+            no_color: true,
+        };
+        let opts_b = CommonOpts {
+            project: Some(root_b.clone()),
+            json: false,
+            no_color: true,
+        };
+        let (ctx_a, ctx_b) = tokio::join!(open_ctx(&opts_a), open_ctx(&opts_b));
+        let ctx_a = ctx_a.unwrap();
+        let ctx_b = ctx_b.unwrap();
+        assert_eq!(
+            ctx_a.current_project.as_deref().map(|p| p.git_root.clone()),
+            Some(root_a)
+        );
+        assert_eq!(
+            ctx_b.current_project.as_deref().map(|p| p.git_root.clone()),
+            Some(root_b)
+        );
+        assert_eq!(
+            std::env::var_os("LIBRARIAN_CWD"),
+            before,
+            "open_ctx must not mutate LIBRARIAN_CWD in the process environment"
         );
     }
 

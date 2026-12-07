@@ -1402,11 +1402,6 @@ mod tests {
         );
     }
 
-    /// Taken by the tests that file through the real `doc` door: `open_ctx` hands the checkout on
-    /// through the process variable `LIBRARIAN_CWD`, so two of them at once can file into each
-    /// other's checkout (bug 2026-11-29-open-ctx-sets-librarian-cwd-on-the-process-so-two-in-process).
-    static DOOR: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
     /// A ledger `k/k` in the checkout with the entry kinds `kinds`.
     fn ledger(t: &T, kinds: &str) {
         t.checkout.write(
@@ -1420,7 +1415,6 @@ mod tests {
     // mutation: promote without the body, without the last line, or leave the source open.
     #[tokio::test]
     async fn promote_writes_the_full_entry_and_marks_the_source_promoted() {
-        let _door = DOOR.lock().await;
         let t = T::new();
         ledger(&t, "ruling, note");
         t.commit_all();
@@ -1483,7 +1477,6 @@ mod tests {
     // mutation: mark the source promoted before the target answers, or whatever it answers.
     #[tokio::test]
     async fn a_refused_promote_leaves_the_source_byte_identical() {
-        let _door = DOOR.lock().await;
         let t = T::new();
         ledger(&t, "finding");
         t.commit_all();
@@ -1520,7 +1513,6 @@ mod tests {
     #[tokio::test]
     async fn a_promote_whose_target_commit_fails_marks_the_source_and_says_the_target_is_filed() {
         use std::os::unix::fs::PermissionsExt as _;
-        let _door = DOOR.lock().await;
         let t = T::new();
         t.checkout.write(
             "docs/boxes/k/k/readme.md",

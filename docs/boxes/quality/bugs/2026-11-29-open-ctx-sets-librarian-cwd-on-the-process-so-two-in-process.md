@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: open
+status: done
 title: open_ctx sets LIBRARIAN_CWD on the process, so two in-process callers of the doc door race and one writes into the other's checkout
 anchors:
 - src/cli/mod.rs#open_ctx sha256:25c45aa1c45b4affc7a67e13f8d98c4ae5c82004a6e487671c56b55d5466c378
@@ -8,7 +8,9 @@ created: 2026-11-29
 entry_kind: bug
 log:
 - '2026-11-29 open created codescout:b6c335ee-fe22-46c4-988b-3d13ea5b4cdd'
-status_since: 2026-11-29
+- '2026-12-07 open -> done codescout:932ac8e9-8d09-4045-a04b-882f544e2e6a'
+status_since: 2026-12-07
+closed: 2026-12-07
 ---
 
 **Summary:** `crate::cli::open_ctx` (`src/cli/mod.rs:79`) passes `--project` on by `std::env::set_var("LIBRARIAN_CWD", p)`, then reads it back through `LibrarianEnv::from_env()`. In one process, two concurrent callers of `write::context_of` (every core write: `add`, `promote`, `end`, `supersede`, `reaffirm`, the rewrite verbs, `find --meaning`) race on that one variable. The loser's door resolves the winner's checkout. The CLI runs one command per process, so production is not affected. The lib test suite runs such tests in parallel.
@@ -21,8 +23,8 @@ status_since: 2026-11-29
 
 **Evidence:** the failing output above. The text of `open_ctx` at `src/cli/mod.rs:79-84`.
 
-**Fix:** none yet. The scratch tests that reach the real door take one module-level lock (a mitigation inside that module only). `write.rs`'s `the_lock_a_core_write_holds_is_the_lock_a_flush_takes` also calls `context_of` in a test and can race with them. It may be the cause of `2026-11-25-the-lock-a-core-write-holds-is-the-lock-a-flush-takes-failed`.
+**Fix:** Done 2026-12-07. Changed `open_ctx` (`src/cli/mod.rs`) to set `env.cwd = Some(PathBuf::from(p))` on the local `LibrarianEnv::from_env()` struct and pass it to `open_ctx_with(&env)` instead of calling `std::env::set_var("LIBRARIAN_CWD", p)`. Checked `src/cli/doc.rs:154` (`run_find`): `semantic_search_needs_an_embedder` reads only `env.embed_model` (not `cwd`), so it never relied on `LIBRARIAN_CWD` being mutated. Removed the workaround `DOOR` mutex from `src/cli/boxes/scratch.rs` tests.
 
-**Tests added:** none.
+**Tests added:** `open_ctx_passes_project_as_value_without_mutating_process_env` (`src/cli/mod.rs`), which runs two `open_ctx` calls concurrently via `tokio::join!` on two distinct temp checkouts and verifies each resolves its own `git_root` while `LIBRARIAN_CWD` in the process env stays unchanged.
 
 **Resume:** change `open_ctx` to hand `cwd` to `open_ctx_with` as a value. Then drop the scratch tests' lock and run `cargo test --lib cli::boxes` 20 times.
