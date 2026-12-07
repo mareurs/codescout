@@ -12,5 +12,6 @@ pub use detect::{
     FLOOR_SCORE, THRESHOLD,
 };
 pub use parse::{
-    hits_from_grep_value, hits_from_stdout, pending_from_command, pending_from_grep_input, Pending,
+    hits_from_command_output, hits_from_grep_value, hits_from_stdout, pending_from_command,
+    pending_from_grep_input, Pending,
 };

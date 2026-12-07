@@ -396,6 +396,19 @@ impl Tool for RunCommand {
         false
     }
 
+    /// A `grep`/`rg` command is a concept-search candidate; a background job records nothing
+    /// (its output is not read back by this call).
+    fn concept_event(
+        &self,
+        input: &Value,
+        root: Option<&std::path::Path>,
+    ) -> Option<crate::concept_search::Pending> {
+        if crate::tools::core::parse_bool_param(&input["run_in_background"]) {
+            return None;
+        }
+        crate::concept_search::pending_from_command(input.get("command")?.as_str()?, root)
+    }
+
     async fn call(&self, input: Value, ctx: &ToolContext) -> anyhow::Result<Value> {
         // Only a call that declared `read` takes a snapshot; everything else pays nothing.
         // See `observe` for what the resulting `observed_changed` does and does not mean.
@@ -628,3 +641,9 @@ mod effect_tests {
         );
     }
 }
+
+/// The concept-search path of a `grep`/`rg` command. A file of its own for the reason
+/// `effect_tests` gives.
+#[cfg(test)]
+#[path = "concept_tests.rs"]
+mod concept_tests;

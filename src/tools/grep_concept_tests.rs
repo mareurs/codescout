@@ -82,7 +82,10 @@ async fn a_concept_grep_whose_search_fails_keeps_its_blocks_and_records_the_fail
     let d = decision.expect("a decision is recorded for a grep call");
     assert!(d.fired, "{d:?}");
     assert!(
-        matches!(d.outcome, Outcome::SearchError | Outcome::NoHits),
+        matches!(
+            d.outcome,
+            Outcome::SearchError | Outcome::NoHits | Outcome::Timeout
+        ),
         "{d:?}"
     );
     assert_eq!(

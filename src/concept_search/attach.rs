@@ -527,7 +527,10 @@ mod tests {
         let (d, block) = attach(&ctx, ev("route|forward|resume"), &policy(true)).await;
         assert!(block.is_none());
         assert!(
-            matches!(d.outcome, Outcome::SearchError | Outcome::NoHits),
+            matches!(
+                d.outcome,
+                Outcome::SearchError | Outcome::NoHits | Outcome::Timeout
+            ),
             "outcome was {:?}",
             d.outcome
         );

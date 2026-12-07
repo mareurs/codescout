@@ -15,8 +15,8 @@ pub struct Pending {
     pub ignore_case: bool,
     pub fixed_string: bool,
     pub scope: Scope,
-    /// The command had a depth-0 pipe, so the grep's output was filtered downstream.
-    /// Always false for an MCP `grep` call.
+    /// The command had a depth-0 pipe, or another stage after `;`, `&&` or `||`: its stdout is
+    /// not (only) the grep's output. Always false for an MCP `grep` call.
     pub piped: bool,
 }
 
@@ -209,7 +209,11 @@ pub fn pending_from_command(command: &str, root: Option<&Path>) -> Option<Pendin
         Some((i, _)) => &cmd[..i],
         None => cmd,
     };
-    let tokens = crate::platform::posix_tokenize(stage_text(first_stage)?).ok()?;
+    let grep_text = stage_text(first_stage)?;
+    // Another stage after an unquoted `;`, `&&` or `||` shares the stdout: its lines are not
+    // grep's, the same as a pipe's.
+    let piped = piped || grep_text.len() < first_stage.trim_end().len();
+    let tokens = crate::platform::posix_tokenize(grep_text).ok()?;
     let mut words = Vec::with_capacity(tokens.len());
     let mut raw = tokens.into_iter();
     while let Some(t) = raw.next() {
@@ -380,6 +384,21 @@ pub fn hits_from_stdout(stdout: &str, exit_code: i64) -> GrepHits {
         }
     }
     hits
+}
+
+/// The hit counts of a grep command from its own output, `None` when the output is not (only)
+/// the grep's or does not say: `piped`, no exit code, a signal (negative), or a grep/rg error
+/// (exit 2 or more) with no output. Exit 1 is the one zero-hit case.
+pub fn hits_from_command_output(
+    stdout: Option<&str>,
+    exit_code: Option<i64>,
+    piped: bool,
+) -> Option<GrepHits> {
+    let (stdout, code) = (stdout?, exit_code?);
+    if piped || code < 0 || (code >= 2 && stdout.is_empty()) {
+        return None;
+    }
+    Some(hits_from_stdout(stdout, code))
 }
 
 #[cfg(test)]
@@ -627,6 +646,36 @@ mod tests {
         // An absolute path stays absolute (no root is known here).
         let h = hits_from_stdout("/proj/src/a.rs:1:x\n", 0);
         assert_eq!(h.files, vec!["/proj/src/a.rs".to_string()]);
+    }
+
+    #[test]
+    fn a_later_stage_marks_the_command_like_a_pipe() {
+        for tail in [" ; echo x", " && echo x", " || echo x"] {
+            let c = format!("grep -rn \"a b\" src{tail}");
+            assert!(cmd(&c).unwrap().piped, "{c}");
+        }
+        assert!(!cmd(r#"grep -rn "a;b && c" src"#).unwrap().piped);
+        assert!(cmd(r#"cd src && grep -rn "a b" . | head"#).unwrap().piped);
+        assert!(!cmd(r#"cd src && grep -rn "a b" ."#).unwrap().piped);
+    }
+
+    #[test]
+    fn command_output_hits_are_unknown_unless_the_output_is_the_greps() {
+        let out = Some("src/a.rs:1:x\nsrc/b.rs:2:y\n");
+        let h = hits_from_command_output(out, Some(0), false).unwrap();
+        assert_eq!((h.lines, h.files.len()), (2, 2));
+        assert_eq!(hits_from_command_output(out, Some(0), true), None);
+        assert_eq!(hits_from_command_output(None, Some(0), false), None);
+        assert_eq!(hits_from_command_output(out, None, false), None);
+        assert_eq!(hits_from_command_output(Some(""), Some(2), false), None);
+        assert_eq!(hits_from_command_output(Some(""), Some(-1), false), None);
+        // Exit 2 with output (an unreadable file among matches) keeps the lines it printed.
+        assert_eq!(
+            hits_from_command_output(out, Some(2), false).unwrap().lines,
+            2
+        );
+        let zero = hits_from_command_output(Some(""), Some(1), false).unwrap();
+        assert_eq!(zero.lines, 0);
     }
 
     #[test]

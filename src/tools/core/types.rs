@@ -585,7 +585,39 @@ pub(crate) fn assemble_blocks(
     blocks
 }
 
-/// The concept-search block of a successful `grep`, or `None`. Reads the switch from the project
+/// The grep command's hit counts from a `run_command` result: the buffer entry when the response
+/// carries an `output_id` (the inline `stdout` is then a preview), else the inline `stdout`. A
+/// missing or cut buffer, a result with no `exit_code` and a mixed stdout give `None`.
+fn run_command_hits(
+    ctx: &ToolContext,
+    val: &Value,
+    piped: bool,
+) -> Option<crate::concept_search::GrepHits> {
+    let exit = val.get("exit_code").and_then(Value::as_i64);
+    match val.get("output_id").and_then(Value::as_str) {
+        Some(id) => {
+            let entry = ctx.output_buffer.get(id)?;
+            if entry.truncated.is_some() {
+                return None;
+            }
+            crate::concept_search::hits_from_command_output(
+                Some(&entry.stdout),
+                exit.or(Some(i64::from(entry.exit_code))),
+                piped,
+            )
+        }
+        None if val.get("truncated").and_then(Value::as_bool) == Some(true) => None,
+        // `run_command` leaves `stdout` out of an inline response when it is empty, so a missing
+        // one with an exit code is an empty one (grep's exit 1, "no match").
+        None => crate::concept_search::hits_from_command_output(
+            Some(val.get("stdout").and_then(Value::as_str).unwrap_or("")),
+            exit,
+            piped,
+        ),
+    }
+}
+
+/// The concept-search block of a successful `grep` or grep command, or `None`. Reads the switch from the project
 /// the call resolved to (the pin, when there is one), runs the detector and the search, and
 /// records the decision in the call's sink. Every failure becomes the decision's outcome or a
 /// disabled switch: it never fails the call.
@@ -595,10 +627,10 @@ async fn concept_attachment(
     val: &Value,
 ) -> Option<String> {
     use crate::concept_search::{self as cs, Source};
+    let piped = pending.piped;
     let hits = match pending.source {
         Source::McpGrep => Some(cs::hits_from_grep_value(val)),
-        // Filled in with the `run_command` wiring.
-        Source::RunCommand => None,
+        Source::RunCommand => run_command_hits(ctx, val, piped),
     };
     let enabled = ctx
         .agent
