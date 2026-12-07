@@ -10,7 +10,7 @@
 /// and the contrast is the part of its line that works: `Who calls X → references(symbol, path) —
 /// NOT grep` is the routing line the model follows (`quickref_does_not_carry_the_refuted_call_graph_routing`).
 /// So these mentions do not make a unit depend on the tool they name.
-const PROHIBITIONS: &[&str] = &["NEVER edit_file", "NOT grep"];
+const PROHIBITIONS: &[&str] = &["NOT grep"];
 
 /// The kind of one unit of prose. A unit is dropped or kept whole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,6 +118,78 @@ pub fn withhold_prose(text: &str, withheld: &[String]) -> String {
         }
     }
     out.iter().flat_map(|u| u.lines.iter().copied()).collect()
+}
+
+/// Drop sentences naming a tool in `withheld` from a single short hint/note string, keeping
+/// explanatory sentences that name no withheld tool. Returns an empty string when every
+/// sentence named a withheld tool.
+pub fn withhold_hint_text(text: &str, withheld: &[String]) -> String {
+    if withheld.is_empty() {
+        return text.to_string();
+    }
+    let mut kept = Vec::new();
+    for line in text.lines() {
+        let mut line_kept = Vec::new();
+        let parts: Vec<&str> = line.split(". ").collect();
+        for (i, part) in parts.iter().enumerate() {
+            let trimmed = part.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let sentence = if i + 1 < parts.len() {
+                format!("{trimmed}.")
+            } else {
+                trimmed.to_string()
+            };
+            if !withheld.iter().any(|tool| names_tool(&sentence, tool)) {
+                line_kept.push(sentence);
+            }
+        }
+        if !line_kept.is_empty() {
+            kept.push(line_kept.join(" "));
+        }
+    }
+    kept.join("\n")
+}
+
+/// Filter codescout's own indented state lines (`  Hint: `, `  Warning: `, `  Note: `) in a
+/// compact-text tool response so they do not direct the caller to a tool in `withheld`, while
+/// leaving all non-state lines (result rows, code, file content) untouched.
+pub fn withhold_compact_state_lines(text: &str, withheld: &[String]) -> String {
+    if withheld.is_empty() {
+        return text.to_string();
+    }
+    let prefixes = ["  Hint: ", "  Warning: ", "  Note: "];
+    let mut changed = false;
+    let mut out_lines: Vec<String> = Vec::new();
+    let had_trailing_newline = text.ends_with('\n');
+    for line in text.lines() {
+        if let Some(prefix) = prefixes.iter().find(|p| line.starts_with(*p)) {
+            let body = &line[prefix.len()..];
+            let cut = withhold_hint_text(body, withheld);
+            if cut != body {
+                changed = true;
+                if cut.is_empty() {
+                    // Drop the emptied state line and any single blank separator line right above it.
+                    if out_lines.last().is_some_and(|l| l.is_empty()) {
+                        out_lines.pop();
+                    }
+                    continue;
+                }
+                out_lines.push(format!("{prefix}{cut}"));
+                continue;
+            }
+        }
+        out_lines.push(line.to_string());
+    }
+    if !changed {
+        return text.to_string();
+    }
+    let mut joined = out_lines.join("\n");
+    if had_trailing_newline {
+        joined.push('\n');
+    }
+    joined
 }
 
 /// Whether `text` holds a line that is neither blank nor an HTML comment: false for a block that
@@ -298,5 +370,42 @@ mod tests {
     fn a_wrapped_paragraph_goes_whole() {
         let text = "Run the index\nbefore a search.\n\nKeep.\n";
         assert_eq!(withhold_prose(text, &w(&["index"])), "Keep.\n");
+    }
+
+    #[test]
+    fn withhold_hint_text_keeps_explanation_and_drops_withheld_directive() {
+        let hint = "No chunks are indexed under project id `agno`, and no project of this \
+                    workspace holds any, so nothing could match. Run index(action=\"build\").";
+        assert_eq!(
+            withhold_hint_text(hint, &w(&["index"])),
+            "No chunks are indexed under project id `agno`, and no project of this \
+             workspace holds any, so nothing could match."
+        );
+        assert_eq!(
+            withhold_hint_text(
+                "Run index(action=\"build\") here to index them.",
+                &w(&["index"])
+            ),
+            ""
+        );
+    }
+
+    #[test]
+    fn withhold_compact_state_lines_cuts_only_state_lines_and_keeps_result_rows() {
+        let text = "0 results\n\n  Hint: No chunks indexed. Run index(action=\"build\").\n";
+        assert_eq!(
+            withhold_compact_state_lines(text, &w(&["index"])),
+            "0 results\n\n  Hint: No chunks indexed.\n"
+        );
+        let emptied = "0 results\n\n  Hint: Run index(action=\"build\").";
+        assert_eq!(
+            withhold_compact_state_lines(emptied, &w(&["index"])),
+            "0 results"
+        );
+        let with_code = "1 result\n  src/index.rs:10  fn index() {}";
+        assert_eq!(
+            withhold_compact_state_lines(with_code, &w(&["index"])),
+            with_code
+        );
     }
 }

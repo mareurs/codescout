@@ -51,14 +51,17 @@ pub use crate::util::shrink_guard::{ShrinkReport, SHRINK_GUARD_MIN_BYTES};
 /// untracked after a `codescout box new` in a scratch repository on 2026-11-21, residual
 /// `2026-11-21-a-make-in-a-fresh-repository-leaves-codescout-write-lock-and`), and the checkout
 /// lock with its holder record (every document write on an opted-in checkout creates them;
-/// residual `2026-11-26-a-document-write-on-an-opted-in-checkout-leaves-codescout`). Spelled like
-/// `private-memories/` (no leading slash): each entry holds a slash, so git anchors it to the
-/// repository root either way.
+/// residual `2026-11-26-a-document-write-on-an-opted-in-checkout-leaves-codescout`), the
+/// index freshness sidecar (`.codescout/index-state.json`, written by `codescout index` and
+/// copied into `.codescout/` by prebuilt index setups), and the call-edges cache database with
+/// its SQLite WAL sidecars (`.codescout/call_edges.db*`, written by `call_graph`). Spelled
+/// like `private-memories/` (no leading slash): each entry holds a slash, so git anchors it
+/// to the repository root either way.
 ///
 /// Activation writes these to `.git/info/exclude` rather than the tracked root `.gitignore` so
 /// starting the server in a repository that never adopted codescout leaves tracked files and
 /// `git status` clean. Explicit project adoption (`onboarding`) writes shared rules to `.gitignore`.
-const IGNORED_AT_ACTIVATION: [&str; 8] = [
+const IGNORED_AT_ACTIVATION: [&str; 12] = [
     ".codescout/private-memories/",
     ".codescout/usage.db",
     ".codescout/usage.db-wal",
@@ -67,6 +70,10 @@ const IGNORED_AT_ACTIVATION: [&str; 8] = [
     LOCK_IGNORES[1],
     LOCK_IGNORES[2],
     LOCK_IGNORES[3],
+    ".codescout/index-state.json",
+    ".codescout/call_edges.db",
+    ".codescout/call_edges.db-wal",
+    ".codescout/call_edges.db-shm",
 ];
 
 /// The write lock and the checkout lock, each with its holder record: the files every
@@ -853,7 +860,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let _repo = init_git_repo(dir.path());
         let exclude = git_exclude_path(dir.path());
-        let own = "/.codescout/private-memories/\n/.codescout/usage.db\n/.codescout/usage.db-wal\n/.codescout/usage.db-shm\n/.codescout/write.lock\n/.codescout/write.lock.holder\n/.codescout/checkout.lock\n/.codescout/checkout.lock.holder\n";
+        let own = "/.codescout/private-memories/\n/.codescout/usage.db\n/.codescout/usage.db-wal\n/.codescout/usage.db-shm\n/.codescout/write.lock\n/.codescout/write.lock.holder\n/.codescout/checkout.lock\n/.codescout/checkout.lock.holder\n/.codescout/index-state.json\n/.codescout/call_edges.db\n/.codescout/call_edges.db-wal\n/.codescout/call_edges.db-shm\n";
         std::fs::write(&exclude, own).unwrap();
         MemoryStore::open_private(dir.path()).unwrap();
         assert_eq!(std::fs::read_to_string(&exclude).unwrap(), own);
@@ -905,7 +912,7 @@ mod tests {
         MemoryStore::open_private(dir.path()).unwrap();
         assert_eq!(
             std::fs::read_to_string(&exclude).unwrap(),
-            "target/\n.codescout/private-memories/\n.codescout/usage.db\n.codescout/usage.db-wal\n.codescout/usage.db-shm\n.codescout/write.lock\n.codescout/write.lock.holder\n.codescout/checkout.lock\n.codescout/checkout.lock.holder\n"
+            "target/\n.codescout/private-memories/\n.codescout/usage.db\n.codescout/usage.db-wal\n.codescout/usage.db-shm\n.codescout/write.lock\n.codescout/write.lock.holder\n.codescout/checkout.lock\n.codescout/checkout.lock.holder\n.codescout/index-state.json\n.codescout/call_edges.db\n.codescout/call_edges.db-wal\n.codescout/call_edges.db-shm\n"
         );
     }
 

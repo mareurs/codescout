@@ -5166,6 +5166,10 @@ mod tests {
             ".codescout/write.lock.holder",
             ".codescout/checkout.lock",
             ".codescout/checkout.lock.holder",
+            ".codescout/index-state.json",
+            ".codescout/call_edges.db",
+            ".codescout/call_edges.db-wal",
+            ".codescout/call_edges.db-shm",
         ] {
             assert!(
                 content.lines().any(|l| l.trim() == name),
