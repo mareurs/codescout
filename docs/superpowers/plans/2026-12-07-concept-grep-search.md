@@ -117,7 +117,8 @@ Rules `detect` applies, in order (the reason string is the first rule that decid
   ```rust
   #[derive(Debug, Clone)]
   pub struct Pending { pub source: Source, pub pattern: String, pub ignore_case: bool,
-                       pub fixed_string: bool, pub scope: Scope }
+                       pub fixed_string: bool, pub scope: Scope,
+                       pub piped: bool /* depth-0 pipe in the command; false for MCP grep */ }
   pub fn pending_from_grep_input(input: &serde_json::Value, root: Option<&std::path::Path>) -> Option<Pending>;
   pub fn pending_from_command(command: &str, root: Option<&std::path::Path>) -> Option<Pending>;
   pub fn hits_from_grep_value(val: &serde_json::Value) -> GrepHits;
@@ -127,9 +128,9 @@ Rules `detect` applies, in order (the reason string is the first rule that decid
 
 Decisions:
 - `pending_from_grep_input`: `pattern` (string, required), `ignore_case` (bool). Scope: `path` starting with `@` → `Buffer`; a `glob` key → `Glob`; an absolute `path` not under `root` → `Outside`; another `path` → `Path(path relative to root)`; none or `"."` → `Project`.
-- `pending_from_command`: drop one leading `cd <dir> &&`; take the text before the first depth-0 pipe; tokenize; command word (path prefix stripped) must be `grep`, `egrep`, `fgrep` or `rg`, else `None`. Flags: `-i`/`--ignore-case`; `-F`/`--fixed-strings` and `fgrep` → `fixed_string`; `-e PAT`/`-ePAT`/`--regexp=PAT` give the pattern; combined short flags (`-rni`) are split; `-A -B -C -m -g -t --type --glob --include --exclude` take a value (`-g`, `--glob`, `--include` → `Glob`); the first non-flag word is the pattern when no `-e`; the rest are paths. Any path starting with `@` → `Buffer`. `grep` with no path and no `-r`/`-R` reads stdin → `None`. Tokenize error → `None`.
+- `pending_from_command`: drop one leading `cd <dir> &&`; take the text before the first depth-0 pipe; tokenize; command word (path prefix stripped) must be `grep`, `egrep`, `fgrep` or `rg`, else `None`. Flags: `-i`/`--ignore-case`; `-F`/`--fixed-strings` and `fgrep` → `fixed_string`; `-e PAT`/`-ePAT`/`--regexp=PAT` give the pattern; combined short flags (`-rni`) are split; value-taking flags come from `grep --help` / `rg --help` (per command: `-r` and `-E` take a value only in `rg`; `-A -B -C -m` both; rg `-g -t -T -j -M -d`; long `--glob --iglob --include --exclude --exclude-dir --type --max-depth --color ...`); `-g`, `--glob`, `--iglob`, `--include` → `Glob`; `-f`/`--file` (patterns from a file) → `None`; the first non-flag word is the pattern when no `-e`; the rest are paths. Shell redirection words (`2>/dev/null`, `2>&1`, `>f`, bare `>` with its target) are dropped; the command ends at the first unquoted `;`, `&&` or `||`. A backslash inside double quotes → `None` (`posix_tokenize` drops it, so the parsed pattern would differ from the shell's). `piped` is true when a depth-0 pipe exists. Scope: any `@` path → `Buffer`; glob → `Glob`; a `cd` to an absolute directory outside the root, or a path starting with `..` → `Outside`; two or more paths → `Project`. `grep` with no path and no `-r`/`-R` reads stdin → `None`. Tokenize error → `None`.
 - `hits_from_grep_value`: `lines` = `total`; files from `file_groups[].file`, else `matches[].file` (distinct, in order), else `files[].file` when `files` is an array.
-- `hits_from_stdout`: exit code 1 → zero hits; otherwise `lines` = non-empty lines, files = distinct text before the first `:` of each line (the whole line when it has no `:`).
+- `hits_from_stdout`: exit code 1 → zero hits; otherwise `lines` = non-empty lines, files = distinct text before the first `:` of each line (the whole line when it has no `:`), a leading `./` stripped, an all-digit prefix (a single-file `-n` grep) skipped; an absolute path stays absolute.
 
 - [ ] **Step 1: Write the failing tests:**
   - `grep_input_with_a_buffer_path_is_buffer_scope`: `{"pattern":"a|b","path":"@cmd_1"}` → `Scope::Buffer`.
