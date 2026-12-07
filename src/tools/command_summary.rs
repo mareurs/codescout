@@ -303,7 +303,7 @@ pub fn detect_command_type(command: &str) -> CommandType {
 /// `{` group at it breaks the nesting (`(seq 1 5 | tee cap | { grep 2) | head`). Depth saturates at
 /// 0 on a stray closer, so an unbalanced `)` cannot hide a later depth-0 pipe by going negative.
 /// Shared by [`detect_terminal_filter`] and [`tee_splice_point`] so there is one scanner.
-fn unquoted_pipes(cmd: &str) -> Vec<(usize, usize)> {
+pub(crate) fn unquoted_pipes(cmd: &str) -> Vec<(usize, usize)> {
     let mut pipes = Vec::new();
     let mut in_single = false;
     let mut in_double = false;
