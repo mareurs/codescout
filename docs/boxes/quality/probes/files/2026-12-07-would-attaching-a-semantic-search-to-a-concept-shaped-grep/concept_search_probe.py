@@ -28,10 +28,12 @@ WHAT EACH PREDICATE LITERALLY COUNTS
              read_file/symbols/edit_code/edit_file.path, made relative to the project root (a
              `.worktrees/<name>/` prefix is stripped; a path outside the project is ignored).
   win        an opened file (that exists at HEAD) is among the replay's attached hit files and is not
-             among the grep's own hit files. An event whose opened files all no longer exist at HEAD
+             among the grep's own hit files NOR the single file the grep was scoped to (a grep on one file
+             prints no file name, and a search scoped to that file can only return it: a SELF-WIN).
+             `wins(all)` in the report counts self-wins, `wins(non-self)` excludes them: use non-self. An event whose opened files all no longer exist at HEAD
              is dropped; an event with no next call is dropped. An event with next calls that open
              nothing is a non-win.
-  fired      at (threshold t, floor f): not vetoed, raw score >= t, and at least one hit left after
+  fired      at (threshold t, floor f): not vetoed, raw score >= t - 1e-6 (float32 scores), and >= 1 hit left after
              dropping hits whose score is below f (a hit without a score is kept).
   precision  wins among fired / fired.
   recall     wins among fired / (wins among fired + MISSED). MISSED = wins of searched events that
@@ -49,6 +51,9 @@ BLIND SPOTS (spec section 6, then ours)
     shown beside these greps.
   * The semantic search returns `score` only on a reranked or dense-only stack; on the default hybrid
     stack hits carry none, so the floor columns of the grid are then identical. The report says so.
+  * The detector scores only 0.5..1.0 in steps of 0.1 (vetoed events have no score and are the whole
+    "low" population); the report prints the histogram and a BASE RATE: the win rate of searched-anyway
+    vetoed events on attached hits. A fired precision that does not clearly exceed it separates nothing.
   * A replayed search that times out has no hits: it counts as a non-win, which lowers precision and
     recall slightly (the report counts the timeouts).
 """
@@ -69,9 +74,12 @@ import tempfile
 import threading
 
 SOURCES = ("mcp_grep", "run_command", "transcript_grep", "transcript_bash")
-THRESHOLDS = [round(0.3 + 0.1 * i, 1) for i in range(7)]  # 0.3 ..= 0.9
+# The detector emits only 0.5, 0.6, 0.7, 0.8, 0.9, 1.0 for a non-vetoed event (src/concept_search/detect.rs:
+# 0.5 phrase / 0.6 alternation, +0.2 ignore-case, +0.2 zero hits or +0.1 many hits), so 0.3/0.4 are not thresholds.
+THRESHOLDS = [0.5, 0.6, 0.7, 0.8, 0.9]
+EPS = 1e-6  # the replay emits float32 scores (0.699999988): compare with this slack
 FLOORS = [0.0, 0.2, 0.3, 0.4, 0.5]
-SEARCH_MIN = 0.3
+SEARCH_MIN = 0.5
 DEDUP_SECS = 5.0
 GREPCMD = re.compile(r"(^|[\s;&|(])(grep|egrep|fgrep|rg)(\s|$)")
 OPEN_PATH_KEY = {
@@ -85,7 +93,7 @@ OPEN_PATH_KEY = {
 }
 STOP = {
     "the", "and", "src", "for", "with", "grep", "self", "test", "tests", "path", "json", "toml",
-    "docs", "head", "tail", "sort", "ignore", "case",
+    "docs", "head", "tail", "sort", "ignore", "case", "home", "marius", "work", "claude", "codescout",
 }
 GUARD_TEXT = ("blocked", "hook error", "No such tool", "denied", "not allowed")
 
@@ -164,6 +172,8 @@ def parse_grep_text(text, files_mode, root):
         if not isinstance(text, str):
             return None
     lines = text.split("\n")
+    while lines and (lines[0].startswith("\u26a0") or not lines[0].strip()):
+        lines = lines[1:]  # "⚠ Reads are resolving against ..." warning lines precede the header
     total = None
     m = _HDR.match(lines[0]) if lines else None
     if m:
@@ -186,27 +196,34 @@ def parse_grep_text(text, files_mode, root):
             seen.add(f)
             files.append(f)
     if total is None:
-        if not files and not text.startswith("0 match"):
+        if not files and not (lines and lines[0].startswith("0 match")):
             return None
         total = grouped
     return {"lines": total, "files": files}
 
 
-def parse_stdout_hits(stdout, exit_code, root):
-    """A grep command's hits, as the Rust live path counts them: exit 1 is no match, else one hit per
-    non-empty line, the file being the text before the first `:` (all-digit prefix = a line number)."""
+def file_at_head(root, p):
+    return os.path.isfile(os.path.join(root, p))
+
+
+def parse_stdout_hits(stdout, exit_code, root, exists=None):
+    """A grep command's hits: exit 1 is no match, else one hit per non-empty line (as the Rust live path
+    counts them). The file is the text before the first `:`, accepted only when it is a file at HEAD:
+    this drops line numbers (`12:text` of a single-file grep), `--` separators and the `file-12-text`
+    context lines of -A/-B/-C, which are not `file:` rows. A single-file grep therefore records NO file."""
     if exit_code == 1:
         return {"lines": 0, "files": []}
+    exists = exists or (lambda p: file_at_head(root, p))
     n, files, seen = 0, [], set()
     for ln in (stdout or "").split("\n"):
         if not ln:
             continue
         n += 1
         prefix = ln.split(":", 1)[0]
-        if not prefix or prefix.isdigit():
+        if not prefix or prefix.isdigit() or prefix == "--":
             continue
         f = norm_path(prefix, root)
-        if f and f not in seen:
+        if f and f not in seen and exists(f):
             seen.add(f)
             files.append(f)
     return {"lines": n, "files": files}
@@ -298,6 +315,7 @@ class Transcripts:
         self.natives = []  # native Grep / Bash grep tool_use
         self.native_set = set()
         self.natives_ok = True
+        self.sids = set()  # session ids seen in the loaded transcripts
         self.results = {}  # id -> (is_error, text) for natives
 
     def feed_line(self, thread, line, want_results):
@@ -314,6 +332,8 @@ class Transcripts:
             return
         ts = to_epoch(d.get("timestamp"))
         sid = d.get("sessionId")
+        if sid:
+            self.sids.add(sid)
         for b in m["content"]:
             if not isinstance(b, dict):
                 continue
@@ -346,7 +366,8 @@ class Transcripts:
             gwords, gkey = words_of(inp["pattern"]), inp["pattern"]
         elif base in ("run_command", "Bash") and isinstance(inp.get("command"), str):
             if GREPCMD.search(inp["command"]):
-                gwords, gkey = words_of(inp["command"]), inp["command"]
+                gwords = words_of(re.sub(r"^\s*cd\s+\S+\s*(&&|;)\s*", "", inp["command"]))
+                gkey = inp["command"]
         rec = {"id": tid, "ts": ts, "opened": opened, "gwords": gwords, "sid": sid}
         lst.append(rec)
         idx = len(lst) - 1
@@ -465,7 +486,9 @@ def make_events(root, days, tr, drops):
             continue
         anchor = tr.anchor_for(tuid, sid, base, key, ts)
         if anchor is None:
-            drops["repl_nested_call" if (tuid or "").startswith("repl_") else "no_transcript"] += 1
+            # the three causes of a row with no transcript position (spread over a few sessions, not recent days)
+            drops["no_tool_use_id" if not tuid else "id_in_no_loaded_transcript" if sid in tr.sids
+                  else "session_without_transcript"] += 1
             continue
         if src == "mcp_grep":
             hits = parse_grep_text(unwrap_text(out_s), inp.get("mode") == "files", root)
@@ -628,17 +651,36 @@ def kept_hits(rec, floor):
     return [h for h in rec["hits"] if h.get("score") is None or h["score"] >= floor]
 
 
-def wilson_half(p, n):
+def normal_half(p, n):
+    """Half width of a 95% normal-approximation (Wald) interval on a proportion."""
     return 1.96 * math.sqrt(p * (1 - p) / n) if n else 0.0
 
 
+def grep_files_of(e, root, exists=None):
+    """(files the grep itself showed, the file a single-file scope pins). A grep on ONE file prints
+    `12:text` (no file name) or nothing, so its hit files are empty; the replay then searches with the
+    path scope = that file, which can only return that file, and the agent's next call opens it: a self-win.
+    The pinned file is therefore also treated as a file the grep showed."""
+    exists = exists or (lambda p: file_at_head(root, p))
+    gfiles = set((e["hits"] or {}).get("files") or [])
+    sf = None
+    sc = e.get("scope") or {}
+    if sc.get("kind") == "path" and isinstance(sc.get("path"), str):
+        p = norm_path(sc["path"], root) or sc["path"]
+        if not has_wildcard(p) and exists(p):
+            sf = p
+    return gfiles, sf
+
+
 def cell(recs, low_pop, low_sample, t, fl):
-    """Metrics of one (threshold, floor) over `recs` (searched events with labels) and the low-score
-    population `low_pop` of the same slice with its forced sample `low_sample` (lists of recs)."""
-    fired = [r for r in recs if not r["vetoed"] and r["score"] >= t and kept_hits(r, fl)]
+    """Metrics of one (threshold, floor) over `recs` (searched events) and the low/vetoed population
+    `low_pop` of the same slice with its forced sample `low_sample` (lists of recs / events).
+    `wins_all` counts self-wins; `wins` (the number to use) excludes them. Recall uses `wins`."""
+    fired = [r for r in recs if not r["vetoed"] and r["score"] >= t - EPS and kept_hits(r, fl)]
     wins = sum(1 for r in fired if r["win"][fl])
+    wins_all = sum(1 for r in fired if r["win_all"][fl])
     known_missed = sum(
-        1 for r in recs if not r["vetoed"] and SEARCH_MIN <= r["score"] < t and r["win"][fl]
+        1 for r in recs if not r["vetoed"] and SEARCH_MIN - EPS <= r["score"] < t - EPS and r["win"][fl]
     )
     sample_wins = sum(1 for r in low_sample if r["win"][fl])
     extra = sample_wins * len(low_pop) / len(low_sample) if low_sample else None
@@ -648,8 +690,9 @@ def cell(recs, low_pop, low_sample, t, fl):
         recall = wins / denom if denom else None
     nb = [est_bytes(kept_hits(r, fl)) for r in fired]
     return {
-        "fired": len(fired), "wins": wins,
+        "fired": len(fired), "wins": wins, "wins_all": wins_all,
         "precision": wins / len(fired) if fired else None,
+        "precision_all": wins_all / len(fired) if fired else None,
         "recall": recall, "bytes": sum(nb) / len(nb) if nb else None,
         "sample_wins": sample_wins,
     }
@@ -659,37 +702,56 @@ def pct(x):
     return "  - " if x is None else "%3.0f%%" % (100 * x)
 
 
-def combined_table(recs, low_pop, low_sample, population):
-    rows = [
-        "  thr  floor  fired  rate   wins  precision        recall(est)  bytes(est)",
-    ]
+def pct_ci(p, n):
+    return pct(p) if p is None else "%s +-%2.0f" % (pct(p), 100 * normal_half(p, n))
+
+
+def combined_table(recs, low_pop, low_sample, population, floors):
+    rows = ["  thr  floor  fired  rate   wins(all)  wins(non-self)  precision(non-self)  precision(all)  recall(est,non-self)  bytes(est)"]
     for t in THRESHOLDS:
-        for fl in FLOORS:
+        for fl in floors:
             c = cell(recs, low_pop, low_sample, t, fl)
-            pr = pct(c["precision"])
-            if c["precision"] is not None:
-                pr += " +-%2.0f" % (100 * wilson_half(c["precision"], c["fired"]))
             rows.append(
-                "  %.1f  %.1f  %6d %5.1f%% %5d  %-15s  %-11s  %s"
-                % (t, fl, c["fired"], 100 * c["fired"] / population if population else 0, c["wins"], pr,
-                   pct(c["recall"]), "-" if c["bytes"] is None else "%d" % c["bytes"])
+                "  %.1f  %.1f  %6d %5.1f%%  %8d  %13d   %-18s   %-13s   %-19s   %s"
+                % (t, fl, c["fired"], 100 * c["fired"] / population if population else 0, c["wins_all"], c["wins"],
+                   pct_ci(c["precision"], c["fired"]), pct(c["precision_all"]), pct(c["recall"]),
+                   "-" if c["bytes"] is None else "%d" % c["bytes"])
             )
     return "\n".join(rows)
 
 
-def matrix(recs, low_pop, low_sample):
-    head = "  thr  " + "".join("floor %.1f".ljust(24) % f for f in FLOORS)
-    rows = [head, "       " + "".join("fired/wins prec rec".ljust(24) for _ in FLOORS)]
+def matrix(recs, low_pop, low_sample, floors):
+    rows = ["  thr  " + "".join(("floor %.1f" % f).ljust(30) for f in floors),
+            "       " + "".join("fired/wins_all/wins prec rec".ljust(30) for _ in floors)]
     for t in THRESHOLDS:
         cells = []
-        for fl in FLOORS:
+        for fl in floors:
             c = cell(recs, low_pop, low_sample, t, fl)
-            cells.append(("%d/%d %s %s" % (c["fired"], c["wins"], pct(c["precision"]).strip(), pct(c["recall"]).strip())).ljust(24))
+            cells.append(("%d/%d/%d %s %s" % (c["fired"], c["wins_all"], c["wins"], pct(c["precision"]).strip(),
+                                              pct(c["recall"]).strip())).ljust(30))
         rows.append("  %.1f  " % t + "".join(cells))
     return "\n".join(rows)
 
 
+def base_rate(low_sample, fl):
+    """The forced sample of vetoed events on ATTACHED hits: how often does an arbitrary event's
+    attachment contain a file the agent opens next? Returns (attached, wins_all, wins_non_self)."""
+    att = [r for r in low_sample if kept_hits(r, fl)]
+    return len(att), sum(1 for r in att if r["win_all"][fl]), sum(1 for r in att if r["win"][fl])
+
+
 # ----------------------------------------------------------------------------- simulate
+
+
+def joined(events, outs, drops, cause):
+    """(event, output) pairs; an output whose id is not the event's id is dropped with a cause."""
+    for e, r in zip(events, outs):
+        if r is None:
+            drops[cause + "_missing"] += 1
+        elif r.get("id") != e["id"]:
+            drops[cause + "_id_mismatch"] += 1
+        else:
+            yield e, r
 
 
 def simulate(args):
@@ -718,13 +780,9 @@ def simulate(args):
 
     # Pass 1: the detector over every event, no search (min score above any score): raw scores.
     pre = run_replay(root, [replay_line(e) for e in events], 9.0, "detector pass", stderr_path=errlog)
-    by_id = {e["id"]: e for e in events}
     versions = set()
     survivors = []
-    for e, r in zip(events, pre):
-        if r is None:
-            drops["replay_missing"] += 1
-            continue
+    for e, r in joined(events, pre, drops, "detector_pass"):
         if "detector_version" in r:
             versions.add(r["detector_version"])
         if r.get("error"):
@@ -733,16 +791,17 @@ def simulate(args):
         if not r.get("parsed"):
             drops["not_a_grep_event"] += 1
             continue
-        e["score"], e["vetoed"] = r["score"], bool(r["vetoed"])
+        e["score"], e["vetoed"], e["scope"] = r["score"], bool(r["vetoed"]), r.get("scope")
         status, opened = label_inputs(tr, e, args.k, root, lambda p: os.path.isfile(os.path.join(root, p)))
         if status != "ok":
             drops[status] += 1
             continue
         e["opened"] = opened
+        e["gfiles"], e["self_file"] = grep_files_of(e, root)
         survivors.append(e)
 
-    low = [e for e in survivors if e["vetoed"] or e["score"] < SEARCH_MIN]
-    high = [e for e in survivors if not e["vetoed"] and e["score"] >= SEARCH_MIN]
+    low = [e for e in survivors if e["vetoed"] or e["score"] < SEARCH_MIN - EPS]
+    high = [e for e in survivors if not e["vetoed"] and e["score"] >= SEARCH_MIN - EPS]
     sample = rng.sample(low, min(args.sample, len(low)))
     sample_ids = {e["id"] for e in sample}
     search_set = high + sample
@@ -754,21 +813,20 @@ def simulate(args):
     res = run_replay(
         root,
         [replay_line(e, force=e["id"] in sample_ids) for e in search_set],
-        SEARCH_MIN, "search", stderr_path=errlog,
+        SEARCH_MIN - 1e-3, "search", stderr_path=errlog,
     )
     search_secs = (dt.datetime.now() - t0).total_seconds()
 
     recs, outcomes, scored_hits, all_hits = [], collections.Counter(), 0, 0
-    for e, r in zip(search_set, res):
-        if r is None or r.get("error"):
-            drops["search_line_missing_or_error"] += 1
+    for e, r in joined(search_set, res, drops, "search"):
+        if r.get("error"):
+            drops["search_error"] += 1
             continue
         outcomes[r.get("outcome")] += 1
-        gfiles = set((e["hits"] or {}).get("files") or [])
         hits = []
         for h in r.get("hits") or []:
             p = norm_path(h.get("path"), root)
-            if p and p not in gfiles:
+            if p and p not in e["gfiles"]:
                 hits.append({"path": p, "score": h.get("score")})
         all_hits += len(hits)
         scored_hits += sum(1 for h in hits if h["score"] is not None)
@@ -776,14 +834,15 @@ def simulate(args):
             "e": e, "score": r["score"], "vetoed": bool(r["vetoed"]), "hits": hits,
             "sample": e["id"] in sample_ids, "outcome": r.get("outcome"),
         }
+        selff = e["gfiles"] | ({e["self_file"]} if e["self_file"] else set())
+        rec["win_all"] = {
+            fl: is_win(e["opened"], [h["path"] for h in kept_hits(rec, fl)], e["gfiles"]) for fl in FLOORS}
         rec["win"] = {
-            fl: is_win(e["opened"], [h["path"] for h in kept_hits(rec, fl)], gfiles) for fl in FLOORS
-        }
+            fl: is_win(e["opened"], [h["path"] for h in kept_hits(rec, fl)], selff) for fl in FLOORS}
         recs.append(rec)
 
-    out = report(args, root, partial, total_candidates, events, survivors, drops, versions, low, sample,
-                 recs, outcomes, all_hits, scored_hits, tr, started, search_secs, len(search_set))
-    return out
+    return report(args, root, partial, total_candidates, events, survivors, drops, versions, low, sample,
+                  recs, outcomes, all_hits, scored_hits, tr, started, search_secs, len(search_set), high)
 
 
 def slice_of(recs, low, sample, src):
@@ -796,8 +855,9 @@ def slice_of(recs, low, sample, src):
 
 
 def report(args, root, partial, total_candidates, events, survivors, drops, versions, low, sample, recs,
-           outcomes, all_hits, scored_hits, tr, started, search_secs, search_n):
+           outcomes, all_hits, scored_hits, tr, started, search_secs, search_n, high):
     L = []
+    floors = FLOORS if scored_hits else [0.0]
     hdr = "PARTIAL RUN: --max-events %d of %d events, a seeded random subset; not the full history" % (
         args.max_events, total_candidates) if partial else "full run: every event of the window"
     L.append("concept-search calibration simulation  [%s]" % hdr)
@@ -808,50 +868,87 @@ def report(args, root, partial, total_candidates, events, survivors, drops, vers
     )
     L.append("started %s, search batch %d lines in %.0f s" % (started.strftime("%H:%M:%S"), search_n, search_secs))
     L.append("")
-    L.append("ESTIMATES: fired/wins/precision are COUNTS over the replayed history (precision still a proxy).")
-    L.append("recall, and every 'est' column, are ESTIMATES: recall extrapolates the sample of vetoed/low-score")
-    L.append("events (random, seeded), bytes are modelled (no symbol names). Treat small cells as noise (+- is a")
-    L.append("95% normal interval on precision).")
+    L.append("READ THIS FIRST")
+    L.append("  * wins(all) counts SELF-WINS: a grep scoped to ONE file prints no file name, so the replay's search")
+    L.append("    (scoped to that file) can only return that file, which the agent then opens. wins(non-self) excludes")
+    L.append("    them: the grep's scope file is treated as a file the grep showed. Use the non-self numbers.")
+    L.append("  * ESTIMATES: recall and the base rates extrapolate / sample; bytes are modelled (no symbol names).")
+    L.append("    fired/wins are COUNTS over the replayed history, and a win is still a proxy. '+-' is a 95%")
+    L.append("    normal (Wald) interval on a proportion: treat small cells as noise.")
     L.append("")
     L.append("FUNNEL")
     by_src = collections.Counter(e["source"] for e in events)
     L.append("  events built (after dedup): %d   by source: %s" % (
         len(events), ", ".join("%s %d" % (s, by_src[s]) for s in SOURCES)))
-    L.append("  labelled (survive drops):   %d   searched: %d  (>= %.1f: %d, forced sample: %d of %d low/vetoed)" % (
+    L.append("  labelled (survive drops):   %d   searched: %d  (score >= %.1f: %d, forced sample: %d of %d vetoed)" % (
         len(survivors), search_n, SEARCH_MIN, search_n - len(sample), len(sample), len(low)))
     L.append("  dropped by cause: " + (", ".join("%s %d" % kv for kv in sorted(drops.items())) or "none"))
+    L.append("    (no_tool_use_id / id_in_no_loaded_transcript / session_without_transcript are rows with no transcript")
+    L.append("     position; they cluster in a few sessions, not in recent days: no recency bias.)")
     L.append("  search outcomes: " + ", ".join("%s %d" % kv for kv in sorted(outcomes.items(), key=lambda kv: str(kv[0]))))
     L.append("  grep hits unknown (no result text parsed): %d of %d events" % (
         sum(1 for e in events if e["hits"] is None), len(events)))
+    nfs = sum(1 for e in survivors if e["self_file"])
+    L.append("  FILE-SCOPED events (scope = one file at HEAD): %d of %d labelled; %d of %d searched >= %.1f" % (
+        nfs, len(survivors), sum(1 for e in high if e["self_file"]), len(high), SEARCH_MIN))
     L.append("  attached hits with a score: %d of %d%s" % (
         scored_hits, all_hits,
-        "   -> NO hit carries a score: the floor columns below are identical (set CODESCOUT_RERANK=1 "
-        "for scores; ~40x slower)" if all_hits and not scored_hits else ""))
+        "   -> NO hit carries a score: the five floor columns are identical and collapsed into one "
+        "(CODESCOUT_RERANK=1 gives scores; ~40x slower)" if all_hits and not scored_hits else ""))
+    L.append("")
+    hist = collections.Counter(round(e["score"], 2) for e in survivors if not e["vetoed"])
+    L.append("SCORE HISTOGRAM of labelled events (the detector emits only these values; vetoed events are the whole")
+    L.append("'low' population: %d of %d labelled)" % (sum(1 for e in survivors if e["vetoed"]), len(survivors)))
+    L.append("  " + "  ".join("%.1f: %d" % kv for kv in sorted(hist.items())))
     L.append("")
     L.append("COMBINED (all sources; threshold applies to the raw detector score)")
     rr, ll, ss = slice_of(recs, low, sample, None)
-    L.append("  searched %d; low/vetoed population %d, sample %d, sample wins at floor 0.0: %d" % (
-        len(rr), len(ll), len(ss), sum(1 for r in ss if r["win"][0.0])))
-    L.append(combined_table(rr, ll, ss, len(survivors)))
+    L.append("  searched %d; vetoed population %d, forced sample %d, sample wins (all / non-self) at floor 0.0: %d / %d" % (
+        len(rr), len(ll), len(ss), sum(1 for r in ss if r["win_all"][0.0]), sum(1 for r in ss if r["win"][0.0])))
+    L.append(combined_table(rr, ll, ss, len(survivors), floors))
     L.append("")
-    L.append("BY SOURCE   cell = fired/wins precision recall(est)")
+    L.append("BASE RATE (forced sample of vetoed events, on ATTACHED hits: what chance alone gives)")
+    fl0 = 0.0
+    att, bw_all, bw = base_rate(ss, fl0)
+    bp = bw / att if att else None
+    L.append("  attached %d; wins raw %d (%s), wins non-self %d (%s)" % (
+        att, bw_all, pct_ci(bw_all / att if att else None, att), bw, pct_ci(bp, att)))
+    sep = []
+    for t in THRESHOLDS:
+        c = cell(rr, ll, ss, t, fl0)
+        if c["precision"] is not None and bp is not None and \
+                c["precision"] - normal_half(c["precision"], c["fired"]) > bp + normal_half(bp, att):
+            sep.append(t)
+        L.append("  threshold %.1f: fired precision (non-self) %s vs base rate %s" % (
+            t, pct_ci(c["precision"], c["fired"]), pct_ci(bp, att)))
+    L.append("  VERDICT: " + (
+        "thresholds %s have a fired precision whose interval lies above the base rate's" % sep if sep else
+        "NO threshold separates wins from non-wins: the interval of every fired precision overlaps the base rate."))
+    L.append("")
+    L.append("BY SOURCE   cell = fired/wins_all/wins(non-self) precision(non-self) recall(est)")
     for s in SOURCES:
         rr, ll, ss = slice_of(recs, low, sample, s)
         L.append("")
-        L.append("  %s: labelled %d, searched %d, low population %d, sample %d, sample wins %d" % (
+        L.append("  %s: labelled %d, searched %d, vetoed population %d, sample %d, sample wins (all/non-self) %d/%d" % (
             s, sum(1 for e in survivors if e["source"] == s), len(rr), len(ll), len(ss),
-            sum(1 for r in ss if r["win"][0.0])))
+            sum(1 for r in ss if r["win_all"][0.0]), sum(1 for r in ss if r["win"][0.0])))
         if rr:
-            L.append(matrix(rr, ll, ss))
+            L.append(matrix(rr, ll, ss, floors))
     L.append("")
-    # repeat signal: wins in a run of >= 2 greps of one thread within 10 calls sharing a word
-    fired_w = [r for r in recs if not r["vetoed"] and r["score"] >= SEARCH_MIN and r["win"][0.0]]
+    # repeat signal: in a run of >= 2 greps of one thread within 10 calls sharing a word
+    lab_rep = [repeat_run(tr, e) for e in survivors]
+    nv = [(e, x) for e, x in zip(survivors, lab_rep) if not e["vetoed"]]
+    fired_w = [r for r in recs if not r["vetoed"] and r["score"] >= SEARCH_MIN - EPS and r["win"][0.0]]
     samp_w = [r for r in recs if r["sample"] and r["win"][0.0]]
-    L.append("REPEAT SIGNAL (v2 question: wins that sit in a run of >=2 greps of one session within 10 calls sharing a word)")
-    L.append("  wins among events scoring >= %.1f (floor 0.0): %d, in a repeat run: %d" % (
+    L.append("REPEAT SIGNAL (v2 question: share of events in a run of >=2 greps of one session within 10 calls sharing a word)")
+    L.append("  BASE RATE: %d of %d labelled events (%s), %d of %d non-vetoed ones (%s)" % (
+        sum(lab_rep), len(survivors), pct(sum(lab_rep) / len(survivors) if survivors else None),
+        sum(1 for _, x in nv if x), len(nv), pct(sum(1 for _, x in nv if x) / len(nv) if nv else None)))
+    L.append("  non-self wins among events scoring >= %.1f (floor 0.0): %d, in a repeat run: %d" % (
         SEARCH_MIN, len(fired_w), sum(1 for r in fired_w if repeat_run(tr, r["e"]))))
-    L.append("  wins among the low/vetoed sample (what the detector missed): %d, in a repeat run: %d" % (
+    L.append("  non-self wins among the vetoed sample: %d, in a repeat run: %d" % (
         len(samp_w), sum(1 for r in samp_w if repeat_run(tr, r["e"]))))
+    L.append("  (a win in a repeat run means little unless it exceeds the base rate above)")
     L.append("")
     L.append("BLIND SPOTS")
     L.append("  1. The index is today's, not the one at grep time.")
@@ -934,15 +1031,35 @@ def self_test():
     assert parse_grep_text("src/x.rs (2)\n     4: a\n     5: b", False, root) == {"lines": 2, "files": ["src/x.rs"]}
     assert parse_grep_text("2 matches in 1 files\n      2  src/agent/mod.rs\n", True, root) == {"lines": 2, "files": ["src/agent/mod.rs"]}
     assert parse_grep_text("0 matches", False, root) == {"lines": 0, "files": []}
-    assert parse_stdout_hits("a.rs:1:x\n12:y\n./b.rs:3:z\n", 0, root)["files"] == ["a.rs", "b.rs"]
+    ex2 = lambda p: p in ("a.rs", "b.rs", "src/x.rs")
+    assert parse_stdout_hits("a.rs:1:x\n12:y\n./b.rs:3:z\n", 0, root, ex2)["files"] == ["a.rs", "b.rs"]
+    # -A context rows (`file-13-text`, `--`) and a single-file `12:text` row record no (junk) file
+    assert parse_stdout_hits("12:hit\n13-ctx\n--\n40:hit2\nsrc/x.rs-13-more: text\n", 0, root, ex2)["files"] == []
+    # a warning line before the header is skipped
+    assert parse_grep_text("\u26a0 Reads are resolving against x\n\n2 matches\n\nsrc/x.rs (2)\n 1: a", False, root) == {"lines": 2, "files": ["src/x.rs"]}
     assert parse_stdout_hits("", 1, root) == {"lines": 0, "files": []}
     # grid arithmetic: floor drops a low-score hit, an unscored hit survives
     rec = {"vetoed": False, "score": 0.5, "hits": [{"path": "a", "score": 0.2}, {"path": "b", "score": None}],
-           "win": {f: True for f in FLOORS}, "sample": False}
+           "win": {f: True for f in FLOORS}, "win_all": {f: True for f in FLOORS}, "sample": False}
     assert len(kept_hits(rec, 0.3)) == 1 and len(kept_hits(rec, 0.0)) == 2
     c = cell([rec], [], [], 0.5, 0.3)
     assert c["fired"] == 1 and c["wins"] == 1 and c["recall"] is None
     assert cell([rec], [], [], 0.6, 0.0)["fired"] == 0
+    # SELF-WIN: a single-file grep (`12:text`, so no hit file) scoped to src/seen.rs, then the agent opens
+    # src/seen.rs: the replay's search (scoped to that file) returns it, but it is NOT a win.
+    ev = {"hits": parse_stdout_hits("12:text\n", 0, root, exists), "scope": {"kind": "path", "path": "src/seen.rs"}}
+    assert ev["hits"] == {"lines": 1, "files": []}, ev["hits"]
+    gf, sf = grep_files_of(ev, root, exists)
+    assert sf == "src/seen.rs", sf
+    assert is_win({"src/seen.rs"}, ["src/seen.rs"], gf) is True  # win_all counts it ...
+    assert is_win({"src/seen.rs"}, ["src/seen.rs"], gf | {sf}) is False  # ... the non-self win does not
+    # a directory scope pins no file; a scope file that is gone at HEAD pins none
+    assert grep_files_of({"hits": None, "scope": {"kind": "path", "path": "src"}}, root, exists)[1] is None
+    assert grep_files_of({"hits": None, "scope": {"kind": "path", "path": "src/gone.rs"}}, root, exists)[1] is None
+    # float32 scores compare with slack: 0.699999988 fires at 0.7
+    rec = {"vetoed": False, "score": 0.699999988, "hits": [{"path": "a", "score": None}],
+           "win": {f: True for f in FLOORS}, "win_all": {f: True for f in FLOORS}, "sample": False}
+    assert cell([rec], [], [], 0.7, 0.0)["fired"] == 1
     print("self-test ok")
 
 
