@@ -46,7 +46,11 @@ unset ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
 args=(run -p "$DATASET" -a claude-code -m "$MODEL" -k "$K" -n "$N_CONCURRENT"
       -o "$DATA/jobs" --job-name "$job" -y
       --ak disable_web_search=true --ak "max_budget_usd=$BUDGET_USD"
-      --ae ENABLE_TOOL_SEARCH=false)
+      --ae ENABLE_TOOL_SEARCH=false
+      # Agent setup (apt-get nodejs npm, the Claude Code download) took 124-342 s against Harbor's
+      # 360 s limit, and 4 of 90 screen trials hit it on a loaded host. Setup is outside the
+      # measured run (cost and tokens come from agent_result), so a longer limit biases nothing.
+      --agent-setup-timeout-multiplier 3)
 for t in "$@"; do args+=(-i "$t"); done
 
 case "$arm" in
