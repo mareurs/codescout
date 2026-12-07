@@ -10,6 +10,7 @@ pub const DETECTOR_VERSION: u32 = 2;
 /// probe entry `2026-12-07-would-attaching-a-semantic-search-to-a-concept-shaped-grep`
 /// in the quality/probes box. A plain phrase (0.5) stays below it; an alternation
 /// (0.6) or a phrase with another signal fires.
+// cap-class: NOT_A_CAP — a score threshold deciding whether an attachment is made at all; nothing is read, shown or returned in part because of it
 pub const THRESHOLD: f32 = 0.6;
 /// Stays 0.0: the default hybrid search stack returns no hit scores, so a floor
 /// cannot be calibrated (same probe entry, 2026-12-07). The code path stays.

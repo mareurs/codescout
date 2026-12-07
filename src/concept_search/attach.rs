@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
 pub const SEARCH_TIMEOUT: Duration = Duration::from_millis(1500);
+// cap-class: NOT_A_CAP — hits asked of search_by_description for an advisory block that names the exact call returning the rest; the grep's own content is not cut
 pub const SEARCH_LIMIT: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
