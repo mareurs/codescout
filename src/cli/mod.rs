@@ -13,6 +13,7 @@ pub mod audit_doc_refs;
 pub mod boxes;
 pub mod call;
 mod call_help;
+pub mod concept_replay;
 pub mod constitution_check;
 pub mod doc;
 pub mod doc_augment;

@@ -313,6 +313,10 @@ enum Commands {
     /// the tool's input schema and needs no project.
     Call(codescout::cli::call::CallArgs),
 
+    /// Replay recorded greps through the concept detector, JSONL in and out (calibration).
+    #[command(hide = true)]
+    ConceptReplay(codescout::cli::concept_replay::ConceptReplayArgs),
+
     /// Run a Python script in the project's own Python environment, where `from codescout import
     /// doc` calls the `doc` actions as functions (the module is embedded in this binary).
     ///
@@ -739,6 +743,9 @@ async fn run_main() -> Result<()> {
         }
         Commands::Call(args) => {
             codescout::cli::call::run(args).await?;
+        }
+        Commands::ConceptReplay(args) => {
+            codescout::cli::concept_replay::run(args).await?;
         }
         Commands::Py(args) => {
             codescout::cli::py::run(args).await?;
