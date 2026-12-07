@@ -155,58 +155,71 @@ fn write_find_table<W: Write>(value: &Value, _no_color: bool, w: &mut W) -> Resu
         writeln!(w, "(no results)")?;
         return Ok(());
     }
-    // Compute column widths from the data so each row aligns. The first column names the document:
-    // its `id`, or its `key` where the derived path leaves `id` out (E4c-2).
+    // A derived key is the file name without `.md`, so a row whose `rel_path` ends in
+    // `<key>.md` is already named by its path. The `id/key` column shows only a reference the path
+    // does not give (an `id`, or a key that is not the file name), and is left out when no row on
+    // the page has one.
+    let rows: Vec<[String; 5]> = items
+        .iter()
+        .map(|it| {
+            let field = |k: &str| it.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+            let rel_path = field("rel_path");
+            let reference = reference_of(it).unwrap_or_default();
+            let stem = std::path::Path::new(&rel_path)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("");
+            let extra = if reference == stem {
+                String::new()
+            } else {
+                reference
+            };
+            [
+                extra,
+                field("kind"),
+                field("status"),
+                field("title"),
+                rel_path,
+            ]
+        })
+        .collect();
+    let show_ref = rows.iter().any(|r| !r[0].is_empty());
     // Widths count chars, as `{:<w$}` pads by chars: a title with `—` or diacritics aligns and is
     // cut on a char boundary.
-    let mut widths = [8usize, 7, 7, 40]; // id/key, kind, status, title (rel_path follows wrapped)
-    for it in items {
-        let id = reference_of(it).unwrap_or_default();
-        let kind = it.get("kind").and_then(|v| v.as_str()).unwrap_or("");
-        let status = it.get("status").and_then(|v| v.as_str()).unwrap_or("");
-        let title = it.get("title").and_then(|v| v.as_str()).unwrap_or("");
-        widths[0] = widths[0].max(id.chars().count());
-        widths[1] = widths[1].max(kind.chars().count());
-        widths[2] = widths[2].max(status.chars().count());
-        widths[3] = widths[3].max(title.chars().count()).min(60);
+    let mut widths = [6usize, 4, 6, 5]; // id/key, kind, status, title (rel_path is last, unpadded)
+    for r in &rows {
+        for (w, cell) in widths.iter_mut().zip(r.iter()) {
+            *w = (*w).max(cell.chars().count());
+        }
     }
-    writeln!(
-        w,
-        "{:<w0$}  {:<w1$}  {:<w2$}  {:<w3$}  rel_path",
-        "id/key",
-        "kind",
-        "status",
-        "title",
-        w0 = widths[0],
-        w1 = widths[1],
-        w2 = widths[2],
-        w3 = widths[3]
-    )?;
-    for it in items {
-        let id = reference_of(it).unwrap_or_default();
-        let kind = it.get("kind").and_then(|v| v.as_str()).unwrap_or("");
-        let status = it.get("status").and_then(|v| v.as_str()).unwrap_or("");
-        let title = it.get("title").and_then(|v| v.as_str()).unwrap_or("");
-        let rel_path = it.get("rel_path").and_then(|v| v.as_str()).unwrap_or("");
-        let title_trunc = if title.chars().count() > widths[3] {
-            let head: String = title.chars().take(widths[3].saturating_sub(1)).collect();
-            format!("{head}…")
-        } else {
-            title.to_string()
-        };
+    widths[3] = widths[3].min(60);
+    let line = |cells: [&str; 5], w: &mut W| -> Result<()> {
+        if show_ref {
+            write!(w, "{:<w0$}  ", cells[0], w0 = widths[0])?;
+        }
         writeln!(
             w,
-            "{:<w0$}  {:<w1$}  {:<w2$}  {:<w3$}  {}",
-            id,
-            kind,
-            status,
-            title_trunc,
-            rel_path,
-            w0 = widths[0],
+            "{:<w1$}  {:<w2$}  {:<w3$}  {}",
+            cells[1],
+            cells[2],
+            cells[3],
+            cells[4],
             w1 = widths[1],
             w2 = widths[2],
             w3 = widths[3]
         )?;
+        Ok(())
+    };
+    line(["id/key", "kind", "status", "title", "rel_path"], w)?;
+    for r in &rows {
+        let title = &r[3];
+        let title_trunc = if title.chars().count() > widths[3] {
+            let head: String = title.chars().take(widths[3].saturating_sub(1)).collect();
+            format!("{head}…")
+        } else {
+            title.clone()
+        };
+        line([&r[0], &r[1], &r[2], &title_trunc, &r[4]], w)?;
     }
     // `find` names the rows past this page in `hints.more_in_scope` (absent when there are none).
     // It counts past `offset + count`, so it is not a total.
@@ -750,6 +763,54 @@ mod tests {
         assert!(
             !human(&last).contains("more match"),
             "no footer on the last page"
+        );
+    }
+
+    // When every row's key is already the file stem of `rel_path`, `id/key` would print the same
+    // slug twice per row; omit the column. When another row on the same page carries a distinct
+    // `id` or `key`, keep the column and leave the redundant cell blank.
+    #[test]
+    fn the_human_find_table_omits_redundant_key_column_when_rel_path_already_names_it() {
+        let same = json!({
+            "count": 2,
+            "scope": {"applied": "project"},
+            "hints": {},
+            "items": [
+                {"key": "2026-12-01-some-bug", "kind": "bug", "status": "open", "title": "Bug A", "rel_path": "docs/bugs/2026-12-01-some-bug.md"},
+                {"key": "plan", "kind": "spec", "status": "active", "title": "Plan", "rel_path": "docs/plan.md"},
+            ]
+        });
+        let s = human(&same);
+        let header = s.lines().next().unwrap_or_default();
+        assert!(
+            header.starts_with("kind") && !header.contains("id/key"),
+            "redundant id/key column should be omitted: {s}"
+        );
+        assert_eq!(
+            s.matches("2026-12-01-some-bug").count(),
+            1,
+            "slug should appear only once (in rel_path): {s}"
+        );
+
+        let mixed = json!({
+            "count": 2,
+            "scope": {"applied": "project"},
+            "hints": {},
+            "items": [
+                {"key": "plan", "kind": "spec", "status": "active", "title": "Plan", "rel_path": "docs/plan.md"},
+                {"id": "0123456789abcdef", "key": null, "kind": "bug", "status": "open", "title": "Other", "rel_path": "docs/B.md"},
+            ]
+        });
+        let s = human(&mixed);
+        let lines: Vec<&str> = s.lines().collect();
+        assert!(lines[0].starts_with("id/key"), "{s}");
+        assert!(
+            lines[1].starts_with(" ") && lines[1].ends_with("docs/plan.md"),
+            "row whose key matches stem leaves id/key blank: {s}"
+        );
+        assert!(
+            lines[2].starts_with("0123456789abcdef") && lines[2].ends_with("docs/B.md"),
+            "{s}"
         );
     }
 

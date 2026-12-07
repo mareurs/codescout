@@ -209,8 +209,8 @@ async fn the_cli_renders_a_real_find_answer_as_the_table() {
     let s = String::from_utf8(buf).unwrap();
     let header = s.lines().next().unwrap_or_default();
     assert!(
-        header.starts_with("id/key") && header.ends_with("rel_path"),
-        "the table header, not JSON: {s}"
+        header.starts_with("kind") && header.ends_with("rel_path"),
+        "the table header without redundant id/key column, not JSON: {s}"
     );
     assert!(!s.contains("\"items\""), "{s}");
     assert!(s.contains("\n1 more match"), "{s}");
