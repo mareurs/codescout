@@ -217,10 +217,10 @@ const DOCS_TITLE_MAX: usize = 50;
 /// Engine `anchored-entries`. What rests on the file the call names (`PostCtx::anchored`, looked
 /// up by `call_content` before the ledger lock) arrives once per ledger, in up to two trailing
 /// blocks. The live box entries come first, under `anchored:<box>/<collection>/<key>`, at most
-/// [`ANCHORED_SHOWN`] per answer. The live specs and plans come second, under
-/// `anchored:<doc path>`, as many as fit within [`DOCS_BLOCK_MAX`] (at least one). An entry or
-/// document not shown is not stamped and arrives on the next call that names the file. Declines
-/// when nothing is left to show. Never sets a hint.
+/// [`ANCHORED_SHOWN`] and as many as fit within [`DOCS_BLOCK_MAX`] (at least one) per answer.
+/// The live specs and plans come second, under `anchored:<doc path>`, as many as fit within
+/// [`DOCS_BLOCK_MAX`] (at least one). An entry or document not shown is not stamped and arrives
+/// on the next call that names the file. Declines when nothing is left to show. Never sets a hint.
 pub(crate) fn emit_anchored_entries(ctx: &PostCtx<'_>, ledger: &mut GuideLedger) -> Emitted {
     let Some(path) = ctx.anchored_path else {
         return Emitted::Declined;
@@ -242,19 +242,9 @@ pub(crate) fn emit_anchored_entries(ctx: &PostCtx<'_>, ledger: &mut GuideLedger)
         .collect();
     let mut blocks = Vec::new();
     if !fresh.is_empty() {
-        let mut text = format!(
-            "<!-- box entries anchored at {path}, once per agent; \
-             read one: codescout box <box> show <key> --full -->"
-        );
-        for (e, key) in fresh.iter().take(ANCHORED_SHOWN) {
+        let (text, shown) = entries_block_text(path, &fresh);
+        for (_, key) in &fresh[..shown] {
             ledger.insert(key.clone());
-            text.push_str(&format!("\n- {} {}: {}", e.box_key, e.key, e.title));
-        }
-        let rest = fresh.len().saturating_sub(ANCHORED_SHOWN);
-        if rest > 0 {
-            text.push_str(&format!(
-                "\n+{rest} more arrive on the next call that names this file"
-            ));
         }
         blocks.push(crate::tools::guide_emit::trailing_block(text));
     }
@@ -273,6 +263,67 @@ pub(crate) fn emit_anchored_entries(ctx: &PostCtx<'_>, ledger: &mut GuideLedger)
         blocks,
         ..Default::default()
     })
+}
+
+/// The text of the box-entries block for `path` and how many of `entries` it shows. Shows at most
+/// [`ANCHORED_SHOWN`] entries and as many as fit within [`DOCS_BLOCK_MAX`] (including the leading
+/// newline added by `trailing_block` and any `+N more` line), and at least one. A title is cut to
+/// [`DOCS_TITLE_MAX`]. When even the first entry does not fit, its line keeps the whole
+/// `{box_key} {key}` (a cut key names no entry) and a title cut to the room left, or no title
+/// when less than 8 bytes are left.
+fn entries_block_text(path: &str, entries: &[(&AnchoredEntry, String)]) -> (String, usize) {
+    let head = format!(
+        "<!-- box entries anchored at {path}, once per agent; \
+         read one: codescout box <box> show <key> --full -->"
+    );
+    let line = |(e, _): &(&AnchoredEntry, String)| {
+        format!(
+            "\n- {} {}: {}",
+            e.box_key,
+            e.key,
+            cut_to(&e.title, DOCS_TITLE_MAX)
+        )
+    };
+    let compose = |n: usize| {
+        let mut text = head.clone();
+        for item in &entries[..n] {
+            text.push_str(&line(item));
+        }
+        if n < entries.len() {
+            text.push_str(&format!(
+                "\n+{} more arrive on the next call that names this file",
+                entries.len() - n
+            ));
+        }
+        text
+    };
+    let max_n = entries.len().min(ANCHORED_SHOWN);
+    for n in (1..=max_n).rev() {
+        let text = compose(n);
+        // `trailing_block` puts one newline before the text; the limit counts it.
+        if text.len() < DOCS_BLOCK_MAX {
+            return (text, n);
+        }
+    }
+    let more = if entries.len() > 1 {
+        format!(
+            "\n+{} more arrive on the next call that names this file",
+            entries.len() - 1
+        )
+    } else {
+        String::new()
+    };
+    let first = entries[0].0;
+    let lead = format!("{head}\n- {} {}", first.box_key, first.key);
+    // The leading newline of the block counts. A title is worth keeping from 8 bytes up.
+    let room = DOCS_BLOCK_MAX.saturating_sub(1 + lead.len() + 2 + more.len());
+    let mut text = if room >= 8 {
+        format!("{lead}: {}", cut_to(&first.title, room))
+    } else {
+        lead
+    };
+    text.push_str(&more);
+    (text, 1)
 }
 
 /// The text of the documents block for `path` and how many of `docs` (`(path, title, key)`) it
@@ -968,6 +1019,72 @@ mod tests {
             emit_anchored_entries(&anchored_ctx(&v, &entries), &mut ledger),
             Emitted::Declined
         ));
+    }
+
+    #[test]
+    fn three_box_entries_with_long_titles_stay_under_the_block_limit_and_drain() {
+        let v = json!({});
+        let entries: Vec<AnchoredEntry> = (1..=3)
+            .map(|i| AnchoredEntry {
+                box_key: "quality/bugs".to_string(),
+                key: format!(
+                    "2026-11-29-long-slug-entry-{i}-with-enough-words-to-exceed-400-bytes"
+                ),
+                title: format!(
+                    "Entry {i} has a very long title that explains the whole failure mode in detail \
+                     and would easily overflow the 400-byte budget if left uncut"
+                ),
+                doc: None,
+            })
+            .collect();
+        let mut ledger = GuideLedger::default();
+        let mut seen = Vec::new();
+        for _ in 0..5 {
+            match emit_anchored_entries(&anchored_ctx(&v, &entries), &mut ledger) {
+                Emitted::Claimed(e) => {
+                    let text = e.blocks[0].as_text().unwrap().text.clone();
+                    assert!(
+                        text.len() <= DOCS_BLOCK_MAX,
+                        "box block exceeded {DOCS_BLOCK_MAX} bytes ({} B):\n{text}",
+                        text.len()
+                    );
+                    for line in text.lines().filter(|l| l.starts_with("- ")) {
+                        assert!(line.ends_with('…'), "long title should be cut: {line}");
+                        seen.push(line.to_string());
+                    }
+                }
+                Emitted::Declined => break,
+            }
+        }
+        assert_eq!(seen.len(), 3, "every entry must eventually drain: {seen:?}");
+        assert!(matches!(
+            emit_anchored_entries(&anchored_ctx(&v, &entries), &mut ledger),
+            Emitted::Declined
+        ));
+    }
+
+    #[test]
+    fn a_box_entry_whose_key_exceeds_the_block_keeps_its_whole_key_and_drops_its_title() {
+        let v = json!({});
+        let long_key = format!("2026-11-29-{}", "k".repeat(290));
+        let entries = vec![AnchoredEntry {
+            box_key: "quality/bugs".to_string(),
+            key: long_key.clone(),
+            title: "Should be dropped when no room remains".to_string(),
+            doc: None,
+        }];
+        let text = anchored_text(emit_anchored_entries(
+            &anchored_ctx(&v, &entries),
+            &mut GuideLedger::default(),
+        ));
+        assert!(
+            text.contains(&format!("\n- quality/bugs {long_key}")),
+            "key must never be cut: {text}"
+        );
+        assert!(
+            !text.contains("Should be dropped"),
+            "title should be dropped when < 8 bytes remain: {text}"
+        );
     }
 
     // ---- anchored-entries: the documents block ----
