@@ -152,3 +152,22 @@ async fn a_grep_of_one_file_is_vetoed_by_its_scope() {
     assert_eq!(d.verdict.reason, "scope_file");
     assert_eq!(d.outcome, Outcome::NotConcept);
 }
+
+#[tokio::test]
+async fn a_grep_whose_stdout_is_not_its_match_lines_has_no_hit_counts() {
+    let (_dir, ctx) = project().await;
+    // Each of these exits 0 (or prints counts or names) with an empty or foreign stdout: zero
+    // lines would be a false "no match" that adds the zero-hits signal.
+    for c in [
+        "grep -rq 'route|forward|resume' src".to_string(),
+        format!("grep -rnE '{CONCEPT}' src > out.txt"),
+        format!("grep -rnE '{CONCEPT}' src >> out.txt"),
+        format!("grep -rlE '{CONCEPT}' src"),
+        format!("grep -rcE '{CONCEPT}' src"),
+        format!("grep -rnE '{CONCEPT}' src > /dev/null"),
+    ] {
+        let (_, d) = run(&ctx, cmd(&c)).await;
+        let d = d.unwrap_or_else(|| panic!("no decision for {c}"));
+        assert!(d.hits_in.is_none(), "{c}: {d:?}");
+    }
+}

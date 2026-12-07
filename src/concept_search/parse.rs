@@ -15,9 +15,11 @@ pub struct Pending {
     pub ignore_case: bool,
     pub fixed_string: bool,
     pub scope: Scope,
-    /// The command had a depth-0 pipe, or another stage after `;`, `&&` or `||`: its stdout is
-    /// not (only) the grep's output. Always false for an MCP `grep` call.
-    pub piped: bool,
+    /// The command's stdout is not plain match lines: a depth-0 pipe, another stage after `;`,
+    /// `&&` or `||`, a stdout redirect, or an output mode that prints something else than the
+    /// matching lines (`-q`, `-l`, `-L`, `-c`, `--count-matches`, `--json`). Its hit counts are
+    /// unknown. Always false for an MCP `grep` call.
+    pub stdout_not_matches: bool,
 }
 
 impl Pending {
@@ -91,7 +93,7 @@ pub fn pending_from_grep_input(input: &Value, root: Option<&Path>) -> Option<Pen
         ignore_case: lenient_bool(input.get("ignore_case")),
         fixed_string: false,
         scope,
-        piped: false,
+        stdout_not_matches: false,
     })
 }
 
@@ -181,6 +183,17 @@ fn is_redirection(tok: &str) -> bool {
         .starts_with(['<', '>', '&'])
 }
 
+/// A redirection that moves or mixes the command's stdout: `>f`, `>>f`, `1>f`, `&>f`, `>&2`,
+/// and `2>&1` (stderr joins the stdout the caller reads). `2>f` and `<f` leave it alone.
+fn redirects_stdout(tok: &str) -> bool {
+    if tok.starts_with("&>") {
+        return true;
+    }
+    let rest = tok.trim_start_matches(|c: char| c.is_ascii_digit());
+    let fd = &tok[..tok.len() - rest.len()];
+    rest.starts_with('>') && (fd.is_empty() || fd == "1" || rest.starts_with(">&1"))
+}
+
 /// A redirection operator with its target in the next word (`>`, `2>>`, `<`).
 fn is_bare_redirection(tok: &str) -> bool {
     is_redirection(tok)
@@ -204,7 +217,7 @@ pub fn pending_from_command(command: &str, root: Option<&Path>) -> Option<Pendin
     let first_pipe = crate::tools::command_summary::unquoted_pipes(cmd)
         .into_iter()
         .find(|&(_, depth)| depth == 0);
-    let piped = first_pipe.is_some();
+    let stdout_not_matches = first_pipe.is_some();
     let first_stage = match first_pipe {
         Some((i, _)) => &cmd[..i],
         None => cmd,
@@ -212,12 +225,14 @@ pub fn pending_from_command(command: &str, root: Option<&Path>) -> Option<Pendin
     let grep_text = stage_text(first_stage)?;
     // Another stage after an unquoted `;`, `&&` or `||` shares the stdout: its lines are not
     // grep's, the same as a pipe's.
-    let piped = piped || grep_text.len() < first_stage.trim_end().len();
+    let stdout_not_matches = stdout_not_matches || grep_text.len() < first_stage.trim_end().len();
+    let mut stdout_not_matches = stdout_not_matches;
     let tokens = crate::platform::posix_tokenize(grep_text).ok()?;
     let mut words = Vec::with_capacity(tokens.len());
     let mut raw = tokens.into_iter();
     while let Some(t) = raw.next() {
         if is_redirection(&t) {
+            stdout_not_matches |= redirects_stdout(&t);
             if is_bare_redirection(&t) {
                 raw.next();
             }
@@ -258,6 +273,13 @@ pub fn pending_from_command(command: &str, root: Option<&Path>) -> Option<Pendin
                 "--recursive" | "--dereference-recursive" => recursive = true,
                 // Patterns come from a file: not a keyword query.
                 "--file" => return None,
+                "--quiet"
+                | "--silent"
+                | "--files-with-matches"
+                | "--files-without-match"
+                | "--count"
+                | "--count-matches"
+                | "--json" => stdout_not_matches = true,
                 _ if LONG_WITH_VALUE.contains(&f)
                     || (is_rg && RG_LONG_WITH_VALUE.contains(&f))
                     || (!is_rg && GREP_LONG_WITH_VALUE.contains(&f)) =>
@@ -293,6 +315,8 @@ pub fn pending_from_command(command: &str, root: Option<&Path>) -> Option<Pendin
                     }
                 } else {
                     match c {
+                        'q' | 'l' | 'c' => stdout_not_matches = true,
+                        'L' if !is_rg => stdout_not_matches = true,
                         'i' => ignore_case = true,
                         'F' => fixed_string = true,
                         'R' => recursive = true,
@@ -333,7 +357,7 @@ pub fn pending_from_command(command: &str, root: Option<&Path>) -> Option<Pendin
         ignore_case,
         fixed_string,
         scope,
-        piped,
+        stdout_not_matches,
     })
 }
 
@@ -372,6 +396,7 @@ pub fn hits_from_stdout(stdout: &str, exit_code: i64) -> GrepHits {
         return GrepHits::default();
     }
     let mut hits = GrepHits::default();
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for line in stdout.lines().filter(|l| !l.is_empty()) {
         hits.lines += 1;
         let prefix = line.split(':').next().unwrap_or(line);
@@ -379,7 +404,7 @@ pub fn hits_from_stdout(stdout: &str, exit_code: i64) -> GrepHits {
         if file.is_empty() || file.bytes().all(|b| b.is_ascii_digit()) {
             continue;
         }
-        if !hits.files.iter().any(|f| f == file) {
+        if seen.insert(file) {
             hits.files.push(file.to_string());
         }
     }
@@ -387,15 +412,21 @@ pub fn hits_from_stdout(stdout: &str, exit_code: i64) -> GrepHits {
 }
 
 /// The hit counts of a grep command from its own output, `None` when the output is not (only)
-/// the grep's or does not say: `piped`, no exit code, a signal (negative), or a grep/rg error
+/// the grep's or does not say: `stdout_not_matches`, no exit code, a signal (negative), or a grep/rg error
 /// (exit 2 or more) with no output. Exit 1 is the one zero-hit case.
 pub fn hits_from_command_output(
     stdout: Option<&str>,
     exit_code: Option<i64>,
-    piped: bool,
+    stdout_not_matches: bool,
 ) -> Option<GrepHits> {
     let (stdout, code) = (stdout?, exit_code?);
-    if piped || code < 0 || (code >= 2 && stdout.is_empty()) {
+    // Exit 0 means a line was selected, so an empty stdout went elsewhere; exit 2 or more with
+    // no output is an error, not "no match".
+    if stdout_not_matches
+        || code < 0
+        || (code == 0 && stdout.trim().is_empty())
+        || (code >= 2 && stdout.is_empty())
+    {
         return None;
     }
     Some(hits_from_stdout(stdout, code))
@@ -652,11 +683,23 @@ mod tests {
     fn a_later_stage_marks_the_command_like_a_pipe() {
         for tail in [" ; echo x", " && echo x", " || echo x"] {
             let c = format!("grep -rn \"a b\" src{tail}");
-            assert!(cmd(&c).unwrap().piped, "{c}");
+            assert!(cmd(&c).unwrap().stdout_not_matches, "{c}");
         }
-        assert!(!cmd(r#"grep -rn "a;b && c" src"#).unwrap().piped);
-        assert!(cmd(r#"cd src && grep -rn "a b" . | head"#).unwrap().piped);
-        assert!(!cmd(r#"cd src && grep -rn "a b" ."#).unwrap().piped);
+        assert!(
+            !cmd(r#"grep -rn "a;b && c" src"#)
+                .unwrap()
+                .stdout_not_matches
+        );
+        assert!(
+            cmd(r#"cd src && grep -rn "a b" . | head"#)
+                .unwrap()
+                .stdout_not_matches
+        );
+        assert!(
+            !cmd(r#"cd src && grep -rn "a b" ."#)
+                .unwrap()
+                .stdout_not_matches
+        );
     }
 
     #[test]
@@ -679,10 +722,77 @@ mod tests {
     }
 
     #[test]
+    fn a_stdout_that_is_not_match_lines_is_marked() {
+        for c in [
+            r#"grep -rq "a b" src"#,
+            r#"grep -rn "a b" src > out.txt"#,
+            r#"grep -rn "a b" src >> out.txt"#,
+            r#"grep -rn "a b" src >out.txt"#,
+            r#"grep -rn "a b" src &> out.txt"#,
+            r#"grep -rn "a b" src 2>&1"#,
+            r#"grep -rl "a b" src"#,
+            r#"grep -rL "a b" src"#,
+            r#"grep -rc "a b" src"#,
+            r#"grep -rnc "a b" src"#,
+            r#"grep --count -r "a b" src"#,
+            r#"grep --quiet -r "a b" src"#,
+            r#"grep --silent -r "a b" src"#,
+            r#"grep --files-with-matches -r "a b" src"#,
+            r#"grep --files-without-match -r "a b" src"#,
+            r#"rg -q "a b" src"#,
+            r#"rg -l "a b" src"#,
+            r#"rg -c "a b" src"#,
+            r#"rg --count-matches "a b" src"#,
+            r#"rg --json "a b" src"#,
+            r#"rg --files-without-match "a b" src"#,
+        ] {
+            assert!(cmd(c).unwrap().stdout_not_matches, "{c}");
+        }
+        for c in [
+            r#"grep -rn "a b" src"#,
+            r#"grep -rn "a b" src 2>/dev/null"#,
+            r#"grep -rn "a b" src 2> err.txt"#,
+            r#"rg -n "a b" src"#,
+            // `-L` follows symlinks in ripgrep.
+            r#"rg -L "a b" src"#,
+        ] {
+            assert!(!cmd(c).unwrap().stdout_not_matches, "{c}");
+        }
+    }
+
+    #[test]
+    fn exit_zero_with_no_output_is_unknown_not_zero_hits() {
+        assert_eq!(hits_from_command_output(Some(""), Some(0), false), None);
+        assert_eq!(
+            hits_from_command_output(Some("\n  \n"), Some(0), false),
+            None
+        );
+    }
+
+    #[test]
+    fn counting_a_large_output_is_not_quadratic_in_its_files() {
+        // 200k lines over 20k distinct files: a linear scan of the files per line is ~4e9 steps.
+        let out: String = (0..200_000)
+            .map(|i| format!("src/dir/file_{}.rs:{}:fn x() {{}}\n", i % 20_000, i))
+            .collect();
+        let start = std::time::Instant::now();
+        let h = hits_from_command_output(Some(&out), Some(0), false).unwrap();
+        let took = start.elapsed();
+        assert_eq!((h.lines, h.files.len()), (200_000, 20_000));
+        assert_eq!(h.files[0], "src/dir/file_0.rs");
+        assert_eq!(h.files[1], "src/dir/file_1.rs");
+        assert!(took < std::time::Duration::from_secs(2), "took {took:?}");
+    }
+
+    #[test]
     fn piped_is_set_by_a_depth_zero_pipe() {
-        assert!(cmd(r#"grep -rn "a b" src | head -5"#).unwrap().piped);
-        assert!(!cmd(r#"grep -rn "a b" src"#).unwrap().piped);
-        assert!(!inp(json!({"pattern":"a b"})).piped);
+        assert!(
+            cmd(r#"grep -rn "a b" src | head -5"#)
+                .unwrap()
+                .stdout_not_matches
+        );
+        assert!(!cmd(r#"grep -rn "a b" src"#).unwrap().stdout_not_matches);
+        assert!(!inp(json!({"pattern":"a b"})).stdout_not_matches);
     }
 
     #[test]

@@ -644,6 +644,6 @@ mod effect_tests {
 
 /// The concept-search path of a `grep`/`rg` command. A file of its own for the reason
 /// `effect_tests` gives.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "concept_tests.rs"]
 mod concept_tests;

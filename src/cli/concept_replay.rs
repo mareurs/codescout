@@ -6,7 +6,7 @@
 //! `{"id", "error"}` and the run goes on. It never opens `usage.db`.
 //!
 //! Input: `{"id", "source": "mcp_grep"|"run_command", "input": {..tool input..},
-//! "hits": {"lines": N, "files": [..]}|null, "force_search": bool}`. The `piped` flag of a parsed
+//! "hits": {"lines": N, "files": [..]}|null, "force_search": bool}`. The `stdout_not_matches` flag of a parsed
 //! command is not interpreted here: the hits come from the line.
 
 use std::io::{BufRead, Write};

@@ -591,7 +591,7 @@ pub(crate) fn assemble_blocks(
 fn run_command_hits(
     ctx: &ToolContext,
     val: &Value,
-    piped: bool,
+    stdout_not_matches: bool,
 ) -> Option<crate::concept_search::GrepHits> {
     let exit = val.get("exit_code").and_then(Value::as_i64);
     match val.get("output_id").and_then(Value::as_str) {
@@ -603,7 +603,7 @@ fn run_command_hits(
             crate::concept_search::hits_from_command_output(
                 Some(&entry.stdout),
                 exit.or(Some(i64::from(entry.exit_code))),
-                piped,
+                stdout_not_matches,
             )
         }
         None if val.get("truncated").and_then(Value::as_bool) == Some(true) => None,
@@ -612,7 +612,7 @@ fn run_command_hits(
         None => crate::concept_search::hits_from_command_output(
             Some(val.get("stdout").and_then(Value::as_str).unwrap_or("")),
             exit,
-            piped,
+            stdout_not_matches,
         ),
     }
 }
@@ -627,10 +627,20 @@ async fn concept_attachment(
     val: &Value,
 ) -> Option<String> {
     use crate::concept_search::{self as cs, Source};
-    let piped = pending.piped;
+    let stdout_not_matches = pending.stdout_not_matches;
     let hits = match pending.source {
         Source::McpGrep => Some(cs::hits_from_grep_value(val)),
-        Source::RunCommand => run_command_hits(ctx, val, piped),
+        // The detector vetoes these scopes whatever the hits are, so a command that never
+        // reaches a search is not read (a buffer entry can be tens of MiB).
+        Source::RunCommand
+            if matches!(
+                pending.scope,
+                cs::Scope::Buffer | cs::Scope::Glob | cs::Scope::Outside | cs::Scope::File(_)
+            ) =>
+        {
+            None
+        }
+        Source::RunCommand => run_command_hits(ctx, val, stdout_not_matches),
     };
     let enabled = ctx
         .agent
@@ -1520,7 +1530,7 @@ pub trait Tool: Send + Sync {
     }
 
     /// The grep this call is, when it is one a concept-shaped pattern can be checked on: only
-    /// `grep` answers (and `run_command`, once it opts in). `root` is the resolved project root,
+    /// `grep` and a `run_command` that runs a `grep`/`rg` answer. `root` is the resolved project root,
     /// which decides a file scope by a stat. `call_content` asks with `None` first, and again with
     /// the root only when this answered, so every other tool pays one `None` check.
     fn concept_event(
@@ -1766,8 +1776,10 @@ pub trait Tool: Send + Sync {
         // consumes `input`, because `is_write` may read it.
         let is_write_call = self.is_write(&input);
         // The concept-grep candidate of this call, captured BEFORE `self.call` consumes `input`.
-        // Every tool but `grep` answers `None` at once and pays nothing more; only a grep resolves
-        // the project root (one more await) so a file scope is decided by a stat.
+        // Every tool but `grep` and `run_command` answers `None` at once and pays nothing more; a
+        // `run_command` answers `None` too unless it is a foreground grep/rg command. Only a
+        // call that answers resolves the project root (one more await) so a file scope is
+        // decided by a stat.
         let concept_pending = match self.concept_event(&input, None) {
             None => None,
             Some(blind) => {
