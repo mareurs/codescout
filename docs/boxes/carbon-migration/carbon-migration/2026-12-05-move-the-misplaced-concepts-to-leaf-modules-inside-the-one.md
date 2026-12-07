@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Move the misplaced concepts to leaf modules inside the one crate: error, markdown, SymbolInfo, librarian adapter'
+closed: 2026-12-07
 created: 2026-12-05
 entry_kind: decision
 log:
 - '2026-12-05 open created codescout:e3a26c2d-0ae0-44fb-8117-42e084102d9f'
-status_since: 2026-12-05
+- '2026-12-07 open -> done codescout:932ac8e9-8d09-4045-a04b-882f544e2e6a'
+status_since: 2026-12-07
 ---
 
 **What happened or what I chose:** Accepted by the operator on 2026-12-05. These moves replace the `cs-core` crate of the blueprint, which named unrelated concerns under one name.
