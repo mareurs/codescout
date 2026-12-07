@@ -38,6 +38,8 @@ status_since: 2026-12-07
 
 **Scope:** Covers the reading of `pair-bare-1` and `pair-ci-1` only. It does not cover the outside-repository box run or the cross-harness smoke.
 
+**Extension 2026-12-07 12:10 UTC (run owner `kat:e3a26c2d`, written before any `pair-full-1` trial finished):** A third arm, `pair-full-1` (arm `full`: every codescout tool plus codescout-companion at claude-plugins `3361e9aee` with its hooks, mod and skills; the same 10 tasks, k=10, bundle and index), is read by the same rule with `full` in place of `code-intel`, against `pair-bare-1`. The two comparisons get separate verdicts, with no correction for multiple comparisons; the record says so. `full` against `code-intel` is reported descriptively only. `pair-full-1` started at 12:03 UTC, 1 h 36 min after the other two arms (10:27 UTC), so a change in the model service over that span would show in `full` alone; the record gives the start and end times of each arm.
+
 **Unanchored:** an analysis plan; no codescout code implements it.
 
 **Why it matters later:** It is the verdict rule for the gate that orders the rest of the stream.
