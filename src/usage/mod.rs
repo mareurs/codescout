@@ -256,7 +256,7 @@ impl UsageRecorder {
     /// that said 0 ms for a call held for the whole timeout would hide the one fact worth having.
     ///
     /// Best-effort, like every write here: a failure is traced by `note_dropped_row` and never
-    /// raised, and the answer is untouched. No delivery, observed-effect, attribution or cause data
+    /// raised, and the answer is untouched. No delivery, observed-effect, attribution, cause or concept data
     /// exists for an abandoned call, so those
     /// columns stay NULL.
     /// docs/issues/archive/2026-11-08-cancelled-and-timed-out-calls-leave-no-usage-row.md
@@ -2754,12 +2754,9 @@ mod content_tests {
         }
     }
 
-    async fn run_with_concept(
-        decision: Option<crate::concept_search::Decision>,
-    ) -> (tempfile::TempDir, rusqlite::Connection) {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
-        let agent = crate::agent::Agent::new(Some(dir.path().to_path_buf()))
+    async fn run_in(dir: &std::path::Path, decision: Option<crate::concept_search::Decision>) {
+        std::fs::create_dir_all(dir.join(".codescout")).unwrap();
+        let agent = crate::agent::Agent::new(Some(dir.to_path_buf()))
             .await
             .unwrap();
         let recorder = UsageRecorder::new(
@@ -2770,7 +2767,7 @@ mod content_tests {
             None,
             None,
         );
-        let _ = recorder
+        let out = recorder
             .record_content(
                 "grep",
                 &serde_json::json!({"pattern": "x"}),
@@ -2783,8 +2780,113 @@ mod content_tests {
                 },
             )
             .await;
+        assert!(
+            out.is_ok(),
+            "the call's result is never changed by recording"
+        );
+    }
+
+    async fn run_with_concept(
+        decision: Option<crate::concept_search::Decision>,
+    ) -> (tempfile::TempDir, rusqlite::Connection) {
+        let dir = tempfile::tempdir().unwrap();
+        run_in(dir.path(), decision).await;
         let conn = crate::usage::db::open_db(dir.path()).unwrap();
         (dir, conn)
+    }
+
+    fn count(conn: &rusqlite::Connection, table: &str) -> i64 {
+        conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    }
+
+    /// An old and a recent row in both tables, written before the call under test.
+    fn seed_concept_row(conn: &rusqlite::Connection, tool_call_id: i64, age: &str) {
+        conn.execute(
+            "INSERT INTO concept_searches (called_at, tool_call_id, source, detector_version, \
+             pattern, scope, score, fired, signals_json, reason, outcome) \
+             VALUES (datetime('now', ?1), ?2, 'mcp_grep', 2, 'p', 'project', 0.5, 0, '[]', 'r', 'off')",
+            rusqlite::params![age, tool_call_id],
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_link_is_the_calls_own_id_not_the_first_or_the_latest_row() {
+        let dir = tempfile::tempdir().unwrap();
+        run_in(dir.path(), None).await;
+        run_in(dir.path(), Some(concept_decision(1))).await;
+        run_in(dir.path(), None).await;
+        let conn = crate::usage::db::open_db(dir.path()).unwrap();
+        let second: i64 = conn
+            .query_row(
+                "SELECT id FROM tool_calls ORDER BY id LIMIT 1 OFFSET 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let linked: i64 = conn
+            .query_row("SELECT tool_call_id FROM concept_searches", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(count(&conn, "tool_calls"), 3);
+        assert_eq!(linked, second);
+    }
+
+    #[tokio::test]
+    async fn a_sweeping_call_removes_old_concept_rows_and_keeps_recent_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        let conn = crate::usage::db::open_db(dir.path()).unwrap();
+        conn.execute(
+            "INSERT INTO tool_calls (tool_name, called_at, latency_ms, outcome) \
+             VALUES ('old', datetime('now', '-31 days'), 1, 'success')",
+            [],
+        )
+        .unwrap();
+        seed_concept_row(&conn, 1, "-31 days");
+        seed_concept_row(&conn, 1, "-1 days");
+        run_in(dir.path(), None).await;
+        assert_eq!(count(&conn, "tool_calls"), 1, "only the new call remains");
+        assert_eq!(count(&conn, "concept_searches"), 1);
+        let age_ok: bool = conn
+            .query_row(
+                "SELECT called_at > datetime('now', '-30 days') FROM concept_searches",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(age_ok, "the surviving row is the recent one");
+    }
+
+    #[tokio::test]
+    async fn a_call_whose_sweep_deletes_nothing_does_not_run_the_concept_sweep() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        let conn = crate::usage::db::open_db(dir.path()).unwrap();
+        seed_concept_row(&conn, 1, "-31 days");
+        run_in(dir.path(), None).await;
+        assert_eq!(
+            count(&conn, "concept_searches"),
+            1,
+            "no old tool_calls row, so the gated concept sweep did not run"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failing_concept_insert_is_logged_and_the_call_and_its_row_survive() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        let conn = crate::usage::db::open_db(dir.path()).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER fail_concept BEFORE INSERT ON concept_searches \
+             BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+        )
+        .unwrap();
+        run_in(dir.path(), Some(concept_decision(1))).await;
+        assert_eq!(count(&conn, "tool_calls"), 1);
+        assert_eq!(count(&conn, "concept_searches"), 0);
     }
 
     #[tokio::test]

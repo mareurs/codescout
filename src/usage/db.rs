@@ -760,19 +760,37 @@ pub fn write_record<'a, B: Into<BuildProvenance<'a>>>(
         conn.execute(RETENTION_SWEEP_SQL, [])
     };
     match sweep {
-        Ok(deleted) => note_lock_hold(
-            conn,
-            "retention_sweep",
-            &sweep_started_at,
-            sweep_timer.elapsed().as_millis(),
-            &format!("deleted={deleted}"),
-        ),
+        Ok(deleted) => {
+            note_lock_hold(
+                conn,
+                "retention_sweep",
+                &sweep_started_at,
+                sweep_timer.elapsed().as_millis(),
+                &format!("deleted={deleted}"),
+            );
+            // The two tables age together, so the concept sweep runs only when this one
+            // deleted: a DELETE that matches nothing still takes the write lock, and an
+            // extra write transaction on every call is what the lock-hold bug names.
+            if deleted > 0 {
+                let started_at = now_timestamp();
+                let timer = std::time::Instant::now();
+                match conn.execute(CONCEPT_RETENTION_SWEEP_SQL, []) {
+                    Ok(n) => note_lock_hold(
+                        conn,
+                        "concept_retention_sweep",
+                        &started_at,
+                        timer.elapsed().as_millis(),
+                        &format!("deleted={n}"),
+                    ),
+                    Err(error) => {
+                        tracing::warn!(%error, "concept_searches retention sweep failed")
+                    }
+                }
+            }
+        }
         // The INSERT above was committed. Returning this error would turn a saved
         // row into a reported drop and make a retry write the same row twice.
         Err(error) => tracing::warn!(%error, "usage retention sweep failed"),
-    }
-    if let Err(error) = conn.execute(CONCEPT_RETENTION_SWEEP_SQL, []) {
-        tracing::warn!(%error, "concept_searches retention sweep failed");
     }
     Ok(())
 }
@@ -5746,7 +5764,7 @@ mod tests {
             let rows = stmt.query_map([], |r| r.get::<_, String>(3)).unwrap();
             rows.map(|r| r.unwrap()).collect::<Vec<_>>().join(" | ")
         }
-        fn assert_both_use_the_index(conn: &Connection, when: &str) {
+        fn assert_all_use_the_index(conn: &Connection, when: &str) {
             for (label, sql, index) in [
                 (
                     "without a pika_observations table",
@@ -5782,7 +5800,7 @@ mod tests {
                  (id INTEGER PRIMARY KEY, tool_call_id INTEGER NOT NULL);",
         )
         .unwrap();
-        assert_both_use_the_index(&conn, "on a fresh database");
+        assert_all_use_the_index(&conn, "on a fresh database");
 
         // A file created by a build without the index gets it on the next open.
         conn.execute_batch(
@@ -5792,7 +5810,7 @@ mod tests {
         .unwrap();
         drop(conn);
         let conn = open_db(dir.path()).unwrap();
-        assert_both_use_the_index(&conn, "after re-opening a file that lacks it");
+        assert_all_use_the_index(&conn, "after re-opening a file that lacks it");
     }
 
     /// BL-4. The classifier's emittable families existed only as return values in

@@ -10,6 +10,7 @@ use crate::concept_search::Decision;
 use std::cell::RefCell;
 
 /// The most files of the grep's own hits kept in `grep_files_json`.
+// cap-class: NOT_A_CAP — bounds the file list stored in a usage row; grep_hit_files keeps the real count and no result is shortened
 const GREP_FILES_CAP: usize = 50;
 
 tokio::task_local! {
@@ -17,7 +18,8 @@ tokio::task_local! {
     pub(crate) static CONCEPT_SINK: RefCell<Option<Decision>>;
 }
 
-/// Replace the sink's value. Outside a scope it does nothing, so a test that calls a
+/// Replace the sink's value: only the last decision of a call is kept, so a call that
+/// records twice writes one row. Outside a scope it does nothing, so a test that calls a
 /// tool directly must not panic.
 // The first non-test caller (grep / run_command attachment) lands with the next task.
 #[cfg_attr(not(test), allow(dead_code))]
