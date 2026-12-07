@@ -1,0 +1,330 @@
+//! The attachment step: run a fired concept grep through `SemanticSearch`
+//! and render the hits the agent's grep did not already show. Never fails the
+//! caller: every error becomes a `Decision` with an `Outcome`.
+
+use super::detect::{detect, GrepEvent, GrepHits, Scope, Source, Verdict};
+use crate::tools::{Tool, ToolContext};
+use serde_json::{json, Value};
+use std::time::{Duration, Instant};
+
+pub const SEARCH_TIMEOUT: Duration = Duration::from_millis(1500);
+pub const SEARCH_LIMIT: usize = 5;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    NotConcept,
+    Off,
+    Attached,
+    NoHits,
+    Timeout,
+    SearchError,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct AttachedHit {
+    pub path: String,
+    pub start_line: u64,
+    pub end_line: u64,
+    pub score: Option<f64>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Decision {
+    pub source: Source,
+    pub pattern: String,
+    pub scope: Scope,
+    pub verdict: Verdict,
+    pub fired: bool,
+    pub hits_in: Option<GrepHits>,
+    pub outcome: Outcome,
+    pub error: Option<String>,
+    pub attached: Vec<AttachedHit>,
+    pub attached_bytes: usize,
+    pub search_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Policy {
+    pub enabled: bool,
+    pub emit_block: bool,
+    pub threshold: f32,
+    pub floor: f32,
+    pub force_search: bool,
+}
+
+/// Map the search result to an outcome, an error text and the hits to attach.
+/// Drops hits scoring below `floor` (a hit with no score is kept) and hits in
+/// a file the grep already showed.
+pub(crate) fn classify(
+    res: Result<anyhow::Result<Value>, tokio::time::error::Elapsed>,
+    hits_in: Option<&GrepHits>,
+    floor: f32,
+) -> (Outcome, Option<String>, Vec<AttachedHit>) {
+    let value = match res {
+        Err(_) => return (Outcome::Timeout, None, Vec::new()),
+        Ok(Err(e)) => return (Outcome::SearchError, Some(format!("{e:#}")), Vec::new()),
+        Ok(Ok(v)) => v,
+    };
+    let attached: Vec<AttachedHit> = value
+        .get("results")
+        .and_then(Value::as_array)
+        .map(|rs| {
+            rs.iter()
+                .filter_map(|r| {
+                    let path = r.get("file_path")?.as_str()?.to_string();
+                    let score = r.get("score").and_then(Value::as_f64);
+                    if score.is_some_and(|s| s < f64::from(floor)) {
+                        return None;
+                    }
+                    if hits_in.is_some_and(|h| h.files.contains(&path)) {
+                        return None;
+                    }
+                    Some(AttachedHit {
+                        path,
+                        start_line: r.get("start_line").and_then(Value::as_u64).unwrap_or(0),
+                        end_line: r.get("end_line").and_then(Value::as_u64).unwrap_or(0),
+                        score,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if attached.is_empty() {
+        (Outcome::NoHits, None, attached)
+    } else {
+        (Outcome::Attached, None, attached)
+    }
+}
+
+pub fn render_block(hits_in: Option<&GrepHits>, query: &str, attached: &[AttachedHit]) -> String {
+    let found = match hits_in {
+        Some(h) => format!("grep found {} lines", h.lines),
+        None => "grep found an unknown number of lines".to_string(),
+    };
+    let mut out = format!(
+        "{found}; this looks like a concept search, so search_by_description(\"{query}\") adds:"
+    );
+    for h in attached {
+        let score = h.score.map_or("-".to_string(), |s| format!("{s:.2}"));
+        out.push_str(&format!(
+            "\n  {}:{}-{}  {}",
+            h.path, h.start_line, h.end_line, score
+        ));
+    }
+    out
+}
+
+/// Decide, search when it fired, and render. The block is `Some` only for an
+/// `Attached` outcome with `policy.emit_block`.
+pub async fn attach(
+    ctx: &ToolContext,
+    event: GrepEvent,
+    policy: &Policy,
+) -> (Decision, Option<String>) {
+    let verdict = detect(&event);
+    let fired = verdict.fires(policy.threshold);
+    let mut d = Decision {
+        source: event.source,
+        pattern: event.pattern.clone(),
+        scope: event.scope.clone(),
+        verdict,
+        fired,
+        hits_in: event.hits.clone(),
+        outcome: Outcome::NotConcept,
+        error: None,
+        attached: Vec::new(),
+        attached_bytes: 0,
+        search_ms: None,
+    };
+    if !fired && !policy.force_search {
+        return (d, None);
+    }
+    if fired && !policy.enabled && !policy.force_search {
+        d.outcome = Outcome::Off;
+        return (d, None);
+    }
+    let query = d
+        .verdict
+        .query
+        .clone()
+        .unwrap_or_else(|| event.pattern.clone());
+    let mut input = json!({ "query": query, "limit": SEARCH_LIMIT });
+    if let Scope::Path(p) = &event.scope {
+        input["path"] = json!(p);
+    }
+    let start = Instant::now();
+    let res = tokio::time::timeout(
+        SEARCH_TIMEOUT,
+        crate::tools::semantic::SemanticSearch.call(input, ctx),
+    )
+    .await;
+    d.search_ms = Some(start.elapsed().as_millis() as u64);
+    let (outcome, error, attached) = classify(res, d.hits_in.as_ref(), policy.floor);
+    d.outcome = outcome;
+    d.error = error;
+    d.attached = attached;
+    if outcome != Outcome::Attached {
+        return (d, None);
+    }
+    let block = render_block(d.hits_in.as_ref(), &query, &d.attached);
+    d.attached_bytes = block.len();
+    let out = policy.emit_block.then_some(block);
+    (d, out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::Agent;
+    use crate::lsp::LspManager;
+    use crate::tools::ToolContext;
+
+    async fn ctx_in(dir: &std::path::Path) -> ToolContext {
+        let agent = Agent::new(Some(dir.to_path_buf())).await.unwrap();
+        ToolContext {
+            agent,
+            lsp: LspManager::new_arc(),
+            output_buffer: std::sync::Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
+            progress: None,
+            peer: None,
+            section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
+                crate::tools::section_coverage::SectionCoverage::new(),
+            )),
+            guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
+            workspace_override: None,
+        }
+    }
+
+    fn ev(pattern: &str) -> GrepEvent {
+        GrepEvent {
+            source: Source::McpGrep,
+            pattern: pattern.to_string(),
+            ignore_case: false,
+            fixed_string: false,
+            scope: Scope::Project,
+            hits: Some(GrepHits {
+                lines: 3,
+                files: vec!["src/a.rs".to_string()],
+            }),
+        }
+    }
+
+    fn policy(enabled: bool) -> Policy {
+        Policy {
+            enabled,
+            emit_block: true,
+            threshold: super::super::detect::THRESHOLD,
+            floor: super::super::detect::FLOOR_SCORE,
+            force_search: false,
+        }
+    }
+
+    #[test]
+    fn render_block_exact_text() {
+        let hits = GrepHits {
+            lines: 4,
+            files: vec![],
+        };
+        let attached = vec![
+            AttachedHit {
+                path: "src/x.rs".into(),
+                start_line: 10,
+                end_line: 20,
+                score: Some(0.8765),
+            },
+            AttachedHit {
+                path: "docs/y.md".into(),
+                start_line: 1,
+                end_line: 5,
+                score: None,
+            },
+        ];
+        assert_eq!(
+            render_block(Some(&hits), "route forward resume", &attached),
+            "grep found 4 lines; this looks like a concept search, so search_by_description(\"route forward resume\") adds:\n  src/x.rs:10-20  0.88\n  docs/y.md:1-5  -"
+        );
+        assert!(render_block(None, "q q", &attached)
+            .starts_with("grep found an unknown number of lines; this looks"));
+    }
+
+    #[tokio::test]
+    async fn a_vetoed_event_is_not_concept_and_searches_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_in(dir.path()).await;
+        let (d, block) = attach(&ctx, ev("CREATE TABLE"), &policy(true)).await;
+        assert_eq!(d.outcome, Outcome::NotConcept);
+        assert_eq!(d.search_ms, None);
+        assert!(block.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_fired_event_with_the_switch_off_is_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_in(dir.path()).await;
+        let (d, block) = attach(&ctx, ev("route|forward|resume"), &policy(false)).await;
+        assert!(d.fired);
+        assert_eq!(d.outcome, Outcome::Off);
+        assert_eq!(d.search_ms, None);
+        assert!(block.is_none());
+    }
+
+    #[tokio::test]
+    async fn classify_maps_elapsed_err_empty_and_filtered() {
+        let elapsed = tokio::time::timeout(Duration::ZERO, std::future::pending::<()>())
+            .await
+            .unwrap_err();
+        let (o, e, a) = classify(Err(elapsed), None, 0.0);
+        assert_eq!((o, e, a.len()), (Outcome::Timeout, None, 0));
+
+        let (o, e, _) = classify(Ok(Err(anyhow::anyhow!("no index"))), None, 0.0);
+        assert_eq!(o, Outcome::SearchError);
+        assert_eq!(e.as_deref(), Some("no index"));
+
+        let (o, e, a) = classify(Ok(Ok(json!({"results": []}))), None, 0.0);
+        assert_eq!((o, e, a.len()), (Outcome::NoHits, None, 0));
+
+        let hits_in = GrepHits {
+            lines: 2,
+            files: vec!["src/seen.rs".to_string()],
+        };
+        let v = json!({"results": [
+            {"file_path": "src/low.rs", "start_line": 1, "end_line": 2, "score": 0.1},
+            {"file_path": "src/seen.rs", "start_line": 3, "end_line": 4, "score": 0.9},
+            {"file_path": "src/keep.rs", "start_line": 5, "end_line": 6, "score": 0.7},
+        ]});
+        let (o, e, a) = classify(Ok(Ok(v)), Some(&hits_in), 0.3);
+        assert_eq!(o, Outcome::Attached);
+        assert_eq!(e, None);
+        assert_eq!(
+            a,
+            vec![AttachedHit {
+                path: "src/keep.rs".into(),
+                start_line: 5,
+                end_line: 6,
+                score: Some(0.7)
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_fired_event_whose_search_fails_leaves_no_block() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        std::fs::write(
+            dir.path().join(".codescout/project.toml"),
+            "[project]\nname = \"attach-test\"\n\n[embeddings]\n\
+             model = \"openai:text-embedding-3-small\"\nurl = \"http://127.0.0.1:9/v1\"\n",
+        )
+        .unwrap();
+        let ctx = ctx_in(dir.path()).await;
+        let (d, block) = attach(&ctx, ev("route|forward|resume"), &policy(true)).await;
+        assert!(block.is_none());
+        assert!(
+            matches!(d.outcome, Outcome::SearchError | Outcome::NoHits),
+            "outcome was {:?}",
+            d.outcome
+        );
+        assert!(d.search_ms.is_some());
+    }
+}

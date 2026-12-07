@@ -1,8 +1,12 @@
 //! Concept-shaped grep: decides whether a grep pattern is a concept query.
 
+pub mod attach;
 pub mod detect;
 pub mod parse;
 
+pub use attach::{
+    attach, render_block, AttachedHit, Decision, Outcome, Policy, SEARCH_LIMIT, SEARCH_TIMEOUT,
+};
 pub use detect::{
     detect, query_words, GrepEvent, GrepHits, Scope, Source, Verdict, DETECTOR_VERSION,
     FLOOR_SCORE, THRESHOLD,
