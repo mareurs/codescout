@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "codescout": {
+      "type": "stdio",
+      "command": "/opt/cs/bin/codescout-mcp",
+      "args": ["start"]
+    }
+  }
+}

@@ -1,16 +1,24 @@
-# Harbor kit: bare Claude Code against Claude Code + codescout (code-intel)
+# Harbor kit: bare Claude Code against Claude Code + codescout (code-intel, full)
 
 The runner is Harbor (`uv tool install harbor`; 0.28.0 on 2026-12-06), the harness that the
 HarnessTax and Terminal-Bench studies use. Harbor runs Claude Code inside each task's own
-container and grades the trial with the task's verifier. The two arms differ only in flags.
+container and grades the trial with the task's verifier. The arms differ only in flags and
+read-only mounts:
+
+- `bare`: Claude Code alone.
+- `code-intel`: plus 7 codescout tools (`--only-tool`), with no plugin.
+- `full`: plus every codescout tool and the codescout-companion plugin (hooks, mod, skills): the
+  product as used daily. See "The full arm".
 
 | File | What it does |
 |---|---|
 | `bundle.Dockerfile` | Builds a portable bundle: codescout (`--features local-embed`, built on Debian 12 with the `__isoc23_*` shim and an rpath to `lib/`), rust-analyzer, node, pyright, and their non-glibc libraries. |
-| `build.sh [<commit>]` | Builds the bundle from a clean clone of a codescout commit into `$DATA/bundle`, then adds the default embedding model and `cs-mcp`. About 3 minutes. |
+| `build.sh [<commit>]` | Builds the bundle from a clean clone of a codescout commit into `$DATA/bundle`, then adds the default embedding model, `cs-mcp`, its link `bin/codescout-mcp`, and `hookbin/` (`node` and `codescout` for the full arm's hooks). About 3 minutes. |
 | `cs-mcp` | The MCP command in the container. It sets `PATH` and a writable `FASTEMBED_CACHE_DIR`, because Harbor's MCP config drops `env`; copies the pre-built index of the repository's `HEAD`; sources `/opt/cs-index/embed.env` when the index store has one. |
 | `mcp-code-intel.json` | The MCP config of the code-intel arm: `codescout start` with `--only-tool` for `read_file`, `symbols`, `references`, `symbol_at`, `call_graph`, `edit_code`, `search_by_description`. |
-| `run_arm.sh <bare\|code-intel> <job> <task>...` | Runs one arm. Env: `CLAUDE_TOKEN_FILE` (required), `MODEL`, `K`, `N_CONCURRENT`, `BUDGET_USD`, `DATASET`, `INDEX_DIR`, `EXTRA`. |
+| `mcp-full.json` | The MCP config of the full arm: `codescout-mcp start`, every tool. |
+| `plugin.sh [<commit>]` | Pins a copy of codescout-companion for the full arm: `git archive` of a claude-plugins commit (default `HEAD`) into `$DATA/plugins/codescout-companion`, plus its `node_modules` and `plugin-commit.txt`. |
+| `run_arm.sh <bare\|code-intel\|full> <job> <task>...` | Runs one arm. Env: `CLAUDE_TOKEN_FILE` (required), `MODEL`, `K`, `N_CONCURRENT`, `BUDGET_USD`, `DATASET`, `INDEX_DIR`, `EXTRA`. |
 | `prebuild_index.sh <task>...` | Builds each task's semantic index on the host, in the task's own image and path, into `$INDEX_DIR/<git HEAD>/` (default `$DATA/index`). Env: `CPUS` (8), `MEM` (24g), `INDEX_DIR`. A build that fails or skips any chunk is reported `FAILED` and gets no `.complete`. |
 | `summarize.py <jobs dir>` | One JSON row per trial: reward (or `EXC:<type>`), cost, tokens, tool calls by name from Claude Code's own session log. |
 
@@ -30,10 +38,13 @@ INDEX_DIR=$DATA/index-coderank CPUS=8 MEM=20g systemd-inhibit --what=sleep:idle 
 CLAUDE_TOKEN_FILE=~/.config/s5/token scripts/run_arm.sh bare       smoke-bare agno-agi__agno-8148
 CLAUDE_TOKEN_FILE=~/.config/s5/token INDEX_DIR=$DATA/index-coderank \
   scripts/run_arm.sh code-intel smoke-ci agno-agi__agno-8148
+scripts/plugin.sh                      # the full arm only
+CLAUDE_TOKEN_FILE=~/.config/s5/token INDEX_DIR=$DATA/index-coderank \
+  scripts/run_arm.sh full smoke-full agno-agi__agno-8148
 python3 -I scripts/summarize.py jobs
 ```
 
-## What both arms share (and why)
+## What every arm shares (and why)
 
 - `--ak disable_web_search=true`: the upstream fix of every task is public.
 - `--ae ENABLE_TOOL_SEARCH=false`: unset, Claude Code 2.1.337 defers every MCP tool but
@@ -41,8 +52,33 @@ python3 -I scripts/summarize.py jobs
   daily profile the codescout-companion mod pins them. "false" loads every tool up front.
 - `ANTHROPIC_BASE_URL` unset: Harbor forwards it, and on this host it names the local llm-proxy,
   which the container cannot reach.
-- No plugins and no hooks: the companion's hard-deny hooks are off in both arms.
+- No plugins and no hooks in `bare` and `code-intel`: the companion's guards are off there.
 - Harbor's default `--permission-mode=bypassPermissions`; `--max-budget-usd` from `BUDGET_USD`.
+
+## The full arm
+
+The full arm tests codescout as a user runs it: every tool, and codescout-companion with its
+shell hooks (`hooks/hooks.json`: SessionStart, Stop and others), its mod (`hooks/register.ts`: the
+guards that turn native Grep, Glob, Read, Bash, Edit and Write calls to codescout tools, and the
+"IN THIS PROJECT call the codescout tool" advice on each native tool), and its skills.
+
+- Harbor's `claude-code` agent has no `--plugin-dir` option, so `run_arm.sh` sets
+  `CLAUDE_CODE_PLUGIN_DIRS=/opt/plugins/codescout-companion`. Claude Code 2.1.337 loads the
+  hooks, the mod and the skills from it in `--print` mode.
+- The plugin copy comes from `plugin.sh`, never from the live checkout, and is mounted read-only.
+  Its commit is in `plugin-commit.txt`; quote it with any result.
+- The hooks run `node` and `codescout`, and no task image has node. `PATH` starts with
+  `/opt/cs/hookbin`, which holds only those two, so the agent's own tools resolve as in the other
+  arms. Harbor passes `--ae` as is, with no `${PATH}` expansion, so `run_arm.sh` writes the whole
+  `PATH` (`FULL_PATH` overrides it).
+- The MCP command is `/opt/cs/bin/codescout-mcp`, a link to `cs-mcp`. The companion finds the
+  codescout server by `/codescout/` on its command and args, not on its key; with `cs-mcp` its
+  SessionStart guidance stays empty (smoke-full-1). Bug:
+  `2026-12-07-companion-session-start-stays-silent-when-the-codescout-mcp` (quality/bugs).
+- The SessionStart guidance is what a new user gets: it asks for `workspace(activate)` and
+  `onboarding()` first. The arm keeps it as is. In smoke-full-2 the agent called neither.
+- The index, the embedder, `ENABLE_TOOL_SEARCH=false` and the budget are the same as in the
+  code-intel arm.
 
 ## Embedder
 

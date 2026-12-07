@@ -22,7 +22,8 @@
 # search ("tst") and defers every MCP tool but search_by_description behind ToolSearch, which
 # costs a request at each first use (in a daily profile the companion pins them). "false" is its
 # "standard" mode: every tool loads up front, in both arms alike.
-# The code-intel arm adds only the bundle mount and the MCP config.
+# The code-intel arm adds only the bundle mount and the MCP config (7 tools). The full arm adds
+# every codescout tool and the codescout-companion plugin (see the case below).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 DATA=${DATA:-$(dirname "$here")}
@@ -55,14 +56,28 @@ for t in "$@"; do args+=(-i "$t"); done
 
 case "$arm" in
   bare) ;;
-  code-intel)
+  code-intel|full)
     [ -x "$DATA/bundle/bin/cs-mcp" ] || { echo "no bundle: run scripts/build.sh" >&2; exit 2; }
     mounts="{\"type\":\"bind\",\"source\":\"$DATA/bundle\",\"target\":\"/opt/cs\",\"read_only\":true}"
     # Pre-built indexes (scripts/prebuild_index.sh); cs-mcp picks the one of the task's HEAD.
     [ -d "$INDEX_DIR" ] && mounts+=",{\"type\":\"bind\",\"source\":\"$INDEX_DIR\",\"target\":\"/opt/cs-index\",\"read_only\":true}"
-    args+=(--mounts-json "[$mounts]"
-           --mcp-config "$here/mcp-code-intel.json") ;;
-  *) echo "unknown arm: $arm (bare|code-intel)" >&2; exit 2 ;;
+    if [ "$arm" = code-intel ]; then
+      args+=(--mounts-json "[$mounts]" --mcp-config "$here/mcp-code-intel.json")
+    else
+      # The product as used daily: every codescout tool, and the codescout-companion plugin (its
+      # hooks, its mod with the tool guards and redirects, its skills), pinned by plugin.sh.
+      plugin="$DATA/plugins/codescout-companion"
+      [ -f "$plugin/plugin-commit.txt" ] || { echo "no plugin copy: run scripts/plugin.sh" >&2; exit 2; }
+      [ -x "$DATA/bundle/hookbin/node" ] || { echo "bundle has no hookbin: run scripts/build.sh" >&2; exit 2; }
+      mounts+=",{\"type\":\"bind\",\"source\":\"$plugin\",\"target\":\"/opt/plugins/codescout-companion\",\"read_only\":true}"
+      # Harbor passes --ae as is, with no ${PATH} expansion, so this replaces the image's PATH: hookbin
+      # (node and codescout for the hooks), then the union of the task images' own PATHs (Python:
+      # /usr/local/bin first; Rust: the cargo directories first; read with docker run ... echo $PATH).
+      args+=(--mounts-json "[$mounts]" --mcp-config "$here/mcp-full.json"
+             --ae CLAUDE_CODE_PLUGIN_DIRS=/opt/plugins/codescout-companion
+             --ae "PATH=${FULL_PATH:-/opt/cs/hookbin:/usr/local/cargo/bin:/root/.cargo/bin:/workspace/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}")
+    fi ;;
+  *) echo "unknown arm: $arm (bare|code-intel|full)" >&2; exit 2 ;;
 esac
 # shellcheck disable=SC2086
 exec harbor "${args[@]}" ${EXTRA:-}
