@@ -118,6 +118,9 @@ fn hold_the_lock(project: &Path, holder: &str) -> std::fs::File {
 #[test]
 fn cli_doc_create_waits_for_the_project_lock_and_names_its_holder() {
     let fx = fixture(1);
+    // An un-opted-in checkout is refused before the lock (c437aacb5), so the write must pass the
+    // opt-in to reach the lock this test is about.
+    opt_in(fx.project.path());
     let dir = fx.project.path().to_str().unwrap().to_owned();
     let lock = hold_the_lock(fx.project.path(), "codescout:sid-beta append_entry");
 

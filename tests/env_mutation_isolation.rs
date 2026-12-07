@@ -53,18 +53,14 @@ const ROOTS: [&str; 3] = ["src", "crates", "tests"];
 
 /// Every file permitted to mutate the process environment, and why.
 ///
-/// Adding an entry is a real decision. The first three are production startup paths that
-/// run before any second thread exists; the fourth is the single test in the workspace
+/// Adding an entry is a real decision. The first two are production startup paths that
+/// run before any second thread exists; the third is the single test in the workspace
 /// whose SUBJECT is ambient-environment behaviour, which cannot be tested without it; the
-/// fifth is the same kind of subject, confined to a child process.
+/// fourth is the same kind of subject, confined to a child process.
 const ALLOWED: &[(&str, &str)] = &[
     (
-        "src/cli/mod.rs",
-        "startup: seeds LIBRARIAN_CWD from --project, before any thread exists",
-    ),
-    (
         "src/config/global.rs",
-        "startup: applies global-config env assignments in that same single-threaded window",
+        "startup: applies global-config env assignments in the single-threaded startup window",
     ),
     (
         "src/agent/mod.rs",
