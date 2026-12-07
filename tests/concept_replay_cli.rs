@@ -82,9 +82,18 @@ fn a_malformed_line_gets_an_error_line_and_the_run_continues() {
 const CONCEPT: &str = r#"{"id":"c","source":"mcp_grep","input":{"pattern":"route|forward|resume"},"hits":null,"force_search":FORCE}"#;
 const VETOED: &str = r#"{"id":"v","source":"mcp_grep","input":{"pattern":"CREATE TABLE"},"hits":null,"force_search":false}"#;
 
-// mutation: open usage.db (or record usage) anywhere on the replay path.
+/// Row count of `tool_calls`, read through a read-only connection.
+fn tool_call_rows(db: &std::path::Path) -> i64 {
+    let conn =
+        rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    conn.query_row("SELECT count(*) FROM tool_calls", [], |r| r.get(0))
+        .unwrap()
+}
+
+// mutation: make the replay open usage.db and record a row (a read-write open or an insert).
 #[test]
-fn a_searching_replay_leaves_usage_db_untouched() {
+fn a_searching_replay_leaves_a_valid_usage_db_untouched() {
     let project = tempfile::tempdir().unwrap();
     let cs = project.path().join(".codescout");
     std::fs::create_dir_all(&cs).unwrap();
@@ -93,8 +102,25 @@ fn a_searching_replay_leaves_usage_db_untouched() {
         "[project]\nname = \"t\"\n\n[embeddings]\nurl = \"http://127.0.0.1:9/v1\"\n",
     )
     .unwrap();
-    let known = b"known bytes, not a sqlite file";
-    std::fs::write(cs.join("usage.db"), known).unwrap();
+    let db = cs.join("usage.db");
+    {
+        let conn = codescout::usage::db::open_db(project.path()).unwrap();
+        conn.execute(
+            "INSERT INTO tool_calls (tool_name, latency_ms, outcome) VALUES ('seed', 1, 'ok')",
+            [],
+        )
+        .unwrap();
+    }
+    // WAL mode may leave side files after the last connection closes; clear them so their
+    // absence after the replay means something.
+    for side in ["usage.db-wal", "usage.db-shm"] {
+        let _ = std::fs::remove_file(cs.join(side));
+    }
+    let before = std::fs::read(&db).unwrap();
+    assert_eq!(tool_call_rows(&db), 1);
+    let _ = std::fs::remove_file(cs.join("usage.db-wal"));
+    let _ = std::fs::remove_file(cs.join("usage.db-shm"));
+
     let input = format!("{}\n", CONCEPT.replace("FORCE", "false"));
     let lines = replay_with(
         project.path(),
@@ -102,7 +128,15 @@ fn a_searching_replay_leaves_usage_db_untouched() {
         &["--search-min-score", "0.0"],
     );
     assert_ne!(lines[0]["outcome"], "not_concept", "{lines:?}");
-    assert_eq!(std::fs::read(cs.join("usage.db")).unwrap(), known);
+
+    assert_eq!(
+        std::fs::read(&db).unwrap(),
+        before,
+        "usage.db bytes changed"
+    );
+    assert!(!cs.join("usage.db-wal").exists(), "usage.db-wal appeared");
+    assert!(!cs.join("usage.db-shm").exists(), "usage.db-shm appeared");
+    assert_eq!(tool_call_rows(&db), 1, "a row was recorded");
 }
 
 // mutation: ignore --search-min-score, or ignore force_search, in the policy.
