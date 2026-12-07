@@ -58,7 +58,7 @@ fn scope_of_path(path: &str, root: Option<&Path>) -> Scope {
     Scope::Path(path.to_string())
 }
 
-fn lenient_bool(v: Option<&Value>) -> bool {
+pub(crate) fn lenient_bool(v: Option<&Value>) -> bool {
     match v {
         Some(Value::Bool(b)) => *b,
         Some(Value::String(s)) => s.eq_ignore_ascii_case("true"),

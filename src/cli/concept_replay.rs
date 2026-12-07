@@ -18,8 +18,10 @@ use clap::Args;
 use serde_json::{json, Value};
 
 use crate::concept_search::attach::{attach, Policy};
-use crate::concept_search::detect::{GrepHits, DETECTOR_VERSION};
-use crate::concept_search::parse::{pending_from_command, pending_from_grep_input, Pending};
+use crate::concept_search::detect::{GrepEvent, GrepHits, Scope, Source, DETECTOR_VERSION};
+use crate::concept_search::parse::{
+    lenient_bool, pending_from_command, pending_from_grep_input, Pending,
+};
 
 #[derive(Debug, Args)]
 pub struct ConceptReplayArgs {
@@ -32,16 +34,42 @@ pub struct ConceptReplayArgs {
     pub search_min_score: f32,
 }
 
-/// The id of a line, when it is readable as a string.
+/// The id of a line: a string as is, a number stringified, anything else null.
 fn id_of(v: &Value) -> Value {
     match v.get("id") {
         Some(id @ Value::String(_)) => id.clone(),
+        Some(Value::Number(n)) => Value::String(n.to_string()),
         _ => Value::Null,
     }
 }
 
 fn error_line(id: Value, msg: impl std::fmt::Display) -> Value {
-    json!({ "id": id, "error": msg.to_string() })
+    json!({ "id": id, "detector_version": DETECTOR_VERSION, "error": msg.to_string() })
+}
+
+/// After a timed-out search the search keeps running in the background; the next search waits
+/// this long so it does not compete with the leftover one.
+const SETTLE_AFTER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// One throwaway search through the attach path, so the cold embedder and index load does not
+/// land on the first replayed event. Its result, an error included, is ignored.
+async fn warm_up(ctx: &crate::tools::ToolContext) {
+    let event = GrepEvent {
+        source: Source::McpGrep,
+        pattern: "warm up".to_string(),
+        ignore_case: false,
+        fixed_string: false,
+        scope: Scope::Project,
+        hits: None,
+    };
+    let policy = Policy {
+        enabled: true,
+        emit_block: false,
+        threshold: 0.0,
+        floor: 0.0,
+        force_search: true,
+    };
+    let _ = attach(ctx, event, &policy).await;
 }
 
 /// The pending grep of one input line, `Ok(None)` when the parser does not take it.
@@ -76,7 +104,9 @@ async fn replay_line(
     let id = id_of(&v);
     let pending = match pending_of(&v, root) {
         Ok(Some(p)) => p,
-        Ok(None) => return json!({ "id": id, "parsed": false }),
+        Ok(None) => {
+            return json!({ "id": id, "detector_version": DETECTOR_VERSION, "parsed": false })
+        }
         Err(e) => return error_line(id, e),
     };
     let hits: Option<GrepHits> = match v.get("hits") {
@@ -94,10 +124,7 @@ async fn replay_line(
         emit_block: false,
         threshold: min_score,
         floor: 0.0,
-        force_search: v
-            .get("force_search")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
+        force_search: lenient_bool(v.get("force_search")),
     };
     let (d, _) = attach(ctx, pending.complete(hits), &policy).await;
     json!({
@@ -146,11 +173,25 @@ pub async fn run(args: ConceptReplayArgs) -> Result<()> {
         guide_hints_emitted: Arc::new(parking_lot::Mutex::new(Default::default())),
         workspace_override: None,
     };
-    let stdin = std::io::stdin();
-    let mut out = std::io::stdout().lock();
-    for line in stdin.lock().lines() {
-        let line = line.context("reading stdin")?;
-        let v = replay_line(&line, &root, &ctx, args.search_min_score).await;
+    warm_up(&ctx).await;
+    let mut stdin = std::io::stdin().lock();
+    let mut buf = Vec::new();
+    let mut settle = false;
+    loop {
+        buf.clear();
+        if stdin.read_until(b'\n', &mut buf).context("reading stdin")? == 0 {
+            break;
+        }
+        // Bytes that are not UTF-8 become U+FFFD; the JSON parse then decides.
+        let line = String::from_utf8_lossy(&buf);
+        let line = line.trim_end_matches(['\n', '\r']);
+        if settle {
+            tokio::time::sleep(SETTLE_AFTER_TIMEOUT).await;
+        }
+        let v = replay_line(line, &root, &ctx, args.search_min_score).await;
+        settle = v["outcome"] == "timeout";
+        // Lock per write, never across an await.
+        let mut out = std::io::stdout().lock();
         if writeln!(out, "{v}").and_then(|()| out.flush()).is_err() {
             break; // the reader went away
         }

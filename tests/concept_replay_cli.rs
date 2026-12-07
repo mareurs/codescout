@@ -4,10 +4,15 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 fn replay(project: &std::path::Path, input: &str) -> Vec<serde_json::Value> {
+    replay_with(project, input.as_bytes(), &[])
+}
+
+fn replay_with(project: &std::path::Path, input: &[u8], extra: &[&str]) -> Vec<serde_json::Value> {
     let state = tempfile::tempdir().unwrap();
     std::fs::write(state.path().join("no-startup.env"), "").unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_codescout"))
         .args(["concept-replay", "--project", project.to_str().unwrap()])
+        .args(extra)
         .env("XDG_STATE_HOME", state.path())
         .env("CODESCOUT_ENV_FILE", state.path().join("no-startup.env"))
         .stdin(Stdio::piped())
@@ -15,12 +20,7 @@ fn replay(project: &std::path::Path, input: &str) -> Vec<serde_json::Value> {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
     let out = child.wait_with_output().unwrap();
     assert!(
         out.status.success(),
@@ -77,4 +77,110 @@ fn a_malformed_line_gets_an_error_line_and_the_run_continues() {
     assert!(lines[1]["error"].is_string());
     assert_eq!(lines[2]["id"], "c");
     assert_eq!(lines[2]["vetoed"], true);
+}
+
+const CONCEPT: &str = r#"{"id":"c","source":"mcp_grep","input":{"pattern":"route|forward|resume"},"hits":null,"force_search":FORCE}"#;
+const VETOED: &str = r#"{"id":"v","source":"mcp_grep","input":{"pattern":"CREATE TABLE"},"hits":null,"force_search":false}"#;
+
+// mutation: open usage.db (or record usage) anywhere on the replay path.
+#[test]
+fn a_searching_replay_leaves_usage_db_untouched() {
+    let project = tempfile::tempdir().unwrap();
+    let cs = project.path().join(".codescout");
+    std::fs::create_dir_all(&cs).unwrap();
+    std::fs::write(
+        cs.join("project.toml"),
+        "[project]\nname = \"t\"\n\n[embeddings]\nurl = \"http://127.0.0.1:9/v1\"\n",
+    )
+    .unwrap();
+    let known = b"known bytes, not a sqlite file";
+    std::fs::write(cs.join("usage.db"), known).unwrap();
+    let input = format!("{}\n", CONCEPT.replace("FORCE", "false"));
+    let lines = replay_with(
+        project.path(),
+        input.as_bytes(),
+        &["--search-min-score", "0.0"],
+    );
+    assert_ne!(lines[0]["outcome"], "not_concept", "{lines:?}");
+    assert_eq!(std::fs::read(cs.join("usage.db")).unwrap(), known);
+}
+
+// mutation: ignore --search-min-score, or ignore force_search, in the policy.
+#[test]
+fn the_policy_follows_the_minimum_score_and_the_force_flag() {
+    let project = tempfile::tempdir().unwrap();
+    let cs = project.path().join(".codescout");
+    std::fs::create_dir_all(&cs).unwrap();
+    std::fs::write(
+        cs.join("project.toml"),
+        "[project]\nname = \"t\"\n\n[embeddings]\nurl = \"http://127.0.0.1:9/v1\"\n",
+    )
+    .unwrap();
+    let input = format!(
+        "{}\n{}\n",
+        CONCEPT.replace("FORCE", "false"),
+        CONCEPT.replace("FORCE", "true").replace("\"c\"", "\"f\"")
+    );
+    let lines = replay_with(
+        project.path(),
+        input.as_bytes(),
+        &["--search-min-score", "9"],
+    );
+    assert_eq!(lines[0]["outcome"], "not_concept", "{lines:?}");
+    assert_ne!(lines[1]["outcome"], "not_concept", "{lines:?}");
+}
+
+// mutation: drop detector_version from the unparsed or the error line.
+#[test]
+fn every_line_carries_the_detector_version() {
+    let project = tempfile::tempdir().unwrap();
+    let input = concat!(
+        r#"{"id":"b","source":"run_command","input":{"command":"ls"}}"#,
+        "\n",
+        "not json\n",
+    );
+    let lines = replay(project.path(), input);
+    assert_eq!(lines.len(), 2);
+    for l in &lines {
+        assert!(l["detector_version"].is_u64(), "{l}");
+    }
+}
+
+// mutation: skip blank lines, or abort on a non-UTF-8 line.
+#[test]
+fn blank_and_non_utf8_lines_give_error_lines_and_the_run_continues() {
+    let project = tempfile::tempdir().unwrap();
+    let mut input = b"\n\xff\xfe{\n".to_vec();
+    input.extend_from_slice(VETOED.as_bytes());
+    input.push(b'\n');
+    let lines = replay_with(project.path(), &input, &[]);
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(lines[0]["error"].is_string());
+    assert!(lines[1]["error"].is_string());
+    assert_eq!(lines[2]["id"], "v");
+    assert_eq!(lines[2]["vetoed"], true);
+}
+
+// mutation: drop the lenient id or force_search handling.
+#[test]
+fn a_numeric_id_is_stringified_and_force_search_is_lenient() {
+    let project = tempfile::tempdir().unwrap();
+    let cs = project.path().join(".codescout");
+    std::fs::create_dir_all(&cs).unwrap();
+    std::fs::write(
+        cs.join("project.toml"),
+        "[project]\nname = \"t\"\n\n[embeddings]\nurl = \"http://127.0.0.1:9/v1\"\n",
+    )
+    .unwrap();
+    let input = concat!(
+        r#"{"id":7,"source":"mcp_grep","input":{"pattern":"route|forward|resume"},"hits":null,"force_search":"true"}"#,
+        "\n"
+    );
+    let lines = replay_with(
+        project.path(),
+        input.as_bytes(),
+        &["--search-min-score", "9"],
+    );
+    assert_eq!(lines[0]["id"], "7");
+    assert_ne!(lines[0]["outcome"], "not_concept", "{lines:?}");
 }
