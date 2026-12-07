@@ -156,10 +156,12 @@ pub async fn attach(
         input["path"] = json!(p);
     }
     let start = Instant::now();
-    let res = tokio::time::timeout(
-        SEARCH_TIMEOUT,
-        crate::tools::semantic::SemanticSearch.call(input, ctx),
-    )
+    let owned = owned_ctx(ctx);
+    let res = run_with_timeout(SEARCH_TIMEOUT, move || async move {
+        crate::tools::semantic::SemanticSearch
+            .call(input, &owned)
+            .await
+    })
     .await;
     d.search_ms = Some(start.elapsed().as_millis() as u64);
     let block = finish(&mut d, res, &query, policy);
@@ -184,6 +186,42 @@ pub(crate) fn finish(
     let block = render_block(d.hits_in.as_ref(), query, &d.attached);
     d.attached_bytes = block.len();
     policy.emit_block.then_some(block)
+}
+
+/// Run `make()`'s future under `SEARCH_TIMEOUT`. The search body can block its
+/// poll (synchronous vector-store work), and `timeout` only fires when a poll
+/// returns, so the future runs on a blocking-pool thread and the caller waits
+/// on the join handle: the wait ends at the timeout on any runtime flavour.
+/// A timed-out search is not cancelled; it finishes on its thread and its
+/// result is dropped.
+async fn run_with_timeout<F, Fut>(
+    limit: Duration,
+    make: F,
+) -> Result<anyhow::Result<Value>, tokio::time::error::Elapsed>
+where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = anyhow::Result<Value>>,
+{
+    let handle = tokio::runtime::Handle::current();
+    let task = tokio::task::spawn_blocking(move || handle.block_on(make()));
+    tokio::time::timeout(limit, task)
+        .await
+        .map(|joined| joined.unwrap_or_else(|e| Err(anyhow::anyhow!("search task failed: {e}"))))
+}
+
+/// A `'static` copy of the context for the search thread (every field is a
+/// shared handle).
+fn owned_ctx(ctx: &ToolContext) -> ToolContext {
+    ToolContext {
+        agent: ctx.agent.clone(),
+        lsp: ctx.lsp.clone(),
+        output_buffer: ctx.output_buffer.clone(),
+        progress: ctx.progress.clone(),
+        peer: ctx.peer.clone(),
+        section_coverage: ctx.section_coverage.clone(),
+        guide_hints_emitted: ctx.guide_hints_emitted.clone(),
+        workspace_override: ctx.workspace_override.clone(),
+    }
 }
 
 #[cfg(test)]
@@ -395,6 +433,28 @@ mod tests {
             assert_eq!(d.search_ms, None);
             assert!(block.is_none());
         }
+    }
+
+    #[tokio::test]
+    async fn a_search_that_blocks_its_poll_is_cut_at_the_timeout() {
+        let start = Instant::now();
+        let res = run_with_timeout(Duration::from_millis(300), || async {
+            std::thread::sleep(Duration::from_secs(3));
+            Ok(json!({"results": []}))
+        })
+        .await;
+        assert!(res.is_err(), "expected Elapsed");
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "waited {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_search_that_finishes_returns_its_value() {
+        let res = run_with_timeout(SEARCH_TIMEOUT, || async { Ok(json!({"total": 1})) }).await;
+        assert_eq!(res.unwrap().unwrap()["total"], 1);
     }
 
     #[tokio::test]
