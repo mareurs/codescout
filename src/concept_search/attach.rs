@@ -137,7 +137,9 @@ pub async fn attach(
         attached_bytes: 0,
         search_ms: None,
     };
-    if !fired && !policy.force_search {
+    // Nothing in the index can answer a buffer or an outside-project grep.
+    let unanswerable = matches!(event.scope, Scope::Buffer | Scope::Outside);
+    if (!fired && !policy.force_search) || unanswerable {
         return (d, None);
     }
     if fired && !policy.enabled && !policy.force_search {
@@ -160,17 +162,28 @@ pub async fn attach(
     )
     .await;
     d.search_ms = Some(start.elapsed().as_millis() as u64);
+    let block = finish(&mut d, res, &query, policy);
+    (d, block)
+}
+
+/// Record the search result on the decision and render the block: `Some`
+/// only for an `Attached` outcome with `policy.emit_block`.
+pub(crate) fn finish(
+    d: &mut Decision,
+    res: Result<anyhow::Result<Value>, tokio::time::error::Elapsed>,
+    query: &str,
+    policy: &Policy,
+) -> Option<String> {
     let (outcome, error, attached) = classify(res, d.hits_in.as_ref(), policy.floor);
     d.outcome = outcome;
     d.error = error;
     d.attached = attached;
     if outcome != Outcome::Attached {
-        return (d, None);
+        return None;
     }
-    let block = render_block(d.hits_in.as_ref(), &query, &d.attached);
+    let block = render_block(d.hits_in.as_ref(), query, &d.attached);
     d.attached_bytes = block.len();
-    let out = policy.emit_block.then_some(block);
-    (d, out)
+    policy.emit_block.then_some(block)
 }
 
 #[cfg(test)]
@@ -305,6 +318,96 @@ mod tests {
                 score: Some(0.7)
             }]
         );
+    }
+
+    fn decision() -> Decision {
+        let e = ev("route|forward|resume");
+        Decision {
+            source: e.source,
+            pattern: e.pattern.clone(),
+            scope: e.scope.clone(),
+            verdict: detect(&e),
+            fired: true,
+            hits_in: e.hits,
+            outcome: Outcome::NotConcept,
+            error: None,
+            attached: Vec::new(),
+            attached_bytes: 0,
+            search_ms: Some(1),
+        }
+    }
+
+    fn found() -> Result<anyhow::Result<Value>, tokio::time::error::Elapsed> {
+        Ok(Ok(json!({"results": [
+            {"file_path": "src/keep.rs", "start_line": 5, "end_line": 6, "score": 0.7}
+        ]})))
+    }
+
+    #[test]
+    fn finish_emits_the_block_with_the_query_only_when_asked() {
+        let mut p = policy(true);
+        let mut d = decision();
+        let block = finish(&mut d, found(), "route forward resume", &p).unwrap();
+        assert_eq!(d.outcome, Outcome::Attached);
+        assert_eq!(d.attached_bytes, block.len());
+        assert!(block.contains("search_by_description(\"route forward resume\")"));
+        assert!(!block.contains("route|forward|resume"));
+
+        p.emit_block = false;
+        let mut d = decision();
+        assert!(finish(&mut d, found(), "route forward resume", &p).is_none());
+        assert_eq!(d.outcome, Outcome::Attached);
+        assert!(d.attached_bytes > 0);
+    }
+
+    #[tokio::test]
+    async fn finish_leaves_no_block_and_no_bytes_without_hits() {
+        let elapsed = tokio::time::timeout(Duration::ZERO, std::future::pending::<()>())
+            .await
+            .unwrap_err();
+        let cases = [
+            (Ok(Ok(json!({"results": []}))), Outcome::NoHits),
+            (Ok(Err(anyhow::anyhow!("boom"))), Outcome::SearchError),
+            (Err(elapsed), Outcome::Timeout),
+        ];
+        for (res, want) in cases {
+            let mut d = decision();
+            assert!(finish(&mut d, res, "q q", &policy(true)).is_none());
+            assert_eq!(d.outcome, want);
+            assert_eq!(d.attached_bytes, 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn force_search_searches_a_vetoed_event_but_never_buffer_or_outside() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_in(dir.path()).await;
+        let mut p = policy(true);
+        p.force_search = true;
+        let (d, _) = attach(&ctx, ev("CREATE TABLE"), &p).await;
+        assert!(!d.fired);
+        assert!(d.search_ms.is_some());
+        for scope in [Scope::Buffer, Scope::Outside] {
+            let mut e = ev("route|forward|resume");
+            e.scope = scope;
+            let (d, block) = attach(&ctx, e, &p).await;
+            assert_eq!(d.outcome, Outcome::NotConcept);
+            assert_eq!(d.search_ms, None);
+            assert!(block.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_path_scope_reaches_the_search() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_in(dir.path()).await;
+        let mut e = ev("route|forward|resume");
+        e.scope = Scope::Path("/abs".to_string());
+        let (d, block) = attach(&ctx, e, &policy(true)).await;
+        assert!(block.is_none());
+        assert_eq!(d.outcome, Outcome::SearchError);
+        let err = d.error.unwrap();
+        assert!(err.contains("Invalid path filter"), "error was {err}");
     }
 
     #[tokio::test]
