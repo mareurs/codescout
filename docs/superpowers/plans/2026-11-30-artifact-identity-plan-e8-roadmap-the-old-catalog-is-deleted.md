@@ -167,6 +167,8 @@ E8-6 deleted the migration source. These paths of the E7e-5 list import none of 
 
 Not done in E8-7: `link_scan::diff` and its constant `CITES_REL` have no user in `src/` or `tests/` (a dead module, a code change); the test names and a panic text in `read_gate_tests.rs` and `src/memory/intent/boxes.rs` and the comments of `tests/cli_doc.rs` still tell the old-catalog story. The state memo lists them under NEXT.
 
+E8-8 (plan `docs/superpowers/plans/2026-12-07-artifact-identity-plan-e8-8-the-last-leftovers.md`, branch `e8-8`) did all five: `link_scan::diff` deleted in `8386f3890`, `readme_table` narrowed to `git_root` alone in `298f7a667`, the two test names and the panic text in `cb9a44d7d`, the `tests/cli_doc.rs` comments in `fd53db445`.
+
 ## Found while executing E8-0 (2026-11-30)
 
 Carry these into the plan of the slice named in front of each.
