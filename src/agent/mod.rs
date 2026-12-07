@@ -2447,6 +2447,9 @@ impl Agent {
         };
         let Some(root) = root else { return };
 
+        if !crate::tools::symbol::call_edges::cache::can_hold_a_call(path) {
+            return;
+        }
         // Skip invalidation if the call_edges cache file doesn't exist yet —
         // first-time invalidations are no-ops, not errors.
         let cache_db = root.join(".codescout/call_edges.db");
@@ -2486,6 +2489,9 @@ impl Agent {
             .ok();
         let Some(root) = root else { return };
 
+        if !crate::tools::symbol::call_edges::cache::can_hold_a_call(path) {
+            return;
+        }
         let cache_db = root.join(".codescout/call_edges.db");
         if !cache_db.exists() {
             return;

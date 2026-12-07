@@ -563,9 +563,6 @@ impl OneHopResolver for CachedResolver {
             let conn = self.conn.lock().unwrap();
             let cache = EdgeCache::new(&conn, &self.project_id).with_epoch(self.epoch.clone());
             cache
-                .upsert(&edges)
-                .map_err(|e| cache_error("writing to", &self.root, e))?;
-            cache
                 .store_resolution(&key, &edges)
                 .map_err(|e| cache_error("writing to", &self.root, e))?;
         }
@@ -1067,8 +1064,15 @@ mod tests {
     fn a_cache_error_names_the_store_and_the_step() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         // No schema: the lookup fails the way a broken store does.
+        let key = crate::tools::symbol::call_edges::cache::ResolutionKey {
+            symbol: "f",
+            file: std::path::Path::new("/proj/lib.rs"),
+            line: 0,
+            col: 0,
+            direction: &Direction::Callers,
+        };
         let e = crate::tools::symbol::call_edges::cache::EdgeCache::new(&conn, "p")
-            .lookup_callers("f")
+            .lookup_resolution(&key)
             .unwrap_err();
         let shown = cache_error("reading", std::path::Path::new("/proj"), e).to_string();
         let store = format!(
@@ -2520,9 +2524,17 @@ mod tests {
             );
             let cached = {
                 let conn = r.conn.lock().unwrap();
+                let key = crate::tools::symbol::call_edges::cache::ResolutionKey {
+                    symbol,
+                    file: &path,
+                    line: 0,
+                    col: 16,
+                    direction: &Direction::Callees,
+                };
                 EdgeCache::new(&conn, &r.project_id)
-                    .lookup_callees(symbol)
+                    .lookup_resolution(&key)
                     .unwrap()
+                    .expect("resolution must be cached")
             };
             let mut cached: Vec<&str> = cached.iter().map(|e| e.callee_sym.as_str()).collect();
             cached.sort_unstable();
@@ -2566,42 +2578,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn completed_resolutions_do_not_trust_accumulated_partial_edges() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("fixture.rs");
-        std::fs::write(
-            &path,
-            "fn call() { leaf_a(); other_a(); }\nfn leaf_a() {}\nfn other_a() {}\n",
-        )
-        .unwrap();
-        let resolver = resolver_over(dir.path(), 100);
-        resolver
-            .positions
-            .lock()
-            .unwrap()
-            .insert("call".to_string(), (path.clone(), 0, 3));
-        // An incoming query for leaf_a (or a legacy cache) can contribute only this edge.
-        EdgeCache::new(&resolver.conn.lock().unwrap(), &resolver.project_id)
-            .upsert(&[crate::tools::symbol::call_edges::resolver::Edge {
-                caller_sym: "call".to_string(),
-                callee_sym: "leaf_a".to_string(),
-                file: path.clone(),
-                line: 0,
-                col: 12,
-                source: crate::tools::symbol::call_edges::resolver::EdgeSource::Ts,
-                target: None,
-            }])
-            .unwrap();
-        let edges = resolver.one_hop("call", Direction::Callees).await.unwrap();
-        let mut names: Vec<_> = edges.iter().map(|edge| edge.callee_sym.as_str()).collect();
-        names.sort_unstable();
-        assert_eq!(
-            names,
-            ["leaf_a", "other_a"],
-            "a stored subset is not complete outgoing adjacency"
-        );
-    }
     #[tokio::test]
     async fn completed_resolutions_discriminate_definition_coordinates() {
         for (label, source) in [

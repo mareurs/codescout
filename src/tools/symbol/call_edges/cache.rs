@@ -2,26 +2,14 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-use crate::tools::symbol::call_edges::resolver::{Direction, Edge, EdgeSource};
+use crate::tools::symbol::call_edges::resolver::{Direction, Edge};
 
-/// Applies the `call_edges` DDL to an in-memory (or any) connection.
+/// Applies the `call_edge_resolutions` DDL to an in-memory (or any) connection,
+/// and drops the legacy write-only `call_edges` table if an older database still has it.
 /// Used by tests that need a bare DB without the full `open_db` setup.
 pub fn apply_schema(conn: &Connection) {
     conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS call_edges (
-            project_id   TEXT NOT NULL,
-            caller_sym   TEXT NOT NULL,
-            callee_sym   TEXT NOT NULL,
-            file         TEXT NOT NULL,
-            line         INTEGER NOT NULL,
-            col          INTEGER NOT NULL,
-            source       TEXT NOT NULL,
-            computed_at  INTEGER NOT NULL,
-            PRIMARY KEY (project_id, caller_sym, callee_sym, file, line, col)
-        );
-        CREATE INDEX IF NOT EXISTS call_edges_caller ON call_edges(project_id, caller_sym);
-        CREATE INDEX IF NOT EXISTS call_edges_callee ON call_edges(project_id, callee_sym);
-        CREATE INDEX IF NOT EXISTS call_edges_file   ON call_edges(project_id, file);
+        "DROP TABLE IF EXISTS call_edges;
         CREATE TABLE IF NOT EXISTS call_edge_resolutions (
             project_id      TEXT NOT NULL,
             symbol          TEXT NOT NULL,
@@ -277,78 +265,21 @@ impl<'a> EdgeCache<'a> {
         Ok(())
     }
 
-    pub fn lookup_callers(&self, callee_sym: &str) -> rusqlite::Result<Vec<Edge>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT caller_sym, callee_sym, file, line, col, source \
-             FROM call_edges WHERE project_id = ?1 AND callee_sym = ?2",
-        )?;
-        let edges = stmt
-            .query_map(params![self.project_id, callee_sym], row_to_edge)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(edges)
-    }
-
-    pub fn lookup_callees(&self, caller_sym: &str) -> rusqlite::Result<Vec<Edge>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT caller_sym, callee_sym, file, line, col, source \
-             FROM call_edges WHERE project_id = ?1 AND caller_sym = ?2",
-        )?;
-        let edges = stmt
-            .query_map(params![self.project_id, caller_sym], row_to_edge)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(edges)
-    }
-
-    pub fn upsert(&self, edges: &[Edge]) -> rusqlite::Result<()> {
-        if edges.is_empty() {
-            return Ok(());
-        }
-        // unchecked_transaction: EdgeCache holds &Connection (not &mut), so the
-        // safe transaction() API is unavailable. unchecked_transaction is sound
-        // here because upsert is the only writer on this connection at call time.
-        let tx = self.conn.unchecked_transaction()?;
-        for edge in edges {
-            let source_str = match edge.source {
-                EdgeSource::Lsp => "lsp",
-                EdgeSource::Ts => "ts",
-            };
-            tx.execute(
-                "INSERT OR REPLACE INTO call_edges \
-                 (project_id, caller_sym, callee_sym, file, line, col, source, computed_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, strftime('%s','now'))",
-                params![
-                    self.project_id,
-                    edge.caller_sym,
-                    edge.callee_sym,
-                    edge.file.to_string_lossy(),
-                    edge.line,
-                    edge.col,
-                    source_str,
-                ],
-            )?;
-        }
-        tx.commit()
-    }
-
-    /// Drops what a codescout write to `file` can have made stale: the raw edges of the file, and,
-    /// when `file` can hold a call (see [`can_hold_a_call`]), every cached resolution of the
-    /// project. A changed caller can affect an incoming result owned by a different file, and
-    /// the epoch covers only the files of the seed's own language family, so a write to a source
-    /// file of any language keeps this conservative sweep. A write to markdown, TOML, JSON or a
-    /// file with no known extension cannot change a call, so the resolutions stay.
+    /// Drops what a codescout write to `file` can have made stale: when `file` can hold a call
+    /// (see [`can_hold_a_call`]), every cached resolution of the project. A changed caller can
+    /// affect an incoming result owned by a different file, and the epoch covers only the files of
+    /// the seed's own language family, so a write to a source file of any language keeps this
+    /// conservative sweep. A write to markdown, TOML, JSON or a file with no known extension
+    /// cannot change a call, so the resolutions stay.
     pub fn invalidate_file(&self, file: &Path) -> rusqlite::Result<usize> {
-        let removed = self.conn.execute(
-            "DELETE FROM call_edges WHERE project_id = ?1 AND file = ?2",
-            params![self.project_id, file.to_string_lossy()],
-        )?;
         if can_hold_a_call(file) {
             self.conn.execute(
                 "DELETE FROM call_edge_resolutions WHERE project_id = ?1",
                 params![self.project_id],
-            )?;
+            )
+        } else {
+            Ok(0)
         }
-        // Preserve the raw-edge count returned to existing invalidation consumers.
-        Ok(removed)
     }
 }
 
@@ -359,25 +290,8 @@ impl<'a> EdgeCache<'a> {
 /// [`crate::ast::detect_language`] recognizes (HTML and CSS included) counts as able to hold one,
 /// because the rule must never be wrong in the unsafe direction: a `true` costs a cache entry, a
 /// `false` that is wrong serves a stale call graph.
-fn can_hold_a_call(file: &Path) -> bool {
+pub(crate) fn can_hold_a_call(file: &Path) -> bool {
     !matches!(crate::ast::detect_language(file), None | Some("markdown"))
-}
-
-fn row_to_edge(row: &rusqlite::Row<'_>) -> rusqlite::Result<Edge> {
-    let source_str: String = row.get(5)?;
-    Ok(Edge {
-        caller_sym: row.get(0)?,
-        callee_sym: row.get(1)?,
-        file: std::path::PathBuf::from(row.get::<_, String>(2)?),
-        line: row.get(3)?,
-        col: row.get(4)?,
-        source: if source_str == "lsp" {
-            EdgeSource::Lsp
-        } else {
-            EdgeSource::Ts
-        },
-        target: None,
-    })
 }
 
 #[cfg(test)]
@@ -395,166 +309,6 @@ mod tests {
         conn
     }
 
-    #[test]
-    fn upsert_then_lookup_round_trip() {
-        let conn = setup_db();
-        let cache = EdgeCache::new(&conn, "test-project");
-        let edge = Edge {
-            caller_sym: "b".into(),
-            callee_sym: "a".into(),
-            file: PathBuf::from("a.rs"),
-            line: 3,
-            col: 0,
-            source: EdgeSource::Lsp,
-            target: None,
-        };
-        cache.upsert(std::slice::from_ref(&edge)).unwrap();
-        let got = cache.lookup_callers("a").unwrap();
-        assert_eq!(got, vec![edge]);
-    }
-
-    #[test]
-    fn lookup_callees_returns_correct_edges() {
-        let conn = setup_db();
-        let cache = EdgeCache::new(&conn, "test-project");
-        let edge = Edge {
-            caller_sym: "a".into(),
-            callee_sym: "b".into(),
-            file: PathBuf::from("b.rs"),
-            line: 5,
-            col: 4,
-            source: EdgeSource::Ts,
-            target: None,
-        };
-        cache.upsert(std::slice::from_ref(&edge)).unwrap();
-        let got = cache.lookup_callees("a").unwrap();
-        assert_eq!(got, vec![edge]);
-    }
-
-    #[test]
-    fn invalidate_file_removes_only_that_files_edges() {
-        let conn = setup_db();
-        let cache = EdgeCache::new(&conn, "test-project");
-        let e1 = Edge {
-            caller_sym: "b".into(),
-            callee_sym: "a".into(),
-            file: PathBuf::from("a.rs"),
-            line: 3,
-            col: 0,
-            source: EdgeSource::Lsp,
-            target: None,
-        };
-        let e2 = Edge {
-            caller_sym: "c".into(),
-            callee_sym: "a".into(),
-            file: PathBuf::from("b.rs"),
-            line: 7,
-            col: 2,
-            source: EdgeSource::Ts,
-            target: None,
-        };
-        cache.upsert(&[e1.clone(), e2.clone()]).unwrap();
-        let removed = cache.invalidate_file(Path::new("a.rs")).unwrap();
-        assert_eq!(removed, 1);
-        let remaining = cache.lookup_callers("a").unwrap();
-        assert!(!remaining.contains(&e1));
-        assert!(remaining.contains(&e2));
-    }
-
-    #[test]
-    fn upsert_is_idempotent() {
-        let conn = setup_db();
-        let cache = EdgeCache::new(&conn, "test-project");
-        let edge = Edge {
-            caller_sym: "b".into(),
-            callee_sym: "a".into(),
-            file: PathBuf::from("a.rs"),
-            line: 3,
-            col: 0,
-            source: EdgeSource::Lsp,
-            target: None,
-        };
-        cache.upsert(std::slice::from_ref(&edge)).unwrap();
-        cache.upsert(std::slice::from_ref(&edge)).unwrap(); // second upsert
-        let got = cache.lookup_callers("a").unwrap();
-        assert_eq!(got.len(), 1); // not doubled
-    }
-
-    #[test]
-    fn project_isolation() {
-        let conn = setup_db();
-        let cache_a = EdgeCache::new(&conn, "project-a");
-        let cache_b = EdgeCache::new(&conn, "project-b");
-        let edge = Edge {
-            caller_sym: "b".into(),
-            callee_sym: "a".into(),
-            file: PathBuf::from("a.rs"),
-            line: 1,
-            col: 0,
-            source: EdgeSource::Lsp,
-            target: None,
-        };
-        cache_a.upsert(std::slice::from_ref(&edge)).unwrap();
-        // project-b should not see project-a's edges
-        let got = cache_b.lookup_callers("a").unwrap();
-        assert!(got.is_empty());
-    }
-
-    /// Three-query sandwich: proves that `invalidate_file` clears stale cache
-    /// entries and that the cache is indeed stale before invalidation fires.
-    ///
-    /// Structure per CLAUDE.md § Testing Patterns:
-    /// 1. Seed the cache with an edge from a.rs.
-    /// 2. Query → assert edge is PRESENT (baseline).
-    /// 3. (Simulate "file changed but cache not yet invalidated") — query again
-    ///    → assert edge is STILL present (stale). This is the regression step.
-    /// 4. Call `invalidate_file("a.rs")`.
-    /// 5. Query → assert edge is GONE (fresh).
-    #[test]
-    fn invalidate_file_clears_stale_entries_three_query_sandwich() {
-        let conn = setup_db();
-        let cache = EdgeCache::new(&conn, "test-project");
-        let edge = Edge {
-            caller_sym: "b".into(),
-            callee_sym: "a".into(),
-            file: PathBuf::from("a.rs"),
-            line: 3,
-            col: 0,
-            source: EdgeSource::Lsp,
-            target: None,
-        };
-
-        // Step 1: seed.
-        cache.upsert(std::slice::from_ref(&edge)).unwrap();
-
-        // Step 2: baseline — edge is present.
-        let before = cache.lookup_callers("a").unwrap();
-        assert!(
-            before.contains(&edge),
-            "baseline: edge must be present after upsert"
-        );
-
-        // Step 3: stale-assertion — WITHOUT calling invalidate_file the edge
-        // must still be present. This proves the invalidation isn't happening
-        // automatically and that a future regression (e.g. eager re-read) will
-        // be caught here.
-        let still_stale = cache.lookup_callers("a").unwrap();
-        assert!(
-            still_stale.contains(&edge),
-            "stale: edge must still be present before invalidation fires"
-        );
-
-        // Step 4: invalidate.
-        let removed = cache.invalidate_file(Path::new("a.rs")).unwrap();
-        assert_eq!(removed, 1, "invalidate_file must report 1 row deleted");
-
-        // Step 5: fresh — edge must be gone.
-        let after = cache.lookup_callers("a").unwrap();
-        assert!(
-            !after.contains(&edge),
-            "fresh: edge must be absent after invalidation"
-        );
-    }
     fn resolution_key() -> ResolutionKey<'static> {
         ResolutionKey {
             symbol: "call",
@@ -628,7 +382,7 @@ mod tests {
         assert_eq!(
             a.invalidate_file(Path::new("/project/unrelated-caller.rs"))
                 .unwrap(),
-            0
+            1
         );
         assert_eq!(a.lookup_resolution(&key).unwrap(), None);
         assert_eq!(b.lookup_resolution(&key).unwrap(), Some(first));
@@ -848,6 +602,37 @@ mod tests {
             None,
             "a row stored before the signatures existed must be resolved again"
         );
+    }
+
+    #[test]
+    fn apply_schema_drops_legacy_call_edges_table_while_keeping_resolutions() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE call_edges (
+                project_id TEXT NOT NULL, caller_sym TEXT NOT NULL, callee_sym TEXT NOT NULL,
+                file TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL,
+                source TEXT NOT NULL, computed_at INTEGER NOT NULL
+             );
+             CREATE INDEX call_edges_caller ON call_edges(project_id, caller_sym);
+             INSERT INTO call_edges VALUES ('project', 'a', 'b', '/project/a.rs', 1, 0, 'lsp', 0);",
+        )
+        .unwrap();
+        apply_schema(&conn);
+        let legacy_tables: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'call_edges'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(legacy_tables, 0, "legacy call_edges table must be dropped");
+
+        let cache = EdgeCache::new(&conn, "project");
+        let key = resolution_key();
+        let edges = vec![resolution_edge("leaf")];
+        cache.store_resolution(&key, &edges).unwrap();
+        apply_schema(&conn);
+        assert_eq!(cache.lookup_resolution(&key).unwrap(), Some(edges));
     }
 
     // ── The project-level epoch: a result is also valid only for the tree it was stored under ──
