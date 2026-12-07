@@ -296,7 +296,7 @@ pub struct ToolContext {
     // Arc<dyn LspProvider>: swapped for MockLspProvider in tests, LspManager in production (testability seam).
     pub lsp: Arc<dyn LspProvider>,
     pub output_buffer: Arc<crate::tools::output_buffer::OutputBuffer>,
-    pub progress: Option<Arc<crate::tools::progress::ProgressReporter>>,
+    pub progress: Option<Arc<crate::progress::ProgressReporter>>,
     /// MCP peer for sending elicitation requests to the client.
     /// `None` in tests or when the client doesn't support elicitation.
     pub peer: Option<Peer<RoleServer>>,

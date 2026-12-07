@@ -28,7 +28,7 @@ pub(crate) struct ProjectSyncJob {
     pub ignore_patterns: Vec<String>,
     /// Cleared when the sync succeeds.
     pub dirty_files: Option<Arc<Mutex<HashSet<PathBuf>>>>,
-    pub progress: Option<Arc<crate::tools::progress::ProgressReporter>>,
+    pub progress: Option<Arc<crate::progress::ProgressReporter>>,
 }
 
 impl Agent {

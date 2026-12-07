@@ -32,7 +32,7 @@ plus `resources/subscribe` / `resources/unsubscribe`**; servers may push
 and `notifications/message` still flow on the response stream of the request they
 belong to. Do not read the tasks spec's "MUST NOT ... on the subscriptions/listen
 stream" as a blanket ban on progress during a task — it is not, and reading it
-that way makes tasks look incompatible with `src/tools/progress.rs` when they are
+that way makes tasks look incompatible with `src/progress.rs` when they are
 not.
 
 **Claude Code already speaks MCP v2** — inferred from a bug fix that presupposes

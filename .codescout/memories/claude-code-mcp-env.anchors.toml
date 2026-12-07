@@ -6,8 +6,8 @@ path = "Cargo.toml"
 hash = "a5493a42322ec5520fc4c015f83ff91f989bc90ec104cba46dc8111cb43c7558"
 
 [[anchors]]
-path = "src/tools/progress.rs"
-hash = "d8430752d7a990667cfef66e6008f67af497d91db88805026046650ad858379b"
+path = "src/progress.rs"
+hash = "695f61708c55b2b3ebd2525821e4a8a6e761c639246371e7d7fe175a623f1d36"
 
 [[anchors]]
 path = "src/server.rs"

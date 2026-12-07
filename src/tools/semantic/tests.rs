@@ -868,15 +868,15 @@ async fn a_library_search_refuses_a_registered_library_that_is_not_indexed() {
 
 // --- Progress notification tests (T11) ---
 
-use crate::tools::progress::test_support::CountingSink;
+use crate::progress::test_support::CountingSink;
 use std::sync::atomic::Ordering;
 
 fn make_progress_pair() -> (
-    std::sync::Arc<crate::tools::progress::ProgressReporter>,
+    std::sync::Arc<crate::progress::ProgressReporter>,
     std::sync::Arc<CountingSink>,
 ) {
     let sink = std::sync::Arc::new(CountingSink::default());
-    let reporter = crate::tools::progress::ProgressReporter::with_sink(
+    let reporter = crate::progress::ProgressReporter::with_sink(
         sink.clone(),
         rmcp::model::NumberOrString::Number(1),
     );

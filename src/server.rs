@@ -19,6 +19,7 @@ use rmcp::{
 use serde_json::Value;
 
 use crate::agent::Agent;
+use crate::progress;
 use crate::tools::{
     approve_write::ApproveWrite,
     config::{Workspace, PROJECT_SCOPED},
@@ -26,7 +27,6 @@ use crate::tools::{
     edit_file::EditFile,
     grep::Grep,
     memory::Memory,
-    progress,
     read_file::ReadFile,
     semantic::{Index, SemanticSearch},
     symbol::{CallGraph, EditCode, References, SymbolAt, Symbols},

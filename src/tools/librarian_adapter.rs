@@ -391,7 +391,7 @@ impl LibrarianAdapter {
     fn derive_ctx(
         &self,
         active: Option<&std::path::Path>,
-        progress: Option<Arc<crate::tools::progress::ProgressReporter>>,
+        progress: Option<Arc<crate::progress::ProgressReporter>>,
         tool_timeout_secs: u64,
         write_lock_timeout_secs: u64,
     ) -> LibToolContext {
@@ -2582,7 +2582,7 @@ mod tests {
     fn derive_ctx_carries_the_callers_progress_reporter_across_the_boundary() {
         struct NullSink;
         #[async_trait::async_trait]
-        impl crate::tools::progress::ProgressSink for NullSink {
+        impl crate::progress::ProgressSink for NullSink {
             async fn emit_progress(
                 &self,
                 _step: f64,
@@ -2596,7 +2596,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().unwrap();
         let adapter = adapter_for_test();
 
-        let reporter = crate::tools::progress::ProgressReporter::with_sink(
+        let reporter = crate::progress::ProgressReporter::with_sink(
             Arc::new(NullSink),
             rmcp::model::NumberOrString::Number(7),
         );

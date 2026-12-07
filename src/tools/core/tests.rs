@@ -5,7 +5,7 @@ use crate::error::{Guidance, RecoverableError};
 fn tool_context_has_progress_field() {
     // Compile-only test: ensures the progress field exists and has the right type.
     fn _check_progress_field_type(_ctx: &ToolContext) {
-        let _p: &Option<std::sync::Arc<crate::tools::progress::ProgressReporter>> = &_ctx.progress;
+        let _p: &Option<std::sync::Arc<crate::progress::ProgressReporter>> = &_ctx.progress;
     }
 }
 

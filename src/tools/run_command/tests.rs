@@ -729,7 +729,7 @@ async fn a_command_gets_its_grace_to_finish_cleaning_up_after_sigterm() {
 // --- run_command progress test (T11) ---
 
 #[cfg(unix)]
-use crate::tools::progress::test_support::CountingSink;
+use crate::progress::test_support::CountingSink;
 
 #[cfg(unix)]
 async fn project_ctx_with_progress(
@@ -741,7 +741,7 @@ async fn project_ctx_with_progress(
         .await
         .unwrap();
     let sink = std::sync::Arc::new(CountingSink::default());
-    let reporter = crate::tools::progress::ProgressReporter::with_sink(
+    let reporter = crate::progress::ProgressReporter::with_sink(
         sink.clone(),
         rmcp::model::NumberOrString::Number(1),
     );
@@ -781,7 +781,7 @@ async fn run_command_heartbeat_emits_progress_text() {
     // report, floor(t + 3) >= floor(t) + 3 gives N2 - N1 >= 3.
     struct TextSink(std::sync::Mutex<Vec<String>>);
     #[async_trait::async_trait]
-    impl crate::tools::progress::ProgressSink for TextSink {
+    impl crate::progress::ProgressSink for TextSink {
         async fn emit_progress(
             &self,
             _step: f64,
@@ -796,7 +796,7 @@ async fn run_command_heartbeat_emits_progress_text() {
 
     let (dir, mut ctx, _counting) = project_ctx_with_progress().await;
     let sink = std::sync::Arc::new(TextSink(std::sync::Mutex::new(Vec::new())));
-    ctx.progress = Some(crate::tools::progress::ProgressReporter::with_sink(
+    ctx.progress = Some(crate::progress::ProgressReporter::with_sink(
         sink.clone(),
         rmcp::model::NumberOrString::Number(1),
     ));

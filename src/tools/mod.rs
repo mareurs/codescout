@@ -42,7 +42,6 @@ pub mod output_buffer;
 #[cfg(test)]
 pub(crate) mod param_probe;
 pub mod probe;
-pub mod progress;
 pub mod read_file;
 #[cfg(test)]
 pub(crate) mod route_path_tests_util;

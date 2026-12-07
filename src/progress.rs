@@ -141,7 +141,7 @@ pub(crate) mod test_support {
     }
 
     #[async_trait::async_trait]
-    impl crate::tools::progress::ProgressSink for CountingSink {
+    impl super::ProgressSink for CountingSink {
         async fn emit_progress(
             &self,
             _step: f64,

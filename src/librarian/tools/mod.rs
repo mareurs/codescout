@@ -132,7 +132,7 @@ pub struct ToolContext {
     /// work whose result it then discarded. `ProgressReporter`'s own doc says *"Tools
     /// call `ctx.progress.as_ref()`"*, which was true of core tools and impossible here
     /// until this field existed.
-    pub progress: Option<Arc<crate::tools::progress::ProgressReporter>>,
+    pub progress: Option<Arc<crate::progress::ProgressReporter>>,
     /// The `tool_timeout_secs` of the project this call resolves to (`config/project.rs`), the
     /// server's own bound on the call: a fan-out over the member checkouts of a wider scope waits
     /// half of it (E4b2-R10, `derived::fanout::fanout_budget`). The adapter sets it per call from

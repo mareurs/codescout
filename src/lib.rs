@@ -63,6 +63,7 @@ pub mod operator_rules;
 pub mod peer;
 pub mod perf;
 pub mod platform;
+pub mod progress;
 pub mod prompts;
 pub mod retrieval;
 pub mod server;
