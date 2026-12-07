@@ -36,6 +36,7 @@ pub mod observations;
 pub mod agent;
 pub mod ast;
 pub mod cli;
+pub mod concept_search;
 pub mod config;
 #[cfg(feature = "dashboard")]
 pub mod dashboard;
