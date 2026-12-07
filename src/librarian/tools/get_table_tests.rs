@@ -502,8 +502,8 @@ async fn an_ended_collections_readme_gives_a_table() {
 /// `.git`) is read from that checkout: the index lists the blob at `.worktrees/x/docs/boxes/…`,
 /// which does not place against the session's root, and `load_root_and_rel_path` narrows the root
 /// to the nested checkout, whose own entry `2026-11-02-n` the table shows. Without the `.git`
-/// there is no nested checkout and the readme has no table. This is why `readme_table` takes a
-/// path and finds its root, instead of being handed the session's root.
+/// there is no nested checkout and the readme has no table. `readme_table` takes the session's
+/// root and `root_and_rel_path` narrows it to the nested checkout.
 #[tokio::test]
 async fn a_readme_below_a_nested_checkout_is_read_from_that_checkout() {
     const NESTED: &str = ".worktrees/x/docs/boxes/b/b/readme.md";

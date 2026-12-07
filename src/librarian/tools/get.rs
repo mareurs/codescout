@@ -390,7 +390,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let readme_table = if body_selected && a.entry_filter.is_none() {
         None
     } else {
-        super::get_table::readme_table(ctx, &row.abs_path)?
+        super::get_table::readme_table(
+            &super::derived_checkout_for_read(ctx)?.git_root,
+            &row.abs_path,
+        )?
     };
     if let Some(t) = &readme_table {
         if !body_selected {

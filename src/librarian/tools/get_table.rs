@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use serde_json::Value;
 
-use super::{root_and_rel_path, unrooted_placement, LibrarianRecoverableError, ToolContext};
+use super::{root_and_rel_path, unrooted_placement, LibrarianRecoverableError};
 use crate::librarian::lifecycle::collection::{
     load_collection_dir, load_collection_lenient, CollectionLoadError,
 };
@@ -37,8 +37,8 @@ pub(super) struct ReadmeTable {
 /// document's index path (`get_derived::subject`). `Ok(None)` when `full` is not a collection
 /// readme: `get` answers as it does for any document. Refused: a collection that does not load
 /// (never a table; see [`load_refusal`]).
-pub(super) fn readme_table(ctx: &ToolContext, full: &Path) -> Result<Option<ReadmeTable>> {
-    let Some((root, rel_path)) = load_root_and_rel_path(ctx, full)? else {
+pub(super) fn readme_table(git_root: &Path, full: &Path) -> Result<Option<ReadmeTable>> {
+    let Some((root, rel_path)) = load_root_and_rel_path(git_root, full)? else {
         return Ok(None);
     };
     let placement = match place(&rel_path) {
@@ -95,15 +95,11 @@ fn load_refusal(e: &CollectionLoadError, placement: &Placement, root: &Path) -> 
 }
 
 /// The root the collection of the document at `full` is loaded from, and the document's
-/// repo-relative path. The roots are the session's checkout (`git_root`), a worktree session's
-/// main checkout (`main_root`), then `managed_roots`, matched by `root_and_rel_path`. `get` passes
-/// a path below `git_root`, which is first, so the root found is `git_root` or a nested checkout
-/// below it; the later roots are reached only by a path outside `git_root`. A root found equal to
-/// `main_root` is read from the session's checkout (`git_root`; P-R7, the `match` at the end), but
-/// `get`, the only caller, passes the session's `git_root` joined with the index path, which
-/// `git_root` holds first, so it does not reach that arm.
+/// repo-relative path. `full` is the session's `git_root` joined with the document's index path,
+/// so the root found is `git_root` or a nested checkout below it, matched by `root_and_rel_path`
+/// over `git_root` alone.
 ///
-/// Why `get` does not hold the root and path itself: a document of the derived index can sit below
+/// Why the path is not simply stripped of `git_root`: a document of the derived index can sit below
 /// a nested checkout of the session's checkout. The index lists every `.md` blob of the commit and
 /// skips no directory of the checkout (no `.worktrees/`, no nested repository; it drops only `.md`
 /// files below a box's `scripts/`, `files/` and `.hidden/` folders, `derived::scan::scan_commit`),
@@ -112,17 +108,11 @@ fn load_refusal(e: &CollectionLoadError, placement: &Placement, root: &Path) -> 
 /// the root to it and the table comes from that checkout's entries. That case is contrived: it
 /// arises when a path is committed first and a `.git` is created there later, because git will not
 /// add a file below an existing nested repository. With the session's root alone the path does not
-/// place (`layout::place` reads `docs/boxes/` at its start) and the readme has no table. A readme
-/// no root holds is refused; any other file no root holds is `Ok(None)`.
-fn load_root_and_rel_path(ctx: &ToolContext, full: &Path) -> Result<Option<(PathBuf, String)>> {
-    let cp = ctx.current_project.as_deref();
-    let main_root = cp.and_then(|c| c.main_root.as_ref());
-    let mut roots: Vec<PathBuf> = cp
-        .map(|c| c.git_root.clone())
-        .into_iter()
-        .chain(main_root.cloned())
-        .collect();
-    roots.extend(super::managed_roots(ctx));
+/// place (`layout::place` reads `docs/boxes/` at its start) and the readme has no table.
+/// `root_and_rel_path` refuses a lifecycle file whose path it cannot give (a path that is not
+/// UTF-8): the refusal is returned for a collection readme, and any other file is `Ok(None)`.
+fn load_root_and_rel_path(git_root: &Path, full: &Path) -> Result<Option<(PathBuf, String)>> {
+    let roots = [git_root.to_path_buf()];
     let found = match root_and_rel_path(&roots, full) {
         Ok(found) => found,
         Err(refusal) => {
@@ -133,10 +123,7 @@ fn load_root_and_rel_path(ctx: &ToolContext, full: &Path) -> Result<Option<(Path
             return if readme { Err(refusal) } else { Ok(None) };
         }
     };
-    Ok(found.map(|(root, rel_path)| match (cp, main_root) {
-        (Some(c), Some(main)) if &root == main => (c.git_root.clone(), rel_path),
-        _ => (root, rel_path),
-    }))
+    Ok(found)
 }
 
 /// `row` as one flat JSON object: its serialised columns without `fields`, and each field as a
