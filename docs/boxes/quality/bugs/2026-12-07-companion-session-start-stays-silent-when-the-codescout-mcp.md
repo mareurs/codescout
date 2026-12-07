@@ -1,0 +1,21 @@
+---
+kind: entry
+status: open
+title: Companion session-start stays silent when the codescout MCP entry runs a wrapper whose path lacks 'codescout'
+created: 2026-12-07
+entry_kind: bug
+log:
+- '2026-12-07 open created codescout:e3a26c2d-0ae0-44fb-8117-42e084102d9f'
+severity: medium
+status_since: 2026-12-07
+---
+
+**What happened:** On 2026-12-07, in a Harbor trial (job `smoke-full-1`, task `HKUDS__nanobot-4129`, Claude Code 2.1.337, codescout-companion at claude-plugins `3361e9ae` loaded with `CLAUDE_CODE_PLUGIN_DIRS`), both `SessionStart:startup` hooks ran and exited 0 with empty stdout, so the session got none of the guidance `session-start.mjs` injects. The MCP entry in `$CLAUDE_CONFIG_DIR/.claude.json` was `{"codescout": {"type": "stdio", "command": "/opt/cs/bin/cs-mcp", "args": ["start"]}}`; `cs-mcp` is a wrapper that sets the environment and then runs `codescout`.
+
+**Why:** `detectFacts` (`codescout-companion/hooks/core/lib-core.mjs`) sets `HAS_CODESCOUT` from `serverNameFromMcpConfig`, which tests `SERVER_NAME_RE = /codescout/` against each entry's `command` and `args` only, never against the entry's key. A key of `codescout` with a wrapper command is not found. The mod in the same session did find the server: its `tool.describe` advice ("IN THIS PROJECT call the codescout tool ...") and a `[cs-verified]` `tool.call` context are in the session log, because it reads the live tool list (`$.tool.list()`). The two detectors disagree.
+
+**Reproduce:** an MCP entry keyed `codescout` whose command and args do not contain the word (any wrapper script); start a session with the companion; `SessionStart` prints nothing. Renaming the command to `/opt/cs/bin/codescout-mcp` (a link to the same wrapper) is the workaround the Harbor kit uses.
+
+**Impact:** a user or harness that starts codescout through a wrapper silently loses the session-start rules and memory hints while the tool guards stay on.
+
+**Fix direction:** match the entry's key as well (a key matching `/codescout/` is a codescout server), or detect from the connected tool list as the mod does.
