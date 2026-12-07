@@ -741,7 +741,8 @@ async fn stock_observer_wire_records_pinned_effects_and_rootless_api_calls() {
         .iter()
         .filter(|r| r.targets.iter().any(|t| t.phase == "committed"))
         .collect();
-    // Activating a new project also writes its .gitignore through atomic_write.
+    // Activating a new project also writes its ignore lines to `.git/info/exclude` through
+    // atomic_write.
     let paths: std::collections::BTreeSet<_> = committed
         .iter()
         .flat_map(|r| {
@@ -759,7 +760,7 @@ async fn stock_observer_wire_records_pinned_effects_and_rootless_api_calls() {
         .collect();
     assert_eq!(
         paths,
-        std::collections::BTreeSet::from([".gitignore", "rooted.txt", "api.txt"])
+        std::collections::BTreeSet::from(["exclude", "rooted.txt", "api.txt"])
     );
     assert_eq!(committed.len(), 3);
     let rooted = committed
