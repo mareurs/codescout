@@ -3364,6 +3364,87 @@ mod tests {
         );
     }
 
+    /// Promote `Lock wait` of the box `k`, through the librarian, into a box `typed` whose readme
+    /// names its entry types as `types_line` says; `extra` follows `--to typed`. Returns the answer,
+    /// whether the source is as it was, and the `entry_kind` and `severity` of each entry `typed`
+    /// then holds.
+    async fn promote_into_typed(types_line: &str, extra: &[&str]) -> (Outcome, bool, Vec<Value>) {
+        use super::super::door::worktree_testkit::{session, LOCK_WAIT, LOCK_WAIT_TEXT};
+        let typed = format!(
+            "---\nkind: collection\ntitle: typed\nlifetime: ledger\n{types_line}\n---\nThe readme body.\n"
+        );
+        let s = session(
+            None,
+            &[
+                (LOCK_WAIT, LOCK_WAIT_TEXT),
+                ("docs/boxes/typed/typed/readme.md", typed.as_str()),
+            ],
+        );
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+        let mut args = vec!["Lock wait", "--to", "typed"];
+        args.extend_from_slice(extra);
+        let out = run(&door, "k", &args, "", false).await;
+        let source = std::fs::read_to_string(s.wt.join(LOCK_WAIT)).unwrap();
+        let filed = std::fs::read_dir(s.wt.join("docs/boxes/typed/typed"))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name() != "readme.md")
+            .map(|e| {
+                let text = std::fs::read_to_string(e.path()).unwrap();
+                let (fm, _) = crate::markdown::frontmatter::parse(&text).unwrap();
+                let fm = fm.unwrap();
+                json!({
+                    "entry_kind": fm.extra.get("entry_kind"),
+                    "severity": fm.extra.get("severity"),
+                })
+            })
+            .collect();
+        (out, source == LOCK_WAIT_TEXT, filed)
+    }
+
+    // mutation: `target_fields` asks the union of every type's required fields, not those of the
+    // kind of the new entry.
+    #[tokio::test]
+    async fn promote_into_a_mixed_ledger_asks_only_the_required_fields_of_the_kind() {
+        const MIXED: &str = "types: [bug, task]";
+
+        let (out, _, filed) = promote_into_typed(MIXED, &["--kind", "task"]).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(filed, [json!({"entry_kind": "task", "severity": null})]);
+
+        let (out, source_kept, filed) = promote_into_typed(MIXED, &["--kind", "bug"]).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains("the target fields are invalid")
+                && out.stdout.contains("field \"severity\" is required"),
+            "{out:?}"
+        );
+        assert!(source_kept, "{out:?}");
+        assert_eq!(filed, Vec::<Value>::new());
+
+        let (out, _, filed) =
+            promote_into_typed(MIXED, &["--kind", "bug", "--severity", "med"]).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(filed, [json!({"entry_kind": "bug", "severity": "med"})]);
+
+        // No kind in a box of two types: it cannot be known, so the fields of every kind are asked.
+        let (out, source_kept, filed) = promote_into_typed(MIXED, &[]).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains("field \"severity\" is required"),
+            "{out:?}"
+        );
+        assert!(source_kept, "{out:?}");
+        assert_eq!(filed, Vec::<Value>::new());
+    }
+
+    #[tokio::test]
+    async fn promote_into_a_one_type_ledger_files_its_default_kind() {
+        let (out, _, filed) = promote_into_typed("type: task", &[]).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(filed, [json!({"entry_kind": "task", "severity": null})]);
+    }
+
     /// The key and the path of the entry a promotion of [`SRC`] to `t` files (the test door's day).
     const NEW_KEY: &str = "2026-11-22-cache-policy";
     const TGT: &str = "docs/boxes/t/t/2026-11-22-cache-policy.md";
