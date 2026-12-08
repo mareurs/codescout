@@ -1798,13 +1798,8 @@ pub trait Tool: Send + Sync {
             .agent
             .project_root_for(ctx.workspace_override.as_deref())
             .await;
-        // The live box entries anchored at the file this call names. AFTER a successful
-        // `self.call` (a failed call returned above and delivers nothing) and BEFORE the ledger
-        // lock of the post-phase fan-out, never under it. A cold rebuild of the index holds the
-        // lookup's own mutex for tens of milliseconds, so it runs on the blocking pool rather
-        // than parking a runtime worker. The lookup never fails the call. An anchor names a file,
-        // so a path that is not one (a directory, a glob, a missing file) skips the lookup and its
-        // fingerprint stat of every entry file, for the cost of one stat.
+        // The file this call names, relative to the root that holds the boxes, when it is a file
+        // the path lookups below can match.
         let anchor_root: Option<std::path::PathBuf> = project_root.as_deref().map(boxes_root_of);
         let anchored_path: Option<String> = match (
             named_path.as_deref(),
@@ -1823,63 +1818,34 @@ pub trait Tool: Send + Sync {
             }
             _ => None,
         };
-        let anchored: Vec<crate::librarian::lifecycle::anchored::AnchoredEntry> =
+        // The three path lookups of `engines::path_delivery` for the file this call names: the
+        // live box entries anchored at it, and, for a spec or plan, its drift and (for a write
+        // that was not held) whether it lacks anchors. AFTER a successful `self.call` (a failed
+        // call returned above and delivers nothing) and BEFORE the ledger lock of the post-phase
+        // fan-out, never under it. A cold rebuild of the anchored index holds the lookup's own
+        // mutex for tens of milliseconds, so the lookups run on the blocking pool rather than
+        // parking a runtime worker. They never fail the call. An anchor names a file, so a path
+        // that is not one (a directory, a glob, a missing file) skips the lookups and their
+        // fingerprint stat of every entry file, for the cost of one stat.
+        let path_facts: Option<crate::engines::path_delivery::PathFacts> =
             match (anchored_path.as_ref(), anchor_root.as_ref()) {
                 (Some(rel), Some(root)) => {
                     let (root, rel) = (root.clone(), rel.clone());
+                    let held_write = is_held_write(&val);
                     tokio::task::spawn_blocking(move || {
-                        crate::librarian::lifecycle::anchored::anchored_at(&root, &rel)
+                        crate::engines::path_delivery::path_facts(
+                            &root,
+                            &rel,
+                            is_write_call,
+                            held_write,
+                        )
                     })
                     .await
-                    .unwrap_or_else(|e| {
-                        tracing::debug!(error = %e, "anchored_at: lookup failed");
-                        Vec::new()
-                    })
-                }
-                _ => Vec::new(),
-            };
-        // The drift of the spec or plan this call names, from the same path and root as the
-        // lookup above and under the same rules: after a successful call, before the ledger
-        // lock, on the blocking pool, and never a failure of the call. Only a path in scope of the
-        // anchor grammar (a spec or plan) pays for the lookup: one string test decides it here, so
-        // a call that names a code file spawns nothing for either document lookup.
-        let doc_in_scope = anchored_path
-            .as_deref()
-            .is_some_and(crate::librarian::lifecycle::anchor::document::in_scope);
-        let doc_drift: Option<crate::librarian::lifecycle::anchor::drift::DocDrift> =
-            match (anchored_path.as_ref(), anchor_root.as_ref()) {
-                (Some(rel), Some(root)) if doc_in_scope => {
-                    let (root, rel) = (root.clone(), rel.clone());
-                    tokio::task::spawn_blocking(move || {
-                        crate::librarian::lifecycle::anchor::drift::doc_drift(&root, &rel)
-                    })
-                    .await
-                    .unwrap_or_else(|e| {
-                        tracing::debug!(error = %e, "doc_drift: lookup failed");
-                        None
-                    })
+                    .map_err(|e| tracing::debug!(error = %e, "path_facts: lookup failed"))
+                    .ok()
                 }
                 _ => None,
             };
-        // The spec or plan this call wrote, when it is live and has no anchors: the same path
-        // and root as the two lookups above, the same rules (after a successful call, before the
-        // ledger lock, on the blocking pool, never a failure of the call). A read, a held write
-        // and any other path give `None`.
-        let doc_unanchored: Option<String> = match (anchored_path.as_ref(), anchor_root.as_ref()) {
-            (Some(rel), Some(root)) if doc_in_scope && is_write_call && !is_held_write(&val) => {
-                let (root, rel) = (root.clone(), rel.clone());
-                tokio::task::spawn_blocking(move || {
-                    crate::librarian::lifecycle::anchor::document::lacks_anchors(&root, &rel)
-                        .then_some(rel)
-                })
-                .await
-                .unwrap_or_else(|e| {
-                    tracing::debug!(error = %e, "lacks_anchors: lookup failed");
-                    None
-                })
-            }
-            _ => None,
-        };
         // The spelling a tool shows for a path (`display_path`) and the forward-slash spelling
         // (`to_forward_slash`) differ only when the root's own name holds a backslash. A value
         // starts with whichever of them its producer used, so both are stripped.
@@ -1961,36 +1927,79 @@ pub trait Tool: Send + Sync {
         // stays here is assembling the primary block, which the coordinator
         // must not know about because `inject_hint` mutates it in place.
         //
-        // One lock for the whole fan-out, where this used to take two — the
-        // guide path and the rule path each locked `guide_hints_emitted`
-        // separately. Fewer acquisitions, identical bytes.
+        // One guide-ledger lock for the whole `run_post` fan-out (the guide path
+        // and the rule path once each locked `guide_hints_emitted` separately).
+        // The path engines run after it, on the principal's anchored ledger.
         let (guide_hint, injected) = {
-            let mut emitted = ctx.guide_hints_emitted.lock();
-            let post = crate::engines::coordinator::PostCtx {
-                selector: selector.as_deref(),
-                value: &val,
-                content_topic: self.relevant_guide_topic(&val),
-                // Either the default-path buffering will kick in (large JSON),
-                // or the tool itself pre-buffered (e.g. `run_command` storing a
-                // `@cmd_*` ref and returning a small envelope with
-                // `output_id`). Both signal the agent should learn the
-                // progressive-disclosure pattern.
-                overflowing: exceeds_inline_limit(&json)
-                    || val
-                        .as_object()
-                        .and_then(|o| o.get("output_id"))
-                        .and_then(|v| v.as_str())
-                        .is_some(),
-                anchored_path: anchored_path.as_deref(),
-                anchored: &anchored,
-                doc_drift: doc_drift.as_ref(),
-                doc_unanchored: doc_unanchored.as_deref(),
+            // The path engines (`engines::path_delivery`) stamp the anchored ledger of the
+            // principal that owns the guide ledger: its directory and key, read under the guide
+            // lock. An anonymous guide ledger has neither, so its path keys stay in it, under this
+            // same lock.
+            let (hint, mut blocks, mut deliveries, principal) = {
+                let mut emitted = ctx.guide_hints_emitted.lock();
+                let post = crate::engines::coordinator::PostCtx {
+                    selector: selector.as_deref(),
+                    value: &val,
+                    content_topic: self.relevant_guide_topic(&val),
+                    // Either the default-path buffering will kick in (large JSON),
+                    // or the tool itself pre-buffered (e.g. `run_command` storing a
+                    // `@cmd_*` ref and returning a small envelope with
+                    // `output_id`). Both signal the agent should learn the
+                    // progressive-disclosure pattern.
+                    overflowing: exceeds_inline_limit(&json)
+                        || val
+                            .as_object()
+                            .and_then(|o| o.get("output_id"))
+                            .and_then(|v| v.as_str())
+                            .is_some(),
+                    // `run_post` runs no path engine; `deliver_path_for` below reads the path.
+                    anchored_path: None,
+                    anchored: &[],
+                    doc_drift: None,
+                    doc_unanchored: None,
+                };
+                let crate::engines::coordinator::Emission {
+                    hint,
+                    mut blocks,
+                    mut deliveries,
+                } = crate::engines::coordinator::run_post(&post, &mut emitted);
+                let principal = match (emitted.dir(), emitted.key()) {
+                    (Some(dir), Some(key)) => Some((dir.to_path_buf(), key.to_string())),
+                    _ => None,
+                };
+                if let (None, Some(facts)) = (&principal, path_facts.as_ref()) {
+                    let path = crate::engines::path_delivery::deliver_path_for(
+                        None,
+                        None,
+                        facts,
+                        &mut emitted,
+                    );
+                    blocks.extend(path.blocks);
+                    deliveries.extend(path.deliveries);
+                }
+                (hint, blocks, deliveries, principal)
             };
-            let crate::engines::coordinator::Emission {
-                hint,
-                blocks,
-                deliveries,
-            } = crate::engines::coordinator::run_post(&post, &mut emitted);
+            // A keyed principal: the guide lock is released before the anchored ledger's file
+            // lock is taken, and the locked read-modify-write runs on the blocking pool. The
+            // delivery is advice: a failure here delivers nothing this call and never fails it.
+            if let (Some((dir, key)), Some(facts)) = (principal, path_facts) {
+                match tokio::task::spawn_blocking(move || {
+                    crate::engines::path_delivery::deliver_path_for(
+                        Some(&dir),
+                        Some(&key),
+                        &facts,
+                        &mut crate::tools::guide_ledger::GuideLedger::anonymous(None),
+                    )
+                })
+                .await
+                {
+                    Ok(path) => {
+                        blocks.extend(path.blocks);
+                        deliveries.extend(path.deliveries);
+                    }
+                    Err(e) => tracing::debug!(error = %e, "deliver_path_for: delivery failed"),
+                }
+            }
             // Record-only: which engine attached what, for `usage.db`'s
             // `deliveries_json` (`crate::usage::deliveries`). Every call that
             // reaches the fan-out records here, `[]` included, so NULL is left

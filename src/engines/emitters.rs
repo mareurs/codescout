@@ -215,8 +215,8 @@ pub(crate) const DOCS_BLOCK_MAX: usize = 400;
 const DOCS_TITLE_MAX: usize = 50;
 
 /// Engine `anchored-entries`. What rests on the file the call names (`PostCtx::anchored`, looked
-/// up by `call_content` before the ledger lock) arrives once per ledger, in up to two trailing
-/// blocks. The live box entries come first, under `anchored:<box>/<collection>/<key>`, at most
+/// up by `path_delivery::path_facts` before the ledger lock) arrives once per ledger, in up to two
+/// trailing blocks. The live box entries come first, under `anchored:<box>/<collection>/<key>`, at most
 /// [`ANCHORED_SHOWN`] and as many as fit within [`DOCS_BLOCK_MAX`] (at least one) per answer.
 /// The live specs and plans come second, under `anchored:<doc path>`, as many as fit within
 /// [`DOCS_BLOCK_MAX`] (at least one). An entry or document not shown is not stamped and arrives
@@ -384,8 +384,8 @@ fn documents_block_text(path: &str, docs: &[(&str, &str, String)]) -> (String, u
 pub(crate) const STALE_BLOCK_MAX: usize = 400;
 
 /// Engine `stale-anchors`. The drift of the live spec or plan the call names
-/// (`PostCtx::doc_drift`, judged by `call_content` before the ledger lock) arrives as one
-/// trailing block, once per ledger and per state of drift, under `stale-anchors:<doc>|<state>`
+/// (`PostCtx::doc_drift`, judged by `path_delivery::path_facts` before the ledger lock) arrives as
+/// one trailing block, once per ledger and per state of drift, under `stale-anchors:<doc>|<state>`
 /// (`DocDrift::state`: the drifted targets, whether each is changed or gone, and the hash each
 /// anchor stores). A later change of another anchor, a target that went from changed to gone, or
 /// an anchor written again and changed again is a new state and shows again. Declines when the call names no
@@ -412,8 +412,8 @@ pub(crate) fn emit_stale_anchors(ctx: &PostCtx<'_>, ledger: &mut GuideLedger) ->
 }
 
 /// Engine `anchor-teach`. The live spec or plan that this call wrote and that has no anchors
-/// (`PostCtx::doc_unanchored`, judged by `call_content` before the ledger lock) arrives as one
-/// trailing block that teaches `codescout anchors <doc> --anchor`, once per ledger and document,
+/// (`PostCtx::doc_unanchored`, judged by `path_delivery::path_facts` before the ledger lock)
+/// arrives as one trailing block that teaches `codescout anchors <doc> --anchor`, once per ledger and document,
 /// under `anchor-teach:<doc>`. Declines when the call wrote no such document, or the ledger holds
 /// this one. Never sets a hint.
 pub(crate) fn emit_anchor_teach(ctx: &PostCtx<'_>, ledger: &mut GuideLedger) -> Emitted {

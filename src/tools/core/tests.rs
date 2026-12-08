@@ -4242,6 +4242,50 @@ async fn a_failed_call_delivers_nothing_and_the_next_success_does() {
     assert!(text.contains("- notes/notes e1: T"), "{text}");
 }
 
+/// A guide ledger keyed to a principal: the path engines stamp that principal's anchored ledger
+/// beside it, not the guide ledger, so a stamp is shared with the native-hook path both ways.
+#[tokio::test]
+async fn a_keyed_principal_stamps_its_anchored_ledger_not_the_guide_ledger() {
+    use crate::tools::anchored_ledger::with_anchored_ledger;
+    use crate::tools::guide_ledger::GuideLedger;
+    const KEY: &str = "anchored:notes/notes/e1";
+    let (_tmp, _root, mut ctx) = anchored_project().await;
+    let hints = tempfile::tempdir().unwrap();
+    let keyed = |principal: &str| {
+        std::sync::Arc::new(parking_lot::Mutex::new(GuideLedger::load(
+            principal,
+            Some(hints.path().to_path_buf()),
+        )))
+    };
+    ctx.guide_hints_emitted = keyed("s1");
+    let tool = PathTool::new(0);
+    let text = path_call(&tool, &ctx, "src/a.rs").await.unwrap();
+    assert!(text.contains("- notes/notes e1: T"), "{text}");
+    assert!(
+        !ctx.guide_hints_emitted.lock().contains(KEY),
+        "a keyed principal's path key must not land in its guide ledger"
+    );
+    assert!(
+        with_anchored_ledger(hints.path(), "s1", |l| l.contains(KEY)),
+        "the anchored ledger of s1 holds the stamp"
+    );
+    let again = path_call(&tool, &ctx, "src/a.rs").await.unwrap();
+    assert!(
+        !again.contains("box entries anchored"),
+        "once per principal: {again}"
+    );
+    // Native first: a stamp another process wrote for s2 is seen by s2's MCP call.
+    with_anchored_ledger(hints.path(), "s2", |l| {
+        l.insert(KEY.to_string());
+    });
+    ctx.guide_hints_emitted = keyed("s2");
+    let text = path_call(&tool, &ctx, "src/a.rs").await.unwrap();
+    assert!(
+        !text.contains("box entries anchored"),
+        "the stamp of another process must be seen: {text}"
+    );
+}
+
 // ---- anchored-entries: a spec anchored at a file arrives at the call that names it ----
 
 const DOCS_E2E_HEADER: &str = "<!-- documents that rest on src/a.rs, once per agent. \

@@ -553,6 +553,12 @@ impl GuideLedger {
         self.key.as_deref()
     }
 
+    /// The directory of this ledger's file: the hints directory its sibling ledgers (the box and
+    /// anchored ledgers of the same principal) live in. `None` for a ledger with no file.
+    pub fn dir(&self) -> Option<&Path> {
+        self.path.as_deref().and_then(Path::parent)
+    }
+
     /// Mark `topics` delivered because the conversation on the other end ALREADY
     /// HOLDS them — a `fork` subagent's inherited context — so the next triggering
     /// call does not ship them a second time. Returns how many were added.

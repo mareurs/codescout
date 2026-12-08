@@ -38,14 +38,6 @@ fn lock_sidecar(dir: &Path, name: &str) -> Option<File> {
 /// after the lock is taken, and every mutation `f` makes is persisted before the lock drops.
 /// If `dir` cannot be created or the lock cannot be taken, `f` runs on an empty in-memory
 /// ledger instead: the caller delivers again and nothing is persisted.
-// Remove this expectation when the delivery path calls it (Phase 1, Task 3).
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "first caller arrives with the native delivery path"
-    )
-)]
 pub(crate) fn with_anchored_ledger<R>(
     dir: &Path,
     principal: &str,

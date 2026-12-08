@@ -5,7 +5,7 @@
 //! the **idle re-arm tick**; it owns no knowledge of guides, rules, or the
 //! `Tool` trait. Each engine's body lives in [`super::emitters`].
 
-use super::{Corpus, EngineDecl, ENGINES};
+use super::{Corpus, EngineDecl, RetrievalKey, ENGINES};
 use crate::tools::guide_emit::GuideDeliveryShape;
 use crate::tools::guide_ledger::GuideLedger;
 use crate::usage::deliveries::{BlockDigest, DeliveryRecord};
@@ -67,18 +67,20 @@ pub(crate) struct PostCtx<'a> {
     /// the weakest reference on this page.
     pub overflowing: bool,
     /// The call's `path`, relative to the project root with forward slashes, when it names a
-    /// file `call_content` could look up; `None` otherwise.
+    /// file the path lookups could match; `None` otherwise. This and the three fields below are
+    /// read only by the path engines, which run through `path_delivery::deliver_path` with
+    /// them filled from `path_delivery::PathFacts`; `run_post` callers leave them empty.
     pub anchored_path: Option<&'a str>,
     /// The live box entries and the live specs and plans anchored at `anchored_path`, box entries
-    /// first in `(box_key, key)` order, then documents by path, looked up
-    /// by `call_content` before it took the ledger lock. Empty when there is no path.
+    /// first in `(box_key, key)` order, then documents by path, looked up by
+    /// `path_delivery::path_facts` before any ledger lock. Empty when there is no path.
     pub anchored: &'a [crate::librarian::lifecycle::anchored::AnchoredEntry],
     /// The anchors of the spec or plan named by `anchored_path` that changed or are gone, judged
-    /// by `call_content` before it took the ledger lock. `None` when the call names no live
+    /// by `path_delivery::path_facts` before any ledger lock. `None` when the call names no live
     /// document, or the document has no drift.
     pub doc_drift: Option<&'a crate::librarian::lifecycle::anchor::drift::DocDrift>,
     /// The spec or plan this call wrote, when it is live and has no anchors, judged by
-    /// `call_content` before it took the ledger lock. `None` for a read, a failed or held
+    /// `path_delivery::path_facts` before any ledger lock. `None` for a read, a failed or held
     /// write, and any other path.
     pub doc_unanchored: Option<&'a str>,
 }
@@ -131,14 +133,14 @@ pub(crate) enum Emitted {
     Claimed(Emission),
 }
 
-/// `run_post`'s logic, generic over the engine slice.
+/// `run_post`'s logic, generic over the engine list.
 ///
 /// Split out so the ordering rules can be exercised against synthetic engines
 /// — the live registry cannot produce a claimed-but-empty first engine, and
 /// that is exactly the case worth pinning. Same idiom, same reason, as
 /// `operator_rules::route::route_in`.
-pub(crate) fn run_post_in(
-    engines: &[EngineDecl],
+pub(crate) fn run_post_in<'e>(
+    engines: impl IntoIterator<Item = &'e EngineDecl>,
     ctx: &PostCtx<'_>,
     ledger: &mut GuideLedger,
 ) -> Emission {
@@ -197,9 +199,15 @@ pub(crate) fn run_post_in(
     out
 }
 
-/// The live fan-out, bound to [`ENGINES`].
+/// The live fan-out, bound to the engines of [`ENGINES`] that are not keyed on
+/// [`RetrievalKey::Path`]. The path engines run through
+/// [`super::path_delivery::deliver_path`], on the principal's anchored ledger.
 pub(crate) fn run_post(ctx: &PostCtx<'_>, ledger: &mut GuideLedger) -> Emission {
-    run_post_in(ENGINES, ctx, ledger)
+    run_post_in(
+        ENGINES.iter().filter(|e| e.key != RetrievalKey::Path),
+        ctx,
+        ledger,
+    )
 }
 
 #[cfg(test)]

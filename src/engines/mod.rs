@@ -52,7 +52,10 @@
 //!
 //! It **does** drive delivery in production as of Plan 3 — `call_content`
 //! calls [`coordinator::run_post`], which fans out through the `emit_post`
-//! pointers below. What it is still not is *complete*: [`Mode::Unmanaged`]
+//! pointers below. The engines keyed on [`RetrievalKey::Path`] are left out of
+//! `run_post` and run through [`path_delivery`] instead, the one chokepoint for
+//! path delivery, on the principal's anchored ledger. What it is still not is
+//! *complete*: [`Mode::Unmanaged`]
 //! is the honest state for an engine that ships and participates in nothing,
 //! which is where `craft-skills` sits today.
 //!
@@ -74,6 +77,7 @@
 
 pub mod coordinator;
 pub mod emitters;
+pub mod path_delivery;
 
 use crate::prompts::SESSION_OPENING_GUIDE;
 
