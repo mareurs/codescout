@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: 'Stage 4b second band set: 15 unscreened Python and Rust tasks, bare screen first; the pooled interval decides code-intel'
+closed: 2026-12-08
 created: 2026-12-08
 entry_kind: decision
 log:
 - '2026-12-08 open created codescout:e3a26c2d-0ae0-44fb-8117-42e084102d9f'
+- '2026-12-08 open -> promoted codescout:22d18c64-6c1b-4f9f-89ef-29efcb9a43bd'
 status_since: 2026-12-08
 ---
 
@@ -39,4 +41,10 @@ A simulation on the first set's per-task values (attached `sim_pool.py`, same ve
 
 **Confidence:** medium. The size of the pooled set is unknown until the screen ends.
 
+**Scope:** Covers the plan for the second band set of Stage 4b: the task pool, the bare screen, the arms, the pooled decision rule for code-intel and what is only reported. It does not cover the first set (its verdicts stay as recorded and are not recomputed), TypeScript, Java and Go tasks, or a task set of more complex tasks, which needs a new plan before any trial.
+
 **Unanchored:** an analysis plan; no codescout code implements it. `analyze_pair.py` reads the three jobs of any pair run.
+
+## Closed
+
+**Promoted to:** knowledge/adr, entry 2026-12-08-stage-4b-second-band-set-the-pooled-interval-of-15-python (the attached `sim_pool.py` moved with it).
