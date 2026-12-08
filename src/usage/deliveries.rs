@@ -45,7 +45,12 @@ pub(crate) struct DeliveryRecord {
     /// a response only, and omitted from the JSON when empty so a row with no
     /// re-arm keeps its earlier byte shape. A repeat of a `ledger_keys` entry that
     /// has no `rearm` is the ledger failing to remember: every path that removes
-    /// keys records its cause.
+    /// keys from the guide ledger records its cause. The path keys (`anchored:`,
+    /// `stale-anchors:`, `anchor-teach:`) are exempt: a principal with a known
+    /// ledger directory keeps them in its anchored ledger, which records no cause, so
+    /// such a key repeats without a `rearm` after a compaction or `activate` cascade
+    /// (`GuideLedger::clear` removes the anchored file), after a failed ledger lock
+    /// (a failed lock delivers again) and after the anchored file was garbage collected.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rearm: Vec<&'static str>,
 }

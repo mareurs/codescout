@@ -213,7 +213,9 @@ const MAX_WORKERS: usize = 8;
 
 /// `work` of every item, in the order of `items`, on up to [`MAX_WORKERS`] threads (the caller's
 /// among them) that take the next item as they finish one. A thread the OS refuses is not needed:
-/// the others take its share. A panic in `work` propagates, as it would in a plain loop.
+/// the others take its share. A panic in `work` is re-raised only after the other threads have
+/// finished the items they take (the first joined panic wins), where a plain loop stops at the
+/// item that panicked.
 fn parallel_map<I: Sync, T: Send>(items: &[I], work: impl Fn(&I) -> T + Sync) -> Vec<T> {
     let workers = std::thread::available_parallelism()
         .map_or(1, |n| n.get())

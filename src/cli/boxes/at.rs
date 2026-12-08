@@ -119,7 +119,8 @@ fn parse_words(words: &[String]) -> Result<Ask, String> {
 /// The root is the git root at or above the file. With no git root, or no `usage.db` for it,
 /// nothing is delivered and no row is written. A path that is not a file there (a directory, a
 /// missing file) delivers nothing and still leaves its row, with no deliveries. The boxes are read
-/// from the git root, a linked worktree's from its main checkout (`boxes_root_of`), and the file
+/// from the git root, a linked worktree's from its main checkout (`worktree_main_root`, then
+/// `boxes_root_of` for the root that holds the boxes), and the file
 /// is matched by its path relative to its own checkout, the form anchors use. A spec's drift and
 /// missing anchors are read from the file's own checkout, the copy the call touched.
 pub(super) fn deliver(call: &AtCall, cwd: &Path, hints_dir: Option<&Path>) -> Vec<String> {

@@ -400,7 +400,10 @@ impl GuideLedger {
     }
 
     /// Forget all topics (workspace activate / post-compact re-arm). Persists
-    /// by removing the file so a later reload re-arms every guide.
+    /// by removing the file so a later reload re-arms every guide. Also removes
+    /// the principal's anchored sibling ledger (`anchored_ledger::clear_anchored_ledger`),
+    /// outside the non-empty branch: the anchored ledger re-arms with this one, and
+    /// records no cause.
     pub fn clear(&mut self, cause: RearmCause) {
         let was_nonempty = !self.emitted.is_empty();
         self.emitted.clear();
@@ -673,9 +676,13 @@ impl GuideLedger {
     ///
     /// Writes go through `util::fs::write_utf8`, which stages to a uniquely named sibling
     /// and renames, so a reader can never observe a file torn by one of
-    /// *this process's* writes. This assumes a single writer per session id;
-    /// two live processes writing the same session id is a distinct,
-    /// dismissed-as-unreachable case (see below).
+    /// *this process's* writes. For the guide ledger this assumes a single writer per
+    /// session id; two live processes writing the same session id is a distinct,
+    /// dismissed-as-unreachable case (see below). The principal's anchored ledger
+    /// is a `GuideLedger` too, but it is multi-writer by design (the MCP server and
+    /// every `codescout box at` process write it): its safety is not this method's but
+    /// the exclusive sidecar lock that `anchored_ledger::with_anchored_ledger` holds
+    /// across its load, mutation and this write.
     ///
     /// Deliberately NOT read-modify-write: merging the on-disk set back in would
     /// resurrect exactly the topics `re_arm` and `expire_idle` just removed. The
