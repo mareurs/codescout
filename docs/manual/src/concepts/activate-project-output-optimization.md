@@ -12,7 +12,7 @@
   "project_root": "/home/user/my-project",
   "read_only": false,
   "languages": ["rust"],
-  "index": { "status": "not_indexed", "hint": "Run index(action: build) to enable semantic_search." },
+  "index": { "status": "not_indexed", "hint": "Run codescout index to enable semantic_search." },
   "memories": ["architecture", "conventions"],
   "hint": "CWD: /home/user/my-project. Run workspace(action: status) for health checks and memory staleness.",
 
@@ -59,7 +59,7 @@ The card may carry one more field about the repo's name, which lives in the comm
 
 | Field | When | Meaning |
 |-------|------|---------|
-| `repo_name_unconfirmed: {suggested, action, instruction}` | No `repo.toml` exists, the user has not declined the dialog, and the activation is read-write | Ask the user to confirm or edit `suggested`, then call `onboarding(repo_name=…)`. That call writes the committed file. |
+| `repo_name_unconfirmed: {suggested, action, instruction}` | No `repo.toml` exists, the user has not declined the dialog, and the activation is read-write | Ask the user to confirm or edit `suggested`, then run `codescout onboard --repo-name <name>`. That command writes the committed file. |
 | `repo_name_error: "<one line>"` | `repo.toml` exists and cannot be read, in either mode | The file is reported, not treated as unconfirmed, so no write is suggested over it. |
 
 A read-only activation carries no `repo_name_unconfirmed`, because it only browses the repo. The compact

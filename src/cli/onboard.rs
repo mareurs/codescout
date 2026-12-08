@@ -1,4 +1,4 @@
-//! `codescout onboard`: runs the `onboarding` tool from the shell and prints its answer.
+//! `codescout onboard`: runs `Onboarding` from the shell and prints its answer.
 
 use std::path::PathBuf;
 

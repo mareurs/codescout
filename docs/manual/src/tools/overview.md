@@ -41,13 +41,12 @@ language support.
 ## [Semantic Search](semantic-search.md)
 
 Find code by meaning rather than by name or pattern. Requires an embedding
-index built with `index(action: build)` — see the [Setup Guide](../semantic-search-guide.md). Use the optional `scope` parameter to search
+index built with the shell command `codescout index` (run through `run_command`) — see the [Setup Guide](../semantic-search-guide.md). Use the optional `scope` parameter to search
 within a specific library (see [Library Navigation](#library-navigation)).
 
 | Tool | Description |
 |------|-------------|
 | `search_by_description` | Search code by natural language description or code snippet |
-| `index` | Build or incrementally update the embedding index (`action: build`) or show index stats (`action: status`) |
 
 ---
 
@@ -93,7 +92,6 @@ Project setup, shell execution, and server configuration.
 
 | Tool | Description |
 |------|-------------|
-| `onboarding` | Initial project discovery: detect languages, read key files, write startup memory |
 | `run_command` | Run a shell command in the project root and return stdout/stderr |
 | `workspace` | Switch the active project (`action: activate`), display project state (`action: status`), or list all projects (`action: list_projects`) |
 
@@ -130,16 +128,16 @@ for.
 | Delete a symbol entirely | `edit_code(action="remove")` |
 | Rename a function everywhere | `edit_code(action="rename")` |
 | Find code that does something (concept, not name) | `search_by_description` |
-| Find code by concept inside a library | `search_by_description` with `scope: "lib:<name>"` (after `index(action: build)` on the library) |
+| Find code by concept inside a library | `search_by_description` with `scope: "lib:<name>"` (the library is indexed when `[libraries] auto_index = true`) |
 | See what third-party libraries are registered | `workspace(action: libraries)` |
-| Check index health, file count, drift scores | `index(action: status)` |
+| Check index health, file count, drift scores | `codescout index --status` |
 | Check project config and usage stats | `workspace(action: status)` |
 | Search for a string or regex across files | `grep` |
 | Find files matching a name pattern | `tree` (with glob) |
 | Read a specific part of a file | `read_file` (with `start_line`/`end_line`) |
 | Remember a decision for the next session | `memory` with `action: "write"` |
 | Run a build or test command | `run_command` |
-| Orient yourself in a new project | `onboarding` |
+| Orient yourself in a new project | `codescout onboard` (through `run_command`) |
 
 ### Choosing Between Symbol Navigation and Semantic Search
 

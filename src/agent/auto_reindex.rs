@@ -2,14 +2,14 @@
 //!
 //! `Agent::mark_file_dirty_for` hands every written path to `note_dirty_for_reindex`, which
 //! starts one timer task per project root. The task waits for a quiet period (no new write for
-//! `debounce`), then runs the same project sync as `index(action=build)`. It takes the dirty set
+//! `debounce`), then runs the same project sync as `codescout index`. It takes the dirty set
 //! while it runs (see `run_project_sync_with`), so a write that lands mid-run starts a second run.
 //!
 //! Three gates, cheapest first, and none of them asks the user anything:
 //! - `CODESCOUT_NO_AUTO_REINDEX` set to any value switches it off, as `CODESCOUT_NO_BUILD_CHECK`
 //!   does for the build check.
 //! - It only keeps an index fresh: a root with no `index-state.json` has never been indexed, and
-//!   the first index of a directory is a decision for `index(action=build)` (its scope check can
+//!   the first index of a directory is a decision for `codescout index` (its scope check can
 //!   ask the user).
 //! - It stops after a failed sync. The next write starts it again; a broken embedder is not retried
 //!   every few seconds.
@@ -69,7 +69,7 @@ pub(crate) struct ReindexTarget {
     pub root: PathBuf,
     pub project_id: String,
     pub ignore_patterns: Vec<String>,
-    /// `security.max_index_bytes`: the size above which the `index` tool asks the user to confirm.
+    /// `security.max_index_bytes`: the size above which the auto re-index leaves a root to `codescout index`.
     pub max_index_bytes: u64,
     pub dirty: Arc<Mutex<HashSet<PathBuf>>>,
 }
@@ -141,7 +141,7 @@ fn end_timer(slot: &Mutex<AutoReindexState>, root: &Path) {
     locked(slot).last_write.remove(root);
 }
 
-/// The scope of `target` when the `index` tool would ask the user to confirm it (a broad root, or
+/// The scope of `target` when it needs a person's decision before it is indexed (a broad root, or
 /// more indexable bytes than `security.max_index_bytes`), else `None`. An unreadable root is not a
 /// refusal: the sync reports that itself.
 async fn scope_needs_confirmation(
@@ -160,8 +160,8 @@ async fn scope_needs_confirmation(
 }
 
 /// The timer task of one root. Runs until the dirty set is empty, a sync fails, or the slot stays
-/// busy for `MAX_BUSY_RETRIES` waits. Before the first sync it checks the scope as the `index` tool
-/// does: a scope that needs confirmation ends the task for the session, because the sync would
+/// busy for `MAX_BUSY_RETRIES` waits. Before the first sync it checks the scope against the
+/// scope guard: a scope that needs confirmation ends the task for the session, because the sync would
 /// embed everything new in it and nobody is here to confirm. `lock_dir` is the test seam of
 /// `begin_project_sync`.
 pub(crate) async fn debounced_reindex<F, Fut>(
@@ -200,9 +200,9 @@ pub(crate) async fn debounced_reindex<F, Fut>(
             }
         }
 
-        // The scope is checked once per task, before the first claim of the slot. A scope the
-        // `index` tool would ask about ends the task and every later timer of this root in this
-        // session; the files stay dirty, and the `index` tool asks as it always did.
+        // The scope is checked once per task, before the first claim of the slot. A scope past
+        // the scope guard ends the task and every later timer of this root in this session; the
+        // files stay dirty, and `codescout index` builds them.
         if !scope_checked {
             scope_checked = true;
             if let Some(info) = scope_needs_confirmation(&target).await {
@@ -212,7 +212,7 @@ pub(crate) async fn debounced_reindex<F, Fut>(
                     approx_bytes = info.approx_bytes,
                     broad_root = info.suspicious_reason.is_some(),
                     max_index_bytes = target.max_index_bytes,
-                    "auto re-index stopped: the project scope needs the confirmation the index tool asks for"
+                    "auto re-index stopped: the project scope is past the scope guard; run codescout index to build it"
                 );
                 let mut st = locked(&slot);
                 st.last_write.remove(&target.root);
@@ -444,7 +444,7 @@ mod tests {
         dir
     }
 
-    /// The scope guard of the `index` tool, applied to the timer task: a project over
+    /// The scope guard, applied to the timer task: a project over
     /// `max_index_bytes` is not synced (the sync embeds every new file in it, and no one is here to
     /// confirm), keeps its files dirty, and starts no timer again in this session.
     #[tokio::test(start_paused = true)]

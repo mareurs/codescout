@@ -1494,7 +1494,7 @@ pub trait Tool: Send + Sync {
     fn pinnable(&self) -> bool {
         !matches!(
             self.name(),
-            "workspace" | "onboarding" | "get_guide" | "__probe_description_cap__"
+            "workspace" | "get_guide" | "__probe_description_cap__"
         )
     }
 

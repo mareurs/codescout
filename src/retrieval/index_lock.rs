@@ -118,7 +118,7 @@ pub fn lock_path_in(dir: &Path, project_id: &str) -> PathBuf {
 /// simply succeeds. A separate, never-locked file reads the same on both.
 ///
 /// Measured on CI run `32961510592` (`windows-latest`): `holder_pid` came back `None`,
-/// which `index(action="status")` and `index(action="build")` both surface to the caller
+/// which `codescout index --status` and `codescout index` both surface to the caller
 /// as `holder_pid: null`, and the error text advised opening a file Windows would refuse.
 fn pid_path(lock_path: &Path) -> PathBuf {
     lock_path.with_extension("pid")

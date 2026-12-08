@@ -139,7 +139,7 @@ pub struct PathSecurityConfig {
     pub library_paths: Vec<PathBuf>,
     /// Additional regex patterns to flag as dangerous commands.
     pub shell_dangerous_patterns: Vec<String>,
-    /// Approx raw source-byte threshold above which `index(action='build')` requires confirmation.
+    /// Approx raw source-byte threshold above which `codescout index` requires confirmation.
     pub max_index_bytes: u64,
     /// Why writes are blocked, when they are — so the refusal can STATE a cause
     /// instead of guessing between two, and can name the project it is about.
@@ -1365,7 +1365,7 @@ fn activate_writable_call(root: &str) -> String {
 /// [`CodeScoutServer::is_write_call`] — and it is a parameter rather than a name
 /// list here on purpose. This gate matched five literal tool names from 2026-03
 /// until 2026-09-14, while the write surface grew to include `doc`, `librarian`,
-/// `memory`, `onboarding` and `index(action="build")`; those wrote straight
+/// `memory`, `onboarding` and `codescout index`; those wrote straight
 /// through a read-only activation, each having already taken the cross-process
 /// write lock on the strength of the very predicate this function was not asking.
 /// Two enumerations of "what is a write", and the narrower one was the one that
@@ -4187,7 +4187,7 @@ mod tests {
             }),
             ..PathSecurityConfig::default()
         };
-        for tool in &["doc", "librarian", "memory", "onboarding"] {
+        for tool in &["doc", "librarian", "memory"] {
             assert!(
                 check_tool_access(tool, true, &config).is_err(),
                 "{tool} is is_write=true, so a read-only activation must refuse it; \

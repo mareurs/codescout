@@ -54,7 +54,7 @@ export EMBED_API_KEY=...   # sent only over HTTPS (loopback hosts exempt)
 ```
 
 Per-project indexes live under `CODESCOUT_SQLITE_DIR` (default
-`<home>/.codescout/embeddings`). Run `index(action='build')` once per project,
+`<home>/.codescout/embeddings`). Run `codescout index` once per project,
 then `semantic_search` works. With no endpoint configured, `semantic_search`
 degrades to lexical (SQL `LIKE`) keyword search.
 

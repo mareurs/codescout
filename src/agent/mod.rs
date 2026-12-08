@@ -78,8 +78,8 @@ pub struct Agent {
     /// Per-library indexing state (Idle / FetchingSources / Indexing / Done / Failed).
     pub library_index_states: Arc<std::sync::Mutex<HashMap<String, LibraryIndexState>>>,
     /// Abort handle for the current in-flight sync task (project reindex or
-    /// library auto-index). `index(action='cancel')` takes this slot and calls
-    /// `.abort()` to stop a running reindex without restarting the MCP server.
+    /// library auto-index). Calling `.abort()` on it stops a running reindex without
+    /// restarting the MCP server.
     /// Single slot — project and library sync rarely overlap; last-write-wins
     /// if they do. Per researcher MCP finding: dropping a `JoinHandle` does
     /// NOT cancel a task — only `.abort()` (or a `CancellationToken`) will.
@@ -2318,7 +2318,7 @@ impl Agent {
         .ok()?;
 
         // The same bounded, cached probe `activate` uses, so the bootstrap block and
-        // `index(action="status")` read one store. This used to be
+        // `codescout index --status` read one store. This used to be
         // `.codescout/embeddings/project.db`.exists(), a legacy file the retrieval
         // stack neither writes nor reads.
         // docs/issues/archive/2026-11-04-semantic-bootstrap-disagrees-with-queryable-index.md
@@ -2763,7 +2763,7 @@ impl Agent {
         // here rather than walked. The streaming indexer keeps any single pass
         // memory-safe, but auto-indexing a dependency tree (e.g. a `.venv` with tens
         // of thousands of files) still wastes embed-server work and pollutes the
-        // code index. Mirror the `index` tool's preflight; on "needs confirmation",
+        // code index. Apply the same preflight as `IndexProject`; on "needs confirmation",
         // decline. (docs/issues/archive/2026-06-19-mcp-server-oom-68gb.md)
         let scope_root = entry_path.clone();
         let pf_patterns = ignore_patterns;
@@ -5870,7 +5870,7 @@ mod tests {
 
         assert!(
             !agent.auto_reindex.lock().unwrap().has_timer(&root),
-            "the first index of a directory is for index(action=build), not for a write"
+            "the first index of a directory is for codescout index, not for a write"
         );
     }
 

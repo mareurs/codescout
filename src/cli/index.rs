@@ -16,7 +16,7 @@ pub async fn index_project_on(
     backend: VectorBackend,
 ) -> anyhow::Result<String> {
     // Resolve project_id via Agent activation, then drive the
-    // retrieval-stack sync directly. Mirrors the MCP `index(action='build')`
+    // retrieval-stack sync directly. Mirrors the MCP `codescout index`
     // path (src/tools/semantic/index.rs), minus the background spawn.
     let agent = crate::agent::Agent::new(Some(root.to_path_buf())).await?;
     let project_id = agent
@@ -42,12 +42,12 @@ pub async fn index_project_on(
     Ok(format!("{report}{suffix}"))
 }
 
-/// The JSON `index(action='status')` answers for the project at `root`.
+/// The JSON `codescout index --status` answers for the project at `root`.
 pub async fn index_status(root: &Path) -> anyhow::Result<String> {
     run_tool(&crate::tools::semantic::IndexStatus, root).await
 }
 
-/// The JSON `index(action='verify')` answers for the project at `root`.
+/// The JSON `codescout index --verify` answers for the project at `root`.
 pub async fn index_verify(root: &Path) -> anyhow::Result<String> {
     run_tool(&crate::tools::semantic::IndexVerify, root).await
 }

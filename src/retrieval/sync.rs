@@ -24,7 +24,7 @@ pub struct SyncOpts {
     pub force_reindex: bool,
     /// When true, `sync_project` records the indexed git HEAD to
     /// `.codescout/index-state.json` on success (the freshness sidecar that
-    /// external consumers and `index(action="status")` read). Set by *project*
+    /// external consumers and `codescout index --status` read). Set by *project*
     /// syncs; left false by *library* syncs so library checkouts aren't polluted.
     pub record_index_state: bool,
     /// Glob/gitignore-style patterns to exclude from the index walk. Sourced from
@@ -330,7 +330,7 @@ fn worktree_key(worktree_root: &Path) -> String {
 /// [`worktree_key`], which prefers git's own unique worktree name over the
 /// directory basename).
 ///
-/// This is the single derivation both the producer (`index`'s `sync_worktree`
+/// This is the single derivation both the producer (the index build's `sync_worktree`
 /// call site) and the consumer (`semantic_search`'s worktree query branch)
 /// must agree on -- collapses what used to be three independent copies
 /// (`sync.rs`, `index.rs`, `semantic_search.rs`) into one. `sync_worktree`
@@ -359,7 +359,7 @@ pub fn worktree_ids(main_repo: &Path, worktree_root: &Path) -> (String, String) 
 /// ceiling (`exceed_context_size_error`), so one oversized chunk used to fail
 /// its entire flush batch and then abort the walk through `?` at both
 /// `stream_index` call sites. Batches already flushed stay committed, so the
-/// result was a durably truncated index that `index(action="status")` reports as
+/// result was a durably truncated index that `codescout index --status` reports as
 /// `indexed: true, queryable: true` — its only check being a non-zero chunk
 /// count. That is the confirmed mechanism behind an index missing an entire
 /// top-level directory:
@@ -496,7 +496,7 @@ pub(crate) fn could_be_indexed(rel_path: &str) -> bool {
 /// already marked dirty).
 ///
 /// Single source of truth for "which files does the code index see" --
-/// `stream_index`, `sync_worktree` and `index(action="verify")` all call this
+/// `stream_index`, `sync_worktree` and `codescout index --verify` all call this
 /// (the second once, iterating the collected result twice, not walking twice)
 /// so a change to the walk predicate (a new `ALWAYS_SKIP_DIRS` entry, changed
 /// ignore semantics, a new `lang_for_ext` extension) can never apply to one
@@ -626,7 +626,7 @@ fn indexer_can_represent(path: &Path) -> bool {
 ///
 /// Read-only, and that is load-bearing: a negative result must never authorise a
 /// deletion. A bad walk that reported every file as an orphan would, if this pruned,
-/// delete a live index. Reporting leaves the repair to `index(action="build")`, whose
+/// delete a live index. Reporting leaves the repair to `codescout index`, whose
 /// prune runs against a walk it performed itself.
 pub(crate) async fn verify_index_coverage(
     root: &Path,
@@ -799,7 +799,7 @@ async fn stream_index(
 /// only what differs under the worktree's delta project id, and record the paths
 /// main must not be asked for.
 ///
-/// Called only from the `index` tool path -- `semantic_search` must never call
+/// Called only from the index build (`codescout index`) -- `semantic_search` must never call
 /// this. A read tool that writes has no intent gate and surfaces embedder
 /// failures under the wrong operation.
 ///
@@ -974,7 +974,7 @@ pub async fn sync_worktree(
     //
     // Written first, the same failure leaves the sidecar naming paths the delta
     // does not hold yet. Main excludes them, the delta has nothing for them, and
-    // they return no results until the next `index(action="build")` -- an
+    // they return no results until the next `codescout index` -- an
     // under-serve. Both directions are wrong; only one of them shows the user
     // content from a branch they are not on.
     //
@@ -1253,7 +1253,7 @@ impl crate::retrieval::client::RetrievalClient {
                 .unwrap_or_default();
             // `Record`, because this is the path that just did the embedding: the
             // vectors now in the store were produced by `self.config.model`, and that
-            // is the only fact `index(action="status")` can honestly report as
+            // is the only fact `codescout index --status` can honestly report as
             // `indexed_with_model`. Reporting the CONFIGURED model under that name
             // would make a mismatch invisible by construction.
             if let Err(e) = crate::retrieval::index_state::write_index_state_with_dirty(
@@ -1801,7 +1801,7 @@ mod tests {
     /// top-level directory with files on disk and NONE in the index.
     ///
     /// This is the check that would have caught `docs/` at 0 of 1086 while `src/` held
-    /// 298 — a state `index(action="status")` reported as `indexed: true,
+    /// 298 — a state `codescout index --status` reported as `indexed: true,
     /// queryable: true`, because its only test was a non-zero chunk count.
     #[tokio::test]
     async fn verify_names_an_eligible_directory_the_index_holds_nothing_for() {
@@ -2111,7 +2111,7 @@ mod tests {
     /// Before the fix, `flush_pending`'s `embed_batch_dyn(...).await?` propagated
     /// through `?` at both `stream_index` call sites, aborting the walk mid-tree.
     /// Batches already flushed stayed committed, so the build left a durably
-    /// TRUNCATED index — and `index(action="status")` reported it as
+    /// TRUNCATED index — and `codescout index --status` reported it as
     /// `indexed: true, queryable: true`, because its only check is a non-zero chunk
     /// count. That combination is why an entire top-level directory could be missing
     /// from a "healthy" index without anything failing loudly:
@@ -2230,7 +2230,7 @@ mod tests {
 
     /// The skip count `flush_pending`'s isolation retry discovers must reach the
     /// DURABLE sidecar, not just the in-memory `SyncReport` -- otherwise a caller
-    /// who checks `index(action="status")` on a LATER call still cannot tell the
+    /// who checks `codescout index --status` on a LATER call still cannot tell the
     /// last sync was partial. This is the wiring gap
     /// docs/issues/archive/2026-08-26-index-status-claims-complete-without-checking-coverage.md
     /// closes: `sync_project` must thread its own `skipped` list into
@@ -3097,7 +3097,7 @@ mod tests {
         // this file at all, so every sync classifies it dirty regardless of
         // force -- the point is what happens to a chunk id the DELTA already
         // has: without the `!force_reindex` guard on that skip,
-        // `index(action='build', force=true)` inside a worktree is a silent
+        // `codescout index --force` inside a worktree is a silent
         // no-op whenever chunk ids already match, which is exactly the case a
         // bad delta (model change, dimension migration, a half-written vector)
         // needs force to fix.
@@ -4001,7 +4001,7 @@ mod tests {
     /// `sync_project` itself has no worktree awareness and is called directly by
     /// the CLI binaries (`src/bin/sync_project.rs`, `src/main.rs`) with no
     /// detection at all -- so the guard has to live in `sync_project`, not just
-    /// in the `index` tool's worktree branch. This test simulates a prior
+    /// in the index build's worktree branch. This test simulates a prior
     /// worktree sync having already recorded a dirty set, then runs an ordinary
     /// `sync_project` pass over the same root: the dirty set must survive.
     /// Reverting the fix (using `write_index_state(root)` instead of reading back

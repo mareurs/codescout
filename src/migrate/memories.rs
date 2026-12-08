@@ -299,7 +299,7 @@ pub async fn reembed_memories_in_place(
 /// disk, 17 in the store, 8 undiscoverable via `recall`, `eval-design` at 31 KB among
 /// them.
 ///
-/// **Why this is a command and not an instruction.** `index(action="verify")` first told
+/// **Why this is a command and not an instruction.** `codescout index --verify` first told
 /// callers to re-run `memory(action="write")` with each memory's current content. That is
 /// fine for a human with the file open and wrong for an agent: it routes the bytes through
 /// the caller's context, making the caller a lossy channel with no checksum until after

@@ -319,7 +319,7 @@ pub(crate) fn build_system_prompt_draft(
     // Retrieval stack — search_by_description routes through Qdrant
     draft.push_str("## Retrieval Stack\n");
     draft.push_str(
-        "`search_by_description` queries the index built by `index(action=\"build\")`. \
+        "`search_by_description` queries the index built by `codescout index`. \
          If a call returns `retrieval stack offline`, follow the hint in the error: it names the fix for the active backend.\n\n",
     );
 
@@ -410,7 +410,7 @@ pub(crate) fn build_system_prompt_draft(
         draft.push_str(
             "\nUse `scope=\"lib:<name>\"` with `symbols`, `references` \
              and `search_by_description` to navigate library code. \
-             Run `index(action=\"build\", scope=\"lib:<name>\")` to enable semantic search for a library.\n",
+             Set `auto_index = true` under `[libraries]` in .codescout/project.toml to enable semantic search for a library.\n",
         );
     }
 

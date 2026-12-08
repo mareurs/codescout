@@ -156,10 +156,10 @@ codescout --version
 In a new session in your project directory, ask your agent:
 
 ```
-Run codescout onboarding
+Run codescout onboard
 ```
 
-The `onboarding` tool will:
+`codescout onboard` will:
 
 1. **Detect your project** — languages, entry points, key files
 2. **Start LSP servers** — one per detected language (Rust analyzer, Pyright, ts-server, etc.)
@@ -175,7 +175,7 @@ Onboarding takes 10–30 seconds on first run (LSP server startup). Subsequent s
 - After editing `.codescout/project.toml` manually
 - If codescout's tool guidance feels stale or wrong
 
-Re-run with `force: true` to rebuild from scratch: ask your agent `"Run codescout onboarding with force: true"`.
+Run `codescout onboard` again to see what the project already holds.
 
 > **Note:** If you skip onboarding, tools like `symbols`, `symbols`, and `symbol_at` will return errors — they depend on LSP servers that onboarding starts.
 
@@ -261,7 +261,7 @@ can build without any embedding feature:
 cargo install codescout --no-default-features --features http
 ```
 
-Semantic search tools (`semantic_search`, `index`) will return a clear error if called
+`search_by_description` and `codescout index` will return a clear error if called
 without an embedding backend compiled in.
 ## Next Steps
 

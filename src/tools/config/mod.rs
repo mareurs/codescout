@@ -220,7 +220,7 @@ impl Tool for ActivateProject {
         "Switch the active project to the given path. All subsequent tool calls \
          operate relative to this project root. Response includes `project_hints` \
          (primary language, manifest, entry points, build commands) so agents have \
-         context even without running onboarding."
+         context before the project is onboarded."
     }
     fn input_schema(&self) -> Value {
         json!({
@@ -773,7 +773,7 @@ impl Tool for ProjectStatus {
                 _ => {
                     result["index"] = json!({
                         "status": "not_indexed",
-                        "hint": "Run index(action='build') to build the index.",
+                        "hint": "Run codescout index to build the index.",
                     });
                 }
             }
@@ -1095,12 +1095,12 @@ fn repo_name_note(
         Ok(None) if crate::tools::onboarding::repo_name_declined_at(project_root) => None,
         Ok(None) => {
             let suggested = repo_name::suggest(&repo_root);
-            let action = format!("onboarding(repo_name=\"{suggested}\")");
-            // The same ask `onboarding` makes of its own caller: the call writes a committed file,
-            // so the user confirms or edits the name first.
+            let action = format!("codescout onboard --repo-name {suggested}");
+            // The same ask `codescout onboard` makes of its own caller: the command writes a
+            // committed file, so the user confirms or edits the name first.
             let instruction = format!(
-                "Ask the user to confirm or edit the repo name `{suggested}`, then call \
-                 onboarding(repo_name=\u{2026}); the call writes the committed file \
+                "Ask the user to confirm or edit the repo name `{suggested}`, then run \
+                 codescout onboard --repo-name <name>; the command writes the committed file \
                  .codescout/repo.toml."
             );
             Some((
@@ -1609,7 +1609,7 @@ fn format_activate_project(result: &Value) -> String {
 /// The status vocabulary is `index_state.rs`'s verbatim, so the two surfaces
 /// cannot drift apart into different words for one state again.
 fn index_envelope(chunks: usize, files: usize, git_sync: Option<Value>) -> Value {
-    const DETAILS: &str = "Call index(action='status') for full Qdrant collection details.";
+    const DETAILS: &str = "Call codescout index --status for full Qdrant collection details.";
 
     let mut env = json!({ "files": files, "chunks": chunks });
 
@@ -1632,7 +1632,7 @@ fn index_envelope(chunks: usize, files: usize, git_sync: Option<Value>) -> Value
     // A stale index's hint must name the call that FIXES it. The shipped one
     // named `status`, which only re-reports the staleness.
     env["hint"] = if status == "behind" {
-        json!("Index is behind HEAD; run index(action='build') to catch up.")
+        json!("Index is behind HEAD; run codescout index to catch up.")
     } else {
         json!(DETAILS)
     };

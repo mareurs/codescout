@@ -214,7 +214,7 @@ Individual feature categories can be toggled independently:
 [security]
 file_write_enabled = true    # create_file, edit_file, symbol writes
 shell_command_mode = "warn"  # run_command: "warn" | "unrestricted" | "disabled"
-indexing_enabled   = true    # index(action: build), workspace(action: status)
+indexing_enabled   = true    # codescout index, workspace(action: status)
 ```
 
 Disabling a category returns a `RecoverableError` with a hint explaining which

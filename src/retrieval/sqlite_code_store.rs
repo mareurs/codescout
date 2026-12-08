@@ -732,7 +732,7 @@ impl CodeVectorStore for SqliteVecCodeStore {
     ///
     /// A hole is invisible from every other surface: the chunk still answers
     /// `chunk_refs`, still counts toward `project_index_stats`, and still makes
-    /// `index(action="status")` report `indexed: true` — it simply never matches a
+    /// `codescout index --status` report `indexed: true` — it simply never matches a
     /// query. Measured on this repo 2026-08-26: 0 of 46 979.
     async fn count_chunks_without_vectors(
         &self,

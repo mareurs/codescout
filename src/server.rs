@@ -27,10 +27,10 @@ use crate::tools::{
     grep::Grep,
     memory::Memory,
     read_file::ReadFile,
-    semantic::{Index, SemanticSearch},
+    semantic::SemanticSearch,
     symbol::{CallGraph, EditCode, References, SymbolAt, Symbols},
     tree::Tree,
-    Onboarding, RunCommand, Tool, ToolContext,
+    RunCommand, Tool, ToolContext,
 };
 use crate::usage::UsageRecorder;
 use crate::util::fs::display_path;
@@ -375,7 +375,7 @@ pub struct CodeScoutServer {
     /// A client that never sends `post_compact` degrades to losing the block after its
     /// first compaction — recoverable, and recoverable by exactly the route that makes
     /// these segments `Substitutable` in the first place (`memory(action="list")`,
-    /// `index(action="status")`, `workspace(action="status")`).
+    /// `codescout index --status`, `workspace(action="status")`).
     status_block_emitted_since_activation: Arc<std::sync::atomic::AtomicBool>,
     /// Tokio-clock instant of the most recent `call_tool`, watched by the optional
     /// idle-shutdown watchdog in `run()`.
@@ -434,7 +434,6 @@ impl CodeScoutServer {
             Arc::new(EditFile),
             // Workflow tools
             Arc::new(RunCommand),
-            Arc::new(Onboarding),
             // Symbol tools (stub — require LSP)
             Arc::new(Symbols),
             Arc::new(References),
@@ -445,7 +444,6 @@ impl CodeScoutServer {
             Arc::new(Memory),
             // Semantic search tools
             Arc::new(SemanticSearch),
-            Arc::new(Index),
             // Config tools
             Arc::new(Workspace),
             // Deep-guidance tool — see docs/architecture/mcp-channel-caps.md
@@ -706,7 +704,7 @@ impl CodeScoutServer {
     /// - The primary block (`content[0]`) keeps its user/code payload verbatim, while its own
     ///   hint/status lines (top-level JSON `"hint"`, or compact-text `  Hint: ` / `  Warning: ` /
     ///   `  Note: ` lines) drop sentences that direct the caller to a withheld tool (such as
-    ///   `Run index(action="build").` when `index` is withheld).
+    ///   `Run memory(action="list").` when `memory` is withheld).
     fn withhold_trailing_blocks(&self, mut result: CallToolResult) -> CallToolResult {
         if self.withheld_tools.is_empty() || result.content.is_empty() {
             return result;
@@ -2704,7 +2702,6 @@ impl CodeScoutServer {
 /// Returns true for tools that manage their own timeout internally and must not
 /// be wrapped by the server-level `tool_timeout_secs` guard.
 ///
-/// - `index` / `index_library`: embedding loops that run for many minutes.
 /// - `run_command`: the caller supplies `timeout_secs` in the request params; the
 ///   server-level timeout is unaware of that value and would fire first, making
 ///   the per-request `timeout_secs` parameter effectively ignored.
@@ -2717,8 +2714,7 @@ impl CodeScoutServer {
 ///   one of those park forever instead of returning a timeout error.
 ///   docs/issues/archive/2026-09-03-librarian-is-an-embedding-loop-omitted-from-the-embedding-loop-exemption.md
 fn tool_skips_server_timeout(name: &str, arguments: &Value) -> bool {
-    matches!(name, "index" | "index_library" | "run_command")
-        || (name == "librarian" && arguments["action"] == "reindex")
+    name == "run_command" || (name == "librarian" && arguments["action"] == "reindex")
 }
 
 /// The `## Project Status (details)` segments, by label, that a `workspace` response already
@@ -4524,7 +4520,6 @@ mod tests {
             "create_file",
             "edit_file",
             "run_command",
-            "onboarding",
             "symbols",
             "references",
             "call_graph",
@@ -4532,7 +4527,6 @@ mod tests {
             "symbol_at",
             "memory",
             "search_by_description",
-            "index",
             "workspace",
             "get_guide",
         ];
@@ -4567,13 +4561,13 @@ mod tests {
             .filter(|t| !is_librarian_tool(t.name()))
             .count();
         // `peer` is opt-in (see peer_enabled_at_runtime) and not registered by
-        // `make_server()`'s default env, so the L3 target is 17 core tools
+        // `make_server()`'s default env, so the L3 target is 15 core tools
         // regardless of platform. Was 21 until `read_markdown` was folded into
         // `read_file` (heading-addressed by default on markdown paths), then 20
         // until `edit_markdown` was folded into `edit_file` (Task 8) the same way,
         // then 19 until `library` was folded into `workspace` (`libraries`,
-        // `register_library`).
-        let expected = 17;
+        // `register_library`), then 15 when `index` and `onboarding` became shell commands.
+        let expected = 15;
         assert_eq!(
             core_count,
             expected,
@@ -6166,11 +6160,7 @@ mod tests {
     /// Each case asserts BOTH the real side effect (the alias's value actually reached
     /// the tool — a file was searched/read/created/edited) and the tool-appropriate
     /// advisory surface: a population count of "some tools have an advisory" does not
-    /// establish that a GIVEN tool's real boundary call does. `Onboarding.param_aliases()
-    /// .is_empty()` is asserted directly below, preserving the deleted
-    /// `call_content_overriders_declare_no_aliases` gate's concern (the one in-tree
-    /// `call_content` override) without a hand-list of tool names whose only job was to
-    /// repeat that concern.
+    /// establish that a GIVEN tool's real boundary call does.
     ///
     /// **NOT covered, and why:** `call_graph`, `references`, `symbol_at` and `edit_code`
     /// all declare aliases too, but their `call()` paths need a live LSP session —
@@ -6207,12 +6197,6 @@ mod tests {
     /// scope rather than leaving a reader to infer it from the cases present.
     #[tokio::test]
     async fn the_dispatch_boundary_normalizes_and_announces_for_real_tool_calls() {
-        assert!(
-            Onboarding.param_aliases().is_empty(),
-            "onboarding overrides call_content AND would declare aliases, so they'd never be \
-             normalized or announced — either drop the override or normalize inside it"
-        );
-
         let (dir, server) = make_server().await;
 
         macro_rules! call {
@@ -6841,24 +6825,23 @@ mod tests {
         }
     }
 
-    /// The prompt surfaces and `CLAUDE.md` name no parameter `onboarding` does not advertise, and
-    /// none of them names the version or the refresh the tool no longer has. Read the four
+    /// The prompt surfaces and `CLAUDE.md` name no flag `codescout onboard` does not accept, and
+    /// none of them names the version or the refresh the command no longer has. Read the four
     /// surfaces and `CLAUDE.md` as the agent does: the two `source.md` slices, the
     /// `build_system_prompt_draft` output, `.codescout/system-prompt.md`, then `CLAUDE.md`.
     #[tokio::test]
     async fn no_prompt_surface_names_a_removed_onboarding_parameter() {
-        let (_dir, server) = make_server().await;
-        let onboarding = server
-            .tools
-            .iter()
-            .find(|t| t.name() == "onboarding")
-            .expect("onboarding is registered");
-        let advertised: Vec<String> = onboarding.input_schema()["properties"]
-            .as_object()
-            .expect("properties")
-            .keys()
-            .cloned()
+        let cmd = <crate::cli::onboard::OnboardArgs as clap::Args>::augment_args(
+            clap::Command::new("onboard"),
+        );
+        let mut advertised: Vec<String> = cmd
+            .get_arguments()
+            .filter_map(|a| a.get_long().map(|l| format!("--{l}")))
             .collect();
+        advertised.extend(
+            cmd.get_arguments()
+                .filter_map(|a| a.get_short().map(|c| format!("-{c}"))),
+        );
 
         let draft = crate::prompts::builders::build_system_prompt_draft(&[], &[], None, None, &[]);
         let root = env!("CARGO_MANIFEST_DIR");
@@ -6876,8 +6859,8 @@ mod tests {
             ("CLAUDE.md", claude_md.as_str()),
         ];
 
-        let call = regex::Regex::new(r"\bonboarding\(([^)]*)\)").unwrap();
-        let param = regex::Regex::new(r"([a-z_]+)\s*[=:]").unwrap();
+        let call = regex::Regex::new(r"codescout onboard\b([^`\n]*)").unwrap();
+        let flag = regex::Regex::new(r"(?:^|\s)(--?[A-Za-z][-A-Za-z]*)").unwrap();
         let mut drift = Vec::<String>::new();
         for (name, body) in surfaces {
             for removed in ["refresh_prompt", "ONBOARDING_VERSION", "onboarding_version"] {
@@ -6886,11 +6869,11 @@ mod tests {
                 }
             }
             for c in call.captures_iter(body) {
-                for p in param.captures_iter(&c[1]) {
-                    if !advertised.iter().any(|a| a == &p[1]) {
+                for f in flag.captures_iter(&c[1]) {
+                    if !advertised.contains(&f[1].to_string()) {
                         drift.push(format!(
-                            "{name}: `onboarding({})` names `{}`, which the tool does not advertise",
-                            &c[1], &p[1]
+                            "{name}: `codescout onboard{}` names `{}`, which the command does not accept",
+                            &c[1], &f[1]
                         ));
                     }
                 }
@@ -6973,7 +6956,7 @@ mod tests {
                 "cannot read the fourth prompt surface at {fourth_path}: {e}\n\
                  It is TRACKED in git and injected into every session in this repo at \
                  project activation, so absence is a broken checkout — not a fresh clone \
-                 awaiting `onboarding`. Restore it (`git checkout -- \
+                 awaiting `codescout onboard`. Restore it (`git checkout -- \
                  .codescout/system-prompt.md`) rather than making this test skip: a skip \
                  is green in exactly the state this gate exists to report."
             )
@@ -7754,6 +7737,19 @@ mod tests {
             "replaced by the `@ack_*` handle a write tool answers with",
             false,
         ),
+        // Both are English words an agent reads in prose, so both are ambiguous. `codescout
+        // index` is the live shell command, so that name loses the `codescout ` branch of
+        // `retired_name_regex`.
+        (
+            "index",
+            "replaced by the shell command `codescout index`",
+            true,
+        ),
+        (
+            "onboarding",
+            "replaced by the shell command `codescout onboard`",
+            true,
+        ),
     ];
 
     /// The pattern `companion_surfaces_reference_only_real_tools` reads a codescout tool
@@ -7805,7 +7801,12 @@ mod tests {
             // quote that the first branch already catches. Caught by
             // `retired_name_matching_discriminates_tool_references_from_prose` on
             // its first run, against a sentence taken from this repo's own ledger.
-            format!(r#"(?:[`'"|_(]{esc}\b|\b{esc}[`"|_(]|codescout\s+{esc}\b)"#)
+            let cli = if name == "index" {
+                String::new()
+            } else {
+                format!(r"|codescout\s+{esc}\b")
+            };
+            format!(r#"(?:[`'"|_(]{esc}\b|\b{esc}[`"|_(]{cli})"#)
         } else {
             format!(r"\b{esc}\b")
         };
@@ -7850,6 +7851,16 @@ mod tests {
             );
         }
 
+        // `codescout index` is the live shell command; the tool reference forms still fire.
+        let idx = retired_name_regex("index", true);
+        assert!(!idx.is_match("run `codescout index --status` first"));
+        assert!(idx.is_match("call `index` with action=build"));
+        assert!(!idx.is_match("rebuild the index when it is stale"));
+        let onb = retired_name_regex("onboarding", true);
+        assert!(onb.is_match("run codescout onboarding"));
+        assert!(onb.is_match(r#""matcher": "mcp__.*__(symbols|onboarding)""#));
+        assert!(!onb.is_match("the onboarding of a new project"));
+
         // An unambiguous name must keep matching bare, un-delimited words — that is
         // what caught `read_markdown/edit_markdown` in a slash-separated bullet.
         let plain = retired_name_regex("read_markdown", false);
@@ -7866,7 +7877,7 @@ mod tests {
             .collect();
         assert_eq!(
             ambiguous,
-            vec!["artifact"],
+            vec!["artifact", "index", "onboarding"],
             "a retired name was marked ambiguous-as-English; that weakens matching for it, \
          so it needs its own entry in this test's positive/negative cases first"
         );
@@ -8197,9 +8208,7 @@ mod tests {
             "edit_file",
             "get_guide",
             "grep",
-            "index",
             "memory",
-            "onboarding",
             "read_file",
             "references",
             "run_command",
@@ -8209,7 +8218,7 @@ mod tests {
             "tree",
             "workspace",
         ];
-        // `doc` and `librarian` are registered in every build, so the surface is 20 tools in
+        // `doc` and `librarian` are registered in every build, so the surface is 17 tools in
         // every lane.
         expected.extend(["doc", "librarian"]);
         expected.sort();
@@ -8416,13 +8425,13 @@ mod tests {
         .unwrap();
         let arm = pinnable_arm_names(&src);
         assert!(
-            arm.len() >= 4,
+            arm.len() >= 3,
             "control: parsed only {} names from `Tool::pinnable`'s arm ({arm:?}); an empty \
          parse would make this test pass over nothing",
             arm.len()
         );
         // Control that the production names the other test relies on were actually parsed.
-        for n in ["workspace", "get_guide", "onboarding"] {
+        for n in ["workspace", "get_guide"] {
             assert!(
                 arm.iter().any(|a| a == n),
                 "control: `{n}` missing from {arm:?}"
@@ -8443,8 +8452,8 @@ mod tests {
     #[test]
     fn unaccounted_pinnable_arm_names_reports_only_the_unproduced() {
         let registered: std::collections::HashSet<&str> =
-            ["workspace", "onboarding"].into_iter().collect();
-        let arm: Vec<String> = ["workspace", "onboarding", "gone_tool", "probe_only"]
+            ["workspace", "get_guide"].into_iter().collect();
+        let arm: Vec<String> = ["workspace", "get_guide", "gone_tool", "probe_only"]
             .into_iter()
             .map(String::from)
             .collect();
@@ -9479,10 +9488,10 @@ mod tests {
              regression that annotated the destructive tools would not red here"
         );
 
-        // Anti-vacuity floor, not an equality: 19 is the count of the non-librarian tools, and
-        // the librarian family only adds to it, so this never needs revising upward.
+        // Anti-vacuity floor, not an equality: 17 is the count of the registered tools, and a
+        // new tool only adds to it, so this never needs revising upward.
         assert!(
-            checked >= 19,
+            checked >= 17,
             "the gate scanned only {checked} tools — it is reading a truncated registry \
              and would otherwise pass vacuously"
         );
@@ -9985,7 +9994,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_selection_withholding_index_strips_index_directives_from_primary_hints() {
+    async fn a_selection_withholding_memory_strips_memory_directives_from_primary_hints() {
         let (_dir, mut server) = make_server().await;
         server
             .select_tools(&McpToolSelection::Only(
@@ -9995,26 +10004,26 @@ mod tests {
             .unwrap();
 
         let compact = CallToolResult::success(vec![Content::text(
-            "0 results\n\n  Hint: No chunks are indexed under project id `agno`. Run index(action=\"build\").",
+            "0 results\n\n  Hint: No notes are stored under project id `agno`. Run memory(action=\"list\").",
         )]);
         let filtered = server.withhold_trailing_blocks(compact);
         let text = &filtered.content[0].as_text().unwrap().text;
         assert_eq!(
             text,
-            "0 results\n\n  Hint: No chunks are indexed under project id `agno`."
+            "0 results\n\n  Hint: No notes are stored under project id `agno`."
         );
 
         let json_res = CallToolResult::success(vec![Content::text(
             serde_json::json!({
-                "error": "not indexed",
-                "hint": "No chunks indexed. Run index(action=\"build\")."
+                "error": "no notes",
+                "hint": "No notes stored. Run memory(action=\"list\")."
             })
             .to_string(),
         )]);
         let filtered_json = server.withhold_trailing_blocks(json_res);
         let parsed: Value =
             serde_json::from_str(&filtered_json.content[0].as_text().unwrap().text).unwrap();
-        assert_eq!(parsed["hint"], "No chunks indexed.");
+        assert_eq!(parsed["hint"], "No notes stored.");
     }
 
     /// Why a `path~` selector served by `tool` could never match, or `None` if it can.
@@ -10149,34 +10158,11 @@ mod tests {
         assert!(d.contains("not a write call"), "wrong defect: {d}");
 
         // Exempt from the annotation although it writes and has `path`. No registered tool
-        // carries an exempt name, so the case is driven from a fixture that does.
-        struct ExemptFixture;
-        #[async_trait::async_trait]
-        impl Tool for ExemptFixture {
-            fn name(&self) -> &str {
-                "register_library"
-            }
-            fn description(&self) -> &str {
-                "fixture"
-            }
-            fn input_schema(&self) -> serde_json::Value {
-                serde_json::json!({"type": "object", "properties": {"path": {"type": "string"}}})
-            }
-            async fn call(
-                &self,
-                _input: serde_json::Value,
-                _ctx: &crate::tools::ToolContext,
-            ) -> anyhow::Result<serde_json::Value> {
-                Ok(serde_json::json!({}))
-            }
-            fn is_write(&self, _input: &serde_json::Value) -> bool {
-                true
-            }
-        }
-        let exempt = ExemptFixture;
+        // carries an exempt name, so the case is driven from the type that does.
+        let exempt = crate::tools::library::RegisterLibrary;
         assert!(
             exempt.is_write(&serde_json::json!({})) && has_path(&exempt),
-            "control: the fixture must write and carry `path` so only the exemption makes it dead"
+            "control: the tool must write and carry `path` so only the exemption makes it dead"
         );
         let d = path_predicate_defect(&exempt, &sel("register_library", None, Some("/.claude")))
             .expect("an annotation-exempt tool with `path~` must be a defect");
@@ -10945,12 +10931,6 @@ mod tests {
             tool_skips_server_timeout("run_command", &Value::Null),
             "run_command must not be wrapped by the server-level timeout"
         );
-    }
-
-    #[test]
-    fn indexing_tools_skip_server_timeout() {
-        assert!(tool_skips_server_timeout("index", &Value::Null));
-        assert!(tool_skips_server_timeout("index_library", &Value::Null));
     }
 
     #[test]
@@ -13338,9 +13318,6 @@ mod tests {
         assert!(server.is_write_call("edit_code", &json!({"action": "insert"})));
         assert!(server.is_write_call("edit_code", &json!({"action": "remove"})));
         assert!(server.is_write_call("edit_code", &json!({"action": "rename"})));
-        assert!(server.is_write_call("index", &json!({"action": "build"})));
-        assert!(!server.is_write_call("index", &json!({"action": "status"})));
-        assert!(server.is_write_call("onboarding", &json!({})));
         assert!(server.is_write_call("workspace", &json!({"action": "register_library"})));
         assert!(!server.is_write_call("workspace", &json!({"action": "libraries"})));
         assert!(!server.is_write_call("read_file", &json!({})));
@@ -14673,29 +14650,6 @@ mod guide_hint_tests {
         );
     }
 
-    /// `onboarding` overrides `call_content`, so it once skipped the engines' post phase: a
-    /// session whose first call was `onboarding` got no orientation guide (CIW-11). The guide
-    /// must ride a block after the tool's own answer, as it does for every other tool.
-    #[tokio::test]
-    async fn a_session_that_opens_with_onboarding_gets_the_opener() {
-        let (_dir, server) = make_server().await;
-        let ctx = shared_ctx(&server);
-        let tool = tool_by_name(&server, "onboarding");
-        let result = tool.call_content(json!({}), &ctx).await.unwrap();
-        let texts: Vec<&str> = result
-            .iter()
-            .filter_map(|c| c.as_text().map(|t| t.text.as_str()))
-            .collect();
-        assert!(
-            texts.len() >= 2,
-            "the opener must ride a block after onboarding's own answer, got {} block(s)",
-            texts.len()
-        );
-        assert!(
-            texts[1..].iter().any(|t| t.contains("ALWAYS VERIFY")),
-            "the later blocks must carry the opener's verification imperative"
-        );
-    }
     /// The cold twin of `a_p50_session_stays_under_the_committed_emission_byte_ceiling` (CIW-12).
     ///
     /// The warm fixture marks the session opener as delivered before every call, so it can

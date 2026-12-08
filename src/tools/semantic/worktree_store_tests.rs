@@ -1,5 +1,5 @@
 //! Failing tests for mareurs/codescout#34: in a linked worktree on the sqlite-vec
-//! backend, `index(action="status")` reports 0 chunks after a successful build, and
+//! backend, `codescout index --status` reports 0 chunks after a successful build, and
 //! the worktree client cannot see the main checkout's chunks.
 //!
 //! Root cause (read from the source, see the issue thread):
@@ -176,7 +176,7 @@ async fn status_in_a_linked_worktree_reports_the_delta_the_build_wrote() {
         .map(|_| ())
         .expect("fixture must build a retrieval client, or status cannot be observed");
 
-    // What a finished `index(action="build")` leaves behind. The worktree client's code
+    // What a finished `codescout index` leaves behind. The worktree client's code
     // store is the MAIN checkout's (`resolve_code_sqlite_dir`), so the delta lands there,
     // not under the worktree root.
     seed_chunk(

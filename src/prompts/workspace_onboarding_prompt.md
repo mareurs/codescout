@@ -180,7 +180,7 @@ Onboarding aborted at Phase 4 — coverage incomplete after retries:
 
 Workspace synthesis and CLAUDE.md refresh skipped.
 To run the whole flow again: memory(action="delete", topic="onboarding"),
-then onboarding().
+then `codescout onboard`.
 ```
 
 Skip Phase 5 and Phase 6 on abort.

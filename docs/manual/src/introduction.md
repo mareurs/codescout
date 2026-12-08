@@ -75,10 +75,10 @@ meaning using embeddings, not keywords.
   backoff", "how errors are serialized" — returns ranked code chunks. The
   optional `scope` parameter restricts search to project code, a specific
   library, or all sources.
-- `index(action: build)` — build or incrementally update the embedding index (smart
-  change detection via git diff → mtime → SHA-256 fallback)
-- `index(action: status)` — show index stats: file count, chunk count, embedding model,
-  last update time, and optional per-file drift scores
+- `codescout index` — a shell command, run through `run_command`: build or incrementally
+  update the embedding index (smart change detection via git diff → mtime → SHA-256 fallback)
+- `codescout index --status` — print index stats: file count, chunk count, embedding model,
+  last update time
 
 The embedding backend is configurable: OpenAI, Ollama, or any compatible
 endpoint.
@@ -102,7 +102,7 @@ Navigate third-party dependency source code without leaving your agent workflow.
 Libraries auto-register when LSP `symbol_at` returns paths outside the
 project root.
 
-- `workspace(action: libraries)` — see all registered libraries and their status (use `index(action: build)` with a library scope to build a semantic index for it)
+- `workspace(action: libraries)` — see all registered libraries and their status (a library is indexed in the background when `[libraries] auto_index = true`)
 
 ### The Rest
 

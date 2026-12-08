@@ -169,9 +169,9 @@ The embedding index has not been built for this project.
 
 **Fix:** Build the index, then verify:
 
-```json
-{ "tool": "index", "arguments": { "action": "build" } }
-{ "tool": "workspace", "arguments": { "action": "status" } }
+```sh
+codescout index
+codescout index --status
 ```
 
 `workspace(action: status)` shows the number of indexed files and chunks. If both are zero,
@@ -216,11 +216,11 @@ ollama pull <your-model-name>
 The index was built with a different embedding model. Vectors from different
 models are incompatible -- mixing them produces meaningless similarity scores.
 
-**You do not have to suspect this to find out.** `index(action="status")` reports
+**You do not have to suspect this to find out.** `codescout index --status` reports
 both models and says so outright when they disagree:
 
-```json
-{ "tool": "index", "arguments": { "action": "status" } }
+```sh
+codescout index --status
 ```
 
 - `indexed_with_model` -- the model that produced the vectors now in the store.
@@ -233,7 +233,7 @@ agree, neither appears.
 
 `indexed_with_model` is absent on an index built before codescout recorded it
 (2026-08-26). Absence means *not recorded* -- it is not a mismatch, and nothing
-reports it as one. One `index(action="build", force=true)` records it.
+reports it as one. One `codescout index --force` records it.
 
 **Why a dimension check is not enough.** A model change usually keeps the vector
 dimension: `local:AllMiniLML6V2Q` and `local:BGESmallENV15` are both 384-d,
@@ -245,11 +245,11 @@ only thing that sees one.
 **Fix:** Rebuild the index from scratch, which re-embeds every chunk with the
 configured model and updates the stored record:
 
-```json
-{ "tool": "index", "arguments": { "action": "build", "force": true } }
+```sh
+codescout index --force
 ```
 
-Then re-run `index(action="status")` and confirm the `model_mismatch` block is
+Then re-run `codescout index --status` and confirm the `model_mismatch` block is
 gone.
 ### Indexing is very slow
 
@@ -266,7 +266,7 @@ Embedding large codebases with Ollama on CPU can take minutes or longer.
 
 ### "Local embedding requires the 'local-embed' feature"
 
-`index(action="build")` stopped with `could not build the 'local:AllMiniLML6V2Q'
+`codescout index` stopped with `could not build the 'local:AllMiniLML6V2Q'
 embedder`. The binary has no local ONNX backend: `local-embed` is opt-in and is not in
 the default features. The project has no `[embeddings]` config and no
 `CODESCOUT_EMBEDDER_URL`, so codescout fell back to its built-in default model, which is a

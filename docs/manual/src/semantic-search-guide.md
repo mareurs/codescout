@@ -108,11 +108,11 @@ export OPENAI_API_KEY=sk-...
 
 Once `project.toml` is configured (or using the default), build the index:
 
-```json
-{ "name": "index", "arguments": { "action": "build" } }
+```sh
+codescout index
 ```
 
-What happens internally:
+Run it through `run_command`. What happens internally:
 
 1. codescout walks the project tree, skipping directories listed in
    `ignored_paths` (by default: `.git`, `node_modules`, `target`,
@@ -133,17 +133,17 @@ are batched and network latency is low — typically 3–5x faster for large
 projects. A 10,000-line project usually indexes in under two minutes with
 either backend.
 
-**Incremental updates:** Running `index(action: build)` again after editing a few
+**Incremental updates:** Running `codescout index` again after editing a few
 files is cheap. codescout hashes each file's content and only re-embeds
 files whose hash has changed since the last run. Unchanged files are skipped
 at negligible cost.
 
-**Force reindex:** Use `force: true` when you change the `model` in
+**Force reindex:** Use `codescout index --force` when you change the `model` in
 `project.toml`. Vectors from different models are not comparable, so the entire
 index must be rebuilt:
 
-```json
-{ "name": "index", "arguments": { "action": "build", "force": true } }
+```sh
+codescout index --force
 ```
 
 You can check index health at any time:
@@ -253,14 +253,14 @@ documentation and comments. Code-specific models
 (`local:JinaEmbeddingsV2BaseCode`) tend to perform
 better on function signatures and code identifiers.
 
-After changing the model, always run `index(action: build)` with `force: true`.
+After changing the model, always run `codescout index --force`.
 
 ## Troubleshooting
 
 **"No results" or empty results list**
 
 The index may not be built yet. Run `workspace(action: status)` to check. If
-`index.indexed` is false, run `index(action: build)`. If the index exists but results are
+`index.indexed` is false, run `codescout index`. If the index exists but results are
 empty, the query may be too generic — try a more specific description.
 
 **"Connection refused" when indexing**
@@ -276,13 +276,13 @@ whatever model is configured) and retry.
 
 **Stale results after editing many files**
 
-Run `index(action: build)` without extra arguments. The incremental update will re-embed
+Run `codescout index` without extra arguments. The incremental update will re-embed
 only the files that changed.
 
 **Results seem wrong after changing the model**
 
 The index was built with a different model and the vectors are no longer
-compatible. Run `index(action: build)` with `force: true`. You can confirm the
+compatible. Run `codescout index --force`. You can confirm the
 mismatch by checking `workspace(action: status)`: if the config model and the index model
 differ, a force reindex is required.
 

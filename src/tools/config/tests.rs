@@ -447,7 +447,7 @@ async fn project_status_returns_all_sections() {
         "missing libraries section"
     );
 }
-/// The bootstrap block and `index(action="status")` must read the SAME store.
+/// The bootstrap block and `codescout index --status` must read the SAME store.
 /// `Agent::project_status` used to ask whether the legacy
 /// `.codescout/embeddings/project.db` file existed, so a populated retrieval store
 /// with no such file read "Not built" while `index(status)` said queryable.
@@ -4115,7 +4115,7 @@ fn an_index_whose_freshness_cannot_be_determined_is_indexed_not_up_to_date() {
 
 /// A behind index must be pointed at the call that FIXES it.
 ///
-/// The shipped hint names `index(action='status')`, which only re-reports the
+/// The shipped hint names `codescout index --status`, which only re-reports the
 /// staleness. The remedy is `build`, and a reader acts on the remedy.
 #[test]
 fn a_behind_index_is_pointed_at_build_rather_than_at_status() {
@@ -4132,7 +4132,7 @@ fn a_behind_index_is_pointed_at_build_rather_than_at_status() {
 
     let hint = env["hint"].as_str().unwrap_or_default();
     assert!(
-        hint.contains("index(action='build')"),
+        hint.contains("codescout index"),
         "a stale index's hint must name the call that catches it up: {hint:?}"
     );
 }
@@ -4210,7 +4210,7 @@ async fn activation_notes_an_unconfirmed_repo_name() {
     assert!(note.is_object(), "no repo_name_unconfirmed; got: {result}");
     assert_eq!(note["suggested"], "my-repo", "{result}");
     assert_eq!(
-        note["action"], "onboarding(repo_name=\"my-repo\")",
+        note["action"], "codescout onboard --repo-name my-repo",
         "a read-write activation offers the call as it is: {result}"
     );
     assert!(
@@ -4296,7 +4296,10 @@ async fn a_read_only_activation_carries_no_repo_name_note() {
     assert!(result.get("repo_name_error").is_none(), "{result}");
     let compact = format_activate_project(&result);
     assert!(!compact.contains("REPO NAME"), "{compact}");
-    assert!(!compact.contains("onboarding(repo_name"), "{compact}");
+    assert!(
+        !compact.contains("codescout onboard --repo-name"),
+        "{compact}"
+    );
     assert!(
         !root.join(".codescout/repo.toml").exists(),
         "activation must not write a name"
@@ -4323,7 +4326,7 @@ async fn the_compact_form_carries_the_note() {
     let compact = format_activate_project(&result);
     let banner: Vec<&str> = compact
         .lines()
-        .filter(|l| l.contains("onboarding(repo_name=\"my-repo\")"))
+        .filter(|l| l.contains("codescout onboard --repo-name my-repo"))
         .collect();
     assert_eq!(banner.len(), 1, "exactly one banner line: {compact}");
     // The banner is the only place a caller on the overflow path reads the remedy, so it must say
@@ -4341,7 +4344,7 @@ async fn the_compact_form_carries_the_note() {
     // Read-only: no banner, the activation does not ask to name a repo it only browses.
     let ro = format_activate_project(&activate_json(&root, true).await);
     assert!(!ro.contains("REPO NAME"), "{ro}");
-    assert!(!ro.contains("onboarding(repo_name"), "{ro}");
+    assert!(!ro.contains("codescout onboard --repo-name"), "{ro}");
 
     // Without the block there is no banner.
     let plain = format_activate_project(&json!({
@@ -4370,7 +4373,7 @@ async fn a_malformed_repo_toml_is_reported_not_treated_as_unconfirmed() {
         assert!(error.contains("repo.toml"), "{label}: {error}");
         assert!(!error.contains('\n'), "{label}: one line: {error:?}");
         assert!(
-            !error.contains("onboarding(repo_name"),
+            !error.contains("codescout onboard --repo-name"),
             "{label}: no write is offered: {error}"
         );
         // The compact form reports it too, once, and offers no write.
@@ -4381,7 +4384,7 @@ async fn a_malformed_repo_toml_is_reported_not_treated_as_unconfirmed() {
             "{label}: {compact}"
         );
         assert!(
-            !compact.contains("onboarding(repo_name"),
+            !compact.contains("codescout onboard --repo-name"),
             "{label}: {compact}"
         );
         assert_eq!(

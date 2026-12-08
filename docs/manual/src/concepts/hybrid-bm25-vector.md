@@ -46,5 +46,5 @@ search with sparse SPLADE keyword search, fused via Reciprocal Rank Fusion
 ## Rebuilding the indexes
 
 The hybrid indexes are rebuilt automatically at the end of every
-`index(action="build")` call — no separate "build the sparse index" step.
+`codescout index` call — no separate "build the sparse index" step.
 Both legs share the same chunk set and are upserted into Qdrant atomically.

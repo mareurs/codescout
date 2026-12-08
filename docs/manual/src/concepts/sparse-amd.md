@@ -134,7 +134,7 @@ server reads that flag once, at startup. Every open session would need `/mcp` to
 pick it up, and any that did not would fail every `semantic_search` and index
 build with `embed sparse send` until SPLADE came back — there is no dense-only
 fallback. Chunks indexed while the flag is on also carry empty sparse vectors,
-which needs `index(action="build", force=true)` after re-enabling.
+which needs `codescout index --force` after re-enabling.
 
 **What the CPU path costs.** It runs float32 where the GPU runs float16, so a
 query embedded on CPU differs slightly from chunks embedded on the GPU. Measured

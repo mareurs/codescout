@@ -87,7 +87,7 @@ Avoid:
 
 ## Onboarding Integration
 
-The `onboarding` tool automatically writes a summary entry under the topic
+`codescout onboard` automatically writes a summary entry under the topic
 `"onboarding"`. This entry contains language detection results, detected entry
 points, and a system prompt draft for the routing plugin. You do not need to
 write it manually.

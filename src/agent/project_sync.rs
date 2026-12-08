@@ -1,4 +1,4 @@
-//! The one background sync of a project's index: `index(action=build)` starts it, and
+//! The one background sync of a project's index: `codescout index` starts it, and
 //! so does anything else that moves the index to match the tree.
 //!
 //! Two steps, in this order. `begin_project_sync` claims the single `IndexingState` slot

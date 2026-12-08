@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 /// cannot be determined.
 pub(super) fn activation_index(has_index: bool, git_sync: Option<Value>) -> Value {
     if !has_index {
-        return json!({"status": "not_indexed", "hint": "Run index(action='build') to enable search_by_description."});
+        return json!({"status": "not_indexed", "hint": "Run codescout index to enable search_by_description."});
     }
 
     // No git_sync: currency is unknowable (non-git root, no sidecar), so the
@@ -34,7 +34,7 @@ pub(super) fn activation_index(has_index: bool, git_sync: Option<Value>) -> Valu
         }
     }
     if status == "behind" {
-        env["hint"] = json!("Index is behind HEAD; run index(action='build') to catch up.");
+        env["hint"] = json!("Index is behind HEAD; run codescout index to catch up.");
     }
     env
 }
@@ -78,7 +78,7 @@ mod tests {
         assert_eq!(env["head_commit"], "331d23d4", "{env}");
         let hint = env["hint"].as_str().unwrap_or_default();
         assert!(
-            hint.contains("index(action='build')"),
+            hint.contains("codescout index"),
             "a stale index's hint must name the call that catches it up: {hint:?}"
         );
     }
@@ -112,7 +112,7 @@ mod tests {
         assert_eq!(env["status"], "not_indexed", "{env}");
         assert!(env.get("behind_commits").is_none(), "{env}");
         let hint = env["hint"].as_str().unwrap_or_default();
-        assert!(hint.contains("index(action='build')"), "{hint:?}");
+        assert!(hint.contains("codescout index"), "{hint:?}");
     }
 
     /// The two surfaces name one state with one word. This is the A-101 drift

@@ -40,15 +40,17 @@ code at a glance.
 ## Building a Library Index
 
 Semantic search over library code requires an embedding index, just like project
-code. `index` has no `path` parameter — register the library first, then build its
-index by naming it with `scope`:
+code. Register the library first; a registered library is then indexed in the
+background on first use when `[libraries] auto_index = true` is set in
+`.codescout/project.toml`:
 
 ```json
 { "tool": "library", "arguments": { "action": "register", "path": "/path/to/tokio-1.35.1/" } }
 ```
 
-```json
-{ "tool": "index", "arguments": { "action": "build", "scope": "lib:tokio" } }
+```toml
+[libraries]
+auto_index = true
 ```
 
 This is a one-time cost per library. The index persists in
@@ -97,15 +99,9 @@ are replaced with `--` and the result is lowercased (e.g. `@org/pkg` →
 its contents into the new structure the first time the project is opened. No
 manual steps required.
 
-To build or rebuild a library's index:
-
-```json
-{ "tool": "index", "arguments": { "action": "build", "scope": "lib:tokio" } }
-```
-
 ## Version Tracking and Staleness Hints
 
-When `index(action: build, scope="lib:<name>")` runs, codescout reads the project's
+When a library is indexed, codescout reads the project's
 lockfile (`Cargo.lock`, `package-lock.json`, etc.) to record the library version
 that was indexed.
 
@@ -118,7 +114,7 @@ After a dependency upgrade, `semantic_search` includes a `stale_libraries` field
       "name": "tokio",
       "indexed": "1.37.0",
       "current": "1.38.0",
-      "hint": "tokio was updated — run index(action: build, scope='lib:tokio') to re-index"
+      "hint": "tokio was updated — its index predates the new version"
     }
   ]
 }

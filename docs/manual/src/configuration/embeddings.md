@@ -37,7 +37,7 @@ exact text matches. This guide covers how to configure the embedding backend.
 
 codescout works out of the box with a bundled embedding model. No setup needed.
 
-On first `index(action: build)`, it downloads **all-MiniLM-L6-v2** (~22 MB, quantized)
+On first `codescout index`, it downloads **all-MiniLM-L6-v2** (~22 MB, quantized)
 to `<user cache dir>/codescout/fastembed` and runs it locally via ONNX. `<user cache dir>` is
 `$XDG_CACHE_HOME` or `~/.cache` on Linux, `~/Library/Caches` on macOS and `%LOCALAPPDATA%` on
 Windows. Set `FASTEMBED_CACHE_DIR` to put it elsewhere; if `HF_HOME` is set it replaces both.
@@ -248,7 +248,7 @@ These work with the `local:` prefix (no server needed):
 
 3. **Vector storage** — embeddings are upserted into Qdrant's `code_chunks` collection over gRPC (default `localhost:6334`). Both a dense and a sparse vector are stored per chunk; query-time hybrid search fuses them via RRF inside Qdrant. See [Hybrid Dense + Sparse Retrieval](../concepts/hybrid-bm25-vector.md) for the topology.
 
-4. **Bundled model lifecycle** — when using the `local:` prefix (compile-time `local-embed` feature), the ONNX model is loaded lazily on first `semantic_search` or `index(action="build")`, cached for 5 minutes, then unloaded to free memory. The default substrate is the HTTP dense embedder service, not the bundled ONNX path.
+4. **Bundled model lifecycle** — when using the `local:` prefix (compile-time `local-embed` feature), the ONNX model is loaded lazily on first `semantic_search` or `codescout index`, cached for 5 minutes, then unloaded to free memory. The default substrate is the HTTP dense embedder service, not the bundled ONNX path.
 ## Choosing a Model
 
 Not sure which model to use? See the [Embedding Model Comparison](embedding-model-comparison.md)
@@ -273,7 +273,7 @@ If you change the `model` or `url` after indexing, the stored vectors are incomp
 Rebuild the index:
 
 ```
-index(action: build, force: true)
+codescout index --force
 ```
 
 ### Endpoint unreachable

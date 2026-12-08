@@ -71,7 +71,7 @@ class MechanismToolsRegistryProblems(unittest.TestCase):
         # reporting a genuine new collision, not a stale fixture.
         live = {
             "call_graph", "create_file", "doc", "edit_code", "edit_file",
-            "get_guide", "grep", "index", "librarian", "library", "memory", "onboarding",
+            "get_guide", "grep", "librarian", "library", "memory",
             "read_file", "references", "run_command", "search_by_description", "symbol_at",
             "symbols", "tree", "workspace",
         }

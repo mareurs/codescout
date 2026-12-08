@@ -397,8 +397,8 @@ dense-only retrieval — not just a backend swap. `local:<name>` only resolves a
 fixed allowlist (`NomicEmbedTextV15`, `JinaEmbeddingsV2BaseCode`,
 `BGESmallENV15`, `AllMiniLML6V2`, and their quantized variants) — it does not
 include `CodeRankEmbed`, so an index built against the network stack cannot be
-reused; every index and every memory needs a fresh `index(action="build",
-force=true)` / re-embed after switching. Budget for that before treating this
+reused; every index and every memory needs a fresh `codescout index --force`
+/ re-embed after switching. Budget for that before treating this
 as a quick escape hatch.
 
 ## Troubleshooting

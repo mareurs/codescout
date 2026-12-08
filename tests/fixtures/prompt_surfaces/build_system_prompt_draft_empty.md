@@ -24,7 +24,7 @@
 7. `read_file("path/to/file.md")` returns the heading map; `heading="## Section"` returns one section.
 
 ## Retrieval Stack
-`search_by_description` queries the index built by `index(action="build")`. If a call returns `retrieval stack offline`, follow the hint in the error: it names the fix for the active backend.
+`search_by_description` queries the index built by `codescout index`. If a call returns `retrieval stack offline`, follow the hint in the error: it names the fix for the active backend.
 
 ## MCP Resources
 Extended docs and project context are available via MCP resources (`resources/read <uri>`):

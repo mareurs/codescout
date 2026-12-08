@@ -90,21 +90,19 @@ semantic index has been built for each. `register_library` registers a library m
 **Tips:**
 
 - Libraries with `"indexed": false` support symbol navigation (LSP + tree-sitter)
-  but not `search_by_description`. Run `index(action: build)` with the library's root path to add semantic search.
+  but not `search_by_description`. Set `auto_index = true` under `[libraries]` in `.codescout/project.toml` to index a library in the background on first use.
 - The registry is stored in `.codescout/libraries.json`. You can inspect it
   directly if you need to edit or remove an entry.
 
 ---
 ## Indexing a Library for Semantic Search
 
-Once a library is registered (via `workspace(action: register_library)` or auto-discovery), build its
-semantic index by pointing `index(action: build)` at its root:
+Once a library is registered (via `workspace(action: register_library)` or auto-discovery), its
+semantic index is built in the background on first use when `.codescout/project.toml` sets:
 
-```json
-{
-  "tool": "index",
-  "arguments": { "action": "build", "scope": "lib:serde" }
-}
+```toml
+[libraries]
+auto_index = true
 ```
 
 After indexing, `search_by_description` with `scope: "lib:<name>"` searches within that library:
@@ -117,7 +115,7 @@ After indexing, `search_by_description` with `scope: "lib:<name>"` searches with
 ```
 
 A library that is not registered, or is registered but not yet indexed, is refused with a message
-that names the call to run next (`workspace(action: libraries)` or `index(action: build, scope: "lib:<name>")`).
+that names the next step (`workspace(action: libraries)`, or `[libraries] auto_index = true` in `.codescout/project.toml`).
 An empty page therefore means the indexed library has no match, not that the index is missing.
 
 **Tips:**

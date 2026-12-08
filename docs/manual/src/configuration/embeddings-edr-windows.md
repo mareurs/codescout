@@ -57,7 +57,7 @@ The default local model (`AllMiniLML6V2Q`) is **384-dimensional**; your remote
 model almost certainly emits a different dimension (often 768 / 1024 / 1536). The
 vector index is dimension-specific, so a stale index built with the old dimension
 produces wrong or empty results. **Rebuild the index after switching embedders**
-(the `index` tool / your normal reindex path) — config change first, reindex
+(`codescout index --force`) — config change first, reindex
 second.
 
 ### 4. Verify
@@ -88,7 +88,7 @@ export EMBED_API_KEY=...   # sent only over HTTPS (loopback exempt)
 ```
 
 Per-project indexes live under `CODESCOUT_SQLITE_DIR` (default
-`<home>/.codescout/embeddings`). Then run `index(action='build')` once per
+`<home>/.codescout/embeddings`). Then run `codescout index` once per
 project. The trade-off versus the full server stack is dense-only ranking — no
 sparse exact-token leg, no rerank — so exact-identifier recall is weaker; pair
 it with a strong code-embedding model on the endpoint. Design + rationale:

@@ -1,4 +1,5 @@
-//! Indexing tools: IndexProject, IndexStatus, Index.
+//! Indexing tools: IndexProject, IndexStatus, IndexVerify. `codescout index` runs them; none is
+//! registered in the MCP tool list.
 
 use super::super::{parse_bool_param, Tool, ToolContext};
 use serde_json::{json, Value};
@@ -6,8 +7,6 @@ use serde_json::{json, Value};
 pub struct IndexProject;
 pub struct IndexStatus;
 pub struct IndexVerify;
-
-pub struct Index;
 
 #[derive(Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 struct IndexConfirm {
@@ -91,7 +90,7 @@ impl Tool for IndexProject {
                 if matches!(*state, IndexingState::Running { .. }) {
                     return Ok(json!({
                         "status": "already_running",
-                        "hint": "Use index(action='status') to check progress.",
+                        "hint": "Use codescout index --status to check progress.",
                     }));
                 }
                 *state = IndexingState::Running {
@@ -294,7 +293,7 @@ impl Tool for IndexProject {
             Err(crate::agent::BeginRefusal::AlreadyRunning) => {
                 return Ok(json!({
                     "status": "already_running",
-                    "hint": "Use index(action='status') to check progress."
+                    "hint": "Use codescout index --status to check progress."
                 }));
             }
             Err(crate::agent::BeginRefusal::HeldElsewhere(holder_pid)) => {
@@ -340,7 +339,7 @@ impl Tool for IndexProject {
 
         Ok(json!({
             "status": "started",
-            "hint": "Indexing is running in the background. Use index(action='status') to check when complete."
+            "hint": "Indexing is running in the background. Use codescout index --status to check when complete."
         }))
     }
 
@@ -414,7 +413,7 @@ pub(crate) fn written_by_report(
 /// The id the chunk store and the index lock are keyed by for `root`.
 ///
 /// For a regular checkout that is the project's own name. A linked worktree is
-/// different: `index(action="build")` routes it to `sync_worktree`, which writes its
+/// different: `codescout index` routes it to `sync_worktree`, which writes its
 /// chunks, and takes its index lock, under the delta id `<main>@<worktree>` — never
 /// under the worktree's own `project.toml` name. Asking the store for that name reads
 /// an empty file and reports `indexed: false` after a successful build. The ids come
@@ -494,11 +493,11 @@ impl Tool for IndexStatus {
                         "indexed": false,
                         "project_id": project_id,
                         "message": format!(
-                            "No chunks indexed for project '{project_id}' in collection '{collection}'. Run index(action='build')."
+                            "No chunks indexed for project '{project_id}' in collection '{collection}'. Run codescout index."
                         ),
                     }),
                     Ok((chunk_count, file_count)) => {
-                        // The cheap half of `index(action="verify")`, folded in here: one
+                        // The cheap half of `codescout index --verify`, folded in here: one
                         // indexed COUNT, no walk. Safe on this path because `status`
                         // ALREADY pays `project_index_stats`, which enumerates the project
                         // — and unsafe on the activation path, which is why that one asks
@@ -534,7 +533,7 @@ impl Tool for IndexStatus {
                             // letting silence imply the opposite.
                             // docs/issues/archive/2026-08-26-index-status-claims-complete-without-checking-coverage.md
                             "coverage": "unchecked",
-                            "coverage_hint": "file_count/chunk_count are what the store HOLDS, not proof it holds everything eligible. Run index(action='verify') for coverage against the indexer's own walk.",
+                            "coverage_hint": "file_count/chunk_count are what the store HOLDS, not proof it holds everything eligible. Run codescout index --verify for coverage against the indexer's own walk.",
                         })
                     }
                     Err(e) => json!({
@@ -687,7 +686,7 @@ impl Tool for IndexStatus {
                     }
                     // The durable half of
                     // docs/issues/archive/2026-08-26-index-status-claims-complete-without-checking-coverage.md:
-                    // a caller who never runs index(action="verify") still sees whether the
+                    // a caller who never runs codescout index --verify still sees whether the
                     // sync that produced THIS store's vectors skipped anything, because the
                     // fact outlives the call that discovered it. Absent (not `count: 0`) when
                     // clean, matching `model_mismatch`'s presence-means-a-problem convention.
@@ -715,7 +714,7 @@ impl Tool for IndexStatus {
                                  the one configured now. The backend is resolved FROM the \
                                  model spec, so these are genuinely different models and \
                                  queries are being scored across two embedding spaces. Run \
-                                 index(action='build', force=true) to re-embed."
+                                 codescout index --force to re-embed."
                             } else {
                                 "The stored and configured model NAMES differ. The backend \
                                  is a configured endpoint, which may ignore the requested \
@@ -761,135 +760,6 @@ impl Tool for IndexStatus {
     }
 }
 
-#[async_trait::async_trait]
-impl Tool for Index {
-    fn name(&self) -> &str {
-        "index"
-    }
-
-    /// Mixed: `status`/`verify`/`cancel` read, `build` writes. Additive — a build
-    /// refreshes and never destroys user data — and incremental builds skip unchanged
-    /// hashes, so a repeat is a no-op. `openWorld` stays `true`: `RequiresEmbeddings`.
-    fn annotations(&self) -> Option<rmcp::model::ToolAnnotations> {
-        crate::tools::annot::additive_open()
-    }
-
-    fn is_write(&self, input: &Value) -> bool {
-        input.get("action").and_then(Value::as_str) == Some("build")
-    }
-
-    fn description(&self) -> &str {
-        "Semantic index operations. Actions: \
-             `build` (build/update the index; `scope='lib:<name>'` for a library), \
-             `status` (show index stats), \
-             `verify` (check coverage against the filesystem; read-only), \
-             `cancel` (abort an in-flight reindex — no-op if nothing is running)."
-    }
-
-    fn input_schema(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "string",
-                    "enum": ["build", "status", "cancel", "verify"],
-                    "description": "Operation to perform."
-                },
-                "force": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "For action='build': force full reindex, ignoring cached file hashes."
-                },
-                "scope": {
-                    "default": "project",
-                    "description": "For action='build': 'project' (default) or 'lib:<name>' to index a registered library — a different axis from doc/librarian's scope (project|repo|umbrella|all).",
-                    // Nested combinator, not root-level — see the identical comment in
-                    // src/tools/symbol/symbols.rs's "scope" property. Narrower than the
-                    // symbol-family form: `index` only ever accepts "project" or "lib:<name>",
-                    // never "libraries"/"all".
-                    "oneOf": [
-                        { "const": "project" },
-                        { "type": "string", "pattern": "^lib:.+$" }
-                    ]
-                }
-            },
-            "required": ["action"]
-        })
-    }
-
-    async fn call(&self, input: Value, ctx: &ToolContext) -> anyhow::Result<Value> {
-        let action = input
-            .get("action")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| {
-                crate::error::RecoverableError::with_hint(
-                    "index requires 'action' parameter",
-                    "Pass action='build' or action='status'.",
-                )
-            })?;
-        match action {
-            "build" => IndexProject.call(input, ctx).await,
-            "status" => IndexStatus.call(input, ctx).await,
-            "verify" => IndexVerify.call(input, ctx).await,
-            "cancel" => {
-                let handle = ctx
-                    .agent
-                    .active_sync_abort
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .take();
-                match handle {
-                    Some(h) => {
-                        h.abort();
-                        // Aborted future won't reach its terminal-state arm —
-                        // reset IndexingState here so status reflects reality.
-                        *ctx.agent.indexing.lock().unwrap_or_else(|e| e.into_inner()) =
-                            crate::agent::IndexingState::Failed("cancelled by user".into());
-                        tracing::info!("sync task cancelled by user");
-                        Ok(json!({"status": "cancelled"}))
-                    }
-                    None => {
-                        // No handle here does not mean nothing runs: another process may
-                        // hold the index lock, which is what `index(status)` reports.
-                        let project_id = ctx
-                            .agent
-                            .with_project_at(ctx.workspace_override.as_deref(), |p| {
-                                Ok(p.project_id().to_string())
-                            })
-                            .await
-                            .ok();
-                        let lock =
-                            project_id.and_then(|id| crate::retrieval::index_lock::peek(&id));
-                        Ok(cancel_answer_without_a_handle(lock))
-                    }
-                }
-            }
-            other => Err(crate::error::RecoverableError::with_hint(
-                format!("unknown index action: {}", other),
-                "Valid actions: 'build', 'status', 'cancel', 'verify'.",
-            )
-            .into()),
-        }
-    }
-
-    fn format_compact(&self, result: &Value) -> Option<String> {
-        // `verdict` FIRST: a verify envelope carries neither `indexed` nor
-        // `file_count`, so without this arm it fell through to IndexProject's
-        // formatter and rendered an integrity report as a build summary.
-        if result.get("verdict").is_some() {
-            IndexVerify.format_compact(result)
-        } else if result.get("indexed").is_some() || result.get("file_count").is_some() {
-            IndexStatus.format_compact(result)
-        } else {
-            IndexProject.format_compact(result)
-        }
-    }
-
-    fn availability(&self, caps: &crate::tools::ToolCapabilities) -> crate::tools::Availability {
-        IndexProject.availability(caps)
-    }
-}
-
 fn format_index_project(result: &Value) -> String {
     let status = result["status"].as_str().unwrap_or("?");
     format!("index {status}")
@@ -912,7 +782,7 @@ impl crate::tools::Tool for IndexVerify {
     /// Read-only by construction, and that is the design rather than a limitation. A
     /// negative result must never authorise a deletion: a bad walk reporting every
     /// file as an orphan would, if this pruned, destroy a live index. Repair stays
-    /// with `index(action="build")`, whose prune runs against a walk it performed
+    /// with `codescout index`, whose prune runs against a walk it performed
     /// itself.
     async fn call(&self, _input: Value, ctx: &ToolContext) -> anyhow::Result<Value> {
         let (project_id, ignore_patterns) = ctx
@@ -963,26 +833,25 @@ impl crate::tools::Tool for IndexVerify {
         } else if verdict == "stale" {
             format!(
                 "Index is {behind} commit(s) behind HEAD; the {} missing file(s) are \
-                 explained by that. Run index(action='build') to catch up.",
+                 explained by that. Run codescout index to catch up.",
                 integrity.missing_count
             )
         } else if integrity.chunks_without_vectors > 0 {
             format!(
                 "{} chunk(s) have no vector — they answer chunk_refs and count toward \
-                 status, but can never match a query. Run index(action='build', \
-                 force=true).",
+                 status, but can never match a query. Run codescout index --force.",
                 integrity.chunks_without_vectors
             )
         } else if empty_dirs > 0 {
             format!(
                 "These eligible top-level directories have files on disk and NONE in \
-                 the index: {}. Run index(action='build', force=true).",
+                 the index: {}. Run codescout index --force.",
                 integrity.empty_eligible_dirs.join(", ")
             )
         } else {
             format!(
                 "Index is level with HEAD but missing {} eligible file(s). Run \
-                 index(action='build').",
+                 codescout index.",
                 integrity.missing_count
             )
         };
@@ -1245,7 +1114,7 @@ pub(crate) fn format_index_status(result: &Value) -> String {
             .filter(|&n| n > 0)
         {
             out.push_str(&format!(
-                " · {behind} commits not yet indexed (queryable, run index(action='build') to catch up)"
+                " · {behind} commits not yet indexed (queryable, run codescout index to catch up)"
             ));
         }
     }
@@ -1276,7 +1145,7 @@ pub(crate) fn already_running_elsewhere_response(holder_pid: Option<u32>) -> Val
         "status": "already_running_elsewhere",
         "holder_pid": holder_pid,
         "hint": "Another process already holds this project's index lock and is \
-                 indexing it. Use index(action='status') — chunk_count/file_count \
+                 indexing it. Use codescout index --status — chunk_count/file_count \
                  reflect its live progress even though this request did not start \
                  a new job.",
     })
@@ -1292,38 +1161,7 @@ pub(crate) fn running_elsewhere_indexing_block(holder_pid: Option<u32>) -> Value
     })
 }
 
-/// The `index(action="cancel")` answer when this server holds no handle to abort.
-/// `lock` is the result of `index_lock::peek`: `None` when nobody holds the lock, `Some(pid)`
-/// when another process does (the pid is unknown when the lock file does not carry it).
-///
-/// `cancel` finds only the build that this server started. A build another process holds,
-/// such as the companion's detached `codescout index`, has no handle here, so answering
-/// "no_active_sync" read as "nothing is running" while `index(status)` reported
-/// `running_elsewhere`. Albert's finding A-004.
-pub(crate) fn cancel_answer_without_a_handle(lock: Option<Option<u32>>) -> Value {
-    match lock {
-        None => json!({"status": "no_active_sync"}),
-        Some(holder_pid) => {
-            let who = match holder_pid {
-                Some(pid) => format!("process {pid}"),
-                None => "another process".to_string(),
-            };
-            json!({
-                "status": "running_elsewhere",
-                "holder_pid": holder_pid,
-                "hint": format!(
-                    "{who} holds this project's index lock and is building the index. \
-                     This server cannot cancel a build it did not start. Stop that process \
-                     yourself (kill {}), or set auto_index to false in \
-                     .claude/codescout-companion.json so the companion does not start one.",
-                    holder_pid.map_or("<pid>".to_string(), |p| p.to_string())
-                ),
-            })
-        }
-    }
-}
-
-/// The `index(action="status")` message when the retrieval client cannot be built.
+/// The `codescout index --status` message when the retrieval client cannot be built.
 ///
 /// The remedy depends on the backend: only the Qdrant stack is started with a script.
 fn status_offline_message(

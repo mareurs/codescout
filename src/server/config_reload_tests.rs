@@ -957,20 +957,6 @@ fn file_writes_do_not_read_the_global_indexing_key() {
     );
 }
 
-/// R2-6. `onboarding` builds its own response blocks (it overrides `call_content`), so it never
-/// reached the dispatcher's notice injection.
-#[tokio::test]
-async fn the_failed_reload_notice_rides_an_onboarding_response() {
-    let (dir, server) = make_server_with_project_toml(Some(BASE_TOML)).await;
-    save(&dir, &with_security(BAD_ENTRY));
-    // Onboarding loads the config itself and refuses an invalid one: a fatal (text) error.
-    let (_, text) = call(&server, "onboarding", json!({})).await;
-    assert!(
-        text.contains("invalid configuration") && text.contains("FAILED TO LOAD"),
-        "a fatal onboarding error carries the notice: {text}"
-    );
-}
-
 #[test]
 fn attach_workspace_notice_to_content_handles_object_and_text_blocks() {
     use crate::tools::attach_workspace_notice_to_content;
@@ -1048,25 +1034,5 @@ async fn the_failed_reload_notice_rides_a_held_destructive_response() {
     assert!(
         text.contains("FAILED TO LOAD"),
         "the held response carries the notice: {text}"
-    );
-}
-
-/// The success arm of `onboarding`'s notice: onboarding refuses to RUN on an invalid file, so the
-/// error is planted on the live project (the state a failed reload leaves) over a valid file.
-#[tokio::test]
-async fn the_failed_reload_notice_rides_a_successful_onboarding_response() {
-    let (_dir, server) = make_server_with_project_toml(Some(BASE_TOML)).await;
-    server
-        .agent
-        .with_project_at_mut(None, |p| {
-            p.config_load_error = Some("planted".to_string());
-            Ok(())
-        })
-        .await
-        .unwrap();
-    let (err, text) = call(&server, "onboarding", json!({})).await;
-    assert!(
-        !err && text.contains("instructions") && text.contains("_workspace_notice"),
-        "a successful onboarding response is a JSON object and carries the notice: {text}"
     );
 }

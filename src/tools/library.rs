@@ -14,7 +14,7 @@ impl Tool for ListLibraries {
 
     fn description(&self) -> &str {
         "List registered libraries and their index status. \
-         Use scope='lib:<name>' in search_by_description, symbols, or index(action='build') to target a library. \
+         Use scope='lib:<name>' in search_by_description or symbols to target a library. \
          Version staleness detection currently supports Cargo.lock (Rust) and package-lock.json (npm/Node); \
          Go, Python, and Yarn lockfiles are not yet tracked."
     }
@@ -201,8 +201,9 @@ impl Tool for RegisterLibrary {
             "language": language,
             "hint": format!(
                 "Use scope='lib:{}' in symbols/search_by_description. \
-                 Run index(action='build', scope='lib:{}') to enable semantic search.",
-                name, name
+                 Set `auto_index = true` under `[libraries]` in .codescout/project.toml to enable \
+                 semantic search over it.",
+                name
             ),
         }))
     }

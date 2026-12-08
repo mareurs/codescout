@@ -586,7 +586,7 @@ impl Onboarding {
                 ));
             }
 
-            // `onboarding(repo_name=...)` answers with the repo-name block alone.
+            // `codescout onboard --repo-name <name>` answers with the repo-name block alone.
             if val.as_object().is_some_and(|o| o.len() == 1) && val.get("repo_name").is_some() {
                 let text = serde_json::to_string_pretty(&val).unwrap_or_else(|_| val.to_string());
                 return Ok((vec![rmcp::model::Content::text(text)], val));
@@ -723,13 +723,13 @@ const REPO_NAME_DECLINED_KEY: &str = "repo_name_declined";
 /// What the `repo_name` block tells the agent when the user declined to name the repo and the
 /// decline is on record in `project.toml`.
 const DECLINED_REMEMBERED_INSTRUCTION: &str = "The user declined to name this repo; do not ask \
-    again unless they raise it. Call onboarding(repo_name=\"<name>\") to set a name, or remove \
+    again unless they raise it. Run `codescout onboard --repo-name <name>` to set a name, or remove \
     repo_name_declined from .codescout/project.toml to be asked again.";
 
 /// The same, when the decline could not be put on record (no `project.toml`, or a failed write):
 /// there is no marker to remove, and the dialog may open again on the next call.
 const DECLINED_INSTRUCTION: &str = "The user declined to name this repo; do not ask again unless \
-    they raise it. Call onboarding(repo_name=\"<name>\") to set a name.";
+    they raise it. Run `codescout onboard --repo-name <name>` to set a name.";
 
 /// What `checkouts` says when nothing was scanned.
 const NOT_SCANNED_NO_CLIENT: &str = "not scanned: no interactive client";
@@ -979,7 +979,7 @@ fn render_checkouts(
     if !report.collisions.is_empty() {
         block["instruction"] = json!(format!(
             "Another repository on this machine already uses the name `{name}` (collisions). \
-             Suggest a different name to the user, and call onboarding(repo_name=\"<name>\") \
+             Suggest a different name to the user, and run `codescout onboard --repo-name <name>` \
              with the name they confirm."
         ));
     }
@@ -1048,7 +1048,7 @@ async fn repo_name_block(
 ///
 /// The dialog is asked before the scan, so a collision with another checkout is reported only after
 /// the typed name has been written; the instruction then asks for a different name, and
-/// `onboarding(repo_name=...)` replaces the file. That order is deliberate: the scan needs the name.
+/// `codescout onboard --repo-name <name>` replaces the file. That order is deliberate: the scan needs the name.
 fn repo_name_block_for(
     root: &std::path::Path,
     existing: anyhow::Result<Option<RepoName>>,
@@ -1061,8 +1061,8 @@ fn repo_name_block_for(
             "suggested": s.as_str(),
             "confirmed": false,
             "instruction": format!(
-                "Ask the user to confirm or edit the repo name `{s}`, then call \
-                 onboarding(repo_name=\"<name>\")."
+                "Ask the user to confirm or edit the repo name `{s}`, then run \
+                 `codescout onboard --repo-name <name>`."
             ),
         })
     };
@@ -1149,7 +1149,7 @@ fn names_repo_file(msg: String) -> String {
     }
 }
 
-/// `onboarding(repo_name=...)`: record the name the user confirmed at the repo root `root`. A
+/// `codescout onboard --repo-name <name>`: record the name the user confirmed at the repo root `root`. A
 /// valid name replaces an existing valid one; a file that cannot be read is reported and left as
 /// it is. A confirmed name removes a remembered decline, and the response reports the other
 /// checkouts that use the name.
@@ -1164,7 +1164,7 @@ fn set_repo_name(root: &std::path::Path, raw: &str, edge: &NameEdge) -> anyhow::
         crate::error::RecoverableError::with_hint(
             format!("{e:#}"),
             format!(
-                "Fix or delete {REPO_FILE_REL}, then call onboarding(repo_name=\"{name}\") again."
+                "Fix or delete {REPO_FILE_REL}, then run `codescout onboard --repo-name {name}` again."
             ),
         )
     })?;
@@ -1172,8 +1172,8 @@ fn set_repo_name(root: &std::path::Path, raw: &str, edge: &NameEdge) -> anyhow::
         crate::error::RecoverableError::with_hint(
             names_repo_file(format!("{e:#}")),
             format!(
-                "Check that {REPO_FILE_REL} and its directory are writable, then call \
-                 onboarding(repo_name=\"{name}\") again."
+                "Check that {REPO_FILE_REL} and its directory are writable, then run \
+                 `codescout onboard --repo-name {name}` again."
             ),
         )
     })?;
@@ -2430,21 +2430,33 @@ mod tests {
         }
     }
 
-    /// Every parameter an onboarding prompt passes to `onboarding(...)` is one the tool takes.
-    /// An unknown one is dropped, so a retry it orders answers "Already onboarded".
+    /// Every flag an onboarding prompt passes to `codescout onboard` is one the command takes.
+    /// An unknown one is refused by clap, so a retry it orders never reaches the tool.
     #[test]
-    fn the_onboarding_prompts_name_only_parameters_of_the_schema() {
-        let schema = Onboarding.input_schema();
-        let props = schema["properties"].as_object().expect("properties");
-        let named = regex::Regex::new(r"onboarding\(\s*([a-z_]+)\s*[:=]").unwrap();
+    fn the_onboarding_prompts_name_only_flags_of_the_command() {
+        let cmd = <crate::cli::onboard::OnboardArgs as clap::Args>::augment_args(
+            clap::Command::new("onboard"),
+        );
+        let mut known: Vec<String> = cmd
+            .get_arguments()
+            .filter_map(|a| a.get_long().map(|l| format!("--{l}")))
+            .collect();
+        known.extend(
+            cmd.get_arguments()
+                .filter_map(|a| a.get_short().map(|c| format!("-{c}"))),
+        );
+        let call = regex::Regex::new(r"codescout onboard\b([^`\n]*)").unwrap();
+        let flag = regex::Regex::new(r"(?:^|\s)(--?[A-Za-z][-A-Za-z]*)").unwrap();
         for prompt in ["onboarding_prompt.md", "workspace_onboarding_prompt.md"] {
             let text = crate::prompts::load_prompt(prompt);
-            for found in named.captures_iter(&text) {
-                assert!(
-                    props.contains_key(&found[1]),
-                    "{prompt} passes `{}` to onboarding, which does not take it",
-                    &found[1]
-                );
+            for c in call.captures_iter(&text) {
+                for f in flag.captures_iter(&c[1]) {
+                    assert!(
+                        known.contains(&f[1].to_string()),
+                        "{prompt} passes `{}` to codescout onboard, which does not take it",
+                        &f[1]
+                    );
+                }
             }
         }
     }
@@ -3108,7 +3120,7 @@ mod tests {
             for needle in [
                 "declined",
                 "do not ask again",
-                "onboarding(repo_name=",
+                "codescout onboard --repo-name",
                 "repo_name_declined",
             ] {
                 assert!(text.contains(needle), "{needle:?} missing: {block}");
@@ -3271,7 +3283,7 @@ mod tests {
         assert!(table["project"].get("repo_name_declined").is_none());
         assert_eq!(table["project"]["name"].as_str(), Some("t"), "kept");
 
-        // `onboarding(repo_name=...)`.
+        // `codescout onboard --repo-name <name>`.
         write_project_toml(dir.path(), marked);
         set_repo_name(dir.path(), "other-name", &edge).unwrap();
         let table = project_table(dir.path());
@@ -3408,7 +3420,7 @@ mod tests {
         let instruction = c["instruction"].as_str().expect("an instruction");
         assert!(instruction.contains("different name"), "{instruction}");
         assert!(
-            instruction.contains("onboarding(repo_name="),
+            instruction.contains("codescout onboard --repo-name"),
             "{instruction}"
         );
         // The suggestion the caller is about to confirm is the colliding name.

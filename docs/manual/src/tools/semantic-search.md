@@ -24,11 +24,11 @@ endpoint is only required when you point at a remote model.
 > table that is no longer populated — is reading a dead surface. Tracked in
 > `docs/trackers/2026-05-07-legacy-retrieval-removal.md`.
 
-You must build the index before searching. Use `index(action: build)` once, then
-`search_by_description` as many times as you like. Incremental re-indexing is cheap:
-only files that changed since the last run are re-embedded. **The build is
-asynchronous** — it returns immediately with `status: "started"`; poll
-`index(action: status)` for completion.
+You must build the index before searching. Run the shell command `codescout index`
+(through `run_command`) once, then `search_by_description` as many times as you like.
+Incremental re-indexing is cheap: only files that changed since the last run are
+re-embedded. The build runs to completion and prints its report;
+`codescout index --status` shows the index state at any time.
 
 > **See also:** [Semantic Search Concepts](../concepts/semantic-search.md) — how
 > chunking, embedding, and scoring work; when to use semantic search vs symbol
@@ -132,10 +132,10 @@ chunks behind a full page — without it, `total` reads as "this is everything."
 
 | Field | Meaning |
 |---|---|
-| `drift_note` | Main was reindexed after this worktree's delta was built, so results for unchanged files may reflect main's newer content. Re-run `index(action: build)` here. |
-| `approximate_note` | The worktree has no delta index, so the results come from main's index with the files changed in the worktree or in main left out. The note names how many files. Run `index(action: build)` here to search them. |
-| `worktree_state_warning` | The delta has chunks but no recorded dirty paths — an inconsistent state. Main was queried with no path exclusions and may serve stale chunks. Re-run `index(action: build)` here to repair the record. |
-| `main_never_indexed_note` | Main has no indexed chunks at all, so every result comes from this worktree's delta. Run `index(action: build)` in the main checkout. |
+| `drift_note` | Main was reindexed after this worktree's delta was built, so results for unchanged files may reflect main's newer content. Re-run `codescout index` here. |
+| `approximate_note` | The worktree has no delta index, so the results come from main's index with the files changed in the worktree or in main left out. The note names how many files. Run `codescout index` here to search them. |
+| `worktree_state_warning` | The delta has chunks but no recorded dirty paths — an inconsistent state. Main was queried with no path exclusions and may serve stale chunks. Re-run `codescout index` here to repair the record. |
+| `main_never_indexed_note` | Main has no indexed chunks at all, so every result comes from this worktree's delta. Run `codescout index` in the main checkout. |
 | `hint` | Set only when the worktree has no delta index and main's index cannot stand in for it: main holds no chunks, or the changed files cannot be listed, or more than 500 changed. The response has zero results and this explains why. |
 
 These are rendered ahead of the result rows on purpose: the compact-summary path
@@ -150,7 +150,7 @@ any response large enough to overflow.
   spotting duplication or locating the canonical version of a pattern.
 - Getting nothing for a concept you know is documented? Check `mode` — the default
   excludes markdown.
-- If results look stale, `index(action: status)` reports whether the index is
+- If results look stale, `codescout index --status` reports whether the index is
   behind HEAD via its `git_sync` block.
 - For finding a symbol by name, `symbols` is faster and more precise. Semantic
   search is for concepts, not identifiers.
@@ -165,91 +165,55 @@ Omit `project_id` to search the active project. See
 [Multi-Project Workspaces](../concepts/multi-project-workspace.md) for setup.
 ---
 
-## `index`
+## Building the index: `codescout index`
 
-**Purpose:** Manage the semantic search index. Dispatches by `action`:
-`"build"` (incremental rebuild), `"status"` (introspect index health), or
-`"cancel"` (abort an in-flight reindex — a no-op if nothing is running).
+**Purpose:** Build or incrementally update the semantic index of the project. Not an MCP
+tool: run it as a shell command through `run_command`.
 
-**Parameters:**
+**Flags:**
 
-| Name | Type | Required | Default | Description |
-|------|------|----------|---------|-------------|
-| `action` | string | yes | — | `"build"`, `"status"`, or `"cancel"` |
-| `force` | boolean | no | `false` | Force full reindex, ignoring cached file hashes |
-| `scope` | string | no | `"project"` | `"project"` for the active project, or `"lib:<name>"` to index a registered library (replaces the former `index_library`) |
+| Flag | Description |
+|------|-------------|
+| `-p, --project <DIR>` | Project root (defaults to the working directory) |
+| `--force` | Force a full reindex, ignoring cached file hashes |
+| `--status` | Print the index status as JSON instead of building (see `index_status` below) |
+| `--verify` | Print the index verification as JSON instead of building (see `index_verify` below) |
 
 **Example (incremental update):**
 
-```json
-{ "action": "build" }
+```sh
+codescout index
 ```
 
-**Output — the build is asynchronous:**
-
-```json
-{
-  "status": "started",
-  "hint": "Indexing is running in the background. Use index(action='status') to check when complete."
-}
-```
-
-It returns immediately. Poll `index(action: status)` for progress and completion;
-the counts live in that response's `indexing` block, not here.
-
-If a build is already in flight:
-
-```json
-{ "status": "already_running", "hint": "Use index(action='status') to check progress." }
-```
-
-Indexing a library (`scope: "lib:<name>"`) is the one build that reports counts
-directly, because it does not go through the background task:
-
-```json
-{ "status": "ok", "library": "serde", "source": "…", "files_indexed": 128, "chunks": 1904 }
-```
-
-**Cancelling:**
-
-```json
-{ "action": "cancel" }
-```
-
-Returns `{"status": "cancelled"}`, or `{"status": "no_active_sync"}` if nothing was
-running.
+**Output:** the build runs to completion and prints its report. In a linked git worktree
+it builds that worktree's delta index. A library is indexed in the background on first
+use when `[libraries] auto_index = true` is set in `.codescout/project.toml`.
 
 **Tips:**
 
-- Run `index(action: build)` once when you first activate a project, then again
+- Run `codescout index` once when you first activate a project, then again
   after large refactors or when many files have changed.
 - Incremental mode (the default) uses a git diff → mtime → SHA-256 fallback chain.
   Safe to run frequently — unchanged files are skipped at negligible cost.
-- Use `force: true` after changing the embedding model. A different model produces
+- Use `--force` after changing the embedding model. A different model produces
   incompatible vectors, so a full reindex is required.
-- **Inside a linked git worktree, `index(action: build)` is what makes
+- **Inside a linked git worktree, `codescout index` is what makes
   `search_by_description` work there** — it builds that worktree's delta index. Nothing
   else does.
 ---
 ## `index_project`
 
-The action-dispatch target behind `index(action="build")`. **Not a separately
-registered MCP tool** — `src/server.rs` registers `Index` (and `SemanticSearch`)
-from this module and nothing else, so there is no `index_project` to call by name.
-The name survives as the `IndexProject` `Tool` impl that `index` dispatches to, and
-is documented here because the `Tool Docs Sync` CI gate diffs every `Tool::name()`
+`IndexProject` is the tool body behind `codescout index`. It is **not registered as an
+MCP tool**: `src/server.rs` registers `SemanticSearch` from this module and nothing
+else. The page names it because the `Tool Docs Sync` CI gate diffs every `Tool::name()`
 in `src/tools/` against the headings on this page.
 
-Use `index(action="build")`, consistent with the other meta-tools (`workspace`,
-`workspace`, `memory`).
+Run `codescout index`.
 
-> Corrected 2026-08-26. This section previously said "the dedicated tool is still
-> registered", which was false against `src/server.rs`.
 ## `index_status`
 
-The action-dispatch target behind `index(action="status")`. **Not a separately
-registered MCP tool** — see the note under `index_project` above. Call
-`index(action="status")`.
+`IndexStatus` is the tool body behind `codescout index --status`. **Not registered as
+an MCP tool** — see the note under `index_project` above. Run `codescout index --status`.
 
 **Purpose:** Report whether the project is indexed and queryable, with chunk and
 file counts read live from Qdrant, plus optional in-flight progress and git-sync
@@ -260,8 +224,8 @@ versions of this page documented `threshold` and `path`, and neither exists.
 
 **Example:**
 
-```json
-{ "action": "status" }
+```sh
+codescout index --status
 ```
 
 **Output — indexed:**
@@ -283,7 +247,7 @@ versions of this page documented `threshold` and `path`, and neither exists.
 {
   "indexed": false,
   "project_id": "codescout",
-  "message": "No chunks indexed for project 'codescout' in collection 'code_chunks'. Run index(action='build')."
+  "message": "No chunks indexed for project 'codescout' in collection 'code_chunks'. Run codescout index."
 }
 ```
 
@@ -338,7 +302,7 @@ backend: `Run \`./scripts/retrieval-stack.sh up\` to start the retrieval stack.`
 ### Drift scoring is not part of this response
 
 Earlier versions of this page documented a `drift` array here and a `drift_summary`
-on `index(action: build)`, gated by a `drift_detection_enabled` key in
+on `codescout index`, gated by a `drift_detection_enabled` key in
 `.codescout/project.toml`. **Neither field is emitted, and the key is gone** —
 retired 2026-08-15 once it was confirmed that nothing in `src/` had ever read it.
 An existing `project.toml` that still sets it parses fine; the key is ignored.
@@ -352,8 +316,8 @@ the worktree state fields above.
 
 ## `index_verify`
 
-The action-dispatch target behind `index(action="verify")`, and — like the two
-above — **not separately registered**. Call `index(action="verify")`.
+`IndexVerify` is the tool body behind `codescout index --verify`, and — like the two
+above — **not registered as an MCP tool**. Run `codescout index --verify`.
 
 **Purpose:** check the semantic index against the filesystem and report coverage,
 orphaned rows, and chunks stored without a vector. It also checks the *memory*
@@ -363,14 +327,14 @@ collection, which leaks differently and is the reason the check exists in this s
 **Read-only by construction, and that is the design rather than a limitation.** A
 negative result must never authorise a deletion: a bad filesystem walk reporting
 every file as an orphan would, if this pruned, destroy a live index. Repair stays
-with `index(action="build")`, whose prune runs against a walk it performed itself.
+with `codescout index`, whose prune runs against a walk it performed itself.
 
 **Parameters:** none.
 
 **Example:**
 
-```json
-{ "action": "verify" }
+```sh
+codescout index --verify
 ```
 
 **Output:**
@@ -390,7 +354,7 @@ with `index(action="build")`, whose prune runs against a walk it performed itsel
   "chunks_without_vectors": 0,
   "git_sync": { "status": "behind", "behind_commits": 0 },
   "memories": { "on_disk": 23, "in_store": 18, "missing_count": 5, "...": "..." },
-  "hint": "Index is level with HEAD but missing 4 eligible file(s). Run index(action='build')."
+  "hint": "Index is level with HEAD but missing 4 eligible file(s). Run codescout index."
 }
 ```
 
@@ -413,7 +377,7 @@ short is actually broken.
 
 Two conditions outrank staleness entirely, because no number of pending commits
 explains either: a chunk stored **without a vector** (it answers `chunk_refs` and
-counts toward `index(action="status")`, but can never match a query) and an eligible
+counts toward `codescout index --status`, but can never match a query) and an eligible
 top-level directory with files on disk and none in the index. Both report
 `incomplete` at any freshness.
 

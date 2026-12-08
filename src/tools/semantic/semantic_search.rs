@@ -172,17 +172,17 @@ pub(crate) fn classify_search_error(
         // from some other cause and must not be reported as a missing collection.
         format!(
             "Qdrant collection is missing for project `{project_id}`. \
-             Populate it with `index(action=\"build\")`."
+             Populate it with `codescout index`."
         )
     } else if lite && err_str.contains(LITE_DIM_MISMATCH) {
         "The index was built at a different embedding dimension than the configured \
-         model produces. Rebuild it with `index(action=\"build\", force=true)`."
+         model produces. Rebuild it with `codescout index --force`."
             .to_string()
     } else if !lite && (err_str.contains("Vector dimension") || err_str.contains("expected dim")) {
         "Embedding dim mismatch between index and configured model. \
          Drop the collection and re-index: \
          `curl -X DELETE $CODESCOUT_QDRANT_URL/../collections/code_chunks` \
-         then `index(action=\"build\")`"
+         then `codescout index`"
             .to_string()
     } else if err_str.contains("dense tei")
         || err_str.contains("sparse tei")
@@ -350,17 +350,17 @@ pub(crate) enum NoIndexCause {
 
 /// Hint returned when a linked worktree has no usable index yet
 /// (`WorktreeIndexState::NotIndexed`). Names the resolved delta project id and
-/// both exits available while the vector index catches up: `index(action="build")`
+/// both exits available while the vector index catches up: `codescout index`
 /// to fix it, or the filesystem-backed tools that are already correct here.
 pub(crate) fn worktree_no_index_hint(delta_id: &str, cause: NoIndexCause) -> String {
     let (why, fix) = match cause {
         NoIndexCause::MainEmpty => (
             "the main checkout's index holds no chunks",
-            "Run index(action=\"build\") in the main checkout; this worktree then searches through it",
+            "Run codescout index in the main checkout; this worktree then searches through it",
         ),
         NoIndexCause::ChangedUnknown => (
             "the files changed since main's index was built cannot be listed, or too many changed",
-            "Run index(action=\"build\") here to index them — it only embeds what differs",
+            "Run codescout index here to index them — it only embeds what differs",
         ),
     };
     format!(
@@ -412,7 +412,7 @@ pub(crate) fn worktree_approximate_note(excluded: usize) -> String {
     format!(
         "This worktree has no delta index, so results come from the main checkout's index. \
          {excluded} file(s) changed here or in main are not searched, and line numbers may \
-         differ from this tree: the result is approximate. Run index(action=\"build\") here to \
+         differ from this tree: the result is approximate. Run codescout index here to \
          search them."
     )
 }
@@ -466,7 +466,7 @@ pub(crate) fn worktree_suspect_note(delta_id: &str) -> String {
          chunks but no dirty paths are recorded, which should never happen in a healthy state (a \
          delta only exists because something was dirty). Main was queried with no path exclusions \
          below and may be serving stale chunks for files this worktree has changed. Re-run \
-         index(action=\"build\") here to repair the dirty-path record."
+         codescout index here to repair the dirty-path record."
     )
 }
 
@@ -505,7 +505,7 @@ pub(crate) fn main_reindexed_after_worktree(
 /// to main's exact bytes, which is strictly rarer than the edit case I3 closed.
 pub(crate) fn worktree_main_ahead_note() -> &'static str {
     "Note: the main checkout was re-indexed after this worktree's delta was built, so results \
-     for unchanged files may reflect main's newer content. Re-run index(action=\"build\") here \
+     for unchanged files may reflect main's newer content. Re-run codescout index here \
      to refresh. (A sync that failed part-way can also leave stale delta chunks for a file you \
      have since reverted to match main: main serves it and the delta's leftover copy does too, \
      so the same path can appear twice.)"
@@ -531,7 +531,7 @@ pub(crate) fn worktree_main_never_indexed_note(main_id: &str) -> String {
     format!(
         "Main project `{main_id}` has no indexed chunks yet. Results below come only \
          from this worktree's delta -- main's own code is not represented. Run \
-         index(action=\"build\") in the main checkout to populate it."
+         codescout index in the main checkout to populate it."
     )
 }
 
@@ -674,8 +674,8 @@ impl Tool for SemanticSearch {
                  \n\
                  ## Prerequisites\n\
                  \n\
-                 The project index must be built: run `index(action='build')` first.\n\
-                 Check status with `index(action='status')`.\n\
+                 The project index must be built: run `codescout index` first.\n\
+                 Check status with `codescout index --status`.\n\
                  \n\
                  ## Key parameters\n\
                  \n\
@@ -710,16 +710,16 @@ impl Tool for SemanticSearch {
                  \n\
                  - `drift_note`: main was reindexed after this worktree's own delta was built, so\n\
                    unchanged-file results may reflect main's newer content. Re-run\n\
-                   `index(action=\"build\")` here.\n\
+                   `codescout index` here.\n\
                  - `worktree_state_warning`: the delta has chunks but no recorded dirty paths, an\n\
                    inconsistent state — main was queried with no path exclusions and may serve\n\
-                   stale chunks. Re-run `index(action=\"build\")` here to repair the record.\n\
+                   stale chunks. Re-run `codescout index` here to repair the record.\n\
                  - `main_never_indexed_note`: main has no indexed chunks at all, so every result\n\
-                   below comes only from this worktree's own delta. Run `index(action=\"build\")`\n\
+                   below comes only from this worktree's own delta. Run `codescout index`\n\
                    in the main checkout.\n\
                  - `approximate_note`: the worktree has no delta index, so the results come from\n\
                    main's index with the files changed in the worktree or in main left out. The note\n\
-                   names how many. Run `index(action=\"build\")` here to search them.\n\
+                   names how many. Run `codescout index` here to search them.\n\
                  \n\
                  Each is an informational string, present only when its condition applies. None is\n\
                  an error — the query still ran.\n\
@@ -911,7 +911,8 @@ pub(super) async fn prepare(input: &Value, ctx: &ToolContext) -> anyhow::Result<
                 Some(false) => {
                     return Err(crate::error::RecoverableError::with_hint(
                         format!("library '{name}' is registered but not indexed"),
-                        format!("Run `index(action='build', scope='lib:{name}')` first."),
+                        "Set `auto_index = true` under `[libraries]` in .codescout/project.toml: \
+                         a library is then indexed in the background on first use.",
                     )
                     .into());
                 }
@@ -1002,7 +1003,7 @@ pub(super) async fn execute(
     }
 
     // A linked worktree's own project id never gets a `sync_project` collection
-    // -- `index(action="build")` routes a worktree root to `sync_worktree`
+    // -- `codescout index` routes a worktree root to `sync_worktree`
     // instead (Task 6), which populates `<main>@<worktree-name>` (git's own
     // worktree name, not the checkout directory's basename -- see
     // `retrieval::sync::worktree_key`) and records the worktree's dirty paths
@@ -1492,7 +1493,7 @@ pub(crate) fn relative_path_between(
 /// The durable code-index skip marker, rendered as a one-line note, or `None`
 /// when the last sync was clean.
 ///
-/// `index(action="status")` has surfaced `last_sync_skipped` since
+/// `codescout index --status` has surfaced `last_sync_skipped` since
 /// `docs/issues/archive/2026-08-26-index-status-claims-complete-without-checking-coverage.md`.
 /// `semantic_search`, the tool that actually CONSUMES this index, did not surface it, so the
 /// one health signal that existed sat where nobody
@@ -1502,7 +1503,7 @@ pub(crate) fn relative_path_between(
 ///
 /// Returns a STRING, deliberately, so it drops into `format_semantic_search`'s
 /// `state_lines` list and inherits its head placement. The sample stays in
-/// `index(action="status")`, the surface built to carry it.
+/// `codescout index --status`, the surface built to carry it.
 ///
 /// Presence means a problem; absent when clean, never `count: 0`. Same
 /// convention as `index(status)`'s `last_sync_skipped` and `model_mismatch`.
@@ -1516,7 +1517,7 @@ fn index_skip_note(root: Option<&std::path::Path>) -> Option<String> {
     Some(format!(
         "the last index sync SKIPPED {} file(s), so these results are computed over an \
          incomplete index — an absent match here does not mean the code lacks it. \
-         `index(action=\"status\")` lists them; `index(action=\"build\")` retries.",
+         `codescout index --status` lists them; `codescout index` retries.",
         st.last_sync_skipped_count
     ))
 }
@@ -1540,14 +1541,14 @@ pub(crate) fn empty_result_scope_hint(
     if holding_chunks.is_empty() {
         return Some(format!(
             "No chunks are indexed under project id `{searched}`, and no project of this \
-             workspace holds any, so nothing could match. Run index(action=\"build\")."
+             workspace holds any, so nothing could match. Run codescout index."
         ));
     }
     let named: Vec<String> = holding_chunks.iter().map(|id| format!("`{id}`")).collect();
     Some(format!(
         "No chunks are indexed under project id `{searched}`, so nothing could match. \
          Projects of this workspace that hold chunks: {}. Pass one of them as project_id, \
-         or run index(action=\"build\") for `{searched}`.",
+         or run codescout index for `{searched}`.",
         named.join(", ")
     ))
 }
@@ -1673,7 +1674,7 @@ pub(crate) fn format_semantic_search(val: &Value) -> String {
         out.push('\n');
         if let Some(n) = val["git_sync"]["behind_commits"].as_u64() {
             out.push_str(&format!(
-                "\n  {n} commits not yet indexed (results still valid — run index(action='build') to include new code)"
+                "\n  {n} commits not yet indexed (results still valid — run codescout index to include new code)"
             ));
         }
     }
@@ -1690,7 +1691,7 @@ mod classify_search_error_tests {
     fn missing_collection_routes_to_index_build_hint() {
         let err = "hybrid_query: Collection `code_chunks` doesn't exist!";
         let hint = classify_search_error(err, "codescout", VectorBackend::Qdrant);
-        assert!(hint.contains("index(action=\"build\")"), "hint: {hint}");
+        assert!(hint.contains("codescout index"), "hint: {hint}");
         assert!(hint.contains("codescout"), "hint must name project: {hint}");
     }
 
@@ -1704,7 +1705,7 @@ mod classify_search_error_tests {
             "hint must give drop command: {hint}"
         );
         assert!(
-            hint.contains("index(action=\"build\")"),
+            hint.contains("codescout index"),
             "hint must follow with reindex: {hint}"
         );
     }
@@ -1737,7 +1738,7 @@ mod classify_search_error_tests {
         let err = "Collection `code_chunks` not found via tonic transport";
         let hint = classify_search_error(err, "codescout", VectorBackend::Qdrant);
         assert!(
-            hint.contains("index(action=\"build\")"),
+            hint.contains("codescout index"),
             "specificity ordering: {hint}"
         );
     }
@@ -2276,7 +2277,7 @@ mod classify_search_error_tests {
 
         let hint = classify_search_error(&err, "codescout", VectorBackend::SqliteVec);
         assert!(
-            hint.contains("force=true"),
+            hint.contains("codescout index --force"),
             "the lite hint must name the rebuild: {err:?} -> {hint}"
         );
         assert!(
@@ -2358,7 +2359,7 @@ mod worktree_search_tests {
             h.contains("codescout@wt"),
             "hint must name the resolved project id"
         );
-        assert!(h.contains("index(action=\"build\")"));
+        assert!(h.contains("codescout index"));
         assert!(
             h.contains("grep"),
             "hint must offer the tools that ARE correct here"
@@ -2408,7 +2409,7 @@ mod worktree_search_tests {
         let note = worktree_approximate_note(7);
         assert!(note.contains('7'), "{note}");
         assert!(note.contains("approximate"), "{note}");
-        assert!(note.contains("index(action=\"build\")"), "{note}");
+        assert!(note.contains("codescout index"), "{note}");
     }
 
     #[test]
@@ -2743,7 +2744,7 @@ mod worktree_search_tests {
     }
 
     /// The marker `sync_project` persists must reach the tool that CONSUMES the
-    /// index, not only `index(action="status")` — which a caller only runs if they
+    /// index, not only `codescout index --status` — which a caller only runs if they
     /// already suspect a problem.
     ///
     /// Both controls are the point: a warning that fires on a clean index, or with
@@ -2774,7 +2775,7 @@ mod worktree_search_tests {
         let note = index_skip_note(Some(root)).expect("a skipped sync must warn");
         assert!(note.contains('3'), "the note must name the count: {note}");
         assert!(
-            note.contains("index(action=\"status\")"),
+            note.contains("codescout index --status"),
             "the note must route to the surface holding the sample: {note}"
         );
     }
@@ -3220,7 +3221,7 @@ mod empty_result_scope_hint_tests {
         let hint = empty_result_scope_hint("kodi", false, &[]).expect("must be named");
 
         assert!(hint.contains("`kodi`"), "{hint}");
-        assert!(hint.contains("index(action=\"build\")"), "{hint}");
+        assert!(hint.contains("codescout index"), "{hint}");
     }
 
     #[test]

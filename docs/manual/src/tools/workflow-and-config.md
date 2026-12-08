@@ -4,19 +4,20 @@ These tools manage the agent's working context: which project is active, whether
 
 ## `onboarding`
 
-**Purpose:** Perform initial project discovery — detect languages, list the top-level directory structure, create a default config file, and write a startup memory entry.
+**Purpose:** Perform initial project discovery — detect languages, list the top-level directory structure, create a default config file, and write a startup memory entry. Not an MCP tool: run it as a shell command through `run_command`.
 
-**Parameters:**
+**Flags:**
 
-| Name | Type | Required | Default | Description |
-|------|------|----------|---------|-------------|
-| `force` | boolean | no | `false` | Re-run full discovery even if already onboarded |
+| Flag | Description |
+|------|-------------|
+| `-p, --project <DIR>` | Project root (defaults to the working directory) |
+| `--repo-name <NAME>` | Set the repo name (lowercase letters, digits, hyphens) and write `.codescout/repo.toml`; answers with the repo-name block alone |
 
-Requires an active project (set one with `workspace(action: activate)` first).
 **Example:**
 
-```json
-{}
+```sh
+codescout onboard
+codescout onboard --repo-name my-repo
 ```
 
 **Output:**
@@ -59,7 +60,7 @@ array contains exactly 3 ranked choices; `recommended: true` marks the one writt
 The `instructions` field contains a prompt — including a **Phase 0.5** model selection menu — that
 guides the LLM through confirming or changing the embedding model before indexing begins.
 
-**Tips:** Call `onboarding` once per project, the first time you work on it. It writes a memory entry under the topic `"onboarding"` with a summary of what it found. On subsequent sessions, call `onboarding` with `force: false` (the default) — it detects previous onboarding and returns existing memories without re-running discovery.
+**Tips:** Run `codescout onboard` once per project, the first time you work on it. It writes a memory entry under the topic `"onboarding"` with a summary of what it found. On subsequent sessions it detects previous onboarding and returns existing memories without re-running discovery.
 
 ### Workspace-aware onboarding
 
@@ -270,7 +271,7 @@ tools are blocked until you pass `read_only: false`. This prevents accidental ed
 browsing another project for reference. See
 [Read-Only `workspace`](activate-project-read-only.md) for the full behavior matrix.
 
-**Tips:** When working across multiple projects in a single session, call `workspace(action: activate)` to switch between them. After activating, call `onboarding` to see whether the new project has been set up. The server starts with no active project — you must call `workspace(action: activate)` (or have it activated via the `--project` CLI flag) before using any tool that requires a project context.
+**Tips:** When working across multiple projects in a single session, call `workspace(action: activate)` to switch between them. After activating, run `codescout onboard` to see whether the new project has been set up. The server starts with no active project — you must call `workspace(action: activate)` (or have it activated via the `--project` CLI flag) before using any tool that requires a project context.
 
 ---
 ## `project_status`
@@ -278,7 +279,7 @@ browsing another project for reference. See
 Legacy alias for `workspace(action="status")`. The dedicated `project_status`
 tool returns the same payload.
 
-**Purpose:** Display the full state of the active project in one call: config, semantic index health, library registry, and memory staleness. Use `workspace(action: status)`. Combines what was previously `get_config` and `index(action: status)`.
+**Purpose:** Display the full state of the active project in one call: config, semantic index health, library registry, and memory staleness. Use `workspace(action: status)`. Its `index` block carries the index health that `codescout index --status` prints in full.
 
 **Parameters:**
 

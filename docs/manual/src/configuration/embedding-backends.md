@@ -9,7 +9,7 @@ four backends, selected at runtime by the `model` field in `[embeddings]` inside
 model = "ollama:nomic-embed-text"   # recommended when Ollama is available
 ```
 
-The `onboarding` tool detects your hardware at setup time and writes the best model for
+`codescout onboard` detects your hardware at setup time and writes the best model for
 your machine into this field automatically. You rarely need to set it manually — see
 [Choosing a Backend](#choosing-a-backend) if you want to override it.
 
@@ -276,7 +276,7 @@ on code is the priority and the larger download is acceptable.
 
 If you try to use a `local:` model without the `local-embed` feature compiled in — which
 includes the built-in default model on a default build with no `[embeddings]` config —
-`index(action="build")` fails with an error like this:
+`codescout index` fails with an error like this:
 
 ```
 could not build the 'local:AllMiniLML6V2Q' embedder: Local embedding requires the 'local-embed' feature.
@@ -307,8 +307,8 @@ The embedding index stores which model was used to build it. If you change the `
 in `project.toml`, you must rebuild the index with the `force` flag to avoid mixing vectors
 from different models:
 
-```json
-{ "name": "index", "arguments": { "action": "build", "force": true } }
+```sh
+codescout index --force
 ```
 
 codescout will warn if it detects a mismatch between the configured model and the model

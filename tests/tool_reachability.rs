@@ -26,9 +26,8 @@ fn repo_root() -> PathBuf {
 /// by sitting in the server's registry.
 ///
 /// These are the consolidated-tool pattern working correctly: `Workspace` dispatches
-/// `"activate" => ActivateProject.call(…)`, `Index` dispatches `"verify" =>
-/// IndexVerify.call(…)`. They are genuinely reachable, so a guard keyed on registry
-/// membership alone would fire on all seven on day one, acquire an allowlist by
+/// `"activate" => ActivateProject.call(…)`. They are genuinely reachable, so a guard keyed on
+/// registry membership alone would fire on all four on day one, acquire an allowlist by
 /// reflex, and become the check everyone silences.
 ///
 /// `no_stale_tolerance_entries` keeps this list honest in both directions.
@@ -37,10 +36,19 @@ const KNOWN_DELEGATION_ONLY: &[&str] = &[
     "ProjectStatus",
     "ListLibraries",
     "RegisterLibrary",
-    "IndexProject",
-    "IndexStatus",
-    "IndexVerify",
 ];
+
+/// `Tool` impls that no MCP client reaches but a shell command runs: `codescout index --status`,
+/// `codescout index --verify` and `codescout onboard` build the type and call it from `src/cli/`.
+/// An agent reaches them through `run_command`, so they are reachable in the sense this file
+/// guards. `no_stale_tolerance_entries` requires that `src/cli/` still names each one.
+const SHELL_COMMAND_ONLY: &[&str] = &["Onboarding", "IndexStatus", "IndexVerify"];
+
+/// `Tool` impls kept with no production caller. `IndexProject` is the tool body of an index
+/// build; `codescout index` runs the project sync directly, so only its tests construct it.
+/// An entry here is a removal waiting for a decision, not a tolerance: delete the type and the
+/// entry together. `no_stale_tolerance_entries` fails once the type is gone.
+const KEPT_WITHOUT_A_CALLER: &[&str] = &["IndexProject"];
 
 /// Every `.rs` file under `src/`, as `(path, contents)`.
 ///
@@ -256,6 +264,8 @@ fn unreachable(sources: &[(PathBuf, String)]) -> Vec<(String, PathBuf)> {
         .into_iter()
         .filter(|(name, _)| !reachable.contains(name))
         .filter(|(name, _)| !KNOWN_DELEGATION_ONLY.contains(&name.as_str()))
+        .filter(|(name, _)| !SHELL_COMMAND_ONLY.contains(&name.as_str()))
+        .filter(|(name, _)| !KEPT_WITHOUT_A_CALLER.contains(&name.as_str()))
         .collect()
 }
 
@@ -454,6 +464,29 @@ fn no_stale_tolerance_entries() {
             "KNOWN_DELEGATION_ONLY claims `{name}` is reached by a named delegation, but no \
              `{name}.call(` dispatch exists. The delegation arm was removed and the type is \
              now genuinely unreachable — this entry is hiding that."
+        );
+    }
+
+    let cli_text: String = sources
+        .iter()
+        .filter(|(p, _)| p.components().any(|c| c.as_os_str() == "cli"))
+        .map(|(_, t)| t.as_str())
+        .collect();
+    for name in SHELL_COMMAND_ONLY {
+        assert!(
+            declared.contains_key(*name),
+            "SHELL_COMMAND_ONLY lists `{name}`, which no longer implements `Tool`. Remove it."
+        );
+        assert!(
+            cli_text.contains(name),
+            "SHELL_COMMAND_ONLY claims a shell command runs `{name}`, but nothing under \
+             `src/cli/` names it. The command was removed and the type is now unreachable."
+        );
+    }
+    for name in KEPT_WITHOUT_A_CALLER {
+        assert!(
+            declared.contains_key(*name),
+            "KEPT_WITHOUT_A_CALLER lists `{name}`, which no longer implements `Tool`. Remove it."
         );
     }
 }

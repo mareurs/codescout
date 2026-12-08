@@ -1,6 +1,6 @@
 # Onboarding Improvements
 
-Three properties of the `onboarding` tool that make it safe for large
+Three properties of `codescout onboard` that make it safe for large
 projects, keep its guidance current without a refresh step, and specific to
 the machine it runs on.
 
@@ -13,7 +13,7 @@ where the project is large.
 
 ### How it works
 
-When `onboarding` is called on a project that has not been onboarded yet, it
+When `codescout onboard` runs on a project that has not been onboarded yet, it
 returns the facts it gathered (languages, entry points, test directories,
 index status) and one prompt:
 
@@ -25,7 +25,7 @@ index status) and one prompt:
   the main agent's context stays clean.
 
 ```
-Agent calls onboarding()
+Agent runs codescout onboard
   -> receives the gathered facts + agent_prompt (or subagent_prompt)
   -> writes development-commands and gotchas
   -> main agent continues
@@ -33,10 +33,10 @@ Agent calls onboarding()
 
 ### Fast path
 
-If the project is already onboarded, `onboarding()` returns one line that
+If the project is already onboarded, `codescout onboard` prints one line that
 points at the project map in the instructions. The map names the memories
-that matter; `memory(action="list")` lists the rest. The tool takes one
-optional parameter, `repo_name`, and no `force`: a project is onboarded once.
+that matter; `memory(action="list")` lists the rest. The command takes one
+optional flag, `--repo-name`, and no `--force`: a project is onboarded once.
 
 ---
 

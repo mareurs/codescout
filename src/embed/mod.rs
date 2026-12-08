@@ -5,7 +5,7 @@
 //! (`fusion`) was removed once Qdrant-native RRF (`retrieval::qdrant`)
 //! replaced it. What remains is the language-aware AST chunker
 //! (`ast_chunker`), payload schemas (`schema`), and the preflight
-//! scope-check used by `index(action='build')` (`preflight`). All
+//! scope-check used by `codescout index` (`preflight`). All
 //! embedding/HTTP work now lives in the sibling `codescout-embed` crate
 //! and the `retrieval::*` modules.
 

@@ -370,7 +370,7 @@ Topics support path-like nesting with forward slashes:
 | Architecture | `architecture`, `architecture/data-flow`, `architecture/module-boundaries` |
 | Debugging notes | `debugging/async-patterns`, `debugging/known-issues` |
 | Team preferences | `preferences/review-style`, `preferences/commit-format` |
-| Onboarding summary | `onboarding` (written automatically by the `onboarding` tool) |
+| Onboarding summary | `onboarding` (written automatically by `codescout onboard`) |
 
 ### What to store
 

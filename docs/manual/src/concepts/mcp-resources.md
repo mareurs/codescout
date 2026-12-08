@@ -33,7 +33,7 @@ missing:
 
 - LSP tools (`symbol_at`, `references`, `edit_code(action="rename")`) —
   hidden when no LSP provider is wired for the project's language.
-- Embedding tools (`semantic_search`, `index`) — hidden
+- Embedding tools (`search_by_description`) — hidden
   when embeddings are disabled at build time.
 
 `workspace(action: activate)` emits `notifications/tools/list_changed` when the set
@@ -43,7 +43,7 @@ shifts, so Claude Code refreshes its tool palette automatically.
 
 Long-running operations emit `notifications/progress` (throttled to 2 Hz):
 
-- `index(action: build)` — per-batch progress + start / complete text
+- `codescout index` — per-batch progress + start / complete text
 - `semantic_search` — "loading embedding model" → "searching"
 - `run_command` — elapsed-time heartbeat every 3s during long commands
 

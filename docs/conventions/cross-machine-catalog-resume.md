@@ -53,10 +53,10 @@ behind is a *citation* of the old path, and the semantic index's points for the 
 
 ```
 librarian(action="link_scan")   → the dangling citations, by document
-index(action="verify")          → "orphan_count": points for paths that are gone
+codescout index --verify         → "orphan_count": points for paths that are gone
 ```
 
-`index(action="build")` clears the orphans; a dangling citation is repointed by hand (or by
+`codescout index` clears the orphans; a dangling citation is repointed by hand (or by
 the `doc(action="move")` that should have moved it).
 
 ## The sequence
@@ -88,7 +88,7 @@ the embedder), `from_cache` and `errors`. A checkout that has not opted in (no
 ### 3. Repair memory vectors
 
 ```
-index(action="verify")     # read-only; reports memories on disk with no point
+codescout index --verify    # read-only; reports memories on disk with no point
 ./target/release/codescout migrate-memories --in-place
 ```
 
@@ -103,8 +103,8 @@ with no error anywhere. After: 23 upserted, 0 skipped, 7 anchors attached.*
 ### 4. Rebuild the semantic index
 
 ```
-index(action="build")      # returns immediately; runs in background
-index(action="status")     # poll — file_count and chunk_count climb
+codescout index             # runs to completion and prints its report
+codescout index --status    # file_count and chunk_count
 ```
 
 `git_sync.behind_commits` in the `verify`/`status` output is the honest measure of
@@ -138,7 +138,7 @@ opposite responses, and the report does not separate them for you:
 Do not trust the steps; check the outcomes.
 
 ```
-index(action="verify")                 # git_sync.status, memories.missing_count → 0
+codescout index --verify                # git_sync.status, memories.missing_count → 0
 codescout box <key> find "<words>"          # an entry of a migrated ledger answers
 ```
 

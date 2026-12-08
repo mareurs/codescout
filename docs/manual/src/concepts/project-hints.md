@@ -55,8 +55,8 @@ no manifest info. The agent had to probe the filesystem itself — or guess.
 
 ## Relationship to `onboarding`
 
-`project_hints` is **not** a replacement for the `onboarding` tool. It's a
-cheap fallback for when `onboarding` has never been called:
+`project_hints` is **not** a replacement for `codescout onboard`. It's a
+cheap fallback for when `codescout onboard` has never been run:
 
 | Signal | Source |
 |--------|--------|

@@ -151,7 +151,7 @@ READ_ONLY = [
     "mcp__codescout__symbol_at", "mcp__codescout__references", "mcp__codescout__call_graph",
     "mcp__codescout__semantic_search", "mcp__codescout__tree", "mcp__codescout__memory",
     "mcp__codescout__workspace", "mcp__codescout__library", "mcp__codescout__librarian",
-    "mcp__codescout__index", "mcp__codescout__get_guide", "mcp__codescout__onboarding",
+    "mcp__codescout__get_guide",
     "mcp__researcher__research", "mcp__claude_ai_Claude_Docs__batch",
     "Read", "Glob", "Grep", "WebFetch", "WebSearch", "Agent", "Skill", "ToolSearch", "TodoWrite",
     "TaskCreate", "TaskUpdate", "BashOutput", "KillShell", "NotebookRead", "ExitPlanMode",

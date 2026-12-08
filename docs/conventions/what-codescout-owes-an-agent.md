@@ -34,7 +34,7 @@ Figures marked *usage* come from `.codescout/usage.db` of this checkout, `client
 
 ## Onboarding
 
-**No tool waits for onboarding.** Verified 2026-12-01 on a fresh repository: all LSP tools were listed before `onboarding()`.
+**No tool waits for onboarding.** Verified 2026-12-01 on a fresh repository: all LSP tools were listed before `codescout onboard`.
 
 **The agent that talks to the user asks the questions, once; a subagent never waits for an answer.**
 

@@ -2,7 +2,7 @@
 //!
 //! Records the git commit the semantic index was last built against, so that
 //! out-of-process consumers (the codescout-companion session-start hook) and
-//! `index(action="status")` can detect when the working tree has moved ahead
+//! `codescout index --status` can detect when the working tree has moved ahead
 //! via *external* git operations — `checkout`, `pull`, a HEAD change — that the
 //! dirty set never observes. That set tracks files edited *through* codescout's
 //! own write tools; a background sync takes it after a quiet period (see
@@ -334,7 +334,7 @@ pub fn read_index_state(root: &Path) -> Option<IndexState> {
     serde_json::from_str(&raw).ok()
 }
 
-/// The `git_sync` envelope for `index(action="status")`, comparing the recorded
+/// The `git_sync` envelope for `codescout index --status`, comparing the recorded
 /// indexed commit to current HEAD.
 ///
 /// Returns `None` when freshness is indeterminate — no sidecar, a non-git root,
@@ -856,7 +856,7 @@ mod tests {
     /// This is the whole hazard [`ModelStamp`] exists for. `sync_worktree` writes with
     /// `Preserve`, and a worktree delta happens far more often than a full reindex — so
     /// if `Preserve` cleared the field, the model record would survive only until the
-    /// next worktree sync and `index(action="status")` would go back to reporting
+    /// next worktree sync and `codescout index --status` would go back to reporting
     /// nothing, with no error anywhere. Exactly the shape of the `dirty_paths` wipe this
     /// file already carries a HUMAN RULING about.
     #[test]

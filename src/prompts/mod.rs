@@ -69,7 +69,7 @@ pub fn build_server_instructions(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum StatusPriority {
     /// Reachable on demand elsewhere: `memory(action="list")` for the memory names,
-    /// `workspace(action="status")` for the topology, `index(action="status")` for the
+    /// `workspace(action="status")` for the topology, `codescout index --status` for the
     /// index, memory `gotchas` for the Kotlin block.
     Substitutable,
     /// The user wrote it and nothing else surfaces it to the agent.
@@ -157,7 +157,8 @@ fn build_project_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
             crate::tools::memory::MemoryListShort::of(&status.memories).line()
         )
     } else {
-        "- **Memories:** None yet — run `onboarding` to create project memories\n".to_string()
+        "- **Memories:** None yet — run `codescout onboard` to create project memories\n"
+            .to_string()
     };
     segs.push(StatusSegment {
         text: memories,
@@ -169,7 +170,7 @@ fn build_project_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
         text: if status.has_index {
             "- **Semantic index:** Built — `search_by_description` also needs a working embedder\n".to_string()
         } else {
-            "- **Semantic index:** Not built — run `index(action='build')` to enable `search_by_description`\n"
+            "- **Semantic index:** Not built — run `codescout index` to enable `search_by_description`\n"
                 .to_string()
         },
         label: "index status",
@@ -1096,7 +1097,7 @@ pub fn build_onboarding_prompt(ctx: &OnboardingContext) -> String {
     } else if let Some(reason) = ctx.index_unchecked {
         // The probe did not look, so "not built" would be a claim about an index it never saw.
         prompt.push_str(&format!(
-            "**Semantic index:** could not be checked ({reason}). Run `index(action='status')` \
+            "**Semantic index:** could not be checked ({reason}). Run `codescout index --status` \
              before offering to build one, and offer it only if that reports no index.\n\n"
         ));
     } else {
@@ -1230,8 +1231,8 @@ mod tests {
         };
         let block =
             build_status_response_block(&status, &[], &[]).expect("nudges are substitutable");
-        assert!(block.contains("run `onboarding`"), "{block}");
-        assert!(block.contains("run `index(action='build')`"), "{block}");
+        assert!(block.contains("run `codescout onboard`"), "{block}");
+        assert!(block.contains("run `codescout index`"), "{block}");
 
         // And the anchor still arrives on the persistent channel, so an agent knows which
         // project the nudges are about even after a compaction eats the block.
@@ -1696,8 +1697,10 @@ mod tests {
     #[test]
     fn withheld_tools_cut_codescout_status_lines_and_keep_the_users_text() {
         let map = "Project map:\n- commands: memory development-commands\n- bugs: codescout box quality/bugs";
-        let status = status_with_map(Some(map), Some("Always ask `memory` first.".into()));
-        let withheld: Vec<String> = ["memory", "onboarding"].map(String::from).to_vec();
+        let mut status = status_with_map(Some(map), Some("Always ask `memory` first.".into()));
+        // A namespaced topic makes the memories line name `memory(action="list")`.
+        status.memories = vec!["architecture".into(), "research/a".into()];
+        let withheld: Vec<String> = ["memory"].map(String::from).to_vec();
 
         let instructions = build_server_instructions(Some(&status), &withheld);
         assert!(
@@ -2325,7 +2328,7 @@ mod tests {
     }
     /// A probe that could not look (no retrieval client, a failed statistics call) knows nothing
     /// about the index, so the prompt must not say "not built": the agent then offers to build an
-    /// index that may exist. The line names why the check failed and routes to `index(action='status')`.
+    /// index that may exist. The line names why the check failed and routes to `codescout index --status`.
     /// BUG docs/issues/archive/2026-11-11-onboarding-probe-failure-is-reported-as-index-not-built.md
     #[test]
     fn build_onboarding_does_not_call_an_unchecked_index_not_built() {
@@ -2352,7 +2355,10 @@ mod tests {
             ),
             "{unchecked}"
         );
-        assert!(unchecked.contains("index(action='status')"), "{unchecked}");
+        assert!(
+            unchecked.contains("codescout index --status"),
+            "{unchecked}"
+        );
         assert!(
             !unchecked.contains("Semantic index:** not built"),
             "{unchecked}"
@@ -3254,6 +3260,10 @@ mod tests {
         // The `@ack_*` handle is the one way to write outside the root. The paren catches
         // the call form of `approve_write`, which no tool answers to.
         "approve_write(",
+        // `codescout index` and `codescout onboard` take these jobs; the paren catches the
+        // call form, and `codescout index` carries no `(action`.
+        "index(action",
+        "onboarding(",
     ];
 
     /// `CLAUDE.md` is injected into every session as a `<system-reminder>` but is
@@ -3865,6 +3875,8 @@ mod tests {
             "artifact_refresh(",
             "read_markdown(",
             "edit_markdown(",
+            "index(action",
+            "onboarding(",
         ];
         const ROOTS: &[&str] = &[
             "docs/manual/src",
@@ -4255,6 +4267,8 @@ mod tests {
             "artifact_refresh(",
             "read_markdown(",
             "edit_markdown(",
+            "index(action",
+            "onboarding(",
         ];
         // The witness file. Its `#[cfg(test)]` sits at ~1107, so a
         // healthy scan reads ~1100 lines of it; 900 leaves room for ordinary edits while

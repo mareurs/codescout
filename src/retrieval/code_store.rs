@@ -226,7 +226,7 @@ pub trait CodeVectorStore: Send + Sync {
 
     /// How many of this project's chunk rows have no vector.
     ///
-    /// An integrity probe, not a hot path: `index(action="verify")` is the only
+    /// An integrity probe, not a hot path: `codescout index --verify` is the only
     /// caller. Zero is the healthy answer and the only one a sound index gives.
     ///
     /// Whether this can even be non-zero is a property of the backend, which is why

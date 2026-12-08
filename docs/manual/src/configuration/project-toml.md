@@ -38,7 +38,7 @@ tool_timeout_secs = 60
 | `encoding` | string | `"utf-8"` | Character encoding used when reading source files. |
 | `tool_timeout_secs` | integer | `60` | Maximum seconds any single tool call may run before it is cancelled. Increase this for very large projects where LSP startup or indexing takes longer. |
 
-**Note:** `languages` is populated by the `onboarding` tool and written back to the config file.
+**Note:** `languages` is populated by `codescout onboard` and written back to the config file.
 You rarely need to set it by hand.
 
 ---
@@ -66,7 +66,7 @@ model = "ollama:mxbai-embed-large"
 > `project.toml` files containing that key are silently ignored.
 
 **Changing the model after indexing:** If you change `model`, you must rebuild the index
-(`index(action: build)` with `force: true`). codescout detects model mismatches and will warn
+(`codescout index --force`). codescout detects model mismatches and will warn
 rather than return wrong results.
 
 ---
@@ -138,7 +138,7 @@ indexing_enabled = true
 | `extra_write_roots` | array of strings | `[]` | Additional directories where file write tools are allowed. By default writes are restricted to the project root. Each entry must be an absolute path with no `..` component; see below. |
 | `shell_command_mode` | string | `"warn"` | Controls `run_command` behaviour. One of `"unrestricted"`, `"warn"`, or `"disabled"`. `"disabled"` also hides the tool from `list_tools`. An unrecognised value leaves the tool visible and fails the call with an error naming the bad value. |
 | `file_write_enabled` | bool | `true` | Enables file write tools: `create_file` and the symbol write tools. Set to `false` for a read-only session. |
-| `indexing_enabled` | bool | `true` | Enables `index(action: build)` and `workspace(action: status)`. Set to `false` to prevent the agent from kicking off potentially long-running indexing. |
+| `indexing_enabled` | bool | `true` | Enables `codescout index` and `workspace(action: status)`. Set to `false` to prevent the agent from kicking off potentially long-running indexing. |
 
 ### `[security]` is not editable by the write tools
 
@@ -178,7 +178,7 @@ In a **running** session an edit that fails to load is **not applied, and it is 
 last configuration that loaded stays in force, with two changes. First, every tool response, error
 responses included (the `_workspace_notice` field, or a `⚠` line ahead of a plain-text error), and
 every refused write carries the loader's error until a reload succeeds, so the failure cannot pass
-unseen. That includes `onboarding` responses and the held first call of a destructive tool. The error
+unseen. That includes `codescout onboard` output and the held first call of a destructive tool. The error
 never quotes the file: `project.toml` can be a link to any readable file, so the notice gives the
 parser's message, line and column and redacts quoted values. Second, from the file only a security *tightening* is
 applied: `file_write_enabled = false`, `indexing_enabled = false`, a stricter `shell_command_mode`,

@@ -419,7 +419,7 @@ fn semantic_search_with_staleness() {
     });
     let result = format_semantic_search(&val);
     assert!(result.contains("5 commits not yet indexed"));
-    assert!(result.contains("index(action='build')"));
+    assert!(result.contains("codescout index"));
 }
 
 #[test]
@@ -860,8 +860,8 @@ async fn a_library_search_refuses_a_registered_library_that_is_not_indexed() {
         "library 'testlib' is registered but not indexed"
     );
     assert!(
-        format!("{:?}", rec.guidance).contains("scope='lib:testlib'"),
-        "the hint must name the index call for this library: {:?}",
+        format!("{:?}", rec.guidance).contains("auto_index"),
+        "the hint must name the setting that indexes a library: {:?}",
         rec.guidance
     );
 }
@@ -1005,67 +1005,11 @@ async fn index_project_aborts_when_elicit_unavailable_on_oversized_root() {
     // TODO: add confirm=true and confirm=false tests once a MockPeer exists.
 }
 
-#[tokio::test]
-async fn index_action_unknown_errors() {
-    let (_dir, ctx) = project_ctx().await;
-    let err = Index
-        .call(json!({ "action": "wat" }), &ctx)
-        .await
-        .unwrap_err();
-    assert!(
-        err.to_string().contains("unknown index action"),
-        "expected unknown action error, got: {err}"
-    );
-}
-
-#[tokio::test]
-async fn index_action_missing_errors() {
-    let (_dir, ctx) = project_ctx().await;
-    let err = Index.call(json!({}), &ctx).await.unwrap_err();
-    assert!(
-        err.to_string().contains("index requires 'action'"),
-        "expected missing action error, got: {err}"
-    );
-}
-
-#[test]
-fn index_is_write_depends_on_action() {
-    assert!(Index.is_write(&json!({ "action": "build" })));
-    assert!(!Index.is_write(&json!({ "action": "status" })));
-    assert!(!Index.is_write(&json!({})));
-}
-
 #[test]
 fn already_running_elsewhere_response_names_the_holder_pid() {
     let v = already_running_elsewhere_response(Some(4242));
     assert_eq!(v["status"], "already_running_elsewhere");
     assert_eq!(v["holder_pid"], 4242);
-}
-
-/// `cancel` finds only the build this server started. When another process holds the index
-/// lock, the old answer was "no_active_sync", which reads as "nothing is running" while
-/// `status` reports `running_elsewhere`. Albert's finding A-004.
-#[test]
-fn cancel_without_a_handle_reports_a_build_another_process_holds() {
-    let v = super::index::cancel_answer_without_a_handle(Some(Some(4242)));
-    assert_eq!(v["status"], "running_elsewhere");
-    assert_eq!(v["holder_pid"], 4242);
-    let hint = v["hint"].as_str().unwrap();
-    assert!(hint.contains("4242"), "the hint must name the pid: {hint}");
-    assert!(hint.contains("cannot cancel"), "got: {hint}");
-}
-
-#[test]
-fn cancel_without_a_handle_and_without_a_lock_still_says_no_active_sync() {
-    let v = super::index::cancel_answer_without_a_handle(None);
-    assert_eq!(v["status"], "no_active_sync");
-}
-
-#[test]
-fn cancel_names_a_holder_whose_pid_is_unknown() {
-    let v = super::index::cancel_answer_without_a_handle(Some(None));
-    assert_eq!(v["status"], "running_elsewhere");
-    assert!(v["holder_pid"].is_null());
 }
 
 #[test]

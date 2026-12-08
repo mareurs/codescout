@@ -402,8 +402,8 @@ is added to `workspace(action: libraries)`.
 - Supply `col` (1-indexed) when known for LSP-native targeting. Fall back to
   `identifier` to locate by name on the line; prefer `col` to avoid
   identifier-mismatch errors.
-- When the definition is in an external library, run
-  `index(action: build, scope: "lib:<name>")` to enable `search_by_description` across it.
+- When the definition is in an external library, set
+  `auto_index = true` under `[libraries]` in `.codescout/project.toml` to enable `search_by_description` across it.
 - For hover, if `content` is null, the language server has no information at
   that position — try adjusting `line`/`col` or supplying `identifier`.
 

@@ -129,54 +129,6 @@ fn native_context_ambient_env() -> String {
         .collect::<Vec<_>>()
         .join("|")
 }
-/// The wire for the repo-name dialog: a project with a `project.toml` and no `repo.toml`, and a
-/// client that answers every `elicitation/create` with `reply`.
-async fn name_dialog_wire(reply: Value) -> NativeContextWire {
-    let (dir, server) = crate::server::test_support::make_server_with_project_toml(Some(
-        "[project]\nname = \"t\"\n",
-    ))
-    .await;
-    let mut wire = NativeContextWire::serve("test-client", dir, server).await;
-    wire.elicit_reply = reply;
-    wire
-}
-
-#[tokio::test]
-async fn a_name_typed_in_the_dialog_is_written_to_the_repo_file() {
-    let mut wire = name_dialog_wire(json!({
-        "action":"accept", "content":{"name":"dialog-chosen"}
-    }))
-    .await;
-    let response = wire.call_tool(2, "onboarding", json!({}), json!({})).await;
-    let block = &native_context_output(&response)["repo_name"];
-    assert_eq!(wire.elicit_asked, 1, "{response}");
-    assert_eq!(block["name"], "dialog-chosen", "{response}");
-    assert_eq!(block["confirmed"], true, "{response}");
-    let file = std::fs::read_to_string(wire.dir.path().join(".codescout/repo.toml")).unwrap();
-    assert!(file.contains("dialog-chosen"), "{file}");
-}
-
-#[tokio::test]
-async fn a_declined_dialog_is_remembered_and_not_asked_again() {
-    let mut wire = name_dialog_wire(json!({"action":"decline"})).await;
-    let first = wire.call_tool(2, "onboarding", json!({}), json!({})).await;
-    let block = &native_context_output(&first)["repo_name"];
-    assert_eq!(wire.elicit_asked, 1, "{first}");
-    assert_eq!(block["declined"], true, "{first}");
-    assert_eq!(block["remembered"], true, "{first}");
-    assert!(!wire.dir.path().join(".codescout/repo.toml").exists());
-    let second = wire.call_tool(3, "onboarding", json!({}), json!({})).await;
-    assert_eq!(wire.elicit_asked, 1, "the decline is a decision: {second}");
-    // The second call answers with the one-line status, then the repo-name block.
-    let text = second["result"]["content"][0]["text"].as_str().unwrap();
-    let line = text
-        .lines()
-        .find_map(|l| l.strip_prefix("repo_name: "))
-        .unwrap_or_else(|| panic!("no repo_name line: {second}"));
-    let block: Value = serde_json::from_str(line).unwrap();
-    assert_eq!(block["declined"], true, "{second}");
-}
-
 #[tokio::test]
 async fn native_context_wire_keeps_root_and_child_distinct() {
     let mut wire = NativeContextWire::new("codex-mcp-client").await;

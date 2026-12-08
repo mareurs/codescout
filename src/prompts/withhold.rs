@@ -374,17 +374,17 @@ mod tests {
 
     #[test]
     fn withhold_hint_text_keeps_explanation_and_drops_withheld_directive() {
-        let hint = "No chunks are indexed under project id `agno`, and no project of this \
-                    workspace holds any, so nothing could match. Run index(action=\"build\").";
+        let hint = "No notes are stored under project id `agno`, and no project of this \
+                    workspace holds any, so nothing could match. Run memory(action=\"list\").";
         assert_eq!(
-            withhold_hint_text(hint, &w(&["index"])),
-            "No chunks are indexed under project id `agno`, and no project of this \
+            withhold_hint_text(hint, &w(&["memory"])),
+            "No notes are stored under project id `agno`, and no project of this \
              workspace holds any, so nothing could match."
         );
         assert_eq!(
             withhold_hint_text(
-                "Run index(action=\"build\") here to index them.",
-                &w(&["index"])
+                "Run memory(action=\"list\") here to see them.",
+                &w(&["memory"])
             ),
             ""
         );
@@ -392,19 +392,19 @@ mod tests {
 
     #[test]
     fn withhold_compact_state_lines_cuts_only_state_lines_and_keeps_result_rows() {
-        let text = "0 results\n\n  Hint: No chunks indexed. Run index(action=\"build\").\n";
+        let text = "0 results\n\n  Hint: No notes stored. Run memory(action=\"list\").\n";
         assert_eq!(
-            withhold_compact_state_lines(text, &w(&["index"])),
-            "0 results\n\n  Hint: No chunks indexed.\n"
+            withhold_compact_state_lines(text, &w(&["memory"])),
+            "0 results\n\n  Hint: No notes stored.\n"
         );
-        let emptied = "0 results\n\n  Hint: Run index(action=\"build\").";
+        let emptied = "0 results\n\n  Hint: Run memory(action=\"list\").";
         assert_eq!(
-            withhold_compact_state_lines(emptied, &w(&["index"])),
+            withhold_compact_state_lines(emptied, &w(&["memory"])),
             "0 results"
         );
-        let with_code = "1 result\n  src/index.rs:10  fn index() {}";
+        let with_code = "1 result\n  src/memory.rs:10  fn memory() {}";
         assert_eq!(
-            withhold_compact_state_lines(with_code, &w(&["index"])),
+            withhold_compact_state_lines(with_code, &w(&["memory"])),
             with_code
         );
     }

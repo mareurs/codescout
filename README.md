@@ -50,7 +50,7 @@ Register as an MCP server in `~/.claude/settings.json`:
 }
 ```
 
-> **Onboarding is essential.** Run `onboarding()` once per project on first
+> **Onboarding is essential.** Run `codescout onboard` once per project on first
 > connect — it discovers languages, reads key files, and generates a
 > project-specific system prompt and memory files. Without it, the agent
 > navigates blind.

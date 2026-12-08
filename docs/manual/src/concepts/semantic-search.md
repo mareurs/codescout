@@ -12,7 +12,7 @@ search when you know the concept.
 
 Three steps happen when you call `search_by_description`:
 
-**1. Chunking** — The first time `index(action: build)` runs, every source file is split
+**1. Chunking** — The first time `codescout index` runs, every source file is split
 into chunks whose size is derived from the configured model's context window
 (roughly `max_tokens × 3 chars/token` at 85 % utilisation). Splits follow
 language structure: each top-level function, method, or class becomes its own
@@ -35,7 +35,7 @@ The vectors are stored in `.codescout/embeddings.db`.
 stored chunk using cosine similarity. The closest chunks are returned, ranked by
 score.
 
-The index is incremental. On subsequent `index(action: build)` calls, only files that
+The index is incremental. On subsequent `codescout index` calls, only files that
 changed since the last run are re-embedded — detected via git diff, then file
 mtime, then SHA-256 as a fallback chain.
 
@@ -69,28 +69,28 @@ and scans all stored vectors). Prefer symbol tools when you know the name.
 
 ## Index Lifecycle
 
-Build the index once before first use:
+Build the index once before first use, with a shell command (through `run_command`):
 
-```json
-{ "tool": "index", "arguments": { "action": "build" } }
+```sh
+codescout index
 ```
 
 Check its health:
 
-```json
-{ "tool": "index", "arguments": { "action": "status" } }
+```sh
+codescout index --status
 ```
 
 The index is stored in `.codescout/embeddings.db` and excluded from version
 control by default. Each team member builds their own local copy.
 
-**Coverage:** `index(action="status")` reports what the store HOLDS — file and
+**Coverage:** `codescout index --status` reports what the store HOLDS — file and
 chunk counts, `integrity`, and a `git_sync` block naming how many commits the
 index is behind HEAD. That is not proof it holds everything eligible, so for
-coverage against the indexer's own walk use `index(action="verify")`:
+coverage against the indexer's own walk use `codescout index --verify`:
 
-```json
-{ "tool": "index", "arguments": { "action": "verify" } }
+```sh
+codescout index --verify
 ```
 
 Switching embedding models invalidates the entire index — all chunks must be
@@ -104,4 +104,4 @@ for model selection guidance.
 - [Embedding Backends](../configuration/embedding-backends.md) — all supported
   backends and model selection guidance
 - [Semantic Search Tools](../tools/semantic-search.md) — full reference for
-  `search_by_description`, `index(action: build)`, and `workspace(action: status)`
+  `search_by_description`, `codescout index`, and `workspace(action: status)`

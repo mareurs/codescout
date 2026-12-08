@@ -64,4 +64,4 @@ Alongside the rename, the tool API was tidied up:
 - **9 tools renamed** for consistency — plural `list_*` for enumeration, `find_*` for search,
   `search_*` for text/semantic. Full mapping in the [CHANGELOG](../../../CHANGELOG.md).
 - **3 tools consolidated** — `insert_before_symbol` and `insert_after_symbol` merged into
-  `insert_code(position: "before"|"after")`. `is_onboarded` folded into `onboarding(force: true)`.
+  `insert_code(position: "before"|"after")`. `is_onboarded` folded into `onboarding` with `force: true`.

@@ -16,17 +16,17 @@ Yes, on `experiments`. Without a delta index, `search_by_description` from the
 worktree searches the main checkout's index and leaves out the files the
 worktree changed and the files main changed since its index commit. The response carries an `approximate_note` that names how
 many files it left out. To search those files as well, run
-`index(action="build")` inside the worktree. Nothing triggers that call for
+`codescout index` inside the worktree. Nothing triggers that call for
 you — there is no hook or auto-index path that notices you switched into a
 worktree and builds the delta on your behalf.
 
 ```
 workspace(action="activate", path="/repo/.worktrees/feat")
-index(action="build")
+codescout index
 search_by_description(query="...")
 ```
 
-Re-run `index(action="build")` after editing files in the worktree, the same
+Re-run `codescout index` after editing files in the worktree, the same
 way you would in a normal checkout — it only re-embeds what changed.
 
 ## Why content hash, not git diff
@@ -46,7 +46,7 @@ point-in-time ref.
 
 ## The delta index
 
-`index(action="build")` is the only thing that ever writes a worktree delta
+`codescout index` is the only thing that ever writes a worktree delta
 (`sync_worktree` in `src/retrieval/sync.rs`) — `search_by_description` only reads.
 It reuses main's vectors for byte-identical files and embeds only the files
 `dirty_paths` marked dirty, storing them under a delta project id built as
@@ -104,7 +104,7 @@ fields — none of them is an error, and the query still ran:
 
 - **`drift_note`** — main's own index was rebuilt *after* this worktree's
   delta, so unchanged-file results may reflect main's newer content. Re-run
-  `index(action="build")` in the worktree to refresh. Also covers a subtler
+  `codescout index` in the worktree to refresh. Also covers a subtler
   case: a worktree sync that failed part-way can leave stale delta chunks
   for a file you have since reverted to match main. That path is no longer
   in `dirty_paths`, so main serves it — correctly — while the delta's
@@ -117,7 +117,7 @@ fields — none of them is an error, and the query still ran:
   recorded, an inconsistent state that should never happen in a healthy
   worktree (a delta only exists because something was dirty). Main was
   queried with no exclusions and may be serving stale chunks. Re-run
-  `index(action="build")` in the worktree to repair the record.
+  `codescout index` in the worktree to repair the record.
 - **`main_never_indexed_note`** — main itself has no indexed chunks at all,
   so every result comes only from the worktree's own delta. Main is not
   queried at all in this state: it could only return an empty page, and
@@ -130,9 +130,9 @@ list every result carries.
 
 ## What this does not cover yet
 
-- **No automatic trigger.** Nothing runs `index(action="build")` for you on
+- **No automatic trigger.** Nothing runs `codescout index` for you on
   entering a worktree — see *Can I use this today?* above.
-- **Read-only from `search_by_description`.** Only `index` produces a delta —
+- **Read-only from `search_by_description`.** Only `codescout index` produces a delta —
   calling `search_by_description` never writes one, even implicitly.
 - **The no-delta answer is approximate.** The changed set comes from git,
   compared with the commit main's index was built from. If main's index came

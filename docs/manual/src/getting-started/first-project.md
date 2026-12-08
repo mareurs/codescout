@@ -33,12 +33,12 @@ You can check the generated configuration at any time with the `workspace` tool:
 
 ## Running Onboarding
 
-For a project you have not explored before, run `onboarding` first. It performs a structured
+For a project you have not explored before, run `codescout onboard` first (through `run_command`). It performs a structured
 discovery pass: reads directory structure, detects languages and frameworks, and writes a set of
 memory entries so future sessions start with context already in place.
 
-```json
-{ "name": "onboarding", "arguments": {} }
+```sh
+codescout onboard
 ```
 
 Onboarding takes 10–30 seconds depending on project size. During the run it probes your hardware
@@ -47,11 +47,11 @@ recommendation or pick an alternative — the chosen model is written into `.cod
 before indexing begins.
 
 It produces a summary of what it found and tells you how many memory entries it wrote. Subsequent
-sessions skip the heavy discovery work because the memories are already there — call `onboarding`
-again (with default arguments) to retrieve existing memories without re-running discovery:
+sessions skip the heavy discovery work because the memories are already there — run
+`codescout onboard` again to retrieve the existing memories without re-running discovery:
 
-```json
-{ "name": "onboarding", "arguments": {} }
+```sh
+codescout onboard
 ```
 
 
@@ -60,8 +60,8 @@ again (with default arguments) to retrieve existing memories without re-running 
 Semantic search requires an embedding index. Build it once, then keep it up to date as the
 codebase changes:
 
-```json
-{ "name": "index", "arguments": { "action": "build" } }
+```sh
+codescout index
 ```
 
 Indexing chunks every source file, embeds each chunk, and stores the vectors in
@@ -175,7 +175,7 @@ relevant; results below 0.5 are often tangential.
 A practical sequence for exploring an unfamiliar codebase:
 
 1. `onboarding` — discover and remember the project structure.
-2. `index(action: build)` — build the semantic search index.
+2. `codescout index` — build the semantic search index.
 3. `tree` on the root and key subdirectories — build a mental map.
 4. `symbols("src/")` — see what is defined at the top level.
 5. `semantic_search("entry point")` or `symbols("main")` — find where execution starts.
