@@ -138,8 +138,8 @@ land — it cannot unlock credential paths. Each entry must be an absolute path:
 an empty or relative entry is refused when the project config loads (a leading `~`
 is not expanded).
 
-**A single file directly in your home, such as `~/.bashrc` or `~/.vimrc`.** `approve_write`
-cannot make such a file writable: every directory that contains it is refused as too broad,
+**A single file directly in your home, such as `~/.bashrc` or `~/.vimrc`.** No `@ack_*` handle
+can make such a file writable: every directory that contains it is refused as too broad,
 because a root over your home would admit every file in it. List the file's absolute path
 instead, which admits that file and nothing next to it:
 

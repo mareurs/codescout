@@ -52,7 +52,6 @@ onboarding 13
 call_graph 11
 index.verify 11
 workspace.list_projects 11
-approve_write 8
 artifact_event.list 8
 artifact 7
 artifact.graph 4

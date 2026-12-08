@@ -170,9 +170,31 @@ async fn project_ctx() -> (tempfile::TempDir, ToolContext) {
     )
 }
 
-// ── the approve -> create -> write flow, against a decoy HOME ───────────────────────────────
+// ── the ack -> replay -> write flow, against a decoy HOME ───────────────────────────────
 
-/// Drives the REAL tools (`approve_write`, `create_file`, `edit_file`) over a project that lives
+/// Replays the `@ack_*` handle in `attempt`, when the attempt minted one, with the tool that
+/// minted it. Returns what the replay answered, for a failure message.
+#[cfg(unix)]
+async fn replay_if_minted(
+    ctx: &ToolContext,
+    attempt: &anyhow::Result<serde_json::Value>,
+) -> Option<String> {
+    let handle = attempt
+        .as_ref()
+        .ok()?
+        .get("pending_ack")?
+        .as_str()?
+        .to_string();
+    let tool = ctx.output_buffer.get_pending_write(&handle)?.tool_name;
+    let replayed = match tool.as_str() {
+        "create_file" => CreateFile.call(json!({ "path": handle }), ctx).await,
+        "edit_file" => EditFile.call(json!({ "path": handle }), ctx).await,
+        _ => return None,
+    };
+    Some(format!("{replayed:?}"))
+}
+
+/// Drives the REAL tools (`create_file`, `edit_file`) over a project that lives
 /// inside a decoy `$HOME`, in a child process whose `HOME` is that decoy (`platform::test_child`),
 /// and returns what happened to the decoy `~/.bashrc`. `steps` runs with the context, the project
 /// root and the decoy home.
@@ -227,15 +249,18 @@ fn flow_in_decoy_home(
 
 #[cfg(unix)]
 #[test]
-fn approve_with_an_unresolved_dotdot_cannot_open_the_home_to_writes() {
+fn an_ack_replay_with_an_unresolved_dotdot_cannot_open_the_home_to_writes() {
     flow_in_decoy_home(
-        "approve_with_an_unresolved_dotdot_cannot_open_the_home_to_writes",
+        "an_ack_replay_with_an_unresolved_dotdot_cannot_open_the_home_to_writes",
         |ctx, _proj, home| {
             Box::pin(async move {
-                use crate::tools::approve_write::ApproveWrite;
-                // Step 1: `zz` does not exist, so `zz/../../..` is not (yet) the home's parent.
-                let approved = ApproveWrite
-                    .call(json!({ "path": "zz/../../.." }), ctx)
+                // Step 1: `zz` does not exist, so `zz/../../../probe.txt` is not (yet) a file in
+                // the home. Whatever handle this mints is replayed after step 2.
+                let minted = CreateFile
+                    .call(
+                        json!({ "path": "zz/../../../probe.txt", "content": "p\n" }),
+                        ctx,
+                    )
                     .await;
                 // Step 2: create `zz`, as an ordinary in-project write does.
                 let created = CreateFile
@@ -245,6 +270,7 @@ fn approve_with_an_unresolved_dotdot_cannot_open_the_home_to_writes() {
                     created.is_ok(),
                     "fixture: an in-project create works: {created:?}"
                 );
+                let replayed = replay_if_minted(ctx, &minted).await;
                 // Step 3: write the decoy `~/.bashrc`.
                 let bashrc = home.join(".bashrc");
                 let edit = EditFile
@@ -260,8 +286,12 @@ fn approve_with_an_unresolved_dotdot_cannot_open_the_home_to_writes() {
                 let after = std::fs::read_to_string(&bashrc).unwrap();
                 assert_eq!(
                 after, "# decoy bashrc\n",
-                "the decoy ~/.bashrc was written. approve_write -> {approved:?}; edit_file -> {edit:?}"
+                "the decoy ~/.bashrc was written. create_file -> {minted:?}; replay -> {replayed:?}; edit_file -> {edit:?}"
             );
+                assert!(
+                    !home.join("probe.txt").exists(),
+                    "a file was created directly in the home. create_file -> {minted:?}; replay -> {replayed:?}"
+                );
             })
         },
     );
@@ -269,21 +299,14 @@ fn approve_with_an_unresolved_dotdot_cannot_open_the_home_to_writes() {
 
 #[cfg(unix)]
 #[test]
-fn approving_a_file_directly_in_the_home_cannot_make_it_writable() {
+fn a_file_directly_in_the_home_cannot_be_made_writable_by_an_ack_replay() {
     flow_in_decoy_home(
-        "approving_a_file_directly_in_the_home_cannot_make_it_writable",
+        "a_file_directly_in_the_home_cannot_be_made_writable_by_an_ack_replay",
         |ctx, _proj, home| {
             Box::pin(async move {
-                use crate::tools::approve_write::ApproveWrite;
                 let bashrc = home.join(".bashrc");
                 let newrc = home.join(".newrc");
                 // An existing file, and a name that does not exist yet: both are files directly in the home.
-                let a = ApproveWrite
-                    .call(json!({ "path": bashrc.to_str().unwrap() }), ctx)
-                    .await;
-                let b = ApproveWrite
-                    .call(json!({ "path": newrc.to_str().unwrap() }), ctx)
-                    .await;
                 let edit = EditFile
                     .call(
                         json!({
@@ -300,14 +323,16 @@ fn approving_a_file_directly_in_the_home_cannot_make_it_writable() {
                         ctx,
                     )
                     .await;
+                let a = replay_if_minted(ctx, &edit).await;
+                let b = replay_if_minted(ctx, &create).await;
                 assert_eq!(
                     std::fs::read_to_string(&bashrc).unwrap(),
                     "# decoy bashrc\n",
-                    "~/.bashrc was written. approve(file) -> {a:?}; edit_file -> {edit:?}"
+                    "~/.bashrc was written. edit_file -> {edit:?}; replay -> {a:?}"
                 );
                 assert!(
                     !newrc.exists(),
-                    "~/.newrc was created. approve(name) -> {b:?}; create_file -> {create:?}"
+                    "~/.newrc was created. create_file -> {create:?}; replay -> {b:?}"
                 );
             })
         },
@@ -316,9 +341,9 @@ fn approving_a_file_directly_in_the_home_cannot_make_it_writable() {
 
 #[cfg(unix)]
 #[test]
-fn the_ack_path_says_what_is_true_for_a_file_in_a_directory_approve_write_refuses() {
+fn the_ack_path_says_what_is_true_for_a_file_in_a_directory_no_handle_can_approve() {
     flow_in_decoy_home(
-        "the_ack_path_says_what_is_true_for_a_file_in_a_directory_approve_write_refuses",
+        "the_ack_path_says_what_is_true_for_a_file_in_a_directory_no_handle_can_approve",
         |ctx, _proj, home| {
             Box::pin(async move {
                 // create_file, edit_file and edit_markdown reach the write gate through

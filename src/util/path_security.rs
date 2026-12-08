@@ -28,12 +28,12 @@
 //! # Agent Safety
 //!
 //! Violations return a hard [`anyhow::Error`] carrying a corrective message
-//! (e.g. "outside the project root. Call approve_write(…)"). The MCP layer
+//! (e.g. "outside the project root … re-run the call with that handle as path"). The MCP layer
 //! surfaces this as `isError: true` — a path/security-boundary violation is a
 //! **fatal** tool error. This is a deliberate exception to the general
 //! "input-driven failure → RecoverableError" convention. A boundary breach
 //! fails loudly and can interrupt sibling parallel calls. The hard-fail behavior is
-//! pinned by `validate_write_path_still_bails_outside_with_unchanged_message`.
+//! pinned by `validate_write_path_still_bails_outside_naming_the_ack_handle`.
 
 use anyhow::{bail, Result};
 use regex::Regex;
@@ -676,7 +676,7 @@ fn canonical_temp_write_root(temp_dir: &Path) -> Option<PathBuf> {
 /// so it admits nothing under ANY home: `~/.bashrc` is for another root to decide, never for a
 /// temp dir that merely sits above it. A temp root BELOW the home (the usual case,
 /// `~/.cache/tmp`) is unaffected. The exclusion lives here, not as a refusal of the root, because
-/// refusing the root made `approve_write`'s own suggestion (the temp dir's parent) undo the
+/// refusing the root made an approval of the temp dir's parent undo the
 /// refusal and broke sandboxes whose `HOME` lives under `TMPDIR`.
 fn temp_root_admits(root: &Path, canonical_homes: &[PathBuf], resolved: &Path) -> bool {
     resolved.starts_with(root)
@@ -778,11 +778,11 @@ fn classify_write_path_in(
     {
         // Says what will NOT work, deliberately. This message shares the
         // `write_scope_denied` family with the approvable case above, so a reader who has
-        // learned "write denied → call approve_write" would otherwise spend a call
+        // learned "write denied → re-run with the @ack_* handle" would otherwise spend a call
         // discovering that the hard denials cannot be approved.
         return WritePathDecision::Denied(format!(
             "write denied: '{}' contains '..' that could not be resolved. \
-             approve_write cannot grant this — the path itself is rejected, not its \
+             No @ack_* handle can grant this — the path itself is rejected, not its \
              location; pass a path with no unresolved '..' segments.",
             raw
         ));
@@ -798,7 +798,7 @@ fn classify_write_path_in(
         Ok(landing) => landing,
         Err(why) => {
             return WritePathDecision::Denied(format!(
-                "write denied: '{}' is a symbolic link {}. approve_write cannot grant this — \
+                "write denied: '{}' is a symbolic link {}. No @ack_* handle can grant this — \
                  where a write would land cannot be established; point the link at a regular \
                  file or write to a path that is not a link.",
                 raw, why
@@ -810,7 +810,7 @@ fn classify_write_path_in(
     if has_parent_dir(&landing) {
         return WritePathDecision::Denied(format!(
             "write denied: '{}' is a symbolic link whose target contains '..' that could not be \
-             resolved. approve_write cannot grant this — the link's target is rejected, not its \
+             resolved. No @ack_* handle can grant this — the link's target is rejected, not its \
              location; point the link at a path with no unresolved '..' segments.",
             raw
         ));
@@ -830,7 +830,7 @@ fn classify_write_path_in(
     denied.extend(denied_paths_with(&env.homes, canonicalize_write_target));
     if is_denied(&resolved, &denied) {
         return WritePathDecision::Denied(format!(
-            "write denied: '{}' is in a protected location. approve_write cannot grant \
+            "write denied: '{}' is in a protected location. No @ack_* handle can grant \
              this — the deny-list is checked first and holds even inside an approved \
              directory.",
             raw
@@ -839,7 +839,7 @@ fn classify_write_path_in(
     if is_denied(&landing, &denied) {
         return WritePathDecision::Denied(format!(
             "write denied: '{}' is a symbolic link to '{}', which is in a protected location. \
-             approve_write cannot grant this — the deny-list is checked first and holds even \
+             No @ack_* handle can grant this — the deny-list is checked first and holds even \
              inside an approved directory.",
             raw,
             landing.display()
@@ -898,7 +898,7 @@ fn classify_write_path_in(
         .collect();
 
     // A session root admits what is INSIDE it, never a file named like the root itself:
-    // `approve_write(~/.newrc)` names a directory that does not exist yet, and creating a file
+    // approving `~/.newrc` names a directory that does not exist yet, and creating a file
     // with that name is not what was approved.
     let under_allowed_root = allowed.iter().any(|root| resolved.starts_with(root))
         || session_allowed
@@ -955,11 +955,8 @@ fn validate_write_path_in(
     match classify_write_path_in(raw, project_root, config, session_roots, env) {
         WritePathDecision::Allowed(p) => Ok(p),
         // The directory to approve is derivable right here — `OutsideRoot` carries
-        // `resolved` — and this arm used to match `{ .. }` and throw it away, printing a
-        // literal `'<dir>'` placeholder. Worse, `approve_write('<dir>')` is not a callable
-        // shape at all: the tool takes a NAMED `path` parameter, so an agent following the
-        // message verbatim earned a second error. `write_ack.rs` derives the same
-        // directory the same way when minting an ack handle.
+        // `resolved`. `write_ack.rs` derives the same directory the same way when minting an
+        // ack handle.
         //
         // Measured 2026-08-15: 26% of write denials are followed by retrying the same
         // denied write — the highest immediate-repeat rate in the corpus. The comparison
@@ -969,8 +966,8 @@ fn validate_write_path_in(
         // See `docs/issues/archive/2026-08-15-write-scope-denial-does-not-name-approve-write.md`.
         WritePathDecision::OutsideRoot { resolved } => {
             let dir = resolved.parent().unwrap_or(resolved.as_path());
-            // `approve_write` refuses a directory that is too broad, and a call the next step is
-            // certain to refuse is a dead end (`F8b`). So when it WOULD refuse, do not name it:
+            // An approval refuses a directory that is too broad, and a handle whose replay is
+            // certain to be refused is a dead end (`F8b`). So when it WOULD refuse, do not name it:
             // say which refusal applies and what is actually true of this file. The deny-list
             // refusal of `validate_approve_path_in` gets no branch of its own: a directory it
             // refuses lies under a deny entry, and `classify_write_path_in` checks the same
@@ -992,7 +989,7 @@ fn validate_write_path_in(
     }
 }
 
-/// Validate a path for **session approval** via the `approve_write` tool.
+/// Validate a path for **session approval**, the directory an `@ack_*` replay approves.
 ///
 /// Checks:
 /// 1. Rejects a filesystem root (`/`, `C:\`), every protected home, and every directory ABOVE
@@ -1029,11 +1026,11 @@ enum TooBroad {
     Home(PathBuf),
 }
 
-/// Whether `dir` is too broad for `approve_write` over the protected `homes`, and why. Both
+/// Whether `dir` is too broad to approve over the protected `homes`, and why. Both
 /// sides are compared in canonical form (`canonicalize_through_existing_ancestor`): a directory
 /// or a home that does not exist yet, behind a symlinked ancestor, is still seen where it really
 /// is. The single source of the rule for `validate_approve_path_in` and for the denial text of
-/// `validate_write_path_in`, so the call a denial names is never one the approval refuses.
+/// `validate_write_path_in`, so the handle a denial names is never one the approval refuses.
 fn too_broad(dir: &Path, homes: &[PathBuf]) -> Option<TooBroad> {
     let broad = canonicalize_through_existing_ancestor(dir);
     // `parent().is_none()` is "is a filesystem root" on every platform (`/`, `C:\`), and also
@@ -1052,7 +1049,7 @@ fn too_broad(dir: &Path, homes: &[PathBuf]) -> Option<TooBroad> {
         .map(TooBroad::Home)
 }
 
-/// The denial for a write whose directory `approve_write` would refuse as too broad: it says why,
+/// The denial for a write whose directory an approval would refuse as too broad: it says why,
 /// and what is true of THIS file. A file directly in such a directory cannot be made writable by
 /// any approval (every directory that contains it is refused too), so "write into a subdirectory"
 /// is not an option for it; only a file inside a subdirectory can be approved.
@@ -1060,19 +1057,19 @@ fn too_broad_write_denial(raw: &str, dir: &Path, why: &TooBroad) -> String {
     let denial = match why {
         TooBroad::FilesystemRoot => format!(
             "write denied: '{raw}' is directly in the filesystem root, outside the project root. \
-             approve_write refuses a filesystem root as too broad, so no approval can make this \
+             A filesystem root is too broad to approve, so no @ack_* handle can make this \
              write possible; only a file inside a subdirectory of it can be approved."
         ),
         TooBroad::Home(home) if canonicalize_through_existing_ancestor(dir) == *home => format!(
             "write denied: '{raw}' is directly in the home directory '{}', outside the project \
-             root. approve_write refuses a home directory as too broad, so no approval can make \
+             root. A home directory is too broad to approve, so no @ack_* handle can make \
              this write possible; only a file inside a subdirectory of the home can be approved.",
             home.display()
         ),
         TooBroad::Home(home) => format!(
             "write denied: '{raw}' is directly in '{}', which contains the home directory '{}', \
-             outside the project root. approve_write refuses any directory that contains a home, \
-             so no approval can make this write possible; only a file inside a subdirectory of \
+             outside the project root. A directory that contains a home is too broad to approve, \
+             so no @ack_* handle can make this write possible; only a file inside a subdirectory of \
              '{}' that does not contain the home can be approved.",
             dir.display(),
             home.display(),
@@ -1090,10 +1087,10 @@ fn too_broad_write_denial(raw: &str, dir: &Path, why: &TooBroad) -> String {
     )
 }
 
-/// The denial for a write to `raw` whose directory `dir` `approve_write` would refuse as too broad
+/// The denial for a write to `raw` whose directory `dir` an approval would refuse as too broad
 /// (a filesystem root, a protected home, or a directory above one), or `None` when the directory
 /// is not too broad. Over the ambient protected homes: the one place every write path that mints
-/// or names an `approve_write` call (`validate_write_path`, and `resolve_write_or_capture`, the
+/// or names an `@ack_*` handle (`validate_write_path`, and `resolve_write_or_capture`, the
 /// ack path of `create_file`, `edit_file` and `edit_markdown`) asks before it does.
 pub fn too_broad_directory_denial(raw: &str, dir: &Path) -> Option<String> {
     too_broad_directory_denial_in(raw, dir, &protected_homes())
@@ -1125,7 +1122,7 @@ fn validate_approve_path_in(raw: &str, project_root: &Path, homes: &[PathBuf]) -
     // created, and the stored root is re-resolved on every call. Refuse it by name.
     if has_parent_dir(&resolved) {
         bail!(
-            "approve_write: '{}' contains '..' that could not be resolved (a directory in it does \
+            "write approval: '{}' contains '..' that could not be resolved (a directory in it does \
              not exist yet); pass a path with no unresolved '..' segments",
             raw
         );
@@ -1134,7 +1131,7 @@ fn validate_approve_path_in(raw: &str, project_root: &Path, homes: &[PathBuf]) -
     // file itself a root.
     if resolved.exists() && !resolved.is_dir() {
         bail!(
-            "approve_write: '{}' is not a directory; approve the directory to write into",
+            "write approval: '{}' is not a directory; the approval is of the directory to write into",
             resolved.display()
         );
     }
@@ -1142,11 +1139,11 @@ fn validate_approve_path_in(raw: &str, project_root: &Path, homes: &[PathBuf]) -
     // Breadth guard (`too_broad`): a filesystem root, a protected home, or a directory above one.
     match too_broad(&resolved, homes) {
         Some(TooBroad::FilesystemRoot) => bail!(
-            "approve_write: '{}' is too broad — specify a subdirectory",
+            "write approval: '{}' is too broad — specify a subdirectory",
             resolved.display()
         ),
         Some(TooBroad::Home(home)) => bail!(
-            "approve_write: '{}' is too broad — it is, or contains, the home directory '{}'. \
+            "write approval: '{}' is too broad — it is, or contains, the home directory '{}'. \
              Approve a subdirectory that does not contain it.",
             resolved.display(),
             home.display()
@@ -1158,7 +1155,7 @@ fn validate_approve_path_in(raw: &str, project_root: &Path, homes: &[PathBuf]) -
     let denied = denied_paths_with(homes, best_effort_canonicalize);
     if is_denied(&resolved, &denied) {
         bail!(
-            "approve_write: '{}' is in a protected location and cannot be approved",
+            "write approval: '{}' is in a protected location and cannot be approved",
             resolved.display()
         );
     }
@@ -4166,11 +4163,10 @@ mod tests {
     }
 
     /// The write gate must cover every tool the dispatcher calls a write — not
-    /// the five it was given a name for in 2026-03.
+    /// the few it was given a name for in 2026-03.
     ///
     /// **What makes this fail:** reverting the `is_write` parameter and going back
-    /// to matching on `"approve_write" | "create_file" | "edit_file" | "edit_code"
-    /// | "library"`. Each tool below is `Tool::is_write(input) == true` — `doc` and
+    /// to matching on `"create_file" | "edit_file" | "edit_code" | "library"`. Each tool below is `Tool::is_write(input) == true` — `doc` and
     /// `librarian` via `LibrarianAdapter::is_write` (reads are the closed set),
     /// `memory` on its mutating actions, `onboarding` unconditionally — so each
     /// already acquires the cross-process write lock, and each wrote through a
@@ -4602,15 +4598,15 @@ mod tests {
     }
 
     #[test]
-    fn file_write_enabled_disabled_blocks_approve_write() {
+    fn file_write_enabled_disabled_blocks_create_file() {
         let config = PathSecurityConfig {
             file_write_enabled: false,
             ..PathSecurityConfig::default()
         };
-        let err = check_tool_access("approve_write", true, &config).unwrap_err();
+        let err = check_tool_access("create_file", true, &config).unwrap_err();
         assert!(
             err.to_string().contains("disabled"),
-            "should block approve_write when writes disabled: {err}"
+            "should block create_file when writes disabled: {err}"
         );
     }
 
@@ -6726,7 +6722,7 @@ mod tests {
         let dir = tempdir().unwrap();
         // Use /var — outside both the project root and /tmp, so the boundary check
         // fires and the error message must name the @ack_* handle.
-        let target = "/var/outside_ce_test_approve_write_hint.rs";
+        let target = "/var/outside_ce_test_ack_handle_hint.rs";
         let result = validate_write_path(
             target,
             dir.path(),
@@ -6854,7 +6850,7 @@ mod tests {
         assert!(result.unwrap_err().to_string().contains("too broad"));
     }
 
-    /// `approve_write("/home")` used to be accepted (`F8a` in
+    /// Approving `/home` used to be accepted (`F8a` in
     /// `docs/issues/archive/2026-10-17-a-write-directly-in-home-has-no-working-approve-write-remedy.md`):
     /// only `/` and `$HOME` itself were refused, so a directory CONTAINING the home passed, and a
     /// session root over it admitted `~/.bashrc` and every other non-denied file in the home.
@@ -7002,7 +6998,7 @@ mod tests {
 
     // ── review follow-up: `..` through a directory that does not exist yet, files as roots ───────
     //
-    // `approve_write("zz/../../..")` was accepted while `zz` did not exist: `best_effort_canonicalize`
+    // Approving `zz/../../..` was accepted while `zz` did not exist: `best_effort_canonicalize`
     // keeps a literal `..` when a component is missing, and `too_broad` compares components, so the
     // spelling never looked like an ancestor of the home. The stored session root was re-resolved
     // on every call, so once `zz` existed it collapsed to the home itself
@@ -7137,7 +7133,7 @@ mod tests {
 
     #[test]
     fn a_session_root_never_admits_a_file_that_is_the_root_itself() {
-        // `approve_write(~/.newrc)` takes a directory that does not exist yet; creating a FILE of that
+        // An approval of `~/.newrc` takes a directory that does not exist yet; creating a FILE of that
         // name is not what was approved, and `~/.newrc` is a file directly in the home.
         let scratch = tempdir().unwrap();
         let base = canonical_base(scratch.path());
@@ -9501,21 +9497,21 @@ EOF"#;
         );
     }
 
-    /// A file directly in a directory `approve_write` refuses (`/`, a home, a directory above a
-    /// home) used to be answered with "Call approve_write(path=<that directory>) first", a call
-    /// certain to be refused as too broad: a dead end (`F8b`), found for hosts whose `$HOME` is
-    /// their temp dir. The denial must not name that call, and must say what is true instead.
+    /// A file directly in a directory that cannot be approved (`/`, a home, a directory above a
+    /// home) must not be answered with an `@ack_*` handle to replay, a replay certain to be
+    /// refused as too broad: a dead end (`F8b`), found for hosts whose `$HOME` is their temp
+    /// dir. The denial must not name a handle, and must say what is true instead.
     #[test]
     #[serial_test::serial]
-    fn a_denial_does_not_name_an_approve_write_call_that_is_certain_to_be_refused() {
+    fn a_denial_does_not_name_a_handle_whose_replay_is_certain_to_be_refused() {
         let tmp = tempdir().unwrap();
         let msg = validate_write_path("/ce_probe_x.rs", tmp.path(), &default_config(), &[])
             .expect_err("a path outside the project root must be denied")
             .to_string();
 
         assert!(
-            !msg.contains("approve_write(path="),
-            "that call is refused for `/`: {msg}"
+            !msg.contains("re-run the call with that handle"),
+            "no handle is minted for `/`: {msg}"
         );
         assert!(
             msg.contains("filesystem root") && msg.contains("subdirectory"),
@@ -9525,11 +9521,11 @@ EOF"#;
 
     /// What is true for each refused case, with injected homes: a file directly in the filesystem
     /// root, in a protected home, or in a directory above one cannot be approved at all, and the
-    /// denial must say so instead of naming `approve_write` or telling the reader to "write into a
+    /// denial must say so instead of naming a handle or telling the reader to "write into a
     /// subdirectory of it" (wrong for `~/.bashrc`, which IS the file). A file in a subdirectory
-    /// that approve_write accepts still gets the callable `approve_write(path=...)`.
+    /// that an approval accepts still gets the `@ack_*` handle.
     #[test]
-    fn a_denial_says_what_is_true_for_each_directory_approve_write_refuses() {
+    fn a_denial_says_what_is_true_for_each_directory_an_approval_refuses() {
         let scratch = tempdir().unwrap();
         let base = canonical_base(scratch.path());
         let home = base.join("a/b/home");
@@ -9551,8 +9547,8 @@ EOF"#;
         // A file directly in the filesystem root.
         let msg = denial(Path::new("/ce_probe_x.rs"));
         assert!(
-            !msg.contains("approve_write(path="),
-            "names a refused call: {msg}"
+            !msg.contains("re-run the call with that handle"),
+            "names a handle that cannot be replayed: {msg}"
         );
         assert!(msg.contains("filesystem root"), "{msg}");
         assert!(msg.contains("only a file inside a subdirectory"), "{msg}");
@@ -9560,8 +9556,8 @@ EOF"#;
         // A file directly in the home: `~/.bashrc`.
         let msg = denial(&home.join(".bashrc"));
         assert!(
-            !msg.contains("approve_write(path="),
-            "names a refused call: {msg}"
+            !msg.contains("re-run the call with that handle"),
+            "names a handle that cannot be replayed: {msg}"
         );
         assert!(msg.contains("directly in the home directory"), "{msg}");
         assert!(
@@ -9573,8 +9569,8 @@ EOF"#;
         let above = base.join("a");
         let msg = denial(&above.join("x.txt"));
         assert!(
-            !msg.contains("approve_write(path="),
-            "names a refused call: {msg}"
+            !msg.contains("re-run the call with that handle"),
+            "names a handle that cannot be replayed: {msg}"
         );
         assert!(msg.contains("which contains the home directory"), "{msg}");
 
@@ -9638,14 +9634,14 @@ EOF"#;
             "the denial must say what to do with the handle: {msg}"
         );
         assert!(
-            !msg.contains("approve_write"),
-            "approve_write is not a tool the reader has: {msg}"
+            !msg.contains("approve_"),
+            "no approval tool is named: {msg}"
         );
     }
 
     /// The hard denials share the `write_scope_denied` family with the approvable case, so
-    /// they must say that approving will not help — otherwise a reader who has learned
-    /// "write denied → approve_write" spends a call finding out.
+    /// they must say that no handle will help — otherwise a reader who has learned
+    /// "write denied → re-run with the @ack_* handle" spends a call finding out.
     ///
     /// **Unix-only, and that is a platform semantic rather than a skip.** The fixture needs
     /// `..` to SURVIVE canonicalization, which happens only when an intermediate directory
@@ -9657,7 +9653,7 @@ EOF"#;
     #[cfg(not(windows))]
     #[test]
     #[serial_test::serial]
-    fn hard_denials_say_that_approve_write_will_not_help() {
+    fn hard_denials_say_that_no_ack_handle_will_help() {
         let tmp = tempfile::tempdir().unwrap();
         let cfg = PathSecurityConfig::default();
 
@@ -9688,7 +9684,7 @@ EOF"#;
             panic!("an unresolved '..' must be a hard Denied, not approvable; got: {decision:?}");
         };
         assert!(
-            msg.contains("approve_write cannot grant this"),
+            msg.contains("No @ack_* handle can grant this"),
             "an unapprovable denial must say so: {msg}"
         );
     }
@@ -9724,7 +9720,7 @@ EOF"#;
 
     #[test]
     #[serial_test::serial]
-    fn validate_write_path_still_bails_outside_with_unchanged_message() {
+    fn validate_write_path_still_bails_outside_naming_the_ack_handle() {
         let tmp = tempfile::tempdir().unwrap();
         let cfg = PathSecurityConfig::default();
         let err = validate_write_path("/var/ce_classify_test/x.rs", tmp.path(), &cfg, &[])
@@ -10507,7 +10503,7 @@ EOF"#;
         );
     }
 
-    /// A file directly in the home cannot be made writable by `approve_write` (every directory that
+    /// A file directly in the home cannot be made writable by an approval (every directory that
     /// contains it is refused as too broad), so the one route to it is the OPERATOR's own config: an
     /// absolute path in `security.extra_write_roots`. That route must admit exactly the file named,
     /// existing or not yet created (`~/.vimrc` on a fresh machine), and nothing next to it.
@@ -10606,7 +10602,7 @@ EOF"#;
     }
 
     /// A NEW folder directly in the home is the other thing an operator wants to create. It needs no
-    /// config: the file's directory is a subdirectory of the home, which `approve_write` accepts even
+    /// config: the file's directory is a subdirectory of the home, which an approval accepts even
     /// though the directory does not exist yet. So the write is offered an approval, not refused.
     /// (An empty folder with no file in it is not a write; `run_command` makes it.)
     #[cfg(unix)]
@@ -10721,7 +10717,7 @@ EOF"#;
                 &format!("a link to the deny list, roots {roots:?}"),
             );
             assert!(
-                matches!(&decision, WritePathDecision::Denied(m) if !m.contains("approve_write(path=")),
+                matches!(&decision, WritePathDecision::Denied(m) if !m.contains("(path=\"@ack")),
                 "a hard denial must not name an approval: {decision:?}"
             );
         }

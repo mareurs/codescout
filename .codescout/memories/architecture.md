@@ -30,7 +30,7 @@ src/
     file_summary/    — file overview / heading maps
     create_file.rs, read_file.rs, grep.rs, grep_hidden_note.rs, tree.rs, output.rs, output_buffer.rs,
     guide.rs, guide_ledger.rs, library.rs, onboarding.rs,
-    probe.rs, peer.rs, rendezvous.rs, approve_write.rs, progress.rs,
+    probe.rs, peer.rs, rendezvous.rs, progress.rs,
     section_coverage.rs, command_summary.rs, edit_repair.rs, file_group.rs,
     format.rs, session_key.rs, guide_rearm.rs, hint_probe.rs, param_probe.rs,
     invocation_context.rs, libtest_compact.rs, file_page.rs, job_record.rs, self_path.rs,

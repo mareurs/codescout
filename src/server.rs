@@ -21,7 +21,6 @@ use serde_json::Value;
 use crate::agent::Agent;
 use crate::progress;
 use crate::tools::{
-    approve_write::ApproveWrite,
     config::{Workspace, PROJECT_SCOPED},
     create_file::CreateFile,
     edit_file::EditFile,
@@ -436,7 +435,6 @@ impl CodeScoutServer {
             // Workflow tools
             Arc::new(RunCommand),
             Arc::new(Onboarding),
-            Arc::new(ApproveWrite),
             // Symbol tools (stub — require LSP)
             Arc::new(Symbols),
             Arc::new(References),
@@ -4527,7 +4525,6 @@ mod tests {
             "edit_file",
             "run_command",
             "onboarding",
-            "approve_write",
             "symbols",
             "references",
             "call_graph",
@@ -4570,13 +4567,13 @@ mod tests {
             .filter(|t| !is_librarian_tool(t.name()))
             .count();
         // `peer` is opt-in (see peer_enabled_at_runtime) and not registered by
-        // `make_server()`'s default env, so the L3 target is 18 core tools
+        // `make_server()`'s default env, so the L3 target is 17 core tools
         // regardless of platform. Was 21 until `read_markdown` was folded into
         // `read_file` (heading-addressed by default on markdown paths), then 20
         // until `edit_markdown` was folded into `edit_file` (Task 8) the same way,
         // then 19 until `library` was folded into `workspace` (`libraries`,
         // `register_library`).
-        let expected = 18;
+        let expected = 17;
         assert_eq!(
             core_count,
             expected,
@@ -5871,8 +5868,8 @@ mod tests {
     /// alias ONLY at that second layer while naming the canonical in `required`
     /// would carry this defect and red nothing here.
     ///
-    /// Tools that declare `required` and no aliases at all — `approve_write`
-    /// (`required: ["path"]`), `run_command` (`["command"]`), `semantic_search`
+    /// Tools that declare `required` and no aliases at all — `run_command`
+    /// (`["command"]`), `semantic_search`
     /// (`["query"]`) — must PASS, and are the negative control that this is a
     /// contract check rather than a ban on `required`.
     #[tokio::test]
@@ -7751,6 +7748,12 @@ mod tests {
             "folded into `edit_file` (2026-09-02)",
             false,
         ),
+        // No alias shim by design: a call returns the MCP unknown-tool error.
+        (
+            "approve_write",
+            "replaced by the `@ack_*` handle a write tool answers with",
+            false,
+        ),
     ];
 
     /// The pattern `companion_surfaces_reference_only_real_tools` reads a codescout tool
@@ -8188,7 +8191,6 @@ mod tests {
         names.sort();
 
         let mut expected = vec![
-            "approve_write",
             "call_graph",
             "create_file",
             "edit_code",
@@ -8207,7 +8209,7 @@ mod tests {
             "tree",
             "workspace",
         ];
-        // `doc` and `librarian` are registered in every build, so the surface is 21 tools in
+        // `doc` and `librarian` are registered in every build, so the surface is 20 tools in
         // every lane.
         expected.extend(["doc", "librarian"]);
         expected.sort();
@@ -9490,8 +9492,8 @@ mod tests {
     /// write block — walked over the REAL registry, never a name list.
     ///
     /// **What makes this fail:** reverting `check_tool_access` to match on the
-    /// five literal tool names it carried from 2026-03 to 2026-09-14
-    /// (`approve_write | create_file | edit_file | edit_code | library`). By then
+    /// four literal tool names it carried from 2026-03 to 2026-09-14
+    /// (`create_file | edit_file | edit_code | library`). By then
     /// `doc`, `librarian`, `memory` and `onboarding` had all become writes and
     /// wrote straight through a read-only activation, each having already taken
     /// the cross-process write lock on the strength of the same `is_write` the
@@ -10146,17 +10148,38 @@ mod tests {
         .expect("a non-write action with `path~` must be a defect");
         assert!(d.contains("not a write call"), "wrong defect: {d}");
 
-        // Exempt from the annotation although it writes and has `path`.
-        let approve = tool("approve_write");
+        // Exempt from the annotation although it writes and has `path`. No registered tool
+        // carries an exempt name, so the case is driven from a fixture that does.
+        struct ExemptFixture;
+        #[async_trait::async_trait]
+        impl Tool for ExemptFixture {
+            fn name(&self) -> &str {
+                "register_library"
+            }
+            fn description(&self) -> &str {
+                "fixture"
+            }
+            fn input_schema(&self) -> serde_json::Value {
+                serde_json::json!({"type": "object", "properties": {"path": {"type": "string"}}})
+            }
+            async fn call(
+                &self,
+                _input: serde_json::Value,
+                _ctx: &crate::tools::ToolContext,
+            ) -> anyhow::Result<serde_json::Value> {
+                Ok(serde_json::json!({}))
+            }
+            fn is_write(&self, _input: &serde_json::Value) -> bool {
+                true
+            }
+        }
+        let exempt = ExemptFixture;
         assert!(
-            approve.is_write(&serde_json::json!({})) && has_path(approve.as_ref()),
-            "control: approve_write must write and carry `path` so only the exemption makes it dead"
+            exempt.is_write(&serde_json::json!({})) && has_path(&exempt),
+            "control: the fixture must write and carry `path` so only the exemption makes it dead"
         );
-        let d = path_predicate_defect(
-            approve.as_ref(),
-            &sel("approve_write", None, Some("/.claude")),
-        )
-        .expect("an annotation-exempt tool with `path~` must be a defect");
+        let d = path_predicate_defect(&exempt, &sel("register_library", None, Some("/.claude")))
+            .expect("an annotation-exempt tool with `path~` must be a defect");
         assert!(d.contains("exempt"), "wrong defect: {d}");
 
         // No `path~` predicate asks nothing of the tool: never a defect, whatever the tool is.
@@ -11905,19 +11928,54 @@ mod tests {
         );
     }
 
-    /// The other enforcement site. `approve_write` reads `security_config_for` itself and
-    /// refuses when `file_write_enabled` is false, separately from the server's gate, so a
-    /// fix that scoped consent only in the gate would leave a pinned `approve_write` refused
-    /// under a read-only guard — or, done the other way, would lift it. It must behave
-    /// exactly like any other pinned write: succeed for that call, lift nothing.
+    /// Mints an `@ack_*` handle with a pinned `create_file` aimed at a file in `outside_dir`,
+    /// then replays it, also pinned. Returns the text of the replay. The replay is the one way
+    /// a directory outside the root enters the session's write-root list.
+    async fn pinned_ack_replay(
+        server: &CodeScoutServer,
+        pin: &str,
+        outside_dir: &std::path::Path,
+    ) -> String {
+        let minted = dispatch_tool(
+            server,
+            "create_file",
+            serde_json::json!({
+                "path": outside_dir.join("approved.txt").to_string_lossy(),
+                "content": "x",
+                "workspace": pin,
+            }),
+        )
+        .await;
+        let minted_text = result_text(&minted);
+        let handle = serde_json::from_str::<serde_json::Value>(&minted_text)
+            .ok()
+            .and_then(|v| v["pending_ack"].as_str().map(str::to_string))
+            .unwrap_or_else(|| {
+                panic!("precondition: an outside-root write must answer with a handle; got: {minted_text}")
+            });
+        let replayed = dispatch_tool(
+            server,
+            "create_file",
+            serde_json::json!({ "path": handle, "workspace": pin }),
+        )
+        .await;
+        result_text(&replayed)
+    }
+
+    /// The other enforcement site. The `@ack_*` replay reads `security_config_for_write`
+    /// itself, separately from the server's gate, so a fix that scoped consent only in the
+    /// gate would leave a pinned replay refused under a read-only guard — or, done the other
+    /// way, would lift it. It must behave exactly like any other pinned write: succeed for
+    /// that call, lift nothing.
     #[tokio::test]
     #[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
-    async fn a_pinned_approve_write_under_read_only_lifts_nothing_for_unpinned_callers() {
+    async fn a_pinned_ack_replay_under_read_only_lifts_nothing_for_unpinned_callers() {
         let (_home, server) = make_server().await;
         let browsed = tempdir().unwrap();
+        let outside = tempdir().unwrap();
         std::fs::create_dir_all(browsed.path().join(".codescout")).unwrap();
-        std::fs::create_dir_all(browsed.path().join("notes")).unwrap();
         let root = std::fs::canonicalize(browsed.path()).unwrap();
+        let outside_dir = std::fs::canonicalize(outside.path()).unwrap();
         let pin = root.to_string_lossy().to_string();
 
         let armed = dispatch_tool(
@@ -11933,22 +11991,15 @@ mod tests {
             result_text(&armed)
         );
 
-        let approved = dispatch_tool(
-            &server,
-            "approve_write",
-            serde_json::json!({ "path": "notes", "workspace": pin }),
-        )
-        .await;
-        // NOT `is_error`: `approve_write` refuses through a `RecoverableError`, which comes back
-        // with `is_error == false` so sibling calls survive. Asserting `is_error != Some(true)`
-        // is therefore satisfied by the very refusal this test exists to catch — it survived
-        // the mutation that puts `approve_write` back on the plain config. The refusal's own
+        // NOT `is_error`: a refusal through a `RecoverableError` comes back with
+        // `is_error == false` so sibling calls survive. Asserting `is_error != Some(true)` is
+        // therefore satisfied by the very refusal this test exists to catch. The refusal's own
         // text is the discriminator.
-        let approved_text = result_text(&approved);
+        let replay_text = pinned_ack_replay(&server, &pin, &outside_dir).await;
         assert!(
-            !approved_text.contains("file writes are disabled"),
-            "a pinned approve_write is a pinned write and must succeed for that call; got: \
-             {approved_text}"
+            !replay_text.contains("File writes are disabled"),
+            "a pinned replay is a pinned write and must succeed for that call; got: \
+             {replay_text}"
         );
 
         let after = dispatch_tool(
@@ -11960,16 +12011,17 @@ mod tests {
         assert_eq!(
             after.is_error,
             Some(true),
-            "the pinned approve_write must not have lifted the read-only activation; got: {}",
+            "the pinned replay must not have lifted the read-only activation; got: {}",
             result_text(&after)
         );
     }
+
     /// An approved write root cannot widen a write past a read-only guard, because the gate
-    /// refuses BEFORE any root is consulted. This is the claim that keeps `approve_write`'s
-    /// per-project, session-shared `session_write_roots` list from being a way around a
-    /// read-only activation: a pinned caller may record an approval (a pin is consent for its
-    /// own call), and an unpinned caller writing into that directory afterwards is still
-    /// refused by `check_tool_access`, which never reaches `validate_write_path`.
+    /// refuses BEFORE any root is consulted. This is the claim that keeps the per-project,
+    /// session-shared `session_write_roots` list from being a way around a read-only
+    /// activation: a pinned caller may record an approval (a pin is consent for its own call),
+    /// and an unpinned caller writing into that directory afterwards is still refused by
+    /// `check_tool_access`, which never reaches `validate_write_path`.
     ///
     /// The approved directory is OUTSIDE the project root on purpose. A directory inside it
     /// needs no approval, so an in-root write would be refused (or allowed) for reasons that
@@ -11999,17 +12051,11 @@ mod tests {
             result_text(&armed)
         );
 
-        let approved = dispatch_tool(
-            &server,
-            "approve_write",
-            serde_json::json!({ "path": outside_dir.to_string_lossy(), "workspace": pin }),
-        )
-        .await;
-        let approved_text = result_text(&approved);
+        let replay_text = pinned_ack_replay(&server, &pin, &outside_dir).await;
         assert!(
-            !approved_text.contains("file writes are disabled"),
+            !replay_text.contains("File writes are disabled"),
             "precondition: the pinned approval must have been RECORDED, or the assertion below \
-             proves nothing about the roots list; got: {approved_text}"
+             proves nothing about the roots list; got: {replay_text}"
         );
 
         let target = outside_dir.join("widened.txt");

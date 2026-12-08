@@ -47,7 +47,6 @@ const SERVED_BY: &[(&str, &[&str])] = &[
     ("edit_file", &["tools/edit_file", "tools/markdown"]),
     ("run_command", &["tools/run_command"]),
     ("onboarding", &["tools/onboarding.rs"]),
-    ("approve_write", &["tools/approve_write.rs"]),
     (
         "symbols",
         &[

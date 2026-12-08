@@ -236,29 +236,18 @@ fn a_missing_required_param_teaches_the_call_instead_of_restating_the_error() {
 /// The half a shared name→hint table provably cannot cover, and the reason this
 /// fix is not one table lookup.
 ///
-/// `path` is three different things across its three `require_str_param` call
-/// sites: a file awaiting approval (`approve_write`), a project **directory**
-/// (`workspace(activate)`), and a library root (`workspace(register_library)`). A single
-/// global hint for `path` would be confidently wrong in two of the three — worse
+/// `path` is two different things across its `require_str_param` call sites: a project
+/// **directory** (`workspace(activate)`) and a library root (`workspace(register_library)`).
+/// A single global hint for `path` would be confidently wrong at one of the two — worse
 /// than the generic template it replaces, because it reads as authoritative.
 ///
 /// Asserting the hints are pairwise DISTINCT is what pins that: no shared table
 /// entry can satisfy this test.
 #[tokio::test]
-async fn one_param_name_meaning_three_things_gets_three_hints() {
+async fn one_param_name_meaning_two_things_gets_two_hints() {
     use serde_json::json;
     let ctx = bare_ctx().await;
 
-    // `approve_write` reads `path` before it asks for a project, so a bare ctx reaches the
-    // param check; the assertion below names that refusal, so an unrelated early error
-    // cannot satisfy it.
-    let dir = tempfile::tempdir().unwrap();
-    let rooted = rooted_ctx(dir.path()).await;
-    let approve = crate::tools::approve_write::ApproveWrite
-        .call(json!({}), &rooted)
-        .await
-        .expect_err("approve_write without `path` must be refused")
-        .to_string();
     let activate = crate::tools::config::ActivateProject
         .call(json!({}), &ctx)
         .await
@@ -271,7 +260,6 @@ async fn one_param_name_meaning_three_things_gets_three_hints() {
         .to_string();
 
     for (label, err) in [
-        ("approve_write", &approve),
         ("activate_project", &activate),
         ("register_library", &register),
     ] {
@@ -288,16 +276,10 @@ async fn one_param_name_meaning_three_things_gets_three_hints() {
     }
 
     assert_ne!(
-        approve, activate,
-        "approve_write wants a file, workspace(activate) wants a directory — one hint \
-         cannot be right for both"
-    );
-    assert_ne!(
         activate, register,
         "workspace(activate) wants a project root, workspace(register_library) wants a library \
          root — one hint cannot be right for both"
     );
-    assert_ne!(approve, register, "these want different things too");
 }
 
 /// Caught by live verification, not by the unit test above — which is the point.
@@ -2844,14 +2826,14 @@ async fn annotating_an_object_result_preserves_its_fields() {
     );
 }
 
-/// `approve_write` grants a write scope; it writes no file. Naming a checkout
-/// there would describe something that did not happen.
+/// `register_library` writes the global library registry, not a file under the project
+/// root. Naming a checkout there would describe something that did not happen.
 #[tokio::test]
 async fn an_exempt_tool_is_not_annotated() {
     let tmp = tempfile::tempdir().unwrap();
     let (_root, ctx) = worktree_repo_ctx(&tmp).await;
 
-    let val = write_echo(&ctx, "approve_write", serde_json::json!("ok")).await;
+    let val = write_echo(&ctx, "register_library", serde_json::json!("ok")).await;
 
     // The tool's bare `"ok"` stays a bare string. What this test pins is the ANNOTATION: no `wrote_to`.
     assert_eq!(val, serde_json::json!("ok"), "the answer is kept: {val}");

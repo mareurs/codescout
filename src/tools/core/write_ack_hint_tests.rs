@@ -1,13 +1,11 @@
-//! The hint of an outside-root `pending_ack` said "approve <dir> for this session", and the
-//! description of `approve_write` said "for this session ... cleared on server restart". Both
-//! promised more than the code keeps: `session_write_roots` is emptied by every activation of
-//! the project, so a re-activation asks again. The text now names the real lifetime.
+//! The hint of an outside-root `pending_ack` must not say "approve <dir> for this session":
+//! `session_write_roots` is emptied by every activation of the project, so a re-activation
+//! asks again. The text names the real lifetime.
 //!
 //! Ledger entry A-104 of `albert-feedback`.
 
 use super::*;
 use crate::agent::Agent;
-use crate::tools::Tool;
 use serde_json::json;
 
 async fn ctx() -> (tempfile::TempDir, crate::tools::ToolContext) {
@@ -44,14 +42,4 @@ async fn the_pending_ack_hint_names_the_lifetime_of_the_approval() {
         "a re-activation clears the approval, so \"session\" overpromises: {hint}"
     );
     assert!(hint.contains("next activated"), "{hint}");
-}
-
-#[test]
-fn the_approve_write_description_names_re_activation() {
-    let description = crate::tools::approve_write::ApproveWrite.description();
-    assert!(
-        !description.contains("for this session"),
-        "overpromises: {description}"
-    );
-    assert!(description.contains("activated"), "{description}");
 }

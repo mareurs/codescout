@@ -27,8 +27,9 @@ Native `read`, `write`, `edit`, and `bash` are hard-blocked for the cases codesc
   section with `heading` + `action`.
 - `create_file` — create new files (pass `overwrite: true` to replace an existing file).
 - Native `edit` and `write` are hard-blocked.
-- Paths outside the active project need `approve_write` (or the inline `@ack_*` prompt)
-  once per session before `edit_file`/`create_file`/`edit_code` can touch them.
+- A path outside the active project answers with an `@ack_*` handle; re-run the call with
+  that handle as the path (once per directory per activation) to let `edit_file`/`create_file`/
+  `edit_code` write it.
 
 ## Shell
 

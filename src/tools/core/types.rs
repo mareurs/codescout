@@ -414,10 +414,9 @@ mod join_notices_tests {
 }
 
 /// Tools whose `is_write` is true but whose write does not land at a path
-/// resolved against the project root, so naming a checkout would mislead:
-/// `approve_write` grants a scope rather than writing a file, and the library
-/// registry is global rather than per-project.
-pub(crate) const WRITE_ROOT_ANNOTATION_EXEMPT: &[&str] = &["approve_write", "register_library"];
+/// resolved against the project root, so naming a checkout would mislead: the
+/// library registry is global rather than per-project.
+pub(crate) const WRITE_ROOT_ANNOTATION_EXEMPT: &[&str] = &["register_library"];
 
 /// Name the checkout an UNPINNED write landed in, when the repo has linked
 /// worktrees.

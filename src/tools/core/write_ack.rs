@@ -124,7 +124,7 @@ pub async fn resolve_write_or_capture(
                 .parent()
                 .map(|p| p.to_path_buf())
                 .unwrap_or_else(|| resolved.clone());
-            // `approve_write` refuses a directory that is too broad: say what is true of THIS
+            // A directory that is too broad cannot be approved: say what is true of THIS
             // write (the same text `validate_write_path` gives) instead of the approval's own
             // refusal, which reads as advice about a different call.
             if let Some(denial) = too_broad_directory_denial(raw_path, &dir) {
@@ -352,8 +352,8 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("protected location"), "got: {msg}");
         assert!(
-            !msg.contains("@ack_") && !msg.contains("approve_write(path="),
-            "a hard denial must not point at an approval, got: {msg}"
+            msg.matches("@ack_").count() == msg.matches("@ack_*").count(),
+            "a hard denial mints no handle: only the literal `@ack_*` may appear, got: {msg}"
         );
     }
 }

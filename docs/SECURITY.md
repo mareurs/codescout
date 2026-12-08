@@ -27,7 +27,7 @@ Permissions](docs/manual/src/concepts/security.md).
 | Surface | Protection | Caveat |
 |---|---|---|
 | File reads | Built-in, non-configurable deny-list (SSH/cloud/git/package-registry credentials, shell history, OS secret stores) | `profile = "root"` disables this entirely for absolute-path reads — an opt-out, not a stronger sandbox |
-| File writes | Restricted to project root + `extra_write_roots`, or a session-approved root via `approve_write`; deny-list still applies and wins even over an approved root | Hard boundary by default, not just a warning |
+| File writes | Restricted to project root + `extra_write_roots`, or a session-approved root (an `@ack_*` replay); deny-list still applies and wins even over an approved root | Hard boundary by default, not just a warning |
 | Shell (`run_command`) | `shell_command_mode` gate (`warn` / `disabled`); `cwd` is sandboxed to the project root | The command string itself is not filtered when shell is enabled; with `CODESCOUT_GUARDS=strict`, dangerous commands (`rm -rf`, `dd`, `mkfs`, ...) require `acknowledge_risk: true` |
 | HTTP transport | Bearer token (OS-random, `/dev/urandom`), constant-time compare, validated on every request | Token is printed to stderr or passed via `--auth-token`; there's no TLS termination built in — put a reverse proxy in front for anything beyond localhost |
 | Dashboard (`codescout dashboard`, `dashboard` feature) | Binds to `127.0.0.1` by default | **No authentication of its own.** If you pass `--host 0.0.0.0` or another non-loopback address, anyone who can reach that address gets full read/write/delete access to project memory and config over HTTP. Don't expose it beyond localhost without your own reverse-proxy auth. |

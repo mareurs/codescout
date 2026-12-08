@@ -95,7 +95,6 @@ Project setup, shell execution, and server configuration.
 |------|-------------|
 | `onboarding` | Initial project discovery: detect languages, read key files, write startup memory |
 | `run_command` | Run a shell command in the project root and return stdout/stderr |
-| `approve_write` | Grant write access to a directory outside the project root until the project is next activated |
 | `workspace` | Switch the active project (`action: activate`), display project state (`action: status`), or list all projects (`action: list_projects`) |
 
 ---

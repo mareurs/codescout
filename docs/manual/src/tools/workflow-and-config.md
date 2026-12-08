@@ -348,28 +348,16 @@ When topics appear in `stale`, review them and either change the memory (`action
 
 ---
 
-## `approve_write`
+## Writing outside the project root
 
-Grant write access to a directory **outside the project root** until the project is next activated.
-
-Write tools (`edit_file`, `edit_code`, `create_file`) reject paths outside the active project root by default. `approve_write` lifts that restriction for a specific directory.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `path` | string | yes | Directory to approve (absolute or project-relative) |
-
-**Example — allow writes to a sibling plugin directory:**
+`edit_file`, `edit_code` and `create_file` reject paths outside the active project root by default. Such a call returns a `pending_ack` handle instead of an error; the content is kept on the server. Re-invoke the same tool with the handle as `path` to write the file and approve that directory until the project is next activated.
 
 ```json
-{ "path": "/home/user/plugins/my-plugin" }
+{ "path": "@ack_a1b2c3" }
 ```
 
-**Output:** `"ok"` on success; an error if the path is protected or too broad.
+**Session scope.** The approval lasts for the current activation — any `workspace(action="activate", ...)` call, including to the same project, clears all approvals.
 
-**Session scope.** Approval lasts for the current activation — any `workspace(action="activate", ...)` call, including to the same project, clears all approvals.
+**Protected paths.** Sensitive locations such as `~/.ssh` and `~/.gnupg` are permanently blocked; no handle is minted for them.
 
-**Protected paths.** Sensitive locations such as `~/.ssh` and `~/.gnupg` are permanently blocked and cannot be approved regardless of the argument.
-
-**Overly broad paths are rejected.** Approving a root like `/home/user` or `/` is not allowed — the path must point to a specific subdirectory.
+**Overly broad paths are rejected.** A directory such as `/home/user` or `/` cannot be approved; the file must sit in a specific subdirectory.

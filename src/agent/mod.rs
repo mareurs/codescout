@@ -508,7 +508,7 @@ pub struct ActiveProject {
     /// is sufficient — in-process ordering is handled by `write_lock` above.
     pub(crate) file_lock: Arc<std::fs::File>,
     /// Session-scoped directories approved for writing outside the project root.
-    /// Managed by the `approve_write` tool; cleared on re-activation.
+    /// Filled by the `@ack_*` replay of a write tool; cleared on re-activation.
     pub(crate) session_write_roots: Arc<std::sync::Mutex<Vec<PathBuf>>>,
     /// The workspace id of a non-root member, or `None` for a root project.
     ///
@@ -1462,8 +1462,8 @@ impl Agent {
     /// there is no consent: the default project's own read-only state binds its callers.
     /// A project that disables writes in its own `project.toml` is not lifted either.
     ///
-    /// Both places that decide a write — the server's access gate and `approve_write` — use
-    /// this, so the two cannot disagree about what a pin means.
+    /// Both places that decide a write — the server's access gate and the `@ack_*` replay —
+    /// use this, so the two cannot disagree about what a pin means.
     /// docs/issues/archive/2026-09-28-a-pinned-write-lifts-a-read-only-activation-for-every-caller.md
     pub async fn security_config_for_write(
         &self,

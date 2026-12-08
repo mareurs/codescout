@@ -13,7 +13,7 @@ use crate::error::RecoverableError;
 /// help*. The server knows the parameter's name, type and purpose when it rejects.
 ///
 /// **Deliberately absent: `path` and `action`.** Both name different things in
-/// different tools — `path` is a directory to approve (`approve_write`), a project
+/// different tools — `path` is a project
 /// root (`workspace(activate)`) and a library root (`workspace(register_library)`); `action`
 /// indexes a different enum per tool. A shared entry would be confidently wrong at
 /// two sites out of three and would read as authoritative, which is worse than

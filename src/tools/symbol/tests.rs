@@ -13479,7 +13479,7 @@ async fn edit_code_outside_the_root_returns_an_ack_handle_and_the_replay_writes(
 
 #[cfg(unix)]
 #[tokio::test]
-async fn edit_code_rename_outside_the_root_refuses_without_naming_approve_write() {
+async fn edit_code_rename_outside_the_root_refuses_without_naming_an_approval() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
     // `/var/tmp` is outside the project root and outside the system temp dir the write
@@ -13504,7 +13504,7 @@ async fn edit_code_rename_outside_the_root_refuses_without_naming_approve_write(
         .await
         .expect_err("rename works inside the project root only");
     let text = format!("{err:#}");
-    assert!(!text.contains("approve_write"), "{text}");
+    assert!(!text.contains("approve_"), "{text}");
     assert!(!text.contains("@ack_"), "rename mints no handle: {text}");
     assert!(text.contains("project root"), "{text}");
 }

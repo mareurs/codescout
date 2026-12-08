@@ -102,7 +102,7 @@ def _output_failed(output: object) -> bool:
 # Known current and legacy Codescout operations. Future/foreign MCP tools may write,
 # so accepting their envelope without a supported interpretation is a coverage gap.
 KNOWN_CODE_SCOUT_NAMES = frozenset("""
-    approve_write call_graph create_file doc edit_code edit_file get_guide grep index
+    call_graph create_file doc edit_code edit_file get_guide grep index
     librarian library memory onboarding read_file references run_command semantic_search search_by_description
     symbol_at symbols tree workspace
     edit_markdown replace_symbol insert_code remove_symbol artifact artifact_augment

@@ -3251,6 +3251,9 @@ mod tests {
         // the old name (`semantic_search.rs`, `SemanticSearch`), so no prose surface may
         // name the file either: a guide that needs it names the directory.
         "semantic_search",
+        // The `@ack_*` handle is the one way to write outside the root. The paren catches
+        // the call form of `approve_write`, which no tool answers to.
+        "approve_write(",
     ];
 
     /// `CLAUDE.md` is injected into every session as a `<system-reminder>` but is
