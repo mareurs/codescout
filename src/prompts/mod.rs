@@ -2660,6 +2660,23 @@ mod tests {
         );
     }
 
+    /// The verification sentence is a measured string (prompt-engineering `conclude-last`, arm
+    /// `s1-shipped-bootstrap`): a rewording is a new, unmeasured text. A check for the two words
+    /// `ALWAYS VERIFY` alone stays green when the sentence goes and the heading keeps them.
+    #[test]
+    fn the_opener_states_the_measured_verification_sentence() {
+        let full = crate::prompts::topic_body("project-activation-bootstrap").unwrap();
+        let flat = full.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            flat.contains(
+                "**Do not hypothesise but ALWAYS VERIFY. Do not state what a doc, a memory, or a \
+             prior belief says the code does — open the artifact or run the command, and ALWAYS \
+             VERIFY.**"
+            ),
+            "{flat}"
+        );
+    }
+
     /// Bug and tracking work goes to the box CLI: the opener names no catalog query for bugs, no
     /// topic list and no fetch of another guide, and it works in a project whatever its boxes are
     /// called (`codescout box find` searches every live box).

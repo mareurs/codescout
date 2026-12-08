@@ -932,12 +932,14 @@ mod tests {
     fn the_subagent_opener_block_is_a_fraction_of_the_whole_one() {
         // Measured 2026-11-09 (bug 7579b32b1cd2362f): the pointer-only wrapped block is
         // about 600 B. The point of the short form is bytes: a block past 700 B, or one not
-        // far below the whole block, means the saving is gone.
+        // under half of the whole block, means the saving is gone. The ratio was a third
+        // while the whole block was about 1.9 KB; the whole guide is smaller now, and the
+        // absolute cap is what holds the short form itself down.
         let topic = crate::prompts::SESSION_OPENING_GUIDE;
         let len = |c: Content| c.as_text().expect("text block").text.len();
         let short = len(subagent_opener_block(topic));
         let whole = len(guide_block(topic).expect("the opener topic has a body"));
         assert!(short <= 700, "wrapped short block is {short} B");
-        assert!(short * 3 < whole, "short {short} B vs whole {whole} B");
+        assert!(short * 2 < whole, "short {short} B vs whole {whole} B");
     }
 }
