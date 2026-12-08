@@ -141,7 +141,7 @@ mod tests {
     }
 
     #[test]
-    fn clearing_removes_the_file_under_the_lock() {
+    fn clearing_removes_only_the_named_principals_file() {
         let dir = tempdir().unwrap();
         with_anchored_ledger(dir.path(), "s1", |l| l.insert("anchored:b/k".into()));
         with_anchored_ledger(dir.path(), "other", |l| l.insert("anchored:b/k".into()));
@@ -150,5 +150,38 @@ mod tests {
         assert!(dir.path().join("anchored-other.json").exists());
         // Clearing what is not there is a no-op.
         clear_anchored_ledger(dir.path(), "never-written");
+    }
+
+    /// A clear that starts while a writer holds the lock waits for it. Without the lock in
+    /// `clear_anchored_ledger`, the clear removes the file first and the writer's `persist` then
+    /// writes the old stamps back: the compaction is undone and entries are suppressed.
+    #[test]
+    fn a_clear_waits_for_a_writer_that_holds_the_lock() {
+        let dir = tempdir().unwrap();
+        with_anchored_ledger(dir.path(), "s1", |l| l.insert("anchored:b/old".into()));
+        let file = dir.path().join("anchored-s1.json");
+        assert!(
+            file.exists(),
+            "precondition: the ledger already holds a stamp"
+        );
+
+        let (held_tx, held_rx) = std::sync::mpsc::channel();
+        let path = dir.path().to_path_buf();
+        let writer = std::thread::spawn(move || {
+            with_anchored_ledger(&path, "s1", |l| {
+                held_tx.send(()).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                l.insert("anchored:b/new".into())
+            })
+        });
+        held_rx.recv().unwrap();
+        // The writer holds the lock and has loaded its stamps; it persists in ~100 ms.
+        clear_anchored_ledger(dir.path(), "s1");
+        writer.join().unwrap();
+
+        assert!(
+            !file.exists(),
+            "the clear ran after the writer's persist, so the file is gone"
+        );
     }
 }
