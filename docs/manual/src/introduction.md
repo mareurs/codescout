@@ -109,10 +109,10 @@ project root.
 Beyond these pillars: 5 file operation tools (directory listing, file reading,
 pattern search, file creation, find-and-replace editing — `read_file` and
 `edit_file` are themselves markdown-aware rather than separate tools),
-3 workflow tools (project onboarding, shell commands, write-root approval),
-1 config tool (`workspace`), and `get_guide`. With librarian enabled
-(default), 2 further tools appear at session start: `doc` and `librarian`.
-**19 tools in the base server, 21 with librarian.**
+`run_command` for shell commands, 1 config tool (`workspace`), and `get_guide`.
+Onboarding, index builds and the document tools are shell commands that an agent
+runs through `run_command`: `codescout onboard`, `codescout index` and
+`codescout call doc|librarian '<json>'`. **15 tools.**
 ### Token Efficiency by Design
 
 Every tool defaults to the most compact representation that is still useful.

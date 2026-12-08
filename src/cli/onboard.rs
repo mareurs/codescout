@@ -11,7 +11,7 @@ pub struct OnboardArgs {
     #[arg(short, long)]
     pub project: Option<PathBuf>,
 
-    /// Set the repo name (lowercase letters, digits, hyphens); writes .codescout/repo.toml
+    /// Set the repo name (lowercase letters, digits, hyphens); writes .codescout/repo.toml at the git root
     #[arg(long, value_name = "NAME")]
     pub repo_name: Option<String>,
 }

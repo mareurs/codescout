@@ -1,6 +1,6 @@
 # Tools Overview
 
-codescout exposes 21 tools organized into seven categories. This page is a
+codescout exposes 15 tools organized into seven categories. This page is a
 quick map. Each category has a dedicated reference page linked from the headings
 below.
 
@@ -100,14 +100,16 @@ Project setup, shell execution, and server configuration.
 ## Knowledge & Guides
 
 Just-in-time guidance, and the documents the librarian indexes.
-`doc` and `librarian` are compiled into every build and registered unless the librarian is
-opted out at runtime (`LIBRARIAN_ENABLED=0`); the base server is 19 tools without them.
 
 | Tool | Description |
 |------|-------------|
 | `get_guide` | Deep guidance for a topic (`librarian`, `error-handling`, `progressive-disclosure`, …); call with no arguments to list every topic with a one-line summary |
-| `doc` | Documents: find, read, create, update, move and link markdown documents — specs, plans, ADRs, trackers and bug files — plus their events, augmentations and entries |
-| `librarian` | Workspace-level operations over those documents: context packing, reindex, staleness and reference audits, link scans, and the `doctor` consistency checks |
+
+`doc` and `librarian` are not MCP tools. An agent runs them through `run_command` as
+`codescout call doc '<json>'` (find, read, create, update, move and link specs, plans, ADRs,
+trackers and bug files) and `codescout call librarian '<json>'` (context packing, reindex,
+staleness and reference audits, link scans, the `doctor` checks). `memory(box=…)` reaches
+boxes without the shell.
 
 ---
 
