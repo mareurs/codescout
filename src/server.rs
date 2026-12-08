@@ -17650,6 +17650,54 @@ mod guide_hint_tests {
         assert_eq!(*guide_shaped[0], expected);
     }
 
+    /// docs/issues/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
+    ///
+    /// A client that lays a reply's content blocks end to end (Claude Code and the `mcp`
+    /// CLI both do) glues an appended block onto the tool's last line unless the block
+    /// itself begins with a newline. A line-oriented reader that cuts the guide at its
+    /// marker then loses that last line. Measured on the wire before the fix:
+    /// `      }<!-- auto-injected get_guide('project-activation-bootstrap') ...`.
+    ///
+    /// One response per live primary shape the injection rides behind (a text primary and a buffered one). `all_text` joins with
+    /// "\n" and would hide the defect, which is why the check reads the blocks themselves.
+    #[tokio::test]
+    async fn an_injected_block_never_starts_mid_line_whatever_shape_the_primary_has() {
+        use crate::tools::guide_emit::seam_defects;
+
+        // Compact text primary, whole-topic guide (`symbols` routes to `symbol-navigation`),
+        // plus the server's own appended banner and status blocks on a first call.
+        let (_dir, server) = make_server().await;
+        let text = call_tool(&server, "symbols", json!({"path": "."})).await;
+        assert!(
+            content_carries_guide_body(&text, "symbol-navigation"),
+            "premise: a guide block rides this response"
+        );
+        assert!(
+            seam_defects(&text).is_empty(),
+            "text primary: {:?}",
+            seam_defects(&text)
+        );
+
+        // Buffered primary (`@cmd_*` envelope), progressive-disclosure guide.
+        let (_dir, server) = make_server().await;
+        let ctx = shared_ctx(&server);
+        warm_ledger(&ctx);
+        let buffered = tool_by_name(&server, "run_command")
+            .call_content(json!({"command": "yes filler | head -2000"}), &ctx)
+            .await
+            .unwrap();
+        assert!(
+            content_carries_guide_body(&buffered, "progressive-disclosure"),
+            "premise: the overflow guide rides this response; got: {}",
+            render_content(&buffered)
+        );
+        assert!(
+            seam_defects(&buffered).is_empty(),
+            "buffered primary: {:?}",
+            seam_defects(&buffered)
+        );
+    }
+
     /// The session-opener branch (`engines::emitters::emit_session_opener`) inserts the
     /// bare `SESSION_OPENING_GUIDE` ledger key and reports `GuideDeliveryShape::Whole`
     /// (`Short` for a subagent's pointer body), never a section shape, on the assumption
