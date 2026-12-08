@@ -52,3 +52,9 @@ Identity session: SID `e4a747a2-e0af-4747-9fc1-a5de0891945a`, name `codescout-5f
 - Message time labels: read `date -u`; do not estimate. A peer-session name changes after compaction; the SID does not.
 - `./bundled/fmt-mine.sh` refuses lifecycle files; use `rustfmt --edition 2021 <file>`.
 - Never run a Unix-only fixture on the Windows lanes (`#[cfg(unix)]`).
+
+## Now
+
+Verified 2026-12-09. The lifecycle merge `7f801fddc`, the readme regression test `1c1326c89`, and the later E8-6 merge `f2b415a9a` are on `experiments`. The 2026-11-17 update in `## Where the code is` superseded the original final-merge plan and recorded no next work on the lifecycle line.
+
+Continue tracker migration from [[runtime-context-migration]], the collection that holds its follow-ups.

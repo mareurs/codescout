@@ -30,3 +30,7 @@ tool: box
 **Wanted:** `codescout box work-streams check` reports an open entry with no `## Now`, or the migration from the `<name>-state` memory topics writes one. The readme says `memory(action="now")` adds the section when it is missing; nobody ran it for these 3.
 
 **Verified after filing (2026-11-21):** `codescout box work-streams check` prints `no findings.` and exits 0 with these 3 entries as they are. So no check reports an open stream entry with no `## Now` today.
+
+## Now
+
+On 2026-12-09, `codescout box runtime/work-streams list --status open --json` returned six entries. Calling `show --json` for each found three without `Now`: collection hot view, lifecycle line, and session channel. Filled those three handoffs with dated Git and live CLI evidence. Repeating the same commands returned `section: "Now"` and nonempty text for all six open entries. This checks the current collection and leaves the entry in the inbox pending measurement of live recovery.

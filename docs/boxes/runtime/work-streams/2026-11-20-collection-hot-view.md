@@ -46,3 +46,9 @@ Exit 0 = the view is on stdout and stderr is empty. Exit 2 with `NOT SHOWN — <
 - Whole-branch review earned its cost again: it found the false exit-2 contract (verified by running an older release binary against the new subcommand name).
 - `./bundled/fmt-mine.sh` refuses lifecycle files (attribution message); `rustfmt --edition 2021 <file>` works.
 - Never run a Unix-only fixture (a path with a control character) on the Windows lanes: gate it with `#[cfg(unix)]`.
+
+## Now
+
+Verified 2026-12-09. `experiments` includes the hot-view implementation through `5d655bfef`. `codescout hot-view runtime/work-streams` returned the live collection view. The companion SessionStart integration lives in `codescout-companion/hooks/hot-view.mjs`. The latest local commit to that file is `claude-plugins:1bd45dae`.
+
+The proposals in `## Parked (deferred on purpose)` are the original handoff. Check the current CLI and companion hook before reviving one.

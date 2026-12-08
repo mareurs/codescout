@@ -60,3 +60,9 @@ The binary is `~/.cargo/bin/session-bridge`; a running MCP server keeps its old 
 
 Related: [[research/session-ask-fork-spike-20261115]], [[research/session-notice-relevance-spike-20261115]],
 [[research/session-bridge-git-hooks-generalization-20261117]], [[lifecycle-session-state]].
+
+## Now
+
+Verified 2026-12-09. The companion repository records the `session-bridge` 0.8.1 bump in `claude-plugins:d5dc4ad3`. On 2026-12-08 UTC, a live Codex-to-Claude `ask_session` returned the Box v2 coordination answer. The current routing instructions are in the `coordinating-sessions` skill.
+
+The figures in the interim measurements section describe November. If the pruning gap recurs, check the current store and delivery logs.
