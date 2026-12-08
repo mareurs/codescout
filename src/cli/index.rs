@@ -58,7 +58,7 @@ async fn run_tool<T: crate::tools::Tool>(tool: &T, root: &Path) -> anyhow::Resul
     Ok(serde_json::to_string_pretty(&out)?)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "remote-embed"))]
 mod tests {
     use super::*;
     use crate::retrieval::code_store::VectorBackend;
@@ -96,7 +96,6 @@ mod tests {
     /// build is. Only `sync_worktree` records the dirty set, and it does so before it embeds,
     /// so it is on disk even though the fixture's embedder cannot be reached. `sync_project`,
     /// which the build used to call directly, records none.
-    #[cfg(feature = "remote-embed")]
     #[tokio::test]
     async fn cli_index_in_a_linked_worktree_runs_the_delta_sync() {
         let (_dir, wt) = linked_worktree();
