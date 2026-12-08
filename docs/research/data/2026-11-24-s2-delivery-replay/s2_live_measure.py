@@ -36,7 +36,13 @@ separate.
 Prints:
   (a) of the (pair, entry) combinations at an edit (edit_code, edit_file, create_file on a path
       the entry anchors, outcome success), the share whose entry was delivered on an EARLIER
-      call of the same pair. The entry's anchors are those of its file today.
+      call of the same pair. The entry's anchors are those of its file today. This is the ADR
+      rule and is printed as it was fixed.
+  (a') the same, without the combinations whose entry was created after the pair's last read of
+      the file before the edit (after the edit itself when the pair never read it): such an entry
+      did not exist when it could have been delivered, so (a) counts it as a miss for a reason the
+      engine cannot change. The day comes from `created:` of the entry file, else its key; an entry
+      created on the same day stays in. (a') checks (a); it does not replace the rule.
   (b) bytes per pair of the delivered blocks: the average over all pairs of the window (a pair
       with no delivery is 0), the average over the pairs that got one, and the p99.
   (c) reach: the pairs with at least one delivery, of all pairs of the window.
@@ -138,6 +144,24 @@ def rel_path(p, project_root, root):
     if not p or p == "." or p.endswith("/") or p.startswith("/") or ".." in p.split("/"):
         return None
     return p
+
+
+_CREATED = {}
+
+
+def created_day(home, box, key):
+    """The day an entry was created: `created:` of its file, else the date its key starts with."""
+    k = (home, box, key)
+    if k not in _CREATED:
+        day = ""
+        f = home / "docs/boxes" / box / f"{key}.md"
+        try:
+            m = re.search(r"^created: *['\"]?(\d{4}-\d{2}-\d{2})", frontmatter(f.read_text()) or "", re.M)
+            day = m.group(1) if m else ""
+        except OSError:
+            pass
+        _CREATED[k] = day or (key[:10] if re.match(r"\d{4}-\d{2}-\d{2}", key) else "")
+    return _CREATED[k]
 
 
 def pct(n, d):
@@ -259,6 +283,7 @@ def main():
         (since,)).fetchall()
 
     pairs = collections.defaultdict(list)  # pair -> [(id, tool, outcome, input, project_root)]
+    at_of = {}  # call id -> called_at, for the (a') split
     delivered = collections.defaultdict(dict)  # pair -> {(box, key): first delivery call id}
     pair_bytes = collections.Counter()
     rows_out = collections.Counter()
@@ -286,6 +311,7 @@ def main():
         except Exception:
             j = {}
         pairs[pair].append((cid, tool, outcome, j if isinstance(j, dict) else {}, proot))
+        at_of[cid] = at
         try:
             records = json.loads(dj) if dj else []
         except Exception:
@@ -328,6 +354,7 @@ def main():
         delivered[pair] = merged
     by_root = {}  # root -> {path: {(address, key)}}, the anchors of that root's entry files today
     combos = before = 0
+    combos2 = before2 = excluded = 0  # (a'): the combinations that could have been delivered
     for pair, calls in pairs.items():
         first_edit = {}
         for cid, tool, outcome, j, proot in calls:
@@ -340,12 +367,29 @@ def main():
                             by_root[home][p].add(k)
                 p = rel_path(j.get("path"), proot, root)
                 for k in by_root[home].get(p, ()):
-                    first_edit.setdefault(k, cid)
-        for k, eid in first_edit.items():
+                    first_edit.setdefault(k, (cid, p, home))
+        for k, (eid, p, home) in first_edit.items():
+            ok = k in delivered[pair] and delivered[pair][k] < eid
             combos += 1
-            before += k in delivered[pair] and delivered[pair][k] < eid
+            before += ok
+            # (a'): the last call of the pair that named the file before the edit, else the edit
+            # itself, is the latest moment the entry could have been delivered. An entry created
+            # after that day did not exist then. The creation day is the `created:` of the entry
+            # file, else the date in its key; same-day entries stay in, so (a') is not generous.
+            named = [c for (c, _t, _o, jj, pr) in calls
+                     if c < eid and rel_path(jj.get("path"), pr, root) == p]
+            ref_day = at_of[named[-1] if named else eid][:10]
+            if created_day(home, k[0], k[1]) > ref_day:
+                excluded += 1
+                continue
+            combos2 += 1
+            before2 += ok
     print(f"(a) (pair, entry) at an edit: {combos}; delivered on an earlier call: {before} "
           f"({pct(before, combos)}); rule >= 80%")
+    print(f"(a') the same without {excluded} combinations whose entry was created after the last "
+          f"read of the file before the edit (it could not have been delivered): "
+          f"{combos2}; delivered on an earlier call: {before2} ({pct(before2, combos2)}); "
+          f"NOT the ADR rule, a check on it")
 
     # (b) bytes per pair
     per = sorted(pair_bytes.get(p, 0) for p in pairs)
