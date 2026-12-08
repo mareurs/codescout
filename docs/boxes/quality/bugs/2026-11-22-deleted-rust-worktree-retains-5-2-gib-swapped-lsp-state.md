@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: Deleted Rust worktree retains ~5.2 GiB swapped LSP state until normal eviction and mux grace
+closed: 2026-12-08
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 - '2026-12-04 open -> landed codescout:5f8d3884-e23f-4ddc-961d-95e530f2e259'
+- '2026-12-08 landed -> fixed codescout:75ee41c9-b84a-45d5-a2bd-58ade40328ea'
 severity: medium
-status_since: 2026-12-04
+status_since: 2026-12-08
 unverified: Fresh controlled reproduction, exact process exit cause, and the intended deleted-root cleanup contract remain unverified. The observed process exited; no permanent leak is established.
 ---
 
@@ -140,3 +142,7 @@ Build a controlled deleted-root lifecycle probe around LspManager::evict_idle an
 - [Environment and caveats](evidence/2026-11-19-rust-lsp-deleted-worktree/environment.json)
 - [Lifecycle log excerpts](evidence/2026-11-19-rust-lsp-deleted-worktree/lifecycle-log-excerpts.txt)
 - [Removal response excerpt](evidence/2026-11-19-rust-lsp-deleted-worktree/removal-log-excerpts.txt)
+
+## Closed
+
+Verified 2026-12-08: d44b3764a is in HEAD and evict_idle_drops_a_client_whose_root_was_deleted passes. A deleted root now frees its server in about 10 minutes (sweep every ttl/4 plus the 180 s mux grace). Pressure-aware eviction and a test that removes a live root are not done.
