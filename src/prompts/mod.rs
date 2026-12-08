@@ -6,6 +6,7 @@
 
 pub mod builders;
 pub mod guide_index;
+mod retired_names;
 pub mod source;
 pub mod withhold;
 
@@ -354,6 +355,15 @@ pub fn build_status_response_block(
         .collect();
     for segment in overflowed_segments(status, withheld) {
         body.push_str(&segment.text);
+    }
+    // First, so it is read before the instructions it is about. It is checked here and not where
+    // the segment is cut, because instructions that fit the persistent channel are not in `body`.
+    if let Some(note) = status
+        .system_prompt
+        .as_deref()
+        .and_then(retired_names::warning)
+    {
+        body.insert_str(0, &format!("{note}\n"));
     }
     if body.trim().is_empty() {
         return None;
@@ -1653,6 +1663,30 @@ mod tests {
             "the note and the rule name one command"
         );
         assert!(door_note("no tool is named here").is_none());
+    }
+
+    /// A rename here leaves a project's custom instructions behind. The block that serves them
+    /// says so first, whether or not they travelled in the instructions channel.
+    #[test]
+    fn the_response_block_warns_when_the_custom_instructions_name_a_retired_call() {
+        for prompt in [
+            "Use `read_markdown` for docs.".to_string(),
+            format!(
+                "{}\nUse `read_markdown` for docs.",
+                "A long rule. ".repeat(300)
+            ),
+        ] {
+            let status = status_with_map(None, Some(prompt));
+            let block = build_status_response_block(&status, &[], &[]).expect("a response block");
+            assert!(
+                block.starts_with("\n## Project Status (details)\n⚠ The custom instructions"),
+                "{block}"
+            );
+        }
+
+        let clean = status_with_map(None, Some("Use `read_file` for docs.".into()));
+        let block = build_status_response_block(&clean, &[], &[]).expect("a response block");
+        assert!(!block.contains('⚠'), "{block}");
     }
 
     fn status_with_map(map: Option<&str>, prompt: Option<String>) -> ProjectStatus {
@@ -3172,7 +3206,7 @@ mod tests {
             worktree: None,
         };
         let rendered = build_server_instructions(Some(&status), &[]);
-        for &dead in DEPRECATED_TOOL_NAMES {
+        for dead in deprecated_tool_names() {
             assert!(
                 !rendered.contains(dead),
                 "rendered server instructions contains deprecated tool name: {dead}"
@@ -3212,41 +3246,13 @@ mod tests {
         );
     }
 
-    /// Tool names that have been removed/renamed and must never appear in any
-    /// prompt surface the model reads. Single source of truth, shared by the
-    /// rendered-`server_instructions` gate above and the `CLAUDE.md` gate below.
-    const DEPRECATED_TOOL_NAMES: &[&str] = &[
-        "find_symbol",
-        "list_symbols",
-        "replace_symbol",
-        "insert_code",
-        "rename_symbol",
-        "search_pattern",
-        "read_markdown",
-        "edit_markdown",
-        "artifact_augment",
-        "artifact_event",
-        "artifact_refresh",
-        // `artifact(` WITH the paren, never the bare word. The tool is `doc`, but
-        // "artifact" remains the correct noun for the thing it manages and
-        // survives legitimately in prose ("a librarian-managed artifact"), in Rust
-        // paths (`crate::librarian::preview::row::ArtifactRow`), in SQL (the `artifact`
-        // table) and in every `artifact_id` field name. A bare-word entry would make
-        // this gate unsatisfiable without lying about the domain; the paren catches
-        // exactly the call form and nothing else.
-        "artifact(",
-        // Renamed to `search_by_description` in 1eaa62b0d. The Rust file and struct keep
-        // the old name (`semantic_search.rs`, `SemanticSearch`), so no prose surface may
-        // name the file either: a guide that needs it names the directory.
-        "semantic_search",
-        // The `@ack_*` handle is the one way to write outside the root. The paren catches
-        // the call form of `approve_write`, which no tool answers to.
-        "approve_write(",
-        // `codescout index` and `codescout onboard` take these jobs; the paren catches the
-        // call form, and `codescout index` carries no `(action`.
-        "index(action",
-        "onboarding(",
-    ];
+    /// The names that must never appear in a prompt surface the model reads:
+    /// [`retired_names::RETIRED_CALLS`], shared by the gates here.
+    fn deprecated_tool_names() -> impl Iterator<Item = &'static str> {
+        super::retired_names::RETIRED_CALLS
+            .iter()
+            .map(|(name, _)| *name)
+    }
 
     /// `CLAUDE.md` is injected into every session as a `<system-reminder>` but is
     /// NOT one of the surfaces scanned by the rendered-instructions gate above
@@ -3258,7 +3264,7 @@ mod tests {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/CLAUDE.md");
         let claude_md =
             std::fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
-        for &dead in DEPRECATED_TOOL_NAMES {
+        for dead in deprecated_tool_names() {
             assert!(
                 !claude_md.contains(dead),
                 "CLAUDE.md references deprecated tool name: {dead}"
@@ -3849,7 +3855,7 @@ mod tests {
     fn reader_docs_contain_no_retired_call_forms() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         // Every retired name, as the caller would write it. `artifact(` carries the paren for
-        // the same reason DEPRECATED_TOOL_NAMES does: "artifact" is still the correct noun.
+        // the same reason RETIRED_CALLS does: "artifact" is still the correct noun.
         const RETIRED_CALLS: &[&str] = &[
             "artifact(",
             "artifact_event(",
@@ -4301,6 +4307,10 @@ mod tests {
                 .display()
                 .to_string()
                 .replace('\\', "/");
+            // The table of retired names holds the forms as data, and tells no agent to call one.
+            if rel == "src/prompts/retired_names.rs" {
+                continue;
+            }
             let mut scanned = 0usize;
             for (n, line) in text.lines().enumerate() {
                 if line.contains("#[cfg(test)]") {
@@ -4563,7 +4573,7 @@ mod tests {
             let body = crate::prompts::topic_body(topic).unwrap_or_else(|| {
                 panic!("GUIDE_TOPICS lists '{topic}' but topic_body returned None")
             });
-            for &dead in DEPRECATED_TOOL_NAMES {
+            for dead in deprecated_tool_names() {
                 assert!(
                     !body.contains(dead),
                     "get_guide body '{topic}' references deprecated tool name: {dead}"
@@ -4611,7 +4621,7 @@ mod tests {
         for path in files {
             let file = path.file_name().unwrap().to_string_lossy().to_string();
             let text = std::fs::read_to_string(&path).expect("read memory");
-            for &dead in DEPRECATED_TOOL_NAMES {
+            for dead in deprecated_tool_names() {
                 // `artifact(` is listed with its paren because `artifact` is a live noun: only
                 // the call form names the tool.
                 let named = match dead.strip_suffix('(') {

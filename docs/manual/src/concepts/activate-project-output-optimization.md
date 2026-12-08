@@ -48,6 +48,19 @@ The repo's name lives in the committed file `.codescout/repo.toml` at the repo r
 `repo_name_unconfirmed`, ask the user to confirm or edit the suggested name, then run
 `codescout onboard --repo-name <name>`. That command writes the committed file.
 
+## Stale call names in custom instructions
+
+The custom instructions (`.codescout/system-prompt.md`, or `system_prompt` in `project.toml`)
+are text the project owns. When they refer to a codescout call that no longer exists, the
+`## Project Status (details)` block that follows the card starts with one line:
+
+```text
+⚠ The custom instructions (.codescout/system-prompt.md or project.toml) name codescout calls that no longer exist: semantic_search → search_by_description. Fix the file.
+```
+
+A name counts when it follows a backtick, precedes `(`, or carries the `mcp__codescout__`
+prefix. A bare word is read as prose.
+
 ## `workspace(action: status)` for full details
 
 For health checks, memory staleness, drift detection and the commit ids of the index, call
