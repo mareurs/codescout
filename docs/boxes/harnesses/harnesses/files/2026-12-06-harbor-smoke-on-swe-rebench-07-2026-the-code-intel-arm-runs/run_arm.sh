@@ -47,6 +47,9 @@ unset ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
 args=(run -p "$DATASET" -a claude-code -m "$MODEL" -k "$K" -n "$N_CONCURRENT"
       -o "$DATA/jobs" --job-name "$job" -y
       --ak disable_web_search=true --ak "max_budget_usd=$BUDGET_USD"
+      # Unpinned, Harbor installs the latest Claude Code: screen2-bare-1 ran on 2.1.339 while the
+      # first screen and the three pair jobs ran on 2.1.337. Pin it; CLAUDE_VERSION overrides.
+      --ak "version=${CLAUDE_VERSION:-2.1.337}"
       --ae ENABLE_TOOL_SEARCH=false
       # Agent setup (apt-get nodejs npm, the Claude Code download) took 124-342 s against Harbor's
       # 360 s limit, and 4 of 90 screen trials hit it on a loaded host. Setup is outside the
