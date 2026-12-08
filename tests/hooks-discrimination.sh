@@ -448,6 +448,10 @@ out="$(GIT_INDEX_FILE=".git/next-index-9.lock" \
     bash "$SRC/pre-commit-unreviewed-content.sh" 2>&1; echo "EXIT=$?")"
 has "working tree moved after staging -> refuse" "$out" "EXIT=1"
 has "names the file" "$out" "f.txt"
+head_before_paths="${out%%$'\n    f.txt'*}"
+has "leads with a conditional staging remedy" "$head_before_paths" \
+    'If the listed changes are yours, run `git add -- <paths>`'
+has "shows a pathspec commit in the recovery steps" "$out" $'\n    git commit -- <paths>\n'
 rm -rf "$T"
 
 # ------------------------- 4b. `-a` / `-i` stage the working tree into index.lock

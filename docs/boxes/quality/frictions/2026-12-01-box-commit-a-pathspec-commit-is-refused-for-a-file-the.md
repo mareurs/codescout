@@ -17,3 +17,7 @@ tool: git
 **What happened:** `git commit -F msg -- <6 own files>` failed the hook "refuse a pathspec commit carrying unstaged content". The fix was `git add -- <files>`, check the index, then `git commit -F msg`. The refusal text lists six rules before it names that step.
 
 **Worth keeping:** Lead the refusal with the one-line fix for the common case: own files, empty index.
+
+## Now
+
+2026-12-08: Reproduced the refusal with a real pathspec commit in an isolated Git repository. The message now leads with the conditional `git add -- <paths>` remedy, asks for a staged-diff review, and names the same pathspec commit form for the retry. A real commit of a path containing a space was refused before staging and succeeded after staging. `tests/hooks-discrimination.sh` checks that the remedy precedes the path list and that the recovery steps show a pathspec commit. The entry remains in the inbox pending measurement of recovery in live sessions.

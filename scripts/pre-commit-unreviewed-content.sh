@@ -129,6 +129,8 @@ done < <(GIT_INDEX_FILE="$idx" git diff-index --cached --name-only HEAD)
         echo "Refusing a \`git commit -a\` / \`-i\` that carries content you never staged:"
     else
         echo "Refusing a pathspec commit that carries content you never staged:"
+        echo "If the listed changes are yours, run \`git add -- <paths>\`."
+        echo "Review the staged diff, then retry the same pathspec commit."
     fi
     echo
     for path in "${unreviewed[@]}"; do
@@ -142,9 +144,7 @@ done < <(GIT_INDEX_FILE="$idx" git diff-index --cached --name-only HEAD)
         echo "it: git stages them into a private index.lock, which the stage log never records."
         echo "Recorded in docs/issues/archive/2026-09-25-git-commit-a-sweeps-a-peers-edit-past-both-ownership-guards.md."
         echo
-        # The list above is every path the commit would sweep, so it can name a PEER's file.
-        # The pathspec branch prints `git add <the list>` because there the list is paths the
-        # caller named; here the same line would stage someone else's work for them.
+        # The swept list can name a peer's file outside the paths the caller intended to commit.
         echo "The list above is everything -a would sweep, so it can include a PEER'S files."
         echo "Do not copy it into \`git add\`. Stage only the paths YOU changed — FOUR SEPARATE"
         echo "calls, not one batched command, and no -a:"
@@ -158,11 +158,11 @@ done < <(GIT_INDEX_FILE="$idx" git diff-index --cached --name-only HEAD)
         echo
         echo "Do this instead — FOUR SEPARATE calls. Not one batched command:"
         echo
-        echo "    git add ${unreviewed[*]}"
+        echo "    git add -- <paths>"
     fi
     echo "    git diff --cached --name-only   # <- the index is SHARED: confirm these are all yours"
     echo "    git diff --cached               # <- read the content; that is the whole point"
-    echo "    git commit"
+    echo "    git commit -- <paths>"
     echo
     echo "SEPARATE is load-bearing, not style. Batched into one invocation, the output"
     echo "reaches you only AFTER the commit has run — so the read becomes a record of"
