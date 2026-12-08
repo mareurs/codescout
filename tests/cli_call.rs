@@ -539,6 +539,45 @@ fn a_read_does_not_take_the_lock() {
     drop(lock);
 }
 
+// A project that sets `security.file_write_enabled = false` refuses a write-class call at the door
+// with the server's own refusal text, and writes nothing; a read still answers, and the default
+// config still writes.
+// mutation: drop `refuse_when_writes_are_off` from `run_tool`; the create then succeeds.
+#[test]
+fn the_door_refuses_a_write_when_the_project_disables_file_writes() {
+    let fx = fixture(5);
+    let toml = ".codescout/project.toml";
+    std::fs::write(
+        fx.project.path().join(toml),
+        "[project]\nname = \"t\"\n[security]\nfile_write_enabled = false\n",
+    )
+    .unwrap();
+    opt_in(&fx);
+    let create = json!({"action": "create", "kind": "spec", "title": "Off",
+                        "rel_path": "docs/off.md", "body": "x"});
+    let out = door(&fx, &create);
+    assert_eq!(out.status.code(), Some(1), "{}", printed(&out));
+    let v = printed(&out);
+    assert_eq!(v["ok"], json!(false), "{v}");
+    let text = v.to_string();
+    assert!(text.contains("File writes are disabled"), "{text}");
+    assert!(
+        !fx.project.path().join("docs/off.md").exists(),
+        "nothing was written"
+    );
+    let find = door(&fx, &json!({"action": "find"}));
+    assert_eq!(find.status.code(), Some(0), "{}", printed(&find));
+
+    std::fs::write(
+        fx.project.path().join(toml),
+        "[project]\nname = \"t\"\n[security]\nfile_write_enabled = true\n",
+    )
+    .unwrap();
+    let ok = door(&fx, &create);
+    assert_eq!(ok.status.code(), Some(0), "{}", printed(&ok));
+    assert!(fx.project.path().join("docs/off.md").exists());
+}
+
 // The door runs `librarian` on the context `open_ctx` builds: the tool is not an MCP tool, and
 // this call is the only route to its admin actions.
 // mutation: drop `"librarian"` from `CALLABLE_TOOLS`; the call is then refused.

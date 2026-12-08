@@ -2288,7 +2288,7 @@ fn taxonomy_says_how_to_send_a_doc_call_before_its_first_doc_call() {
     assert!(
         door.is_some_and(|at| at < first_form),
         "docs/TAXONOMY.md must say, before its first `doc(action=` form (byte {first_form}), \
-         that those forms are sent as `codescout call doc '<json>'` where `doc` is not an MCP \
+         that those forms are sent as `codescout call doc '<json>'`, `doc` not being an MCP \
          tool. `codescout call doc` first appears at {door:?}."
     );
 }

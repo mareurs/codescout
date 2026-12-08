@@ -499,6 +499,7 @@ async fn run_tool(
     input: Value,
 ) -> anyhow::Result<Value> {
     let _lock = if librarian_call_is_write(tool, &input) {
+        refuse_when_writes_are_off(ctx, tool)?;
         // Refuse an un-opted-in checkout before taking the project write lock, so exit 2 writes
         // nothing (no `.codescout/write.lock` or `write.lock.holder` left untracked in a repo that
         // never adopted codescout). When `repo` is set, leave the check to the handler so a foreign
@@ -512,6 +513,28 @@ async fn run_tool(
         None
     };
     inner.call(ctx, input).await
+}
+
+/// A write-class call is refused when the project's `security.file_write_enabled` is false, with
+/// the text the server's access gate gives (`check_tool_access`). A call outside every project has
+/// no config to read and is not gated. A read-only activation is MCP session state and does not
+/// reach the door.
+fn refuse_when_writes_are_off(ctx: &ToolContext, tool: &str) -> anyhow::Result<()> {
+    let Some(project) = ctx.current_project.as_ref() else {
+        return Ok(());
+    };
+    let root = &project.abs_path;
+    let config = crate::config::project::ProjectConfig::load_or_default(root)?;
+    let mut security = config.security.to_path_security_config();
+    security.write_block = crate::util::path_security::WriteBlockCause::classify(
+        config.security.file_write_enabled,
+        false,
+    )
+    .map(|cause| crate::util::path_security::WriteBlock {
+        root: root.clone(),
+        cause,
+    });
+    crate::util::path_security::check_tool_access(tool, true, &security)
 }
 
 /// Where the guide ledgers live: the directory the MCP server keeps its own in.

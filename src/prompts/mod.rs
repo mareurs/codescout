@@ -820,7 +820,7 @@ pub fn refusal_predicate(err_family: &str) -> Option<&'static str> {
     })
 }
 
-/// The shell door for `doc` and `librarian` when they are not MCP tools, naming where the calls it
+/// The shell door for `doc` and `librarian`, which are not MCP tools, naming where the calls it
 /// covers are written. One text for the refusal note ([`door_note`]) and the status segment
 /// ([`DOOR_RULE`]), so the two never disagree about the command.
 macro_rules! door_text {

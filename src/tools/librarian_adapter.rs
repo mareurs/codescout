@@ -242,33 +242,6 @@ impl crate::tools::Tool for LibrarianAdapter {
         librarian_call_is_write(self.inner.name(), input)
     }
 
-    /// The call shapes whose FIRST occurrence in a session is held until the
-    /// caller has read the guide section that warns about them
-    /// ([`Tool::is_destructive`]). Decided on the EFFECT of the call, from `input`:
-    ///
-    /// - `doc` `move` renames the file, so every path citation of the old path dangles,
-    ///   and is not a dry run.
-    /// - `doc` `delete`/`rekey_prefix` are dry runs until `force: true`, and
-    ///   `doc` `update` is behind the >50% body-shrink guard until `force: true`: held
-    ///   only WHEN forced. (A held call needs a declared section; `rekey_prefix`
-    ///   has none today, so the gate runs it: it never holds without text to show.)
-    ///
-    /// Not widened to dry-run-by-default calls: an unforced `delete`/
-    /// `rekey_prefix`. Holding those would buy a
-    /// stall and no protection.
-    fn is_destructive(&self, input: &Value) -> bool {
-        let action = input.get("action").and_then(Value::as_str);
-        let forced = input.get("force").and_then(Value::as_bool) == Some(true);
-        match (self.inner.name(), action) {
-            ("doc", Some("move")) => true,
-            // Decided on the EFFECT: these are dry runs (or, for `update`, behind the body-shrink
-            // guard) until `force: true`, and a forced one applies. An unforced call is harmless
-            // on a first call and is not held.
-            ("doc", Some("delete" | "rekey_prefix" | "update")) => forced,
-            _ => false,
-        }
-    }
-
     fn relevant_guide_topic(&self, result: &Value) -> Option<&str> {
         // Three guides serve this tool and only one can be delivered per call.
         //
@@ -1147,61 +1120,6 @@ mod tests {
     /// protection), while `move` and a FORCED
     /// delete/rekey_prefix/update are. A gate rewritten to return `true` for all
     /// of `doc` passes the second set and fails the first.
-    #[test]
-    fn the_gate_holds_exactly_the_applied_destructive_shapes() {
-        let ctx = Arc::new(crate::librarian::tools::TestToolContextBuilder::new().build());
-        let adapter_named = |name: &str| {
-            let inner = lib_all_tools()
-                .into_iter()
-                .find(|t| t.name() == name)
-                .unwrap_or_else(|| panic!("the `{name}` tool must be registered"));
-            LibrarianAdapter {
-                inner,
-                ctx: ctx.clone(),
-            }
-        };
-        let doc = adapter_named("doc");
-        let lib = adapter_named("librarian");
-
-        for (action, held) in [
-            ("move", true),
-            ("delete", false),
-            ("rekey_prefix", false),
-            ("update", false),
-            ("get", false),
-            ("find", false),
-        ] {
-            assert_eq!(
-                doc.is_destructive(&json!({ "action": action })),
-                held,
-                "doc(action={action:?}) unforced"
-            );
-        }
-        // The same actions are decided on their EFFECT: `force: true` applies.
-        for (action, held) in [
-            ("delete", true),
-            ("rekey_prefix", true),
-            ("update", true),
-            // `force` means nothing to a read, so it never holds one.
-            ("get", false),
-            ("find", false),
-        ] {
-            assert_eq!(
-                doc.is_destructive(&json!({ "action": action, "force": true })),
-                held,
-                "doc(action={action:?}, force=true)"
-            );
-            assert!(
-                !doc.is_destructive(&json!({ "action": action, "force": false })),
-                "doc(action={action:?}, force=false) is a dry run or guarded"
-            );
-        }
-        assert!(
-            !lib.is_destructive(&json!({ "action": "doctor" })),
-            "an unrelated librarian action is never held"
-        );
-    }
-
     /// The end-to-end shape, at the trait method rather than the extracted decision, so
     /// the wiring is covered too: a scoped payload must not fall through to the array
     /// heuristic. Pinned against `default_json_path_hint` directly rather than against a
