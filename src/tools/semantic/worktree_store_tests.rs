@@ -22,9 +22,11 @@
 //! | `status_in_a_linked_worktree_reports_the_delta_the_build_wrote` | FAILS | `IndexStatus` resolves the worktree's delta id |
 //! | `a_worktree_client_sees_the_main_checkouts_chunks` | FAILS | worktree client reads main's store |
 
-use super::IndexStatus;
+use super::{IndexStatus, IndexVerify};
 use crate::agent::Agent;
 use crate::lsp::LspManager;
+use crate::memory::semantic_store::SemanticMemoryStore;
+use crate::memory::sqlite_semantic_store::SqliteVecSemanticMemoryStore;
 use crate::retrieval::client::RetrievalClient;
 use crate::retrieval::code_store::{CodeVectorStore, VectorBackend};
 use crate::retrieval::embedder::{EmbedOutput, SparseVector};
@@ -278,4 +280,185 @@ async fn a_worktree_whose_changed_files_cannot_be_listed_keeps_the_hint() {
     );
     assert!(out.get("approximate_note").is_none(), "{out}");
     assert!(out["results"].as_array().unwrap().is_empty(), "{out}");
+}
+
+// `codescout index --verify` in a linked worktree. It must compare the walk with what
+// `semantic_search` reads there: main's chunks minus the excluded paths, plus the delta.
+
+/// The sidecar a worktree build leaves: the paths main must not be asked for.
+fn record_dirty(root: &Path, dirty: &[&str]) {
+    let dirty: Vec<String> = dirty.iter().map(|s| s.to_string()).collect();
+    crate::retrieval::index_state::write_index_state_with_dirty(
+        root,
+        &dirty,
+        crate::retrieval::index_state::ModelStamp::Preserve,
+        &[],
+    )
+    .unwrap();
+}
+
+async fn verify(root: &Path) -> serde_json::Value {
+    let ctx = ctx_for(root).await;
+    IndexVerify.call(json!({}), &ctx).await.unwrap()
+}
+
+/// Positive control: a plain checkout has one store id and names no main project.
+#[tokio::test]
+async fn verify_in_a_plain_checkout_reads_its_own_chunks() {
+    assert_sqlite_backend();
+    let layout = linked_worktree_layout();
+    std::fs::write(layout.main.join("m.rs"), "fn m() {}\n").unwrap();
+    seed_chunk(&layout.main.join(".codescout/embeddings"), "proj", "m.rs").await;
+
+    let r = verify(&layout.main).await;
+
+    assert_eq!(r["project_id"], "proj", "{r}");
+    assert!(r.get("main_project_id").is_none(), "{r}");
+    assert_eq!(r["verdict"], "complete", "{r}");
+}
+
+/// Would fail if: verify reads the worktree's own name (nothing is stored there), the
+/// delta alone (`clean.rs` is missing), or main without the exclusions (`deleted.rs`
+/// is an orphan).
+#[tokio::test]
+async fn verify_in_a_linked_worktree_covers_main_minus_dirty_plus_delta() {
+    assert_sqlite_backend();
+    let layout = linked_worktree_layout();
+    let store = layout.main.join(".codescout/embeddings");
+    std::fs::write(layout.wt.join("clean.rs"), "fn clean() {}\n").unwrap();
+    std::fs::write(layout.wt.join("edited.rs"), "fn edited() {}\n").unwrap();
+    for file in ["clean.rs", "edited.rs", "deleted.rs"] {
+        seed_chunk(&store, "proj", file).await;
+    }
+    seed_chunk(&store, "proj@wtname", "edited.rs").await;
+    record_dirty(&layout.wt, &["deleted.rs", "edited.rs"]);
+
+    let r = verify(&layout.wt).await;
+
+    assert_eq!(r["project_id"], "proj@wtname", "{r}");
+    assert_eq!(r["main_project_id"], "proj", "{r}");
+    assert_eq!(r["expected_files"], 2, "{r}");
+    assert_eq!(r["stored_files"], 2, "{r}");
+    assert_eq!(r["orphan_count"], 0, "{r}");
+    assert_eq!(r["verdict"], "complete", "{r}");
+}
+
+/// Would fail if: main's older copy of a dirty file counted as coverage. The search
+/// excludes it, so with no delta chunk the file cannot be found at all.
+#[tokio::test]
+async fn verify_reports_a_dirty_file_the_delta_lacks_though_main_holds_it() {
+    assert_sqlite_backend();
+    let layout = linked_worktree_layout();
+    let store = layout.main.join(".codescout/embeddings");
+    std::fs::write(layout.wt.join("clean.rs"), "fn clean() {}\n").unwrap();
+    std::fs::write(layout.wt.join("edited.rs"), "fn edited() {}\n").unwrap();
+    seed_chunk(&store, "proj", "clean.rs").await;
+    seed_chunk(&store, "proj", "edited.rs").await;
+    record_dirty(&layout.wt, &["edited.rs"]);
+
+    let r = verify(&layout.wt).await;
+
+    assert_eq!(r["missing_sample"], json!(["edited.rs"]), "{r}");
+    assert_ne!(r["verdict"], "complete", "{r}");
+}
+
+/// A real repo with `a.rs` and `b.rs` committed, main's index sidecar at that commit,
+/// and a real linked worktree of it. The approximate changed set needs git.
+fn real_linked_worktree() -> Layout {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("proj");
+    let wt = dir.path().join("wt");
+    std::fs::create_dir_all(main.join(".codescout")).unwrap();
+    std::fs::write(main.join(".codescout/project.toml"), project_toml("proj")).unwrap();
+    let repo = git2::Repository::init(&main).unwrap();
+    std::fs::write(main.join(".gitignore"), ".codescout/\n").unwrap();
+    std::fs::write(main.join("a.rs"), "fn a() {}\n").unwrap();
+    std::fs::write(main.join("b.rs"), "fn b() {}\n").unwrap();
+    let mut index = repo.index().unwrap();
+    for file in [".gitignore", "a.rs", "b.rs"] {
+        index.add_path(Path::new(file)).unwrap();
+    }
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let sig = git2::Signature::now("t", "t@e").unwrap();
+    repo.commit(Some("HEAD"), &sig, &sig, "init", &tree, &[])
+        .unwrap();
+    crate::retrieval::index_state::write_index_state(&main).unwrap();
+    repo.worktree(WORKTREE_NAME, &wt, None).unwrap();
+    std::fs::create_dir_all(wt.join(".codescout")).unwrap();
+    std::fs::write(wt.join(".codescout/project.toml"), project_toml("proj-wt")).unwrap();
+    Layout {
+        _dir: dir,
+        main,
+        wt,
+    }
+}
+
+/// A worktree with no delta index: the search answers from main minus the changed files,
+/// so verify reports exactly the changed file as missing.
+#[tokio::test]
+async fn verify_without_a_delta_covers_main_minus_the_changed_files() {
+    assert_sqlite_backend();
+    let layout = real_linked_worktree();
+    let store = layout.main.join(".codescout/embeddings");
+    seed_chunk(&store, "proj", "a.rs").await;
+    seed_chunk(&store, "proj", "b.rs").await;
+    std::fs::write(layout.wt.join("b.rs"), "fn b() { 1; }\n").unwrap();
+
+    let r = verify(&layout.wt).await;
+
+    assert_eq!(r["stored_files"], 1, "{r}");
+    assert_eq!(r["missing_sample"], json!(["b.rs"]), "{r}");
+    assert_eq!(r["orphan_count"], 0, "{r}");
+}
+
+/// `recall` files and reads points under the project's own name, also in a worktree. The
+/// memory half of the report must read that key, not the code store's delta id.
+#[tokio::test]
+async fn verify_in_a_linked_worktree_checks_memories_under_the_key_recall_reads() {
+    assert_sqlite_backend();
+    let layout = linked_worktree_layout();
+    let memories = layout.wt.join(".codescout/memories");
+    std::fs::create_dir_all(&memories).unwrap();
+    std::fs::write(memories.join("gotchas.md"), "# gotchas\n").unwrap();
+    let point = crate::retrieval::memory_payload::SemanticMemory {
+        project_id: "proj-wt".into(),
+        bucket: "structured".into(),
+        title: "gotchas".into(),
+        content: "# gotchas\n".into(),
+        anchors: Vec::new(),
+        created_at: "0".into(),
+        updated_at: "0".into(),
+    };
+    SqliteVecSemanticMemoryStore::at(layout.wt.join(".codescout/embeddings"))
+        .upsert(&point, &[1.0, 0.0, 0.0])
+        .await
+        .unwrap();
+
+    let r = verify(&layout.wt).await;
+
+    assert_eq!(r["memories"]["on_disk"], 1, "{r}");
+    assert_eq!(r["memories"]["missing_count"], 0, "{r}");
+}
+
+/// Delta chunks with no recorded dirty paths: the search warns that main may serve stale
+/// copies, so verify must not report that state without the warning.
+#[tokio::test]
+async fn verify_carries_the_searchs_warning_for_a_delta_without_a_dirty_record() {
+    assert_sqlite_backend();
+    let layout = linked_worktree_layout();
+    let store = layout.main.join(".codescout/embeddings");
+    std::fs::write(layout.wt.join("a.rs"), "fn a() {}\n").unwrap();
+    seed_chunk(&store, "proj", "a.rs").await;
+    seed_chunk(&store, "proj@wtname", "a.rs").await;
+    record_dirty(&layout.wt, &[]);
+
+    let r = verify(&layout.wt).await;
+
+    assert!(
+        r["worktree_state_warning"]
+            .as_str()
+            .is_some_and(|w| w.contains("proj@wtname")),
+        "{r}"
+    );
 }

@@ -564,6 +564,13 @@ fn indexable_files(
     out
 }
 
+/// What a linked worktree's search takes from main's index: main's chunks, minus the
+/// paths it must not serve.
+pub(crate) struct MainShare {
+    pub project_id: String,
+    pub excluded: std::collections::HashSet<String>,
+}
+
 /// What an integrity check found. Counts are exact; the `*_sample` lists are capped,
 /// because a genuinely broken index can be missing tens of thousands of files and the
 /// report has to stay readable.
@@ -624,6 +631,9 @@ fn indexer_can_represent(path: &Path) -> bool {
 /// at 15 indexed of 19 tracked and is entirely correct, because two entries are in
 /// `[ignored_paths]` and two are extensions outside `languages`.
 ///
+/// `main` is set for a linked worktree, whose store `project_id` holds only the delta:
+/// what the search takes from main's index then counts as stored too.
+///
 /// Read-only, and that is load-bearing: a negative result must never authorise a
 /// deletion. A bad walk that reported every file as an orphan would, if this pruned,
 /// delete a live index. Reporting leaves the repair to `codescout index`, whose
@@ -634,6 +644,7 @@ pub(crate) async fn verify_index_coverage(
     collection: &str,
     store: &dyn crate::retrieval::code_store::CodeVectorStore,
     ignore_patterns: &[String],
+    main: Option<&MainShare>,
 ) -> Result<IndexIntegrity> {
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -648,12 +659,28 @@ pub(crate) async fn verify_index_coverage(
         .map(|(_, _, rel)| rel)
         .collect();
 
-    let stored: BTreeSet<String> = store
+    let mut stored: BTreeSet<String> = store
         .chunk_refs(collection, project_id)
         .await?
         .into_iter()
         .map(|c| c.file_path)
         .collect();
+    let mut chunks_without_vectors = store
+        .count_chunks_without_vectors(collection, project_id)
+        .await?;
+    if let Some(main) = main {
+        stored.extend(
+            store
+                .chunk_refs(collection, &main.project_id)
+                .await?
+                .into_iter()
+                .map(|c| c.file_path)
+                .filter(|path| !main.excluded.contains(path)),
+        );
+        chunks_without_vectors += store
+            .count_chunks_without_vectors(collection, &main.project_id)
+            .await?;
+    }
 
     let missing: Vec<String> = expected.difference(&stored).cloned().collect();
     let orphans: Vec<String> = stored.difference(&expected).cloned().collect();
@@ -682,9 +709,7 @@ pub(crate) async fn verify_index_coverage(
         orphan_count: orphans.len(),
         orphan_sample: orphans.into_iter().take(INTEGRITY_SAMPLE).collect(),
         empty_eligible_dirs,
-        chunks_without_vectors: store
-            .count_chunks_without_vectors(collection, project_id)
-            .await?,
+        chunks_without_vectors,
     })
 }
 
@@ -1816,7 +1841,7 @@ mod tests {
         // A store holding ONLY src/ — the shape of the reported defect.
         let store = RecordingStore::seeded_for_main("p", &[("src/a.rs", "fn a() {}\n")]);
 
-        let report = verify_index_coverage(dir.path(), "p", "coll", &store, &[])
+        let report = verify_index_coverage(dir.path(), "p", "coll", &store, &[], None)
             .await
             .unwrap();
 
@@ -1855,7 +1880,7 @@ mod tests {
         let store = RecordingStore::seeded_for_main("p", &[("scripts/keep.rs", "fn keep() {}\n")]);
 
         // Unignored: the second file is a genuine hole.
-        let bare = verify_index_coverage(dir.path(), "p", "coll", &store, &[])
+        let bare = verify_index_coverage(dir.path(), "p", "coll", &store, &[], None)
             .await
             .unwrap();
         assert_eq!(
@@ -1870,6 +1895,7 @@ mod tests {
             "coll",
             &store,
             &["scripts/skip.rs".to_string()],
+            None,
         )
         .await
         .unwrap();
@@ -1923,7 +1949,7 @@ mod tests {
             "precondition: the indexer stores only the file with content"
         );
 
-        let report = verify_index_coverage(dir.path(), "p", "coll", &store, &[])
+        let report = verify_index_coverage(dir.path(), "p", "coll", &store, &[], None)
             .await
             .unwrap();
         assert_eq!(
@@ -2003,7 +2029,7 @@ mod tests {
             ],
         );
 
-        let report = verify_index_coverage(dir.path(), "p", "coll", &store, &[])
+        let report = verify_index_coverage(dir.path(), "p", "coll", &store, &[], None)
             .await
             .unwrap();
 
@@ -2023,7 +2049,7 @@ mod tests {
         let store = RecordingStore::default();
         *store.vector_holes.lock().unwrap() = 7;
 
-        let report = verify_index_coverage(dir.path(), "p", "coll", &store, &[])
+        let report = verify_index_coverage(dir.path(), "p", "coll", &store, &[], None)
             .await
             .unwrap();
         assert_eq!(

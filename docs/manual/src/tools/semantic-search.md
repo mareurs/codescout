@@ -324,6 +324,13 @@ with `codescout index`, whose prune runs against a walk it performed itself.
 
 **Parameters:** none.
 
+**In a linked worktree** it checks the worktree's files against what
+`search_by_description` reads there: main's index minus the excluded paths, plus the
+delta. `project_id` is then the delta id and `main_project_id` names main's.
+`worktree_state_warning` appears when the delta holds chunks but no dirty paths are
+recorded. The `memories` block still uses the worktree's own project name, which is
+the key `recall` reads there.
+
 **Example:**
 
 ```sh

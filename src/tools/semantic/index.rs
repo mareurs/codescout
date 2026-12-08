@@ -84,6 +84,55 @@ fn store_project_id(project_id: String, root: Option<&std::path::Path>) -> Strin
     }
 }
 
+/// What `semantic_search` takes from main's index in the linked worktree at `root`, or
+/// `None` when it takes nothing, plus the search's warning for an inconsistent delta.
+/// The state and the excluded paths come from the search's own functions.
+async fn worktree_main_share(
+    client: &crate::retrieval::client::RetrievalClient,
+    collection: &str,
+    main_repo: &std::path::Path,
+    root: &std::path::Path,
+    main_id: &str,
+    delta_id: &str,
+) -> anyhow::Result<(Option<crate::retrieval::sync::MainShare>, Option<String>)> {
+    use super::semantic_search::{
+        approximate_main_plan, classify_worktree_index_state, worktree_suspect_note,
+        WorktreeIndexState,
+    };
+
+    let state = crate::retrieval::index_state::read_index_state(root);
+    let dirty = state
+        .as_ref()
+        .map(|s| s.dirty_paths.clone())
+        .unwrap_or_default();
+    let delta_has_chunks = state.is_some()
+        && dirty.is_empty()
+        && client.project_has_chunks(collection, delta_id).await?;
+    let mut warning = None;
+    let excluded =
+        match classify_worktree_index_state(state.is_some(), dirty.is_empty(), delta_has_chunks) {
+            WorktreeIndexState::NotIndexed => {
+                let changed =
+                    crate::retrieval::worktree_changes::approximate_changed_paths(main_repo, root);
+                let main_has_chunks = client.project_has_chunks(collection, main_id).await?;
+                match approximate_main_plan(changed, main_has_chunks) {
+                    Some(plan) => plan.exclude,
+                    None => return Ok((None, None)),
+                }
+            }
+            WorktreeIndexState::Healthy => dirty,
+            WorktreeIndexState::Suspect => {
+                warning = Some(worktree_suspect_note(delta_id));
+                dirty
+            }
+        };
+    let share = crate::retrieval::sync::MainShare {
+        project_id: main_id.to_string(),
+        excluded: excluded.into_iter().collect(),
+    };
+    Ok((Some(share), warning))
+}
+
 #[async_trait::async_trait]
 impl Tool for IndexStatus {
     fn name(&self) -> &str {
@@ -436,6 +485,8 @@ impl crate::tools::Tool for IndexVerify {
     /// with `codescout index`, whose prune runs against a walk it performed
     /// itself.
     async fn call(&self, _input: Value, ctx: &ToolContext) -> anyhow::Result<Value> {
+        // The project's own name: the key `recall` files memory points under, in a linked
+        // worktree too. The code store's id differs there; see below.
         let (project_id, ignore_patterns) = ctx
             .agent
             .with_project_at(ctx.workspace_override.as_deref(), |p| {
@@ -453,12 +504,33 @@ impl crate::tools::Tool for IndexVerify {
         let client = crate::retrieval::client::RetrievalClient::from_env(Some(&root)).await?;
         let collection = client.config.collection("code_chunks");
 
+        // A linked worktree's chunks are main's plus a delta, so coverage is checked
+        // against what the search reads, not against the worktree's own name.
+        let main_repo = crate::prompts::detect_worktree_info(&root).and_then(|info| info.main_repo);
+        let (code_id, main_id, main_share, warning) = match main_repo {
+            Some(main_repo) => {
+                let (main_id, delta_id) = crate::retrieval::sync::worktree_ids(&main_repo, &root);
+                let (share, warning) = worktree_main_share(
+                    &client,
+                    &collection,
+                    &main_repo,
+                    &root,
+                    &main_id,
+                    &delta_id,
+                )
+                .await?;
+                (delta_id, Some(main_id), share, warning)
+            }
+            None => (project_id.clone(), None, None, None),
+        };
+
         let integrity = crate::retrieval::sync::verify_index_coverage(
             &root,
-            &project_id,
+            &code_id,
             &collection,
             client.code_store.as_ref(),
             &ignore_patterns,
+            main_share.as_ref(),
         )
         .await?;
 
@@ -553,9 +625,9 @@ impl crate::tools::Tool for IndexVerify {
             Err(e) => json!({"status": "unchecked", "reason": format!("{e:#}")}),
         };
 
-        Ok(json!({
+        let mut report = json!({
             "verdict": verdict,
-            "project_id": project_id,
+            "project_id": code_id,
             "collection": collection,
             "memories": memories,
             "expected_files": integrity.expected_files,
@@ -568,7 +640,14 @@ impl crate::tools::Tool for IndexVerify {
             "chunks_without_vectors": integrity.chunks_without_vectors,
             "git_sync": git,
             "hint": hint,
-        }))
+        });
+        if let Some(main_id) = main_id {
+            report["main_project_id"] = json!(main_id);
+        }
+        if let Some(warning) = warning {
+            report["worktree_state_warning"] = json!(warning);
+        }
+        Ok(report)
     }
 
     fn format_compact(&self, result: &Value) -> Option<String> {
