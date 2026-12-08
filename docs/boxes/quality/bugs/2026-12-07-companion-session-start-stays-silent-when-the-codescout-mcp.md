@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: open
+status: landed
 title: Companion session-start stays silent when the codescout MCP entry runs a wrapper whose path lacks 'codescout'
 created: 2026-12-07
 entry_kind: bug
 log:
 - '2026-12-07 open created codescout:e3a26c2d-0ae0-44fb-8117-42e084102d9f'
+- '2026-12-08 open -> landed codescout:f1253ca4-b7e4-4b78-b7ce-04f6573549b6'
 severity: med
-status_since: 2026-12-07
+status_since: 2026-12-08
 ---
 
 **What happened:** On 2026-12-07, in a Harbor trial (job `smoke-full-1`, task `HKUDS__nanobot-4129`, Claude Code 2.1.337, codescout-companion at claude-plugins `3361e9ae` loaded with `CLAUDE_CODE_PLUGIN_DIRS`), both `SessionStart:startup` hooks ran and exited 0 with empty stdout, so the session got none of the guidance `session-start.mjs` injects. The MCP entry in `$CLAUDE_CONFIG_DIR/.claude.json` was `{"codescout": {"type": "stdio", "command": "/opt/cs/bin/cs-mcp", "args": ["start"]}}`; `cs-mcp` is a wrapper that sets the environment and then runs `codescout`.
@@ -19,3 +20,7 @@ status_since: 2026-12-07
 **Impact:** a user or harness that starts codescout through a wrapper silently loses the session-start rules and memory hints while the tool guards stay on.
 
 **Fix direction:** match the entry's key as well (a key matching `/codescout/` is a codescout server), or detect from the connected tool list as the mod does.
+
+## Fix provenance
+
+Fixed in the `claude-plugins` repository, not in this one: `claude-plugins:d716bc52` (`codescout-companion/hooks/core/lib-core.mjs`, `hooks/detect.mjs`, `scripts/detect.py`). The three detectors now test the entry's key as well as its command and args. Tests: `detectFacts finds a server by its key when a wrapper hides the word from command and args` (`hooks/core/lib-core.test.mjs`) and the cases `wrapper command, codescout key` in `hooks/detect.test.sh`. Not verified in a live session with a wrapper entry.
