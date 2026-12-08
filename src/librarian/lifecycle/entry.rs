@@ -356,6 +356,43 @@ fn fits(ty: &FieldType, v: &Value) -> bool {
     }
 }
 
+/// Check the declared types of non-null fields.
+pub(crate) fn validate_entry_fields(
+    schema: &CollectionSchema,
+    fields: &BTreeMap<String, Value>,
+) -> Vec<EntryProblem> {
+    let mut probs = Vec::new();
+    for (name, value) in fields.iter().filter(|(_, v)| !v.is_null()) {
+        match schema.fields.get(name) {
+            None => probs.push(EntryProblem::FieldUndeclared(name.clone())),
+            Some(ty) if !fits(ty, value) => probs.push(EntryProblem::FieldType {
+                field: name.clone(),
+                expected: ty.clone(),
+            }),
+            Some(_) => {}
+        }
+    }
+    probs
+}
+
+/// The required fields missing from the input for a new entry.
+pub(crate) fn missing_required_entry_fields(
+    schema: &CollectionSchema,
+    fields: &BTreeMap<String, Value>,
+) -> Vec<EntryProblem> {
+    schema
+        .required_fields
+        .iter()
+        .filter(|name| fields.get(*name).is_none_or(Value::is_null))
+        .filter_map(|name| {
+            Some(EntryProblem::FieldRequired {
+                field: name.clone(),
+                expected: schema.fields.get(name)?.clone(),
+            })
+        })
+        .collect()
+}
+
 /// Check an entry against its collection's schema. A status the schema gives no class
 /// reports `StatusUndeclared` and no class-rule problems.
 pub fn validate_entry(schema: &CollectionSchema, meta: &EntryMeta) -> Vec<EntryProblem> {
@@ -389,16 +426,7 @@ pub fn validate_entry(schema: &CollectionSchema, meta: &EntryMeta) -> Vec<EntryP
         }
     }
 
-    for (name, value) in meta.fields.iter().filter(|(_, v)| !v.is_null()) {
-        match schema.fields.get(name) {
-            None => probs.push(EntryProblem::FieldUndeclared(name.clone())),
-            Some(ty) if !fits(ty, value) => probs.push(EntryProblem::FieldType {
-                field: name.clone(),
-                expected: ty.clone(),
-            }),
-            Some(_) => {}
-        }
-    }
+    probs.extend(validate_entry_fields(schema, &meta.fields));
     probs
 }
 

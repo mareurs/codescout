@@ -8,7 +8,9 @@ use chrono::NaiveDate;
 use serde_json::Value;
 
 use super::anchor::{Anchor, KEY_ANCHORS};
-use super::entry::{parse_entry, validate_entry, EntryMeta, EntryProblem, RESERVED};
+use super::entry::{
+    missing_required_entry_fields, parse_entry, validate_entry, EntryMeta, EntryProblem, RESERVED,
+};
 use super::log::{actor_token, LogEvent, LogItem, KEY_LOG};
 use super::naming::{entry_rel_path, entry_stem, slug, StemError, RESERVED_STEM};
 use super::schema::{CollectionSchema, StatusClass, TABLE_COLUMNS};
@@ -908,17 +910,7 @@ pub fn new_entry(
     today: NaiveDate,
     actor: &str,
 ) -> Result<EntryFile, Vec<WriteProblem>> {
-    let missing: Vec<EntryProblem> = schema
-        .required_fields
-        .iter()
-        .filter(|name| input.fields.get(*name).is_none_or(Value::is_null))
-        .filter_map(|name| {
-            Some(EntryProblem::FieldRequired {
-                field: name.clone(),
-                expected: schema.fields.get(name)?.clone(),
-            })
-        })
-        .collect();
+    let missing = missing_required_entry_fields(schema, &input.fields);
     if !missing.is_empty() {
         return Err(vec![WriteProblem::Invalid(missing)]);
     }

@@ -32,11 +32,12 @@
 //! commit -m … -- <source> <target>` line ([`commit_line`]) that also names the committed files that
 //! moved (never a local one), so the halves of a promotion are committed together or not at all.
 
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
 
 use anyhow::Result;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use super::contract::{gate, PlannedFile, StatusWrite};
 use super::door::LibrarianDoor;
@@ -47,12 +48,13 @@ use super::files::{
 use super::read::{resolve, rows};
 use super::record::commit_line;
 use super::write::{
-    context_of, ignored_note, lands_elsewhere, no_value_note, project_flag, refusal_of, refused,
-    take_last, text_arg, unknown_box, Refusal,
+    consume_field_flag, context_of, ignored_note, lands_elsewhere, no_value_note, project_flag,
+    refusal_of, refused, take_last, text_arg, unknown_box, Refusal,
 };
 use crate::cli::hot_view::Outcome;
 use crate::cli::text_fields::read_source;
 use crate::librarian::lifecycle::collection::{load_collection_lenient, resolve as address_of};
+use crate::librarian::lifecycle::entry::{missing_required_entry_fields, validate_entry_fields};
 use crate::librarian::lifecycle::layout::{FILES_DIR, HIDDEN_DIR};
 use crate::librarian::lifecycle::schema::{CollectionSchema, FileContract, StatusClass};
 use crate::memory::intent::boxes::{
@@ -82,12 +84,13 @@ struct PromoteArgs {
     kind: Option<String>,
     title: Option<String>,
     body: Option<String>,
+    field_flags: Vec<String>,
 }
 
 /// Read `args` (and the `--text body` source from `stdin`): the entry, one of `--to` and `--to-file`,
-/// and `--kind`, `--title` and `--text body SOURCE` for the new entry. A flag given twice keeps its
-/// last value, a flag without its value, a flag `promote` does not have, any other argument and the
-/// flags of the new entry with `--to-file` (no entry is made) are ignored; each says so in `notes`.
+/// and the new entry's kind, title, body and declared fields. Field flags are kept in input order
+/// for validation against the destination schema. Repeated built-in flags, flags without values,
+/// and leftover positional arguments are noted.
 /// `--project` (moved before the key when it names a directory), both targets, no entry and no
 /// target are refused.
 fn parse(
@@ -99,6 +102,7 @@ fn parse(
         (None, None, None, None, None);
     let mut entry: Option<String> = None;
     let mut extra: Vec<&str> = Vec::new();
+    let mut field_flags = Vec::new();
     let mut i = 0;
     while i < args.len() {
         let arg = args[i].as_str();
@@ -135,9 +139,12 @@ fn parse(
             }
             "--project" => return Err(Refusal::new(project_flag("promote"))),
             flag if flag.starts_with("--") => {
-                return Err(Refusal::new(format!(
-                    "`{flag}` is not a flag of `promote`; a flag that follows is not guessed at, because its value would be read as text"
-                )));
+                field_flags.push(flag.to_string());
+                i += 1;
+                if !flag.contains('=') && args.get(i).is_some_and(|word| !word.starts_with("--")) {
+                    field_flags.push(args[i].clone());
+                    i += 1;
+                }
             }
             _ if entry.is_none() => {
                 entry = Some(arg.to_string());
@@ -169,6 +176,11 @@ fn parse(
         }
         (Some(to), None) => Target::Box(to),
         (None, Some(path)) => {
+            if let Some(flag) = field_flags.first() {
+                return Err(Refusal::new(format!(
+                    "`{flag}` needs `--to <box>`; `--to-file` writes no entry"
+                )));
+            }
             if kind.is_some() || title.is_some() || body_source.is_some() {
                 notes.push(
                     "ignored `--kind`, `--title` and `--text`: they describe the new entry of \
@@ -199,6 +211,7 @@ fn parse(
         kind,
         title,
         body,
+        field_flags,
     })
 }
 
@@ -398,8 +411,13 @@ fn retry_command(key: &str, source_key: &str, to: &str, args: &PromoteArgs) -> S
         .as_deref()
         .map(|k| format!(" --kind {}", quoted(k)))
         .unwrap_or_default();
+    let fields = args
+        .field_flags
+        .iter()
+        .map(|word| format!(" {}", quoted(word)))
+        .collect::<String>();
     format!(
-        "codescout box {} promote {} --to {}{kind} --title '<new title>'",
+        "codescout box {} promote {} --to {}{kind}{fields} --title '<new title>'",
         quoted(key),
         quoted(source_key),
         quoted(to)
@@ -620,6 +638,48 @@ fn moved_files_as_planned(
 struct TargetPlan {
     planned: Vec<PlannedFile>,
     hashes: Option<super::files::HashPlan>,
+    fields: Option<Value>,
+    notes: Vec<String>,
+}
+
+/// Resolve the destination's field flags and validate them before preparing either checkout.
+fn target_fields(
+    schema: &CollectionSchema,
+    flags: &[String],
+    notes: &mut Vec<String>,
+) -> Result<Option<Value>, Refusal> {
+    let mut fields = Map::new();
+    let mut i = 0;
+    while let Some(flag) = flags.get(i) {
+        let used = consume_field_flag(
+            &mut fields,
+            flag,
+            flags.get(i + 1).map(String::as_str),
+            &schema.fields,
+            notes,
+        )
+        .ok_or_else(|| {
+            Refusal::new(format!(
+                "`{flag}` is not a flag of `promote` or a field declared by the target collection"
+            ))
+        })?;
+        i += used;
+    }
+    let fields = fields.into_iter().collect::<BTreeMap<_, _>>();
+    let problems = missing_required_entry_fields(schema, &fields)
+        .into_iter()
+        .chain(validate_entry_fields(schema, &fields))
+        .map(|problem| problem.to_string())
+        .collect::<Vec<_>>();
+    if !problems.is_empty() {
+        return Err(Refusal {
+            reason: format!("the target fields are invalid: {}", problems.join("; ")),
+            hint: Some(
+                "set fields declared by the target collection with `--<field> <value>`".into(),
+            ),
+        });
+    }
+    Ok((!fields.is_empty()).then(|| json!(fields)))
 }
 
 /// The file contract of the target box, asked before anything is filed or moved: the entry is filed in
@@ -638,14 +698,24 @@ fn target_planned(
     source: &Source,
     files: &[EntryFile],
 ) -> Result<TargetPlan, Refusal> {
-    let Ok(target) = load_collection_lenient(root, to) else {
-        return Ok(TargetPlan::default());
+    let target = match load_collection_lenient(root, to) {
+        Ok(target) => target,
+        Err(_) if args.field_flags.is_empty() => return Ok(TargetPlan::default()),
+        Err(error) => return Err(refusal_of(error.into())),
     };
     let schema = target.schema();
+    let mut notes = Vec::new();
+    let fields = target_fields(schema, &args.field_flags, &mut notes)?;
     let kind = match (args.kind.as_deref(), schema.entry_kinds.as_slice()) {
         (Some(kind), _) => kind,
         (None, [only]) => only.as_str(),
-        (None, _) => return Ok(TargetPlan::default()),
+        (None, _) => {
+            return Ok(TargetPlan {
+                fields,
+                notes,
+                ..TargetPlan::default()
+            })
+        }
     };
     let planned =
         moved_files_as_planned(root, parent_of(&source.rel), files, schema.files.get(kind));
@@ -679,7 +749,12 @@ fn target_planned(
     } else {
         None
     };
-    Ok(TargetPlan { planned, hashes })
+    Ok(TargetPlan {
+        planned,
+        hashes,
+        fields,
+        notes,
+    })
 }
 
 /// The folder of the repo-relative file `rel`.
@@ -799,7 +874,7 @@ async fn deliver(
     gitignore: bool,
 ) -> Result<Done, Stop> {
     let root = door.root();
-    let mut notes = Vec::new();
+    let mut notes = target.notes.clone();
     // The entries filed in the target box: the new entry, then the children of a split body.
     let mut filed: Vec<Filed> = Vec::new();
     let placed = match &args.target {
@@ -812,7 +887,7 @@ async fn deliver(
                 title,
                 body: &body,
                 status: None,
-                fields: None,
+                fields: target.fields.as_ref(),
                 tags: &source.tags,
             };
             let ctx = AddContext {
@@ -1809,6 +1884,73 @@ mod tests {
         assert!(target.contains("title: \"Cache rule\""), "{target}");
         assert!(target.contains("Always cache.\n"), "{target}");
         assert!(!target.contains("Cache everything."), "{target}");
+    }
+
+    #[tokio::test]
+    async fn promote_validates_the_targets_field_flags_before_writing() {
+        let r = boxes();
+        r.write(
+            "docs/boxes/t/t/readme.md",
+            "---\ntitle: T\nlifetime: ledger\nentry_kinds: [lesson]\n\
+         statuses: {open: open, done: terminal}\ninitial_status: open\nfields:\n\
+         \x20 severity: {type: enum, values: [med, high], required: true}\n\
+         \x20 areas: {type: list}\n\x20 effort: {type: number}\n---\n",
+        );
+        with_files(&r, &["a.py"], &["b.pdf"]);
+        let door = PromoteDoor::new(&r);
+        let source_before = text_of(&r, SRC);
+        let target_before = files_of(&r, "t");
+        for (fields, message) in [
+            (&[][..], "field \"severity\" is required"),
+            (
+                &["--severity", "low"][..],
+                "field \"severity\" does not fit",
+            ),
+            (&["--bogus=value"][..], "`--bogus=value` is not a flag"),
+        ] {
+            let mut args = vec!["cache", "--to", "t"];
+            args.extend_from_slice(fields);
+            let out = run(&door, "s", &args, "", false).await;
+            assert_eq!(out.code, 2, "{out:?}");
+            assert!(out.stdout.contains(message), "{out:?}");
+            assert_eq!(text_of(&r, SRC), source_before);
+            assert_eq!(files_of(&r, "t"), target_before);
+            assert!(!r.path().join(".gitignore").exists(), "{out:?}");
+            assert_eq!(
+                text_of(&r, &format!("{S_DIR}/.hidden/{SRC_KEY}/b.pdf")),
+                "b.pdf"
+            );
+            assert!(door.actions().is_empty(), "{out:?}");
+        }
+
+        let args = [
+            "--severity=med",
+            "cache",
+            "--to",
+            "t",
+            "--areas",
+            "a b",
+            "--areas=c",
+            "--effort",
+            "3",
+        ];
+        let parsed = parse(&strings(&args), &mut "".as_bytes(), &mut Vec::new()).unwrap();
+        let retry = retry_command("s", "cache", "t", &parsed);
+        assert!(retry.contains("--severity=med"), "{retry}");
+        assert!(retry.contains("--areas=c"), "{retry}");
+
+        let out = run(&door, "s", &args, "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(text_of(&r, SRC).contains("\nstatus: promoted\n"));
+        let calls = door.calls.lock().unwrap();
+        let create = calls
+            .iter()
+            .find(|call| call["action"] == "create")
+            .unwrap();
+        assert_eq!(
+            create["extra"],
+            json!({"severity": "med", "areas": ["a b", "c"], "effort": 3})
+        );
     }
 
     #[tokio::test]
@@ -3013,8 +3155,10 @@ mod tests {
         says(&["e", "--to", "t", "--to-file", "f"], "both given");
         // A flag with no value is ignored, so what it left out is what is refused.
         says(&["e", "--to"], "no target was given");
-        // A flag is not guessed at: the value after it would be read as text.
-        says(&["e", "--to", "t", "--bogus"], "`--bogus` is not a flag");
+        says(
+            &["e", "--to-file", "f", "--severity", "med"],
+            "needs `--to <box>`",
+        );
         says(&["e", "--to", "t", "--project", "p"], "--project");
         assert_eq!(
             p(&["e", "--to", "t"]).unwrap(),
@@ -3023,7 +3167,8 @@ mod tests {
                 target: Target::Box("t".into()),
                 kind: None,
                 title: None,
-                body: None
+                body: None,
+                field_flags: Vec::new(),
             }
         );
     }
@@ -3068,6 +3213,7 @@ mod tests {
             kind: None,
             title: title.map(str::to_string),
             body: None,
+            field_flags: Vec::new(),
         };
         let collision = || {
             Refusal::new(
@@ -3195,6 +3341,7 @@ mod tests {
                 kind: None,
                 title: None,
                 body: None,
+                field_flags: Vec::new(),
             },
             false,
         )
@@ -3906,6 +4053,7 @@ mod tests {
             kind: None,
             title: None,
             body: None,
+            field_flags: Vec::new(),
         };
         let out = promote_in(&door, "k", &args, false).await;
         assert_eq!(out.code, 2, "{out:?}");

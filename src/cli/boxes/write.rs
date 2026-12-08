@@ -453,6 +453,27 @@ fn declared_fields(root: &Path, aimed: &super::names::Aim) -> BTreeMap<String, F
         .collect()
 }
 
+/// Consume one declared field flag and its value, using the same rules for add and promote.
+pub(super) fn consume_field_flag(
+    fields: &mut Map<String, Value>,
+    flag: &str,
+    next: Option<&str>,
+    declared: &BTreeMap<String, FieldType>,
+    notes: &mut Vec<String>,
+) -> Option<usize> {
+    let (name, ty, joined) = field_flag(flag, declared)?;
+    let (word, used) = match (joined, next) {
+        (Some(word), _) => (Some(word), 1),
+        (None, Some(word)) if !word.starts_with("--") => (Some(word), 2),
+        _ => (None, 1),
+    };
+    match word.filter(|w| !w.trim().is_empty()) {
+        Some(word) => take_field(fields, name, ty, word, notes),
+        None => notes.push(no_value_note(&format!("--{name}"))),
+    }
+    Some(used)
+}
+
 /// Read the arguments of `add`. `--<field> V` or `--<field>=V` sets a field of `declared`. A flag
 /// given twice keeps its last value (a list field keeps each), a flag without its value
 /// and any other argument are ignored; each says so in `notes`. `--project` (a flag of `box`,
@@ -503,24 +524,20 @@ fn add_args(
                 i += 1;
             }
             "--project" => return Err(project_flag("add")),
-            _ => match field_flag(arg, declared) {
-                Some((name, ty, joined)) => {
-                    let (word, used) = match (joined, args.get(i + 1)) {
-                        (Some(word), _) => (Some(word), 1),
-                        (None, Some(word)) if !word.starts_with("--") => (Some(word.as_str()), 2),
-                        _ => (None, 1),
-                    };
-                    match word.filter(|w| !w.trim().is_empty()) {
-                        Some(word) => take_field(&mut a.fields, name, ty, word, notes),
-                        None => notes.push(no_value_note(&format!("--{name}"))),
-                    }
+            _ => {
+                if let Some(used) = consume_field_flag(
+                    &mut a.fields,
+                    arg,
+                    args.get(i + 1).map(String::as_str),
+                    declared,
+                    notes,
+                ) {
                     i += used;
-                }
-                None => {
+                } else {
                     rest.push(arg);
                     i += 1;
                 }
-            },
+            }
         }
     }
     if rest.first().is_some_and(|r| is_json_arg(r)) {
