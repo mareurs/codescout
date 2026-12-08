@@ -239,7 +239,6 @@ pub(crate) async fn debounced_reindex<F, Fut>(
             force: false,
             ignore_patterns: target.ignore_patterns.clone(),
             dirty_files: Some(target.dirty.clone()),
-            progress: None,
         };
         run_project_sync_with(job, agent.indexing.clone(), &sync).await;
 

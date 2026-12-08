@@ -9,7 +9,9 @@ checks whether the scope looks broad enough to be accidental.
   the root with `-p <DIR>`.
 - `codescout index --yes` skips the question. `--yes` conflicts with `--status` and `--verify`.
 - The automatic re-index and the background indexing of a library stop for a scope past the
-  guard; its files stay dirty until `codescout index` builds them.
+  guard. A library is indexed only through `[libraries] auto_index = true`: a search over it
+  (`scope="lib:<name>"`) or registering it starts the build, and a root past the guard is
+  declined; raise `security.max_index_bytes` to index it.
 
 ## Triggers
 

@@ -36,7 +36,7 @@
 //!
 //! **Scope, stated so it is not read as wider.** This is a property of the file-writing
 //! tools. It does not stop `run_command` (a shell can write any file the user can, and is
-//! gated by `shell_command_mode`) or a human editing the file. Codescout's own `onboarding` tool
+//! gated by `shell_command_mode`) or a human editing the file. `codescout onboard`
 //! is covered: its create-if-absent write of `project.toml` goes through `write_new_utf8`, which
 //! runs this guard, and its `patch_project_table` goes through `atomic_write`. A
 //! `profile = "root"` profile is also unaffected: it already allows every write.

@@ -881,9 +881,8 @@ pub(super) async fn prepare(input: &Value, ctx: &ToolContext) -> anyhow::Result<
             crate::library::scope::SCOPE_ACCEPTED_HINT,
         )
     })?;
-    // `index(scope="lib:<name>")` stores a library under the project id `lib:<name>` in the
-    // same `code_chunks` collection as code, so a library search is the ordinary search aimed
-    // at that id. The registry is checked first: an unregistered or unindexed library would
+    // A library's index is stored under the project id `lib:<name>` in the same `code_chunks`
+    // collection as code, so a library search is the ordinary search aimed at that id. The registry is checked first: an unregistered or unindexed library would
     // otherwise come back as an empty page that looks like "no match".
     let library_id = match &scope {
         crate::library::scope::Scope::Library(name) => {
@@ -908,14 +907,7 @@ pub(super) async fn prepare(input: &Value, ctx: &ToolContext) -> anyhow::Result<
                     )
                     .into());
                 }
-                Some(false) => {
-                    return Err(crate::error::RecoverableError::with_hint(
-                        format!("library '{name}' is registered but not indexed"),
-                        "Set `auto_index = true` under `[libraries]` in .codescout/project.toml: \
-                         a library is then indexed in the background on first use.",
-                    )
-                    .into());
-                }
+                Some(false) => return Err(unindexed_library_refusal(ctx, name).await.into()),
                 Some(true) => Some(format!("lib:{name}")),
             }
         }
@@ -3227,5 +3219,50 @@ mod empty_result_scope_hint_tests {
     #[test]
     fn a_project_with_chunks_gets_no_note_because_the_empty_page_is_a_real_miss() {
         assert_eq!(empty_result_scope_hint("kodi", true, &ids(&["kodi"])), None);
+    }
+}
+
+/// The refusal for a search over a registered library that has no index yet. With
+/// `[libraries] auto_index = true` the search starts the background build and says so; without
+/// it the refusal names the key.
+async fn unindexed_library_refusal(
+    ctx: &ToolContext,
+    name: &str,
+) -> crate::error::RecoverableError {
+    use crate::agent::LibraryIndexState;
+    let enabled = ctx
+        .agent
+        .with_project_at(ctx.workspace_override.as_deref(), |p| {
+            Ok(p.config.libraries.auto_index)
+        })
+        .await
+        .unwrap_or(false);
+    if !enabled {
+        return crate::error::RecoverableError::with_hint(
+            format!("library '{name}' is registered but not indexed"),
+            "Set `auto_index = true` under `[libraries]` in .codescout/project.toml: a search over \
+             the library then starts its index in the background.",
+        );
+    }
+    ctx.agent.maybe_auto_index_library(name).await;
+    let failure = match ctx
+        .agent
+        .library_index_states
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(name)
+    {
+        Some(LibraryIndexState::Failed(why)) => Some(why.clone()),
+        _ => None,
+    };
+    match failure {
+        Some(why) => crate::error::RecoverableError::with_hint(
+            format!("library '{name}' is registered but not indexed: the background build did not run ({why})"),
+            "Narrow the library root, or raise security.max_index_bytes in .codescout/project.toml.",
+        ),
+        None => crate::error::RecoverableError::with_hint(
+            format!("library '{name}' is not indexed yet: its index is building in the background"),
+            "Search again when `workspace(action='libraries')` shows it as indexed.",
+        ),
     }
 }

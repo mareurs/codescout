@@ -410,7 +410,7 @@ pub(crate) fn build_system_prompt_draft(
         draft.push_str(
             "\nUse `scope=\"lib:<name>\"` with `symbols`, `references` \
              and `search_by_description` to navigate library code. \
-             Set `auto_index = true` under `[libraries]` in .codescout/project.toml to enable semantic search for a library.\n",
+             With `auto_index = true` under `[libraries]` in .codescout/project.toml, a `search_by_description` over a library starts its index in the background.\n",
         );
     }
 

@@ -41,8 +41,9 @@ code at a glance.
 
 Semantic search over library code requires an embedding index, just like project
 code. Register the library first; a registered library is then indexed in the
-background on first use when `[libraries] auto_index = true` is set in
-`.codescout/project.toml`:
+background when `[libraries] auto_index = true` is set in
+`.codescout/project.toml` and the library is registered or searched
+(`search_by_description` with `scope: "lib:<name>"`):
 
 ```json
 { "tool": "library", "arguments": { "action": "register", "path": "/path/to/tokio-1.35.1/" } }

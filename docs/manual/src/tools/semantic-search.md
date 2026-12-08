@@ -187,8 +187,9 @@ codescout index
 ```
 
 **Output:** the build runs to completion and prints its report. In a linked git worktree
-it builds that worktree's delta index. A library is indexed in the background on first
-use when `[libraries] auto_index = true` is set in `.codescout/project.toml`.
+it builds that worktree's delta index. `codescout index` builds the project, not a library: with
+`[libraries] auto_index = true` in `.codescout/project.toml`, a `search_by_description` over a
+registered library (`scope="lib:<name>"`), or registering it, starts its index in the background.
 
 **Tips:**
 
@@ -202,19 +203,10 @@ use when `[libraries] auto_index = true` is set in `.codescout/project.toml`.
   `search_by_description` work there** — it builds that worktree's delta index. Nothing
   else does.
 ---
-## `index_project`
-
-`IndexProject` is the tool body behind `codescout index`. It is **not registered as an
-MCP tool**: `src/server.rs` registers `SemanticSearch` from this module and nothing
-else. The page names it because the `Tool Docs Sync` CI gate diffs every `Tool::name()`
-in `src/tools/` against the headings on this page.
-
-Run `codescout index`.
-
 ## `index_status`
 
 `IndexStatus` is the tool body behind `codescout index --status`. **Not registered as
-an MCP tool** — see the note under `index_project` above. Run `codescout index --status`.
+an MCP tool.** Run `codescout index --status`.
 
 **Purpose:** Report whether the project is indexed and queryable, with chunk and
 file counts read live from Qdrant, plus optional in-flight progress and git-sync

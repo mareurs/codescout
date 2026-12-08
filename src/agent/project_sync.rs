@@ -1,5 +1,5 @@
-//! The one background sync of a project's index: `codescout index` starts it, and
-//! so does anything else that moves the index to match the tree.
+//! The background sync of a project's index that follows the tree: the automatic re-index
+//! (`auto_reindex`) runs it. `codescout index` calls `sync_once_on` directly.
 //!
 //! `begin_project_sync` claims the single `IndexingState` slot (refusing when this process or
 //! another one already syncs); `run_project_sync_with` runs the sync and leaves `Done`, `Idle`
@@ -27,7 +27,6 @@ pub(crate) struct ProjectSyncJob {
     pub ignore_patterns: Vec<String>,
     /// Cleared when the sync succeeds.
     pub dirty_files: Option<Arc<Mutex<HashSet<PathBuf>>>>,
-    pub progress: Option<Arc<crate::progress::ProgressReporter>>,
 }
 
 impl Agent {
@@ -172,14 +171,7 @@ pub(crate) async fn run_project_sync_with<F, Fut>(
         force,
         ignore_patterns,
         dirty_files: dirty_files_arc,
-        progress,
     } = job;
-    // sync_project does not yet stream incremental progress; that deeper
-    // wiring is tracked separately. `progress` (opt-in via progressToken)
-    // is moved in so future increments can report safely. IndexingState
-    // stays at Running{done:0, total:0} until completion sets Done/Failed.
-    let _progress = progress;
-
     tracing::info!("sync task entered");
     crate::heartbeat::note_background_op(&format!("index:{project_id}"));
     // The sync indexes what the tree holds from here on, so it claims the dirty set now: a path
@@ -352,7 +344,6 @@ mod tests {
             force: false,
             ignore_patterns: Vec::new(),
             dirty_files: Some(dirty.clone()),
-            progress: None,
         };
         run_project_sync_with(
             job,

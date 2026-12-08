@@ -263,8 +263,9 @@ pub struct SecuritySection {
     /// RecoverableError. Default: 5.
     #[serde(default = "default_write_lock_timeout")]
     pub write_lock_timeout_secs: u64,
-    /// Approximate raw source-byte threshold above which `codescout index` requires
-    /// user confirmation via MCP elicitation. Default: 500 MB.
+    /// Approximate raw source-byte threshold above which `codescout index` asks
+    /// for confirmation (`codescout index --yes` answers it) and the automatic re-index
+    /// declines. Default: 500 MB.
     #[serde(default = "default_max_index_bytes")]
     pub max_index_bytes: u64,
 }

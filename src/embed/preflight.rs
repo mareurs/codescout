@@ -1,6 +1,6 @@
 //! Preflight check for `codescout index`: scope guard against pathologically broad
-//! roots (home dir, system paths) and oversized source trees. Triggers an MCP
-//! elicitation in the caller when confirmation is required.
+//! roots (home dir, system paths) and oversized source trees. The caller asks the user
+//! (`codescout index`) or declines (automatic indexing) when confirmation is required.
 
 use std::path::{Path, PathBuf};
 

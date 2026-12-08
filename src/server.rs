@@ -38,10 +38,6 @@ use crate::util::fs::display_path;
 #[cfg(test)]
 use crate::util::fs::to_forward_slash;
 
-// Note: `onboarding` writes memory but is excluded from the write lock — it is infrequent and
-// memory writes are small; the `memory` tool's write actions cover the
-// common case.
-
 /// Everything `CodeScoutServer::from_parts` would otherwise read from the process
 /// environment, captured as data so tests can inject it.
 ///
@@ -7671,8 +7667,7 @@ mod tests {
     /// `(name, note, ambiguous_as_english)`.
     ///
     /// `ambiguous_as_english` marks a retired name that is also an ordinary word in
-    /// this codebase's own vocabulary. Exactly one qualifies — `artifact` — and it
-    /// is the domain's most common noun ("a librarian-managed artifact"), so a bare
+    /// this codebase's own vocabulary. Only a few qualify (`artifact`, `index`, `onboarding`); `artifact` is the domain's most common noun ("a librarian-managed artifact"), so a bare
     /// `\bartifact\b` match reds the build on correct prose. Ambiguous names are
     /// matched only in a *tool-reference* context (adjacent to a backtick, quote,
     /// `|`, `_`, `(`, or preceded by `codescout `); unambiguous ones match as bare
@@ -7867,8 +7862,8 @@ mod tests {
         assert!(plain.is_match("• Markdown: read_markdown/edit_markdown, NOT read_file"));
         assert!(!plain.is_match("read_markdownish is not the tool"));
 
-        // And the table must stay honest about which entry is ambiguous: exactly
-        // one qualifies, and silently adding a second would widen the blind spot
+        // And the table must stay honest about which entries are ambiguous: exactly
+        // these three qualify, and silently adding a second would widen the blind spot
         // this test exists to bound.
         let ambiguous: Vec<&str> = RETIRED_TOOL_NAMES
             .iter()

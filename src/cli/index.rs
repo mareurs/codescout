@@ -15,9 +15,7 @@ pub async fn index_project_on(
     force: bool,
     backend: VectorBackend,
 ) -> anyhow::Result<String> {
-    // Resolve project_id via Agent activation, then drive the
-    // retrieval-stack sync directly. Mirrors the MCP `codescout index`
-    // path (src/tools/semantic/index.rs), minus the background spawn.
+    // Resolve project_id via Agent activation, then drive the retrieval-stack sync directly.
     let agent = crate::agent::Agent::new(Some(root.to_path_buf())).await?;
     let project_id = agent
         .with_project(|p| Ok(p.project_id().to_string()))

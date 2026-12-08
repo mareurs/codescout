@@ -195,16 +195,33 @@ impl Tool for RegisterLibrary {
             })
             .await?;
 
+        // With `[libraries] auto_index = true` the registration starts the library's index.
+        ctx.agent.maybe_auto_index_library(&name).await;
+        let building = matches!(
+            ctx.agent
+                .library_index_states
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&name),
+            Some(crate::agent::LibraryIndexState::Indexing { .. })
+        );
+        let hint = if building {
+            format!(
+                "Use scope='lib:{name}' in symbols/search_by_description. Its index is building in \
+                 the background; `workspace(action='libraries')` shows it as indexed when done."
+            )
+        } else {
+            format!(
+                "Use scope='lib:{name}' in symbols/search_by_description. Set `auto_index = true` \
+                 under `[libraries]` in .codescout/project.toml: a search over the library then \
+                 starts its index in the background."
+            )
+        };
         Ok(json!({
             "status": "ok",
             "name": name,
             "language": language,
-            "hint": format!(
-                "Use scope='lib:{}' in symbols/search_by_description. \
-                 Set `auto_index = true` under `[libraries]` in .codescout/project.toml to enable \
-                 semantic search over it.",
-                name
-            ),
+            "hint": hint,
         }))
     }
 

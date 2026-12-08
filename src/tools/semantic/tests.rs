@@ -846,6 +846,55 @@ async fn a_library_search_refuses_a_registered_library_that_is_not_indexed() {
         "the hint must name the setting that indexes a library: {:?}",
         rec.guidance
     );
+    assert!(
+        !ctx.agent
+            .library_index_states
+            .lock()
+            .unwrap()
+            .contains_key("testlib"),
+        "with auto_index off, the search starts no build"
+    );
+}
+
+/// With `[libraries] auto_index = true`, the search over a registered, unindexed library starts
+/// the background build: the library gets an index state, and the answer says it is building.
+#[tokio::test]
+async fn a_library_search_starts_the_build_when_auto_index_is_on() {
+    let (_dir, ctx) = project_ctx().await;
+    let lib_dir = tempfile::tempdir().unwrap();
+    std::fs::write(lib_dir.path().join("lib.rs"), "pub fn a() {}\n").unwrap();
+    {
+        let mut inner = ctx.agent.inner.write().await;
+        let project = inner.active_project_mut().unwrap();
+        project.config.libraries.auto_index = true;
+        project.library_registry.register(
+            "testlib".to_string(),
+            lib_dir.path().to_path_buf(),
+            "rust".to_string(),
+            crate::library::registry::DiscoveryMethod::Manual,
+            true,
+        );
+    }
+    let err = SemanticSearch
+        .call(json!({"query": "runtime", "scope": "lib:testlib"}), &ctx)
+        .await
+        .expect_err("an unindexed library is refused while it builds");
+    let rec = err
+        .downcast_ref::<crate::error::RecoverableError>()
+        .expect("a RecoverableError");
+    assert!(
+        rec.message.contains("testlib") && rec.message.contains("background"),
+        "{}",
+        rec.message
+    );
+    assert!(
+        ctx.agent
+            .library_index_states
+            .lock()
+            .unwrap()
+            .contains_key("testlib"),
+        "the search started the build: the library has an index state"
+    );
 }
 
 // --- Progress notification tests (T11) ---

@@ -28,7 +28,7 @@ use crate::memory::MemoryStore;
 use crate::util::fs::to_forward_slash;
 use crate::workspace::{discover_projects, DiscoveredProject, Project, ProjectState, Workspace};
 
-/// State of the background index-build task of `codescout index`.
+/// State of the automatic re-index task of a project.
 #[derive(Default, Clone)]
 pub enum IndexingState {
     #[default]
@@ -444,7 +444,7 @@ impl ConfigStamp {
 /// - Cross-cutting state (`dirty_files`, `write_lock`, `file_lock`, `session_write_roots`) is
 ///   `Arc<Mutex<_>>` / `Arc<File>` and self-protects via interior mutability;
 ///   external access is routed through `Agent` accessor methods such as
-///   `mark_file_dirty_for`, `dirty_files_arc`, `add_session_write_root`,
+///   `mark_file_dirty_for`, `add_session_write_root`,
 ///   `session_write_roots_snapshot`.
 ///
 /// If codescout is ever split into multiple crates, fields with cross-field
@@ -1664,16 +1664,6 @@ impl Agent {
         .unwrap_or_default()
     }
 
-    /// Pinned twin of `dirty_files_arc`. None if no project resolves.
-    pub async fn dirty_files_arc_for(
-        &self,
-        workspace_override: Option<&Path>,
-    ) -> Option<Arc<std::sync::Mutex<std::collections::HashSet<PathBuf>>>> {
-        self.with_project_at(workspace_override, |p| Ok(p.dirty_files.clone()))
-            .await
-            .ok()
-    }
-
     /// Mutable twin of `with_project_at`. Runs the closure with a `&mut
     /// ActiveProject` for the workspace named by `workspace_override`
     /// (resident-on-demand) or the session default. For write tools that mutate
@@ -2213,15 +2203,6 @@ impl Agent {
             .unwrap_or_default()
     }
 
-    /// Clone the dirty-files Arc so the sync can capture it across a spawn boundary
-    /// and clear it on successful completion.
-    pub async fn dirty_files_arc(
-        &self,
-    ) -> Option<Arc<std::sync::Mutex<std::collections::HashSet<PathBuf>>>> {
-        let inner = self.inner.read().await;
-        inner.active_project().map(|p| p.dirty_files.clone())
-    }
-
     /// Get the current project status for building server instructions.
     pub async fn project_status(&self) -> Option<crate::prompts::ProjectStatus> {
         // Phase 1: cheap clones under the read lock — no blocking I/O
@@ -2731,6 +2712,16 @@ impl Agent {
                 return;
             };
             if entry.indexed {
+                return;
+            }
+            // A build is already running for it: a second one would race on the same store.
+            let building = self
+                .library_index_states
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(lib_name)
+                .is_some_and(|st| matches!(st, LibraryIndexState::Indexing { .. }));
+            if building {
                 return;
             }
             (

@@ -64,7 +64,7 @@ impl SyncOpts {
     /// prunes at any depth, so adopting them would silently drop it from the index.
     /// `.gitignore` and the `ALWAYS_SKIP_DIRS` still apply to the walk.
     ///
-    /// One constructor for both library call sites (`index(scope=lib:<name>)` and the
+    /// One constructor for both library call sites (the library build and the
     /// background auto-index) so they cannot disagree.
     pub fn for_library(force_reindex: bool) -> Self {
         Self {

@@ -2751,6 +2751,47 @@ mod tests {
     }
 
     #[test]
+    fn a_remembered_decline_does_not_tell_the_agent_to_ask_again() {
+        let dir = tempfile::tempdir().unwrap();
+        write_project_toml(
+            dir.path(),
+            "[project]\nname = \"t\"\nrepo_name_declined = true\n",
+        );
+        // The marker is read from disk, as the next call reads it.
+        let edge = name_edge(false, dir.path(), dir.path(), || None, None);
+        assert!(edge.declined);
+        let block = repo_name_block_for(dir.path(), Ok(None), &sname("suggested"), &edge);
+        assert_eq!(block["declined"], true, "{block}");
+        assert_eq!(block["confirmed"], false, "{block}");
+        assert_eq!(block["suggested"], "suggested", "{block}");
+        assert_eq!(block["instruction"], DECLINED_REMEMBERED_INSTRUCTION);
+        let text = block["instruction"].as_str().unwrap();
+        for needle in [
+            "declined",
+            "do not ask again",
+            "codescout onboard --repo-name",
+            "repo_name_declined",
+        ] {
+            assert!(text.contains(needle), "{needle:?} missing: {block}");
+        }
+        assert!(!text.contains("Ask the user to confirm"), "{block}");
+        // Control: a name nobody declined still tells the agent to ask.
+        let asking = repo_name_block_for(
+            dir.path(),
+            Ok(None),
+            &sname("suggested"),
+            &edge_for(dir.path()),
+        );
+        assert!(
+            asking["instruction"]
+                .as_str()
+                .unwrap()
+                .contains("Ask the user to confirm"),
+            "{asking}"
+        );
+    }
+
+    #[test]
     fn a_standing_decline_stops_the_scan_unless_the_caller_names_a_repo() {
         // (choosing, requested, declined)
         assert!(scan_wanted(true, false, false));
