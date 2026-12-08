@@ -219,6 +219,15 @@ fn check_key(root: &Path, rel_path: &str, key: &Key, owner: KeyOwner) -> Result<
             owner.remedy_for_taken_path()
         )));
     }
+    let boundary = crate::librarian::lifecycle::scan::unlisted_git_ancestor(root, rel_path, &paths)
+        .map_err(|_| refuse(format!(
+            "cannot check Git visibility for `{rel_path}`. Check that `git ls-files` runs in this checkout"
+        )))?;
+    if let Some(repository) = boundary {
+        return Err(refuse(format!(
+            "`{rel_path}` is inside nested Git repository `{repository}`, whose contents this checkout does not list. Retry with workspace=<absolute path to that repository> or use a destination in this checkout"
+        )));
+    }
     // A path outside the key space has no key: the one rule the key gate and the derived index
     // read (`.codescout/key-space.toml`), read the same way so the door and the gate agree. It is
     // read once per call. A taken path above stays a refusal wherever it is.

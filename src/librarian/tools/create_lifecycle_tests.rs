@@ -186,6 +186,64 @@ async fn a_lifecycle_entry_create_on_the_derived_path_names_no_id() {
     assert_eq!(fm.status.as_deref(), Some("open"), "the initial_status");
     assert_eq!(body.trim(), TEMPLATE);
 }
+
+#[tokio::test]
+async fn lifecycle_create_checks_whether_the_outer_checkout_lists_a_nested_repository() {
+    use crate::librarian::derived::testkit::{committed_checkout, git, opted_in};
+
+    let readme = ledger();
+    for layout in [
+        "embedded",
+        "gitlink",
+        "gitlink-without-marker",
+        "outer-tracked",
+    ] {
+        let files = if layout == "outer-tracked" {
+            vec![(README, readme.as_str())]
+        } else {
+            vec![("docs/seed.md", "# Seed")]
+        };
+        let (_tmp, root) = opted_in(&files);
+        let nested = root.join("docs/boxes/d");
+        if layout.starts_with("gitlink") {
+            committed_checkout(&nested, &[("d/readme.md", readme.as_str())]);
+            let git_dir = root.with_file_name("gitlink-gitdir");
+            git(
+                &nested,
+                &["init", "--separate-git-dir", git_dir.to_str().unwrap()],
+            );
+            git(&root, &["add", "--", "docs/boxes/d"]);
+            if layout == "gitlink-without-marker" {
+                std::fs::remove_file(nested.join(".git")).unwrap();
+            }
+        } else {
+            std::fs::create_dir_all(&nested).unwrap();
+            git(&nested, &["init", "--quiet"]);
+            write(&root, README, &readme);
+        }
+
+        let ctx = derived_ctx(plain(&root));
+        let result = call(&ctx, pick_x(json!({}))).await;
+        if layout == "outer-tracked" {
+            let created = result.unwrap();
+            let id = created["key"].as_str().unwrap();
+            let entry = super::get::call(&ctx, json!({"id": id})).await.unwrap();
+            assert_eq!(entry["rel_path"], json!(pick_x_rel()));
+        } else {
+            let error = result.unwrap_err().to_string();
+            assert!(
+                error.contains("nested Git repository `docs/boxes/d`"),
+                "{layout}: {error}"
+            );
+            assert!(error.contains("workspace="), "{layout}: {error}");
+            assert!(
+                !root.join(pick_x_rel()).exists(),
+                "{layout} wrote the entry"
+            );
+        }
+    }
+}
+
 /// A lifecycle create into a folder git ignores: nothing refuses it (`load_collection` walks the
 /// folder, `check_key` compares listed paths only), and the new file is not listed, so its key
 /// addresses nothing; the result names it by `key` and `rel_path` all the same, never by a 16-hex

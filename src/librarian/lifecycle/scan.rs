@@ -175,6 +175,50 @@ pub(crate) fn list_checkout_paths(root: &Path) -> anyhow::Result<Vec<String>> {
     list_checkout_paths_with(root, &git)
 }
 
+/// Finds a destination ancestor that the checkout lists as an embedded repository or a gitlink
+/// instead of listing its contents. A nested directory with files tracked by the outer checkout
+/// can still be traversed. Only ask Git about ancestors with a marker or a listed path.
+pub(crate) fn unlisted_git_ancestor(
+    root: &Path,
+    rel_path: &str,
+    checkout_paths: &[String],
+) -> anyhow::Result<Option<String>> {
+    let candidates: Vec<String> = Path::new(rel_path)
+        .ancestors()
+        .skip(1)
+        .take_while(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| crate::util::fs::RepoPath::from(dir).into_string())
+        .filter(|dir| {
+            checkout_paths.binary_search(dir).is_ok()
+                || root.join(dir).join(".git").symlink_metadata().is_ok()
+        })
+        .collect();
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+
+    let mut cmd = git(root);
+    // Keep Git's directory records, and inspect ignored paths as well. A new file below a
+    // gitlink is invisible to the outer checkout even when the gitlink has no checkout marker.
+    cmd.args(["ls-files", "-z", "--cached", "--others", "--stage", "--"]);
+    cmd.args(candidates.iter().map(|dir| format!(":(literal){dir}")));
+    let listed = stdout_of(cmd, "check nested Git repository visibility")?;
+    let boundaries: BTreeSet<&[u8]> = listed
+        .split(|byte| *byte == 0)
+        .filter_map(|record| {
+            record.strip_suffix(b"/").or_else(|| {
+                record
+                    .strip_prefix(b"160000 ")?
+                    .splitn(2, |byte| *byte == b'\t')
+                    .nth(1)
+            })
+        })
+        .collect();
+    Ok(candidates
+        .into_iter()
+        .find(|dir| boundaries.contains(dir.as_bytes())))
+}
+
 fn list_checkout_paths_with(root: &Path, git_for: GitFor) -> anyhow::Result<Vec<String>> {
     require_top_level(root, git_for)?;
     list_paths(root, git_for)
