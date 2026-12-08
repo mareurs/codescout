@@ -42,6 +42,69 @@ pub async fn index_project_on(
     Ok(format!("{report}{suffix}"))
 }
 
+/// What the scope check of a build decided.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ScopeGate {
+    /// Build.
+    Proceed,
+    /// Do not build; the text goes to stderr and the exit code is 2.
+    Refused(String),
+}
+
+/// The scope check a build runs first: a broad root (home directory, system path) or more
+/// indexable bytes than `security.max_index_bytes` needs a decision. `yes` makes it; otherwise a
+/// terminal is asked (`ask` gets the scope text and answers the question) and a pipe is refused.
+/// An unreadable root is not a refusal: the build reports that itself.
+pub async fn scope_gate(
+    root: &Path,
+    yes: bool,
+    interactive: bool,
+    ask: impl FnOnce(&str) -> bool,
+) -> ScopeGate {
+    use crate::embed::preflight::{check_index_scope, PreflightVerdict};
+    if yes {
+        return ScopeGate::Proceed;
+    }
+    let config = crate::config::project::ProjectConfig::load_or_default(root).ok();
+    let max = config
+        .as_ref()
+        .map(|c| c.security.max_index_bytes)
+        .unwrap_or_else(|| crate::config::project::SecuritySection::default().max_index_bytes);
+    let patterns = config.map(|c| c.ignored_paths.patterns).unwrap_or_default();
+    let walk_root = root.to_path_buf();
+    let verdict =
+        tokio::task::spawn_blocking(move || check_index_scope(&walk_root, max, &patterns)).await;
+    let Ok(Ok(PreflightVerdict::RequiresConfirmation(info))) = verdict else {
+        return ScopeGate::Proceed;
+    };
+    let scope = info.elicitation_message();
+    if interactive {
+        if ask(&scope) {
+            ScopeGate::Proceed
+        } else {
+            ScopeGate::Refused("Not indexed.".to_string())
+        }
+    } else {
+        ScopeGate::Refused(format!(
+            "{scope}\n\nRefusing to index without a confirmation. Re-run with `--yes` to index \
+             this root, or narrow the root with `-p <DIR>`."
+        ))
+    }
+}
+
+/// Print `scope` to stderr and read one line from stdin; only `y` or `yes` goes on.
+pub fn ask_on_terminal(scope: &str) -> bool {
+    use std::io::Write;
+    eprintln!("{scope}");
+    eprint!("Index it? [y/N] ");
+    let _ = std::io::stderr().flush();
+    let mut line = String::new();
+    if std::io::stdin().read_line(&mut line).is_err() {
+        return false;
+    }
+    matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+}
+
 /// The JSON `codescout index --status` answers for the project at `root`.
 pub async fn index_status(root: &Path) -> anyhow::Result<String> {
     run_tool(&crate::tools::semantic::IndexStatus, root).await

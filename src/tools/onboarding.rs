@@ -3,7 +3,7 @@
 //! the agent follows: two memories, the questions for the user, the commit line.
 
 use crate::hardware::{detect_hardware_context, model_options_for_hardware, ModelOption};
-use crate::librarian::identity::repo_name::{self, NameError, RepoName, REPO_FILE_REL};
+use crate::librarian::identity::repo_name::{self, RepoName, REPO_FILE_REL};
 use crate::prompts::builders::{
     build_heading_map, build_language_patterns_memory, build_per_project_prompt,
     build_subagent_epilogue, build_subagent_preamble, build_synthesis_prompt,
@@ -11,7 +11,6 @@ use crate::prompts::builders::{
 };
 use serde_json::{json, Value};
 
-use super::core::types::ELICIT_DECLINED_MSG;
 use super::{Tool, ToolContext};
 
 /// Change keys in the `[project]` table of an existing `project.toml` and write nothing from the
@@ -343,12 +342,7 @@ impl Tool for Onboarding {
         let existing = repo_name::read(&repo_root);
         let choosing = requested.is_some() || matches!(existing, Ok(None));
         let edge = name_edge(
-            scan_wanted(
-                choosing,
-                ctx.peer.is_some(),
-                requested.is_some(),
-                repo_name_declined_at(&root),
-            ),
+            scan_wanted(choosing, requested.is_some(), repo_name_declined_at(&root)),
             &root,
             &repo_root,
             machine_workspace,
@@ -364,48 +358,8 @@ impl Tool for Onboarding {
         }
 
         let mut result = onboarding_branch(ctx, root.clone()).await?;
-        result["repo_name"] = repo_name_block(ctx, &repo_root, existing, edge).await;
+        result["repo_name"] = repo_name_block(&repo_root, existing, edge).await;
         Ok(result)
-    }
-
-    /// `onboarding` builds its own response blocks, so it never reaches the dispatcher's
-    /// notice injection: the failed-reload notice is attached here, on the success blocks and
-    /// on an error, like on every other response.
-    ///
-    /// It reaches the engines' post phase (`engines::coordinator::run_post`) on its success
-    /// path, below. The call sits in this body, not in a helper, because
-    /// `every_call_content_override_reaches_run_post_or_is_declared` looks for it here (CIW-11).
-    ///
-    /// The emission's `_guide_hint` is dropped: it is a field written into a primary JSON
-    /// block, and `onboarding` builds its blocks as text. The blocks the engines append carry
-    /// the guide content itself. `overflowing` is `false` because `onboarding` answers with one
-    /// prompt block, never an oversized envelope, so the progressive-disclosure hint would not
-    /// apply.
-    async fn call_content(
-        &self,
-        input: Value,
-        ctx: &ToolContext,
-    ) -> anyhow::Result<Vec<rmcp::model::Content>> {
-        // Captured BEFORE `answer_blocks` consumes `input`, as in the trait's default.
-        let selector = self.selector_key(&input);
-        let (mut out, val) = self.answer_blocks(input, ctx).await?;
-        let mut emitted = ctx.guide_hints_emitted.lock();
-        let post = crate::engines::coordinator::PostCtx {
-            selector: selector.as_deref(),
-            value: &val,
-            content_topic: self.relevant_guide_topic(&val),
-            overflowing: false,
-            anchored_path: None,
-            anchored: &[],
-            doc_drift: None,
-            doc_unanchored: None,
-        };
-        let crate::engines::coordinator::Emission {
-            blocks, deliveries, ..
-        } = crate::engines::coordinator::run_post(&post, &mut emitted);
-        crate::usage::deliveries::record(deliveries);
-        out.extend(blocks);
-        Ok(out)
     }
 
     fn format_compact(&self, result: &Value) -> Option<String> {
@@ -416,7 +370,7 @@ impl Tool for Onboarding {
 impl Onboarding {
     /// The answer blocks of one call (the status or the instructions, the repo-name block, the
     /// workspace prompt text) and the value they render, without the guide blocks the engines
-    /// append. `codescout onboard` prints these; `call_content` adds the guide blocks.
+    /// append. `codescout onboard` prints these.
     pub(crate) async fn answer_blocks(
         &self,
         input: Value,
@@ -619,89 +573,27 @@ async fn onboarding_branch(ctx: &ToolContext, root: std::path::PathBuf) -> anyho
     perform_full_onboarding(root, ctx).await
 }
 
-/// How long `onboarding` waits for the user to name the repo before it returns the suggestion
-/// for the agent to ask in chat. The call holds the project's write guard and runs inside the
-/// server's tool timeout, so the wait stays well under it.
-const ONBOARDING_ELICIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// What the user is asked for when the repo has no name yet.
-#[derive(Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
-struct RepoNameInput {
-    /// Repo name: lowercase letters, digits and single hyphens
-    name: String,
-}
-rmcp::elicit_safe!(RepoNameInput);
-
-/// What the user did with the repo-name dialog.
-#[derive(Debug, PartialEq, Eq)]
-enum ElicitAnswer {
-    /// The user filled the dialog in (the text is not validated yet).
-    Answer(String),
-    /// The user explicitly declined the dialog: a decision, remembered in `project.toml`.
-    Declined,
-    /// Nobody answered: no client, no elicitation support, a cancelled or closed dialog, a
-    /// timeout, an empty form, or a failure of the exchange. Not a decision, so nothing is
-    /// remembered and the dialog is asked again next time.
-    Unavailable,
-}
-
-/// The [`ElicitAnswer`] for what `elicit_with_timeout` returned. The decline error is told apart
-/// from every other failure by the message [`ToolContext`] builds it with. A cancelled dialog
-/// (closed, or dismissed with no choice) is no decision: it is `Unavailable`, so the dialog is
-/// asked again.
-fn elicit_answer(result: anyhow::Result<Option<RepoNameInput>>) -> ElicitAnswer {
-    match result {
-        Ok(Some(input)) => ElicitAnswer::Answer(input.name),
-        Ok(None) => ElicitAnswer::Unavailable,
-        Err(e) => match e.downcast_ref::<crate::error::RecoverableError>() {
-            Some(r) if r.message == ELICIT_DECLINED_MSG => ElicitAnswer::Declined,
-            _ => ElicitAnswer::Unavailable,
-        },
-    }
-}
-
 /// The decision `repo_name_block` acts on.
 #[derive(Debug)]
 enum RepoNameOutcome {
     /// `.codescout/repo.toml` already holds this name.
     Confirmed(RepoName),
-    /// The user supplied this name and the file does not exist: write it.
-    Write(RepoName),
-    /// Nobody supplied a name: offer this suggestion.
+    /// No name yet: offer this suggestion.
     Unconfirmed(RepoName),
-    /// The user declined the dialog: offer this suggestion and remember the decline.
-    Declined(RepoName),
     /// The file exists and cannot be read: report it, write nothing.
     Unreadable(String),
-    /// The user supplied a name that is not canonical.
-    Invalid { input: String, error: NameError },
 }
 
-/// Pure decision over what `repo_name::read` found and what the user answered. An existing
-/// name always wins over an answer or a decline, and an unreadable file is never a licence to
-/// write.
+/// Pure decision over what `repo_name::read` found. An existing name always wins, and an
+/// unreadable file is never a licence to write.
 fn repo_name_outcome(
     existing: anyhow::Result<Option<RepoName>>,
-    elicited: ElicitAnswer,
     suggestion: &RepoName,
 ) -> RepoNameOutcome {
     match existing {
         Err(e) => RepoNameOutcome::Unreadable(names_repo_file(format!("{e:#}"))),
         Ok(Some(name)) => RepoNameOutcome::Confirmed(name),
-        Ok(None) => match elicited {
-            ElicitAnswer::Declined => RepoNameOutcome::Declined(suggestion.clone()),
-            ElicitAnswer::Unavailable => RepoNameOutcome::Unconfirmed(suggestion.clone()),
-            ElicitAnswer::Answer(answer) => match answer.trim() {
-                "" => RepoNameOutcome::Unconfirmed(suggestion.clone()),
-                answer => match RepoName::parse(answer) {
-                    Ok(name) => RepoNameOutcome::Write(name),
-                    Err(error) => RepoNameOutcome::Invalid {
-                        input: answer.to_string(),
-                        error,
-                    },
-                },
-            },
-        },
+        Ok(None) => RepoNameOutcome::Unconfirmed(suggestion.clone()),
     }
 }
 
@@ -726,13 +618,8 @@ const DECLINED_REMEMBERED_INSTRUCTION: &str = "The user declined to name this re
     again unless they raise it. Run `codescout onboard --repo-name <name>` to set a name, or remove \
     repo_name_declined from .codescout/project.toml to be asked again.";
 
-/// The same, when the decline could not be put on record (no `project.toml`, or a failed write):
-/// there is no marker to remove, and the dialog may open again on the next call.
-const DECLINED_INSTRUCTION: &str = "The user declined to name this repo; do not ask again unless \
-    they raise it. Run `codescout onboard --repo-name <name>` to set a name.";
-
 /// What `checkouts` says when nothing was scanned.
-const NOT_SCANNED_NO_CLIENT: &str = "not scanned: no interactive client";
+const NOT_SCANNED: &str = "not scanned";
 
 /// What one `onboarding` call learned from the machine, resolved once at `Onboarding::call` and
 /// handed to the pure block builders: they read neither the environment nor the user's config.
@@ -837,11 +724,10 @@ fn machine_workspace() -> Option<crate::librarian::workspace::WorkspaceConfig> {
 }
 
 /// Whether the machine is scanned for other checkouts that use the name: a name is being chosen
-/// (`choosing`) and a client that can ask is connected (`can_ask`), and the user has not
-/// declined to name the repo. A caller that supplied a name (`requested`) has raised the
+/// (`choosing`) and the user has not declined to name the repo. A caller that supplied a name (`requested`) has raised the
 /// question again, so a standing decline does not stop the scan for that name.
-fn scan_wanted(choosing: bool, can_ask: bool, requested: bool, declined: bool) -> bool {
-    choosing && can_ask && (requested || !declined)
+fn scan_wanted(choosing: bool, requested: bool, declined: bool) -> bool {
+    choosing && (requested || !declined)
 }
 
 /// Resolve what the pure builders need from the machine. `scan` is true when [`scan_wanted`]
@@ -862,11 +748,6 @@ fn name_edge(
     }
 }
 
-/// Whether the dialog should open: a name is missing and the user has not declined it.
-fn dialog_wanted(existing: &anyhow::Result<Option<RepoName>>, edge: &NameEdge) -> bool {
-    matches!(existing, Ok(None)) && !edge.declined
-}
-
 /// Whether `project_toml` carries the decline marker. A file that is absent, unreadable or
 /// malformed carries none.
 fn read_decline_marker(project_toml: &std::path::Path) -> bool {
@@ -885,18 +766,6 @@ fn read_decline_marker(project_toml: &std::path::Path) -> bool {
 /// question through this, so the two cannot disagree.
 pub(crate) fn repo_name_declined_at(project_root: &std::path::Path) -> bool {
     read_decline_marker(&project_root.join(PROJECT_TOML_REL))
-}
-
-/// Remember the decline in `project_toml`. `Ok(false)`: the file does not exist, so nothing is
-/// written and the dialog may ask again.
-fn remember_decline(project_toml: &std::path::Path) -> anyhow::Result<bool> {
-    if !project_toml.is_file() {
-        return Ok(false);
-    }
-    patch_project_table(project_toml, |project| {
-        project.insert(REPO_NAME_DECLINED_KEY.into(), toml::Value::Boolean(true));
-    })?;
-    Ok(true)
 }
 
 /// Remove the decline marker once a name is confirmed. The file is rewritten only when it carries
@@ -991,7 +860,7 @@ fn render_checkouts(
 fn checkouts_block(root: &std::path::Path, name: &RepoName, edge: &NameEdge) -> Value {
     use crate::librarian::identity::checkouts::{scan, ScanLimits};
     match &edge.scan_roots {
-        None => json!({"scope": NOT_SCANNED_NO_CLIENT}),
+        None => json!({"scope": NOT_SCANNED}),
         Some(roots) => {
             let report = scan(name, root, roots, &ScanLimits::default());
             render_checkouts(&report, name, edge.home.as_deref())
@@ -999,37 +868,19 @@ fn checkouts_block(root: &std::path::Path, name: &RepoName, edge: &NameEdge) -> 
     }
 }
 
-/// The `repo_name` block of an `onboarding` response. Asks the user only when no name exists and
-/// the user has not declined, and writes only a validated answer to an absent file. `root` is the
-/// repo root; `existing` is what `repo_name::read` found there.
+/// The `repo_name` block of an `onboarding` response: the name on record, or a suggestion for
+/// the agent to put to the user. `root` is the repo root; `existing` is what `repo_name::read`
+/// found there.
 async fn repo_name_block(
-    ctx: &ToolContext,
     root: &std::path::Path,
     existing: anyhow::Result<Option<RepoName>>,
     edge: NameEdge,
 ) -> Value {
     let suggestion = repo_name::suggest(root);
-    let elicited = if dialog_wanted(&existing, &edge) {
-        let prompt = format!(
-            "Confirm the name of the repo at {root}. Suggested: `{s}`. Use lowercase letters, \
-             digits and single hyphens. The name labels this repo in citations of the form \
-             [[repo/key]].",
-            root = root.display(),
-            s = suggestion
-        );
-        // The wait is bounded: this call holds the project's write guard and runs inside the
-        // server's tool timeout, and an answer that arrives too late is lost with the response.
-        elicit_answer(
-            ctx.elicit_with_timeout::<RepoNameInput>(prompt, ONBOARDING_ELICIT_TIMEOUT)
-                .await,
-        )
-    } else {
-        ElicitAnswer::Unavailable
-    };
     // The scan walks the file system for up to its own deadline: off the async executor.
     let root = root.to_path_buf();
     match tokio::task::spawn_blocking(move || {
-        repo_name_block_for(&root, existing, elicited, &suggestion, &edge)
+        repo_name_block_for(&root, existing, &suggestion, &edge)
     })
     .await
     {
@@ -1040,19 +891,12 @@ async fn repo_name_block(
     }
 }
 
-/// The block for what `read` found and what the user answered: writes a valid answer to an
-/// absent file, remembers a decline, and maps every outcome to its response shape. While a name
-/// is being chosen the block also reports the other checkouts that use it. A user who declined
-/// to name the repo is not asked again and nothing is scanned: the block says so and returns
-/// without a `checkouts` field.
-///
-/// The dialog is asked before the scan, so a collision with another checkout is reported only after
-/// the typed name has been written; the instruction then asks for a different name, and
-/// `codescout onboard --repo-name <name>` replaces the file. That order is deliberate: the scan needs the name.
+/// The block for what `read` found. While a name is being chosen the block also reports the
+/// other checkouts that use the suggestion. A user who declined to name the repo is not asked
+/// again and nothing is scanned: the block says so and returns without a `checkouts` field.
 fn repo_name_block_for(
     root: &std::path::Path,
     existing: anyhow::Result<Option<RepoName>>,
-    elicited: ElicitAnswer,
     suggestion: &RepoName,
     edge: &NameEdge,
 ) -> Value {
@@ -1066,66 +910,18 @@ fn repo_name_block_for(
             ),
         })
     };
-    let declined = |s: &RepoName, remembered: bool| {
-        json!({
-            "suggested": s.as_str(),
-            "confirmed": false,
-            "declined": true,
-            "instruction": if remembered { DECLINED_REMEMBERED_INSTRUCTION } else { DECLINED_INSTRUCTION },
-        })
-    };
-    // The block, and the name it is about when one is being chosen.
-    let (mut block, chosen) = match repo_name_outcome(existing, elicited, suggestion) {
+    let (mut block, chosen) = match repo_name_outcome(existing, suggestion) {
         RepoNameOutcome::Confirmed(n) => return json!({"name": n.as_str(), "confirmed": true}),
         RepoNameOutcome::Unreadable(msg) => return json!({"error": msg, "confirmed": false}),
-        RepoNameOutcome::Write(n) => {
-            // The dialog waited for the user. A name another session wrote meanwhile still wins,
-            // as `repo_name_outcome` promises, so look again right before the write.
-            match repo_name::read(root) {
-                Ok(None) => {}
-                Ok(Some(found)) => return json!({"name": found.as_str(), "confirmed": true}),
-                Err(e) => {
-                    return json!({"error": names_repo_file(format!("{e:#}")), "confirmed": false})
-                }
-            }
-            match repo_name::write(root, &n) {
-                Ok(path) => {
-                    forget_decline(&edge.project_toml);
-                    let block = json!({
-                        "name": n.as_str(),
-                        "confirmed": true,
-                        "written": tilde(&path, edge.home.as_deref()),
-                    });
-                    (block, n)
-                }
-                Err(e) => {
-                    return json!({"error": names_repo_file(format!("{e:#}")), "confirmed": false})
-                }
-            }
+        RepoNameOutcome::Unconfirmed(s) if edge.declined => {
+            return json!({
+                "suggested": s.as_str(),
+                "confirmed": false,
+                "declined": true,
+                "instruction": DECLINED_REMEMBERED_INSTRUCTION,
+            });
         }
-        RepoNameOutcome::Unconfirmed(s) if edge.declined => return declined(&s, true),
         RepoNameOutcome::Unconfirmed(s) => (unconfirmed(&s), s),
-        RepoNameOutcome::Declined(s) => {
-            return match remember_decline(&edge.project_toml) {
-                Ok(remembered) => {
-                    let mut block = declined(&s, remembered);
-                    block["remembered"] = json!(remembered);
-                    block
-                }
-                Err(e) => {
-                    let mut block = declined(&s, false);
-                    block["remembered"] = json!(false);
-                    block["remember_error"] =
-                        json!(scrub_home(&format!("{e:#}"), edge.home.as_deref()));
-                    block
-                }
-            };
-        }
-        RepoNameOutcome::Invalid { input, error } => {
-            let mut block = unconfirmed(suggestion);
-            block["error"] = json!(format!("repo name `{input}` is not canonical: {error}"));
-            (block, suggestion.clone())
-        }
     };
     let checkouts = checkouts_block(root, &chosen, edge);
     if checkouts.get("collisions").is_some_and(|c| c != &json!([])) {
@@ -2364,7 +2160,7 @@ mod tests {
         ctx.guide_hints_emitted
             .lock()
             .insert(crate::prompts::SESSION_OPENING_GUIDE.to_string());
-        let blocks = Onboarding.call_content(json!({}), &ctx).await.unwrap();
+        let blocks = Onboarding.answer_blocks(json!({}), &ctx).await.unwrap().0;
         let text = blocks[0].as_text().map(|t| t.text.as_str()).unwrap_or("");
         assert!(text.starts_with(message), "{text}");
         assert!(!text.contains("shared-topic-name"), "{text}");
@@ -2468,10 +2264,7 @@ mod tests {
         let d = fresh_repo();
         let root = d.path().canonicalize().unwrap();
         let ctx = project_ctx(&root).await;
-        ctx.guide_hints_emitted
-            .lock()
-            .insert(crate::prompts::SESSION_OPENING_GUIDE.to_string());
-        let blocks = Onboarding.call_content(json!({}), &ctx).await.unwrap();
+        let blocks = Onboarding.answer_blocks(json!({}), &ctx).await.unwrap().0;
         assert_eq!(blocks.len(), 1, "{blocks:?}");
         let text = blocks[0].as_text().map(|t| t.text.as_str()).unwrap_or("");
         let parsed: Value = serde_json::from_str(text).expect("one JSON block");
@@ -2570,38 +2363,19 @@ mod tests {
     // ---- repo name confirmation ----
 
     #[test]
-    fn outcome_keeps_a_confirmed_name_and_never_elicits_over_it() {
+    fn outcome_keeps_a_confirmed_name() {
         let s = RepoName::parse("suggested").unwrap();
         let have = RepoName::parse("codescout").unwrap();
-        assert!(
-            matches!(repo_name_outcome(Ok(Some(have)), ElicitAnswer::Answer("other".into()), &s),
-            RepoNameOutcome::Confirmed(n) if n.as_str() == "codescout")
-        );
+        assert!(matches!(repo_name_outcome(Ok(Some(have)), &s),
+            RepoNameOutcome::Confirmed(n) if n.as_str() == "codescout"));
     }
 
     #[test]
-    fn outcome_writes_an_elicited_name_and_reports_an_invalid_one() {
+    fn outcome_is_unconfirmed_when_no_name_is_on_record() {
         let s = RepoName::parse("suggested").unwrap();
         assert!(
-            matches!(repo_name_outcome(Ok(None), ElicitAnswer::Answer(" codescout ".into()), &s),
-            RepoNameOutcome::Write(n) if n.as_str() == "codescout")
+            matches!(repo_name_outcome(Ok(None), &s), RepoNameOutcome::Unconfirmed(n) if n.as_str() == "suggested")
         );
-        assert!(matches!(
-            repo_name_outcome(Ok(None), ElicitAnswer::Answer("Code Scout".into()), &s),
-            RepoNameOutcome::Invalid { .. }
-        ));
-    }
-
-    #[test]
-    fn outcome_is_unconfirmed_without_elicitation_or_with_an_empty_answer() {
-        let s = RepoName::parse("suggested").unwrap();
-        assert!(
-            matches!(repo_name_outcome(Ok(None), ElicitAnswer::Unavailable, &s), RepoNameOutcome::Unconfirmed(n) if n.as_str() == "suggested")
-        );
-        assert!(matches!(
-            repo_name_outcome(Ok(None), ElicitAnswer::Answer("  ".into()), &s),
-            RepoNameOutcome::Unconfirmed(_)
-        ));
     }
 
     #[test]
@@ -2609,7 +2383,6 @@ mod tests {
         let s = RepoName::parse("suggested").unwrap();
         let out = repo_name_outcome(
             Err(anyhow::anyhow!("reading .codescout/repo.toml: bad")),
-            ElicitAnswer::Answer("x".into()),
             &s,
         );
         assert!(matches!(out, RepoNameOutcome::Unreadable(m) if m.contains("repo.toml")));
@@ -2859,84 +2632,11 @@ mod tests {
         std::fs::write(dir.path().join("main.rs"), "fn main() {}").unwrap();
         let ctx = ctx_over(dir.path()).await;
 
-        let blocks = Onboarding.call_content(json!({}), &ctx).await.unwrap();
+        let blocks = Onboarding.answer_blocks(json!({}), &ctx).await.unwrap().0;
         let text = blocks[0].as_text().unwrap().text.clone();
         assert!(text.contains("Already onboarded."), "{text}");
         assert!(text.contains("\nrepo_name: {"), "{text}");
         assert!(text.contains("\"suggested\""), "{text}");
-        assert!(!dir.path().join(REPO_FILE_REL).exists());
-    }
-
-    fn for_block(dir: &std::path::Path, elicited: Option<&str>) -> Value {
-        let suggestion = RepoName::parse("suggested").unwrap();
-        let answer = match elicited {
-            Some(name) => ElicitAnswer::Answer(name.into()),
-            None => ElicitAnswer::Unavailable,
-        };
-        repo_name_block_for(dir, Ok(None), answer, &suggestion, &edge_for(dir))
-    }
-
-    #[test]
-    fn a_name_written_while_the_dialog_waited_is_not_overwritten() {
-        let dir = tempfile::tempdir().unwrap();
-        // `existing` was read as absent before the dialog; another session wrote the file while the
-        // user was typing. The existing name wins, as `repo_name_outcome` promises.
-        repo_name::write(dir.path(), &RepoName::parse("theirs").unwrap()).unwrap();
-        let block = for_block(dir.path(), Some("mine"));
-        assert_eq!(block, json!({"name": "theirs", "confirmed": true}));
-        let on_disk = repo_name::read(dir.path()).unwrap().unwrap();
-        assert_eq!(on_disk.as_str(), "theirs");
-    }
-
-    #[test]
-    fn an_elicited_name_is_written_and_reported() {
-        let dir = tempfile::tempdir().unwrap();
-        let block = for_block(dir.path(), Some("codescout"));
-        assert_eq!(block["name"], "codescout");
-        assert_eq!(block["confirmed"], true);
-        assert!(block["written"].as_str().unwrap().ends_with("repo.toml"));
-        let on_disk = repo_name::read(dir.path()).unwrap().unwrap();
-        assert_eq!(on_disk.as_str(), "codescout");
-    }
-
-    #[test]
-    fn an_elicited_name_that_is_not_canonical_is_reported_and_nothing_is_written() {
-        let dir = tempfile::tempdir().unwrap();
-        let block = for_block(dir.path(), Some("Code Scout"));
-        assert_eq!(block["confirmed"], false);
-        assert_eq!(block["suggested"], "suggested");
-        assert!(block["instruction"]
-            .as_str()
-            .unwrap()
-            .contains("`suggested`"));
-        let error = block["error"].as_str().unwrap();
-        assert!(error.contains("Code Scout"), "{error}");
-        assert!(!dir.path().join(REPO_FILE_REL).exists());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_write_that_fails_is_reported_as_an_error_block() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let cs = dir.path().join(".codescout");
-        std::fs::create_dir_all(&cs).unwrap();
-        std::fs::set_permissions(&cs, std::fs::Permissions::from_mode(0o500)).unwrap();
-        // Root ignores directory permissions: nothing to observe then.
-        let probe = cs.join("probe");
-        if std::fs::File::create(&probe).is_ok() {
-            std::fs::remove_file(&probe).unwrap();
-            std::fs::set_permissions(&cs, std::fs::Permissions::from_mode(0o700)).unwrap();
-            return;
-        }
-        let block = for_block(dir.path(), Some("codescout"));
-        std::fs::set_permissions(&cs, std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert_eq!(block["confirmed"], false, "{block}");
-        assert!(
-            block["error"].as_str().unwrap().contains("repo.toml"),
-            "{block}"
-        );
-        assert!(block.get("written").is_none(), "{block}");
         assert!(!dir.path().join(REPO_FILE_REL).exists());
     }
 
@@ -2986,10 +2686,6 @@ mod tests {
         std::fs::write(dir.join(PROJECT_TOML_REL), text).unwrap();
     }
 
-    fn recoverable(msg: &str) -> anyhow::Error {
-        crate::error::RecoverableError::with_hint(msg, "hint").into()
-    }
-
     fn project_table(dir: &P) -> toml::Table {
         toml::from_str(&std::fs::read_to_string(dir.join(PROJECT_TOML_REL)).unwrap()).unwrap()
     }
@@ -3027,132 +2723,6 @@ mod tests {
     }
 
     #[test]
-    fn only_an_explicit_decline_is_a_decision_every_other_outcome_is_unavailable() {
-        use crate::tools::core::types::{ELICIT_CANCELLED_MSG, ELICIT_DECLINED_MSG};
-        let typed = |name: &str| Ok(Some(RepoNameInput { name: name.into() }));
-        assert!(matches!(elicit_answer(typed("x")), ElicitAnswer::Answer(n) if n == "x"));
-        // The user said no: a decision, remembered.
-        assert!(matches!(
-            elicit_answer(Err(recoverable(ELICIT_DECLINED_MSG))),
-            ElicitAnswer::Declined
-        ));
-        // The user closed the dialog with no choice: not a decision, the dialog asks again.
-        assert!(matches!(
-            elicit_answer(Err(recoverable(ELICIT_CANCELLED_MSG))),
-            ElicitAnswer::Unavailable
-        ));
-        // Nobody answered (timeout, no elicitation support, empty content): not a decision.
-        assert!(matches!(elicit_answer(Ok(None)), ElicitAnswer::Unavailable));
-        // Any other failure is not a decision either, even a recoverable one.
-        assert!(matches!(
-            elicit_answer(Err(recoverable("Could not parse elicitation response: x"))),
-            ElicitAnswer::Unavailable
-        ));
-        assert!(matches!(
-            elicit_answer(Err(anyhow::anyhow!("transport closed"))),
-            ElicitAnswer::Unavailable
-        ));
-    }
-
-    #[test]
-    fn a_declined_dialog_writes_the_marker_and_stops_asking() {
-        let dir = tempfile::tempdir().unwrap();
-        write_project_toml(dir.path(), "[project]\nname = \"t\"\n");
-        let edge = edge_for(dir.path());
-        assert!(dialog_wanted(&Ok(None), &edge));
-
-        let block = repo_name_block_for(
-            dir.path(),
-            Ok(None),
-            ElicitAnswer::Declined,
-            &sname("suggested"),
-            &edge,
-        );
-        assert_eq!(block["declined"], true, "{block}");
-        assert_eq!(block["remembered"], true, "{block}");
-        assert_eq!(block["confirmed"], false, "{block}");
-        assert_eq!(block["suggested"], "suggested", "{block}");
-        assert!(!dir.path().join(REPO_FILE_REL).exists());
-        let table = project_table(dir.path());
-        assert_eq!(table["project"]["repo_name_declined"].as_bool(), Some(true));
-        assert_eq!(table["project"]["name"].as_str(), Some("t"), "kept");
-
-        // The next call reads the marker from disk and does not open the dialog.
-        let next = name_edge(true, dir.path(), dir.path(), || None, None);
-        assert!(next.declined);
-        assert!(!dialog_wanted(&Ok(None), &next));
-        let again = repo_name_block_for(
-            dir.path(),
-            Ok(None),
-            ElicitAnswer::Unavailable,
-            &sname("suggested"),
-            &next,
-        );
-        assert_eq!(again["declined"], true, "{again}");
-        assert_eq!(again["confirmed"], false, "{again}");
-        assert_eq!(again["suggested"], "suggested", "{again}");
-        assert_eq!(again["instruction"], DECLINED_REMEMBERED_INSTRUCTION);
-    }
-    #[test]
-    fn a_declined_block_does_not_tell_the_agent_to_ask_again() {
-        let dir = tempfile::tempdir().unwrap();
-        write_project_toml(dir.path(), "[project]\nname = \"t\"\n");
-        let edge = edge_for(dir.path());
-        let suggestion = sname("suggested");
-        let fresh = repo_name_block_for(
-            dir.path(),
-            Ok(None),
-            ElicitAnswer::Declined,
-            &suggestion,
-            &edge,
-        );
-        // The next call reads the marker from disk.
-        let next = name_edge(false, dir.path(), dir.path(), || None, None);
-        let remembered = repo_name_block_for(
-            dir.path(),
-            Ok(None),
-            ElicitAnswer::Unavailable,
-            &suggestion,
-            &next,
-        );
-        for block in [&fresh, &remembered] {
-            let text = block["instruction"].as_str().unwrap();
-            for needle in [
-                "declined",
-                "do not ask again",
-                "codescout onboard --repo-name",
-                "repo_name_declined",
-            ] {
-                assert!(text.contains(needle), "{needle:?} missing: {block}");
-            }
-            assert!(!text.contains("Ask the user to confirm"), "{block}");
-            assert_eq!(block["declined"], true, "{block}");
-        }
-        // Control: a name nobody declined still tells the agent to ask.
-        let asking = for_block(dir.path(), None);
-        assert!(
-            asking["instruction"]
-                .as_str()
-                .unwrap()
-                .contains("Ask the user to confirm"),
-            "{asking}"
-        );
-        // A decline that could not be put on record has no marker to remove, so the text does
-        // not name one.
-        let bare = tempfile::tempdir().unwrap();
-        let unrecorded = repo_name_block_for(
-            bare.path(),
-            Ok(None),
-            ElicitAnswer::Declined,
-            &suggestion,
-            &edge_for(bare.path()),
-        );
-        let text = unrecorded["instruction"].as_str().unwrap();
-        assert!(text.contains("do not ask again"), "{unrecorded}");
-        assert!(!text.contains("repo_name_declined"), "{unrecorded}");
-    }
-
-    #[test]
     fn a_declined_block_skips_the_scan() {
         let tmp = tempfile::tempdir().unwrap();
         let this = tmp.path().join("this");
@@ -3163,80 +2733,33 @@ mod tests {
         let suggestion = sname("suggested");
 
         // Control: this edge and name do find a collision when the user has not declined.
-        let asking = repo_name_block_for(
-            &this,
-            Ok(None),
-            ElicitAnswer::Unavailable,
-            &suggestion,
-            &scanning_edge,
-        );
+        let asking = repo_name_block_for(&this, Ok(None), &suggestion, &scanning_edge);
         assert_eq!(
             asking["checkouts"]["collisions"],
             json!(["~/work/other"]),
             "{asking}"
         );
 
-        // A decline made in this call: nothing is scanned, so no `checkouts` field.
-        let fresh = repo_name_block_for(
-            &this,
-            Ok(None),
-            ElicitAnswer::Declined,
-            &suggestion,
-            &scanning_edge,
-        );
-        assert!(fresh.get("checkouts").is_none(), "{fresh}");
-
         // A decline on record from an earlier call.
         let marked = NameEdge {
             declined: true,
             ..scanning_edge
         };
-        let remembered = repo_name_block_for(
-            &this,
-            Ok(None),
-            ElicitAnswer::Unavailable,
-            &suggestion,
-            &marked,
-        );
+        let remembered = repo_name_block_for(&this, Ok(None), &suggestion, &marked);
         assert!(remembered.get("checkouts").is_none(), "{remembered}");
         assert_eq!(remembered["declined"], true, "{remembered}");
     }
 
     #[test]
     fn a_standing_decline_stops_the_scan_unless_the_caller_names_a_repo() {
-        // (choosing, can_ask, requested, declined)
-        assert!(scan_wanted(true, true, false, false));
-        assert!(!scan_wanted(true, true, false, true), "declined: no scan");
+        // (choosing, requested, declined)
+        assert!(scan_wanted(true, false, false));
+        assert!(!scan_wanted(true, false, true), "declined: no scan");
         assert!(
-            scan_wanted(true, true, true, true),
+            scan_wanted(true, true, true),
             "a name the caller supplied is checked for collisions"
         );
-        assert!(!scan_wanted(false, true, false, false), "no name is chosen");
-        assert!(!scan_wanted(true, false, true, false), "nobody can ask");
-    }
-
-    #[test]
-    fn a_cancelled_dialog_is_not_remembered() {
-        use crate::tools::core::types::ELICIT_CANCELLED_MSG;
-        let dir = tempfile::tempdir().unwrap();
-        let text = "[project]\nname = \"t\"\n";
-        write_project_toml(dir.path(), text);
-        let edge = edge_for(dir.path());
-        let answer = elicit_answer(Err(recoverable(ELICIT_CANCELLED_MSG)));
-        let block = repo_name_block_for(dir.path(), Ok(None), answer, &sname("suggested"), &edge);
-        assert!(block.get("declined").is_none(), "{block}");
-        assert!(block.get("remembered").is_none(), "{block}");
-        assert_eq!(block["confirmed"], false, "{block}");
-        assert!(!read_decline_marker(&dir.path().join(PROJECT_TOML_REL)));
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join(PROJECT_TOML_REL)).unwrap(),
-            text,
-            "project.toml untouched"
-        );
-        // The next call opens the dialog again.
-        let next = name_edge(true, dir.path(), dir.path(), || None, None);
-        assert!(!next.declined);
-        assert!(dialog_wanted(&Ok(None), &next));
+        assert!(!scan_wanted(false, false, false), "no name is chosen");
     }
 
     #[test]
@@ -3247,13 +2770,7 @@ mod tests {
         let work = tmp.path().join("work");
         make_checkout(&work.join("other"), Some("alpha"), "b");
         let edge = scanning(&[&work], Some(tmp.path()), &this);
-        let block = repo_name_block_for(
-            &this,
-            Ok(None),
-            ElicitAnswer::Unavailable,
-            &sname("alpha"),
-            &edge,
-        );
+        let block = repo_name_block_for(&this, Ok(None), &sname("alpha"), &edge);
         let instruction = block["checkouts"]["instruction"].as_str().unwrap();
         assert!(
             instruction.contains("Suggest a different name to the user"),
@@ -3270,21 +2787,7 @@ mod tests {
         let edge = name_edge(false, dir.path(), dir.path(), || None, None);
         assert!(edge.declined);
 
-        // An elicited name.
-        let block = repo_name_block_for(
-            dir.path(),
-            Ok(None),
-            ElicitAnswer::Answer("codescout".into()),
-            &sname("suggested"),
-            &edge,
-        );
-        assert_eq!(block["confirmed"], true, "{block}");
-        let table = project_table(dir.path());
-        assert!(table["project"].get("repo_name_declined").is_none());
-        assert_eq!(table["project"]["name"].as_str(), Some("t"), "kept");
-
         // `codescout onboard --repo-name <name>`.
-        write_project_toml(dir.path(), marked);
         set_repo_name(dir.path(), "other-name", &edge).unwrap();
         let table = project_table(dir.path());
         assert!(table["project"].get("repo_name_declined").is_none());
@@ -3298,62 +2801,12 @@ mod tests {
         let text = "# mine\n[project]\nname = \"t\"\n";
         write_project_toml(dir.path(), text);
         let edge = edge_for(dir.path());
-        repo_name_block_for(
-            dir.path(),
-            Ok(None),
-            ElicitAnswer::Answer("codescout".into()),
-            &sname("suggested"),
-            &edge,
-        );
+        repo_name_block_for(dir.path(), Ok(None), &sname("suggested"), &edge);
         set_repo_name(dir.path(), "other-name", &edge).unwrap();
         assert_eq!(
             std::fs::read_to_string(dir.path().join(PROJECT_TOML_REL)).unwrap(),
             text
         );
-    }
-
-    #[test]
-    fn no_project_toml_means_the_decline_is_not_remembered_and_says_so() {
-        let dir = tempfile::tempdir().unwrap();
-        let edge = edge_for(dir.path());
-        let block = repo_name_block_for(
-            dir.path(),
-            Ok(None),
-            ElicitAnswer::Declined,
-            &sname("suggested"),
-            &edge,
-        );
-        assert_eq!(block["declined"], true, "{block}");
-        assert_eq!(block["remembered"], false, "{block}");
-        assert_eq!(block["confirmed"], false, "{block}");
-        // Nothing was created, so the next call may ask again.
-        assert!(!dir.path().join(PROJECT_TOML_REL).exists());
-        assert!(!dir.path().join(".codescout").exists());
-        let next = name_edge(true, dir.path(), dir.path(), || None, None);
-        assert!(!next.declined);
-        assert!(dialog_wanted(&Ok(None), &next));
-    }
-
-    #[test]
-    fn an_existing_name_is_never_overwritten_by_a_decline() {
-        let dir = tempfile::tempdir().unwrap();
-        let text = "[project]\nname = \"t\"\n";
-        write_project_toml(dir.path(), text);
-        let edge = edge_for(dir.path());
-        let block = repo_name_block_for(
-            dir.path(),
-            Ok(Some(sname("codescout"))),
-            ElicitAnswer::Declined,
-            &sname("suggested"),
-            &edge,
-        );
-        assert_eq!(block, json!({"name": "codescout", "confirmed": true}));
-        // Nothing is remembered either: the name already settles the question.
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join(PROJECT_TOML_REL)).unwrap(),
-            text
-        );
-        assert!(!dir.path().join(REPO_FILE_REL).exists());
     }
 
     #[test]
@@ -3378,13 +2831,7 @@ mod tests {
         std::fs::create_dir_all(&empty).unwrap();
         // The home directory is shortened to `~` in what the caller reads.
         let edge = scanning(&[&empty], Some(tmp.path()), &this);
-        let block = repo_name_block_for(
-            &this,
-            Ok(None),
-            ElicitAnswer::Unavailable,
-            &sname("alpha"),
-            &edge,
-        );
+        let block = repo_name_block_for(&this, Ok(None), &sname("alpha"), &edge);
         let c = &block["checkouts"];
         let scope = c["scope"].as_str().expect("a scope");
         assert!(scope.contains("~/work"), "{scope}");
@@ -3407,13 +2854,7 @@ mod tests {
         make_checkout(&work.join("bystander"), Some("beta"), "c");
         let edge = scanning(&[&work], Some(tmp.path()), &this);
 
-        let block = repo_name_block_for(
-            &this,
-            Ok(None),
-            ElicitAnswer::Unavailable,
-            &sname("alpha"),
-            &edge,
-        );
+        let block = repo_name_block_for(&this, Ok(None), &sname("alpha"), &edge);
         let c = &block["checkouts"];
         assert_eq!(c["collisions"], json!(["~/work/other"]), "{c}");
         assert_eq!(c["same_repo"], json!([]), "{c}");
@@ -3433,13 +2874,7 @@ mod tests {
         );
 
         // A name nobody else uses has none.
-        let free = repo_name_block_for(
-            &this,
-            Ok(None),
-            ElicitAnswer::Unavailable,
-            &sname("gamma"),
-            &edge,
-        );
+        let free = repo_name_block_for(&this, Ok(None), &sname("gamma"), &edge);
         assert_eq!(free["checkouts"]["collisions"], json!([]), "{free}");
         assert!(free["checkouts"].get("instruction").is_none(), "{free}");
     }
@@ -3456,13 +2891,7 @@ mod tests {
         std::fs::write(copy.join(REPO_FILE_REL), "name = \"alpha\"\n").unwrap();
         let edge = scanning(&[&tmp.path().join("work")], Some(tmp.path()), &this);
 
-        let block = repo_name_block_for(
-            &this,
-            Ok(None),
-            ElicitAnswer::Unavailable,
-            &sname("alpha"),
-            &edge,
-        );
+        let block = repo_name_block_for(&this, Ok(None), &sname("alpha"), &edge);
         let c = &block["checkouts"];
         assert_eq!(c["same_repo"], json!(["~/work/copy"]), "{c}");
         assert_eq!(c["collisions"], json!([]), "{c}");
@@ -3499,23 +2928,11 @@ mod tests {
         make_checkout(&work.join("other"), Some("alpha"), "b");
         let edge = scanning(&[&work], None, &this);
 
-        let confirmed = repo_name_block_for(
-            &this,
-            repo_name::read(&this),
-            ElicitAnswer::Unavailable,
-            &sname("alpha"),
-            &edge,
-        );
+        let confirmed = repo_name_block_for(&this, repo_name::read(&this), &sname("alpha"), &edge);
         assert_eq!(confirmed, json!({"name": "alpha", "confirmed": true}));
 
         // Control: the same roots, with a name still to choose, do find the other checkout.
-        let choosing = repo_name_block_for(
-            &this,
-            Ok(None),
-            ElicitAnswer::Unavailable,
-            &sname("alpha"),
-            &edge,
-        );
+        let choosing = repo_name_block_for(&this, Ok(None), &sname("alpha"), &edge);
         assert_eq!(
             choosing["checkouts"]["collisions"]
                 .as_array()
@@ -3526,13 +2943,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn no_interactive_client_means_no_scan_and_the_scope_says_so() {
-        // The workspace config is not read without a client to ask.
+    async fn an_unscanned_edge_reads_no_workspace_and_the_scope_says_so() {
+        // The workspace config is not read when nothing is scanned.
         let edge = name_edge(
             false,
             P::new("/p"),
             P::new("/p"),
-            || panic!("read the machine's workspace config without an interactive client"),
+            || panic!("read the machine's workspace config without a scan"),
             Some(std::path::PathBuf::from("/home/u")),
         );
         assert!(edge.scan_roots.is_none());
@@ -3540,30 +2957,20 @@ mod tests {
         let block = repo_name_block_for(
             dir.path(),
             Ok(None),
-            ElicitAnswer::Unavailable,
             &sname("suggested"),
             &edge_for(dir.path()),
         );
         assert_eq!(
             block["checkouts"],
-            json!({"scope": "not scanned: no interactive client"}),
+            json!({"scope": "not scanned"}),
             "{block}"
         );
         // A name chosen through the parameter says the same.
         let set = set_repo_name(dir.path(), "chosen", &edge_for(dir.path())).unwrap();
         assert_eq!(
             set["repo_name"]["checkouts"],
-            json!({"scope": "not scanned: no interactive client"}),
+            json!({"scope": "not scanned"}),
             "{set}"
-        );
-
-        // Through the tool: the test context has no peer.
-        let (_dir, ctx) = repo_name_ctx().await;
-        assert!(ctx.peer.is_none());
-        let out = Onboarding.call(json!({}), &ctx).await.unwrap();
-        assert_eq!(
-            out["repo_name"]["checkouts"]["scope"], "not scanned: no interactive client",
-            "{out}"
         );
     }
 
@@ -3643,13 +3050,7 @@ mod tests {
             );
         }
         let edge = scanning(&[&work], Some(tmp.path()), &this);
-        let block = repo_name_block_for(
-            &this,
-            Ok(None),
-            ElicitAnswer::Unavailable,
-            &sname("alpha"),
-            &edge,
-        );
+        let block = repo_name_block_for(&this, Ok(None), &sname("alpha"), &edge);
         let listed = block["checkouts"]["collisions"].as_array().unwrap();
         assert_eq!(listed.len(), CHECKOUTS_LISTED_MAX + 1, "{block}");
         assert_eq!(listed[0], "~/work/r00", "the first entries are real paths");
@@ -3687,33 +3088,6 @@ mod tests {
             "/other/home/ma/x"
         );
         assert_eq!(scrub_home("/home/ma/a /home/ma/b", Some(home)), "~/a ~/b");
-    }
-
-    #[test]
-    fn a_decline_that_cannot_be_remembered_names_the_file_without_the_home_directory() {
-        let dir = tempfile::tempdir().unwrap();
-        let project_toml = dir.path().join(PROJECT_TOML_REL);
-        std::fs::create_dir_all(project_toml.parent().unwrap()).unwrap();
-        let broken = "this is = = not toml\n";
-        std::fs::write(&project_toml, broken).unwrap();
-        let mut edge = edge_for(dir.path());
-        edge.home = Some(dir.path().to_path_buf());
-        let block = repo_name_block_for(
-            dir.path(),
-            Ok(None),
-            ElicitAnswer::Declined,
-            &RepoName::parse("suggested").unwrap(),
-            &edge,
-        );
-        assert_eq!(block["remembered"], false, "{block}");
-        let why = block["remember_error"].as_str().unwrap();
-        assert!(
-            !why.contains(&dir.path().display().to_string()),
-            "the home directory leaked: {why}"
-        );
-        assert!(why.contains('~'), "{why}");
-        // Nothing was changed on the way.
-        assert_eq!(std::fs::read_to_string(&project_toml).unwrap(), broken);
     }
 
     #[test]

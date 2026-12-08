@@ -44,12 +44,6 @@ const KNOWN_DELEGATION_ONLY: &[&str] = &[
 /// guards. `no_stale_tolerance_entries` requires that `src/cli/` still names each one.
 const SHELL_COMMAND_ONLY: &[&str] = &["Onboarding", "IndexStatus", "IndexVerify"];
 
-/// `Tool` impls kept with no production caller. `IndexProject` is the tool body of an index
-/// build; `codescout index` runs the project sync directly, so only its tests construct it.
-/// An entry here is a removal waiting for a decision, not a tolerance: delete the type and the
-/// entry together. `no_stale_tolerance_entries` fails once the type is gone.
-const KEPT_WITHOUT_A_CALLER: &[&str] = &["IndexProject"];
-
 /// Every `.rs` file under `src/`, as `(path, contents)`.
 ///
 /// Deliberately reads FILES rather than compiled items, and scans both sides of the
@@ -265,7 +259,6 @@ fn unreachable(sources: &[(PathBuf, String)]) -> Vec<(String, PathBuf)> {
         .filter(|(name, _)| !reachable.contains(name))
         .filter(|(name, _)| !KNOWN_DELEGATION_ONLY.contains(&name.as_str()))
         .filter(|(name, _)| !SHELL_COMMAND_ONLY.contains(&name.as_str()))
-        .filter(|(name, _)| !KEPT_WITHOUT_A_CALLER.contains(&name.as_str()))
         .collect()
 }
 
@@ -481,12 +474,6 @@ fn no_stale_tolerance_entries() {
             cli_text.contains(name),
             "SHELL_COMMAND_ONLY claims a shell command runs `{name}`, but nothing under \
              `src/cli/` names it. The command was removed and the type is now unreachable."
-        );
-    }
-    for name in KEPT_WITHOUT_A_CALLER {
-        assert!(
-            declared.contains_key(*name),
-            "KEPT_WITHOUT_A_CALLER lists `{name}`, which no longer implements `Tool`. Remove it."
         );
     }
 }

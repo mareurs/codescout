@@ -1,356 +1,11 @@
-//! Indexing tools: IndexProject, IndexStatus, IndexVerify. `codescout index` runs them; none is
-//! registered in the MCP tool list.
+//! Indexing tools: IndexStatus, IndexVerify. `codescout index --status` and `--verify` run them;
+//! neither is registered in the MCP tool list.
 
-use super::super::{parse_bool_param, Tool, ToolContext};
+use super::super::{Tool, ToolContext};
 use serde_json::{json, Value};
 
-pub struct IndexProject;
 pub struct IndexStatus;
 pub struct IndexVerify;
-
-#[derive(Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
-struct IndexConfirm {
-    /// Confirm indexing this directory
-    confirm: bool,
-}
-rmcp::elicit_safe!(IndexConfirm);
-
-#[async_trait::async_trait]
-impl Tool for IndexProject {
-    fn name(&self) -> &str {
-        "index_project"
-    }
-
-    fn is_write(&self, _input: &Value) -> bool {
-        true
-    }
-
-    fn description(&self) -> &str {
-        "Build or incrementally update the semantic search index for the active project. \
-         Use scope='lib:<name>' to index a registered library (replaces index_library)."
-    }
-    fn input_schema(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "force": { "type": "boolean", "default": false,
-                    "description": "Force full reindex, ignoring cached file hashes" },
-                "scope": {
-                    "type": "string",
-                    "default": "project",
-                    "description": "Scope to index: 'project' (default) to index the active project, or 'lib:<name>' to index a registered library."
-                }
-            }
-        })
-    }
-    async fn call(&self, input: Value, ctx: &ToolContext) -> anyhow::Result<Value> {
-        use crate::agent::IndexingState;
-
-        // Strict parse, shared with symbols/references/semantic_search — an
-        // unrecognized value (typo, or "umbrella" from doc/librarian's other
-        // scope axis) is a caller error, not a silent fold into project scope.
-        let scope_raw = input["scope"].as_str();
-        let scope = crate::library::scope::Scope::parse(scope_raw).map_err(|raw| {
-            crate::error::RecoverableError::with_hint(
-                format!("unrecognized scope '{raw}'"),
-                crate::library::scope::INDEX_SCOPE_ACCEPTED_HINT,
-            )
-        })?;
-
-        // `Scope::parse` accepts the full symbol-family vocabulary (`libraries`/`all`
-        // included) because the parser is shared — but `index` has no "index
-        // everything" operation, so those two values parse successfully and must
-        // still be refused here, narrower than the shared parser. If this arm were
-        // missing, `index`'s schema (project/lib:<name> only) would be lying again.
-        if matches!(
-            scope,
-            crate::library::scope::Scope::Libraries | crate::library::scope::Scope::All
-        ) {
-            return Err(crate::error::RecoverableError::with_hint(
-                format!(
-                    "scope '{}' is not valid for index — index only accepts 'project' or 'lib:<name>'",
-                    scope_raw.unwrap_or("all")
-                ),
-                crate::library::scope::INDEX_SCOPE_ACCEPTED_HINT,
-            )
-            .into());
-        }
-
-        // Library scope: delegate to library indexing logic (replaces index_library tool)
-        if let crate::library::scope::Scope::Library(lib_name) = scope {
-            let lib_name = lib_name.as_str();
-            let force = parse_bool_param(&input["force"]);
-
-            // Guard against concurrent runs — mirror the project-scope branch
-            // so two concurrent `index_project(scope="lib:foo")` calls (or a
-            // lib + project call together) don't race on the shared
-            // `libraries.json` rewrite or the sqlite busy-timeout.
-            {
-                let mut state = ctx.agent.indexing.lock().unwrap_or_else(|e| e.into_inner());
-                if matches!(*state, IndexingState::Running { .. }) {
-                    return Ok(json!({
-                        "status": "already_running",
-                        "hint": "Use codescout index --status to check progress.",
-                    }));
-                }
-                *state = IndexingState::Running {
-                    done: 0,
-                    total: 0,
-                    eta_secs: None,
-                };
-            }
-
-            // Ensure we always reset indexing state on every exit path from
-            // the lib-scope branch — success, error, or early return.
-            struct StateGuard {
-                indexing: std::sync::Arc<std::sync::Mutex<IndexingState>>,
-                active: bool,
-            }
-            impl Drop for StateGuard {
-                fn drop(&mut self) {
-                    if self.active {
-                        let mut s = self.indexing.lock().unwrap_or_else(|e| e.into_inner());
-                        if matches!(*s, IndexingState::Running { .. }) {
-                            *s = IndexingState::Idle;
-                        }
-                    }
-                }
-            }
-            let _state_guard = StateGuard {
-                indexing: ctx.agent.indexing.clone(),
-                active: true,
-            };
-
-            let (root, lib_path) = ctx
-                .agent
-                .with_project_at(ctx.workspace_override.as_deref(), |project| {
-                let entry = project.library_registry.lookup(lib_name).ok_or_else(|| {
-                    crate::error::RecoverableError::with_hint(
-                        format!("Library '{}' not found in registry.", lib_name),
-                        "Use workspace(action='libraries') to see registered libraries.",
-                    )
-                })?;
-                if !entry.source_available {
-                    return Err(crate::error::RecoverableError::with_hint(
-                        format!(
-                            "Library '{}' source code is not available locally.",
-                            lib_name
-                        ),
-                        "Download sources using the project's build tool, then call \
-                         workspace(action='register_library', path=\"/path/to/source\", name, language) and retry.",
-                    )
-                    .into());
-                }
-                    Ok((project.root.clone(), entry.path.clone()))
-                })
-                .await?;
-
-            let source = format!("lib:{}", lib_name);
-            let lib_project_id = source.clone();
-
-            // Sync the library directory into Qdrant under its own
-            // project_id namespace (`lib:<name>`). The retrieval stack
-            // handles chunking, embedding, and incremental upsert/delete.
-            let client = crate::retrieval::client::RetrievalClient::from_env(Some(&root)).await?;
-            let opts = crate::retrieval::sync::SyncOpts::for_library(force);
-            client
-                .sync_project(&lib_project_id, &lib_path, opts)
-                .await?;
-
-            // Read current version from lockfile and update the registry.
-            let versions = crate::library::versions::resolve_dependency_versions(&root);
-            let current_version = crate::library::versions::find_version(&versions, lib_name);
-            if current_version.is_none() {
-                tracing::debug!(
-                    "version tracking not available for library '{}' — unsupported lockfile ecosystem",
-                    lib_name
-                );
-            }
-
-            ctx.agent
-                .with_project_at_mut(ctx.workspace_override.as_deref(), |project| {
-                    if let Some(entry) = project.library_registry.lookup_mut(lib_name) {
-                        entry.indexed = true;
-                        if let Some(ver) = &current_version {
-                            entry.version = Some(ver.clone());
-                            entry.version_indexed = Some(ver.clone());
-                            entry.nudge_dismissed = false;
-                        }
-                    }
-                    let registry_path = project.root.join(".codescout").join("libraries.json");
-                    project.library_registry.save(&registry_path)?;
-                    Ok(())
-                })
-                .await?;
-
-            // Read counts back from Qdrant for the response. We re-scroll
-            // here rather than threading them through sync_project's return
-            // type so the same shape works for force / non-force reruns.
-            let collection = client.config.collection("code_chunks");
-            let (chunk_count, file_count) = client
-                .project_index_stats(&collection, &lib_project_id)
-                .await
-                .unwrap_or((0, 0));
-
-            return Ok(json!({
-                "status": "ok",
-                "library": lib_name,
-                "source": source,
-                "files_indexed": file_count,
-                "chunks": chunk_count,
-            }));
-        }
-
-        let force = parse_bool_param(&input["force"]);
-        let root = ctx
-            .agent
-            .require_project_root_for(ctx.workspace_override.as_deref())
-            .await?;
-
-        // ── Preflight scope check ───────────────────────────────────────
-        // Stat-walk the root to estimate size + detect broad roots (home, system).
-        // Requires user confirmation via elicitation if either trigger fires.
-        // Runs BEFORE the concurrent-run guard so that a declined or unavailable
-        // elicitation never leaves IndexingState stuck in Running.
-        {
-            use crate::embed::preflight::{check_index_scope, PreflightVerdict};
-
-            let (max_bytes, pf_patterns) = ctx
-                .agent
-                .with_project_at(ctx.workspace_override.as_deref(), |p| {
-                    Ok((
-                        p.config.security.max_index_bytes,
-                        p.config.ignored_paths.patterns.clone(),
-                    ))
-                })
-                .await
-                .unwrap_or((500 * 1024 * 1024, Vec::new()));
-            let preflight_root = root.clone();
-            let verdict = tokio::task::spawn_blocking(move || {
-                check_index_scope(&preflight_root, max_bytes, &pf_patterns)
-            })
-            .await
-            .map_err(|e| anyhow::anyhow!("preflight task join error: {e}"))??;
-
-            if let PreflightVerdict::RequiresConfirmation(info) = verdict {
-                tracing::info!(
-                    root = ?info.root,
-                    file_count = info.file_count,
-                    approx_bytes = info.approx_bytes,
-                    suspicious = ?info.suspicious_reason,
-                    size_over = info.size_exceeds_threshold,
-                    "index_project preflight requires confirmation"
-                );
-                let msg = info.elicitation_message();
-                match ctx.elicit::<IndexConfirm>(msg).await? {
-                    Some(IndexConfirm { confirm: true }) => {
-                        tracing::info!(root = ?info.root, "index scope confirmed by user");
-                    }
-                    Some(IndexConfirm { confirm: false }) => {
-                        return Err(crate::error::RecoverableError::with_hint(
-                            "Indexing aborted — user did not confirm the scope",
-                            format!(
-                                "Activate a more specific project root — that takes effect \
-                                 immediately. Raising security.max_index_bytes in \
-                                 .codescout/project.toml does not, on its own: {}",
-                                crate::config::project::CONFIG_IS_CACHED_REMEDY
-                            ),
-                        )
-                        .into());
-                    }
-                    None => {
-                        // No peer, client lacks elicitation capability, or no content returned.
-                        // For this guard, the safe default is to refuse — never silently proceed.
-                        return Err(crate::error::RecoverableError::with_hint(
-                            "index_project needs confirmation but client does not support elicitation",
-                            format!(
-                                "Activate a narrower project root — that takes effect \
-                                 immediately. Raising security.max_index_bytes in \
-                                 .codescout/project.toml does not, on its own: {}",
-                                crate::config::project::CONFIG_IS_CACHED_REMEDY
-                            ),
-                        )
-                        .into());
-                    }
-                }
-            }
-        }
-        // ────────────────────────────────────────────────────────────────
-
-        // Resolve project_id up front — sync_project needs it as the
-        // multi-tenant namespace inside the shared Qdrant collection, and the
-        // cross-process lock peek just below needs it too.
-        let project_id = ctx
-            .agent
-            .with_project_at(ctx.workspace_override.as_deref(), |p| {
-                Ok(p.project_id().to_string())
-            })
-            .await?;
-
-        // The slot of `IndexingState` is single; a second process holds it by the index lock.
-        match ctx.agent.begin_project_sync(&project_id, None) {
-            Ok(()) => {}
-            Err(crate::agent::BeginRefusal::AlreadyRunning) => {
-                return Ok(json!({
-                    "status": "already_running",
-                    "hint": "Use codescout index --status to check progress."
-                }));
-            }
-            Err(crate::agent::BeginRefusal::HeldElsewhere(holder_pid)) => {
-                return Ok(already_running_elsewhere_response(holder_pid));
-            }
-        }
-
-        let progress = ctx.progress.clone();
-        // Progress is opt-in: `ctx.progress` is `Some` only when the client sent
-        // `_meta.progressToken` (see server.rs::call_tool), so emitting here is
-        // safe — never an unsolicited notification. BUG-038 was the old
-        // unconditional case that crashed Claude Code 2.x.
-        if let Some(p) = &progress {
-            p.report(0, None).await;
-            p.report_text("indexing project").await;
-        }
-
-        // Patterns for the index walk (defaults if no config). Fetched here so the
-        // spawned sync task can capture them; the indexer prunes these dirs.
-        let ignore_patterns = ctx
-            .agent
-            .with_project_at(ctx.workspace_override.as_deref(), |p| {
-                Ok(p.config.ignored_paths.patterns.clone())
-            })
-            .await
-            .unwrap_or_default();
-
-        // Capture the dirty-files Arc before spawning so the task can clear it on success.
-        let dirty_files_arc = ctx
-            .agent
-            .dirty_files_arc_for(ctx.workspace_override.as_deref())
-            .await;
-
-        tracing::info!(force, "spawning sync task for project");
-        ctx.agent.spawn_project_sync(crate::agent::ProjectSyncJob {
-            root,
-            project_id,
-            force,
-            ignore_patterns,
-            dirty_files: dirty_files_arc,
-            progress,
-        });
-
-        Ok(json!({
-            "status": "started",
-            "hint": "Indexing is running in the background. Use codescout index --status to check when complete."
-        }))
-    }
-
-    fn format_compact(&self, result: &Value) -> Option<String> {
-        Some(format_index_project(result))
-    }
-
-    fn availability(&self, _caps: &crate::tools::ToolCapabilities) -> crate::tools::Availability {
-        crate::tools::Availability::RequiresEmbeddings
-    }
-}
 
 /// The `written_by` block for a sidecar's writer, or `None` when the reading
 /// build is indistinguishable from the writing one.
@@ -582,7 +237,7 @@ impl Tool for IndexStatus {
                     });
                     // Project-scope builds (sync_project) don't stream per-file
                     // progress, so done/total stay at 0/0 for the whole build —
-                    // see IndexProject::call. Without a note this reads as a
+                    // see the index build. Without a note this reads as a
                     // stall. chunk_count climbs from 0 on an initial build; on a
                     // force re-embed it stays ~stable (chunks upserted in place),
                     // so the note is scenario-honest rather than promising movement.
@@ -610,7 +265,7 @@ impl Tool for IndexStatus {
                     total_chunks,
                 } => {
                     // The producer leaves total_files/total_chunks at 0 (see
-                    // IndexProject::call, task #91) — the authoritative totals
+                    // the index build, task #91) — the authoritative totals
                     // are the top-level Qdrant file_count/chunk_count above.
                     let total_files = resolve_done_total(&result, "file_count", *total_files);
                     let total_chunks = resolve_done_total(&result, "chunk_count", *total_chunks);
@@ -760,10 +415,6 @@ impl Tool for IndexStatus {
     }
 }
 
-fn format_index_project(result: &Value) -> String {
-    let status = result["status"].as_str().unwrap_or("?");
-    format!("index {status}")
-}
 #[async_trait::async_trait]
 impl crate::tools::Tool for IndexVerify {
     fn name(&self) -> &str {
@@ -1124,7 +775,7 @@ pub(crate) fn format_index_status(result: &Value) -> String {
 /// Resolve a `done`-state total for `IndexStatus` output.
 ///
 /// The sync-task completion path leaves `IndexingState::Done.total_files` /
-/// `.total_chunks` at 0 (see `IndexProject::call`, task #91) — the authoritative
+/// `.total_chunks` at 0 (see the index build, task #91) — the authoritative
 /// totals live in Qdrant and are already surfaced as the top-level `file_count`
 /// / `chunk_count`. Prefer those so the `done` summary matches reality; fall
 /// back to the placeholder variant value only when Qdrant didn't supply a count
@@ -1134,21 +785,6 @@ pub(crate) fn resolve_done_total(result: &Value, key: &str, fallback: usize) -> 
         .get(key)
         .and_then(serde_json::Value::as_u64)
         .unwrap_or(fallback as u64)
-}
-
-/// The response for a `build` request that never started because a different
-/// process already holds this project's index lock. Mirrors the neighboring
-/// same-agent-process `{"status": "already_running"}` shape used when this
-/// agent's own `ctx.agent.indexing` is already `Running`.
-pub(crate) fn already_running_elsewhere_response(holder_pid: Option<u32>) -> Value {
-    json!({
-        "status": "already_running_elsewhere",
-        "holder_pid": holder_pid,
-        "hint": "Another process already holds this project's index lock and is \
-                 indexing it. Use codescout index --status — chunk_count/file_count \
-                 reflect its live progress even though this request did not start \
-                 a new job.",
-    })
 }
 
 /// The `indexing` block `IndexStatus` reports when this agent is `Idle` but a

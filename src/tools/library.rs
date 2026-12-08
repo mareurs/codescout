@@ -138,7 +138,7 @@ impl Tool for RegisterLibrary {
         // Scope guard (phase-5 S2): reject registering the home directory,
         // its parent, or a system path like `/etc` / `/usr`. Without this,
         // a prompt-injected `workspace(action="register_library", path="/etc")` would let a later
-        // `index_project(scope="lib:…")` walk and embed the entire directory,
+        // library auto-index walk and embed the entire directory,
         // leaking secrets back to the LLM via `search_by_description`.
         //
         // Canonicalize first so relative traversals (`../..`) and symlinks
@@ -366,20 +366,6 @@ mod tests {
         assert!(
             out.contains("indexed"),
             "should show index status, got: {out}"
-        );
-    }
-
-    #[tokio::test]
-    async fn index_project_scope_lib_errors_for_unknown() {
-        let ctx = project_ctx().await;
-        // Register nothing — querying an unknown lib name should return RecoverableError
-        let tool = crate::tools::semantic::IndexProject;
-        let result = tool.call(json!({ "scope": "lib:nonexistent" }), &ctx).await;
-        assert!(result.is_err(), "expected error for unknown library");
-        let msg = result.unwrap_err().to_string();
-        assert!(
-            msg.contains("nonexistent") || msg.contains("not found"),
-            "error should mention the library name: {msg}"
         );
     }
 

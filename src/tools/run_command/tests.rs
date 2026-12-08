@@ -287,20 +287,12 @@ async fn project_ctx() -> (tempfile::TempDir, ToolContext) {
         },
     )
 }
-/// `Onboarding::call_content` with the session opener already delivered.
-///
-/// `onboarding` reaches the engines' post phase (CIW-11), so a session's first call to it
-/// carries the opener as a block after its own answer. The tests that call this assert
-/// onboarding's OWN blocks; the opener riding after them is pinned by
-/// `server::guide_hint_tests::a_session_that_opens_with_onboarding_gets_the_opener`.
+/// The blocks `codescout onboard` prints: `Onboarding::answer_blocks`, without guide blocks.
 async fn onboarding_own_blocks(
     input: Value,
     ctx: &ToolContext,
 ) -> anyhow::Result<Vec<rmcp::model::Content>> {
-    ctx.guide_hints_emitted
-        .lock()
-        .insert(crate::prompts::SESSION_OPENING_GUIDE.to_string());
-    Onboarding.call_content(input, ctx).await
+    Ok(Onboarding.answer_blocks(input, ctx).await?.0)
 }
 
 /// Like project_ctx() but uses the given directory as the project root.

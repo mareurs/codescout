@@ -6,10 +6,30 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::{Command, Output};
 
+/// The repo's root, kept inside a folder of its own that lives as long as the value.
+struct Repo {
+    _outer: tempfile::TempDir,
+    path: std::path::PathBuf,
+}
+
+impl Repo {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
 /// A git repo with one Rust source file and a `.codescout/project.toml` that names no
 /// embeddings backend to contact.
-fn repo() -> (tempfile::TempDir, tempfile::TempDir) {
-    let dir = tempfile::tempdir().unwrap();
+fn repo() -> (Repo, tempfile::TempDir) {
+    // The repo sits in its own folder: the name scan reads the repo's parent, which must hold
+    // only what the test put there.
+    let outer = tempfile::tempdir().unwrap();
+    let path = outer.path().join("repo");
+    std::fs::create_dir_all(&path).unwrap();
+    let dir = Repo {
+        _outer: outer,
+        path,
+    };
     let home = tempfile::tempdir().unwrap();
     let git = Command::new("git")
         .args(["init", "-q"])
@@ -39,6 +59,7 @@ fn onboard(dir: &Path, home: &Path, flags: &[&str]) -> Output {
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env("XDG_DATA_HOME", home.join("data"))
         .env("XDG_CACHE_HOME", home.join("cache"))
+        .env("LIBRARIAN_WORKSPACE", home.join("no-workspace.toml"))
         .output()
         .unwrap()
 }
@@ -120,16 +141,47 @@ fn cli_onboard_repo_name_writes_repo_toml() {
     assert!(toml.contains("my-repo"), "{toml}");
 }
 
+/// A name chosen with `--repo-name` is checked against the other checkouts next to the repo:
+/// one that already uses it is reported as a collision.
 #[test]
-fn cli_onboard_never_scans_without_a_client() {
+fn cli_onboard_repo_name_reports_a_checkout_that_uses_the_name() {
     let (dir, home) = repo();
+    let other = dir.path().parent().unwrap().join("other");
+    std::fs::create_dir_all(other.join(".codescout")).unwrap();
+    std::fs::write(other.join(".codescout/repo.toml"), "name = \"my-repo\"\n").unwrap();
+    std::fs::write(other.join(".codescout/project.toml"), "").unwrap();
+    for args in [&["init", "-q"][..], &["add", "-A"][..]] {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(&other)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+    }
+    let out = Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "-m",
+            "x",
+        ])
+        .current_dir(&other)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let text = stdout(&onboard(
         dir.path(),
         home.path(),
         &["--repo-name", "my-repo"],
     ));
-    assert!(
-        text.contains("not scanned: no interactive client"),
-        "{text}"
-    );
+    assert!(text.contains("collisions"), "{text}");
+    assert!(text.contains("other"), "{text}");
 }

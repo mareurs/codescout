@@ -176,6 +176,7 @@ tool: run it as a shell command through `run_command`.
 |------|-------------|
 | `-p, --project <DIR>` | Project root (defaults to the working directory) |
 | `--force` | Force a full reindex, ignoring cached file hashes |
+| `-y, --yes` | Index a broad or oversized root without asking (see [Index Scope Guard](../concepts/index-scope-guard.md)); conflicts with `--status` and `--verify` |
 | `--status` | Print the index status as JSON instead of building (see `index_status` below) |
 | `--verify` | Print the index verification as JSON instead of building (see `index_verify` below) |
 

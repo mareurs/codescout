@@ -241,13 +241,7 @@ pub(crate) async fn debounced_reindex<F, Fut>(
             dirty_files: Some(target.dirty.clone()),
             progress: None,
         };
-        run_project_sync_with(
-            job,
-            agent.indexing.clone(),
-            agent.active_sync_abort.clone(),
-            &sync,
-        )
-        .await;
+        run_project_sync_with(job, agent.indexing.clone(), &sync).await;
 
         let state_after = {
             let st = locked(&agent.indexing);

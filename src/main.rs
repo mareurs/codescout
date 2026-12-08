@@ -76,6 +76,10 @@ enum Commands {
         /// Print the index verification as JSON (stored chunks against the files on disk) instead of building
         #[arg(long)]
         verify: bool,
+
+        /// Index a broad or oversized root without asking
+        #[arg(short = 'y', long, conflicts_with_all = ["status", "verify"])]
+        yes: bool,
     },
 
     /// Onboard the project: print the instructions to follow, or set the repo name
@@ -545,6 +549,7 @@ async fn run_main() -> Result<()> {
             force,
             status,
             verify,
+            yes,
         } => {
             let root = project
                 .or_else(|| std::env::current_dir().ok())
@@ -554,6 +559,18 @@ async fn run_main() -> Result<()> {
             } else if verify {
                 println!("{}", codescout::cli::index::index_verify(&root).await?);
             } else {
+                use std::io::IsTerminal;
+                let gate = codescout::cli::index::scope_gate(
+                    &root,
+                    yes,
+                    std::io::stdin().is_terminal(),
+                    codescout::cli::index::ask_on_terminal,
+                )
+                .await;
+                if let codescout::cli::index::ScopeGate::Refused(text) = gate {
+                    eprintln!("{text}");
+                    std::process::exit(2);
+                }
                 tracing::info!("Indexing project at {}", root.display());
                 println!(
                     "{}",

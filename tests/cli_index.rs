@@ -31,6 +31,16 @@ fn index(dir: &Path, flags: &[&str]) -> Output {
         .unwrap()
 }
 
+/// The project with a size limit the one source file exceeds, so the scope guard fires.
+fn project_over_the_limit() -> tempfile::TempDir {
+    let dir = project();
+    let toml = dir.path().join(".codescout/project.toml");
+    let mut text = std::fs::read_to_string(&toml).unwrap();
+    text.push_str("\n[security]\nmax_index_bytes = 1\n");
+    std::fs::write(&toml, text).unwrap();
+    dir
+}
+
 fn stdout_json(out: &Output) -> serde_json::Value {
     assert!(
         out.status.success(),
@@ -78,4 +88,54 @@ fn cli_index_status_and_verify_conflict() {
     let dir = project();
     let out = index(dir.path(), &["--status", "--verify"]);
     assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn cli_index_yes_conflicts_with_status_and_verify() {
+    let dir = project();
+    for other in ["--status", "--verify"] {
+        let out = index(dir.path(), &["--yes", other]);
+        assert_eq!(out.status.code(), Some(2), "--yes with {other}");
+    }
+}
+
+/// No terminal on stdin: a root over `max_index_bytes` is refused with exit 2, the text names
+/// `--yes`, and nothing is built (no store is created).
+#[test]
+fn cli_index_refuses_an_oversized_root_without_a_terminal() {
+    let dir = project_over_the_limit();
+    let out = Command::new(env!("CARGO_BIN_EXE_codescout"))
+        .arg("index")
+        .arg("--project")
+        .arg(dir.path())
+        .env("CODESCOUT_VECTOR_BACKEND", "sqlite-vec")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("--yes"), "{stderr}");
+    assert!(
+        stderr.contains("Large index scope"),
+        "names the scope: {stderr}"
+    );
+    assert!(
+        !dir.path().join(".codescout/embeddings").exists(),
+        "a refused build creates no store"
+    );
+}
+
+/// `--yes` answers the question: the same root is not refused (the build then runs; its
+/// embedder is unreachable, so it may fail, but not with the refusal).
+#[test]
+fn cli_index_yes_builds_an_oversized_root() {
+    let dir = project_over_the_limit();
+    let out = index(dir.path(), &["--yes"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_ne!(out.status.code(), Some(2), "{stderr}");
+    assert!(!stderr.contains("Refusing to index"), "{stderr}");
+    assert!(
+        stderr.contains("Indexing project at"),
+        "the build started past the scope check: {stderr}"
+    );
 }

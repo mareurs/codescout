@@ -1,6 +1,4 @@
-use super::index::{
-    already_running_elsewhere_response, format_index_status, running_elsewhere_indexing_block,
-};
+use super::index::{format_index_status, running_elsewhere_indexing_block};
 use super::semantic_search::{
     apply_file_diversity_cap, format_search_result_item, format_semantic_search,
 };
@@ -65,21 +63,6 @@ fn file_diversity_cap_preserves_score_order() {
     let out = apply_file_diversity_cap(input, 1);
     let files: Vec<&str> = out.iter().map(|r| r.file_path.as_str()).collect();
     assert_eq!(files, vec!["a.rs", "b.rs", "c.rs"]);
-}
-
-#[tokio::test]
-async fn index_project_sets_initial_running_state() {
-    use crate::agent::IndexingState;
-    // Call index_project on a project with no embedder configured.
-    // It will start and quickly fail in the background, but the
-    // initial Running state is set synchronously before the spawn.
-    let (_dir, ctx) = project_ctx().await;
-    let _ = IndexProject.call(json!({}), &ctx).await;
-
-    // State should not be left Idle after a call — it was either
-    // set to Running (still in progress) or transitioned to Done/Failed.
-    let state = ctx.agent.indexing.lock().unwrap().clone();
-    assert!(!matches!(state, IndexingState::Idle));
 }
 
 async fn project_ctx() -> (tempfile::TempDir, ToolContext) {
@@ -207,7 +190,7 @@ fn resolve_done_total_prefers_qdrant_count_over_placeholder() {
     use super::index::resolve_done_total;
 
     // Qdrant supplied the totals (top-level file_count/chunk_count present):
-    // prefer them over the producer's 0 placeholder (see IndexProject::call).
+    // prefer them over the producer's 0 placeholder (see the index build).
     let with_qdrant = json!({ "file_count": 1185, "chunk_count": 31286 });
     assert_eq!(resolve_done_total(&with_qdrant, "file_count", 0), 1185);
     assert_eq!(resolve_done_total(&with_qdrant, "chunk_count", 0), 31286);
@@ -236,7 +219,6 @@ async fn tools_error_without_project() {
         .call(json!({ "query": "test" }), &ctx)
         .await
         .is_err());
-    assert!(IndexProject.call(json!({}), &ctx).await.is_err());
     assert!(IndexStatus.call(json!({}), &ctx).await.is_err());
 }
 
@@ -916,107 +898,6 @@ async fn semantic_search_emits_progress_text() {
         sink.text_calls.load(Ordering::Relaxed) >= 1,
         "expected at least 1 report_text() call from semantic_search"
     );
-}
-
-#[tokio::test]
-async fn index_project_emits_progress_on_start() {
-    // Progress is opt-in: a ctx with `progress: Some(_)` models a client that
-    // sent `_meta.progressToken`, so index_project emits an initial progress +
-    // status-text report. BUG-038 was the OLD unconditional emit (token
-    // synthesized from the request id) that fired even without opt-in and
-    // crashed Claude Code 2.x; see server.rs::call_tool.
-    let (_dir, ctx, sink) = project_ctx_with_progress().await;
-    let result = IndexProject.call(json!({}), &ctx).await;
-    assert!(result.is_ok());
-    assert!(
-        sink.progress_calls.load(Ordering::Relaxed) >= 1,
-        "index_project should emit an initial progress report when the client opted in"
-    );
-    assert!(
-        sink.text_calls.load(Ordering::Relaxed) >= 1,
-        "index_project should emit an initial status text when the client opted in"
-    );
-}
-
-// --- Preflight elicitation tests (T7) ---
-
-#[tokio::test]
-async fn index_project_no_elicit_for_normal_project() {
-    // A tiny project well under an explicit 10 000-byte threshold.
-    // Writing project.toml makes the coupling explicit: preflight must
-    // read the threshold, compare it to the ~14-byte file, decide Clear,
-    // and never trigger elicitation.  If elicitation WERE triggered,
-    // ctx.peer = None would cause the tool to abort with
-    // "does not support elicitation" — caught by the Err arm below.
-    let (dir, mut ctx) = project_ctx().await;
-
-    let cs_dir = dir.path().join(".codescout");
-    std::fs::create_dir_all(&cs_dir).unwrap();
-    std::fs::write(
-        cs_dir.join("project.toml"),
-        "[project]\nname = \"test\"\n\n[security]\nmax_index_bytes = 10000\n",
-    )
-    .unwrap();
-    std::fs::write(dir.path().join("main.rs"), "fn main() {}\n").unwrap();
-
-    // Rebuild agent so it picks up the new project.toml.
-    let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
-    ctx.agent = agent;
-
-    let result = IndexProject.call(json!({}), &ctx).await;
-    match &result {
-        Ok(_) => { /* indexing ran through preflight — test passes */ }
-        Err(e) => {
-            let msg = format!("{e:?}");
-            assert!(
-                !msg.contains("client does not support elicitation"),
-                "preflight should not have elicited for a tiny project: {msg}"
-            );
-        }
-    }
-}
-
-#[tokio::test]
-async fn index_project_aborts_when_elicit_unavailable_on_oversized_root() {
-    // Force max_index_bytes = 0 so any non-empty directory triggers
-    // RequiresConfirmation. With peer = None, elicit returns Ok(None)
-    // and the tool must refuse with a clear error rather than proceeding.
-    let (dir, mut ctx) = project_ctx().await;
-
-    let cs_dir = dir.path().join(".codescout");
-    std::fs::create_dir_all(&cs_dir).unwrap();
-    std::fs::write(
-        cs_dir.join("project.toml"),
-        "[project]\nname = \"test\"\n\n[security]\nmax_index_bytes = 0\n",
-    )
-    .unwrap();
-    std::fs::write(dir.path().join("main.rs"), "fn main() {}\n").unwrap();
-
-    // Rebuild agent so it picks up the new project.toml.
-    let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
-    ctx.agent = agent;
-
-    let err = IndexProject.call(json!({}), &ctx).await.unwrap_err();
-    let msg = format!("{err:?}");
-    assert!(
-        msg.contains("does not support elicitation") || msg.contains("user did not confirm"),
-        "expected elicit-unavailable abort, got: {msg}"
-    );
-    // TODO: add confirm=true and confirm=false tests once a MockPeer exists.
-}
-
-#[test]
-fn already_running_elsewhere_response_names_the_holder_pid() {
-    let v = already_running_elsewhere_response(Some(4242));
-    assert_eq!(v["status"], "already_running_elsewhere");
-    assert_eq!(v["holder_pid"], 4242);
-}
-
-#[test]
-fn already_running_elsewhere_response_allows_an_unknown_holder_pid() {
-    let v = already_running_elsewhere_response(None);
-    assert_eq!(v["status"], "already_running_elsewhere");
-    assert_eq!(v["holder_pid"], serde_json::Value::Null);
 }
 
 #[test]

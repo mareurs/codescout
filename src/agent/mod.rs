@@ -9,7 +9,6 @@ mod existing_root_tests;
 mod principal_roots;
 pub(crate) mod project_sync;
 mod write_guard;
-pub(crate) use project_sync::{BeginRefusal, ProjectSyncJob};
 #[allow(unused_imports)]
 pub(crate) use write_guard::{
     acquire as acquire_write_guard, acquire_checkout_lock, holder_record_path,
@@ -29,7 +28,7 @@ use crate::memory::MemoryStore;
 use crate::util::fs::to_forward_slash;
 use crate::workspace::{discover_projects, DiscoveredProject, Project, ProjectState, Workspace};
 
-/// State of the background index-build task spawned by `index_project`.
+/// State of the background index-build task of `codescout index`.
 #[derive(Default, Clone)]
 pub enum IndexingState {
     #[default]
@@ -77,13 +76,6 @@ pub struct Agent {
     pub embedding_semaphore: Arc<tokio::sync::Semaphore>,
     /// Per-library indexing state (Idle / FetchingSources / Indexing / Done / Failed).
     pub library_index_states: Arc<std::sync::Mutex<HashMap<String, LibraryIndexState>>>,
-    /// Abort handle for the current in-flight sync task (project reindex or
-    /// library auto-index). Calling `.abort()` on it stops a running reindex without
-    /// restarting the MCP server.
-    /// Single slot — project and library sync rarely overlap; last-write-wins
-    /// if they do. Per researcher MCP finding: dropping a `JoinHandle` does
-    /// NOT cancel a task — only `.abort()` (or a `CancellationToken`) will.
-    pub active_sync_abort: Arc<std::sync::Mutex<Option<tokio::task::AbortHandle>>>,
     /// Author-side build check: what this session has written, and the state of the
     /// background `cargo check` over it. Same `Arc<Mutex<_>>` shape as `indexing` above,
     /// and per-session for the same reason the server is — see
@@ -486,7 +478,7 @@ pub struct ActiveProject {
     pub(crate) private_memory: MemoryStore,
     pub(crate) library_registry: LibraryRegistry,
     /// Tracks files written by tools in this session but not yet re-indexed.
-    /// Wrapped in an Arc so index_project can capture it across a tokio::spawn
+    /// Wrapped in an Arc so the sync can capture it across a tokio::spawn
     /// boundary and clear it on successful completion.
     pub(crate) dirty_files: Arc<std::sync::Mutex<std::collections::HashSet<PathBuf>>>,
     /// When true, file writes are disabled regardless of security config.
@@ -1188,7 +1180,6 @@ impl Agent {
             root_records: Arc::default(),
             embedding_semaphore: Arc::new(tokio::sync::Semaphore::new(2)),
             library_index_states: Arc::new(std::sync::Mutex::new(HashMap::new())),
-            active_sync_abort: Arc::new(std::sync::Mutex::new(None)),
             build_check: Arc::new(std::sync::Mutex::new(
                 build_check::SessionBuildState::default(),
             )),
@@ -2222,7 +2213,7 @@ impl Agent {
             .unwrap_or_default()
     }
 
-    /// Clone the dirty-files Arc so index_project can capture it across a spawn boundary
+    /// Clone the dirty-files Arc so the sync can capture it across a spawn boundary
     /// and clear it on successful completion.
     pub async fn dirty_files_arc(
         &self,
@@ -2763,7 +2754,7 @@ impl Agent {
         // here rather than walked. The streaming indexer keeps any single pass
         // memory-safe, but auto-indexing a dependency tree (e.g. a `.venv` with tens
         // of thousands of files) still wastes embed-server work and pollutes the
-        // code index. Apply the same preflight as `IndexProject`; on "needs confirmation",
+        // code index. Apply the same preflight as `codescout index`; on "needs confirmation",
         // decline. (docs/issues/archive/2026-06-19-mcp-server-oom-68gb.md)
         let scope_root = entry_path.clone();
         let pf_patterns = ignore_patterns;
@@ -2812,9 +2803,7 @@ impl Agent {
         self.set_library_state(&name, LibraryIndexState::Indexing { done: 0, total: 0 });
 
         let self_clone = self.clone();
-        let sync_abort_for_task = self.active_sync_abort.clone();
-        let sync_abort_for_store = self.active_sync_abort.clone();
-        let task = tokio::spawn(async move {
+        tokio::spawn(async move {
             tracing::info!("Auto-indexing library '{}' in background...", name);
             crate::heartbeat::note_background_op(&format!("auto_index:{name}"));
             let result = async {
@@ -2849,14 +2838,7 @@ impl Agent {
                     self_clone.set_library_state(&name, LibraryIndexState::Failed(e.to_string()));
                 }
             }
-            // Clear the abort handle slot — task is done, nothing to cancel.
-            *sync_abort_for_task
-                .lock()
-                .unwrap_or_else(|e| e.into_inner()) = None;
         });
-        *sync_abort_for_store
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(task.abort_handle());
     }
 
     /// Return a human-readable summary string for each tracked library.

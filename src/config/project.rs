@@ -154,7 +154,7 @@ pub struct EmbeddingsSection {
     /// use 0 overlap so each sub-chunk is distinct.
     #[serde(default, skip_serializing, rename = "chunk_overlap")]
     pub _chunk_overlap_ignored: Option<usize>,
-    /// Max concurrent in-flight embedding requests during `index_project`.
+    /// Max concurrent in-flight embedding requests during `codescout index`.
     ///
     /// Defaults to 8 (see `DEFAULT_MAX_INFLIGHT`). Bump this when using a
     /// remote GPU embedding backend (llama-server, TEI, vLLM) — the GPU can
@@ -263,7 +263,7 @@ pub struct SecuritySection {
     /// RecoverableError. Default: 5.
     #[serde(default = "default_write_lock_timeout")]
     pub write_lock_timeout_secs: u64,
-    /// Approximate raw source-byte threshold above which `index_project` requires
+    /// Approximate raw source-byte threshold above which `codescout index` requires
     /// user confirmation via MCP elicitation. Default: 500 MB.
     #[serde(default = "default_max_index_bytes")]
     pub max_index_bytes: u64,

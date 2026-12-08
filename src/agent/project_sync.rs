@@ -1,10 +1,9 @@
 //! The one background sync of a project's index: `codescout index` starts it, and
 //! so does anything else that moves the index to match the tree.
 //!
-//! Two steps, in this order. `begin_project_sync` claims the single `IndexingState` slot
-//! (refusing when this process or another one already syncs). `spawn_project_sync`
-//! then runs the sync on a task and leaves `Done`, `Idle` or `Failed` in that slot.
-//! The preflight scope check stays with the caller: it may need to ask the user.
+//! `begin_project_sync` claims the single `IndexingState` slot (refusing when this process or
+//! another one already syncs); `run_project_sync_with` runs the sync and leaves `Done`, `Idle`
+//! or `Failed` in that slot. The preflight scope check stays with the caller.
 
 use super::{Agent, IndexingState};
 use std::collections::HashSet;
@@ -66,31 +65,6 @@ impl Agent {
         };
         Ok(())
     }
-
-    /// Run the sync on a task. The caller must have claimed the slot with `begin_project_sync`.
-    pub(crate) fn spawn_project_sync(&self, job: ProjectSyncJob) {
-        tracing::info!(force = job.force, "spawning sync task for project");
-        let task = tokio::spawn(run_project_sync(
-            job,
-            self.indexing.clone(),
-            self.active_sync_abort.clone(),
-        ));
-        *self
-            .active_sync_abort
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(task.abort_handle());
-    }
-}
-
-/// The sync itself, to the end: leaves `Done`, `Idle` or `Failed` in `state_arc` and clears
-/// `sync_abort_for_task`. A caller that must act after the sync awaits this; `spawn_project_sync`
-/// puts it on a task.
-pub(crate) async fn run_project_sync(
-    job: ProjectSyncJob,
-    state_arc: Arc<Mutex<IndexingState>>,
-    sync_abort_for_task: Arc<Mutex<Option<tokio::task::AbortHandle>>>,
-) {
-    run_project_sync_with(job, state_arc, sync_abort_for_task, sync_once).await
 }
 
 /// The embedding and the store: builds the client and runs `sync_project`, or `sync_worktree`
@@ -187,7 +161,6 @@ pub(crate) async fn sync_once_on(
 pub(crate) async fn run_project_sync_with<F, Fut>(
     job: ProjectSyncJob,
     state_arc: Arc<Mutex<IndexingState>>,
-    sync_abort_for_task: Arc<Mutex<Option<tokio::task::AbortHandle>>>,
     sync: F,
 ) where
     F: FnOnce(PathBuf, String, bool, Vec<String>) -> Fut,
@@ -285,7 +258,7 @@ pub(crate) async fn run_project_sync_with<F, Fut>(
                     .is_some() =>
             {
                 // Lost the lock race in the narrow window between this
-                // task's pre-spawn peek (IndexProject::call) and its own
+                // task's pre-spawn peek (`begin_project_sync`) and its own
                 // acquire attempt inside sync_project. Benign — someone
                 // else is genuinely indexing — so step back to Idle
                 // rather than freezing at Failed(...) for a request this
@@ -302,11 +275,6 @@ pub(crate) async fn run_project_sync_with<F, Fut>(
             }
         };
     }
-
-    // Clear the abort handle slot — the task is done, nothing to cancel.
-    *sync_abort_for_task
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 #[cfg(test)]
@@ -389,7 +357,6 @@ mod tests {
         run_project_sync_with(
             job,
             state.clone(),
-            Arc::new(Mutex::new(None)),
             move |_root, _id, _force, _ignore| async move {
                 during();
                 if ok {
