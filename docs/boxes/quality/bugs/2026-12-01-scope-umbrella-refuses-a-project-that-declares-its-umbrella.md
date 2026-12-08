@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: '`scope="umbrella"` refuses a project that declares its umbrella only in its own `.codescout/workspace.toml`, on the server as well as in the CLI'
+closed: 2026-12-08
 created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 open created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
 - '2026-12-04 open -> landed codescout:5f8d3884-e23f-4ddc-961d-95e530f2e259'
+- '2026-12-08 landed -> fixed codescout:75ee41c9-b84a-45d5-a2bd-58ade40328ea'
 severity: medium
-status_since: 2026-12-04
+status_since: 2026-12-08
 ---
 
 ## Summary
@@ -79,3 +81,7 @@ Rule on whether a project-local umbrella is supported. If yes, make `umbrella_of
 - `src/librarian/adapter.rs:688-697`, `:715`, `src/librarian/current_project.rs:86-92`, `src/librarian/tools/scope.rs:159-180`, `:231`, `:370`, `src/librarian/mod.rs:374`, `:410`.
 - `docs/manual/src/concepts/artifact-cutover.md`, section "The CLI and `rel_path`".
 - Whole-branch review of E4c-1, `.superpowers/sdd/2026-11-19-artifact-identity-plan-e4c1-expand-keys-and-cli/final-fix-wave-findings.md` (I2).
+
+## Closed
+
+Verified 2026-12-08: both halves are in HEAD. The server test a_project_local_umbrella_is_served_at_scope_umbrella and the CLI test cli_serves_a_project_local_umbrella_at_scope_umbrella (tests/cli_doc.rs) pass. The Resume and "Tests added: None" text above is stale.
