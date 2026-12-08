@@ -29,3 +29,5 @@ Verified: full gate on the tree 2 commits before the merge (only four failures, 
 - Test gaps: the test of a hash-only entry is labelled for a mutant it does not kill; `if status != entry.status` in `box_close_with` is always true after `already_closed`.
 
 **Rulings** (R1-R15): the gate sits at the three seams, not in the CLI; `promote` pre-flights source and target and applies a plan computed before it files (R5-R8); the target hash file is rewritten from the target contract (R6); `supersede`'s add is gated (R7); a failure that also fails on the main checkout does not block a merge (R15).
+
+**Triage 2026-12-08 (verified at the bytes).** Done in HEAD: `check` no longer judges a `promoted` entry against the contract (73f1b7976; `src/cli/boxes/files.rs`, the loop over live entries skips `promote::PROMOTED`). The branch `fix/box-contract-residuals-20261130` no longer exists. That settles the first bullet of "Open, in order of cost". Still open and unchanged: `supersede`'s successor is filed through `write.rs` `file` with `attach_via: None`, so its refusal still says "add `--attach X` to this call" (read, not reproduced); the other bullets were not re-read.

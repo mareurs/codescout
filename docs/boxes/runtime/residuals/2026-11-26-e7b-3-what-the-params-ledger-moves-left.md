@@ -20,3 +20,5 @@ status_since: 2026-11-26
 **Other repositories** hold the same ledgers (stefanini `claim-decay` with 29 entries, mirela, researcher, whatsapp, PFA and a personal home). They migrate with the E8 migration run, not here.
 
 **Comments that cite the old paths** stay (E7b-2 policy: living documents only): `append_entry.rs` ledger-recipe tests, `adapter.rs`, `find.rs`, `format.rs`, `severity.rs`, `librarian_guard.rs` fixtures, and dated trackers and plans.
+
+**Triage 2026-12-08 (verified at the bytes).** Unchanged: the six sidecars still exist under `docs/augmentations/` and all six still hold `entry_collection`; four of them (`fable-tuning-findings`, `fable-tuning-tasks`, `structural-debt-refactor`, `tracker-management-redesign`) still tell a session to run `append_entry`. Their documents are in `docs/trackers/archive/`. The five dead `Bug:` ids were repaired on 2026-11-30 (see above). `legibility-backlog` and the other repositories were not re-read.
