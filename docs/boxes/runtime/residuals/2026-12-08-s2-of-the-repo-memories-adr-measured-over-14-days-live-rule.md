@@ -21,3 +21,26 @@ Measured 2026-12-08 with `python3 -I docs/research/data/2026-11-24-s2-delivery-r
 Rule (a) fails in both variants. By the ADR, "If S2 fails its rule, delivery at the edit does not raise use, and S3 to S5 are dropped". Rule (b) depends on the denominator: it passes over all pairs and fails over pairs that got a delivery; the amendment does not say which. It does not change the result, because (a) already fails.
 
 Limits: the denominators of (a) are small (155 and 89). 24582 of 61938 counted rows come from a dirty build in the first variant. 118 of 860 pairs (313 of 859 with --clean-only) have no row left. (d) is a floor: a native read of an entry file is not seen. The ADR is NOT ruled by this entry: the operator rules.
+
+## Correction, 2026-12-08: rule (a) counts entries that did not exist at the read
+
+The script judges a (pair, entry) combination by the anchors of the entry's file **today**. An entry created after the pair's last read of the file could not be delivered at that read, yet the script counts it as a miss. A copy of the script with a split of the unmet combinations (not committed; the original `s2_live_measure.py` is unchanged) gives:
+
+| Unmet combinations | All rows | `--clean-only` |
+|---|---|---|
+| Total | 62 of 155 | 28 of 89 |
+| A: the file was not touched before the edit | 23 | 12 |
+| B: the file was touched before, nothing delivered | 39 | 16 |
+| B, entry key dated after the last earlier touch (could not be delivered) | 25 | 8 |
+| B, entry key dated the same day as the last touch (unclear) | 7 | 3 |
+| B, entry key dated before the last touch (a real miss) | 7 | 5 |
+
+Two causes that I tested and that do not explain B: the edit without a prior read (A is 37% to 43% of the unmet) and the cap of 3 lines per answer (33 of 39 B files have at most 3 entries anchored, median 2).
+
+| Rate of (a) | All rows | `--clean-only` |
+|---|---|---|
+| As printed | 93 of 155 = 60.0% | 61 of 89 = 68.5% |
+| Without the combinations that could not be delivered | 93 of 130 = 71.5% | 61 of 81 = 75.3% |
+| Also without the unclear same-day ones and the A entries dated on or after the edit day | 93 of 111 = 83.8% | 61 of 74 = 82.4% |
+
+Rule (a) still fails on the realistic correction (71.5% and 75.3% against 80%). Only the most favourable reading passes. Limits: the key date stands for the creation date, at day granularity; the 7 and 5 "real misses" may include entries whose anchors were added later, so they are an upper bound; the denominators are small. The ADR is not ruled. The next measurement should judge by the anchors that held at the time of the call, or leave out entries created after the read.
