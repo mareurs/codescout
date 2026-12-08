@@ -115,16 +115,22 @@ Estimate per hooked call: sequential build about 300 ms p50 / 335–345 ms p95 o
 
 The spec path is **over the 150 ms threshold** (p95 164 ms, p50 156 ms); the code path is under. A 20-call loop on the same binary agreed (spec 151–162 ms, code 112–121 ms). Two further runs of the script under load average 22–51 gave p95 above 300 ms on both paths and are not measurements of the verb. Where the time goes, from timed variants of the call: process start 15 ms (`--version`); a file with nothing anchored 117–123 ms, so the cold index build plus the usage row cost about 100 ms (the spike's 52 ms covered the box folders only); the code path adds nothing to that; the spec path adds about 37 ms, its cold `doc_drift` (the spike measured 34.5 ms). Under `strace -f -e trace=openat` the build splits about 56 % in the box folders (the parallel part) and 44 % in `build_documents`, which reads the 662 specs and plans one after another after the merge; D8 parallelised the box folders only. These are proportions under strace, not milliseconds. By the rule above the builder stops here: no cache and no change to the build were made, and the number goes back to the operator.
 
-**Phase 1 end-to-end, 2026-12-08, after the parallel build of the specs and plans** (release build of commit 59723bd70, same script, same clone method, 50 runs per path, every timed run returned a non-empty `blocks` array; three runs, load average at the start of each 24.6, 19.0 and 19.0 on 64 cores with one peer `cargo` process running; the headline is the run at the lowest load, run 2):
+**Phase 1 end-to-end, 2026-12-08, after the parallel build of the specs and plans** (release build of commit 59723bd70, identified by its build time and size because the binary prints no sha; D8 (completed, 59723bd70) parallelised the build of the specs and plans, which is what changed from the row set above. Same script, a scratch clone at a3d947478, 50 runs per path per run, every timed run returned a non-empty `blocks` array. Six runs in two sets of three, run on a shared machine whose load average was 15 to 67 on 64 cores with peer builds and tests running; times in ms as p50 / p95 / max; the raw per-call timings were kept for these runs):
 
-| path | runs with blocks | p50 | p95 | max |
-|---|---|---|---|---|
-| code, `src/tools/core/types.rs` | 50 / 50 | 88 ms | 94 ms | 144 ms |
-| spec, this document | 50 / 50 | 128 ms | 135 ms | 158 ms |
+| run | load at start | code, `src/tools/core/types.rs` | spec, this document |
+|---|---|---|---|
+| set 1, run 1 | 55 | 140 / 274 / 283 | 128 / 132 / 139 |
+| set 1, run 2 | 63 | 88 / 92 / 142 | 126 / 130 / 176 |
+| set 1, run 3 | 47 | 87 / 92 / 96 | 129 / 136 / 137 |
+| set 1, pooled 150 calls | | 89 / 234 / 283 | 127 / 134 / 176 |
+| set 2, run 1 | 18 | 87 / 92 / 94 | 126 / 132 / 138 |
+| set 2, run 2 | 15 | 89 / 95 / 98 | 131 / 235 / 257 |
+| set 2, run 3 | 23 | 158 / 240 / 295 | 134 / 336 / 394 |
+| set 2, pooled 150 calls | | 90 / 195 / 295 | 129 / 314 / 394 |
 
-The other runs: run 1 code 88 / 91 / 93 ms, spec 126 / 133 / 136 ms; run 3 code 90 / 155 / 228 ms (p50 / p95 / max; a few outlier calls while the load average rose to 20.7), spec 134 / 142 / 188 ms. The parallel build of the specs and plans (D8, completed) is what changed between the two row sets.
+The pooled p95 is the nearest rank on the 150 sorted calls of a set, rank ceil(0.95 x 150) = 143. Calls at or over 150 ms: code 25 of 150 in set 1 and 33 of 150 in set 2; spec 1 of 150 in set 1 and 44 of 150 in set 2. In eight of the twelve path-runs at most one call was at or over 150 ms (p95 92-136 ms, max up to 176 ms). In the other four runs the slow calls cluster in stretches of nearby calls, not scattered (set 1 run 1 code: calls 3 to 27; set 2 run 2 spec: calls 31 to 50; set 2 run 3 spec: calls 1 to 24; set 2 run 3 code: 33 calls between 8 and 50). The cause of the slow stretches was not determined.
 
-**Phase 1 end-to-end: under the threshold** (p95 94 ms on the code path and 135 ms on the spec path, against 150 ms; run 3's code p95 of 155 ms is outlier calls under rising load, not the shape of the other runs).
+**Phase 1 end-to-end: not shown under the threshold.** The pooled p95 is over 150 ms on the code path in both sets (234 and 195 ms) and on the spec path in set 2 (314 ms); only the spec path of set 1 pooled under it (134 ms). When the slow stretches are absent, p95 is 92-95 ms on the code path and 130-136 ms on the spec path. The operator decides whether these numbers meet the threshold. Scope: the verb process only, with an empty usage.db in a tmpfs clone; not the real 909 MB usage.db and not the mod's `$.process.run` overhead; both lean toward faster than real.
 
 **After Phase 1:**
 

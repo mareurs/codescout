@@ -19,6 +19,11 @@
 # gives the runs that returned a non-empty `blocks` array, so a timing of an empty delivery
 # shows as such, and p50, p95 (nearest rank on the sorted values) and max, in ms. Timing covers
 # only the verb process.
+#
+# BENCH_KEEP=<dir>: keep the raw timings. <dir> is a directory the caller names (never a real
+# state dir); it is created if missing, and each path gets one file there, `raw.code` and
+# `raw.spec`, one line per timed run: `<i> <principal> <ms> <number of blocks>`. Without it
+# nothing outlives the script.
 
 set -u
 
@@ -32,6 +37,9 @@ case $BIN in /*) ;; *) BIN=$PWD/$BIN ;; esac
 [ -x "$BIN" ] || { echo "not executable: $BIN" >&2; exit 2; }
 case $N in '' | *[!0-9]* | 0) echo "n must be a positive integer" >&2; exit 2 ;; esac
 
+if [ -n "${BENCH_KEEP:-}" ]; then
+  mkdir -p "$BENCH_KEEP" && : >"$BENCH_KEEP/raw.code" && : >"$BENCH_KEEP/raw.spec" || exit 2
+fi
 SELF_REPO=$(cd "$(dirname "$0")/.." && git rev-parse --show-toplevel) || exit 2
 SCRATCH=$(mktemp -d "${BENCH_TMP_BASE:-/dev/shm}/bench-native-delivery.XXXXXX") || exit 2
 cleanup() { [ -n "${SCRATCH:-}" ] && [ -d "$SCRATCH" ] && rm -rf -- "$SCRATCH"; }
@@ -57,7 +65,7 @@ mkdir -p "$XDG_STATE_HOME"
 
 now_ns() { date +%s%N; }
 
-# run_once <path> <kind> <tool> <i>: prints "<ms> <nblocks>"; the output stays in $SCRATCH/out.
+# run_once <path> <kind> <tool> <i>: prints "<ms> <nblocks> <principal>"; the output stays in $SCRATCH/out.
 run_once() {
   local path=$1 kind=$2 tool=$3 i=$4 principal t0 t1
   principal="bench-$(now_ns)-$i"
@@ -67,16 +75,17 @@ run_once() {
   t1=$(now_ns)
   local nb
   nb=$(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1])).get("blocks", [])))' "$SCRATCH/out" 2>/dev/null || echo bad)
-  echo "$(((t1 - t0) / 1000000)) $nb"
+  echo "$(((t1 - t0) / 1000000)) $nb $principal"
 }
 
-load() { echo "  uptime:$(uptime | sed 's/.*up/ up/'); cargo/rustc processes: $(pgrep -c -x 'cargo|rustc' 2>/dev/null || pgrep -c 'cargo|rustc')"; }
+load() { echo "  uptime:$(uptime | sed 's/.*up/ up/'); cargo/rustc processes: $(ps -eo comm= | grep -cE '^(cargo|rustc|cargo-nextest|cargo-clippy)$')"; }
 
 echo "machine before:"; load
 
 measure() {
   local label=$1 path=$2 first
   first=$(run_once "$path" read Read first)
+  first=${first% *}
   echo "--- $label ($path): first call"
   python3 -I -c 'import json,sys
 d=json.load(open(sys.argv[1])); b=d.get("blocks", [])
@@ -87,8 +96,10 @@ for x in b: print("  |", x[:160].replace("\n", " "))' "$SCRATCH/out"
   local i r nonempty=0 bad=0
   for i in $(seq 1 "$N"); do
     r=$(run_once "$path" read Read "$i")
-    echo "${r% *}" >>"$SCRATCH/times.$label"
-    case ${r#* } in 0) ;; bad) bad=$((bad + 1)) ;; *) nonempty=$((nonempty + 1)) ;; esac
+    set -- $r
+    echo "$1" >>"$SCRATCH/times.$label"
+    [ -n "${BENCH_KEEP:-}" ] && echo "$i $3 $1 $2" >>"$BENCH_KEEP/raw.$label"
+    case $2 in 0) ;; bad) bad=$((bad + 1)) ;; *) nonempty=$((nonempty + 1)) ;; esac
   done
   python3 -I - "$SCRATCH/times.$label" "$label" "$nonempty" "$bad" "$N" <<'EOF'
 import math, sys
