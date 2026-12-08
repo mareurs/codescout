@@ -36,7 +36,7 @@ use crate::librarian::lifecycle::collection::{
 use crate::librarian::lifecycle::hot_view::hot_view as build_hot_view;
 use crate::librarian::lifecycle::layout::BOXES_DIR;
 use crate::librarian::lifecycle::resident;
-use crate::librarian::lifecycle::schema::Lifetime;
+use crate::librarian::lifecycle::schema::{CollectionSchema, FieldType, Lifetime};
 use crate::markdown::frontmatter;
 use crate::util::git_env::GIT_REDIRECTING_ENV;
 
@@ -184,6 +184,23 @@ fn memory_lines(key: &str, memories: &[(String, String)]) -> String {
     text
 }
 
+/// One declared field as the open view prints it: `name`, then `*` when an entry must set it, `[]`
+/// for a list, and `(a|b|c)` for the values of an enum.
+fn field_signature(schema: &CollectionSchema, name: &str, ty: &FieldType) -> String {
+    let mut out = name.to_string();
+    if schema.required_fields.contains(name) {
+        out.push('*');
+    }
+    match ty {
+        FieldType::List => out.push_str("[]"),
+        FieldType::Enum(values) => {
+            let _ = write!(out, " ({})", values.join("|"));
+        }
+        _ => {}
+    }
+    out
+}
+
 /// Open the box of the collection `key`: what the box declares (its title, kinds, fields and
 /// statuses), its own verbs (its `check.py` among them, marked as running after the core `check`)
 /// and the scripts a core verb shadows (for a box of one collection, the verbs of the whole box and
@@ -243,6 +260,12 @@ pub fn open_box(
         Default::default()
     };
     let fields: Vec<&str> = schema.fields.keys().map(String::as_str).collect();
+    let field_signatures: Vec<String> = schema
+        .fields
+        .iter()
+        .map(|(name, ty)| field_signature(schema, name, ty))
+        .collect();
+    let required: Vec<&str> = schema.required_fields.iter().map(String::as_str).collect();
     let decisions = judged
         .as_ref()
         .ok()
@@ -266,6 +289,7 @@ pub fn open_box(
                 "title": schema.title,
                 "kinds": schema.entry_kinds,
                 "fields": fields,
+                "required_fields": required,
                 "statuses": statuses,
                 "initial_status": schema.initial_status,
             },
@@ -326,8 +350,8 @@ pub fn open_box(
         if !schema.entry_kinds.is_empty() {
             let _ = writeln!(text, "kinds: {}", schema.entry_kinds.join(", "));
         }
-        if !fields.is_empty() {
-            let _ = writeln!(text, "fields: {}", fields.join(", "));
+        if !field_signatures.is_empty() {
+            let _ = writeln!(text, "fields: {}", field_signatures.join(", "));
         }
         let statuses: Vec<String> = schema
             .statuses
@@ -1832,6 +1856,19 @@ mod tests {
         open_box(d.path(), key, today, json, session, full)
             .unwrap()
             .stdout
+    }
+
+    #[test]
+    fn the_fields_line_marks_required_lists_and_enum_values() {
+        let readme = "---\ntitle: S\nlifetime: ledger\nentry_kinds: [bug]\nfields:\n  severity:\n    type: enum\n    values: [high, low]\n    required: true\n  related:\n    type: list\n  note:\n    type: scalar\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\n";
+        let d = checkout(&[("docs/boxes/s/s/readme.md", readme.as_bytes())]);
+        let text = open_s(&d, false).stdout;
+        assert!(
+            text.contains("fields: note, related[], severity* (high|low)\n"),
+            "{text}"
+        );
+        let v: Value = serde_json::from_str(&open_s(&d, true).stdout).unwrap();
+        assert_eq!(v["schema"]["required_fields"], json!(["severity"]));
     }
 
     const BAD: &[u8] = &[0xff, 0xfe, b'\n'];
