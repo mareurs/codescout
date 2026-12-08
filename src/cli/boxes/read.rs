@@ -885,6 +885,8 @@ fn show_in(
         .map(|h| h.text.trim().to_string())
         .collect();
 
+    const SHORT_BODY_BYTES: usize = 2048;
+
     // What is shown: the label of the section (`None` for the whole body or no section), its text,
     // and the line that says why there is no text.
     let (section, text, note) = if opts.full {
@@ -933,6 +935,9 @@ fn show_in(
                     .to_string(),
                 None,
             ),
+            None if body.len() <= SHORT_BODY_BYTES && !body.trim().is_empty() => {
+                (None, body.to_string(), None)
+            }
             None => (
                 None,
                 String::new(),
@@ -2943,23 +2948,41 @@ mod tests {
     }
 
     #[test]
+    fn show_without_a_now_section_prints_the_short_body() {
+        let r = Repo::new();
+        r.ledger("k");
+        let prefix = "A note.\n\n## Goal\n\n";
+        let body = format!("{prefix}{}\n", "x".repeat(2048 - prefix.len() - 1));
+        entry_with_body(&r, "2026-11-05-new", "New one", false, &body);
+
+        let out = show_of(&r, &["new"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(out.stdout, format!("{NEW_HEAD}{body}"));
+
+        let json = show_of(&r, &["new", "--json"]);
+        assert_eq!(json.code, 0, "{json:?}");
+        let value: Value = serde_json::from_str(&json.stdout).unwrap();
+        assert!(value["section"].is_null());
+        assert_eq!(value["text"], body);
+    }
+
+    #[test]
     fn show_without_a_now_section_lists_the_sections() {
         let r = Repo::new();
         r.ledger("k");
-        entry_with_body(
-            &r,
-            "2026-11-05-new",
-            "New one",
-            false,
-            "## Goal\n\ng\n\n## Notes\n\nn\n",
-        );
+        let prefix = "## Goal\n\ng\n\n## Notes\n\n";
+        let padding = "é".repeat((2048 - prefix.len()) / 2);
+        let body = format!("{prefix}{padding}\n");
+        assert_eq!(body.len(), 2049);
+        entry_with_body(&r, "2026-11-05-new", "New one", false, &body);
+
         let out = show_of(&r, &["new"]);
         assert_eq!(out.code, 0, "{out:?}");
         assert_eq!(
             out.stdout,
             format!(
                 "{NEW_HEAD}no Now section; sections: ## Goal, ## Notes  \
-                 (--section <heading> or --full)\n"
+             (--section <heading> or --full)\n"
             )
         );
     }
@@ -2968,21 +2991,13 @@ mod tests {
     fn show_does_not_take_a_heading_that_merely_starts_with_now() {
         let r = Repo::new();
         r.ledger("k");
-        entry_with_body(
-            &r,
-            "2026-11-05-new",
-            "New one",
-            false,
-            "## Nowhere\n\nelsewhere\n\n## Known issues\n\nk\n",
-        );
-        let out = show_of(&r, &["new"]);
+        let body = "## Nowhere\n\nelsewhere\n\n## Known issues\n\nk\n";
+        entry_with_body(&r, "2026-11-05-new", "New one", false, body);
+        let out = show_of(&r, &["new", "--json"]);
         assert_eq!(out.code, 0, "{out:?}");
-        assert!(
-            out.stdout
-                .contains("no Now section; sections: ## Nowhere, ## Known issues"),
-            "{out:?}"
-        );
-        assert!(!out.stdout.contains("elsewhere"), "{out:?}");
+        let value: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert!(value["section"].is_null());
+        assert_eq!(value["text"], body);
     }
 
     #[test]

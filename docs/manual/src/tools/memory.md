@@ -249,7 +249,7 @@ Record an explicit verification of the topic. For shared topics, this also refre
 
 ### Boxes
 
-A box is a folder of entries whose `readme.md` declares its entry kinds, its fields and its statuses (for example `residuals`). An entry records the state of a work stream, a finding or a decision. Pass `box` instead of `topic` to work on a box. `codescout box <key> show <entry>` includes creation and status dates, recorded changes, and overdue review or changed-anchor warnings when applicable.
+A box is a folder of entries whose `readme.md` declares its entry kinds, its fields and its statuses (for example `residuals`). An entry records the state of a work stream, a finding or a decision. Pass `box` instead of `topic` to work on a box. `codescout box <key> show <entry>` includes creation and status dates, recorded changes, and overdue review or changed-anchor warnings when applicable. It shows the `Now` section when the entry has one. Without `Now`, it shows a body of up to 2,048 bytes or lists the headings of a longer entry. Use `--full` to read the entire body.
 
 **Which boxes exist.** `codescout box`, run in a terminal at the repository, prints a `collections:` list with one line per box key and its hot-entry count; `codescout box <key>` opens one box: its readme text, its hot view and its verbs. From a tool call, `doc(action="find", kind="collection")` returns the box readmes (title and path; the key is the name of the folder that holds the readme, for example `.../streams/residuals/readme.md` is the box `residuals`). An unknown key is refused by the `doc` tool's not-found answer.
 

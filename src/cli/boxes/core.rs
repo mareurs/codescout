@@ -91,7 +91,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "show",
         usage: "codescout box <key> show <entry> [--full] [--section H]",
-        summary: "status and the Now section of one entry; <entry> is a key, or a fragment of a key or a title that fits one entry",
+        summary: "status and the Now section of one entry, or the short body if Now is absent; <entry> is a key, or a fragment of a key or a title that fits one entry",
     },
     CoreVerb {
         name: "supersede",
@@ -141,7 +141,7 @@ pub const CARD: &str = concat!(
     "codescout box <key> <verb>:\n",
     "  (no verb)     open: verbs, hot view, memories, rules\n",
     "  list          live entries [--status S] [--all]\n",
-    "  show <entry>  status, Now [--full]\n",
+    "  show <entry>  status, text [--full]\n",
     "  find <text>   title/body [--all|--meaning Q]\n",
     "  add           file an entry [--title T] [--kind K]\n",
     "  now <entry>   replace its Now [--text body -]\n",

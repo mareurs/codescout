@@ -23,3 +23,7 @@ tool: codescout box
 
 - row 519888 · symbols · path_not_found · 2026-12-01 10:38:31.244 · path not found: <project>/src/tools/onboarding — hint: Use tree to explore the directory structure, or symbols(path) to list symbols in a file or directory. Nearest existing d
 - row 519884 · call:box recon/lessons · - · 2026-12-01 10:38:29.611 · exit code 2: box runtime/recon has no verb "lessons"; its verbs: none
+
+## Now
+
+2026-12-08: Plain `box show` returned only section names for this entry before the fix. In both text and JSON, `show` now returns the whole nonempty body up to 2,048 bytes when there is no `Now` section. Longer bodies still list headings in the terminal, with `--section` and `--full` available. The show tests passed, including bodies of 2,048 and 2,049 bytes, the `Nowhere` heading, and the existing explicit reads. Keep this entry in the inbox pending a live recovery measurement.
