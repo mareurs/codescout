@@ -2,7 +2,9 @@
 //!
 //! Pure: `parse_schema` reads an already-parsed `Frontmatter` and reports every problem it
 //! finds, so an author fixes the whole schema in one pass. The typed `title` comes from the
-//! frontmatter's own field; every other schema key lives in `Frontmatter::extra`.
+//! frontmatter's own field; every other schema key lives in `Frontmatter::extra`. A readme that
+//! names an entry type (`type`) or several (`types`) takes the type keys from them: see
+//! [`super::types`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,6 +12,7 @@ use serde_json::Value;
 
 use chrono::NaiveDate;
 
+use super::types::expand_types;
 use crate::markdown::frontmatter::Frontmatter;
 
 /// How a collection ages, as its readme says in `lifetime`: a ledger lives on, a stream must end,
@@ -246,6 +249,15 @@ pub struct CollectionSchema {
     /// The tags an entry of the collection may carry (`entry_tags`). Empty means a tag is free
     /// text; a collection that lists some refuses `add` and `edit --tag` with any other tag.
     pub entry_tags: Vec<String>,
+    /// The entry types the readme names (`type` or `types`), in its order; empty for a readme that
+    /// declares its type keys itself.
+    pub types: Vec<String>,
+    /// Entry kind to the status words of the type that holds it; empty when `types` is.
+    pub kind_statuses: BTreeMap<String, BTreeSet<String>>,
+    /// Entry kind to the initial status of the type that holds it; empty when `types` is.
+    pub kind_initial: BTreeMap<String, String>,
+    /// Natural verb to the status it sets; empty when `types` is.
+    pub verbs: BTreeMap<String, String>,
 }
 
 /// The `files` contract of one entry kind: which files an entry folder must hold.
@@ -262,6 +274,12 @@ pub struct FileContract {
 }
 
 impl CollectionSchema {
+    /// The status a new entry of `kind` takes: that of the type that holds the kind, else
+    /// `initial_status`.
+    pub fn initial_for(&self, kind: &str) -> &str {
+        self.kind_initial.get(kind).unwrap_or(&self.initial_status)
+    }
+
     /// The kinds whose entries may hold anchors: `anchored_kinds` when the readme lists any, else
     /// `decision` alone, which is what every box held before the key existed.
     pub fn anchored(&self) -> Vec<&str> {
@@ -364,6 +382,19 @@ pub enum SchemaError {
     EndedOnLedger,
     #[error("field name {name:?} is reserved (a table column or a frontmatter key no write can set); give the field another name")]
     FieldNameReserved { name: String },
+    #[error("type {name:?} is not a type; the types are: {}", .known.join(", "))]
+    UnknownType { name: String, known: Vec<String> },
+    #[error("`{key}` belongs to the type, and the readme names {}; delete `{key}`", .types.join(", "))]
+    TypeKeyBesideType { key: String, types: Vec<String> },
+    #[error("`type` and `types` are both set; keep one of them")]
+    TypeAndTypes,
+    /// Two named types define `name` differently; `what` is `kind`, `status`, `field` or `verb`.
+    #[error("the types {} clash on the {what} {name:?}; take one of them out of `types`", .types.join(", "))]
+    TypeConflict {
+        what: String,
+        name: String,
+        types: Vec<String>,
+    },
 }
 /// The serialised keys of [`super::table::EntryRow`], in row order. A declared field may not
 /// take one of these names (`table_columns_match_the_serialised_row` keeps the list honest).
@@ -393,6 +424,10 @@ fn is_reserved_field_name(name: &str) -> bool {
 /// The frontmatter keys of a collection readme that [`parse_schema`] reads, besides `title`.
 /// The readme renderer writes the same names, so a key is spelled once.
 pub const KEY_LIFETIME: &str = "lifetime";
+/// The readme key that names the entry type of the collection.
+pub const KEY_TYPE: &str = "type";
+/// The readme key that names the entry types of a collection that holds several.
+pub const KEY_TYPES: &str = "types";
 pub const KEY_ENDED: &str = "ended";
 pub const KEY_ENTRY_KINDS: &str = "entry_kinds";
 pub const KEY_STATUSES: &str = "statuses";
@@ -441,8 +476,10 @@ pub const KEY_FILES: &str = "files";
 pub const KEY_ENTRY_TAGS: &str = "entry_tags";
 
 /// Every schema key, in the order a readme lists them.
-pub const SCHEMA_KEYS: [&str; 27] = [
+pub const SCHEMA_KEYS: [&str; 29] = [
     KEY_LIFETIME,
+    KEY_TYPE,
+    KEY_TYPES,
     KEY_ENTRY_KINDS,
     KEY_STATUSES,
     KEY_INITIAL_STATUS,
@@ -479,12 +516,16 @@ fn malformed(key: &'static str, detail: impl Into<String>) -> SchemaError {
 }
 
 /// The value under `key`; a YAML null counts as absent.
-fn present<'a>(fm: &'a Frontmatter, key: &str) -> Option<&'a Value> {
+pub(super) fn present<'a>(fm: &'a Frontmatter, key: &str) -> Option<&'a Value> {
     fm.extra.get(key).filter(|v| !v.is_null())
 }
 
 /// A non-empty string value, or an error pushed and `None`.
-fn string_of(v: &Value, key: &'static str, errs: &mut Vec<SchemaError>) -> Option<String> {
+pub(super) fn string_of(
+    v: &Value,
+    key: &'static str,
+    errs: &mut Vec<SchemaError>,
+) -> Option<String> {
     match v.as_str().map(str::trim) {
         Some(s) if !s.is_empty() => Some(s.to_string()),
         Some(_) => {
@@ -507,7 +548,7 @@ fn optional_string(
 }
 
 /// A non-empty list of non-empty strings, or an error pushed and `None`.
-fn string_list(
+pub(super) fn string_list(
     v: &Value,
     key: &'static str,
     what: &str,
@@ -1085,6 +1126,10 @@ fn parse_template_key(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> Option<S
 
 /// Parse a collection's schema from its `readme.md` frontmatter, collecting every error.
 pub fn parse_schema(fm: &Frontmatter) -> Result<CollectionSchema, Vec<SchemaError>> {
+    // The type keys of a named type are read as if the readme declared them.
+    let (expanded, facts) = expand_types(fm)?;
+    let fm = &expanded;
+    let facts = facts.unwrap_or_default();
     let mut errs = Vec::new();
 
     let lifetime = match present(fm, KEY_LIFETIME) {
@@ -1240,6 +1285,10 @@ pub fn parse_schema(fm: &Frontmatter) -> Result<CollectionSchema, Vec<SchemaErro
             ranking,
             files,
             entry_tags,
+            types: facts.names,
+            kind_statuses: facts.kind_statuses,
+            kind_initial: facts.kind_initial,
+            verbs: facts.verbs,
         }),
         _ => Err(errs),
     }
@@ -1456,8 +1505,8 @@ mod tests {
 
     #[test]
     fn schema_keys_hold_files_and_collection_readme_keeps_it() {
-        assert_eq!(SCHEMA_KEYS.len(), 27);
-        assert_eq!(SCHEMA_KEYS[25], "files");
+        assert_eq!(SCHEMA_KEYS.len(), 29);
+        assert_eq!(SCHEMA_KEYS[27], "files");
         assert_eq!(KEY_FILES, "files");
     }
 
@@ -1570,22 +1619,24 @@ mod tests {
     }
 
     #[test]
-    fn schema_keys_has_twenty_seven_keys_and_the_write_keys_come_last() {
-        assert_eq!(SCHEMA_KEYS.len(), 27);
+    fn schema_keys_has_twenty_nine_keys_and_the_write_keys_come_last() {
+        assert_eq!(SCHEMA_KEYS.len(), 29);
         assert_eq!(SCHEMA_KEYS[0], "lifetime");
-        assert_eq!(SCHEMA_KEYS[8], "ended");
-        assert_eq!(SCHEMA_KEYS[13], "commit");
-        assert_eq!(SCHEMA_KEYS[14], "template");
-        assert_eq!(SCHEMA_KEYS[15], "template_version");
-        assert_eq!(SCHEMA_KEYS[16], "candidate_min");
-        assert_eq!(SCHEMA_KEYS[17], "entry_cap");
-        assert_eq!(SCHEMA_KEYS[18], "anchored_kinds");
-        assert_eq!(SCHEMA_KEYS[19], "memory_kinds");
-        assert_eq!(SCHEMA_KEYS[20], "shared_anchor_kinds");
-        assert_eq!(SCHEMA_KEYS[21], "judged_kinds");
-        assert_eq!(SCHEMA_KEYS[22], "rank");
-        assert_eq!(SCHEMA_KEYS[23], "sink");
-        assert_eq!(SCHEMA_KEYS[24], "hints");
+        assert_eq!(SCHEMA_KEYS[1], "type");
+        assert_eq!(SCHEMA_KEYS[2], "types");
+        assert_eq!(SCHEMA_KEYS[10], "ended");
+        assert_eq!(SCHEMA_KEYS[15], "commit");
+        assert_eq!(SCHEMA_KEYS[16], "template");
+        assert_eq!(SCHEMA_KEYS[17], "template_version");
+        assert_eq!(SCHEMA_KEYS[18], "candidate_min");
+        assert_eq!(SCHEMA_KEYS[19], "entry_cap");
+        assert_eq!(SCHEMA_KEYS[20], "anchored_kinds");
+        assert_eq!(SCHEMA_KEYS[21], "memory_kinds");
+        assert_eq!(SCHEMA_KEYS[22], "shared_anchor_kinds");
+        assert_eq!(SCHEMA_KEYS[23], "judged_kinds");
+        assert_eq!(SCHEMA_KEYS[24], "rank");
+        assert_eq!(SCHEMA_KEYS[25], "sink");
+        assert_eq!(SCHEMA_KEYS[26], "hints");
     }
 
     fn err_text(extra: &str) -> String {
@@ -2286,6 +2337,159 @@ mod tests {
                     name: (*name).into()
                 }),
                 "{name}: {errs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_readme_that_names_a_type_parses_to_the_types_schema() {
+        let s = parse_schema(&fm(
+            "title: Bugs\nlifetime: ledger\ntype: bug\ncommit: new-entries\n",
+        ))
+        .unwrap();
+        assert_eq!(s.types, ["bug"]);
+        assert_eq!(s.entry_kinds, ["bug", "friction"]);
+        assert_eq!(s.initial_status, "open");
+        assert!(s.required_fields.contains("severity"));
+        assert_eq!(s.verbs.get("fix").map(String::as_str), Some("fixed"));
+        assert_eq!(s.kind_statuses["bug"].len(), 9);
+        assert_eq!(s.commit, CommitMode::NewEntries);
+    }
+
+    #[test]
+    fn a_ledger_of_two_types_keeps_each_kinds_statuses_and_initial() {
+        let s = parse_schema(&fm("title: R\nlifetime: ledger\ntypes: [task, decision]\n")).unwrap();
+        assert_eq!(s.types, ["task", "decision"]);
+        assert_eq!(s.entry_kinds, ["task", "residual", "todo", "decision"]);
+        assert_eq!(s.initial_status, "open");
+        assert_eq!(s.initial_for("decision"), "accepted");
+        assert_eq!(s.initial_for("residual"), "open");
+        assert!(!s.kind_statuses["task"].contains("accepted"));
+        assert!(s.kind_statuses["decision"].contains("accepted"));
+        assert!(s.statuses.contains_key("blocked") && s.statuses.contains_key("accepted"));
+        assert_eq!(s.judged_kinds, ["decision"]);
+    }
+
+    #[test]
+    fn a_type_key_beside_a_type_is_refused_naming_both() {
+        let errs = parse_schema(&fm(
+            "title: B\nlifetime: ledger\ntype: bug\nstatuses: {open: open}\n",
+        ))
+        .unwrap_err();
+        assert!(errs.contains(&SchemaError::TypeKeyBesideType {
+            key: "statuses".into(),
+            types: vec!["bug".into()]
+        }));
+    }
+
+    #[test]
+    fn an_unknown_type_is_refused_with_the_known_names() {
+        let errs = parse_schema(&fm("title: B\nlifetime: ledger\ntype: bugs\n")).unwrap_err();
+        assert!(errs.contains(&SchemaError::UnknownType {
+            name: "bugs".into(),
+            known: vec!["bug".into(), "decision".into(), "law".into(), "task".into()],
+        }));
+    }
+
+    #[test]
+    fn type_and_types_together_are_refused() {
+        let errs = parse_schema(&fm(
+            "title: B\nlifetime: ledger\ntype: bug\ntypes: [task]\n",
+        ))
+        .unwrap_err();
+        assert!(errs.contains(&SchemaError::TypeAndTypes));
+    }
+
+    #[test]
+    fn a_type_value_of_the_wrong_shape_is_malformed_naming_the_key() {
+        for (line, key) in [
+            ("type: [bug]", KEY_TYPE),
+            ("types: bug", KEY_TYPES),
+            ("types: []", KEY_TYPES),
+        ] {
+            let errs =
+                parse_schema(&fm(&format!("title: B\nlifetime: ledger\n{line}\n"))).unwrap_err();
+            assert!(
+                matches!(&errs[..], [SchemaError::Malformed { key: k, .. }] if *k == key),
+                "{line}: {errs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_type_error_reads_as_problem_semicolon_remedy() {
+        let bug = || vec!["bug".to_string()];
+        assert_eq!(
+            SchemaError::UnknownType {
+                name: "bugs".into(),
+                known: vec!["bug".into(), "task".into()],
+            }
+            .to_string(),
+            "type \"bugs\" is not a type; the types are: bug, task"
+        );
+        assert_eq!(
+            SchemaError::TypeKeyBesideType {
+                key: "statuses".into(),
+                types: bug(),
+            }
+            .to_string(),
+            "`statuses` belongs to the type, and the readme names bug; delete `statuses`"
+        );
+        assert_eq!(
+            SchemaError::TypeAndTypes.to_string(),
+            "`type` and `types` are both set; keep one of them"
+        );
+        assert_eq!(
+            SchemaError::TypeConflict {
+                what: "verb".into(),
+                name: "drop".into(),
+                types: vec!["a".into(), "b".into()],
+            }
+            .to_string(),
+            "the types a, b clash on the verb \"drop\"; take one of them out of `types`"
+        );
+    }
+
+    #[test]
+    fn a_legacy_readme_has_no_types_and_empty_per_kind_facts() {
+        for text in [
+            LEDGER.to_string(),
+            format!("{LEDGER}type: null\ntypes: null\n"),
+        ] {
+            let s = parse_schema(&fm(&text)).unwrap();
+            assert!(
+                s.types.is_empty()
+                    && s.kind_statuses.is_empty()
+                    && s.kind_initial.is_empty()
+                    && s.verbs.is_empty()
+            );
+            assert_eq!(s.initial_for("friction"), "open");
+        }
+    }
+
+    #[test]
+    fn every_built_in_template_that_names_no_type_parses_as_it_did() {
+        // constitution, runtime, scratch, worklog: unchanged readmes, unchanged schemas.
+        let untyped: Vec<_> = crate::cli::boxes::templates::builtin()
+            .into_iter()
+            .filter(|t| !t.extra.contains_key(KEY_TYPE) && !t.extra.contains_key(KEY_TYPES))
+            .collect();
+        assert!(!untyped.is_empty());
+        for t in untyped {
+            // `extra` of a template holds its `lifetime`.
+            let s = parse_schema(&Frontmatter {
+                title: Some("T".into()),
+                extra: t.extra.clone(),
+                ..Frontmatter::default()
+            })
+            .unwrap();
+            assert!(
+                s.types.is_empty()
+                    && s.kind_statuses.is_empty()
+                    && s.kind_initial.is_empty()
+                    && s.verbs.is_empty(),
+                "{}",
+                t.name
             );
         }
     }

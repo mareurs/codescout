@@ -55,6 +55,10 @@ exclude = [
     # named `issues` shares a key with `docs/trackers/ecc-integration/issues.md`, and `runtime`
     # would otherwise hold the key of the singleton box `runtime` that it makes.
     "src/cli/boxes/templates",
+    # Core entry types: `src/librarian/lifecycle/types/<name>.md` is a type definition embedded in
+    # the binary, not a document. Its stem is the type name (`bug`, `law`), which a document of
+    # this repository may need as its own key.
+    "src/librarian/lifecycle/types",
     # The built-in text of the root index, written into a new repository by the first bare
     # `codescout box` call: a text, not a document of this repository (its H1 repeats the real index's).
     "src/cli/boxes/skeleton",
