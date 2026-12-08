@@ -21,7 +21,7 @@ status_since: 2026-12-07
 **Alternatives considered:**
 - No contract; outside readers parse what they find. Lost: drift is silent until the overseer shows wrong rows.
 - A new verb for lifecycle edges. Lost: it adds a second way to read decisions; extending the existing `--json` costs no new surface.
-- A `cs-box` crate as the boundary. Lost: no consumer outside codescout links to it ([[2026-12-05-the-box-boundary-is-the-versioned-json-contract-not-a-crate]]).
+- A `cs-box` crate as the boundary. Lost: no consumer outside codescout links to it ([[2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate]]).
 
 **Consequences:**
 - now easier: a change in box JSON turns a test red in both repositories before an operator sees a wrong row.
