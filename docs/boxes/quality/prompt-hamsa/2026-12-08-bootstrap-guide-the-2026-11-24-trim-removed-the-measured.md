@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: partial
 title: 'Bootstrap guide: the 2026-11-24 trim removed the measured ALWAYS-VERIFY imperative; draft restores it and drops duplicates'
+closed: 2026-12-08
 created: 2026-12-08
 entry_kind: audit
 log:
 - '2026-12-08 open created codescout:7e1e8036-5985-4b9b-8ddd-1812f9cf971c'
+- '2026-12-08 open -> partial codescout:7e1e8036-5985-4b9b-8ddd-1812f9cf971c'
 status_since: 2026-12-08
 ---
 
@@ -30,3 +32,7 @@ status_since: 2026-12-08
 **Confidence:** medium. The string is measured, its new surroundings are not.
 
 **Outcome:**
+
+## Closed
+
+Shipped. Probe of 10 sessions (conclude-last t1-t5, one run per cell, sonnet): old guide verified 2/5, correct 4/5; draft verified 3/5, correct 4/5. The "not below" half of the prediction held at this n; the "higher" half is not shown (one run apart). Plausibility verification was 0/3 and 1/3, far under the August 100% of the same sentence. Memory reading, box search, background waiting and reconnaissance were not measured.
