@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: The box boundary is the versioned --json contract, not a crate; cs-box waits for a box user outside codescout
+closed: 2026-12-08
 created: 2026-12-05
 entry_kind: decision
 log:
 - '2026-12-05 open created codescout:e3a26c2d-0ae0-44fb-8117-42e084102d9f'
-status_since: 2026-12-05
+- '2026-12-08 open -> promoted codescout:22d18c64-6c1b-4f9f-89ef-29efcb9a43bd'
+status_since: 2026-12-08
 ---
 
 **What happened or what I chose:** Accepted by the operator on 2026-12-05.
@@ -32,3 +34,7 @@ status_since: 2026-12-05
 **Unanchored:** a boundary rule; its anchor is the read-contract test, `the_read_json_of_decisions_and_timeline_carries_its_schema_version_and_pinned_keys` in `src/cli/boxes/timeline.rs`.
 
 **Why it matters later:** It keeps Box v2 from adding a read surface without a contract.
+
+## Closed
+
+**Promoted to:** knowledge/adr, entry 2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate.

@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: 'Stage 4b paired run: the verdict reads cost first, by task, with bootstrap intervals; adoption is described, not compared'
+closed: 2026-12-08
 created: 2026-12-07
 entry_kind: decision
 log:
 - '2026-12-07 open created codescout:75840d0b-294c-4395-8871-c0310db04460'
-status_since: 2026-12-07
+- '2026-12-08 open -> promoted codescout:22d18c64-6c1b-4f9f-89ef-29efcb9a43bd'
+status_since: 2026-12-08
 ---
 
 **What happened or what I chose:** The analysis plan of the Stage 4b paired run (`pair-bare-1`, `pair-ci-1`: 10 band tasks, k=10, 100 trials per arm, bundle `1b134bc2c`), written on 2026-12-07 while the run was going and before anyone had read a result past the first 23 trials. It replaces the kill rule of [[2026-12-04-validation-backlog-stage-4b-hard-task-eval-non-codescout-box]] ("cost >1.3x bare without >= +10% pass rate"), because 100 trials per arm detect a pass-rate difference of about 20 points, not 10.
@@ -43,3 +45,7 @@ status_since: 2026-12-07
 **Unanchored:** an analysis plan; no codescout code implements it.
 
 **Why it matters later:** It is the verdict rule for the gate that orders the rest of the stream.
+
+## Closed
+
+**Promoted to:** knowledge/adr, entry 2026-12-08-stage-4b-paired-run-the-verdict-reads-cost-first-by-task.

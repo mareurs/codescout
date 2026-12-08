@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: codescout boxes are the one record of decisions and tasks; overseer.db keeps only operational state
+closed: 2026-12-08
 created: 2026-12-05
 entry_kind: decision
 log:
 - '2026-12-05 open created codescout:e3a26c2d-0ae0-44fb-8117-42e084102d9f'
-status_since: 2026-12-05
+- '2026-12-08 open -> promoted codescout:22d18c64-6c1b-4f9f-89ef-29efcb9a43bd'
+status_since: 2026-12-08
 ---
 
 **What happened or what I chose:** Proposed on 2026-12-05 after a read of the codescout-overseer boundary. The operator ruled on 2026-12-06 for this direction (R2, see "Revisit 2026-12-06" below); the overseer side is not built yet.
@@ -34,3 +36,7 @@ status_since: 2026-12-05
 **Unanchored:** a boundary proposal between two repositories; no code implements it yet.
 
 **Why it matters later:** It decides whether the overseer's step 2 builds a table or an index. Build nothing in step 2 before the operator rules.
+
+## Closed
+
+**Promoted to:** knowledge/adr, entry 2026-12-08-codescout-boxes-are-the-one-record-of-decisions-and-tasks.

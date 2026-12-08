@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: 'Box v2 partition: entry types are named once (a small core set shipped with codescout plus local extensions), apart from the place that holds them'
+closed: 2026-12-08
 created: 2026-12-08
 entry_kind: decision
 log:
 - '2026-12-08 open created codescout:97821387-518c-4fff-b9c7-a07bac4fa3ef'
+- '2026-12-08 open -> promoted codescout:22d18c64-6c1b-4f9f-89ef-29efcb9a43bd'
 status_since: 2026-12-08
 ---
 
@@ -33,3 +35,7 @@ status_since: 2026-12-08
 **Scope:** Covers the partition of type and place. It does not cover retrieval, hook delivery or the migration path.
 
 **Unanchored:** a design direction; no code implements it yet. It overrides, by operator choice, the gate of [[2026-12-07-box-v2-is-deferred-kind-traits-leaf-and-composite-boxes]] (Box v2 after the evals).
+
+## Closed
+
+**Promoted to:** knowledge/adr, entry 2026-12-08-box-v2-partition-a-core-set-of-entry-types-is-named-once.

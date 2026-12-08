@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: 'v2 order: answer the product question with a code-intel profile and two evals before any crate split'
+closed: 2026-12-08
 created: 2026-12-05
 entry_kind: decision
 log:
 - '2026-12-05 open created codescout:e3a26c2d-0ae0-44fb-8117-42e084102d9f'
-status_since: 2026-12-05
+- '2026-12-08 open -> promoted codescout:22d18c64-6c1b-4f9f-89ef-29efcb9a43bd'
+status_since: 2026-12-08
 ---
 
 **What happened or what I chose:** Accepted by the operator on 2026-12-05, after an import count of `src/` (the method is below).
@@ -35,3 +37,7 @@ status_since: 2026-12-05
 **Revisit 2026-12-06 (the filter existed):** The "it does not exist" claim above came from a grep for the planned name. The filter was already there: `codescout start --only-tool <name>` / `--exclude-tool <name>` (`src/main.rs`, `CodeScoutServer::select_tools`) filters the advertised and the callable tools. No `--profile` flag is built; it would be a second way to select tools. The Stage 4b code-intel arm runs `codescout start` with `--only-tool` for `read_file`, `symbols`, `references`, `symbol_at`, `call_graph`, `edit_code`, `search_by_description` (operator's choice, 2026-12-06). `read_file` is in the set because it is the only reader of an `@tool_*` buffer: without it, a result above about 9 KB is a dead end (probed on the installed binary). `tools/list` for that set: 7 tools, 12,219 bytes (6 without `read_file`: 10,409 bytes; the full list: 18 tools, 27,824 bytes). Commit 7e1c0a3f0 cuts codescout's own prose to the served tools (instructions, status lines, auto-delivered guides), so the arm is not told to use tools it lacks. Two arm conditions are not codescout code: `CODESCOUT_GUARDS` unset is already `Permissive`, and the companion's hard-deny hooks are a setting of the eval harness. Recon: [[2026-12-06-carbon-migration-the-code-intel-profile-filter-already]].
 
 **Why it matters later:** It replaces steps 3 and 4 of the handover order ([[2026-12-04-handover-index-v2-architecture-review-four-subagent-audits]]) and puts [[2026-12-07-box-v2-is-deferred-kind-traits-leaf-and-composite-boxes]] behind the evals.
+
+## Closed
+
+**Promoted to:** knowledge/adr, entry 2026-12-08-v2-order-answer-the-product-question-with-a-code-intel.
