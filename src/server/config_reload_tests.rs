@@ -7,7 +7,7 @@
 //! out-of-band edit reaches the server through `ActiveProject::config_is_stale`, which is the
 //! path under test; routing it through `edit_file` would take the eager reload instead.
 //!
-//! docs/issues/2026-10-17-an-invalid-project-toml-reload-is-ignored-silently-so-a-tightening-saved-with-it-never-applies.md
+//! docs/issues/archive/2026-10-17-an-invalid-project-toml-reload-is-ignored-silently-so-a-tightening-saved-with-it-never-applies.md
 
 use super::test_support::make_server_with_project_toml;
 use super::*;

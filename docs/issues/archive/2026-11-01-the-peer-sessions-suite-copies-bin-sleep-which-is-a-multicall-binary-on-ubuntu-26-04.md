@@ -74,3 +74,8 @@ None.
 
 - CI run 41322768679.
 - `tests/peer-sessions.sh`, `scripts/peer-sessions.sh`.
+
+## Fix provenance
+
+- **SHA:** `77ac5021cee00fdeb47ad48cbdf4af87bbdf189b` (`experiments`)
+- **patch-id:** `8497e4be4f5f1527f2fecd9cda19d8acb6139716`

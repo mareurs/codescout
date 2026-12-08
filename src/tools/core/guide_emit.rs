@@ -69,7 +69,7 @@ pub(crate) const MAX_AUTO_INJECT_GUIDE_BYTES: usize = 16 * 1024;
 /// took the tool's last line with it: one body line, one overview row. That produced two
 /// false bug reports on 2026-10-17. A newline at the head of the appended block removes the
 /// hazard for every such reader whatever joins the blocks.
-/// docs/issues/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
+/// docs/issues/archive/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
 ///
 /// Every block this crate appends behind a tool's answer is built here: the guide blocks
 /// (whole, omission, preamble, section), the operator rules, and the notices. Idempotent, so
@@ -726,7 +726,7 @@ mod tests {
         assert_eq!(text(&trailing_block("")), "\n");
     }
 
-    /// docs/issues/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
+    /// docs/issues/archive/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
     ///
     /// A client that lays the blocks end to end (Claude Code and the `mcp` CLI both do)
     /// puts the marker on the tool's last line, and a line-oriented reader that cuts the

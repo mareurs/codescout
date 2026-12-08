@@ -3289,7 +3289,7 @@ sys.exit(1)
     /// A mux that has bound its socket but never sends its init message used to hang
     /// `LspClient::connect` (it read the init message with no timeout), so the window and
     /// deadline of `connect_to_mux` were never reached.
-    /// docs/issues/2026-10-17-connect-to-a-mux-that-never-sends-its-init-message-hangs-forever.md
+    /// docs/issues/archive/2026-10-17-connect-to-a-mux-that-never-sends-its-init-message-hangs-forever.md
     #[cfg(unix)]
     #[tokio::test]
     async fn connect_to_mux_gives_up_on_a_socket_that_never_sends_its_init_message() {
@@ -3700,7 +3700,7 @@ except Exception:
             result.err().map(|e| format!("{e:#}"))
         );
     }
-    /// Race (3) of `docs/issues/2026-10-17-mux-connect-path-lock-races.md`, through the real spawn
+    /// Race (3) of `docs/issues/archive/2026-10-17-mux-connect-path-lock-races.md`, through the real spawn
     /// branch: this call saw the lock free and spawned a mux, but a peer's mux took the lock first.
     /// The spawned mux gives up (its stderr names the lock, as `acquire_mux_lock` does after its
     /// grace) while the peer's mux is still starting and binds its socket a moment later. The call
@@ -3970,7 +3970,7 @@ sys.exit(1)
     /// lock but probes, no attempt may be refused, so a green run is exact and only a red run
     /// depends on timing (it is red when any trial collides). The collision RATE here is
     /// exaggerated by the loop and says nothing about how often it happens in production.
-    /// docs/issues/2026-10-17-mux-connect-path-lock-races.md
+    /// docs/issues/archive/2026-10-17-mux-connect-path-lock-races.md
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_waiting_clients_lock_probe_never_makes_a_starting_mux_give_up() {
@@ -4007,7 +4007,7 @@ sys.exit(1)
         );
     }
 
-    /// Race (1) of docs/issues/2026-10-17-mux-connect-path-lock-races.md, tried the natural way: two
+    /// Race (1) of docs/issues/archive/2026-10-17-mux-connect-path-lock-races.md, tried the natural way: two
     /// clients (two managers, as two processes would be) wait on one lock holder in the same
     /// workspace, the holder dies, and both go on to the next round at nearly the same moment, so
     /// each one's lock claim can land inside the other's. No mux exists in this test and none is
@@ -4174,7 +4174,7 @@ sys.exit(1)
         LockHandOffs { mgr, held, gaps }
     }
 
-    /// Race (1) of docs/issues/2026-10-17-mux-connect-path-lock-races.md: a client waits on a
+    /// Race (1) of docs/issues/archive/2026-10-17-mux-connect-path-lock-races.md: a client waits on a
     /// peer's mux, its holder dies, and before the client's next round a third process takes the
     /// lock and starts a mux (two clients waiting on one dead holder do this to each other). The
     /// lock is held again and no socket is bound yet: that is a mux that is STARTING, and the
@@ -4766,7 +4766,7 @@ sys.exit(1)
     /// The memory is for a mux that was waited on for the WHOLE window and still never bound. A
     /// wait that stopped early because the lock turned free means its holder DIED: nothing was
     /// found wedged, round 1 takes over, and a recorded "wedged" would deny the next 60 s of calls
-    /// the wait against whatever mux starts next (docs/issues/2026-10-17-mux-connect-path-lock-races.md).
+    /// the wait against whatever mux starts next (docs/issues/archive/2026-10-17-mux-connect-path-lock-races.md).
     #[cfg(unix)]
     #[tokio::test]
     async fn an_early_stop_because_the_holder_died_is_not_remembered_as_a_wedged_mux() {

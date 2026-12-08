@@ -80,5 +80,5 @@ Re-verified 2026-10-30 (no code changed): `git ls-files '*.kt' '*.java' '*.kts'`
 
 ## References
 
-- `docs/issues/2026-10-24-java-lsp-prewarm-fails-on-every-codescout-activation.md` (Java only)
+- `docs/issues/archive/2026-10-24-java-lsp-prewarm-fails-on-every-codescout-activation.md` (Java only)
 - `docs/issues/2026-10-30-project-wide-symbols-waits-out-the-8-s-rust-budget-then-runs-a-sequential-tree-sitter-pass.md`

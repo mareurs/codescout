@@ -1528,7 +1528,7 @@ fn index_skip_note(root: Option<&std::path::Path>) -> Option<String> {
 /// A store key is the project's workspace id, and a search by any other name returns an empty
 /// page that reads like "nothing matches". The note names the id that was searched and the
 /// projects of this workspace that do hold chunks, so a mistyped or outdated id is visible.
-/// docs/issues/2026-10-29-semantic-search-project-id-takes-the-directory-name-not-the-declared-member-id.md
+/// docs/issues/archive/2026-10-29-semantic-search-project-id-takes-the-directory-name-not-the-declared-member-id.md
 pub(crate) fn empty_result_scope_hint(
     searched: &str,
     searched_has_chunks: bool,

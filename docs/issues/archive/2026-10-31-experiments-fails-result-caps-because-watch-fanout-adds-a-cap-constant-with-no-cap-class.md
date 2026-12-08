@@ -111,3 +111,8 @@ Tell the session working on `35bcf086deeb7cbe` (or add the annotation yourself i
 - `src/lsp/watch_fanout.rs:20`
 - `docs/issues/2026-10-31-rust-analyzer-watcher-walks-the-directory-symlinks-in-resident-private-without-end-so-documentsymbol-stays-null.md`
 - `docs/trackers/issue-clusters/IC-13-capped-result-presented-as-complete.md`
+
+## Fix provenance
+
+- **SHA:** `820d4c5641a53c4b758b362cb5cc9faf59c7c7d2` (`experiments`)
+- **patch-id:** `a8557e015a28b59453b0ec67d3cc099331fe031b`

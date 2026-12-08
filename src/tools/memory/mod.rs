@@ -298,7 +298,7 @@ async fn cross_embed_memory(
     content: &str,
     path_anchor_files: &HashSet<String>,
 ) -> anyhow::Result<Vec<String>> {
-    // One root for every resolution below, read once. docs/issues/2026-10-24-a-memory-call-resolves-its-root-three-times-so-a-concurrent-activate-can-split-the-row-from-its-database.md
+    // One root for every resolution below, read once. docs/issues/archive/2026-10-24-a-memory-call-resolves-its-root-three-times-so-a-concurrent-activate-can-split-the-row-from-its-database.md
     let pin = call_pin(ctx).await;
     let pin = pin.as_deref();
     // The key follows the call's `project_id`, not the focus: the file went to the named
@@ -408,7 +408,7 @@ async fn semantic_project_key_at(
 /// Pinning the workspace root resolves to the same focused project `None` does. `None` is
 /// returned only when no project is active, which every step then refuses as before.
 /// Limit: `switch_focus` inside the same workspace still moves the focused project.
-/// docs/issues/2026-10-24-a-memory-call-resolves-its-root-three-times-so-a-concurrent-activate-can-split-the-row-from-its-database.md
+/// docs/issues/archive/2026-10-24-a-memory-call-resolves-its-root-three-times-so-a-concurrent-activate-can-split-the-row-from-its-database.md
 async fn call_pin(ctx: &ToolContext) -> Option<PathBuf> {
     match &ctx.workspace_override {
         Some(pin) => Some(pin.clone()),
@@ -661,7 +661,7 @@ impl MemoryReadDirs {
 /// the `.git` pointer, which a submodule's `modules/` path lacks. The main root comes from that
 /// pointer file, as it does for every other caller of `worktree_main_root`.
 ///
-/// docs/issues/2026-09-24-residual-worktree-memory-resolution-choice.md
+/// docs/issues/archive/2026-09-24-residual-worktree-memory-resolution-choice.md
 fn inherited_memory_dirs(
     checkout_root: &std::path::Path,
     dirs: &[&std::path::PathBuf],

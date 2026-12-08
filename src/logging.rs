@@ -651,7 +651,7 @@ mod tests {
     /// not under wherever it happened to be started: `init` used `current_dir()` unconditionally,
     /// so tool output (a refused pin's message included) landed in a directory that is not the
     /// project. A `--project` that names nothing must not make the log directory appear there.
-    /// `docs/issues/2026-10-19-debug-writes-its-log-under-the-servers-cwd-not-the-project.md`
+    /// `docs/issues/archive/2026-10-19-debug-writes-its-log-under-the-servers-cwd-not-the-project.md`
     #[test]
     fn the_log_dir_follows_an_existing_project_argument_and_falls_back_to_the_cwd() {
         let cwd = tempfile::tempdir().unwrap();

@@ -1038,7 +1038,7 @@ impl CodeScoutServer {
     /// session's default project, a different project from the one the caller meant. A
     /// relative pin that exists still resolves against the server's cwd. See
     /// [`crate::agent::existing_project_dir`].
-    /// docs/issues/2026-10-18-a-workspace-pin-naming-a-path-that-does-not-exist-creates-a-project-there.md
+    /// docs/issues/archive/2026-10-18-a-workspace-pin-naming-a-path-that-does-not-exist-creates-a-project-there.md
     fn extract_workspace_override(
         input: &Value,
     ) -> std::result::Result<Option<std::path::PathBuf>, crate::error::RecoverableError> {
@@ -2232,7 +2232,7 @@ impl CodeScoutServer {
         // The refusal is still RECORDED, against the session's DEFAULT project, never the pin
         // (see `refuse_pin`). The incident that found this was diagnosed from a usage row, and
         // a refused call that left none would have been invisible.
-        // docs/issues/2026-10-18-a-workspace-pin-naming-a-path-that-does-not-exist-creates-a-project-there.md
+        // docs/issues/archive/2026-10-18-a-workspace-pin-naming-a-path-that-does-not-exist-creates-a-project-there.md
         let mut workspace_override = match Self::extract_workspace_override(&input) {
             Ok(pin) => pin,
             Err(refusal) => {
@@ -11438,7 +11438,7 @@ mod tests {
     /// a catch: it passed before the block-seam fix. One reply carrying all three, so the
     /// check covers each seam; the second half isolates the build notice, whose own newline
     /// is masked behind the status block (which ends with one).
-    /// docs/issues/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
+    /// docs/issues/archive/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
     #[tokio::test]
     async fn post_process_appended_blocks_each_start_on_their_own_line() {
         let (dir, server) = make_server().await;
@@ -14424,7 +14424,7 @@ mod guide_hint_tests {
         );
         // The condition is appended to the refusal text by `call_tool_inner`; a client
         // that lays the blocks end to end must not glue it onto the refusal's last line.
-        // docs/issues/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
+        // docs/issues/archive/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
         assert!(
             crate::tools::guide_emit::seam_defects(&first.content).is_empty(),
             "{:?}",
@@ -15618,7 +15618,7 @@ mod guide_hint_tests {
     /// The notice a refused write carries (`call_tool_inner`'s early return, which pushes
     /// onto the refusal's own content) is a block appended to the refusal text, so it is a
     /// seam of its own. `dispatch_text` joins with "\n" and cannot see it.
-    /// docs/issues/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
+    /// docs/issues/archive/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
     #[tokio::test]
     #[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
     async fn the_displaced_notice_on_a_refused_write_starts_on_its_own_line() {
@@ -18077,7 +18077,7 @@ mod guide_hint_tests {
         );
         // The held reply is its own assembly (`{"executed": false}` + the section blocks,
         // not the `call_content` tail), so it is its own place for a block to start
-        // mid-line. docs/issues/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
+        // mid-line. docs/issues/archive/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
         assert!(
             crate::tools::guide_emit::seam_defects(&held.content).is_empty(),
             "held reply: {:?}",
@@ -19623,7 +19623,7 @@ mod guide_hint_tests {
         let body = crate::prompts::topic_body("symbol-navigation").unwrap();
         // Pin the delivered body and wrapper, including the newline that puts the marker
         // on its own line when a client joins the content blocks.
-        // docs/issues/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
+        // docs/issues/archive/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
         let expected = format!(
             "\n<!-- auto-injected get_guide('symbol-navigation') — first call this session \
          that triggers the topic. -->\n\
@@ -19635,7 +19635,7 @@ mod guide_hint_tests {
         assert_eq!(*guide_shaped[0], expected);
     }
 
-    /// docs/issues/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
+    /// docs/issues/archive/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
     ///
     /// A client that lays a reply's content blocks end to end (Claude Code and the `mcp`
     /// CLI both do) glues an appended block onto the tool's last line unless the block

@@ -96,3 +96,8 @@ Classify by message prefix in ad-hoc queries.
 ## References
 
 - `docs/issues/archive/2026-08-20-largest-unclassified-error-is-the-worktree-activate-write-block.md` (the previous NULL-head pass)
+
+## Fix provenance
+
+- **SHA:** `03c1255943b6ab0ea23d42ccb8acefb57fc23d90` (`experiments`)
+- **patch-id:** `ccc4e87cb187b9404f075ca2ba6de4cfe7ec2a69`

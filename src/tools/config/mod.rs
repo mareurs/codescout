@@ -1427,7 +1427,7 @@ async fn build_activation_response(
     // so the list above is the union and the notice says so. The topology half is answered by
     // the read-through above. What stays true is that the two checkouts can still differ, which
     // is why this block exists at all.
-    // docs/issues/2026-09-24-residual-worktree-memory-resolution-choice.md
+    // docs/issues/archive/2026-09-24-residual-worktree-memory-resolution-choice.md
     // docs/issues/archive/2026-08-15-worktree-memory-set-and-subproject-topology-diverge.md
     if crate::util::path_security::is_linked_worktree(&project_root_path) {
         let mut notice = json!({

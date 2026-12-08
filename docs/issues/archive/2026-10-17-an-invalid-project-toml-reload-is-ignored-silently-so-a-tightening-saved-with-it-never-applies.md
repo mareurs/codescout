@@ -213,3 +213,8 @@ the SHA there and its patch-id. Open items listed under Fix, Residual.
 
 - `docs/issues/2026-10-17-extra-write-roots-entry-is-not-validated-an-empty-one-admits-every-path.md`
 - `docs/issues/2026-10-17-write-allowlist-home-and-tmpdir-gaps.md`
+
+## Fix provenance
+
+- **SHA:** `2087dac8ed585340675576d79b70fa33b7036ae2` (`experiments`)
+- **patch-id:** `ebe3141680c5b3583db8c3cc9169f71d674711d0`

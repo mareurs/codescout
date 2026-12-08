@@ -80,5 +80,5 @@ None needed for the normal test run: without injection the tests pass.
 
 ## References
 
-- `docs/issues/2026-10-24-catalog-open-takes-the-write-lock-and-fsyncs-trigger-ddl-on-every-open.md`
+- `docs/issues/archive/2026-10-24-catalog-open-takes-the-write-lock-and-fsyncs-trigger-ddl-on-every-open.md`
 - `docs/issues/2026-10-18-append-entry-concurrency-test-failed-once-with-database-is-locked-in-catalog-open.md`

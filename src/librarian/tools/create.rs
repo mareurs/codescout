@@ -787,7 +787,7 @@ mod tests {
     /// time in another session (twice on 2026-10-30). The server knows the creation date, so it
     /// writes it.
     ///
-    /// See `docs/issues/2026-10-30-doc-create-for-a-bug-file-does-not-stamp-or-require-opened-so-the-frontmatter-gate-fails-in-another-session.md`.
+    /// See `docs/issues/archive/2026-10-30-doc-create-for-a-bug-file-does-not-stamp-or-require-opened-so-the-frontmatter-gate-fails-in-another-session.md`.
     #[tokio::test]
     async fn a_bug_created_without_opened_is_stamped_with_todays_date() {
         let tmp = TempDir::new().unwrap();

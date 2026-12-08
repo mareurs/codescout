@@ -95,3 +95,8 @@ Read `cross_embed_memory`, `create_semantic_anchors` and the `remember`/`recall`
 
 - `src/tools/memory/mod.rs`
 - `src/agent/mod.rs` (`memory_embedder_for`, `semantic_memory_store_for`)
+
+## Fix provenance
+
+- **SHA:** `f12eb6b3edabcf909435907f71a2aee24d90e0aa` (`experiments`)
+- **patch-id:** `ba13f6189dab68acd8e45f8296b1584cf94fa97d`

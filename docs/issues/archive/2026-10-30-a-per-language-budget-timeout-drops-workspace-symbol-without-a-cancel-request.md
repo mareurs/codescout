@@ -72,3 +72,8 @@ Read `LspClient::request` in `src/lsp/client.rs` around 948-968; design the drop
 ## References
 
 - `src/tools/symbol/symbols.rs:774-800`
+
+## Fix provenance
+
+- **SHA:** `4633fdc7b7bc7470a148c7957c2a85eb4c45a63a` (`experiments`)
+- **patch-id:** `a868351dee0d096a1b8b39db2fa32cdae22b05f7`

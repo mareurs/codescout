@@ -101,3 +101,8 @@ Verified on a rebuilt binary (see Fix). Nothing is required to close it. To watc
 ## References
 
 - `docs/usage-reports/2026-10-24-usage-analysis.md` § LSP
+
+## Fix provenance
+
+- **SHA:** `ce424fa47d7f81233c57475f203eb38269858f77` (`experiments`)
+- **patch-id:** `f1c9570384ec1dbc4850ed5d44e5cd495ed38bb3`

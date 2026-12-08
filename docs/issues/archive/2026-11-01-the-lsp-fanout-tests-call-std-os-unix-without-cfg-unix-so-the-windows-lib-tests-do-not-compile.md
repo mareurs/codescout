@@ -78,3 +78,8 @@ None.
 
 - Commit `eee623216` (introduced), session `1a35461f`.
 - CI runs 41322768679 (compile error) and 41026635953 (Oct 30: compiled, 297/40/40 failing tests).
+
+## Fix provenance
+
+- **SHA:** `38220a91cfb813af5114b308c0aa4c9f40772891` (`experiments`)
+- **patch-id:** `8db7eb25e6782f217d777fe50ef18b2f84b587b2`

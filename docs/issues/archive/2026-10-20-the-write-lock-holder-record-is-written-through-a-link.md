@@ -183,3 +183,8 @@ Open, recorded and deliberately not fixed:
 ## References
 
 - `docs/issues/2026-10-20-reads-of-repository-files-that-remain-unbounded-after-the-config-loader-fix.md` (row 10, the read side)
+
+## Fix provenance
+
+- **SHA:** `3a4f46cd827fec17c7f92d7de57b4d193be799f7` (`experiments`)
+- **patch-id:** `c03f96bd380394f09898915f401d5b0376878b8c`

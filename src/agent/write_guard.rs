@@ -88,7 +88,7 @@ fn write_holder_record(path: &Path, holder: &str) -> std::io::Result<()> {
 /// that is not detectable here, and refusing on a link count above one would break `cp -al` /
 /// snapshot copies. Other platforms keep the plain open.
 /// Callers treat a refusal as best effort, as they treat any failed write of the record.
-/// docs/issues/2026-10-20-the-write-lock-holder-record-is-written-through-a-link.md
+/// docs/issues/archive/2026-10-20-the-write-lock-holder-record-is-written-through-a-link.md
 fn open_holder_record(path: &Path) -> std::io::Result<File> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true);
@@ -440,7 +440,7 @@ pub(crate) async fn acquire_checkout_lock(
 /// project. The old plain open followed a link to a regular file without complaint, so this is a
 /// deliberate behaviour change for anyone who linked `write.lock` on purpose. Only
 /// the LEAF is checked: a link in a parent directory (`.codescout` itself) is still followed.
-/// docs/issues/2026-10-20-the-write-lock-holder-record-is-written-through-a-link.md
+/// docs/issues/archive/2026-10-20-the-write-lock-holder-record-is-written-through-a-link.md
 pub fn open_lock_file(root: &Path) -> std::io::Result<Arc<File>> {
     open_lock_file_named(root, LockFile::Write)
 }

@@ -86,3 +86,8 @@ None needed; the PID line is a diagnostic only.
 
 - `src/lsp/mux/process.rs` (`acquire_mux_lock`, `run`)
 - `docs/issues/2026-10-17-mux-connect-path-lock-races.md`
+
+## Fix provenance
+
+- **SHA:** `a99be50a589bce1e88888c6f788684c6c2b3d2b4` (`experiments`)
+- **patch-id:** `a6eab46886c8122b71f3123e8153234222eb2ffa`

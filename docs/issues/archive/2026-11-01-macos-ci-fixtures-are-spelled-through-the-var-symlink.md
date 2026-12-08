@@ -86,3 +86,8 @@ After the first CI run with the fix, read the macOS jobs. Expected cleared: abou
 
 - CI runs 41322768679 and 41026635953.
 - `docs/issues/2026-09-08-the-emission-byte-ceiling-measures-the-fixtures-tempdir-path-length.md`: an earlier member of the same macOS temp-path family.
+
+## Fix provenance
+
+- **SHA:** `abba2def5e05b196e018c5217da0160844c34e77` (`experiments`)
+- **patch-id:** `d11b674696404efc0d1888e7888e40ddaf33500b`

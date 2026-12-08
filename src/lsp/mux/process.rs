@@ -87,7 +87,7 @@ const MUX_LOCK_POLL: std::time::Duration = std::time::Duration::from_millis(10);
 /// The file is opened WITHOUT truncation and emptied only once the flock is held. `File::create`
 /// truncates, and the flock is advisory, so a start that lost the lock used to empty the file in
 /// which the live holder wrote its PID for diagnostics
-/// (`docs/issues/2026-10-18-mux-lock-file-truncated-before-its-flock-is-tried.md`).
+/// (`docs/issues/archive/2026-10-18-mux-lock-file-truncated-before-its-flock-is-tried.md`).
 pub(crate) async fn acquire_mux_lock(lock_path: &Path) -> Result<std::fs::File> {
     let lock_file = std::fs::OpenOptions::new()
         .create(true)
@@ -1499,7 +1499,7 @@ mod tests {
     /// to open with `File::create`, which truncates, BEFORE it tried the flock: a second start that
     /// then gave up had already emptied the file the holder wrote. The flock is advisory and does
     /// not stop a truncating open.
-    /// `docs/issues/2026-10-18-mux-lock-file-truncated-before-its-flock-is-tried.md`
+    /// `docs/issues/archive/2026-10-18-mux-lock-file-truncated-before-its-flock-is-tried.md`
     #[tokio::test]
     async fn a_mux_start_that_loses_the_lock_leaves_the_holders_pid_line_alone() {
         use std::io::Write;

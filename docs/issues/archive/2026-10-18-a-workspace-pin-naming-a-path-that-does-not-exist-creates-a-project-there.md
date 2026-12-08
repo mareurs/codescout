@@ -206,3 +206,8 @@ Pass an absolute path of an existing directory as `workspace=`. Delete a stray `
 - `src/agent/mod.rs` (`existing_project_dir`, `Agent::ensure_resident`, `Agent::activate`, `Agent::new`, `Agent::activate_within_workspace`)
 - `src/server.rs` (`extract_workspace_override`, `call_tool_inner`, `acquire_write_guard_if_writing`)
 - `src/agent/existing_root_tests.rs`, `src/server/workspace_pin_tests.rs`
+
+## Fix provenance
+
+- **SHA:** `9bd0df3df96833e7ee184f99a2dcde2450ec7f93` (`experiments`)
+- **patch-id:** `e23b7099d411aa35765db6bb01d8bce2e62139d7`

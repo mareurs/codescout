@@ -117,3 +117,8 @@ None needed for the tests after the rework. For a real pair of servers: not know
 - `src/librarian/catalog/audit/mod.rs` (`install`, `install_in_txn`)
 - `src/librarian/catalog/schema.sql`
 - `docs/issues/2026-10-18-append-entry-concurrency-test-failed-once-with-database-is-locked-in-catalog-open.md`
+
+## Fix provenance
+
+- **SHA:** `e2c0b85c3c3a864265f8951935cb4a2ba0304bf1` (`experiments`)
+- **patch-id:** `eb061bc0e9aea97dde98f0fff7cc2a49ce7025d6`

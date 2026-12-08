@@ -944,7 +944,7 @@ async fn cross_embed_memory_stores_under_pinned_project_not_session_default() {
 /// every consumer. It used to pass `None` to the embedder and the store, so each
 /// re-resolved "the current default" on its own and a concurrent `activate` between the
 /// two could split a row from its database.
-/// docs/issues/2026-10-24-a-memory-call-resolves-its-root-three-times-so-a-concurrent-activate-can-split-the-row-from-its-database.md
+/// docs/issues/archive/2026-10-24-a-memory-call-resolves-its-root-three-times-so-a-concurrent-activate-can-split-the-row-from-its-database.md
 #[tokio::test]
 async fn an_unpinned_cross_embed_pins_every_resolution_to_one_default_root() {
     use crate::memory::semantic_store::test_support::InMemorySemanticMemoryStore;
@@ -4251,7 +4251,7 @@ fn make_linked_worktree_of(dir: &std::path::Path, main: &std::path::Path) {
 /// `memory_target_not_found` events in 12 projects, 2026-10-03..10-24). Reads now fall through to
 /// the main checkout. A write must never reach the main checkout: that is another session's tree.
 ///
-/// docs/issues/2026-09-24-residual-worktree-memory-resolution-choice.md
+/// docs/issues/archive/2026-09-24-residual-worktree-memory-resolution-choice.md
 #[tokio::test]
 async fn a_linked_worktree_reads_the_main_checkouts_memories_and_writes_only_its_own() {
     let (dir, ctx) = test_ctx_with_project().await;
@@ -4414,7 +4414,7 @@ async fn a_worktree_read_does_not_create_the_main_checkouts_memory_directory() {
 /// write into another checkout. A topic both layers hold loses the worktree's copy, and the answer
 /// says the main checkout's copy now shows through.
 ///
-/// docs/issues/2026-09-24-residual-worktree-memory-resolution-choice.md
+/// docs/issues/archive/2026-09-24-residual-worktree-memory-resolution-choice.md
 #[tokio::test]
 async fn a_worktree_delete_refuses_a_main_only_topic_and_warns_when_a_copy_shows_through() {
     let (dir, ctx) = test_ctx_with_project().await;

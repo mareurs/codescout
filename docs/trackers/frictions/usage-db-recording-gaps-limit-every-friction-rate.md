@@ -41,7 +41,7 @@ Probe stand-in rows (`[cs-hint] stand-in`, from `claude-plugins/codescout-compan
 
 `lsp_events` has 1,034 failed starts: kotlin "intellij-server has expired" 423 rows (2026-09-07 to 2026-11-04), java "LSP server disconnected" 347 (last 2026-10-31), rust "another mux instance holds the lock" 107 (last 2026-11-04), kotlin mux lock 142 (last 2026-10-24). Only 2 `tool_calls` rows carry the mux-lock text. Failures sit within 2 s of a `workspace` call at 1.5% for both failures and successes, so they look like background spawns the agent does not see. That is an inference from a rate comparison.
 
-Known bugs: `docs/boxes/quality/bugs/2026-11-22-an-expired-kotlin-lsp-build-is-retried-58-times-in-one.md`, `docs/issues/archive/2026-11-02-a-second-client-that-spawns-a-rust-mux-loses-the-lock-race-and-fails-the-start-instead-of-connecting-to-the-winner.md`, `docs/issues/2026-10-24-java-lsp-prewarm-fails-on-every-codescout-activation.md`.
+Known bugs: `docs/boxes/quality/bugs/2026-11-22-an-expired-kotlin-lsp-build-is-retried-58-times-in-one.md`, `docs/issues/archive/2026-11-02-a-second-client-that-spawns-a-rust-mux-loses-the-lock-race-and-fails-the-start-instead-of-connecting-to-the-winner.md`, `docs/issues/archive/2026-10-24-java-lsp-prewarm-fails-on-every-codescout-activation.md`.
 
 ## Idea (hypothesis, not tested)
 

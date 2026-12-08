@@ -7,7 +7,7 @@ tags:
 opened: 2026-10-18
 owner: marius
 related:
-- docs/issues/2026-10-17-mux-connect-path-lock-races.md
+- docs/issues/archive/2026-10-17-mux-connect-path-lock-races.md
 severity: high
 unverified: Fixed and covered end to end against the real mux with a fake LSP server that splits a frame (red before, green after, 2026-10-20). Not exercised with a real language server, and the rate at which a real server leaves a frame half written when a client connects is not measured.
 closed: 2026-10-20

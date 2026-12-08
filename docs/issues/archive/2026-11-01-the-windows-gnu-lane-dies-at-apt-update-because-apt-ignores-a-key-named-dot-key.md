@@ -69,3 +69,8 @@ None.
 
 - CI run 41322768679.
 - `docs/issues/archive/2026-09-24-wine-lane-dies-at-apt-setup-with-the-pin-published.md` (an earlier apt-setup failure of the same step).
+
+## Fix provenance
+
+- **SHA:** `683c04eae26fb1200e5c6ef30dfdccb81c403562` (`experiments`)
+- **patch-id:** `2cd79c86f3e5062b52bd0206d01ae7fbc61ad3cb`

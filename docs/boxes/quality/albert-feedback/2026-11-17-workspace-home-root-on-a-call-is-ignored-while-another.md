@@ -50,6 +50,6 @@ The pin to the workspace's own root is treated as no pin. A pin to any other reg
 
 **Cost:** The guide tells parallel callers to pin every call instead of activating. If the pin is ignored for the home root, a caller that pins to home while a peer has moved the default silently reads and writes the wrong project. With a read-only default its writes are refused (a subagent saw `doc(create)` refused as read-only in that state). It also removes the recovery path for the hazard in A-011.
 
-**Known?** No open issue states this. Related, different symptoms: `docs/issues/archive/2026-09-28-a-pinned-write-lifts-a-read-only-activation-for-every-caller.md`, `docs/issues/archive/2026-07-10-memory-cross-embed-ignores-workspace-pin.md`, and open `docs/issues/2026-10-18-a-workspace-pin-naming-a-path-that-does-not-exist-creates-a-project-there.md`. Albert did not compare them line by line.
+**Known?** No open issue states this. Related, different symptoms: `docs/issues/archive/2026-09-28-a-pinned-write-lifts-a-read-only-activation-for-every-caller.md`, `docs/issues/archive/2026-07-10-memory-cross-embed-ignores-workspace-pin.md`, and open `docs/issues/archive/2026-10-18-a-workspace-pin-naming-a-path-that-does-not-exist-creates-a-project-there.md`. Albert did not compare them line by line.
 
 **Idea:** Resolve a pin by canonical path against the registered roots, including the workspace root. If a pin cannot be honoured, refuse and name the root that would have been used, not a silent fallback.

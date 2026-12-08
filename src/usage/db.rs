@@ -5386,7 +5386,7 @@ mod tests {
     /// 74 rows in this project's `usage.db`, all from `read_file`. The family is tool-scoped
     /// for the same reason the `read_markdown` arm is: an unrelated tool whose message
     /// happens to contain these words must not be attributed to `read_file`.
-    /// `docs/issues/2026-10-24-err-family-overflow-branch-keys-on-retired-read-markdown-so-read-file-errors-are-null.md`
+    /// `docs/issues/archive/2026-10-24-err-family-overflow-branch-keys-on-retired-read-markdown-so-read-file-errors-are-null.md`
     #[test]
     fn a_read_file_overflow_is_classified_and_stays_tool_scoped() {
         let cases = [
@@ -5444,7 +5444,7 @@ mod tests {
         );
     }
     /// The six guard messages the 2026-10-24 sweep found in `err_family IS NULL`
-    /// (`docs/issues/2026-10-24-err-family-overflow-branch-keys-on-retired-read-markdown-so-read-file-errors-are-null.md`).
+    /// (`docs/issues/archive/2026-10-24-err-family-overflow-branch-keys-on-retired-read-markdown-so-read-file-errors-are-null.md`).
     /// Each shape below is copied from a live `usage.db` row or, for the two that no row in this
     /// project carries, from the `format!` that emits it. A symbol name, a path or a hint is data
     /// the classifier does not control, so every rule also gets a hostile one that would satisfy a

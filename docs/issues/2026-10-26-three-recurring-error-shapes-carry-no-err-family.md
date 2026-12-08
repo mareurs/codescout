@@ -19,7 +19,7 @@ severity: low
 
 ## Summary
 
-`ERR_FAMILIES` (`src/usage/db.rs`) has no family for three recurring messages, so 103 of the 289 unclassified rows (2026-09-27..2026-10-26) sit in the `NULL` bucket and `friction-probe.py` cannot tell them apart from genuinely new errors. **Correction 2026-10-26, same day:** the first shape (oversized-section refusals, 48 rows) is already being fixed by an uncommitted change to `src/usage/db.rs` in the shared checkout, not written by the session that filed this bug. It adds the family `read_file_overflow_threshold` and the test `a_read_file_overflow_is_classified_and_stays_tool_scoped`, under `docs/issues/2026-10-24-err-family-overflow-branch-keys-on-retired-read-markdown-so-read-file-errors-are-null.md`. What this bug still owns is the other two shapes: fixed-bug-no-anchor refusals (32 rows) and the `edit_code` shrink guard (23 rows).
+`ERR_FAMILIES` (`src/usage/db.rs`) has no family for three recurring messages, so 103 of the 289 unclassified rows (2026-09-27..2026-10-26) sit in the `NULL` bucket and `friction-probe.py` cannot tell them apart from genuinely new errors. **Correction 2026-10-26, same day:** the first shape (oversized-section refusals, 48 rows) is already being fixed by an uncommitted change to `src/usage/db.rs` in the shared checkout, not written by the session that filed this bug. It adds the family `read_file_overflow_threshold` and the test `a_read_file_overflow_is_classified_and_stays_tool_scoped`, under `docs/issues/archive/2026-10-24-err-family-overflow-branch-keys-on-retired-read-markdown-so-read-file-errors-are-null.md`. What this bug still owns is the other two shapes: fixed-bug-no-anchor refusals (32 rows) and the `edit_code` shrink guard (23 rows).
 
 ## Class fit
 
@@ -55,7 +55,7 @@ N/A.
 
 ## Fix
 
-Fixed on `experiments` by two commits that also close `docs/issues/2026-10-24-err-family-overflow-branch-keys-on-retired-read-markdown-so-read-file-errors-are-null.md`.
+Fixed on `experiments` by two commits that also close `docs/issues/archive/2026-10-24-err-family-overflow-branch-keys-on-retired-read-markdown-so-read-file-errors-are-null.md`.
 
 - Oversized-section refusals: `03c125594` (patch-id `ccc4e87cb187b9404f075ca2ba6de4cfe7ec2a69`), family `read_file_overflow_threshold`.
 - Fixed-bug-no-anchor refusals and the `edit_code` shrink guard: `3ba135be5` (patch-id `9fa67bb3eddc08fa1ff915e2d0f0d909c7422d0b`), families `unanchored_archive_refused` and `shrink_guard_blocked`. The shrink family also covers the `body-shrink guard:` and `memory-shrink guard:` prefixes, which the source emits from four more tools.

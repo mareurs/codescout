@@ -92,5 +92,5 @@ Send `workspace/symbol("parse_bool_param")` straight to the mux rust-analyzer wi
 
 ## References
 
-- `docs/issues/2026-10-30-a-per-language-budget-timeout-drops-workspace-symbol-without-a-cancel-request.md`
+- `docs/issues/archive/2026-10-30-a-per-language-budget-timeout-drops-workspace-symbol-without-a-cancel-request.md`
 - `docs/issues/2026-10-30-kotlin-and-java-language-servers-start-for-fixture-only-languages-and-the-breaker-never-opens.md`

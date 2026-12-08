@@ -5,7 +5,7 @@
 // What they guard: a `workspace=` pin that does not name an existing directory is REFUSED, and
 // the refusal creates NOTHING on disk. Before 2026-10-18 the pin was kept as a raw (possibly
 // relative) root and the first touch built a project there, leaving `<value>/.codescout/` behind.
-// docs/issues/2026-10-18-a-workspace-pin-naming-a-path-that-does-not-exist-creates-a-project-there.md
+// docs/issues/archive/2026-10-18-a-workspace-pin-naming-a-path-that-does-not-exist-creates-a-project-there.md
 //
 // Isolation: no test here changes the process cwd in the shared test process. The ones that must
 // (a RELATIVE pin resolves against the cwd) run in a child process (`platform::test_child`), the

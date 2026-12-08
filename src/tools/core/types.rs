@@ -381,7 +381,7 @@ pub(crate) async fn bounded<F: std::future::Future>(
 /// pinned caller needs to know as much as an unpinned one, and it holds until a reload
 /// succeeds because the stamp has already advanced past the broken file.
 ///
-/// docs/issues/2026-10-17-an-invalid-project-toml-reload-is-ignored-silently-so-a-tightening-saved-with-it-never-applies.md
+/// docs/issues/archive/2026-10-17-an-invalid-project-toml-reload-is-ignored-silently-so-a-tightening-saved-with-it-never-applies.md
 pub(crate) async fn config_load_notice(ctx: &ToolContext) -> Option<String> {
     ctx.agent
         .config_load_error_for(ctx.workspace_override.as_deref())

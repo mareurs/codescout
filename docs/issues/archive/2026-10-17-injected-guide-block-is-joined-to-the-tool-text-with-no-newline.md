@@ -124,3 +124,8 @@ Cut the guide with parameter expansion, `${RESULT%%<!-- auto-injected*}` (what `
 
 - `docs/issues/archive/2026-10-17-symbols-include-body-on-kotlin-lsp-results-is-shifted-up-one-line.md`
 - `tests/mcp-smoke-kotlin.sh` (`call`)
+
+## Fix provenance
+
+- **SHA:** `1f673f6448d736d32fa298663ad26929fc7f59a7` (`experiments`)
+- **patch-id:** `c7f84f3c6ad3395c43a3117a3128421f9a62f18f`

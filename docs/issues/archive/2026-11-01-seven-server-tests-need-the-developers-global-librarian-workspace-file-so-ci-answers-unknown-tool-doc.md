@@ -93,3 +93,8 @@ Confirm `Test (ubuntu-latest / default)` and `Test (server-stack ...)` are green
 
 - CI runs 41322768679 and 41026635953 (github.com/mareurs/codescout/actions/runs/...).
 - `docs/issues/archive/2026-07-02-windows-gnu-wine-20-test-failures.md`: the same cause in `make_server`, fixed there only.
+
+## Fix provenance
+
+- **SHA:** `bef7eb8e199558f09f3edf9c1ddb02c282c19ea0` (`experiments`)
+- **patch-id:** `900da4f7e82f3afa3a60a5efa8245d3a5d8428f6`

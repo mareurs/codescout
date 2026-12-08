@@ -857,7 +857,7 @@ mod tests {
 
     /// An operator-rule block is appended behind the tool's own block, so a client that
     /// lays the blocks end to end would put `<!-- operator-rule` on the tool's last line.
-    /// docs/issues/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
+    /// docs/issues/archive/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
     #[test]
     fn an_operator_rule_block_starts_on_its_own_line() {
         let v = json!({"status": "ok"});

@@ -6,7 +6,7 @@
 //! root and the first touch built a project there (`<root>/.codescout/{memories,
 //! private-memories, usage.db, write.lock}` and a `.gitignore`). `activate_within_workspace`
 //! did the same for a sub-project directory deleted after discovery.
-//! docs/issues/2026-10-18-a-workspace-pin-naming-a-path-that-does-not-exist-creates-a-project-there.md
+//! docs/issues/archive/2026-10-18-a-workspace-pin-naming-a-path-that-does-not-exist-creates-a-project-there.md
 //!
 //! These test the `Agent` entrances directly. The dispatch-level refusal (the one a tool call
 //! meets first) is tested in `server/workspace_pin_tests.rs`; the two layers are separate guards,

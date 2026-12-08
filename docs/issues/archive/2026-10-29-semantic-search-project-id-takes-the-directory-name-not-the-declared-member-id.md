@@ -84,3 +84,8 @@ These cover the pure function. The wiring in `SemanticSearch::call` has no unit 
 ## References
 - docs/issues/archive/2026-10-28-a-nested-git-repo-cannot-join-a-workspace-as-a-project-and-pinned-onboarding-mixes-in-the-home-workspace.md (Evidence 7)
 - docs/trackers/issue-clusters/IC-3-declared-not-wired.md
+
+## Fix provenance
+
+- **SHA:** `b358e9aabdc6e815d0e8ea7135ba81a181fa68fc` (`experiments`)
+- **patch-id:** `5baf23783161b647444ee3326be8d59e00d12377`

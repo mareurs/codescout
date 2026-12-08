@@ -70,3 +70,8 @@ Compare the taxonomy's Archive cadence section with the amended policy and recon
 ## References
 - [[taxonomy|Taxonomy]]
 - [[archive-cadence-policy-2026-11-24|Archive cadence policy]]
+
+## Fix provenance
+
+- **SHA:** `1e5341352431276dfa8da4c7b88d68309be122b3` (`experiments`)
+- **patch-id:** `7c6ec1842bb2fd04caa706074fe9cd225dd17ced`

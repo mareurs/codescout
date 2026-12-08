@@ -71,3 +71,8 @@ Reproduce with `codescout start --debug` in an empty directory, one tool call, t
 ## References
 
 - `src/logging.rs`
+
+## Fix provenance
+
+- **SHA:** `ad4c6ed51b5a876bd33d886f05a1f38c298fcc8e` (`experiments`)
+- **patch-id:** `9f97f2a171ca36a7543084251de96fd2db615af0`

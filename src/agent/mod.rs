@@ -125,7 +125,7 @@ pub struct Agent {
     /// `semantic_memory_store_for` call received, recorded BEFORE the test-double
     /// bypass. The doubles ignore the root, so without this a test cannot see which
     /// root a memory call resolved them against.
-    /// docs/issues/2026-10-24-a-memory-call-resolves-its-root-three-times-so-a-concurrent-activate-can-split-the-row-from-its-database.md
+    /// docs/issues/archive/2026-10-24-a-memory-call-resolves-its-root-three-times-so-a-concurrent-activate-can-split-the-row-from-its-database.md
     #[cfg(test)]
     pub(crate) memory_pin_log: Arc<std::sync::Mutex<Vec<Option<PathBuf>>>>,
     /// Test-only: when set, `memory_embedder_for` fails with this message instead of building
@@ -517,7 +517,7 @@ pub struct ActiveProject {
     /// `[[project]]` entry declares a different one. A member therefore carries its id here,
     /// and `reload_config_from_disk` reapplies it, so a reload cannot put the directory name
     /// back.
-    /// docs/issues/2026-10-29-semantic-search-project-id-takes-the-directory-name-not-the-declared-member-id.md
+    /// docs/issues/archive/2026-10-29-semantic-search-project-id-takes-the-directory-name-not-the-declared-member-id.md
     pub(crate) member_id: Option<String>,
 }
 
@@ -557,7 +557,7 @@ impl ActiveProject {
     /// succeeds) and the security section becomes the stricter of the previous policy and the
     /// file's own — see [`crate::config::project::SecuritySection::tighten_for_unloadable_file`].
     /// A malformed file still cannot relax a gate by falling back to permissive defaults.
-    /// docs/issues/2026-10-17-an-invalid-project-toml-reload-is-ignored-silently-so-a-tightening-saved-with-it-never-applies.md
+    /// docs/issues/archive/2026-10-17-an-invalid-project-toml-reload-is-ignored-silently-so-a-tightening-saved-with-it-never-applies.md
     pub(crate) fn reload_config_from_disk(&mut self) {
         let stamp = ConfigStamp::of(&self.root);
         match crate::config::project::ProjectConfig::load_or_default(&self.root) {
@@ -607,7 +607,7 @@ impl ActiveProject {
 /// did, so an existing relative path still resolves against the server's cwd, as
 /// `workspace(activate)` and `--project` do. `what` names the argument in the refusal.
 ///
-/// docs/issues/2026-10-18-a-workspace-pin-naming-a-path-that-does-not-exist-creates-a-project-there.md
+/// docs/issues/archive/2026-10-18-a-workspace-pin-naming-a-path-that-does-not-exist-creates-a-project-there.md
 pub(crate) fn existing_project_dir(
     raw: PathBuf,
     what: &str,
@@ -791,7 +791,7 @@ pub(crate) fn caller_root_refusal(root: &Path, e: anyhow::Error) -> crate::error
 /// untouched. A [`ConfigLoadFailed`] points at the file that failed (the project's or the
 /// global one) and shows nothing from inside it. Anything else gets the generic hint: a
 /// directory this process may not enter used to be blamed on a project.toml never read.
-/// docs/issues/2026-10-18-a-workspace-pin-naming-a-path-that-does-not-exist-creates-a-project-there.md
+/// docs/issues/archive/2026-10-18-a-workspace-pin-naming-a-path-that-does-not-exist-creates-a-project-there.md
 pub(crate) fn pin_resolution_refusal(
     root: &Path,
     e: anyhow::Error,
@@ -1315,7 +1315,7 @@ impl Agent {
     /// `root` must be an existing directory, or this refuses with a `RecoverableError` before
     /// anything is created ([`existing_project_dir`]). It used to keep a missing path as the
     /// root and build a project there on first touch.
-    /// docs/issues/2026-10-18-a-workspace-pin-naming-a-path-that-does-not-exist-creates-a-project-there.md
+    /// docs/issues/archive/2026-10-18-a-workspace-pin-naming-a-path-that-does-not-exist-creates-a-project-there.md
     pub async fn ensure_resident(&self, root: PathBuf) -> Result<()> {
         let root = existing_project_dir(root, "workspace pin")?;
         if self.inner.read().await.workspaces.contains_key(&root) {

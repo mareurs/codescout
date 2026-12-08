@@ -37,3 +37,8 @@ Implemented 2026-10-29 in commit `841a8fcb7` (option: two-layer read, local writ
 ## References
 
 - `docs/issues/archive/2026-08-15-worktree-memory-set-and-subproject-topology-diverge.md` — parent
+
+## Fix provenance
+
+- **SHA:** `841a8fcb7a4385ee83c93a25b80073d9778ab5f9` (`experiments`)
+- **patch-id:** `2c7fefe57f717c7b317c35cd80f6a5a35b6553ce`

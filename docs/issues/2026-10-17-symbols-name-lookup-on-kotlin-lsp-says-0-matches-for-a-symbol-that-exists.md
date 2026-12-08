@@ -109,7 +109,7 @@ N/A once fixed. Before: repeat the call.
 
 ## Resume
 
-N/A: fixed. Two predicted lock races in the connect path are not reproduced and are filed separately: `docs/issues/2026-10-17-mux-connect-path-lock-races.md`. If `0 matches` plus a mux warning returns, read the warning's cause first: `holds its lock ... unreachable` after 30 s is a wedged mux (`fuser` the lock), `Mux connection lost` is a server that died under the mux.
+N/A: fixed. Two predicted lock races in the connect path are not reproduced and are filed separately: `docs/issues/archive/2026-10-17-mux-connect-path-lock-races.md`. If `0 matches` plus a mux warning returns, read the warning's cause first: `holds its lock ... unreachable` after 30 s is a wedged mux (`fuser` the lock), `Mux connection lost` is a server that died under the mux.
 
 ## References
 

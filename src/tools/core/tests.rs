@@ -714,7 +714,7 @@ async fn the_displaced_notice_reaches_results_that_are_not_objects_without_resha
 /// A result with no object to hold the notice carries it in a block of its own, behind the
 /// tool's answer. A client that lays the blocks end to end must not read it as the tail of
 /// the answer's last line.
-/// docs/issues/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
+/// docs/issues/archive/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
 #[tokio::test]
 async fn a_notice_block_beside_a_non_object_result_starts_on_its_own_line() {
     let (_h, _f, ctx) = displaced_ctx().await;

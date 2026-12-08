@@ -84,4 +84,4 @@ Choose between the stamp and the refusal, then add a test that flips a bug to `f
 ## References
 - `tests/issue_frontmatter.rs:203-208`
 - `docs/issues/_TEMPLATE.md` (status field semantics)
-- `docs/issues/2026-10-30-doc-create-for-a-bug-file-does-not-stamp-or-require-opened-so-the-frontmatter-gate-fails-in-another-session.md` (the same shape, for `opened`)
+- `docs/issues/archive/2026-10-30-doc-create-for-a-bug-file-does-not-stamp-or-require-opened-so-the-frontmatter-gate-fails-in-another-session.md` (the same shape, for `opened`)

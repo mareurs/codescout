@@ -88,7 +88,7 @@ fn a_member_without_its_own_git_dir_has_no_head_and_no_remote() {
 /// A declared member is keyed in the index and the search store by its declared id, the id
 /// `workspace(list_projects)` shows. It was keyed by the directory name, so
 /// `semantic_search(project_id=<declared id>)` found nothing.
-/// docs/issues/2026-10-29-semantic-search-project-id-takes-the-directory-name-not-the-declared-member-id.md
+/// docs/issues/archive/2026-10-29-semantic-search-project-id-takes-the-directory-name-not-the-declared-member-id.md
 #[tokio::test]
 async fn a_declared_member_is_keyed_by_its_declared_id_not_its_directory_name() {
     let (_host, root) = workspace_declaring_a_manifestless_member();

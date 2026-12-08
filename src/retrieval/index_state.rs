@@ -602,7 +602,7 @@ mod tests {
         // this test then passed or failed on whether its poll caught the child in that instant
         // (red on one lane of CI run 41331598643, green on the others, same image).
         // A shell blocks on `read` from a piped stdin until the test kills it, under any name.
-        // docs/issues/2026-11-01-the-peer-sessions-suite-copies-bin-sleep-which-is-a-multicall-binary-on-ubuntu-26-04.md
+        // docs/issues/archive/2026-11-01-the-peer-sessions-suite-copies-bin-sleep-which-is-a-multicall-binary-on-ubuntu-26-04.md
         fs::copy("/usr/bin/sh", &copy).expect("/usr/bin/sh is the probe binary");
         let original = fs::read(&copy).unwrap();
         let mut child = std::process::Command::new(&copy)

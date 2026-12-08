@@ -69,3 +69,8 @@ Run the reproduction above to confirm, then read `create.rs` for a bug-kind bran
 
 - `tests/issue_frontmatter.rs`
 - `docs/issues/archive/2026-10-30-doctor-reports-a-random-host-per-fresh-catalog-so-the-forward-param-probe-may-pass-vacuously-for-doctor-keys.md`
+
+## Fix provenance
+
+- **SHA:** `1d79382e18628002007f8981c69864606823efc5` (`experiments`)
+- **patch-id:** `56dd4ced46d6984ea30f9c118ede9567eef97cc0`

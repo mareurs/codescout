@@ -87,3 +87,8 @@ Mutation probes after the second review (one per changed site, exact bytes of a 
 
 - `src/lsp/manager.rs` (`connect_to_mux`, `get_or_start_via_mux_waiting`, `claim_mux_lock`, `MUX_CONNECT_ROUNDS`, the `after_early_stop` seam)
 - `src/lsp/mux/process.rs` (`acquire_mux_lock`, `run`)
+
+## Fix provenance
+
+- **SHA:** `dd961fe5f936bdf6f33d8111ca9919ae01a06a69` (`experiments`)
+- **patch-id:** `31a7f6ee336201688434a4f0b5d8faaa980b819a`

@@ -74,4 +74,4 @@ Run the strace count above; decide on (2).
 
 ## References
 
-- `docs/issues/2026-10-24-catalog-open-takes-the-write-lock-and-fsyncs-trigger-ddl-on-every-open.md`
+- `docs/issues/archive/2026-10-24-catalog-open-takes-the-write-lock-and-fsyncs-trigger-ddl-on-every-open.md`

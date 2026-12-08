@@ -104,3 +104,8 @@ Done. Open follow-up, not started: measure the init latency of a real mux to rep
 
 - `src/lsp/client.rs` (`LspClient::connect`, `LspClient::connect_with_init_timeout`, `MUX_INIT_READ_TIMEOUT`)
 - `src/lsp/manager.rs` (`connect_to_mux`, `mux_init_read_bound`, `MUX_INIT_READ_MIN`)
+
+## Fix provenance
+
+- **SHA:** `3da59648c81028cbd0415cfab84971a00855a64c` (`experiments`)
+- **patch-id:** `b3b23ff44a0badaa4b2615b7f4bcc7c7f75720f8`
