@@ -539,8 +539,8 @@ fn a_read_does_not_take_the_lock() {
     drop(lock);
 }
 
-// The door runs `librarian` on the context `open_ctx` builds: the tool leaves the MCP list when
-// `doc_over_mcp = false`, and this call is then the only route to its admin actions.
+// The door runs `librarian` on the context `open_ctx` builds: the tool is not an MCP tool, and
+// this call is the only route to its admin actions.
 // mutation: drop `"librarian"` from `CALLABLE_TOOLS`; the call is then refused.
 #[test]
 fn the_door_runs_librarian() {
@@ -628,9 +628,8 @@ fn schema_prints_the_input_schema_without_a_project() {
         "--schema opened no catalog"
     );
 }
-// The MCP `list_tools` advertises nine of the fifteen `doc` actions; the door answers with the
-// callable schema, so a script still sees every action (`src/librarian/advertised.rs`).
-// mutation: make `--schema` print the advertised schema (`advertised_schema("doc", ..)`).
+// The door answers with the whole schema, so a script sees every one of the fifteen `doc` actions.
+// mutation: make `--schema` print a schema without the hidden actions.
 #[test]
 fn schema_lists_all_fifteen_doc_actions_including_the_unadvertised() {
     let empty = tempfile::tempdir().unwrap();

@@ -39,8 +39,6 @@ pub struct ProjectConfig {
     pub libraries: LibrariesSection,
     #[serde(default)]
     pub lsp: LspSection,
-    #[serde(default)]
-    pub librarian: LibrarianSection,
     /// Skipped when default, so a project written by onboarding does not carry the switch.
     #[serde(default, skip_serializing_if = "ConceptSearchSection::is_default")]
     pub concept_search: ConceptSearchSection,
@@ -599,31 +597,6 @@ pub struct LspSection {
     #[serde(flatten)]
     pub langs: std::collections::HashMap<String, LspLangOverride>,
 }
-/// `[librarian]` in `project.toml`: how this project's `doc` and `librarian` tools reach an agent.
-///
-/// `doc_over_mcp = false` takes `doc` and `librarian` out of the advertised MCP tool list, which frees
-/// about half of the tool surface (`docs/boxes/knowledge/horizon/2026-11-18-the-doc-tool-leaves-the-mcp-surface-and-ledger-work-goes.md`).
-/// Both stay callable by name, and `codescout call doc|librarian '<json>'` (the door) runs the same
-/// code, so this is a presentation switch and not a permission: a client that sends either anyway is
-/// served.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LibrarianSection {
-    #[serde(default = "default_doc_over_mcp")]
-    pub doc_over_mcp: bool,
-}
-
-fn default_doc_over_mcp() -> bool {
-    true
-}
-
-impl Default for LibrarianSection {
-    fn default() -> Self {
-        Self {
-            doc_over_mcp: default_doc_over_mcp(),
-        }
-    }
-}
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LspLangOverride {
     /// Force `mux: false` (direct-process) or `mux: true` (multiplexer).
@@ -1029,7 +1002,6 @@ impl ProjectConfig {
             memory: MemorySection::default(),
             libraries: LibrariesSection::default(),
             lsp: LspSection::default(),
-            librarian: LibrarianSection::default(),
             concept_search: ConceptSearchSection::default(),
         }
     }
@@ -1610,46 +1582,37 @@ fetch_timeout_secs = 120
     }
 
     /// `[librarian] chunk_grain` and `[ignored_paths] force_include` are read by nothing, and a
-    /// `project.toml` that still sets them loads: neither section denies unknown fields. The
-    /// neighbouring keys of both sections still land, so the keys were skipped, not the sections.
+    /// `project.toml` that still sets them loads: `ProjectConfig` denies no unknown field. The
+    /// neighbouring keys of `[ignored_paths]` still land, so the keys were skipped, not the section.
     #[test]
     fn a_project_file_with_the_removed_keys_still_loads() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
         std::fs::write(
             dir.path().join(".codescout/project.toml"),
-            "[project]\nname = \"old\"\n\n[librarian]\nchunk_grain = false\ndoc_over_mcp = false\n\n\
+            "[project]\nname = \"old\"\n\n[librarian]\nchunk_grain = false\n\n\
              [ignored_paths]\nforce_include = [\"x\"]\npatterns = [\"gen\"]\n",
         )
         .unwrap();
         let config = ProjectConfig::load_or_default(dir.path())
             .expect("a project.toml with the removed keys must still load");
         assert_eq!(config.project.name, "old");
-        assert!(!config.librarian.doc_over_mcp);
         assert_eq!(config.ignored_paths.patterns, vec!["gen".to_string()]);
     }
 
     #[test]
-    fn doc_over_mcp_defaults_to_true_and_reads_false_from_the_librarian_section() {
-        // No section, an empty section and a section with another key all leave `doc` advertised:
-        // only an explicit `false` takes it out of the list.
-        for toml_str in [
-            "[project]\nname = \"t\"\n",
-            "[project]\nname = \"t\"\n\n[librarian]\n",
-            "[project]\nname = \"t\"\n\n[librarian]\nsomething_else = 1\n",
-        ] {
-            let config: ProjectConfig = toml::from_str(toml_str).unwrap();
-            assert!(config.librarian.doc_over_mcp, "{toml_str:?}");
+    fn a_project_toml_that_still_sets_doc_over_mcp_loads() {
+        for value in ["true", "false"] {
+            let toml_str =
+                format!("[project]\nname = \"t\"\n\n[librarian]\ndoc_over_mcp = {value}\n");
+            let config: ProjectConfig = toml::from_str(&toml_str)
+                .unwrap_or_else(|e| panic!("`doc_over_mcp = {value}` must load: {e}"));
+            assert_eq!(config.project.name, "t");
+            assert!(
+                !toml::to_string(&config).unwrap().contains("doc_over_mcp"),
+                "the key is ignored on load and never written back"
+            );
         }
-        let off: ProjectConfig =
-            toml::from_str("[project]\nname = \"t\"\n\n[librarian]\ndoc_over_mcp = false\n")
-                .unwrap();
-        assert!(!off.librarian.doc_over_mcp);
-        assert!(
-            ProjectConfig::default_for("t".to_string())
-                .librarian
-                .doc_over_mcp
-        );
     }
 
     #[test]

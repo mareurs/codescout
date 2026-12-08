@@ -1001,6 +1001,7 @@ async fn the_failed_reload_notice_rides_a_held_destructive_response() {
     let env = ServerEnv {
         session_id_explicit: Some("conv-R26".to_string()),
         librarian,
+        doc_in_registry: true,
         ..super::test_support::test_env(dir.path())
     };
     let agent = crate::agent::Agent::new(Some(dir.path().to_path_buf()))

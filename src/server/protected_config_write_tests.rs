@@ -341,7 +341,7 @@ async fn a_memory_topic_cannot_reach_project_toml() {
 /// assertion is that the file is not created at all, which only the guard causes.
 #[tokio::test]
 async fn doc_create_cannot_write_a_security_section_into_a_fresh_project_toml() {
-    let (dir, server) = make_server_with_project_toml(None).await;
+    let (dir, server) = crate::server::test_support::make_server_with_doc().await;
     let (e, t) = call(
         &server,
         "doc",

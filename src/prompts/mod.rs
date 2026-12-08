@@ -177,13 +177,11 @@ fn build_project_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
         priority: StatusPriority::Substitutable,
     });
 
-    if !status.doc_over_mcp {
-        segs.push(StatusSegment {
-            text: format!("- **`doc` and `librarian`:** {DOOR_RULE}\n"),
-            label: "doc door",
-            priority: StatusPriority::Substitutable,
-        });
-    }
+    segs.push(StatusSegment {
+        text: format!("- **`doc` and `librarian`:** {DOOR_RULE}\n"),
+        label: "doc door",
+        priority: StatusPriority::Substitutable,
+    });
 
     // Workspace topology — inject project table when there are sibling projects.
     if let Some(projects) = &status.workspace {
@@ -828,7 +826,7 @@ pub fn refusal_predicate(err_family: &str) -> Option<&'static str> {
 macro_rules! door_text {
     ($where:literal) => {
         concat!(
-            "`doc` and `librarian` are not MCP tools in this project, so every `doc(action=...)` \
+            "`doc` and `librarian` are not MCP tools, so every `doc(action=...)` \
              or `librarian(action=...)` ",
             $where,
             " is the same fields sent through the shell: `codescout call doc '{\"action\": ..., ...}'` \
@@ -839,25 +837,23 @@ macro_rules! door_text {
     };
 }
 
-/// The status line of a project that sets `[librarian] doc_over_mcp = false`: guides and memories
-/// write `doc(action=...)`, and the agent must know the door before its first such call.
+/// The status line of every project: guides and memories write `doc(action=...)`, and the agent
+/// must know the door before its first such call.
 pub const DOOR_RULE: &str = door_text!("in a guide or memory");
 
 /// The note a refusal carries when it tells the agent to call `doc(action=…)` or `librarian(action=…)`
-/// and neither is an MCP tool in this project (`[librarian] doc_over_mcp = false`): the hint names a
-/// tool the agent cannot call, and the only route that works is the shell door. `None` when the
-/// refusal does not name either as a call, or when they are advertised.
+/// and neither is an MCP tool: the hint names a tool the agent cannot call, and the only route that
+/// works is the shell door. `None` when the refusal does not name either as a call.
 ///
 /// Appended at the one place refusals are assembled (`dispatch_tool_call`), so the guard's hints, the
 /// ledger and append-entry refusals and any other text that names `doc(action=` all get it. Not once
 /// per session: a refusal is the moment the agent is off its route, and a hint it cannot follow is what
 /// trains callers to route around the guard.
 /// docs/trackers/codescout-usage-frictions.md U-58
-pub fn door_note(refusal_text: &str, doc_over_mcp: bool) -> Option<&'static str> {
+pub fn door_note(refusal_text: &str) -> Option<&'static str> {
     const DOOR_NOTE: &str = door_text!("above");
-    (!doc_over_mcp
-        && (refusal_text.contains("doc(action=") || refusal_text.contains("librarian(action=")))
-    .then_some(DOOR_NOTE)
+    (refusal_text.contains("doc(action=") || refusal_text.contains("librarian(action="))
+        .then_some(DOOR_NOTE)
 }
 
 /// One row in the workspace project table injected into server instructions.
@@ -985,9 +981,6 @@ pub struct ProjectStatus {
     /// the agent can tell worktree from main-checkout — see
     /// [`detect_worktree_info`].
     pub worktree: Option<WorktreeInfo>,
-    /// `[librarian] doc_over_mcp` of the project. When `false`, `doc` and `librarian` are not in
-    /// `tools/list`, and the status carries [`DOOR_RULE`].
-    pub doc_over_mcp: bool,
 }
 
 pub const INCLUDE_MARKER: &str = "{{include: memory-templates.md}}";
@@ -1134,7 +1127,6 @@ mod tests {
     #[test]
     fn build_with_project_appends_status() {
         let status = ProjectStatus {
-            doc_over_mcp: true,
             name: "my-project".into(),
             path: "/home/user/my-project".into(),
             languages: vec!["rust".into(), "python".into()],
@@ -1186,7 +1178,6 @@ mod tests {
     #[test]
     fn built_index_banner_does_not_promise_semantic_search_works() {
         let status = ProjectStatus {
-            doc_over_mcp: true,
             name: "my-project".into(),
             path: "/home/user/my-project".into(),
             languages: vec!["rust".into()],
@@ -1218,7 +1209,6 @@ mod tests {
     #[test]
     fn build_with_no_memories_suggests_onboarding() {
         let status = ProjectStatus {
-            doc_over_mcp: true,
             name: "new-project".into(),
             path: "/tmp/new".into(),
             languages: vec![],
@@ -1251,7 +1241,6 @@ mod tests {
     #[test]
     fn the_response_block_carries_no_anchor_or_user_authored_segments() {
         let status = ProjectStatus {
-            doc_over_mcp: true,
             name: "my-project".into(),
             path: "/home/user/my-project".into(),
             languages: vec!["rust".into()],
@@ -1479,7 +1468,6 @@ mod tests {
     /// alongside the static slice, so asserting there would assert that the trim is broken.
     fn build_with_system_prompt_appends_custom_section() {
         let status = ProjectStatus {
-            doc_over_mcp: true,
             name: "my-project".into(),
             path: "/tmp/my-project".into(),
             languages: vec![],
@@ -1507,7 +1495,6 @@ mod tests {
     #[test]
     fn an_overflowing_status_keeps_the_user_s_own_text_over_a_substitutable_list() {
         let status = ProjectStatus {
-            doc_over_mcp: true,
             name: "my-project".into(),
             path: "/tmp/my-project".into(),
             languages: vec!["rust".into(), "python".into(), "typescript".into()],
@@ -1558,7 +1545,6 @@ mod tests {
     #[test]
     fn an_overflowing_status_keeps_the_worktree_banner() {
         let status = ProjectStatus {
-            doc_over_mcp: true,
             name: "my-project".into(),
             path: "/tmp/wt/my-project".into(),
             languages: vec!["rust".into(), "python".into(), "typescript".into()],
@@ -1593,8 +1579,8 @@ mod tests {
     /// `persistent_status_segments` promises that `UserAuthored` overflows to the response
     /// channel when it does not fit. A custom prompt larger than the dynamic budget
     /// (`channel_budget(SERVER_INSTRUCTIONS)`) must arrive, not only be named in the trim note: a project's
-    /// `.codescout/system-prompt.md` can hold the only statement of how to call `doc` when
-    /// `[librarian] doc_over_mcp = false` (friction U-58).
+    /// `.codescout/system-prompt.md` can hold the only statement of how to call a tool
+    /// (friction U-58).
     ///
     /// Asserted from both sides: the text is NOT in the persistent channel (the trim note stays),
     /// and it arrives WHOLE in the response block, once. A fixture that fits is covered by
@@ -1603,7 +1589,6 @@ mod tests {
     fn a_custom_prompt_that_does_not_fit_the_instructions_channel_arrives_in_the_response_block() {
         let prompt = "Always run the integration suite before pushing. ".repeat(20);
         let status = ProjectStatus {
-            doc_over_mcp: true,
             name: "my-project".into(),
             path: "/tmp/my-project".into(),
             languages: vec!["rust".into()],
@@ -1644,13 +1629,12 @@ mod tests {
     /// A small map in the shape `crate::map::render` returns, for the channel tests.
     const SMALL_MAP: &str = "Project map (read before searching):\n- commands: memory development-commands\n- anything else to record: codescout box add";
 
-    /// A project that sets `[librarian] doc_over_mcp = false` gets the shell door in its status, on
-    /// the first response, and not in the persistent channel, which it would crowd. A project that
-    /// advertises `doc` gets no such line. The refusal note and the status line share one text.
+    /// Every project gets the shell door in its status, on the first response, and not in the
+    /// persistent channel, which it would crowd. The refusal note and the status line share one
+    /// text.
     #[test]
-    fn the_status_carries_the_doc_door_only_when_doc_is_not_an_mcp_tool() {
-        let mut status = status_with_map(None, None);
-        status.doc_over_mcp = false;
+    fn the_status_carries_the_doc_door() {
+        let status = status_with_map(None, None);
         let block = build_status_response_block(&status, &[], &[]).expect("status block");
         assert!(block.contains(DOOR_RULE), "{block}");
         assert!(
@@ -1658,11 +1642,7 @@ mod tests {
             "the door rides the response block, not the 2048-character channel"
         );
 
-        status.doc_over_mcp = true;
-        let block = build_status_response_block(&status, &[], &[]).unwrap_or_default();
-        assert!(!block.contains("not MCP tools"), "{block}");
-
-        let note = door_note("call doc(action=\"find\")", false).expect("a refusal note");
+        let note = door_note("call doc(action=\"find\")").expect("a refusal note");
         let tail = |s: &str| {
             s.split_once(" is the same fields")
                 .map(|(_, t)| t.to_string())
@@ -1672,11 +1652,11 @@ mod tests {
             tail(DOOR_RULE),
             "the note and the rule name one command"
         );
+        assert!(door_note("no tool is named here").is_none());
     }
 
     fn status_with_map(map: Option<&str>, prompt: Option<String>) -> ProjectStatus {
         ProjectStatus {
-            doc_over_mcp: true,
             name: "my-project".into(),
             path: "/tmp/my-project".into(),
             languages: vec!["rust".into()],
@@ -2057,12 +2037,12 @@ mod tests {
         assert_eq!(block.matches("Project map").count(), 1);
     }
 
-    /// U-58: with `doc` out of the MCP list, a refusal that says `doc(action="get", …)` names a tool the
-    /// agent cannot call. The note says what the same words are through the shell.
+    /// U-58: a refusal that says `doc(action="get", …)` names a tool the agent cannot call. The note
+    /// says what the same words are through the shell.
     #[test]
-    fn a_refusal_that_names_doc_gets_the_door_note_when_doc_is_not_an_mcp_tool() {
+    fn a_refusal_that_names_doc_gets_the_door_note() {
         let refusal = r#"Use artifact tools instead: • Read: doc(action="get", id="x")"#;
-        let note = door_note(refusal, false).expect("a note");
+        let note = door_note(refusal).expect("a note");
         assert!(note.contains("codescout call doc"), "{note}");
         assert!(
             note.contains("--schema"),
@@ -2076,19 +2056,13 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_gets_no_door_note_when_doc_is_an_mcp_tool() {
-        let refusal = r#"Use artifact tools instead: • Read: doc(action="get", id="x")"#;
-        assert_eq!(door_note(refusal, true), None);
-    }
-
-    #[test]
-    fn a_refusal_that_does_not_name_doc_gets_no_door_note_even_when_doc_is_hidden() {
+    fn a_refusal_that_does_not_name_doc_gets_no_door_note() {
         for refusal in [
             "IL-3 gate condition: a pipe is refused",
             "the word doc alone, and a doc( with no action",
             "documentation for doc is elsewhere",
         ] {
-            assert_eq!(door_note(refusal, false), None, "{refusal}");
+            assert_eq!(door_note(refusal), None, "{refusal}");
         }
     }
 
@@ -2102,7 +2076,6 @@ mod tests {
     #[test]
     fn a_trim_names_what_it_dropped() {
         let status = ProjectStatus {
-            doc_over_mcp: true,
             name: "my-project".into(),
             path: "/tmp/my-project".into(),
             languages: vec!["rust".into(), "kotlin".into()],
@@ -2197,7 +2170,6 @@ mod tests {
     #[test]
     fn build_without_system_prompt_has_no_custom_section() {
         let status = ProjectStatus {
-            doc_over_mcp: true,
             name: "my-project".into(),
             path: "/tmp/my-project".into(),
             languages: vec![],
@@ -2215,7 +2187,6 @@ mod tests {
     #[test]
     fn build_with_workspace_appends_project_table() {
         let status = ProjectStatus {
-            doc_over_mcp: true,
             name: "backend-kotlin".into(),
             path: "/workspace/backend-kotlin".into(),
             languages: vec!["kotlin".into()],
@@ -2271,7 +2242,6 @@ mod tests {
     fn build_with_single_project_no_workspace_table() {
         // workspace: None → no table emitted even if the field is absent
         let status = ProjectStatus {
-            doc_over_mcp: true,
             name: "solo".into(),
             path: "/solo".into(),
             languages: vec!["rust".into()],
@@ -2416,7 +2386,6 @@ mod tests {
     #[test]
     fn no_language_specific_warnings_are_pushed_at_any_project() {
         let kotlin = ProjectStatus {
-            doc_over_mcp: true,
             name: "test".into(),
             path: "/tmp/test".into(),
             languages: vec!["kotlin".into(), "java".into()],
@@ -2447,7 +2416,6 @@ mod tests {
         // The trigger is pinned too: `languages` is what a repo CONTAINS, not what it is
         // written in. A Rust project with Kotlin fixtures is not a Kotlin project.
         let rust_with_fixtures = ProjectStatus {
-            doc_over_mcp: true,
             languages: vec!["rust".into(), "kotlin".into(), "markdown".into()],
             ..kotlin
         };
@@ -2463,7 +2431,6 @@ mod tests {
         // must surface a "Worktree: branch X of /main/repo" line so the agent
         // knows it's in a linked worktree, not the main checkout.
         let status = ProjectStatus {
-            doc_over_mcp: true,
             name: "backend-kotlin".into(),
             path: "/home/user/repo/.worktrees/weekly-pattern".into(),
             languages: vec!["kotlin".into()],
@@ -2491,7 +2458,6 @@ mod tests {
         // The banner should still emit with a clear "<detached HEAD>" marker
         // rather than silently dropping the worktree line.
         let status = ProjectStatus {
-            doc_over_mcp: true,
             name: "wt".into(),
             path: "/some/path".into(),
             languages: vec![],
@@ -3172,7 +3138,6 @@ mod tests {
     #[test]
     fn rendered_server_instructions_contains_no_deprecated_tool_names() {
         let status = ProjectStatus {
-            doc_over_mcp: true,
             name: "x".into(),
             path: "/tmp/x".into(),
             languages: vec![
@@ -4966,7 +4931,6 @@ mod redesign_invariants {
     #[test]
     fn production_render_fits_the_client_channel() {
         let status = ProjectStatus {
-            doc_over_mcp: true,
             name: "codescout".into(),
             path: "/home/marius/work/claude/codescout".into(),
             // Deliberately hostile: a real repo carries ~18 memory topics, and the list
@@ -5014,7 +4978,6 @@ mod redesign_invariants {
     #[test]
     fn a_status_block_that_fits_is_left_alone() {
         let status = ProjectStatus {
-            doc_over_mcp: true,
             name: "x".into(),
             path: "/tmp/x".into(),
             languages: vec!["rust".into()],
@@ -5046,7 +5009,6 @@ mod redesign_invariants {
     #[test]
     fn the_response_block_skips_carried_segments_and_counts_namespaces() {
         let status = ProjectStatus {
-            doc_over_mcp: true,
             name: "x".into(),
             path: "/tmp/x".into(),
             languages: vec!["rust".into()],
@@ -5089,7 +5051,6 @@ mod redesign_invariants {
     #[test]
     fn the_tier_split_leaves_real_headroom_in_the_persistent_channel() {
         let base = ProjectStatus {
-            doc_over_mcp: true,
             name: "codescout".into(),
             path: "/home/marius/work/claude/codescout".into(),
             languages: vec!["rust".into(), "markdown".into()],
@@ -5111,7 +5072,6 @@ mod redesign_invariants {
         let plain_free = usable - plain.chars().count();
 
         let wt = ProjectStatus {
-            doc_over_mcp: true,
             worktree: Some(WorktreeInfo {
                 branch: Some("experiments".into()),
                 main_repo: Some(std::path::PathBuf::from(

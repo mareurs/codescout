@@ -1,7 +1,6 @@
 //! librarian — workspace artifact registry embedded in codescout.
 
 pub mod adapter;
-pub(crate) mod advertised;
 pub use adapter::try_build_runtime_with;
 
 pub mod classify;

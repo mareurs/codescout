@@ -1115,10 +1115,6 @@ pub struct ToolCapabilities {
     /// Enforcement stays in `run_command_inner`, which is load-bearing rather
     /// than redundant — see `Availability::RequiresShell`.
     pub shell_enabled: bool,
-    /// False when this project sets `[librarian] doc_over_mcp = false`, which takes `doc` out of the
-    /// advertised list. Like `shell_enabled` it is a presentation switch: the tool stays callable by
-    /// name and through `codescout call doc`.
-    pub doc_over_mcp: bool,
 }
 
 /// Conditional-exposure constraint for a `Tool`.
@@ -1151,10 +1147,6 @@ pub enum Availability {
     /// needs both in one session wants the default project to be the permissive
     /// one.
     RequiresShell,
-    /// `[librarian] doc_over_mcp` is not `false` in the SESSION-DEFAULT project's config. The
-    /// `doc` and `librarian` tools declare it. As with `RequiresShell`, the list is computed per session, so a call
-    /// pinned at another project does not change it, and nothing is refused: the tool stays callable.
-    RequiresDocOverMcp,
 }
 
 /// Wire-format preference for `Tool::call_content`.
@@ -1192,7 +1184,6 @@ impl Availability {
             Availability::RequiresGitRemote => c.has_git_remote,
             Availability::RequiresLibraries => c.has_libraries,
             Availability::RequiresShell => c.shell_enabled,
-            Availability::RequiresDocOverMcp => c.doc_over_mcp,
         }
     }
 }

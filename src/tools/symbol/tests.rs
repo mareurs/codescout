@@ -5258,7 +5258,6 @@ fn symbol_at_requires_lsp() {
         has_git_remote: false,
         has_libraries: false,
         shell_enabled: false,
-        doc_over_mcp: true,
     };
     let on = crate::tools::ToolCapabilities {
         has_lsp: true,

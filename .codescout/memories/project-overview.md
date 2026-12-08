@@ -23,7 +23,7 @@ embedded workspace artifact registry ("librarian") that indexes markdown docs in
 
 ## Key MCP Tool Categories
 
-The registry and its count: memory `architecture` § Tool Registry / Count. The `tools/list` of your own session is the authority, and the registered set is only a ceiling. `Availability` filters remove `call_graph`, `references` and `symbol_at` when no language server is available, `run_command` when the shell is off, and `search_by_description` and `index` when no embedding backend is available. `[librarian] doc_over_mcp = false` (this project) removes `doc` and `librarian`.
+The registry and its count: memory `architecture` § Tool Registry / Count. The `tools/list` of your own session is the authority, and the registered set is only a ceiling. `Availability` filters remove `call_graph`, `references` and `symbol_at` when no language server is available, `run_command` when the shell is off, and `search_by_description` and `index` when no embedding backend is available. The door `codescout call doc|librarian` serves those two.
 
 ## Runtime Requirements
 

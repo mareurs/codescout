@@ -98,10 +98,10 @@ a path source.
 are always registered** (`ReadFile`, `Tree`, `Grep`, `CreateFile`, `EditFile`, `RunCommand`,
 `Onboarding`, `ApproveWrite`, `Symbols`, `References`, `SymbolAt`, `CallGraph`, `EditCode`,
 `Memory`, `SemanticSearch` registered as `search_by_description`, `Index`, `Workspace`,
-`GetGuide`), plus **`doc` and `librarian`** from `crate::tools::librarian_adapter::adapters_for(lib_ctx)` when
-librarian over MCP is enabled at runtime (it is compiled into every build; this checkout sets
-`[librarian] doc_over_mcp = false`, leaving 18 MCP tools) — bringing the default advertised
-surface on a repo without `doc_over_mcp = false` to **20 tools**. Two more are
+`GetGuide`), while **`doc` and `librarian` are in no project's MCP registry**: the door
+(`codescout call doc|librarian '<json>'`) runs them, and the server keeps the `doc` adapter from
+`crate::tools::librarian_adapter::adapters_for(lib_ctx)` in the `Agent` slot (`set_box_doc`) for the
+`memory` box route. Two more are
 runtime-conditional and NOT part of the baseline count: `peer` (Unix-only, opt-in via
 `CODESCOUT_PEER_ENABLED` or `[peer] enabled = true` in `project.toml`) and the debug-only
 `__probe_description_cap__` (`CODESCOUT_PROBE=1`). Re-verified 2026-12-04 against

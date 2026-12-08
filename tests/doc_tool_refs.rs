@@ -2272,9 +2272,8 @@ fn the_sidecar_prompt_scan_is_not_reading_an_empty_corpus() {
 }
 
 /// docs/trackers/codescout-usage-frictions.md U-58: TAXONOMY writes every ledger recipe as
-/// `doc(action=…)`, the field notation. In a project where `doc` is not an MCP tool
-/// (`[librarian] doc_over_mcp = false`) a reader who meets the first form without the mapping
-/// looks for a tool that is not there. The mapping must come BEFORE the first form: the
+/// `doc(action=…)`, the field notation. `doc` is not an MCP tool, so a reader who meets the
+/// first form without the mapping looks for a tool that is not there. The mapping must come BEFORE the first form: the
 /// reader acts on the first recipe it reaches.
 ///
 /// Fails when the sentence is removed, and when it moves below the first `doc(action=`.

@@ -192,13 +192,6 @@ impl crate::tools::Tool for LibrarianAdapter {
     fn name(&self) -> &str {
         self.inner.name()
     }
-    /// Both librarian tools (`doc`, `librarian`) are advertised unless the project sets
-    /// `[librarian] doc_over_mcp = false`. The gate only hides: each stays callable by name, and the
-    /// door (`codescout call doc|librarian`) does not read this list.
-    fn availability(&self, _caps: &crate::tools::ToolCapabilities) -> crate::tools::Availability {
-        crate::tools::Availability::RequiresDocOverMcp
-    }
-
     fn description(&self) -> &str {
         self.inner.description()
     }

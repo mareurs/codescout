@@ -1465,7 +1465,6 @@ async fn perform_full_onboarding(
             memory: Default::default(),
             libraries: Default::default(),
             lsp: Default::default(),
-            librarian: Default::default(),
             concept_search: Default::default(),
         };
         // `[security]` is left OUT of the file: the file is merged over the global config, so an

@@ -98,6 +98,11 @@ pub struct ServerEnv {
     pub peer_enabled: Option<String>,
     /// Inputs for the librarian runtime (workspace/db/embed/cwd).
     pub librarian: crate::librarian::LibrarianEnv,
+    /// Tests only. Production never registers `doc` or `librarian` (the door and the memory box
+    /// route reach them), so a test that drives their dispatcher path, the guide hints, the
+    /// destructive hold or the write guards of the adapters through `call_tool_by_name` opts in.
+    #[cfg(test)]
+    pub doc_in_registry: bool,
 }
 
 /// Ceiling for an operator-supplied `CODESCOUT_GUIDE_TTL_SECS`: 100 years, far
@@ -155,6 +160,8 @@ impl ServerEnv {
             #[cfg(unix)]
             peer_enabled: std::env::var("CODESCOUT_PEER_ENABLED").ok(),
             librarian: crate::librarian::LibrarianEnv::from_env(),
+            #[cfg(test)]
+            doc_in_registry: false,
         }
     }
 }
@@ -469,15 +476,19 @@ impl CodeScoutServer {
                 crate::librarian::try_build_runtime_with(lsp.clone(), &env.librarian).await
             {
                 let adapters = crate::tools::librarian_adapter::adapters_for(lib_ctx);
-                // The box route of `memory` calls `doc` in-process, so it gets the registered
-                // tool itself. Without the runtime the slot stays empty and box actions refuse.
+                // `doc` and `librarian` are not MCP tools: the door (`codescout call`) runs them,
+                // and the box route of `memory` calls `doc` in-process through this slot.
+                // Without the runtime the slot stays empty and box actions refuse.
                 match adapters.iter().find(|t| t.name() == "doc") {
                     Some(doc) => agent.set_box_doc(Arc::clone(doc)),
                     None => tracing::warn!(
                         "the librarian adapters hold no `doc` tool; memory box actions will refuse"
                     ),
                 }
-                tools.extend(adapters);
+                #[cfg(test)]
+                if env.doc_in_registry {
+                    tools.extend(adapters);
+                }
             }
         }
         let output_buffer = Arc::new(server_output_buffer());
@@ -1076,10 +1087,9 @@ impl CodeScoutServer {
 
     /// Build the exact `Tool` payloads `list_tools` advertises for `caps`.
     ///
-    /// **Five things happen between a tool's raw `input_schema()` and the wire** — the
-    /// `availability` filter, the schema subtraction (`advertised_schema` drops the hidden
-    /// `doc` actions from the callable schema), the `workspace` pin injection, the
-    /// description pairing, and the annotation attachment. Each is a place a
+    /// **Four things happen between a tool's raw `input_schema()` and the wire** — the
+    /// `availability` filter, the `workspace` pin injection, the description pairing, and the
+    /// annotation attachment. Each is a place a
     /// re-implementation can fall out of step, and the failure is silent: the surface still
     /// serialises, just differently from what any gate measured.
     ///
@@ -1096,11 +1106,7 @@ impl CodeScoutServer {
             .iter()
             .filter(|t| t.availability(caps).is_available(caps))
             .map(|t| {
-                // The advertised schema, not the callable one: `doc` lists nine of its fifteen
-                // actions here, and all fifteen stay callable (`input_schema()` is unchanged).
-                let schema =
-                    crate::librarian::advertised::advertised_schema(t.name(), t.input_schema());
-                let mut schema_obj = schema.as_object().cloned().unwrap_or_default();
+                let mut schema_obj = t.input_schema().as_object().cloned().unwrap_or_default();
                 if t.pinnable() {
                     Self::inject_workspace_param(&mut schema_obj);
                 }
@@ -1590,22 +1596,12 @@ impl CodeScoutServer {
             .await
             .unwrap_or(true);
 
-        // doc_over_mcp: false only when this project sets `[librarian] doc_over_mcp = false`.
-        // Read like `shell_enabled`, through `with_project`, because `list_tools` fires often.
-        // Defaults to `true` with no active project: an absent config leaves `doc` advertised.
-        let doc_over_mcp = self
-            .agent
-            .with_project(|p| Ok(p.config.librarian.doc_over_mcp))
-            .await
-            .unwrap_or(true);
-
         crate::tools::ToolCapabilities {
             has_lsp,
             has_embeddings,
             has_git_remote,
             has_libraries,
             shell_enabled,
-            doc_over_mcp,
         }
     }
 
@@ -2606,18 +2602,15 @@ impl CodeScoutServer {
                         .push(crate::tools::guide_emit::trailing_block(text));
                 }
                 // A refusal that tells the agent to call `doc(action=…)` names a tool it cannot
-                // call when `doc` is not on the MCP list; say what the same words are through
-                // the shell. docs/trackers/codescout-usage-frictions.md U-58
+                // call, `doc` not being an MCP tool; say what the same words are through the
+                // shell. docs/trackers/codescout-usage-frictions.md U-58
                 let refusal_text = result
                     .content
                     .iter()
                     .filter_map(|c| c.as_text().map(|t| t.text.as_str()))
                     .collect::<Vec<_>>()
                     .join("\n");
-                if let Some(note) = crate::prompts::door_note(
-                    &refusal_text,
-                    self.current_capabilities().await.doc_over_mcp,
-                ) {
+                if let Some(note) = crate::prompts::door_note(&refusal_text) {
                     result
                         .content
                         .push(crate::tools::guide_emit::trailing_block(note));
@@ -4467,7 +4460,9 @@ pub async fn run_with_tool_selection(
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::{make_server, make_server_no_project, make_server_with_project_toml};
+    use super::test_support::{
+        make_server, make_server_no_project, make_server_with_doc, make_server_with_project_toml,
+    };
     // Only the `cfg(unix)` test on a backslash root name reads this one.
     #[cfg(unix)]
     use super::test_support::make_server_in_root;
@@ -4770,13 +4765,11 @@ mod tests {
         );
     }
 
-    /// The raised cap is a property of multi-action dispatchers, not a convenience.
-    /// Pin the set so a third tool cannot raise its own cap without appearing here.
-    ///
-    /// `doc` and `librarian` are registered in every build, so the same two tools are expected
-    /// in every lane.
+    /// A raised description cap is a property of multi-action dispatchers, not a convenience.
+    /// The two that raised it, `doc` and `librarian`, are not MCP tools; pin the set so a tool
+    /// cannot raise its own cap without appearing here.
     #[tokio::test]
-    async fn only_the_two_dispatchers_raise_the_description_cap() {
+    async fn no_registered_tool_raises_the_description_cap() {
         let (_dir, server) = make_server().await;
         let mut raised: Vec<&str> = server
             .tools
@@ -4785,7 +4778,7 @@ mod tests {
             .map(|t| t.name())
             .collect();
         raised.sort();
-        assert_eq!(raised, vec!["doc", "librarian"]);
+        assert!(raised.is_empty(), "a tool raised its cap: {raised:?}");
     }
 
     /// Name-prefix classifier for the librarian tool family (`doc`,
@@ -4937,17 +4930,9 @@ mod tests {
             if actions.is_empty() {
                 continue;
             }
-            // The description ships in `tools/list` beside the ADVERTISED schema, so it owes
-            // an inventory of the advertised actions only; an action kept callable but hidden
-            // from the list (`advertised::DOC_HIDDEN`) is one the description must not teach.
-            // `long_docs()` serves the callable surface and still owes every action.
-            let advertised =
-                crate::librarian::advertised::advertised_schema(t.name(), schema.clone());
-            let listed: Vec<&str> = advertised
-                .pointer("/properties/action/enum")
-                .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(Value::as_str).collect())
-                .unwrap_or_default();
+            // The description ships in `tools/list` beside the schema, so it owes an inventory of
+            // every action; `long_docs()` owes the same.
+            let listed = actions.clone();
 
             let d = t.description();
             let missing: Vec<&str> = listed
@@ -5139,7 +5124,7 @@ mod tests {
     /// rewrite: `delete` had zero and four params had no label at all.
     #[tokio::test]
     async fn every_doc_param_is_labelled_and_every_action_has_a_param() {
-        let (_dir, server) = make_server().await;
+        let (_dir, server) = make_server_with_doc().await;
         let doc = server.find_tool("doc").expect("doc is registered");
         let schema = doc.input_schema();
         let props = schema["properties"].as_object().unwrap();
@@ -5323,7 +5308,7 @@ mod tests {
         use crate::symbol_model::{SymbolInfo, SymbolKind};
         use serde_json::json;
 
-        let (dir, server) = make_server().await;
+        let (dir, server) = make_server_with_doc().await;
         let root = std::fs::canonicalize(dir.path()).unwrap();
         // A `doc` write needs an opted-in checkout (E7c-1); the opt-in is read per call.
         crate::librarian::derived::testkit::committed_checkout(
@@ -5750,7 +5735,7 @@ mod tests {
     /// comment for why a population floor was not enough.
     #[tokio::test]
     async fn every_declared_alias_is_absent_from_the_schema() {
-        let (_dir, server) = make_server().await;
+        let (_dir, server) = make_server_with_doc().await;
         let mut offenders = Vec::new();
         let mut counted: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
         for t in &server.tools {
@@ -6065,7 +6050,7 @@ mod tests {
             "EXPECTED_ALIAS_PAIRS's length must match the per-tool counts above — a \
              mismatch means this table and that one now disagree about the population"
         );
-        let (_dir, server) = make_server().await;
+        let (_dir, server) = make_server_with_doc().await;
         let mut offenders = Vec::new();
         for (tool_name, received, canonical) in EXPECTED_ALIAS_PAIRS {
             let Some(t) = server.tools.iter().find(|t| t.name() == *tool_name) else {
@@ -6626,7 +6611,6 @@ mod tests {
             has_git_remote: true,
             has_libraries: true,
             shell_enabled: true,
-            doc_over_mcp: true,
         };
         server
             .advertised_mcp_tools(&caps)
@@ -6667,7 +6651,7 @@ mod tests {
     /// measured audit keeps has its own guard: `augment_schema_does_not_restate_the_merge_rule_per_field`
     /// and `injected_workspace_description_keeps_the_routing_clause`.
     // cap-class: NOT_A_CAP — test-only ratchet on the advertised tool surface; it bounds no runtime path
-    const TOOL_SURFACE_CHAR_BUDGET: usize = 40_993;
+    const TOOL_SURFACE_CHAR_BUDGET: usize = 24_359;
 
     #[tokio::test]
     async fn tool_surface_under_budget() {
@@ -6764,26 +6748,65 @@ mod tests {
             TOOL_SURFACE_CHAR_BUDGET.saturating_sub(total)
         );
     }
-    /// The box route of `memory` calls the registered `doc` tool in-process, through the slot on
-    /// `Agent` the server fills after it registers the librarian adapters. The slot must hold that
-    /// same tool, not a second instance over another context.
+    /// The box route of `memory` calls `doc` in-process, through the slot on `Agent` the server
+    /// fills when it builds the librarian runtime. `doc` is not an MCP tool, so the route is the
+    /// only way a box action reaches it over MCP: `memory(box=..., action="add"|"list")` on a
+    /// fixture box answers, with `doc` absent from the registry.
     #[tokio::test]
-    async fn the_server_hands_the_registered_doc_tool_to_the_memory_box_route() {
-        let (_dir, server) = make_server().await;
-        let registered = server
-            .tools
-            .iter()
-            .find(|t| t.name() == "doc")
-            .expect("make_server starts the librarian runtime");
-        let slot = server
+    async fn the_memory_box_route_still_reaches_doc() {
+        let (_dir, server) = crate::server::test_support::make_opted_in_door_only_server().await;
+        assert!(
+            server.find_tool("doc").is_none(),
+            "precondition: `doc` is not an MCP tool"
+        );
+        let ctx = crate::server::test_support::shared_ctx(&server);
+        server
             .agent
             .box_doc()
-            .expect("the server filled the box_doc slot");
-        assert_eq!(
-            Arc::as_ptr(registered) as *const (),
-            Arc::as_ptr(&slot) as *const (),
-            "the slot holds the registered `doc` tool"
-        );
+            .expect("the server filled the box_doc slot")
+            .call(
+                serde_json::json!({
+                    "action": "create",
+                    "kind": "collection",
+                    "rel_path": "docs/boxes/notes/notes/readme.md",
+                    "title": "Box notes",
+                    "extra": {
+                        "lifetime": "ledger",
+                        "entry_kinds": ["finding"],
+                        "statuses": { "open": "open", "done": "terminal" },
+                        "initial_status": "open"
+                    },
+                    "body": "A box.\n"
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("making the box: {e:#}"));
+        for args in [
+            serde_json::json!({
+                "action": "add", "box": "notes", "kind": "finding",
+                "subject": "Lock wait", "content": "The lock waits five seconds.\n"
+            }),
+            serde_json::json!({ "action": "list", "box": "notes" }),
+        ] {
+            let result = server
+                .call_tool_by_name("memory", args.clone())
+                .await
+                .expect("dispatch ok");
+            let text = result
+                .content
+                .iter()
+                .filter_map(|c| c.as_text().map(|t| t.text.clone()))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                result.is_error.is_none_or(|e| !e),
+                "{args}: the memory tool answered an error: {text}"
+            );
+            if args["action"] == "list" {
+                assert!(text.contains("Lock wait"), "the listed entry: {text}");
+            }
+        }
     }
 
     /// `anchor_heading` shipped implemented and **unadvertised** in `5d5ed457`, so the
@@ -6798,10 +6821,10 @@ mod tests {
     ///
     /// `docs/issues/archive/2026-08-18-append-entry-body-writer-undeclared-in-artifact-schema.md`
     ///
-    /// The `doc` tool is registered in every build, so this runs in every lane.
+    /// The `doc` tool is built in every build, so this runs in every lane.
     #[tokio::test]
     async fn artifact_advertises_the_append_entry_section_writer() {
-        let (_dir, server) = make_server().await;
+        let (_dir, server) = make_server_with_doc().await;
         let artifact = server
             .find_tool("doc")
             .expect("artifact tool is registered");
@@ -6919,7 +6942,7 @@ mod tests {
     async fn prompt_surfaces_reference_only_real_tools() {
         use std::collections::{HashMap, HashSet};
 
-        let (_dir, server) = make_server().await;
+        let (_dir, server) = make_server_with_doc().await;
         let real_tools: HashSet<&str> = server.tools.iter().map(|t| t.name()).collect();
 
         // Tokens that appear backticked in the surfaces but are not tool names.
@@ -7329,7 +7352,7 @@ mod tests {
         }
 
         // Registry-dependent: `real` comes from the live registry.
-        let (_dir, server) = make_server().await;
+        let (_dir, server) = make_server_with_doc().await;
         let real: HashSet<&str> = server.tools.iter().map(|t| t.name()).collect();
 
         for (surface, body) in surfaces {
@@ -7549,7 +7572,6 @@ mod tests {
         // a single-project status renders no table and would make this surface silently
         // empty rather than merely unchecked.
         let status = crate::prompts::ProjectStatus {
-            doc_over_mcp: true,
             name: "codescout".into(),
             path: "/tmp/codescout".into(),
             languages: vec!["rust".into()],
@@ -8196,7 +8218,7 @@ mod tests {
         let mut names: Vec<&str> = server.tools.iter().map(|t| t.name()).collect();
         names.sort();
 
-        let mut expected = vec![
+        let expected = vec![
             "call_graph",
             "create_file",
             "edit_code",
@@ -8213,11 +8235,6 @@ mod tests {
             "tree",
             "workspace",
         ];
-        // `doc` and `librarian` are registered in every build, so the surface is 17 tools in
-        // every lane.
-        expected.extend(["doc", "librarian"]);
-        expected.sort();
-
         assert_eq!(
             names, expected,
             "the advertised tool set changed. Adding a tool is a deliberate edit to this \
@@ -8239,9 +8256,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_document_tool_is_named_doc() {
+    async fn no_tool_is_named_artifact() {
         let (_dir, server) = make_server().await;
-        assert!(server.find_tool("doc").is_some(), "doc must be registered");
         assert!(
             server.find_tool("artifact").is_none(),
             "artifact was renamed to doc on 2026-09-02; nothing may register the old name"
@@ -8314,10 +8330,6 @@ mod tests {
             .map(|t| t.name())
             .collect();
         for n in ["read_file", "edit_file", "memory", "grep"] {
-            assert!(pinnable.contains(n), "{n} must be pinnable");
-        }
-        // `doc` and `librarian` are registered in every build.
-        for n in ["doc", "librarian"] {
             assert!(pinnable.contains(n), "{n} must be pinnable");
         }
         // Positive form first. `!pinnable.contains(n)` is also true for a name no tool
@@ -8618,7 +8630,7 @@ mod tests {
         // calls. Scoped to topics that have opted into section grain, so it is
         // meaningful in Phase 1 and widens automatically as Phases 2-3 land.
         use crate::prompts::guide_index::GUIDE_INDEX;
-        let (_dir, server) = make_server().await;
+        let (_dir, server) = make_server_with_doc().await;
 
         // Each probe stands for a RESULT SHAPE a real call returns, because
         // `relevant_guide_topic` reads the result's content to pick the topic. The
@@ -8874,7 +8886,7 @@ mod tests {
     /// docs/issues/2026-10-16-observed-shapes-gate-skips-every-doc-shape.md
     #[tokio::test]
     async fn every_census_row_resolves_to_a_live_tool_or_a_recorded_retirement() {
-        let (_dir, server) = make_server().await;
+        let (_dir, server) = make_server_with_doc().await;
         let registered: Vec<&str> = server.tools.iter().map(|t| t.name()).collect();
         let rows = census_shapes();
         let mut unresolved: Vec<&str> = Vec::new();
@@ -8920,7 +8932,7 @@ mod tests {
     /// rather than skip it.
     #[tokio::test]
     async fn census_renames_and_retirements_are_not_stale() {
-        let (_dir, server) = make_server().await;
+        let (_dir, server) = make_server_with_doc().await;
         let registered: Vec<&str> = server.tools.iter().map(|t| t.name()).collect();
         let actions_of = |tool: &str| -> Vec<String> {
             server
@@ -9201,7 +9213,7 @@ mod tests {
     #[tokio::test]
     async fn every_declared_shape_names_a_live_tool_and_action() {
         use crate::prompts::guide_index::GUIDE_INDEX;
-        let (_dir, server) = make_server().await;
+        let (_dir, server) = make_server_with_doc().await;
 
         let mut checked = 0usize;
         for topic in crate::prompts::GUIDE_TOPICS {
@@ -9415,7 +9427,7 @@ mod tests {
     /// is only about not shipping a hint that is actively wrong.
     #[tokio::test]
     async fn annotations_agree_with_is_write() {
-        let (_dir, server) = make_server().await;
+        let (_dir, server) = make_server_with_doc().await;
 
         let mut checked = 0usize;
         let mut saw_read_only = false;
@@ -9668,7 +9680,6 @@ mod tests {
             has_git_remote: true,
             has_libraries: true,
             shell_enabled: true,
-            doc_over_mcp: true,
         };
         let payload = server.advertised_mcp_tools(&caps);
 
@@ -10374,7 +10385,7 @@ mod tests {
     #[tokio::test]
     async fn every_declaring_topic_has_a_live_route_to_a_declared_section() {
         use crate::prompts::guide_index::GUIDE_INDEX;
-        let (_dir, server) = make_server().await;
+        let (_dir, server) = make_server_with_doc().await;
 
         // Result shapes, not inputs: `relevant_guide_topic` reads the RESULT to pick a
         // topic. Mirrors Gate 2's probe set, including the doctor-shaped one.
@@ -10472,7 +10483,7 @@ mod tests {
     async fn every_guide_topic_is_triggered_xor_declared_pull_only() {
         use crate::prompts::{GUIDE_TOPICS, PULL_ONLY_GUIDE_TOPICS};
 
-        let (_dir, server) = make_server().await;
+        let (_dir, server) = make_server_with_doc().await;
 
         let probes = [
             serde_json::json!({}),
@@ -12178,7 +12189,7 @@ mod tests {
         // resolving the pin in the adapter's call() covers writes too — a pinned
         // doc(create) must land in the PINNED workspace, not the default.
         let dir_a = tempdir().unwrap();
-        let (dir_b, server) = make_server().await; // default (session) workspace B
+        let (dir_b, server) = make_server_with_doc().await; // default (session) workspace B
         std::fs::create_dir_all(dir_a.path().join(".codescout")).unwrap();
         // The pinned workspace A is an opted-in checkout: a `doc` write needs one (E7c-1).
         crate::librarian::derived::testkit::committed_checkout(
@@ -12934,7 +12945,6 @@ mod tests {
             has_git_remote: false,
             has_libraries: false,
             shell_enabled: true,
-            doc_over_mcp: true,
         };
         let caps_with_lsp = ToolCapabilities {
             has_lsp: true,
@@ -12942,7 +12952,6 @@ mod tests {
             has_git_remote: false,
             has_libraries: false,
             shell_enabled: true,
-            doc_over_mcp: true,
         };
 
         assert!(
@@ -12996,7 +13005,6 @@ mod tests {
             has_git_remote: false,
             has_libraries: false,
             shell_enabled: true,
-            doc_over_mcp: true,
         };
 
         let (_dir, server) = make_server().await;
@@ -13096,14 +13104,11 @@ mod tests {
             .join("\n")
     }
 
-    /// docs/trackers/codescout-usage-frictions.md U-58: with `[librarian] doc_over_mcp = false` the
-    /// guard's refusal still says `doc(action="get", …)`, which names a tool the agent cannot call.
+    /// docs/trackers/codescout-usage-frictions.md U-58: the guard's refusal still says
+    /// `doc(action="get", …)`, which names a tool the agent cannot call.
     #[tokio::test]
-    async fn a_refusal_that_names_doc_says_how_to_call_it_when_doc_is_not_an_mcp_tool() {
-        let (dir, server) = make_server_with_project_toml(Some(
-            "[project]\nname = \"t\"\n\n[librarian]\ndoc_over_mcp = false\n",
-        ))
-        .await;
+    async fn a_refusal_that_names_doc_says_how_to_call_it() {
+        let (dir, server) = make_server_with_project_toml(None).await;
         write_a_ledger(dir.path());
         let r = server
             .call_tool_by_name("read_file", serde_json::json!({"path": "docs/ledger.md"}))
@@ -13121,33 +13126,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_refusal_that_names_doc_adds_no_door_note_when_doc_is_an_mcp_tool() {
-        let (dir, server) = make_server_with_project_toml(Some(
-            "[project]\nname = \"t\"\n\n[librarian]\ndoc_over_mcp = true\n",
-        ))
-        .await;
-        write_a_ledger(dir.path());
-        let r = server
-            .call_tool_by_name("read_file", serde_json::json!({"path": "docs/ledger.md"}))
-            .await
-            .expect("dispatch ok");
-        let text = all_result_text(&r);
-        assert!(text.contains("doc(action="), "precondition: {text}");
-        assert!(
-            !text.contains("codescout call doc"),
-            "no note where the tool is advertised: {text}"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_refusal_that_does_not_name_doc_adds_no_door_note_when_doc_is_not_an_mcp_tool() {
-        let (_dir, server) = make_server_with_project_toml(Some(
-            "[project]\nname = \"t\"\n\n[librarian]\ndoc_over_mcp = false\n",
-        ))
-        .await;
-        // The first response of a session carries the status block, and in this project that
-        // block holds the door rule (`DOOR_RULE`). Spend it, so the call below shows the
-        // refusal alone.
+    async fn a_refusal_that_does_not_name_doc_adds_no_door_note() {
+        let (_dir, server) = make_server_with_project_toml(None).await;
+        // The first response of a session carries the status block, and that block holds the
+        // door rule (`DOOR_RULE`). Spend it, so the call below shows the refusal alone.
         let first = server
             .call_tool_by_name(
                 "read_file",
@@ -13157,7 +13139,7 @@ mod tests {
             .expect("dispatch ok");
         assert!(
             all_result_text(&first).contains(crate::prompts::DOOR_RULE),
-            "the first response of a doc_over_mcp = false session carries the door rule"
+            "the first response of a session carries the door rule"
         );
         let r = server
             .call_tool_by_name(
@@ -13214,7 +13196,6 @@ mod tests {
             has_git_remote: true,
             has_libraries: true,
             shell_enabled: false,
-            doc_over_mcp: true,
         };
         assert!(matches!(
             crate::tools::RunCommand.availability(&caps),
@@ -13377,7 +13358,7 @@ mod tests {
     #[tokio::test]
     async fn is_write_classifies_every_action_outside_a_declared_read_set_as_a_write() {
         use serde_json::json;
-        let (_dir, server) = make_server().await;
+        let (_dir, server) = make_server_with_doc().await;
 
         // Each tool's CLOSED read set — the only actions permitted to classify as
         // reads WHEN CALLED BARE. `link_scan`, `doctor` and `audit_doc_refs` are here
@@ -13533,12 +13514,11 @@ mod tests {
             .await;
         assert!(err.is_err(), "unknown tool must error");
     }
-    /// The six `doc` actions in `DOC_HIDDEN` are not advertised by `list_tools`; the full
-    /// fifteen stay in the callable schema. Asserted on `advertised_mcp_tools` (the function
-    /// `list_tools` delegates to) and on the registered tool's own `input_schema()`, so a wiring
-    /// that subtracted in the wrong place (the callable schema, or neither) is red.
+    /// `doc` and `librarian` are not MCP tools in any project: a default project (no `[librarian]`
+    /// section) neither advertises them nor serves a call to them by name. The door
+    /// (`codescout call`) is their one route.
     #[tokio::test]
-    async fn list_tools_advertises_nine_doc_actions() {
+    async fn doc_and_librarian_are_not_mcp_tools_in_any_project() {
         let (_dir, server) = make_server().await;
         let caps = crate::tools::ToolCapabilities {
             has_lsp: true,
@@ -13546,229 +13526,31 @@ mod tests {
             has_git_remote: true,
             has_libraries: true,
             shell_enabled: true,
-            doc_over_mcp: true,
-        };
-        let enum_len = |schema: &Value| -> usize {
-            schema["properties"]["action"]["enum"]
-                .as_array()
-                .expect("the doc schema has an action enum")
-                .len()
-        };
-        let advertised = server.advertised_mcp_tools(&caps);
-        let doc = advertised
-            .iter()
-            .find(|t| t.name == "doc")
-            .expect("`doc` is advertised");
-        let advertised_schema = Value::Object((*doc.input_schema).clone());
-        assert_eq!(enum_len(&advertised_schema), 9, "{advertised_schema}");
-        let callable = server
-            .find_tool("doc")
-            .expect("`doc` is registered")
-            .input_schema();
-        assert_eq!(enum_len(&callable), 15, "the callable schema keeps all 15");
-        // Another tool's schema is untouched by the subtraction.
-        let lib_adv = advertised
-            .iter()
-            .find(|t| t.name == "librarian")
-            .map(|t| Value::Object((*t.input_schema).clone()))
-            .expect("`librarian` is advertised");
-        let lib = server
-            .find_tool("librarian")
-            .expect("`librarian` is registered");
-        let mut expected = lib.input_schema().as_object().cloned().unwrap_or_default();
-        if lib.pinnable() {
-            CodeScoutServer::inject_workspace_param(&mut expected);
-        }
-        assert_eq!(lib_adv, Value::Object(expected));
-        // The pin is injected after the subtraction, so the subtracted schema keeps it.
-        assert!(
-            advertised_schema["properties"]["workspace"].is_object(),
-            "the advertised doc schema lost its `workspace` property: {advertised_schema}"
-        );
-    }
-    /// With `[librarian] doc_over_mcp = false` neither `doc` nor `librarian` is advertised, and both
-    /// stay registered, so a client that calls one by name, and the door, still reach it. The
-    /// capability is the one `current_capabilities` reads from the project config, so the test also
-    /// pins that read: a default project advertises both.
-    #[tokio::test]
-    async fn doc_over_mcp_false_hides_the_librarian_tools_from_the_list_and_nothing_else() {
-        let (_dir, server) = make_server().await;
-        let all_on = server.current_capabilities().await;
-        assert!(
-            all_on.doc_over_mcp,
-            "a project with no [librarian] section advertises doc"
-        );
-        let hidden = crate::tools::ToolCapabilities {
-            has_lsp: true,
-            has_embeddings: true,
-            has_git_remote: true,
-            has_libraries: true,
-            shell_enabled: true,
-            doc_over_mcp: false,
         };
         let names: Vec<String> = server
-            .advertised_mcp_tools(&hidden)
+            .advertised_mcp_tools(&caps)
             .iter()
             .map(|t| t.name.to_string())
             .collect();
-        assert!(
-            !names.iter().any(|n| n == "doc"),
-            "doc is hidden: {names:?}"
-        );
-        assert!(
-            !names.iter().any(|n| n == "librarian"),
-            "librarian is hidden with it: {names:?}"
-        );
+        for tool in ["doc", "librarian"] {
+            assert!(
+                !names.iter().any(|n| n == tool),
+                "{tool} is not advertised: {names:?}"
+            );
+            assert!(server.find_tool(tool).is_none(), "{tool} is not registered");
+            let err = server
+                .call_tool_by_name(tool, serde_json::json!({"action": "find"}))
+                .await
+                .expect_err("a call by name is the MCP unknown-tool error");
+            assert!(
+                err.message.contains("unknown tool"),
+                "{tool}: the error names the unknown tool: {err:?}"
+            );
+        }
         assert!(
             names.iter().any(|n| n == "read_file"),
             "the rest of the surface stays: {names:?}"
         );
-        for tool in ["doc", "librarian"] {
-            assert!(
-                server.find_tool(tool).is_some(),
-                "{tool} stays registered, so a call by name is still served"
-            );
-        }
-        let shown = crate::tools::ToolCapabilities {
-            doc_over_mcp: true,
-            ..hidden
-        };
-        let shown_names: Vec<String> = server
-            .advertised_mcp_tools(&shown)
-            .iter()
-            .map(|t| t.name.to_string())
-            .collect();
-        for tool in ["doc", "librarian"] {
-            assert!(
-                shown_names.iter().any(|n| n == tool),
-                "{tool} is advertised by default: {shown_names:?}"
-            );
-        }
-    }
-
-    /// The budget gate counts what `list_tools` sends, so the subtraction must show in the
-    /// `doc` row of `advertised_surface`. If the helper re-derived the payload from
-    /// `input_schema()`, this row would equal the full schema and the test would be red.
-    #[tokio::test]
-    async fn the_budget_counts_the_subtracted_doc_schema() {
-        let (_dir, server) = make_server().await;
-        let doc = server.find_tool("doc").expect("`doc` is registered");
-        let mut full = doc.input_schema().as_object().cloned().unwrap_or_default();
-        if doc.pinnable() {
-            CodeScoutServer::inject_workspace_param(&mut full);
-        }
-        let full_chars = Value::Object(full).to_string().chars().count();
-        let row = advertised_surface(&server)
-            .into_iter()
-            .find(|r| r.0 == "doc")
-            .expect("the `doc` row");
-        assert!(
-            row.2 + 2351 <= full_chars,
-            "the doc schema row is {} chars; the full callable schema with the pin is {full_chars}; \
-             the subtraction must save at least 2351",
-            row.2
-        );
-    }
-
-    /// A hidden action is not advertised and still dispatches: each of the eight, called with the
-    /// arguments that get it past `LibrarianAdapter`'s preflight (`probe_required`, the one table
-    /// of an action's minimum type-valid arguments, plus `depth` for `graph`), is answered by
-    /// ITS OWN handler, never with `unknown action`. Called with `action` alone, `link`,
-    /// `rekey_prefix` and `augment` are refused by the preflight that runs ahead of the handler,
-    /// so their rows would stay green even if the action left the callable enum.
-    /// Goes through `call_tool_by_name`, the path a tool call takes (`call_tool_inner`).
-    #[tokio::test]
-    async fn a_hidden_action_still_reaches_its_arm_over_the_server_call_path() {
-        // What only that action's handler says for these arguments: every id is a nonexistent
-        // one, so each handler answers from its own lookup or its own argument check. `link`,
-        // `augment` and `rekey_prefix` answer with the write guard's refusal on a server whose
-        // project has not opted in; the three reads need an opted-in project, which a read of one
-        // that has not is refused before its handler (E7e-1).
-        const OWN_ANSWER: &[(&str, &str)] = &[
-            ("state_at", "supply exactly one of `commit` or `timestamp`"),
-            ("rekey_prefix", "has not opted in to the derived index"),
-            ("link", "has not opted in to the derived index"),
-            ("graph", "is a 16-hex id, which names no document"),
-            ("event_list", "is a 16-hex id, which names no document"),
-            ("augment", "has not opted in to the derived index"),
-        ];
-        let (_dir, server) = make_server().await;
-        let (_dir_opted, opted_server) = crate::server::test_support::make_opted_in_server().await;
-        assert_eq!(crate::librarian::advertised::DOC_HIDDEN.len(), 6);
-        assert_eq!(OWN_ANSWER.len(), 6);
-        for (action, _) in crate::librarian::advertised::DOC_HIDDEN {
-            let mut args = crate::librarian::tools::artifact::tests::probe_required(action);
-            args.insert("action".into(), serde_json::json!(action));
-            if *action == "graph" {
-                args.insert("depth".into(), serde_json::json!(1));
-            }
-            let server = if ["rekey_prefix", "link", "augment"].contains(action) {
-                &server
-            } else {
-                &opted_server
-            };
-            let result = server
-                .call_tool_by_name("doc", serde_json::Value::Object(args))
-                .await
-                .unwrap_or_else(|e| panic!("`{action}` was refused by the server: {e:?}"));
-            let body = serde_json::to_string(&result).expect("a result serialises");
-            assert!(
-                !body.contains("unknown action"),
-                "`{action}` is callable but fell to the unknown-action arm: {body}"
-            );
-            let (_, own) = OWN_ANSWER
-                .iter()
-                .find(|(a, _)| a == action)
-                .unwrap_or_else(|| panic!("no expected answer for `{action}`"));
-            let text = result.content[0]
-                .as_text()
-                .unwrap_or_else(|| panic!("`{action}` answered no text: {body}"))
-                .text
-                .clone();
-            assert!(
-                text.contains(own),
-                "`{action}` was not answered by its own handler (wanted `{own}`): {text}"
-            );
-        }
-    }
-
-    /// Hiding an action from `list_tools` changes no guard: the three write-capable hidden
-    /// actions are still writes, and the destructive ones are still held on their EFFECT. The
-    /// oracle for the full matrix is `the_gate_holds_exactly_the_applied_destructive_shapes`
-    /// and `doc_call_can_write` tests in `librarian/adapter.rs`; this pins the registered `doc`
-    /// tool the server dispatches.
-    #[tokio::test]
-    async fn a_hidden_write_action_keeps_its_guard() {
-        let (_dir, server) = make_server().await;
-        let doc = server.find_tool("doc").expect("`doc` is registered");
-        // The write guard is keyed on "not a read": every hidden mutating action is a write,
-        // even unforced (`librarian_call_is_write`'s read set is closed).
-        for action in ["link", "rekey_prefix", "augment"] {
-            assert!(
-                doc.is_write(&serde_json::json!({ "action": action })),
-                "doc({action}) is a write"
-            );
-        }
-        // The hidden reads stay reads: hiding them must not make them take the write lock.
-        for action in ["graph", "state_at", "event_list"] {
-            assert!(
-                !doc.is_write(&serde_json::json!({ "action": action })),
-                "doc({action}) is a read"
-            );
-        }
-        // Held by the pre-call gate on the effect: forced rekey_prefix, never link/augment.
-        for (action, forced, held) in [
-            ("rekey_prefix", false, false),
-            ("rekey_prefix", true, true),
-            ("link", true, false),
-            ("augment", true, false),
-        ] {
-            assert_eq!(
-                doc.is_destructive(&serde_json::json!({ "action": action, "force": forced })),
-                held,
-                "doc({action}, force={forced}) is_destructive"
-            );
-        }
     }
 
     #[test]
@@ -13962,18 +13744,37 @@ pub(crate) mod test_support {
         project_toml: Option<&str>,
         root_name: Option<&str>,
     ) -> (tempfile::TempDir, CodeScoutServer) {
-        make_server_in_root_with(project_toml, root_name, false, false).await
+        make_server_in_root_with(project_toml, root_name, false, false, false).await
     }
 
     /// `make_server`, with the project root an opted-in git checkout (the opt-in line committed):
     /// a `doc` write needs one (E7c-1). A `doc(create)` there answers by `key`, and keeps no old row.
     pub(crate) async fn make_opted_in_server() -> (tempfile::TempDir, CodeScoutServer) {
-        make_server_in_root_with(None, None, true, false).await
+        make_server_in_root_with(None, None, true, false, true).await
+    }
+
+    /// [`make_opted_in_server`] with the registry production has: no `doc` and no `librarian`.
+    pub(crate) async fn make_opted_in_door_only_server() -> (tempfile::TempDir, CodeScoutServer) {
+        make_server_in_root_with(None, None, true, false, false).await
+    }
+
+    /// [`make_server`] with `doc` and `librarian` in the registry, which production never does:
+    /// for a test that drives their dispatcher path through `call_tool_by_name`.
+    pub(crate) async fn make_server_with_doc() -> (tempfile::TempDir, CodeScoutServer) {
+        make_server_with_doc_and_project_toml(None).await
+    }
+
+    /// [`make_server_with_doc`], plus an optional `.codescout/project.toml` (see
+    /// [`make_server_with_project_toml`] for why the file is written first).
+    pub(crate) async fn make_server_with_doc_and_project_toml(
+        project_toml: Option<&str>,
+    ) -> (tempfile::TempDir, CodeScoutServer) {
+        make_server_in_root_with(project_toml, None, false, false, true).await
     }
 
     /// [`make_opted_in_server`] in an umbrella with a member that has no git repository.
     pub(crate) async fn make_rowed_server() -> (tempfile::TempDir, CodeScoutServer) {
-        make_server_in_root_with(None, None, true, true).await
+        make_server_in_root_with(None, None, true, true, true).await
     }
 
     async fn make_server_in_root_with(
@@ -13981,6 +13782,7 @@ pub(crate) mod test_support {
         root_name: Option<&str>,
         opted_in: bool,
         in_umbrella: bool,
+        doc_in_registry: bool,
     ) -> (tempfile::TempDir, CodeScoutServer) {
         let dir = tempdir().unwrap();
         let root = match root_name {
@@ -14018,6 +13820,7 @@ pub(crate) mod test_support {
                 db: Some(codescout_dir.join("librarian.db")),
                 ..Default::default()
             },
+            doc_in_registry,
             ..test_env(&root)
         };
 
@@ -14146,6 +13949,8 @@ mod guide_hint_tests {
             servers_dir: Some(dir.join("servers")),
             guide_rearm_dir: Some(dir.join("guide_rearm")),
             agent_records_dir: Some(dir.join("state")),
+            // This module is about the guide a `doc` call delivers through the dispatcher.
+            doc_in_registry: true,
             ..Default::default()
         }
     }
