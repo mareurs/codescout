@@ -1,15 +1,15 @@
 ---
 kind: bug
-status: investigating
+status: fixed
 title: a lifecycle create in a nested repository drops id on the derived path, so its key addresses nothing on reads
 tags:
 - cluster/guard-narrower-than-its-name
-closed: null
+closed: 2026-12-08
 opened: 2026-11-20
 owner: marius
 related: []
 severity: low
-unverified: Candidate passes targeted tests on fix/nested-lifecycle-create. Integration into experiments is pending.
+unverified: RESOLVED 2026-12-08. The candidate passed the full gate and was integrated into experiments.
 ---
 
 # BUG: a lifecycle create in a nested repository drops id on the derived path, so its key addresses nothing on reads
@@ -105,4 +105,9 @@ Reproduced through the current CLI in a disposable Git fixture on 2026-12-08. `d
 
 Candidate `fae6da271` on `fix/nested-lifecycle-create` checks the outer Git listing before lifecycle creation writes a file beneath an embedded repository or gitlink. The refusal names the nested repository and tells the caller to use its workspace or choose a destination in the current checkout. A directory that the outer checkout traverses still produces an entry readable by the returned key.
 
-The regression failed before the change because the embedded-repository create returned success. The candidate passed all 128 selected lifecycle create, scan and path-boundary tests, including embedded repositories, gitlinks with and without a checkout marker, and an outer-tracked control. Integration into `experiments` is pending.
+The regression failed before the change because the embedded-repository create returned success. The candidate passed all 128 selected lifecycle create, scan and path-boundary tests, including embedded repositories, gitlinks with and without a checkout marker, and an outer-tracked control. The rebased fix passed the full gate on `experiments` before the fast-forward, including the regression in both Rust configurations.
+
+## Fix provenance
+
+- **SHA:** `2ad572c5e4020e76f6746f37d29d0e8bcf0ea150` (`experiments`)
+- **patch-id:** `91fcdc018f7681178d9bc8f88f4859f65c95988f`
