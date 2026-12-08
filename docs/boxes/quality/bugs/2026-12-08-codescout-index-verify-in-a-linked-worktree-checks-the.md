@@ -1,9 +1,10 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: codescout index --verify in a linked worktree checks the worktree's own project id, so it reports every indexed file missing
 anchors:
 - src/tools/semantic/index.rs#IndexVerify sha256:0ee4f527586439b96f20d5c388ce239468f3de6db9e808b6eebe4e2994748a94
+closed: 2026-12-08
 created: 2026-12-08
 entry_kind: bug
 log:
@@ -11,6 +12,7 @@ log:
 - '2026-12-08 edited:title codescout:0e605d6d-986a-4cca-a9c9-899cdfc9a34c'
 - '2026-12-08 open -> landed codescout:0e605d6d-986a-4cca-a9c9-899cdfc9a34c'
 - '2026-12-08 landed confirmed codescout:0e605d6d-986a-4cca-a9c9-899cdfc9a34c'
+- '2026-12-08 landed -> fixed codescout:0e605d6d-986a-4cca-a9c9-899cdfc9a34c'
 severity: med
 status_since: 2026-12-08
 ---
@@ -40,3 +42,7 @@ In a linked worktree, `verify` compares the walk with what the search reads: mai
 
 - **SHA:** `56cb8f65c76d6836895e0339cd5d0b327703bdc8` (`experiments`)
 - **patch-id:** `f08096537cef93a9042b1ed299c88247bd99cfaa`
+
+## Closed
+
+Verified on the installed binary (target/release, written 2026-12-08 21:28): `codescout index --verify` in `.worktrees/usage-caller` answers `project_id codescout@usage-caller` and `main_project_id codescout`. A server-stack build of the fix, run in a worktree with no delta index, reported 5894 of 6022 files where it reported 0 before.
