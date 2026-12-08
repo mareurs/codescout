@@ -21,4 +21,4 @@ Measured on this repository (release build, median of 10, installed binary):
 
 Ideas, none tried: cache the parsed symbols of a file for the length of one judgement (at most 19 of 58 parses saved, about 0.2 s); build the `Loader` once per judgement; skip the symbol parse when the file's hash did not change since the anchor was written (the file hash is a cheap pre-check, but an anchor stores the symbol's hash, not the file's); cache hashes across calls keyed by file size and mtime.
 
-Done when the root view of this repository takes under 0.5 s with the same hot counts, or the cost is accepted in writing. Cited by: `docs/boxes/runtime/residuals/2026-11-22-small-defects-in-the-anchor-and-timeline-verbs-found-by-the.md` (the per-call `Loader` item).
+Re-measured 2026-12-08: median 1.09 s of 10 runs (1.06 to 1.14 s), installed binary, so the cost is unchanged. Done when the root view of this repository takes under 0.5 s with the same hot counts, or the cost is accepted in writing. Cited by: `docs/boxes/runtime/residuals/2026-11-22-small-defects-in-the-anchor-and-timeline-verbs-found-by-the.md` (the per-call `Loader` item).
