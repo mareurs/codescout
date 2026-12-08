@@ -7,7 +7,8 @@ created: 2026-11-23
 entry_kind: proposal
 log:
 - '2026-11-23 proposed created codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
-revisit_by: 2026-12-21
+- '2026-12-08 edited:revisit_by codescout:75ee41c9-b84a-45d5-a2bd-58ade40328ea'
+revisit_by: 2026-12-23
 source: architecture session 2026-11-23 (Snow Lion + reconnaissance), memory-architecture-session-log F-1 to F-4
 status_since: 2026-11-23
 ---
