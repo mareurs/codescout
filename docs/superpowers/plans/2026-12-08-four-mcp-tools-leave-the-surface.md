@@ -237,4 +237,4 @@ Repository: `../claude-plugins`. Its own tests run there.
 - [ ] **Step 2:** `python3 scripts/probe_tool_surface.py` — record tools and TOTAL before (18 tools, 26,511 chars on 2026-12-08 with `doc_over_mcp = false`) and after in the commit message.
 - [ ] **Step 3:** `./scripts/rb.sh`, then `/mcp`; call each remaining tool once and run `codescout index --status`, `codescout onboard` once (RELEASE.md "read the live output of any tool-facing change").
 - [ ] **Step 4:** Commit Task 7.
-- [ ] **Step 5:** Post a session-bridge notice to the repository and a direct notice to the overseer session: the tool names that left, the CLI forms, and D5.
+- [ ] **Step 5:** Post a session-bridge notice to the repository and a direct notice to the overseer session: the tool names that left, the CLI forms, D5, and the SHA of the release commit (the overseer matches its gate lists to it; its residual is `overseer/residuals` `2026-12-08-agent-gate-codescout-drops-the-mcp-tools-doc-librarian-index`).
