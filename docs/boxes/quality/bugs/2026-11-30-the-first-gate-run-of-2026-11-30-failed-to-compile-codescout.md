@@ -1,18 +1,20 @@
 ---
 kind: entry
-status: zombie
+status: wontfix
 title: The first gate run of 2026-11-30 failed to compile codescout with `Send` is not general enough, and three rebuilds did not repeat it
+anchors:
+- scripts/gate.sh sha256:88330eb81d805b0e0d4cf1ef3b1d5c2574bc9da61c5017ba1a0b76c7fc0a9c7b
+closed: 2026-12-08
 created: 2026-11-30
 entry_kind: bug
 last_observed: 2026-11-30
 log:
 - '2026-11-30 zombie created codescout:4e26be92-f341-4f60-9414-961d8a6124ea'
+- '2026-12-08 zombie -> wontfix codescout:75ee41c9-b84a-45d5-a2bd-58ade40328ea'
 no_fix_commit: cause not found; nothing was changed for it
 severity: low
-status_since: 2026-11-30
+status_since: 2026-12-08
 unverified: 'the cause: whether a peer edit during the run or a rustc higher-ranked lifetime fault produced it; the error locations were not captured'
-anchors:
-- scripts/gate.sh sha256:88330eb81d805b0e0d4cf1ef3b1d5c2574bc9da61c5017ba1a0b76c7fc0a9c7b
 ---
 
 ## Summary
@@ -45,3 +47,7 @@ Not found. `Send is not general enough` is the rustc message for a future that h
 ## Resume
 
 If it returns, keep the whole lane output (no `tail`), note `git rev-parse HEAD` and `git status --short src`, and read the two error locations before anything else.
+
+## Closed
+
+Closed as wontfix on the operator's word, 2026-12-08. The entry names no later occurrence (`last_observed` is 2026-11-30), and three rebuilds on the same tree compiled. A probable cause exists that this entry did not know: commit `cfb752ff7` of the same day (2026-11-30 13:19 +0200, a peer's change to `count_uses` in the symbols use-count pass) says that an unboxed stream made rustc fail with 'Send is not general enough' and fixes it by returning a `BoxFuture`. That matches the error text and the day; it is not shown that the first gate run compiled a tree holding the unboxed version, because the run's source lines and `git rev-parse HEAD` were not kept. So the cause is probable, not established. Reopen with the whole lane output and the commit if the error returns.
