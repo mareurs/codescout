@@ -24,8 +24,9 @@ falsifies -- CLAUDE.md states the same rule for its own Testing Discipline secti
    rather than reading source, which is why it agrees with `advertised_surface()`.
 
 3. **"Never passed" does not mean "not needed", and the failure is silent.** usage.db is
-   retention-swept at 30 days, so every count is a FLOOR, and it records MCP calls only —
-   native Bash/Read/Edit are invisible. Worse, a param can read as unused because callers
+   retention-swept at 30 days, so every count is a FLOOR, and its totals are MCP calls only:
+   native Bash is not recorded, and a native Read/Edit/Write that the `codescout box at` hook
+   saw is a `native:<Tool>` row outside them. Worse, a param can read as unused because callers
    never DISCOVERED it: measured 2026-09-01, `commit` and `timestamp` showed zero uses, and
    both time-travel actions had been attempted exactly once each and failed on precisely
    those params. A 0/2 discovery rate and disuse are the same number here.
@@ -173,11 +174,19 @@ def stale_note(binary, src_time):
 
 # Mirrors `DOOR_PREFIX` in src/usage/door.rs: a `codescout call` row is stored as `call:<tool>`.
 DOOR_PREFIX = "call:"
+# Mirrors `NATIVE_PREFIX` in src/usage/door.rs: a native Read/Edit/Write that `codescout box at`
+# saw is stored as `native:<Tool>`.
+NATIVE_PREFIX = "native:"
 
 
 def door_calls(calls):
-    """The `codescout call` door's calls: the rows `usage()`'s total leaves out."""
+    """The `codescout call` door's calls: rows `usage()`'s total leaves out."""
     return sum(n for t, n in calls.items() if t.startswith(DOOR_PREFIX))
+
+
+def native_calls(calls):
+    """The native rows of `codescout box at`: rows `usage()`'s total leaves out."""
+    return sum(n for t, n in calls.items() if t.startswith(NATIVE_PREFIX))
 
 
 def usage(db):
@@ -202,7 +211,8 @@ def usage(db):
         seen.setdefault(tool, Counter()).update(d.keys())
         if "action" in d:
             actions.setdefault(tool, Counter())[d["action"]] += 1
-    return calls, seen, actions, first, last, sum(calls.values()) - door_calls(calls)
+    total = sum(calls.values()) - door_calls(calls) - native_calls(calls)
+    return calls, seen, actions, first, last, total
 
 
 def main():
@@ -311,12 +321,15 @@ def main():
                      ", ".join(p for _, p in unused[:8])))
 
     door = door_calls(calls)
-    if total_calls or door:
+    native = native_calls(calls)
+    if total_calls or door or native:
         print("\nscope: %d calls, %s .. %s. usage.db is retention-swept at 30 days, so every"
               % (total_calls, first, last))
-        print("count is a FLOOR; MCP calls only, so native Bash/Read/Edit are invisible.")
+        print("count is a FLOOR; MCP calls only (native Bash is not recorded).")
         if door:
             print("  Not counted: %d `codescout call` door calls (rows `call:<tool>`)." % door)
+        if native:
+            print("  Not counted: %d native Read/Edit/Write calls (rows `native:<Tool>`)." % native)
     else:
         print("\nscope: no usage.db at %s — cost-per-call and never-passed are UNMEASURED,"
               % a.db)

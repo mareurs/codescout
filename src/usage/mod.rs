@@ -10,8 +10,10 @@ pub(crate) mod observed;
 /// What every `tool_calls` reader must say beside a count or a zero.
 ///
 /// The recorder is mounted on the MCP server boundary (`UsageRecorder` is reached
-/// only from codescout's own dispatch), so a native harness tool never reaches a
-/// writer. A zero for one of those reads as "never used" when the truth is "never
+/// only from codescout's own dispatch), so no MCP recorder records a native harness
+/// tool. The `codescout box at` hook writes a `native:<Tool>` row for a native `Read`,
+/// `Edit` or `Write` it ran after, and the readers keep those rows out of the MCP counts.
+/// A zero for a native tool reads as "never used" when the truth is "never
 /// recorded". One constant so the readers (`doctor://tool-usage`, the dashboard
 /// `/api/usage`) cannot drift apart.
 /// docs/issues/archive/2026-09-01-tool-call-recorder-cannot-see-the-arm-under-evaluation.md

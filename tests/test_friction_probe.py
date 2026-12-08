@@ -33,6 +33,25 @@ def add_door_rows(db):
                 list(row.values()))
 
 
+def add_native_rows(db):
+    """Two `native:<Tool>` rows as `codescout box at` writes them (`src/usage/door.rs`
+    `record_native`): always a success, a process session of its own, the `native` client and the
+    CLI's own build.
+    """
+    with sqlite3.connect(db) as conn:
+        columns = {r[1] for r in conn.execute("PRAGMA table_info(tool_calls)")}
+        at = conn.execute("SELECT max(called_at) FROM tool_calls").fetchone()[0]
+        for i, tool in enumerate(("native:Read", "native:Edit"), 951):
+            row = {"id": i, "tool_name": tool, "called_at": at, "outcome": "success",
+                   "err_family": None, "error_msg": None, "session_id": f"native-{i}",
+                   "cc_session_id": "conversation", "codescout_sha": "nativebuild",
+                   "codescout_dirty": 0, "client_name": "native"}
+            row = {k: v for k, v in row.items() if k in columns}
+            conn.execute(
+                f"INSERT INTO tool_calls ({','.join(row)}) VALUES ({','.join('?' * len(row))})",
+                list(row.values()))
+
+
 
 class FrictionProbeTests(unittest.TestCase):
     def setUp(self):
@@ -158,6 +177,16 @@ class FrictionProbeTests(unittest.TestCase):
         with sqlite3.connect(self.db) as conn:  # the rows are there, or equality proves nothing
             self.assertEqual(conn.execute(
                 "SELECT COUNT(*) FROM tool_calls WHERE tool_name = 'call:doc'").fetchone()[0], 2)
+        self.assertEqual([self.report(*f) for f in flags], before)
+
+    def test_native_rows_stay_out_of_the_friction_population(self):
+        flags = [(), ("--null-detail", "--calibrate"), ("--session-key", "cc"),
+                 ("--split-at", self.cut), ("--split-at", self.cut, "--clean-only")]
+        before = [self.report(*f) for f in flags]
+        add_native_rows(self.db)
+        with sqlite3.connect(self.db) as conn:  # the rows are there, or equality proves nothing
+            self.assertEqual(conn.execute(
+                "SELECT COUNT(*) FROM tool_calls WHERE tool_name LIKE 'native:%'").fetchone()[0], 2)
         self.assertEqual([self.report(*f) for f in flags], before)
 
 

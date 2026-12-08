@@ -29,7 +29,7 @@ day = defaultdict(lambda: defaultdict(int))
 sess = defaultdict(set)
 for d, tool, sid, inp, ob, outcome, fam in con.execute(
     "SELECT date(called_at), tool_name, session_id, input_json, output_bytes, outcome, err_family"
-    " FROM tool_calls WHERE tool_name NOT LIKE 'call:%' AND date(called_at) >= ?", (FIRST,)
+    " FROM tool_calls WHERE tool_name NOT LIKE 'call:%' AND tool_name NOT LIKE 'native:%' AND date(called_at) >= ?", (FIRST,)
 ):
     m = day[d]
     m["calls"] += 1

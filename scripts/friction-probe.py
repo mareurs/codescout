@@ -34,8 +34,9 @@ WHAT THE PREDICATES LITERALLY COUNT (read before quoting a number):
                    time; `started_at` does, and is NULL before that migration.
   * the corpus   = whatever survives the 30-day retention sweep in `write_record`. Any
                    count here is a floor on all-time, never a total.
-  * the rows     = MCP server rows by default. `call:<tool>` rows (`codescout call`, the door) are
-                   left out of those counts: see MCP_ROWS. `--rows door` reads them on their own
+  * the rows     = MCP server rows by default. `call:<tool>` rows (`codescout call`, the door) and
+                   `native:<Tool>` rows (`codescout box at`) are
+                   left out of those counts: see MCP_ROWS. `--rows door` reads the door rows on their own
                    terms, per unit (`call:box/<key>/<verb>`), with a class from the exit code, nested
                    helper calls left out and the conversation as the key: see DOOR_ROWS and
                    `tests/test_friction_probe_door.py`. `--adoption` lists who uses each unit.
@@ -70,8 +71,10 @@ ERROR_OUTCOMES = ("error", "recoverable_error")
 # per process (`door-<pid>`), `client_name = 'door'` (older builds: none), and the CLI's build in `codescout_sha`. This probe
 # measures MCP server friction, so those rows stay out of every population below: counted in, a
 # door call would be a session of one (no repeat, no run), a `door` client, and a build/process
-# of its own. A door-only view is a different question.
-MCP_ROWS = "tool_name NOT LIKE 'call:%'"
+# of its own. A door-only view is a different question. The `native:<Tool>` rows of `codescout box
+# at` (a native Read/Edit/Write, session `native-<pid>`, client `native`) stay out for the same
+# reasons.
+MCP_ROWS = "tool_name NOT LIKE 'call:%' AND tool_name NOT LIKE 'native:%'"
 
 # The door view (`--rows door`) is the other population: the `call:<tool>` rows. They are measured
 # on their own terms. The unit replaces the tool name (a verb or a script is the thing a person

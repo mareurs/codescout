@@ -34,6 +34,12 @@ DOOR_ROWS = [
     ("call:doc", "2026-10-01 00:00:03", 5000, "error", 1, "door-77", "conv", "door_family"),
     ("call:doc", "2026-10-01 00:00:06", 7000, "success", 0, "door-78", "other-conv", None),
 ]
+# `codescout box at` rows (`native:<Tool>`): a success of a process session of its own, one of them
+# between the two errors of the conversation.
+NATIVE_ROWS = [
+    ("native:Read", "2026-10-01 00:00:03", 900, "success", 0, "native-81", "conv", None),
+    ("native:Edit", "2026-10-01 00:00:07", 800, "success", 0, "native-82", "conv", None),
+]
 
 
 class DeepAgentBaselineDoorRows(unittest.TestCase):
@@ -81,6 +87,17 @@ class DeepAgentBaselineDoorRows(unittest.TestCase):
         self.assertEqual(after["window"]["latency_ms"]["p99"], before["window"]["latency_ms"]["p99"])
         self.assertEqual(after["sequence_proxy"]["repeated_family_pairs"], 1)
         self.assertEqual([t["tool"] for t in after["window"]["by_tool"]], ["grep", "symbols"])
+
+    def test_native_rows_change_neither_the_summary_nor_the_sequence_proxy(self):
+        plain = self.make_db("plain.db", MCP_ROWS)
+        mixed = self.make_db("native.db", MCP_ROWS + NATIVE_ROWS)
+        with sqlite3.connect(mixed) as conn:  # the rows are there, or equality proves nothing
+            self.assertEqual(conn.execute(
+                "SELECT COUNT(*) FROM tool_calls WHERE tool_name LIKE 'native:%'").fetchone()[0], 2)
+        before, after = self.report(plain), self.report(mixed)
+        for key in ("window", "sequence_proxy", "calibration"):
+            self.assertEqual(after[key], before[key], key)
+        self.assertEqual(after["window"]["calls"], 4)
 
 
 if __name__ == "__main__":

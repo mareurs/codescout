@@ -175,7 +175,7 @@ def analyze(con, since=None, until=None):
     rm = collections.Counter()
     unreg = collections.Counter()
     no_input = 0
-    where, args = "tool_name NOT LIKE 'call:%'", []
+    where, args = "tool_name NOT LIKE 'call:%' AND tool_name NOT LIKE 'native:%'", []
     if since:
         where += " AND called_at >= ?"
         args.append(since)
@@ -350,7 +350,7 @@ def show(con, gate_id, limit=15):
     """Print recent example rows of one gate, so a bucket can be read at the bytes."""
     for row in con.execute(
         "SELECT id, tool_name, outcome, err_family, error_msg, output_json, input_json FROM tool_calls"
-        " WHERE tool_name NOT LIKE 'call:%' AND (outcome != 'success' OR output_json LIKE '%pending_ack%')"
+        " WHERE tool_name NOT LIKE 'call:%' AND tool_name NOT LIKE 'native:%' AND (outcome != 'success' OR output_json LIKE '%pending_ack%')"
         " ORDER BY id DESC"
     ):
         rid, tool, outcome, fam, msg, out, inp = row

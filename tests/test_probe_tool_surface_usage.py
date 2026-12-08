@@ -64,6 +64,14 @@ class UsageCountsMcpCallsOnly(unittest.TestCase):
         total = self.probe.usage(self.db)[5]
         self.assertEqual(total, 0)
 
+    def test_the_total_leaves_native_rows_out(self):
+        make_db(self.db, ["symbols", "native:Read", "native:Edit", "call:doc"])
+        calls, _seen, _actions, _first, _last, total = self.probe.usage(self.db)
+        self.assertEqual(total, 1, "native rows are not MCP calls")
+        self.assertEqual(calls["native:Read"], 1, "the JSON output still carries it")
+        self.assertEqual(self.probe.native_calls(calls), 2)
+        self.assertEqual(self.probe.door_calls(calls), 1, "counted apart from the door's")
+
 
 class BinaryIsNotStale(unittest.TestCase):
     """Default `--binary` is the newer of the debug and release builds, and an old one is flagged

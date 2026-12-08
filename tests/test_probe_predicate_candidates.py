@@ -243,6 +243,7 @@ class DoorRows(unittest.TestCase):
                 ("doc", "2026-10-01T00:00:05", "success", "s1"),
                 ("grep", "2026-10-01T00:00:06", "success", "s1"),
                 ("call:doc", "2026-10-01T00:00:09", "success", "door-2"),
+                ("native:Read", "2026-10-01T00:00:10", "success", "native-3"),
             ]:
                 conn.execute(
                     "INSERT INTO tool_calls (tool_name, called_at, latency_ms, outcome, overflowed, "

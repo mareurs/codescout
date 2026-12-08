@@ -40,6 +40,9 @@ DOOR_TOOL = "call:doc"
 # Every door row's `tool_name` starts with this (`call:<tool>`); no MCP tool carries it. The window
 # counts and the tool list leave out all of them, not only `call:doc`.
 DOOR_ROW = "substr(tool_name, 1, 5) = 'call:'"
+# A native Read/Edit/Write that `codescout box at` saw is a `native:<Tool>` row; no MCP tool carries
+# it either, and the window counts and the tool list leave it out.
+NATIVE_ROW = "substr(tool_name, 1, 7) = 'native:'"
 SOURCE = "docs/superpowers/specs/2026-11-17-python-script-runner-design.md"
 # A run_command whose command text holds the phrase is a mention. It is a run only when a part of
 # the command starts with the phrase (see `invocations`). A command can hold more than one phrase,
@@ -113,12 +116,12 @@ def measure(conn, since, exclude=()):
     first_ever = conn.execute("select min(called_at) from tool_calls").fetchone()[0]
     rows, session_ids, sessions, first, last = conn.execute(
         f"select count(*), count(distinct cc_session_id), count(distinct {ROOT_SESSION}), "
-        f"min(called_at), max(called_at) from tool_calls where called_at >= ? and not ({DOOR_ROW}){ex}",
+        f"min(called_at), max(called_at) from tool_calls where called_at >= ? and not ({DOOR_ROW}) and not ({NATIVE_ROW}){ex}",
         (since, *ex_params),
     ).fetchone()
     tools = dict(
         conn.execute(
-            f"select tool_name, count(*) from tool_calls where called_at >= ? and not ({DOOR_ROW}){ex} "
+            f"select tool_name, count(*) from tool_calls where called_at >= ? and not ({DOOR_ROW}) and not ({NATIVE_ROW}){ex} "
             "group by tool_name order by count(*) desc, tool_name",
             (since, *ex_params),
         ).fetchall()

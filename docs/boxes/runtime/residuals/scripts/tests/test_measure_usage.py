@@ -272,6 +272,17 @@ def test_a_door_call_of_another_tool_stays_out_of_the_mcp_counts(world, tmp_path
     assert with_other["door"]["calls"] == 0, "the doc section stays about call:doc"
 
 
+def test_a_native_row_stays_out_of_the_mcp_counts(world, tmp_path):
+    base = [r for r in DOOR_ROWS if r[0] == "doc"]
+    (tmp_path / "without").mkdir()
+    without = measure(world, tmp_path / "without", base)
+    native = [("native:Read", stamp(1), '{"path": "a"}', "s8"), ("native:Edit", stamp(1), '{"path": "a"}', "s9")]
+    with_native = measure(world, tmp_path, base + native)
+    for key in ("rows", "sessions", "session_ids", "first", "last", "tools", "doc_actions", "doc_sessions",
+                "other_door_calls"):
+        assert with_native[key] == without[key], key
+
+
 def test_the_entry_names_the_door_calls_of_other_tools(world, tmp_path):
     doc_only = [r for r in DOOR_ROWS if r[0] == "doc"]
     _, body = world.verb.render(

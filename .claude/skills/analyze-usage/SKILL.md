@@ -15,8 +15,8 @@ Read every codescout `usage.db` under `~/work`, run the fixed queries below, and
 
 Read this before you quote a number.
 
-- **Scope.** A row is one codescout MCP call. Native harness tools (Read, Grep, Bash, Agent, WebFetch) are not recorded, so a zero means "not recorded", never "none happened".
-- **Door rows.** `tool_name LIKE 'call:%'` is `codescout call`, `box` or `py`, not an MCP call. Leave it out of MCP totals and report it apart. Its `client_name` is `door`; MCP rows carry the client (`claude-code`, `codex-mcp-client`, …); `NULL` is a row from an older build.
+- **Scope.** A row is one codescout MCP call, or a door or native row (below). Native Grep, Bash, Agent and WebFetch are not recorded, so a zero means "not recorded", never "none happened".
+- **Door and native rows.** `tool_name LIKE 'call:%'` is `codescout call`, `box` or `py` (`client_name` `door`); `tool_name LIKE 'native:%'` is a native Read, Edit or Write that the `codescout box at` hook saw (`client_name` `native`). Neither is an MCP call: leave them out of MCP totals and report them apart. MCP rows carry the client (`claude-code`, `codex-mcp-client`, …); `NULL` is a row from an older build.
 - **`outcome`.** `success` means the tool answered, not that the command passed. `error` and `recoverable_error` are both failures of the call; count both, and report them apart (`recoverable_error` is the larger one).
 - **A failed command** has `command_exit != 0` or `command_timed_out = 1`. `NULL` means "not recorded", never "passed". `command_held = 1` means the danger gate held the command and ran nothing. A background start has no exit until its job ends while the server still runs.
 - **A warned answer** reads `success`. `completeness_cause` says why the tool warned: `no_server` (no language server for the language, permanent), `server_failed` (a server exists but gave nothing; a retry may help), `walk_incomplete` (the project walk missed part of the tree) or `search_cut` (the budget cut the search). References adds `index_cold` (the server gave no location at all), `lsp_sparse` (no use outside the definition file, yet the text scan finds the name elsewhere), `scan_incomplete` (that zero, with a text scan that did not cover the project) and `call_sites_exceed_refs` (more call sites than references). Call_graph adds `hops_unanalyzed` (it could not analyze a hop) and also writes `scan_incomplete` when its fallback source walk fell short; with both, `hops_unanalyzed` wins. Grep adds `glob_starved` (the glob admitted no file), `binary_only` (every admitted file was binary), `hidden_skipped` (hidden paths were not searched) and `gitignored` (`include_hidden` lifted the dotfile filter, gitignore still stands), and writes `walk_incomplete` for unreadable entries; with several clauses it records the first in that order. Tree writes `hidden_skipped` when it withheld hidden entries. Edit_code writes `rename_declaration_only` (a rename reached only the declaration file while other source files name the old identifier) and `removed_still_named` (a removal left source files naming the symbol). `NULL` means no warning, a tool that names no cause yet, or a row from before the column. Only `symbols`, `references`, `call_graph`, `grep`, `tree` and `edit_code` write it today.
@@ -40,13 +40,14 @@ Run each with `sqlite3 -column <db> "…"`. Skip a project whose A returns `tota
 
 **A. Overview**
 ```sql
-SELECT COALESCE(SUM(tool_name NOT LIKE 'call:%'),0) AS total_calls,
-       SUM(tool_name NOT LIKE 'call:%' AND outcome='error') AS errors,
-       SUM(tool_name NOT LIKE 'call:%' AND outcome='recoverable_error') AS recoverable,
-       MIN(CASE WHEN tool_name NOT LIKE 'call:%' THEN DATE(called_at) END) AS from_date,
-       MAX(CASE WHEN tool_name NOT LIKE 'call:%' THEN DATE(called_at) END) AS to_date,
-       COUNT(DISTINCT CASE WHEN tool_name NOT LIKE 'call:%' THEN session_id END) AS sessions,
-       COALESCE(SUM(tool_name LIKE 'call:%'),0) AS door_calls
+SELECT COALESCE(SUM(tool_name NOT LIKE 'call:%' AND tool_name NOT LIKE 'native:%'),0) AS total_calls,
+       SUM(tool_name NOT LIKE 'call:%' AND tool_name NOT LIKE 'native:%' AND outcome='error') AS errors,
+       SUM(tool_name NOT LIKE 'call:%' AND tool_name NOT LIKE 'native:%' AND outcome='recoverable_error') AS recoverable,
+       MIN(CASE WHEN tool_name NOT LIKE 'call:%' AND tool_name NOT LIKE 'native:%' THEN DATE(called_at) END) AS from_date,
+       MAX(CASE WHEN tool_name NOT LIKE 'call:%' AND tool_name NOT LIKE 'native:%' THEN DATE(called_at) END) AS to_date,
+       COUNT(DISTINCT CASE WHEN tool_name NOT LIKE 'call:%' AND tool_name NOT LIKE 'native:%' THEN session_id END) AS sessions,
+       COALESCE(SUM(tool_name LIKE 'call:%'),0) AS door_calls,
+       COALESCE(SUM(tool_name LIKE 'native:%'),0) AS native_calls
 FROM tool_calls;
 ```
 
@@ -57,14 +58,14 @@ SELECT tool_name, COUNT(*) AS calls,
        SUM(overflowed) AS overflows, ROUND(AVG(output_bytes)) AS avg_bytes,
        ROUND(AVG(latency_ms)) AS avg_ms, MAX(latency_ms) AS max_ms,
        SUM(latency_ms >= 10000) AS gt10s
-FROM tool_calls WHERE tool_name NOT LIKE 'call:%'
+FROM tool_calls WHERE tool_name NOT LIKE 'call:%' AND tool_name NOT LIKE 'native:%'
 GROUP BY tool_name ORDER BY calls DESC;
 ```
 
 **C. Errors** (top 15, grouped by cause when `err_family` is set)
 ```sql
 SELECT tool_name, COALESCE(err_family, error_msg) AS cause, outcome, COUNT(*) AS n
-FROM tool_calls WHERE outcome IN ('error','recoverable_error') AND tool_name NOT LIKE 'call:%'
+FROM tool_calls WHERE outcome IN ('error','recoverable_error') AND tool_name NOT LIKE 'call:%' AND tool_name NOT LIKE 'native:%'
 GROUP BY tool_name, cause, outcome ORDER BY n DESC LIMIT 15;
 ```
 
@@ -91,7 +92,7 @@ FROM tool_calls GROUP BY client_name ORDER BY calls DESC;
 SELECT session_id, COUNT(*) AS calls,
        SUM(outcome IN ('error','recoverable_error')) AS errors,
        GROUP_CONCAT(DISTINCT tool_name) AS tools
-FROM tool_calls WHERE session_id IS NOT NULL AND tool_name NOT LIKE 'call:%'
+FROM tool_calls WHERE session_id IS NOT NULL AND tool_name NOT LIKE 'call:%' AND tool_name NOT LIKE 'native:%'
 GROUP BY session_id ORDER BY calls DESC LIMIT 10;
 ```
 
@@ -120,7 +121,7 @@ For each issue that needs a fix, run `codescout box find "<words>"` first, and f
 
 ### 4. Drill down (when warranted)
 
-Drill into a session from F when it has more than 50 calls, an error rate above 10%, or many overflows. Use the `claude-traces` skill for the session's full tool sequence, cost and stop reasons: usage.db alone cannot show native tools. A `max_tokens` stop is a context overflow; flag it.
+Drill into a session from F when it has more than 50 calls, an error rate above 10%, or many overflows. Use the `claude-traces` skill for the session's full tool sequence, cost and stop reasons: usage.db alone does not show the native tool sequence. A `max_tokens` stop is a context overflow; flag it.
 
 ## Clear Mode
 
@@ -151,4 +152,4 @@ One line per project with the calls removed, then the total.
 - Using `find .`: the working directory does not hold every project. Use `~/work`.
 - Counting `outcome='error'` alone, or counting `call:` rows as MCP calls.
 - Reading `success` on `run_command` as "the command passed".
-- Trusting a native-tool count from usage.db: it records none.
+- Trusting a native-tool count from usage.db: it holds only the native Read, Edit and Write that the `codescout box at` hook saw.

@@ -41,6 +41,8 @@ MIXED = [
     ("call:read_file", "2026-11-20 11:00:00", "error", "s3"),
     ("call:box", "2026-11-20 12:00:00", "error", "s4"),
     ("call:py", "2026-11-20 13:00:00", "success", "s5"),
+    ("native:Read", "2026-11-21 10:00:00", "success", "native-6"),
+    ("native:Edit", "2026-11-21 11:00:00", "success", "native-7"),
 ]
 
 
@@ -57,6 +59,7 @@ def test_the_overview_counts_mcp_calls_and_reports_every_door_row_apart(tmp_path
         "to_date": "2026-11-18",
         "sessions": 1,
         "door_calls": 5,
+        "native_calls": 2,
     }
 
 

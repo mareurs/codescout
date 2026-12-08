@@ -168,7 +168,8 @@ def load(db: Path, no_alias: bool):
     cur = conn.cursor()
     cur.execute("BEGIN DEFERRED")
     # Frozen cutoff: everything below describes rows <= max_id at this instant. `call:<tool>` rows
-    # (`codescout call`, the door) are not MCP sessions: all three queries leave them out, so the
+    # (`codescout call`, the door) and `native:<Tool>` rows (`codescout box at`) are not MCP
+    # sessions: all three queries leave them out, so the
     # rows, the span and the calibration count describe the same population.
     max_id = cur.execute("SELECT MAX(id) FROM tool_calls").fetchone()[0]
     cols = {r[1] for r in cur.execute("PRAGMA table_info(tool_calls)")}
@@ -180,7 +181,7 @@ def load(db: Path, no_alias: bool):
     rows = cur.execute(
         "SELECT id, tool_name, called_at, latency_ms, outcome, overflowed, "
         f"       session_id, project_root, input_json, output_json, {handle_cols} "
-        "FROM tool_calls WHERE id <= ? AND tool_name NOT LIKE 'call:%' ORDER BY session_id, called_at, id",
+        "FROM tool_calls WHERE id <= ? AND tool_name NOT LIKE 'call:%' AND tool_name NOT LIKE 'native:%' ORDER BY session_id, called_at, id",
         (max_id,),
     ).fetchall()
     out = []
@@ -190,13 +191,13 @@ def load(db: Path, no_alias: bool):
         out.append(d)
     span = cur.execute(
         "SELECT MIN(called_at), MAX(called_at) FROM tool_calls "
-        "WHERE id <= ? AND tool_name NOT LIKE 'call:%'", (max_id,)
+        "WHERE id <= ? AND tool_name NOT LIKE 'call:%' AND tool_name NOT LIKE 'native:%'", (max_id,)
     ).fetchone()
     # Calibration: the aggregate projection above must agree with direct SQL.
     direct = cur.execute(
         "SELECT COUNT(*), SUM(overflowed), SUM(outcome!='success'), "
         "       COUNT(input_json), COUNT(output_json) "
-        "FROM tool_calls WHERE id <= ? AND tool_name NOT LIKE 'call:%'", (max_id,)
+        "FROM tool_calls WHERE id <= ? AND tool_name NOT LIKE 'call:%' AND tool_name NOT LIKE 'native:%'", (max_id,)
     ).fetchone()
     conn.rollback()
     conn.close()
