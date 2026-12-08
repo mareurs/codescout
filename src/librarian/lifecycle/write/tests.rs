@@ -220,6 +220,41 @@ fn an_edit_cannot_remove_a_required_field_that_the_entry_holds() {
     change_fields(&lacking, &schema, &edits(&[("severity", None)])).unwrap();
 }
 
+// A required field belongs to the type of the entry's kind: in a ledger of two types, `severity` of
+// `bug` is asked of a bug and of no task.
+// mutation: `new_entry` or `apply_fields` reads `required_fields`, the union of every type.
+#[test]
+fn a_required_field_of_one_type_binds_no_kind_of_another() {
+    let schema = parse_schema(&fm("title: R\nlifetime: ledger\ntypes: [bug, task]\n")).unwrap();
+    let add = |new: &NewEntry<'_>| new_entry(&schema, DIR, None, new, d("2026-11-14"), ACTOR);
+    let delete = edits(&[("severity", None)]);
+
+    add(&input("task", "A task")).unwrap();
+    add(&input("residual", "A residual")).unwrap();
+    let refused = add(&input("bug", "No severity")).unwrap_err();
+    assert!(
+        matches!(
+            invalid(&refused).as_slice(),
+            [EntryProblem::FieldRequired { field, .. }] if field == "severity"
+        ),
+        "{refused:?}"
+    );
+
+    let mut bug = input("bug", "A bug");
+    bug.fields.insert("severity".into(), json!("high"));
+    let bug = add(&bug).unwrap().text;
+    assert_eq!(
+        change_fields(&bug, &schema, &delete).unwrap_err(),
+        [WriteProblem::FieldKept("severity".into())]
+    );
+
+    let mut task = input("task", "A task with a severity");
+    task.fields.insert("severity".into(), json!("low"));
+    let task = add(&task).unwrap().text;
+    let kept = change_fields(&task, &schema, &delete).unwrap();
+    assert!(!meta(&kept).fields.contains_key("severity"), "{kept}");
+}
+
 // `required` is a boolean; any other value is a readme error that names the field.
 // mutation: `required: maybe` reads as false.
 #[test]

@@ -203,7 +203,8 @@ pub struct CollectionSchema {
     pub initial_status: String,
     pub key_style: KeyStyle,
     pub fields: BTreeMap<String, FieldType>,
-    /// The declared fields that carry `required: true`: a new entry must set each of them.
+    /// The declared fields that carry `required: true`, of every kind together. What one entry must
+    /// set is [`CollectionSchema::required_for`] its kind.
     pub required_fields: BTreeSet<String>,
     pub owner: Option<String>,
     pub exit_when: Option<String>,
@@ -256,6 +257,8 @@ pub struct CollectionSchema {
     pub kind_statuses: BTreeMap<String, BTreeSet<String>>,
     /// Entry kind to the initial status of the type that holds it; empty when `types` is.
     pub kind_initial: BTreeMap<String, String>,
+    /// Entry kind to the required fields of the type that holds it; empty when `types` is.
+    pub kind_required: BTreeMap<String, BTreeSet<String>>,
     /// Natural verb to the status it sets; empty when `types` is.
     pub verbs: BTreeMap<String, String>,
 }
@@ -278,6 +281,14 @@ impl CollectionSchema {
     /// `initial_status`.
     pub fn initial_for(&self, kind: &str) -> &str {
         self.kind_initial.get(kind).unwrap_or(&self.initial_status)
+    }
+
+    /// The fields an entry of `kind` must set: those the type that holds the kind requires, else
+    /// `required_fields`.
+    pub fn required_for(&self, kind: &str) -> &BTreeSet<String> {
+        self.kind_required
+            .get(kind)
+            .unwrap_or(&self.required_fields)
     }
 
     /// The kinds whose entries may hold anchors: `anchored_kinds` when the readme lists any, else
@@ -1288,6 +1299,7 @@ pub fn parse_schema(fm: &Frontmatter) -> Result<CollectionSchema, Vec<SchemaErro
             types: facts.names,
             kind_statuses: facts.kind_statuses,
             kind_initial: facts.kind_initial,
+            kind_required: facts.kind_required,
             verbs: facts.verbs,
         }),
         _ => Err(errs),
@@ -2451,6 +2463,27 @@ mod tests {
     }
 
     #[test]
+    fn a_required_field_belongs_to_the_kinds_of_its_type() {
+        let s = parse_schema(&fm("title: R\nlifetime: ledger\ntypes: [bug, task]\n")).unwrap();
+        for kind in ["bug", "friction"] {
+            assert!(s.required_for(kind).contains("severity"), "{kind}");
+        }
+        for kind in ["task", "residual", "todo"] {
+            assert!(s.required_for(kind).is_empty(), "{kind}");
+            assert!(s.kind_required.contains_key(kind), "{kind}");
+        }
+        // The union stays, for a view of the whole collection.
+        assert!(s.required_fields.contains("severity"));
+    }
+
+    #[test]
+    fn a_legacy_readme_requires_its_fields_of_every_kind() {
+        let s = parse_schema(&fm(&LEDGER.replace("high]}", "high], required: true}"))).unwrap();
+        assert!(s.kind_required.is_empty());
+        assert!(s.required_for("friction").contains("severity"));
+    }
+
+    #[test]
     fn a_legacy_readme_has_no_types_and_empty_per_kind_facts() {
         for text in [
             LEDGER.to_string(),
@@ -2461,6 +2494,7 @@ mod tests {
                 s.types.is_empty()
                     && s.kind_statuses.is_empty()
                     && s.kind_initial.is_empty()
+                    && s.kind_required.is_empty()
                     && s.verbs.is_empty()
             );
             assert_eq!(s.initial_for("friction"), "open");
@@ -2487,6 +2521,7 @@ mod tests {
                 s.types.is_empty()
                     && s.kind_statuses.is_empty()
                     && s.kind_initial.is_empty()
+                    && s.kind_required.is_empty()
                     && s.verbs.is_empty(),
                 "{}",
                 t.name

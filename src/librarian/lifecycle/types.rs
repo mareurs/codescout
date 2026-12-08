@@ -77,6 +77,8 @@ pub(crate) struct TypeFacts {
     pub(crate) kind_statuses: BTreeMap<String, BTreeSet<String>>,
     /// Entry kind to the initial status of its type.
     pub(crate) kind_initial: BTreeMap<String, String>,
+    /// Entry kind to the fields its type requires.
+    pub(crate) kind_required: BTreeMap<String, BTreeSet<String>>,
     /// Natural verb to the status it sets.
     pub(crate) verbs: BTreeMap<String, String>,
 }
@@ -156,11 +158,21 @@ fn merge(defs: &[&TypeDef]) -> Result<(BTreeMap<String, Value>, TypeFacts), Vec<
             .map(|m| m.keys().cloned().collect())
             .unwrap_or_default();
         let initial = def.keys.get(KEY_INITIAL_STATUS).and_then(Value::as_str);
+        let required: BTreeSet<String> = def
+            .keys
+            .get(KEY_FIELDS)
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter(|(_, spec)| spec.get("required") == Some(&Value::Bool(true)))
+            .map(|(name, _)| name.clone())
+            .collect();
         for kind in words(def.keys.get(KEY_ENTRY_KINDS)) {
             if let Some(first) = owners.insert(("kind", kind.clone()), def.name.clone()) {
                 clash("kind", &kind, &first);
             }
             facts.kind_statuses.insert(kind.clone(), statuses.clone());
+            facts.kind_required.insert(kind.clone(), required.clone());
             if let Some(initial) = initial {
                 facts.kind_initial.insert(kind, initial.to_string());
             }

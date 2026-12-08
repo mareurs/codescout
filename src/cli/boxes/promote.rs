@@ -642,9 +642,11 @@ struct TargetPlan {
     notes: Vec<String>,
 }
 
-/// Resolve the destination's field flags and validate them before preparing either checkout.
+/// Resolve the destination's field flags and validate them before preparing either checkout. `kind`
+/// is the kind of the new entry; `None` (not settled) asks the fields required of any kind.
 fn target_fields(
     schema: &CollectionSchema,
+    kind: Option<&str>,
     flags: &[String],
     notes: &mut Vec<String>,
 ) -> Result<Option<Value>, Refusal> {
@@ -666,7 +668,7 @@ fn target_fields(
         i += used;
     }
     let fields = fields.into_iter().collect::<BTreeMap<_, _>>();
-    let problems = missing_required_entry_fields(schema, &fields)
+    let problems = missing_required_entry_fields(schema, kind.unwrap_or_default(), &fields)
         .into_iter()
         .chain(validate_entry_fields(schema, &fields))
         .map(|problem| problem.to_string())
@@ -705,17 +707,18 @@ fn target_planned(
     };
     let schema = target.schema();
     let mut notes = Vec::new();
-    let fields = target_fields(schema, &args.field_flags, &mut notes)?;
     let kind = match (args.kind.as_deref(), schema.entry_kinds.as_slice()) {
-        (Some(kind), _) => kind,
-        (None, [only]) => only.as_str(),
-        (None, _) => {
-            return Ok(TargetPlan {
-                fields,
-                notes,
-                ..TargetPlan::default()
-            })
-        }
+        (Some(kind), _) => Some(kind),
+        (None, [only]) => Some(only.as_str()),
+        (None, _) => None,
+    };
+    let fields = target_fields(schema, kind, &args.field_flags, &mut notes)?;
+    let Some(kind) = kind else {
+        return Ok(TargetPlan {
+            fields,
+            notes,
+            ..TargetPlan::default()
+        });
     };
     let planned =
         moved_files_as_planned(root, parent_of(&source.rel), files, schema.files.get(kind));

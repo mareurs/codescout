@@ -375,13 +375,15 @@ pub(crate) fn validate_entry_fields(
     probs
 }
 
-/// The required fields missing from the input for a new entry.
+/// The fields required of `kind` ([`CollectionSchema::required_for`]) that are missing from the
+/// input for a new entry.
 pub(crate) fn missing_required_entry_fields(
     schema: &CollectionSchema,
+    kind: &str,
     fields: &BTreeMap<String, Value>,
 ) -> Vec<EntryProblem> {
     schema
-        .required_fields
+        .required_for(kind)
         .iter()
         .filter(|name| fields.get(*name).is_none_or(Value::is_null))
         .filter_map(|name| {

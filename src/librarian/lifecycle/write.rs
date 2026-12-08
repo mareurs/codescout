@@ -549,6 +549,8 @@ fn apply_fields(
     schema: &CollectionSchema,
     edits: &BTreeMap<String, Option<Value>>,
 ) -> Result<(), Vec<WriteProblem>> {
+    let kind = fm.extra.get("entry_kind").and_then(Value::as_str);
+    let required = schema.required_for(kind.unwrap_or_default());
     let problems: Vec<WriteProblem> = edits
         .iter()
         .filter_map(|(name, edit)| {
@@ -560,7 +562,7 @@ fn apply_fields(
                 return Some(WriteProblem::FieldReserved(name.clone()));
             }
             let held = fm.extra.get(name).is_some_and(|value| !value.is_null());
-            if deleting && held && schema.required_fields.contains(name) {
+            if deleting && held && required.contains(name) {
                 return Some(WriteProblem::FieldKept(name.clone()));
             }
             let known = if deleting {
@@ -899,8 +901,8 @@ pub fn render_entry(
     })
 }
 
-/// Render a new entry file, dated today. See [`render_entry`]. A field the readme declares
-/// `required: true` must be set (and not null) here. A later write does not ask an entry that
+/// Render a new entry file, dated today. See [`render_entry`]. A field required of the entry's kind
+/// ([`CollectionSchema::required_for`]) must be set (and not null) here. A later write does not ask an entry that
 /// lacks it, and does not remove it from an entry that holds it ([`WriteProblem::FieldKept`]).
 pub fn new_entry(
     schema: &CollectionSchema,
@@ -910,7 +912,7 @@ pub fn new_entry(
     today: NaiveDate,
     actor: &str,
 ) -> Result<EntryFile, Vec<WriteProblem>> {
-    let missing = missing_required_entry_fields(schema, &input.fields);
+    let missing = missing_required_entry_fields(schema, input.entry_kind, &input.fields);
     if !missing.is_empty() {
         return Err(vec![WriteProblem::Invalid(missing)]);
     }
