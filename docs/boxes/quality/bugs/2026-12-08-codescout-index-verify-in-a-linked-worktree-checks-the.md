@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: open
+status: landed
 title: codescout index --verify in a linked worktree checks the worktree's own project id, so it reports every indexed file missing
 anchors:
 - src/tools/semantic/index.rs#IndexVerify sha256:0ee4f527586439b96f20d5c388ce239468f3de6db9e808b6eebe4e2994748a94
@@ -9,6 +9,8 @@ entry_kind: bug
 log:
 - '2026-12-08 open created codescout:0e605d6d-986a-4cca-a9c9-899cdfc9a34c'
 - '2026-12-08 edited:title codescout:0e605d6d-986a-4cca-a9c9-899cdfc9a34c'
+- '2026-12-08 open -> landed codescout:0e605d6d-986a-4cca-a9c9-899cdfc9a34c'
+- '2026-12-08 landed confirmed codescout:0e605d6d-986a-4cca-a9c9-899cdfc9a34c'
 severity: med
 status_since: 2026-12-08
 ---
@@ -33,3 +35,8 @@ In any linked worktree of an indexed project: `codescout index --verify`. Compar
 In a linked worktree, `verify` compares the walk with what the search reads: main's chunks minus the excluded paths, plus the delta (`worktree_main_share` in src/tools/semantic/index.rs, `MainShare` in src/retrieval/sync.rs). The state and the excluded paths come from the search's own functions. The answer names the delta id and `main_project_id`.
 
 **Tests added:** six `verify_*` tests in src/tools/semantic/worktree_store_tests.rs.
+
+## Fix provenance
+
+- **SHA:** `56cb8f65c76d6836895e0339cd5d0b327703bdc8` (`experiments`)
+- **patch-id:** `f08096537cef93a9042b1ed299c88247bd99cfaa`
