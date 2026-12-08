@@ -4,8 +4,6 @@ use std::path::PathBuf;
 
 use clap::Args;
 
-use crate::tools::Tool;
-
 /// Arguments of `codescout onboard`.
 #[derive(Debug, Args)]
 pub struct OnboardArgs {
@@ -29,7 +27,8 @@ pub async fn run(args: OnboardArgs) -> anyhow::Result<()> {
         None => serde_json::json!({}),
     };
     let ctx = crate::cli::tool_ctx::server_tool_ctx(&root).await?;
-    for block in crate::tools::Onboarding.call_content(input, &ctx).await? {
+    let (blocks, _) = crate::tools::Onboarding.answer_blocks(input, &ctx).await?;
+    for block in blocks {
         if let Some(text) = block.as_text() {
             println!("{}", text.text);
         }

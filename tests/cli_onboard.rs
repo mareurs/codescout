@@ -50,7 +50,10 @@ fn stdout(out: &Output) -> String {
         out.status.code(),
         String::from_utf8_lossy(&out.stderr)
     );
-    String::from_utf8_lossy(&out.stdout).into_owned()
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    // The answer blocks only: the engines' guide blocks are an MCP-session affair.
+    assert!(!text.contains("auto-injected get_guide"), "{text}");
+    text
 }
 
 /// Every file under `.codescout/` with its bytes.
@@ -93,7 +96,14 @@ fn cli_onboard_on_an_onboarded_project_prints_one_status_line() {
     stdout(&onboard(dir.path(), home.path(), &[]));
     let before = listing(dir.path());
     let text = stdout(&onboard(dir.path(), home.path(), &[]));
-    assert!(text.contains("Already onboarded."), "{text}");
+    // The status line, then the repo-name line, and nothing else.
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines[0].starts_with("Already onboarded."), "{text}");
+    assert!(
+        lines[1].contains("repo_name") || lines[1].contains("repo name"),
+        "{text}"
+    );
     assert_eq!(before, listing(dir.path()), "a second onboard wrote files");
 }
 

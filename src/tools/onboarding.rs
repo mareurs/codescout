@@ -386,8 +386,42 @@ impl Tool for Onboarding {
         input: Value,
         ctx: &ToolContext,
     ) -> anyhow::Result<Vec<rmcp::model::Content>> {
-        // Captured BEFORE `self.call` consumes `input`, as in the trait's default.
+        // Captured BEFORE `answer_blocks` consumes `input`, as in the trait's default.
         let selector = self.selector_key(&input);
+        let (mut out, val) = self.answer_blocks(input, ctx).await?;
+        let mut emitted = ctx.guide_hints_emitted.lock();
+        let post = crate::engines::coordinator::PostCtx {
+            selector: selector.as_deref(),
+            value: &val,
+            content_topic: self.relevant_guide_topic(&val),
+            overflowing: false,
+            anchored_path: None,
+            anchored: &[],
+            doc_drift: None,
+            doc_unanchored: None,
+        };
+        let crate::engines::coordinator::Emission {
+            blocks, deliveries, ..
+        } = crate::engines::coordinator::run_post(&post, &mut emitted);
+        crate::usage::deliveries::record(deliveries);
+        out.extend(blocks);
+        Ok(out)
+    }
+
+    fn format_compact(&self, result: &Value) -> Option<String> {
+        Some(format_onboarding(result))
+    }
+}
+
+impl Onboarding {
+    /// The answer blocks of one call (the status or the instructions, the repo-name block, the
+    /// workspace prompt text) and the value they render, without the guide blocks the engines
+    /// append. `codescout onboard` prints these; `call_content` adds the guide blocks.
+    pub(crate) async fn answer_blocks(
+        &self,
+        input: Value,
+        ctx: &ToolContext,
+    ) -> anyhow::Result<(Vec<rmcp::model::Content>, Value)> {
         let notice = super::core::types::config_load_notice(ctx).await;
         let result: anyhow::Result<(Vec<rmcp::model::Content>, Value)> = async {
             let val = self.call(input, ctx).await?;
@@ -568,32 +602,12 @@ impl Tool for Onboarding {
                 if let Some(n) = &notice {
                     super::core::types::attach_workspace_notice_to_content(&mut out, n);
                 }
-                let mut emitted = ctx.guide_hints_emitted.lock();
-                let post = crate::engines::coordinator::PostCtx {
-                    selector: selector.as_deref(),
-                    value: &val,
-                    content_topic: self.relevant_guide_topic(&val),
-                    overflowing: false,
-                    anchored_path: None,
-                    anchored: &[],
-                    doc_drift: None,
-                    doc_unanchored: None,
-                };
-                let crate::engines::coordinator::Emission {
-                    blocks, deliveries, ..
-                } = crate::engines::coordinator::run_post(&post, &mut emitted);
-                crate::usage::deliveries::record(deliveries);
-                out.extend(blocks);
-                Ok(out)
+                Ok((out, val))
             }
             Err(e) => Err(super::core::types::attach_workspace_notice_to_error(
                 e, notice,
             )),
         }
-    }
-
-    fn format_compact(&self, result: &Value) -> Option<String> {
-        Some(format_onboarding(result))
     }
 }
 
