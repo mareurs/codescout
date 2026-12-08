@@ -1428,7 +1428,14 @@ mod tests {
             emit_anchored_entries(&c, &mut ledger),
             Emitted::Declined
         ));
-        let e = crate::engines::coordinator::run_post(&c, &mut ledger);
+        // `run_post` skips every path engine, so the declined path runs through them directly.
+        let e = crate::engines::coordinator::run_post_in(
+            crate::engines::ENGINES
+                .iter()
+                .filter(|e| e.key == crate::engines::RetrievalKey::Path),
+            &c,
+            &mut ledger,
+        );
         assert!(e.deliveries.is_empty(), "{} deliveries", e.deliveries.len());
         assert!(e.blocks.is_empty());
     }

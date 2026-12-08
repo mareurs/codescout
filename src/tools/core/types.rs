@@ -1974,6 +1974,9 @@ pub trait Tool: Send + Sync {
                         facts,
                         &mut emitted,
                     );
+                    // The path engines never set a hint: `blocks` and `deliveries` are all this
+                    // call takes from them, so a hint one sets later must not be dropped silently.
+                    debug_assert!(path.hint.is_none(), "a path engine set a hint");
                     blocks.extend(path.blocks);
                     deliveries.extend(path.deliveries);
                 }
@@ -1994,6 +1997,8 @@ pub trait Tool: Send + Sync {
                 .await
                 {
                     Ok(path) => {
+                        // As in the anonymous branch above: a path engine's hint is never kept.
+                        debug_assert!(path.hint.is_none(), "a path engine set a hint");
                         blocks.extend(path.blocks);
                         deliveries.extend(path.deliveries);
                     }

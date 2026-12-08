@@ -9599,6 +9599,70 @@ fn a_root_view_sweeps_a_dead_sessions_old_records_before_it_is_built() {
     );
 }
 
+// mutation: handle `at` in `run` after `pending::sweep` (or after `skeleton::ensure`) instead of
+// before it: the aged record of the dead session is then committed by the `at` call, so `HEAD` moves
+// and the record file is gone. Run in a hook after every native call, `at` must never commit, make
+// or print anything of the box tree it is not asked about.
+#[test]
+fn at_runs_before_the_sweep_and_the_skeleton_and_leaves_the_repository_untouched() {
+    let fx = fixture();
+    opt_in(&fx);
+    committing_box_as(&fx, "batched");
+    let record = batched_entry_by(&fx, "s-dead");
+    age(&record);
+    std::fs::create_dir_all(fx.root.join("src")).unwrap();
+    std::fs::write(fx.root.join("src/a.rs"), "fn a() {}\n").unwrap();
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let log = git(&fx.root, &["log", "--oneline", "--all"]);
+    let status = git(
+        &fx.root,
+        &["status", "--porcelain", "--untracked-files=all"],
+    );
+    assert!(
+        status.contains("docs/boxes/l/l/"),
+        "the batched entry waits uncommitted, so a sweep would have work: {status}"
+    );
+    let skeleton = fx.root.join(".codescout/harness.md");
+    assert!(!skeleton.exists(), "no skeleton before the call");
+
+    let file = fx.root.join("src/a.rs");
+    let out = boxed(
+        &fx,
+        &[
+            "--json",
+            "at",
+            file.to_str().unwrap(),
+            "--kind",
+            "read",
+            "--tool",
+            "Read",
+            "--principal",
+            "p",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    serde_json::from_str::<serde_json::Value>(&text(&out.stdout))
+        .unwrap_or_else(|e| panic!("stdout is the verb's JSON ({e}): {}", text(&out.stdout)));
+
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+    assert_eq!(git(&fx.root, &["log", "--oneline", "--all"]), log);
+    assert_eq!(
+        git(
+            &fx.root,
+            &["status", "--porcelain", "--untracked-files=all"]
+        ),
+        status,
+        "the working tree and the index are as they were"
+    );
+    assert!(record.exists(), "the dead session's record was not swept");
+    assert!(!skeleton.exists(), "no skeleton was made");
+    assert!(
+        !text(&out.stderr).contains("sweep:"),
+        "no sweep line: {}",
+        text(&out.stderr)
+    );
+}
+
 // mutation: print the sweep lines on stdout for every call; `l list --json` is then not JSON.
 #[test]
 fn a_call_that_is_not_a_view_gets_its_sweep_lines_on_stderr_only() {
