@@ -72,15 +72,12 @@ Type file format (frontmatter only): `name`, `version`, `verbs` (map), then the 
 
 | file | entry_kinds | statuses (class) | initial | other keys | verbs |
 |---|---|---|---|---|---|
-| `bug.md` | bug | open, taken, investigating, zombie, landed: open; fixed, mitigated, wontfix, superseded: terminal | open | `fields` exactly as `src/cli/boxes/templates/issues/readme.md` (severity enum high/med/low required; claimed_by, unverified, no_fix_commit, last_observed scalar; related list); `hints: {landed: verify, zombie: reproduce first}` | take: taken, fix: fixed, mitigate: mitigated, wontfix: wontfix |
-| `task.md` | task, residual, todo | open, taken: open; blocked: blocked; done, dropped, superseded: terminal | open | — | take: taken, done: done, drop: dropped |
+| `bug.md` | bug, friction | open, taken, investigating, zombie, landed: open; fixed, mitigated, wontfix, superseded: terminal | open | `fields` exactly as `src/cli/boxes/templates/issues/readme.md` (severity enum high/med/low required; claimed_by, unverified, no_fix_commit, last_observed scalar; related list); `hints: {landed: verify, zombie: reproduce first}`; `anchored_kinds: [bug, friction]` | take: taken, fix: fixed, mitigate: mitigated, wontfix: wontfix |
+| `task.md` | task, residual, todo | open, taken: open; blocked: blocked; done, dropped, superseded: terminal | open | — | take: taken, block: blocked, done: done, drop: dropped |
 | `decision.md` | decision | proposed: deferred; accepted: open; adopted, superseded, dropped: terminal | accepted | `fields: {confidence: {type: enum, values: [high, med, low]}, source: {type: scalar}}` (not required); `anchored_kinds: [decision]`, `judged_kinds: [decision]` | accept: accepted, adopt: adopted, drop: dropped |
-| `law.md` | law, gotcha | new: open; in-force: deferred; superseded, dropped: terminal | new | `entry_cap: 8192`; `anchored_kinds`, `judged_kinds`, `memory_kinds`: [law, gotcha] | drop: dropped |
+| `law.md` | law, gotcha | new: open; in-force: deferred; superseded, dropped: terminal | new | `entry_cap: 8192`; `anchored_kinds`, `judged_kinds`, `memory_kinds`: [law, gotcha] | enforce: in-force, drop: dropped |
 
-- [ ] **Step 0: Record the baseline of `box check` before any change of this plan**
-
-Run (installed binary, base commit): `codescout box check --json > /home/marius/.cache/cc-tmp/box-v2-check-before.json`
-Expected: a JSON document. Task 7 compares against it.
+`block` and `enforce` target a status that needs `revisit_by`: no date is invented. The existing refusal names `revisit_by`, and the caller passes it in the JSON of the same call.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -172,7 +169,7 @@ Merge rules of `expand_types` for `types: [a, b, ...]` (and `type: a` as a list 
 fn a_readme_that_names_a_type_parses_to_the_types_schema() {
     let s = parse_schema(&fm("title: Bugs\nlifetime: ledger\ntype: bug\ncommit: new-entries\n")).unwrap();
     assert_eq!(s.types, ["bug"]);
-    assert_eq!(s.entry_kinds, ["bug"]);
+    assert_eq!(s.entry_kinds, ["bug", "friction"]);
     assert_eq!(s.initial_status, "open");
     assert!(s.required_fields.contains("severity"));
     assert_eq!(s.verbs.get("fix").map(String::as_str), Some("fixed"));
@@ -315,6 +312,38 @@ Expected: PASS.
 
 - [ ] **Step 5: Commit** (pathspec: every file listed above).
 
+#### Task 3, part B: the type supplies the kind, and a typed readme is never given type keys
+
+**Also modify:** `src/librarian/lifecycle/schema.rs`; the sites that pick the kind of an entry that names none (`src/cli/boxes/write.rs` near line 1201, `src/cli/boxes/promote.rs` near line 645, `src/memory/intent/boxes.rs` near line 253, and any such site in `src/librarian/tools/create_lifecycle.rs`); `src/cli/boxes/write.rs` memory setup (the function that adds `memory` to `entry_kinds`, near line 940).
+
+**Produces:** `impl CollectionSchema { pub fn default_kind(&self) -> Option<&str> }`: the first of `entry_kinds` when `types` has exactly one name; else the only kind when `entry_kinds` has exactly one; else `None`. Every site above asks it, so a refusal for a missing kind stays as it is when it returns `None`.
+
+Memory setup edits a readme's type keys. For a typed collection (`types` not empty) it returns no change, so an `add` of a kind the types do not declare takes today's refusal for an undeclared kind and the readme stays byte-identical.
+
+Tests (same TDD steps):
+
+```rust
+#[test]
+fn an_add_that_names_no_kind_takes_the_first_kind_of_a_one_type_collection() {
+    // box of `type: task`: `add --title T` files kind "task".
+    assert_eq!(added_kind_without_flag("type: task"), "task");
+}
+
+#[test]
+fn a_collection_of_two_types_still_asks_for_the_kind() {
+    assert_eq!(schema_of("types: [task, decision]").default_kind(), None);
+}
+
+#[test]
+fn a_memory_add_never_writes_type_keys_into_a_typed_readme() {
+    // `add --kind memory` on `type: task`: refused, and the readme bytes are unchanged.
+}
+```
+
+The third test gets its assertions from the fixtures of the existing memory-setup tests in `src/cli/boxes/write.rs`: the call is refused, and the readme read before equals the readme read after.
+
+A legacy readme with several kinds and no `types` is unchanged by `default_kind`.
+
 ### Task 4: Natural verbs
 
 **Files:**
@@ -390,7 +419,9 @@ Expected: PASS.
 
 **Interfaces:**
 - Consumes: `CollectionSchema::{types, verbs}`; `core::CORE` names.
-- Produces (card text, one line after the `kinds:` line, only when `types` is not empty): `type: bug (verbs: fix, mitigate, take, wontfix)`; for two types `types: task, decision (verbs: accept, adopt, done, drop, take)`. Card JSON: keys `types` (array) and `type_verbs` (object verb -> status), present only for a typed collection (additive).
+- Produces (card text, one line after the `kinds:` line, only when `types` is not empty): `type: bug (verbs: fix, mitigate, take, wontfix)`; for two types `types: task, decision (verbs: accept, adopt, block, done, drop, take)`. Card JSON: keys `types` (array) and `type_verbs` (object verb -> status), present only for a typed collection (additive).
+- A collection script whose name is a natural verb of the collection's types is listed under `shadowed scripts, never run`, as a script with a core name is today, and is not listed under `own verbs`. Test: a `type: bug` repository with `scripts/fix.py` shows `shadowed scripts, never run: fix`.
+- A `type: bug` collection: `add` without `severity` is refused naming `severity` and its values `high`, `med`, `low` (the existing required-field refusal; pin it with a test).
 - Refusal of an unknown verb: `box <address> has no verb "<verb>"; its verbs: <own or none>; verbs of its type: <natural or none>; core verbs: add, check, close, decisions, edit, end, find, help, list, now, promote, reaffirm, show, supersede, timeline`.
 
 - [ ] **Step 1: Write the failing tests**
@@ -490,8 +521,6 @@ Run: same command. Expected: PASS.
 - Modify: the source of the `box` guide topic (find it: `grep -rn "box new" src/prompts src/tools/guide.rs src/cli/boxes/core.rs` and the `help` text of `new` in `src/cli/boxes/new.rs` `NEW_USAGE`), `docs/superpowers/specs/2026-12-08-box-v2-types-and-roles-design.md` (`**Status:**` line: `Phase 1 built; phases 2-5 open.`)
 - Test: the prompt-surface tests that pin guide text (run the full suite)
 
-- [ ] **Step 1: Check that the baseline of Task 1 Step 0 exists** (`/home/marius/.cache/cc-tmp/box-v2-check-before.json`); without it, build the base commit in a worktree and record it there.
-
 - [ ] **Step 2: Update the guide and `NEW_USAGE` text**
 
 State, current situation only: a readme may name `type: <name>` (or `types: [..]`) in place of its type keys; the four core types and their natural verbs; `box new issues|adr|laws|residuals <box>/<collection>` makes a typed collection.
@@ -501,10 +530,12 @@ State, current situation only: a readme may name `type: <name>` (or `types: [..]
 Run: `./scripts/gate.sh`
 Expected: every stage passes.
 
-- [ ] **Step 4: Compare `box check` over the repository with the baseline**
+- [ ] **Step 4: Compare `box check` of the base binary and the new binary over this same tree** (Review Focus 1)
 
-Run: build and install with `./scripts/rb.sh`, then `codescout box check --json > /home/marius/.cache/cc-tmp/box-v2-check-after.json` and `diff <(jq -S . /home/marius/.cache/cc-tmp/box-v2-check-before.json) <(jq -S . /home/marius/.cache/cc-tmp/box-v2-check-after.json)`
-Expected: no finding added (Review Focus 1). A changed timestamp or count of new entries filed meanwhile is not a finding.
+Do NOT run `./scripts/rb.sh`: it would install an unmerged binary for every session on this machine. Build with `scripts/with-slot.sh cargo build --no-default-features` and run both binaries from the root of this worktree:
+
+`<base binary> box check --json | jq -S . > before.json` and `<new binary> box check --json | jq -S . > after.json`, then `diff before.json after.json`. The base binary path is given in the dispatch.
+Expected: no finding added.
 
 - [ ] **Step 5: Commit** (pathspec: the guide file(s), `src/cli/boxes/new.rs`, the spec).
 
