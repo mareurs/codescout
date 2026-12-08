@@ -521,6 +521,8 @@ Run: same command. Expected: PASS.
 - Modify: the source of the `box` guide topic (find it: `grep -rn "box new" src/prompts src/tools/guide.rs src/cli/boxes/core.rs` and the `help` text of `new` in `src/cli/boxes/new.rs` `NEW_USAGE`), `docs/superpowers/specs/2026-12-08-box-v2-types-and-roles-design.md` (`**Status:**` line: `Phase 1 built; phases 2-5 open.`)
 - Test: the prompt-surface tests that pin guide text (run the full suite)
 
+- [ ] **Also:** in the spec's core-type table, make the natural verbs of `decision` read `accept, adopt, drop` and of `law` read `enforce, drop` (`supersede` and `reaffirm` are core verbs, kept by every type).
+
 - [ ] **Step 2: Update the guide and `NEW_USAGE` text**
 
 State, current situation only: a readme may name `type: <name>` (or `types: [..]`) in place of its type keys; the four core types and their natural verbs; `box new issues|adr|laws|residuals <box>/<collection>` makes a typed collection.
