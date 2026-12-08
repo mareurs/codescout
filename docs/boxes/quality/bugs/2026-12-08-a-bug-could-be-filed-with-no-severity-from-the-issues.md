@@ -29,7 +29,7 @@ status_since: 2026-12-08
 
 **Tests added:** `the_issues_template_requires_severity_and_says_how_to_give_it`, `an_edit_cannot_remove_a_required_field_that_the_entry_holds`.
 
-**Resume:** not changed by this fix: readmes of boxes made from template version 2 (claude-plugins `bugs/bugs` and `codemode/issues`, `overseer/issues`); existing entries with no `severity`; legacy `docs/issues/` files; `trackers apply`, which renders through `render_entry` and does not check required fields (read in code, not run). `add --severity high` is still ignored with a note, because fields go in the JSON.
+**Resume:** not changed by this fix: readmes of boxes made from template version 2 (claude-plugins `bugs/bugs` and `codemode/issues`, `overseer/issues`); existing entries with no `severity`; legacy `docs/issues/` files; `trackers apply`, which renders through `render_entry` and does not check required fields (read in code, not run). `add --severity high` was ignored with a note; `4d110077c` makes `add` take `--<field> V`.
 
 ## Fix provenance
 
