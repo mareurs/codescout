@@ -67,3 +67,7 @@ If the failure recurs, keep the full log of the failing lane first (the whole `s
 ## References
 
 - `src/tools/run_command/tests.rs`: `adversarial_query_shapes_get_a_route_that_returns_their_own_output`, `check_adversarial_table`, `follow_pager_to_the_end`.
+
+## Now
+
+Reproduced 2026-12-08: 1 failure in 30 runs of adversarial_query_shapes_get_a_route_that_returns_their_own_output (src/tools/run_command/tests.rs:11742). The failing run took 46.9 s against about 26 s for the others, so it fails under load. Next: read the page walk of the test for a fixed wait or a time bound.

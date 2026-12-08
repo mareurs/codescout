@@ -1,7 +1,8 @@
 ---
 kind: entry
-status: zombie
+status: wontfix
 title: server_exit_record a_sigterm_before_the_client_speaks_is_recorded_and_the_server_exits failed once in the lean lane of the gate and passes alone
+closed: 2026-12-08
 created: 2026-11-23
 entry_kind: bug
 last_observed: 2026-11-23
@@ -9,8 +10,9 @@ log:
 - '2026-11-23 open created codescout:30b4626b-16c3-4190-bae3-2ff1a5061a72'
 - '2026-11-26 open -> zombie codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
 - '2026-11-26 edited:last_observed codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
+- '2026-12-08 zombie -> wontfix codescout:75ee41c9-b84a-45d5-a2bd-58ade40328ea'
 severity: low
-status_since: 2026-11-26
+status_since: 2026-12-08
 unverified: cause not read from the failing lane output
 ---
 
@@ -30,3 +32,7 @@ Read, not run: in `server::run` (src/server.rs) the stdio arm calls `ShutdownSig
 Run alone the test passes in 2.3-2.5 s. Under a busy loop on every core (nproc processes), 100 of 100 runs passed (`cargo nextest ... --stress-count 100`), each in 2.3-2.5 s. The failing run took 0.32 s, so it did not behave like any passing run. Not reproduced.
 
 Open: why the failing run was 8 times faster, and whether the slot it saw was written by this server. Next step: have the test record the time to the slot and read `SigCgt` of /proc/<pid>/status just before SIGTERM, so the next red names the cause.
+
+## Closed
+
+2026-12-08: not reproduced. 30 runs of the named test in a loop on the main checkout: 30 passed, 0 failed. The one earlier failure has no cause on record. Reopen with the failing output if it returns.

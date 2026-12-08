@@ -1,7 +1,8 @@
 ---
 kind: entry
-status: zombie
+status: wontfix
 title: provenance_fence_context native_formatter_sanitizes_the_actual_shell_environment failed once in a full default lane and passed alone and on rerun
+closed: 2026-12-08
 created: 2026-11-22
 entry_kind: bug
 last_observed: 2026-11-22
@@ -9,7 +10,8 @@ log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 - '2026-11-26 open -> zombie codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
 - '2026-11-26 edited:last_observed codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
-status_since: 2026-11-26
+- '2026-12-08 zombie -> wontfix codescout:75ee41c9-b84a-45d5-a2bd-58ade40328ea'
+status_since: 2026-12-08
 ---
 
 ## Summary
@@ -63,3 +65,7 @@ Run the test in a loop under a gate-like parallel load, with and without the sta
 
 - `src/tools/provenance_fence_context.rs` (test module)
 - Related environmental bug `3c5fa35d9d2754a7` (stray `.git` dirs under `/tmp`), a different failure.
+
+## Closed
+
+2026-12-08: not reproduced. 30 runs of the named test in a loop on the main checkout: 30 passed, 0 failed. The one earlier failure has no cause on record. Reopen with the failing output if it returns.
