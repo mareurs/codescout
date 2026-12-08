@@ -14,6 +14,8 @@ status_since: 2026-12-08
 - A repository may extend a core type in one place (e.g. MRV-poc's `bug` with a `lane` field). An extension may only add fields, body sections and verbs; it cannot change the core lifecycle.
 - A collection is a place: a name, an area or scope, and the type it holds. Making a box becomes one line.
 
+**Refinement 2026-12-08 (operator: "e perfect"), after a read of `CollectionSchema` (`src/librarian/lifecycle/schema.rs:192-249`):** two collection roles. A **typed ledger** holds one type; its lifecycle and verbs come from the type. A **staging** collection (sprint, scratch, inbox, session logs) holds drafts of any type under one capture-and-route lifecycle and ends each draft by routing it to the ledger of its type. Default retrieval reads ledgers only. The type resolves into `CollectionSchema` at load, so the first step changes no consumer; consumers then move from the `DECISION_KIND` literal (imported in 6 modules) to type traits. `CollectionSchema` today mixes type fields (`statuses`, `fields`, `anchored_kinds`, `judged_kinds`, `memory_kinds`, `files` by kind) with place fields (`lifetime`, `owner`, `commit`, `hot_cap`, `ranking`, `entry_tags`).
+
 **Context:** evidence in [[2026-12-08-box-v2-evidence-what-agents-did-with-boxes-in-the-last-3]]: `inbox` rebuilt by copy in 4 readmes, undeclared `Lane:` on 48 MRV-poc bugs, guessed verbs (32 `lessons` errors), enum drift (`medium` vs `med`).
 
 **Alternatives considered:**
