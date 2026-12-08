@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: 'references: 119 of 469 claude-code calls in 30d took 10 s or more'
+closed: 2026-12-08
 created: 2026-12-04
 entry_kind: bug
 log:
 - '2026-12-04 open created codescout:e3a26c2d-0ae0-44fb-8117-42e084102d9f'
-status_since: 2026-12-04
+- '2026-12-08 open -> promoted codescout:22d18c64-6c1b-4f9f-89ef-29efcb9a43bd'
+status_since: 2026-12-08
 ---
 
 **What happened or what I chose:** The 2026-12-04 validation of the architecture review recomputed its `references` latency figure from `.codescout/usage.db` (30d to 2026-12-04, `latency_ms >= 10000`). The review gives `159 / 1,098` (`14.5%`), but that total mixes five clients: `claude-code` `119 / 469` (`25.4%`), `timing` benchmark `23 / 453`, no client name `12 / 161`, `probe` `3 / 13`, `codex-mcp-client` `2 / 2`. The benchmark rows hide the real-session rate.
@@ -32,3 +34,7 @@ status_since: 2026-12-04
 - Not addressed by either fix: the concurrent bursts (`47`, `39.5%`) and the server time of `textDocument/references` itself on common identifiers.
 
 **Close when:** a 30-day window after 2026-12-06 with at least about 100 `claude-code` calls shows the share of calls `>= 10 s`; or the Stage 4b verdict drops code-intel. Use of `references` fell to 1-5 calls a day, so this item has low weight until that verdict.
+
+## Closed
+
+**Promoted to:** quality/bugs, entry 2026-12-08-references-119-of-469-claude-code-calls-in-30d-took-10-s-or (severity low; the promote verb cannot set the required field).
