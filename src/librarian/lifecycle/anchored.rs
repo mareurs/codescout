@@ -10,6 +10,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
@@ -160,7 +161,9 @@ fn document_title(text: &str, rel: &str) -> String {
 }
 
 /// Index the live specs and plans by the files they anchor. A document that cannot be read, has
-/// no frontmatter, has an ended status or has no anchor that reads contributes nothing.
+/// no frontmatter, has an ended status or has no anchor that reads contributes nothing. The files
+/// are read and parsed by a few worker threads; the results merge in path order, so the index is
+/// the one a sequential walk builds.
 fn build_documents(root: &Path, index: &mut Index) {
     let mut files: Vec<(String, u128, u64)> = Vec::new();
     for dir in DOC_ROOTS {
@@ -168,25 +171,83 @@ fn build_documents(root: &Path, index: &mut Index) {
     }
     files.sort();
     let door = crate::librarian::read_door::for_project(root);
-    for (rel, _, _) in files {
-        let Ok(text) = door.text(&root.join(&rel)) else {
-            continue;
-        };
-        if !text.contains("anchors:") {
-            continue;
-        }
-        let doc = read_doc_anchors(&text);
-        if !doc.live || doc.anchors.is_empty() {
-            continue;
-        }
-        let entry = AnchoredEntry::document(&rel, &document_title(&text, &rel));
-        for anchor in &doc.anchors {
-            let at = index.entry(anchor.target.path().to_string()).or_default();
+    let read = parallel_map(&files, |(rel, _, _)| read_document(root, &door, rel));
+    for (entry, targets) in read.into_iter().flatten() {
+        for target in targets {
+            let at = index.entry(target).or_default();
             if !at.contains(&entry) {
                 at.push(entry.clone());
             }
         }
     }
+}
+
+/// The document at `rel` as an index entry with the files it anchors, or `None` when it
+/// contributes nothing.
+fn read_document(
+    root: &Path,
+    door: &crate::librarian::read_door::ReadDoor,
+    rel: &str,
+) -> Option<(AnchoredEntry, Vec<String>)> {
+    let text = door.text(&root.join(rel)).ok()?;
+    if !text.contains("anchors:") {
+        return None;
+    }
+    let doc = read_doc_anchors(&text);
+    if !doc.live || doc.anchors.is_empty() {
+        return None;
+    }
+    let targets = doc
+        .anchors
+        .iter()
+        .map(|a| a.target.path().to_string())
+        .collect();
+    Some((
+        AnchoredEntry::document(rel, &document_title(&text, rel)),
+        targets,
+    ))
+}
+
+/// The most worker threads one build uses.
+const MAX_WORKERS: usize = 8;
+
+/// `work` of every item, in the order of `items`, on up to [`MAX_WORKERS`] threads (the caller's
+/// among them) that take the next item as they finish one. A thread the OS refuses is not needed:
+/// the others take its share. A panic in `work` propagates, as it would in a plain loop.
+fn parallel_map<I: Sync, T: Send>(items: &[I], work: impl Fn(&I) -> T + Sync) -> Vec<T> {
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(MAX_WORKERS)
+        .min(items.len());
+    if workers <= 1 {
+        return items.iter().map(work).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let run = || {
+        let mut done = Vec::new();
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some(item) = items.get(i) else {
+                return done;
+            };
+            done.push((i, work(item)));
+        }
+    };
+    let mut done = std::thread::scope(|scope| {
+        let helpers: Vec<_> = (1..workers)
+            .filter_map(|_| std::thread::Builder::new().spawn_scoped(scope, run).ok())
+            .collect();
+        let mut done = run();
+        for helper in helpers {
+            match helper.join() {
+                Ok(part) => done.extend(part),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        done
+    });
+    done.sort_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, t)| t).collect()
 }
 
 fn stat_markdown(root: &Path, dir: &str, out: &mut Vec<(String, u128, u64)>) {
@@ -217,19 +278,10 @@ fn stat_markdown(root: &Path, dir: &str, out: &mut Vec<(String, u128, u64)>) {
 }
 
 /// Load every box folder and index its live entries by the files they anchor. The folders load
-/// on one thread each, so a cold build costs the slowest folder, not their sum; the results merge
-/// in the order of `boxes`.
+/// on a few threads, so a cold build costs the slowest share, not the sum; the results merge in
+/// the order of `boxes`.
 fn build(root: &Path, boxes: &[String]) -> Index {
-    let loaded: Vec<Vec<(String, AnchoredEntry)>> = std::thread::scope(|scope| {
-        let handles: Vec<_> = boxes
-            .iter()
-            .map(|dir| scope.spawn(move || load_box(root, dir)))
-            .collect();
-        handles
-            .into_iter()
-            .map(|h| h.join().unwrap_or_default())
-            .collect()
-    });
+    let loaded = parallel_map(boxes, |dir| load_box(root, dir));
     let mut index = Index::new();
     for (target, entry) in loaded.into_iter().flatten() {
         let at = index.entry(target).or_default();
@@ -687,6 +739,83 @@ mod tests {
         let text = doc_text("draft", Some("L"), &["src/a.rs"]).replace('\n', "\r\n");
         write(t.path(), SPEC, &text);
         assert_eq!(anchored_at(t.path(), "src/a.rs"), [doc_found(SPEC, "L")]);
+    }
+
+    /// Thirty specs and plans (more than one worker's share): live ones that all anchor
+    /// `src/shared.rs` and one file of their own, ones with no anchors, an unparsable one and one
+    /// that is not UTF-8. The whole index is what the files say, whatever the split into workers.
+    #[test]
+    fn many_documents_build_the_index_the_files_say() {
+        let t = tempfile::tempdir().unwrap();
+        let mut live = Vec::new();
+        for i in 0..30 {
+            let dir = if i % 2 == 0 { "specs" } else { "plans" };
+            let path = format!("docs/superpowers/{dir}/d{i:02}.md");
+            let title = format!("D{i:02}");
+            if i % 6 == 0 {
+                write(t.path(), &path, &doc_text("draft", Some(&title), &[]));
+            } else if i == 7 {
+                write(t.path(), &path, "---\nanchors: [not closed\n---\n");
+            } else if i == 9 {
+                let full = t.path().join(&path);
+                std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+                std::fs::write(full, [0xff, 0xfe, 0x00]).unwrap();
+            } else {
+                let own = format!("src/own{i:02}.rs");
+                write(
+                    t.path(),
+                    &path,
+                    &doc_text("draft", Some(&title), &["src/shared.rs", &own]),
+                );
+                live.push((path, title, own));
+            }
+        }
+        live.sort();
+        let mut expected = Index::new();
+        for (path, title, own) in &live {
+            for target in ["src/shared.rs", own.as_str()] {
+                expected
+                    .entry(target.to_string())
+                    .or_default()
+                    .push(doc_found(path, title));
+            }
+        }
+        assert!(live.len() > 20 && expected["src/shared.rs"].len() == live.len());
+        assert_eq!(build(t.path(), &[]), expected);
+    }
+
+    #[test]
+    fn an_entry_with_two_anchors_on_one_file_appears_once_there() {
+        let t = tempfile::tempdir().unwrap();
+        write_box(t.path(), "ledgers", "notes");
+        write(
+            t.path(),
+            "docs/boxes/notes/notes/e1.md",
+            &entry_text("open", &["src/a.rs", "src/a.rs#f"]),
+        );
+        write(
+            t.path(),
+            SPEC,
+            &doc_text("draft", Some("T"), &["src/a.rs", "src/a.rs#f"]),
+        );
+        assert_eq!(
+            anchored_at(t.path(), "src/a.rs"),
+            [found("notes/notes", "e1"), doc_found(SPEC, "T")]
+        );
+    }
+
+    #[test]
+    fn parallel_map_returns_every_result_in_the_order_of_the_items() {
+        let items: Vec<usize> = (0..200).collect();
+        let doubled = parallel_map(&items, |i| {
+            if i % 7 == 0 {
+                std::thread::sleep(std::time::Duration::from_micros(200));
+            }
+            i * 2
+        });
+        assert_eq!(doubled, (0..200).map(|i| i * 2).collect::<Vec<_>>());
+        assert_eq!(parallel_map(&[5usize], |i| i + 1), [6]);
+        assert!(parallel_map(&[] as &[usize], |i| *i).is_empty());
     }
 
     /// An instrument, not a check: what the lookup costs on this repository (run it in release).
