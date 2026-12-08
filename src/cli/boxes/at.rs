@@ -120,9 +120,10 @@ fn parse_words(words: &[String]) -> Result<Ask, String> {
 /// nothing is delivered and no row is written. A path that is not a file there (a directory, a
 /// missing file) delivers nothing and still leaves its row, with no deliveries. The boxes are read
 /// from the git root, a linked worktree's from its main checkout (`boxes_root_of`), and the file
-/// is matched by its path relative to its own checkout, the form anchors use.
+/// is matched by its path relative to its own checkout, the form anchors use. A spec's drift and
+/// missing anchors are read from the file's own checkout, the copy the call touched.
 pub(super) fn deliver(call: &AtCall, cwd: &Path, hints_dir: Option<&Path>) -> Vec<String> {
-    use crate::engines::path_delivery::{deliver_path_for, path_facts};
+    use crate::engines::path_delivery::{deliver_path_for, path_facts_in};
     use crate::librarian::current_project::{
         is_linked_worktree, lookup_git_root, worktree_main_root,
     };
@@ -144,7 +145,7 @@ pub(super) fn deliver(call: &AtCall, cwd: &Path, hints_dir: Option<&Path>) -> Ve
     let abs_text = abs.to_string_lossy().into_owned();
     let rel = anchored_rel_path(&abs_text, &git_root);
     let emission = rel.as_deref().filter(|_| abs.is_file()).map(|rel| {
-        let facts = path_facts(&boxes_root, rel, call.write, false);
+        let facts = path_facts_in(&boxes_root, &git_root, rel, call.write, false);
         let mut fallback = crate::tools::guide_ledger::GuideLedger::anonymous(None);
         deliver_path_for(hints_dir, Some(&call.principal), &facts, &mut fallback)
     });
@@ -220,6 +221,7 @@ pub(super) fn at_run(args: &BoxArgs, cwd: &Path) -> Outcome {
 mod tests {
     use super::*;
     use rusqlite::{Connection, OpenFlags};
+    use std::path::PathBuf;
 
     const SPEC: &str = "docs/superpowers/specs/s.md";
 
@@ -559,6 +561,76 @@ mod tests {
             "{wrote:?}"
         );
         assert_eq!(rows(repo.path())[1].0, "native:Write");
+    }
+
+    /// A main checkout `main` (a repository as [`repo_at`] makes it, entry title `T`) and its linked
+    /// worktree `wt` under `base`, the worktree holding only `src/a.rs` (`fn f() { 1 }`).
+    fn linked_worktree(base: &Path) -> (PathBuf, PathBuf) {
+        let main = base.join("main");
+        let wt = base.join("wt");
+        repo_at(&main, "T");
+        std::fs::create_dir_all(main.join(".git/worktrees/wt")).unwrap();
+        write(&wt, "src/a.rs", "fn f() { 1 }\n");
+        std::fs::write(
+            wt.join(".git"),
+            format!("gitdir: {}\n", main.join(".git/worktrees/wt").display()),
+        )
+        .unwrap();
+        (main, wt)
+    }
+
+    // mutation: compute `doc_unanchored` from the main checkout, which has no copy of the spec.
+    #[test]
+    fn a_write_of_a_spec_that_only_the_worktree_holds_teaches_anchors() {
+        let base = tempfile::tempdir().unwrap();
+        let (main, wt) = linked_worktree(base.path());
+        write(&wt, SPEC, "---\nstatus: draft\n---\n# S\n");
+        assert!(!main.join(SPEC).exists(), "precondition: main has no copy");
+        let hints = tempfile::tempdir().unwrap();
+        let spec = wt.join(SPEC);
+        let wrote = blocks(&at(
+            &wt,
+            hints.path(),
+            &[
+                spec.to_str().unwrap(),
+                "--kind",
+                "write",
+                "--tool",
+                "Write",
+                "--principal",
+                "s1",
+            ],
+        ));
+        let text = wrote.join("\n");
+        assert!(
+            text.contains("this document has no anchors, once per agent."),
+            "{wrote:?}"
+        );
+        assert_eq!(rows(&main)[0].0, "native:Write", "the row is main's");
+    }
+
+    // mutation: compute `doc_drift` from the main checkout, whose copy and targets are clean.
+    #[test]
+    fn a_read_of_a_spec_drifted_in_the_worktree_delivers_the_drift_block() {
+        let base = tempfile::tempdir().unwrap();
+        let (main, wt) = linked_worktree(base.path());
+        // The same spec in both checkouts; only the worktree's target changed.
+        drifted_spec(&wt);
+        write(
+            &main,
+            SPEC,
+            &std::fs::read_to_string(wt.join(SPEC)).unwrap(),
+        );
+        let hints = tempfile::tempdir().unwrap();
+        let got = blocks(&read_by(&wt, hints.path(), &wt.join(SPEC), "s1"));
+        let text = got.join("\n");
+        assert!(
+            text.contains("1 of 1 anchors changed since written: src/a.rs#f changed"),
+            "{got:?}"
+        );
+        // The control: main's copy is clean, so a read of it in main has no drift.
+        let in_main = read_by(&main, hints.path(), &main.join(SPEC), "s2");
+        assert_eq!(in_main.stdout, "{\"blocks\":[]}\n");
     }
 
     // mutation: give `at` a `call:box` row (a `usage_input`), or write two rows for one call.

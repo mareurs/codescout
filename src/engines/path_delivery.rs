@@ -39,18 +39,30 @@ pub(crate) fn path_facts(
     is_write: bool,
     held_write: bool,
 ) -> PathFacts {
+    path_facts_in(boxes_root, boxes_root, rel, is_write, held_write)
+}
+
+/// [`path_facts`] with the file read from its own checkout `own_root`: what rests on `rel`
+/// comes from the boxes under `boxes_root`, and the two facts about the file itself (its drift
+/// and its missing anchors) from `own_root`. They differ for a file in a linked worktree, whose
+/// boxes are the main checkout's.
+pub(crate) fn path_facts_in(
+    boxes_root: &Path,
+    own_root: &Path,
+    rel: &str,
+    is_write: bool,
+    held_write: bool,
+) -> PathFacts {
     use crate::librarian::lifecycle::anchor::{document, drift};
     let in_scope = document::in_scope(rel);
     PathFacts {
         rel: rel.to_string(),
         anchored: crate::librarian::lifecycle::anchored::anchored_at(boxes_root, rel),
-        doc_drift: in_scope
-            .then(|| drift::doc_drift(boxes_root, rel))
-            .flatten(),
+        doc_drift: in_scope.then(|| drift::doc_drift(own_root, rel)).flatten(),
         doc_unanchored: (in_scope
             && is_write
             && !held_write
-            && document::lacks_anchors(boxes_root, rel))
+            && document::lacks_anchors(own_root, rel))
         .then(|| rel.to_string()),
     }
 }
