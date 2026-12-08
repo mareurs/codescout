@@ -154,6 +154,50 @@ fn cli_help_requires_explicit_database_model_width_and_backup() {
     assert!(String::from_utf8_lossy(&legacy.stdout).contains("rebuild-memory-vectors"));
 }
 
+#[cfg(feature = "remote-embed")]
+#[test]
+fn legacy_import_cleanup_names_the_database_it_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let default_db = root.join(".codescout/embeddings/project.db");
+    let explicit_db = root.join("legacy memories.db");
+    std::fs::create_dir_all(default_db.parent().unwrap()).unwrap();
+
+    for (source, explicit) in [(&default_db, false), (&explicit_db, true)] {
+        rusqlite::Connection::open(source)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE memories (
+                    id INTEGER PRIMARY KEY, bucket TEXT, title TEXT, content TEXT,
+                    created_at TEXT, updated_at TEXT
+                )",
+            )
+            .unwrap();
+
+        // The empty source does not send an embedding request.
+        let mut cmd = command(root);
+        cmd.current_dir(root)
+            .env("CODESCOUT_VECTOR_BACKEND", "sqlite-vec")
+            .env("CODESCOUT_SQLITE_DIR", root.join("vectors"))
+            .env("CODESCOUT_EMBEDDER_URL", "http://127.0.0.1:9")
+            .args(["migrate-memories", "--project"])
+            .arg(root);
+        if explicit {
+            cmd.arg("--db-path").arg(source);
+        }
+        let output = cmd.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let cleanup = report["next_step"].as_str().unwrap();
+        assert!(cleanup.contains(source.to_str().unwrap()), "{cleanup}");
+        assert!(source.is_file(), "{source:?} was removed");
+    }
+}
+
 #[test]
 fn cli_dry_run_refuses_legacy_sqlite_schema_without_creating_a_backup() {
     let dir = tempfile::tempdir().unwrap();

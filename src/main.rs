@@ -682,9 +682,12 @@ async fn run_main() -> Result<()> {
                     "dry_run": report.dry_run,
                     "mode": if in_place { "in-place-reembed" } else { "legacy-import" },
                     "next_step": match (report.dry_run, in_place) {
-                        (true, _) => "Re-run without --dry-run to perform the upserts.",
-                        (false, true) => "Review upserted and skipped: skipped rows retain their previous vectors. SQLite dimension changes require rebuild-memory-vectors on a coherent copy with a fresh backup.",
-                        (false, false) => "Verify recall works against the new store, then delete .codescout/embeddings.db when satisfied.",
+                        (true, _) => "Re-run without --dry-run to perform the upserts.".to_owned(),
+                        (false, true) => "Review upserted and skipped: skipped rows retain their previous vectors. SQLite dimension changes require rebuild-memory-vectors on a coherent copy with a fresh backup.".to_owned(),
+                        (false, false) => format!(
+                            "Verify memory recall and resolve any skipped rows before removing the legacy database at {}.",
+                            db_path.display()
+                        ),
                     },
                 })
             );

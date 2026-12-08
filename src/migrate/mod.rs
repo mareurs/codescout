@@ -1,7 +1,7 @@
 //! One-shot migration of legacy sqlite-vec memories into Qdrant.
 //!
 //! Reads the `memories` + `memory_anchors` tables from
-//! `.codescout/embeddings.db` (the legacy storage), re-embeds every memory's
+//! the selected legacy database (default `.codescout/embeddings/project.db`), re-embeds every memory's
 //! content with the active HTTP embedder, and upserts via
 //! [`crate::memory::semantic_store::SemanticMemoryStore`].
 //!

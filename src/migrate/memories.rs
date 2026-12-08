@@ -105,7 +105,7 @@ pub struct MigrationReport {
 
 /// Run a memory migration end-to-end.
 ///
-/// - `db_path` points at the legacy `embeddings.db`. If it does not exist the
+/// - `db_path` points at the legacy database. If it does not exist the
 ///   function returns an empty report (no error) — re-running on a system that
 ///   has already been migrated and cleaned up is a no-op.
 /// - `project_id` is the namespace stored in the new Qdrant points
