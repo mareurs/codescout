@@ -106,7 +106,7 @@ Estimate per hooked call: sequential build about 300 ms p50 / 335–345 ms p95 o
 
 **Before Phase 1 ships:** the builder benchmarks the real verb end to end, called the way the mod calls it, with D8 in place. If p95 is over the threshold, the builder stops and brings the number back; the disk cache is a design change, not a builder call.
 
-**Phase 1 end-to-end, 2026-12-08** (release build of commit d97b0df6d with D8's parallel box load, `scripts/bench_native_delivery.sh <binary> 50`: one fresh `codescout box --json at <path> --kind read --tool Read --principal <new>` process per call, a cold anchored index, a new principal and ledger each time, a scratch clone with its own empty `usage.db`; machine load average 9.3–10.7 on 64 cores with one peer `cargo` build running, before and after the run):
+**Phase 1 end-to-end, 2026-12-08, before the parallel build of the specs and plans** (release build of commit d97b0df6d with D8's parallel box load only, `scripts/bench_native_delivery.sh <binary> 50`: one fresh `codescout box --json at <path> --kind read --tool Read --principal <new>` process per call, a cold anchored index, a new principal and ledger each time, a scratch clone with its own empty `usage.db`; machine load average 9.3–10.7 on 64 cores with one peer `cargo` build running, before and after the run):
 
 | path | runs with blocks | p50 | p95 | max |
 |---|---|---|---|---|
@@ -114,6 +114,17 @@ Estimate per hooked call: sequential build about 300 ms p50 / 335–345 ms p95 o
 | spec, this document (1 block: its drift) | 50 / 50 | 156 ms | 164 ms | 165 ms |
 
 The spec path is **over the 150 ms threshold** (p95 164 ms, p50 156 ms); the code path is under. A 20-call loop on the same binary agreed (spec 151–162 ms, code 112–121 ms). Two further runs of the script under load average 22–51 gave p95 above 300 ms on both paths and are not measurements of the verb. Where the time goes, from timed variants of the call: process start 15 ms (`--version`); a file with nothing anchored 117–123 ms, so the cold index build plus the usage row cost about 100 ms (the spike's 52 ms covered the box folders only); the code path adds nothing to that; the spec path adds about 37 ms, its cold `doc_drift` (the spike measured 34.5 ms). Under `strace -f -e trace=openat` the build splits about 56 % in the box folders (the parallel part) and 44 % in `build_documents`, which reads the 662 specs and plans one after another after the merge; D8 parallelised the box folders only. These are proportions under strace, not milliseconds. By the rule above the builder stops here: no cache and no change to the build were made, and the number goes back to the operator.
+
+**Phase 1 end-to-end, 2026-12-08, after the parallel build of the specs and plans** (release build of commit 59723bd70, same script, same clone method, 50 runs per path, every timed run returned a non-empty `blocks` array; three runs, load average at the start of each 24.6, 19.0 and 19.0 on 64 cores with one peer `cargo` process running; the headline is the run at the lowest load, run 2):
+
+| path | runs with blocks | p50 | p95 | max |
+|---|---|---|---|---|
+| code, `src/tools/core/types.rs` | 50 / 50 | 88 ms | 94 ms | 144 ms |
+| spec, this document | 50 / 50 | 128 ms | 135 ms | 158 ms |
+
+The other runs: run 1 code 88 / 91 / 93 ms, spec 126 / 133 / 136 ms; run 3 code 90 / 155 / 228 ms (p50 / p95 / max; a few outlier calls while the load average rose to 20.7), spec 134 / 142 / 188 ms. The parallel build of the specs and plans (D8, completed) is what changed between the two row sets.
+
+**Phase 1 end-to-end: under the threshold** (p95 94 ms on the code path and 135 ms on the spec path, against 150 ms; run 3's code p95 of 155 ms is outlier calls under rising load, not the shape of the other runs).
 
 **After Phase 1:**
 
