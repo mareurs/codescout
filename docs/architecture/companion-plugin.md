@@ -79,6 +79,7 @@ for ev,es in (d.get('hooks') or d).items():
 **PostToolUse (state sync):**
 - `EnterWorktree` → `worktree-activate.mjs` — injects workspace guidance, drops the `.cs-worktree-pending` write-block marker, symlinks `.codescout/` into the worktree.
 - `mcp__.*__workspace` → `cs-activate-project.mjs` — records the declared workspace (statusline) and removes `.cs-worktree-pending` (unblocks write tools).
+- `Read|Edit|Write` (native, in the mod: `hooks/register.ts`, `core/post-tool.mjs` → `nativeDeliveryContext` in `core/native-delivery.mjs`) → `codescout box --json at <file> --kind read|write --tool <Tool> --principal <p>` — adds what rests on the file (box entries and specs anchored there, once per principal) to the call's context, under a 2 s timeout; a missing or old binary, a non-zero exit or unparsable output adds nothing. A Read the redirect answers never reaches it. No `codex-hooks.json` entry.
 
 **Stop:**
 - `goal-stop-hook.mjs` — queries codescout goal-tracker artifacts at turn end and surfaces refresh-staleness in the stop reason; fail-open; disable via `.claude/codescout-companion.json {"goal_stop_hook": false}`.
