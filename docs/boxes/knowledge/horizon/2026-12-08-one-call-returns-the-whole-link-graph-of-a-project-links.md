@@ -17,6 +17,6 @@ when: next
 
 **What is missing:**
 1. One read-only call for a project that returns every node (key, entry kind, status, title, path) and every edge (source, target, relation) as JSON. A filter by entry kind or status would keep a large project small. Without it a viewer makes one call per document, or reads `.codescout/derived.db` and breaks when the schema changes.
-2. A `**Spec:**` or `**Rests on:**` value written as a backticked file path makes no edge. Example in overseer: the plan `2026-12-08-plan-investigate-a-session-from-the-page-session` names its spec that way and has no edge at all; 3 such links in overseer's boxes that day.
+2. A `**Spec:**` or `**Rests on:**` value written as a backticked file path makes no edge. Example in overseer: the plan `2026-12-08-plan-investigate-a-session-from-the-page-session` names its spec that way and has no edge at all; 3 such links in overseer's boxes that day. A markdown link to another document makes no edge either (overseer `docs/superpowers/plans/2026-12-03-overseer-claude-code-terminal.md`: it links its spec that way and has 0 edges).
 
 **Would show it wrong:** overseer builds the graph view from per-document calls fast enough, or the operator drops the view.
