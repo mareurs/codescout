@@ -14,7 +14,7 @@ tags:
 - gate
 topic: prompt-surfaces
 anchors:
-- src/engines/coordinator.rs#run_post_in sha256:ea17bafdabd895536065fc717cbeb7d9b47023ce1079ff8fbe67bb9f0ce2947f
+- src/engines/coordinator.rs#run_post_in sha256:54ee7540fd14a8da32be389c9031aeab13424ee77f714529f71343acfb6145b5
 - src/engines/mod.rs#ENGINES sha256:dee3190483c4da52e3a2aa1e954be01ce2fdca965a9a2ee51c7c9b9fa2a48e76
 - src/engines/mod.rs#EngineDecl sha256:5abf748b9942eb9f36b6dd74487eed933ab592069bb7f47ab4cc6b8d04e3fdf3
 - src/tools/core/types.rs#Tool/selector_key sha256:d073d8c6326aa8f8d326c42ef68d508d2073e176655136523d450c9c1cffbba7
@@ -305,8 +305,8 @@ fails as a *wrong guide* rather than an error.
 
 Three things move here that today have nowhere to live: **ordering** becomes registry
 order rather than source order, and therefore reviewable; **the budget** becomes one
-number over all engines; **ledger stamping** happens in exactly one place, so *"was this
-delivered?"* has one answer.
+number over all engines; **ledger stamping** has one chokepoint per kind of key: the coordinator stamps a guide or notice key in the principal's guide ledger, and a path key (`anchored:`, `stale-anchors:`, `anchor-teach:`) is stamped only by `path_delivery` in the principal's anchored ledger, a second per-principal file (D1 and D4 of `2026-12-08-native-tools-deliver-the-box-design.md`). So *"was this
+delivered?"* has one answer per key.
 
 #### Why the pre phase goes to the server
 

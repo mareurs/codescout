@@ -1,12 +1,12 @@
 ---
 anchors:
-- src/librarian/lifecycle/anchored.rs#build sha256:2c5eee104b30c3c1ce5bff5bbff14b18370a0e93922774c48c6ca17d7f63ede9
-- src/engines/coordinator.rs#run_post_in sha256:ea17bafdabd895536065fc717cbeb7d9b47023ce1079ff8fbe67bb9f0ce2947f
-- src/engines/coordinator.rs#run_post sha256:1c6791e732ef1bc84c1a7e481348f781f03124b4c446de9a291c7d2e2e4d8429
-- src/tools/guide_ledger.rs#GuideLedger/clear sha256:12416b2263d7626dfe3a9f72cc1dc44ec441c5717b2b9a19ea7529ff5b41e39d
-- src/tools/guide_ledger.rs#GuideLedger/load sha256:3a03fc216623292dbecc1cc63f63c7cccaffab6ce78c61015a5fbfafd11fb9a4
-- src/usage/door.rs#record_run sha256:64fea35f357e899dd879588968e7d1998c08cf0c573b3dbae26035de483c56f1
-- src/tools/core/types.rs#Tool/call_content sha256:9ddc8e655ec6f81be77161e7d3f856af96c908e9c99e78306212cb9d409b1796
+- src/librarian/lifecycle/anchored.rs#build sha256:e8238262de601266623581bea4c711e42f2a74d8f551cc2c393805670edc8ce3
+- src/engines/coordinator.rs#run_post_in sha256:54ee7540fd14a8da32be389c9031aeab13424ee77f714529f71343acfb6145b5
+- src/engines/coordinator.rs#run_post sha256:fd85816ab232d781fbb5d6416d435c6071b100b1c47b9046f697106ea60c8b94
+- src/tools/guide_ledger.rs#GuideLedger/clear sha256:7b6d27008cb70990f21aaf2f191d6012b7f3d2716c2ba36aebed530ad4362006
+- src/tools/guide_ledger.rs#GuideLedger/load sha256:c90c30d11afb9714c872fc20fda408e95f917ed5a20d6d9b969f0c35dea29dff
+- src/usage/door.rs#record_run sha256:a78d87214069b00a364be1213c055324e14cec7782ea62df25c828ffdfd7121d
+- src/tools/core/types.rs#Tool/call_content sha256:a7d5dd793668827e7271a6e069f870b64270f46bf3f8cdfbd32c2402685867ce
 - src/engines/mod.rs#ENGINES sha256:dee3190483c4da52e3a2aa1e954be01ce2fdca965a9a2ee51c7c9b9fa2a48e76
 ---
 
@@ -60,7 +60,7 @@ anchors:
 
 - [ ] **Step 1: Write the test** `the_index_is_the_same_whatever_order_the_boxes_load_in`: build a fixture with three boxes (reuse `write_box`) where two entries in different boxes anchor the same file; call `anchored_at` twice in fresh index states (call the private `build` directly with `boxes` in forward and in reversed order) and assert the two `Index` maps are equal, and that the entries at the shared file are in `(box_key, key)` order.
 - [ ] **Step 2: Run it** — `scripts/with-slot.sh cargo test --lib lifecycle::anchored` — expect PASS on the sequential code (it pins the order contract before the change).
-- [ ] **Step 3: Make `build` load the box folders in parallel.** `std::thread::scope`, one scoped thread per entry of `boxes`, each returning its `Vec<(String /*target path*/, AnchoredEntry)>` (or `None` on a load error, logged as today); merge into `index` in the order of `boxes`, keep the `!at.contains(&entry)` de-duplication, then run `build_documents` and the existing sort. No new dependency.
+- [ ] **Step 3: Make `build` load the box folders in parallel.** A `parallel_map` helper runs the work of every item on up to eight scoped threads (the caller's among them) that take the next item as they finish one: here `load_box` per entry of `boxes`, each returning its `Vec<(String /*target path*/, AnchoredEntry)>` (empty on a load error, logged as today). Merge into `index` in the order of `boxes`, keep the `!at.contains(&entry)` de-duplication, then run `build_documents` (it reads and parses the specs and plans with the same helper and merges in path order) and the existing sort. No new dependency.
 - [ ] **Step 4: Run the anchored tests** — `scripts/with-slot.sh cargo test --lib lifecycle::anchored` — expect all PASS, including `an_unparsable_entry_file_contributes_nothing_and_the_rest_is_found` and `box_entries_come_before_documents`.
 - [ ] **Step 5: Commit** — `perf(anchored): load box folders in parallel on a cold index build`.
 

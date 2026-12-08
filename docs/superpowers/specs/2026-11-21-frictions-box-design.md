@@ -10,7 +10,7 @@ tags:
 - tool-surface
 topic: frictions box
 anchors:
-- src/usage/door.rs#record_run sha256:64fea35f357e899dd879588968e7d1998c08cf0c573b3dbae26035de483c56f1
+- src/usage/door.rs#record_run sha256:a78d87214069b00a364be1213c055324e14cec7782ea62df25c828ffdfd7121d
 - src/cli/boxes/mod.rs#record_box_run sha256:8b32960ceccf1cc180da577e4d364570958e5c1bb3a8c00c0411d71422f366ac
 - src/cli/py/run.rs#record_script_run sha256:15ac5e5a1cc97c5e0ff697aa287c125ad06ad91f44accab12cdf59cfab6a7dcc
 - docs/boxes/quality/frictions/scripts/note.py sha256:affa774c692b5e1186e5598c3b9f62f55cdaa01e02ed54bba12fcc28f9b568cf
