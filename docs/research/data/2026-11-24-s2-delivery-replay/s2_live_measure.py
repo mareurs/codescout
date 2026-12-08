@@ -43,6 +43,14 @@ Prints:
       did not exist when it could have been delivered, so (a) counts it as a miss for a reason the
       engine cannot change. The day comes from `created:` of the entry file, else its key; an entry
       created on the same day stays in. (a') checks (a); it does not replace the rule.
+  (e) use lift, the pass rule of the amendment of 2026-12-08 (fixed before any data of its window;
+      run with `--since` set to the time of that amendment): over the combinations of (a'), the
+      share in which the pair read the entry before the edit (`box <box> show <key>` or a `memory`
+      read of the topic), for entries delivered before the edit minus the share for entries not
+      delivered. S2 passes at a lift of at least 15 points, with at least 150 combinations in each
+      group and a window of at least 14 days; with fewer it prints NO VERDICT or NO RULING. A
+      pair that reads files before editing may be more careful in other ways too, so a lift is
+      evidence of use, not proof of cause.
   (b) bytes per pair of the delivered blocks: the average over all pairs of the window (a pair
       with no delivery is 0), the average over the pairs that got one, and the p99.
   (c) reach: the pairs with at least one delivery, of all pairs of the window.
@@ -62,6 +70,9 @@ ENGINE_SHA = "5d471e3cb"
 ENGINE_PATCH_ID = "7cf5d66149d0"
 ENGINE_SUBJECT = "anchored-entries: a box entry anchored at a file arrives"
 NONE_LINE = f"no {ENGINE} deliveries from a clean binary with the engine ({ENGINE_SHA})"
+LIFT_POINTS = 15  # (e): the amendment of 2026-12-08, fixed before any data of its window
+MIN_GROUP = 150
+MIN_DAYS = 14
 
 
 def frontmatter(text):
@@ -147,6 +158,16 @@ def rel_path(p, project_root, root):
 
 
 _CREATED = {}
+
+
+def _reads_entry(tool, j, box, key):
+    """True when the call reads the entry: `codescout box <box> show <key>`, or a `memory` read of
+    the topic <key>. A native read of the entry file is not seen."""
+    if tool == "run_command":
+        cmd = str(j.get("command", ""))
+        shown = rf"(?:{re.escape(box)}|{re.escape(box.rsplit('/', 1)[-1])})"
+        return bool(re.search(rf"\bbox\s+{shown}\s+show\s+{re.escape(key)}(\s|$|;|\|)", cmd))
+    return tool == "memory" and j.get("action") == "read" and j.get("topic") == key
 
 
 def created_day(home, box, key):
@@ -355,6 +376,7 @@ def main():
     by_root = {}  # root -> {path: {(address, key)}}, the anchors of that root's entry files today
     combos = before = 0
     combos2 = before2 = excluded = 0  # (a'): the combinations that could have been delivered
+    lift = {True: [0, 0], False: [0, 0]}  # (e): delivered before the edit -> [combinations, read]
     for pair, calls in pairs.items():
         first_edit = {}
         for cid, tool, outcome, j, proot in calls:
@@ -384,12 +406,30 @@ def main():
                 continue
             combos2 += 1
             before2 += ok
+            read = any(c < eid and _reads_entry(t, jj, k[0], k[1])
+                       for (c, t, _o, jj, _pr) in calls)
+            lift[bool(ok)][0] += 1
+            lift[bool(ok)][1] += read
     print(f"(a) (pair, entry) at an edit: {combos}; delivered on an earlier call: {before} "
           f"({pct(before, combos)}); rule >= 80%")
     print(f"(a') the same without {excluded} combinations whose entry was created after the last "
           f"read of the file before the edit (it could not have been delivered): "
           f"{combos2}; delivered on an earlier call: {before2} ({pct(before2, combos2)}); "
           f"NOT the ADR rule, a check on it")
+    # (e) the pass rule of the amendment of 2026-12-08: does delivery raise use?
+    (nd, rd), (nn, rn) = lift[True], lift[False]
+    rate = lambda r, n: 100 * r / n if n else 0.0
+    diff = rate(rd, nd) - rate(rn, nn)
+    if days < MIN_DAYS:
+        verdict = f"NO RULING: window under {MIN_DAYS} days"
+    elif min(nd, nn) < MIN_GROUP:
+        verdict = f"NO VERDICT: a group has fewer than {MIN_GROUP} combinations"
+    else:
+        verdict = "PASS" if diff >= LIFT_POINTS else "FAIL"
+    print(f"(e) use lift, of the {nd + nn} combinations of (a'): delivered before the edit {nd}, "
+          f"read before the edit {rd} ({pct(rd, nd)}); not delivered {nn}, read {rn} ({pct(rn, nn)}); "
+          f"lift {diff:+.1f} points; rule >= +{LIFT_POINTS} points, >= {MIN_GROUP} per group, "
+          f">= {MIN_DAYS} days: {verdict}")
 
     # (b) bytes per pair
     per = sorted(pair_bytes.get(p, 0) for p in pairs)
@@ -410,12 +450,7 @@ def main():
             for (box, key), did in delivered[pair].items():
                 if cid <= did:
                     continue
-                if tool == "run_command":
-                    cmd = str(j.get("command", ""))
-                    shown = rf"(?:{re.escape(box)}|{re.escape(box.rsplit('/', 1)[-1])})"
-                    if re.search(rf"\bbox\s+{shown}\s+show\s+{re.escape(key)}(\s|$|;|\|)", cmd):
-                        used.add((box, key))
-                elif tool == "memory" and j.get("action") == "read" and j.get("topic") == key:
+                if _reads_entry(tool, j, box, key):
                     used.add((box, key))
         total_entries += len(delivered[pair])
         used_entries += len(used)
