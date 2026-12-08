@@ -1,0 +1,22 @@
+---
+kind: entry
+status: open
+title: One call returns the whole link graph of a project, links written as a file path included
+created: 2026-12-08
+entry_kind: idea
+log:
+- '2026-12-08 open created codescout:a5baab69-e96d-4cdb-b679-3224f6db3d4e'
+source: overseer session a5baab69 for the operator, 2026-12-09
+status_since: 2026-12-08
+when: next
+---
+
+**Asked by:** the operator, for overseer's project page: a graph view of decisions, designs, ideas and plans with the live session on each, drawn from the documents without a model.
+
+**What exists today (checked 2026-12-09):** the derived index holds typed links (`edge`: `rests_on`, `supersedes`, `waiting_on`, plain citations and more). `doc graph` walks from one key, depth 1 to 3; `doc get` with `include_links` gives one document's links; `librarian link_scan` reports findings, not edges. At that date the index held 196 resolved links in overseer and 5534 in codescout.
+
+**What is missing:**
+1. One read-only call for a project that returns every node (key, entry kind, status, title, path) and every edge (source, target, relation) as JSON. A filter by entry kind or status would keep a large project small. Without it a viewer makes one call per document, or reads `.codescout/derived.db` and breaks when the schema changes.
+2. A `**Spec:**` or `**Rests on:**` value written as a backticked file path makes no edge. Example in overseer: the plan `2026-12-08-plan-investigate-a-session-from-the-page-session` names its spec that way and has no edge at all; 3 such links in overseer's boxes that day.
+
+**Would show it wrong:** overseer builds the graph view from per-document calls fast enough, or the operator drops the view.
