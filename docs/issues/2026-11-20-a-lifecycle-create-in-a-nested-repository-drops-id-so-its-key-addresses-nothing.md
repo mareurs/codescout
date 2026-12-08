@@ -96,3 +96,7 @@ Add the regression test from Reproduction (assert the result keeps `id`), then t
 
 - Found by the E4c-2 Task 5 review (ledger item r1; the ledger was in the git-ignored SDD workspace, removed after the landing; the facts are restated above).
 - The ignored twin, a lifecycle create into a folder git ignores, keeps `id`: `a_lifecycle_create_into_a_folder_git_ignores_keeps_id_and_lists_nothing` (`src/librarian/tools/create_lifecycle_tests.rs`). No test covers a nested repository.
+
+## Triage (2026-12-08)
+
+Reproduced through the current CLI in a disposable Git fixture on 2026-12-08. `doc(create)` returned an entry key and wrote the file in both layouts. The outer Git repository listed the control file and `doc(get)` by key succeeded. With an untracked nested Git repository, the outer Git repository did not list the file and `doc(get)` by the returned key failed. The submodule variant was not tested.

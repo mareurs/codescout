@@ -1,14 +1,14 @@
 ---
-status: open
+status: fixed
 opened: 2026-11-18
-closed:
+closed: 2026-12-08
 severity: low
 owner: marius
 related: []
 tags:
 - cluster/doc-contradicted-by-code
 kind: bug
-unverified: 'The error text was read from code (src/librarian/derived/worktree.rs:276 and src/librarian/read_door.rs:430-437), not provoked at runtime; no test reads the message of a working-tree I/O failure.'
+unverified: 'RESOLVED 2026-12-08. Fix and regression assertion verified in experiments source. Was: The error text was read from code (src/librarian/derived/worktree.rs:276 and src/librarian/read_door.rs:430-437), not provoked at runtime; no test reads the message of a working-tree I/O failure.'
 ---
 
 # BUG: a working-tree read error of the derived layer names the absolute path that the module doc says no error holds
@@ -96,3 +96,12 @@ Change `src/librarian/derived/worktree.rs:276` to format `e.kind()` instead of `
 - `src/librarian/read_door.rs` (`io_at`, `ReadError`)
 - `docs/issues/archive/2026-11-02-doc-by-id-fails-with-a-bare-enoent-when-the-catalog-row-points-into-a-removed-worktree.md` (why `io_at` puts the path in the text)
 - The E4b-1 whole-branch review (plan E4b-1, the derived refresh), Task 7 minor 7, kept in the branch's SDD ledger
+
+## Triage (2026-12-08)
+
+Verified on `experiments`: `read_present_with` strips the read door's absolute-path prefix while keeping the repository-relative path and the OS error. The fix adds a mode-000 directory-move regression assertion that the error does not name the checkout root.
+
+## Fix provenance
+
+- **SHA:** `06e70ab0dda263dd258297235cc858e82edb4bab` (`experiments`)
+- **patch-id:** `db42f64b9c4109726ecd2c3953da113506973a65`

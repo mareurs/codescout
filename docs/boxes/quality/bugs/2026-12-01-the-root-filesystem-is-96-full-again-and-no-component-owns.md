@@ -9,8 +9,9 @@ log:
 - '2026-12-01 open created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
 - '2026-12-04 open -> zombie codescout:5f8d3884-e23f-4ddc-961d-95e530f2e259'
 - '2026-12-04 edited:last_observed codescout:5f8d3884-e23f-4ddc-961d-95e530f2e259'
+- '2026-12-08 edited:related codescout:anonymous'
 related:
-- docs/issues/2026-11-06-experiment-caches-retained-by-home-snapshots.md
+- docs/issues/archive/2026-11-06-experiment-caches-retained-by-home-snapshots.md
 - docs/issues/archive/2026-09-24-mutation-probe-worktrees-are-never-reclaimed.md
 - docs/issues/archive/2026-09-24-residual-detect-unregistered-worktree-dirs.md
 severity: high
@@ -55,7 +56,7 @@ Snapshots are gone: `btrfs subvolume list -s /` is empty. A deletion now frees s
 1. **`du -x` does not enter nested btrfs subvolumes.** The root filesystem has these nested subvolumes: `@home/marius/.cache/codescout-gate`, `@home/marius/work/claude/codescout/target`, `@home/marius/.cache/cc-tmp`, `@home/marius/.local/share/langfuse`, plus `var/lib/portables`, `var/lib/machines`, `swap`, and the empty `.snapshots` pair. `stat` shows `codescout/target` on `dev=66` and its parent on `dev=42`. My first scans used `du -x` and missed 96 GiB (`target`), about 121 GiB (gate pool), 114 GiB (langfuse) and 59 GiB (cc-tmp). Any cleanup script that sizes things with `du -x` has the same blind spot.
 2. **`du` over-counts shared extents.** The `du` sums reached about 1.8 TB, but only 1.73 TiB is used. `btrfs filesystem du -s` separates `Exclusive` (freed if the path is deleted), `Set shared` (shared inside the measured set) and the rest (shared with paths outside it).
 3. **Docker `docker images` sizes are apparent sizes.** Images share layers, so the sizes are not additive. The `disk_cleanup.py` figure "Unused images (37): 1.1 TB" has the same flaw. The real containerd footprint is 630G (see below).
-4. **A reflink copy keeps extents alive.** Deleting one reference frees nothing while another reference exists. This is the same retention class as `docs/issues/2026-11-06-experiment-caches-retained-by-home-snapshots.md`, now through reflinks instead of snapshots.
+4. **A reflink copy keeps extents alive.** Deleting one reference frees nothing while another reference exists. This is the same retention class as `docs/issues/archive/2026-11-06-experiment-caches-retained-by-home-snapshots.md`, now through reflinks instead of snapshots.
 
 `du -h` and `btrfs` print binary units (G = GiB).
 
@@ -418,7 +419,7 @@ Report only, filed 2026-11-14. Nothing claimed. The next step is an operator dec
 
 ## References
 
-- `docs/issues/2026-11-06-experiment-caches-retained-by-home-snapshots.md`: same retention class through snapshots.
+- `docs/issues/archive/2026-11-06-experiment-caches-retained-by-home-snapshots.md`: same retention class through snapshots.
 - `docs/issues/archive/2026-09-24-mutation-probe-worktrees-are-never-reclaimed.md`: sibling for the probe worktrees.
 - `docs/issues/archive/2026-09-24-residual-detect-unregistered-worktree-dirs.md`: precedent for a report-only doctor check.
 - `scripts/mutation-probe.sh:243-245` and `:265-269`: the untracked-copy loop.
