@@ -17,8 +17,9 @@ pub(crate) mod observed;
 /// recorded". One constant so the readers (`doctor://tool-usage`, the dashboard
 /// `/api/usage`) cannot drift apart.
 /// docs/issues/archive/2026-09-01-tool-call-recorder-cannot-see-the-arm-under-evaluation.md
-pub const RECORDER_SCOPE: &str = "codescout MCP calls only; native harness tools \
-    (Read, Grep, Glob, Bash, Agent, WebFetch) are not recorded";
+pub const RECORDER_SCOPE: &str = "codescout MCP calls only; native Read, Edit and Write are \
+    recorded apart as native:<Tool> rows when the codescout box at hook ran; native Grep, Glob, \
+    Bash, Agent and WebFetch are not recorded";
 
 use crate::agent::Agent;
 use anyhow::Result;

@@ -30,7 +30,7 @@ curl -s -X POST http://127.0.0.1:PORT/mcp \
 ```json
 {
   "window": "30d",
-  "scope": "codescout MCP calls only; native harness tools (Read, Grep, Glob, Bash, Agent, WebFetch) are not recorded",
+  "scope": "codescout MCP calls only; native Read, Edit and Write are recorded apart as native:<Tool> rows when the codescout box at hook ran; native Grep, Glob, Bash, Agent and WebFetch are not recorded",
   "low_call_threshold": 5,
   "total_calls": 4217,
   "tools": [

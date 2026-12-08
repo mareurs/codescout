@@ -513,8 +513,9 @@ mod tests {
     /// report is a count over codescout MCP calls only. A zero for a native tool
     /// would otherwise read as "never used" rather than "never recorded".
     /// docs/issues/archive/2026-09-01-tool-call-recorder-cannot-see-the-arm-under-evaluation.md
-    const EXPECTED_SCOPE: &str = "codescout MCP calls only; native harness tools \
-        (Read, Grep, Glob, Bash, Agent, WebFetch) are not recorded";
+    const EXPECTED_SCOPE: &str = "codescout MCP calls only; native Read, Edit and Write are \
+        recorded apart as native:<Tool> rows when the codescout box at hook ran; native Grep, Glob, \
+        Bash, Agent and WebFetch are not recorded";
 
     #[tokio::test]
     async fn report_names_the_recorder_scope_beside_the_counts() {
