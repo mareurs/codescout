@@ -1,7 +1,8 @@
 ---
 kind: entry
-status: zombie
+status: wontfix
 title: worktree-remove suite failed once in the gate with exit 2 before any signal; the cause is not established
+closed: 2026-12-08
 created: 2026-11-22
 entry_kind: bug
 last_observed: 2026-11-12
@@ -9,10 +10,11 @@ log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 - '2026-11-26 open -> zombie codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
 - '2026-11-26 edited:last_observed codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
+- '2026-12-08 zombie -> wontfix codescout:75ee41c9-b84a-45d5-a2bd-58ade40328ea'
 related:
 - '3dde1548c3e5c310'
 severity: low
-status_since: 2026-11-26
+status_since: 2026-12-08
 unverified: The cause is not established. One failing run, not reproduced alone, under 128 busy loops, or in the next gate run. The script's stderr for the failing case was not captured.
 ---
 
@@ -69,3 +71,7 @@ Open. Next step: make a failed `eq` on an exit code print `$ERR` in `tests/workt
 - Spec `9189852e75f80f08` (the removal helper) and bug `3dde1548c3e5c310` (the helper's own bug).
 - `docs/boxes/quality/bugs/2026-11-22-eight-lib-tests-fail-when-the-suite-runs-on-cores.md` — a known family of load-sensitive failures in this gate; not shown to be the same.
 - SDD ledger for the lifecycle cleanup, ruling R6 (scratch, not committed).
+
+## Closed
+
+2026-12-08: not reproduced. 30 runs of the_worktree_remove_suite_passes: 30 passed, 0 failed. The one failure came in a gate run at load average 33 to 41 and its cause was never established. Reopen with the failing output if it returns.

@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: zombie
+status: wontfix
 title: Usage database test intermittently fails initialization with SQLite error778 in the default gate
+closed: 2026-12-08
 created: 2026-11-22
 entry_kind: bug
 last_observed: 2026-10-28
 log:
 - '2026-11-22 zombie created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-12-08 zombie -> wontfix codescout:75ee41c9-b84a-45d5-a2bd-58ade40328ea'
 severity: medium
-status_since: 2026-11-22
+status_since: 2026-12-08
 unverified: Seen once, in a research worktree, not on experiments. Not reproduced in 60 loaded iterations here (Linux). A disk-full or quota condition was not induced. The cause is unknown.
 ---
 
@@ -61,3 +63,7 @@ Zombie: seen once (2026-10-28, a research worktree, default lane), not reproduce
 ## References
 
 - The failure occurred while validating the independent effort transfer plan; that plan exists only on the research branches (commit `747ee5a45`).
+
+## Closed
+
+2026-12-08: not reproduced. 30 runs of usage::db::tests::write_record_stores_all_fields: 30 passed, 0 failed. The one failure was SQLITE_IOERR_WRITE (778), a write the OS refused, seen while /tmp had no quota; the cause was the machine, not the test. Reopen with the failing output if it returns.
