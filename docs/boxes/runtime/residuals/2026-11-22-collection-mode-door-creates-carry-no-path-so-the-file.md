@@ -18,3 +18,5 @@ status_since: 2026-11-22
 **Not established.** Whether a reader of the result is worth its cost: 10 creates of 93 door writes, all in markdown files.
 
 **Evidence.** Scratchpad script door-attribution-rate.py, run 2026-11-22: 20 of 31 creates have a target, 63 of 81 JSON-form writes in all.
+
+**Triage 2026-12-08 (verified at the bytes, weakly).** The provenance scripts moved to `bundled/` (`file-provenance.py`, `write_targets.py`, `provenance_records.py`). A grep of them for `abs_path` finds only the catalog id lookup (`file-provenance.py`) and a comment (`write_targets.py`); none reads `abs_path` from the result of a door create. That suggests the gap is unchanged, but I read no function body, so it is not shown. "Not established" stays as written.

@@ -28,3 +28,5 @@ status_since: 2026-11-28
 - Leftovers: the root view still shows "box missing" for the old one-level state folders .codescout/box/state/{adr,albert-feedback,bugs,...} (regenerable, not from this work).
 
 **Rulings R1-R23** (each with its cost if wrong) and every per-task review result are in the attached progress.md. The final-fix-report.md and rebase-report.md are attached too.
+
+**Triage 2026-12-08 (verified at the bytes).** Closed since this entry: "Part 2 is not planned" (part 2 merged as 14b04e19a, see [[2026-11-28-file-contract-part-2-merged-14b04e19a-what-is-open-and-the]]); `../claude-plugins` is on the new layout (it has `docs/boxes` and no `.codescout/box/scripts`). Not re-read: the unverified-gate paragraph (later gates ran, but this entry names none), the two open decisions (`box flush` and the old-place gate; `migrate` per-file moves), and the deferred minors of the review.
