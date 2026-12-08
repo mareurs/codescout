@@ -1462,6 +1462,17 @@ pub trait Tool: Send + Sync {
         OutputForm::Json
     }
 
+    /// The text this result goes out as when it is inline, or `None` for pretty JSON.
+    ///
+    /// `output_form` answers this for a whole tool. Override this instead when only some
+    /// results of a tool are read as text (`workspace`: the activation, not `status`).
+    fn inline_text(&self, result: &Value) -> Option<String> {
+        match self.output_form() {
+            OutputForm::Text => self.format_compact(result),
+            OutputForm::Json => None,
+        }
+    }
+
     /// When true, this tool's output is never diverted to the `@tool_*` output
     /// buffer on overflow — the full result is always returned inline, no matter
     /// how large. Default false (large output buffers, per progressive-disclosure).
@@ -1898,7 +1909,6 @@ pub trait Tool: Send + Sync {
         // envelope is clipped to fit instead of being buffered a second time under `@tool_*`.
         // Before `json` is measured, so the buffering decision below sees the clipped bytes.
         let val = clip_prebuffered_envelope(val, self.force_inline());
-        let form = self.output_form();
         let json = serde_json::to_string(&val).unwrap_or_else(|_| val.to_string());
 
         fn inject_notice(val: &mut Value, notice: &str) {
@@ -2116,11 +2126,7 @@ pub trait Tool: Send + Sync {
             // Whether the compact text renderer will carry this result. Decided once, here,
             // because it decides how the workspace notice travels: the compact text takes
             // it as a prefix; any JSON rendering needs a place for it in (or beside) `val`.
-            let compact = if form == OutputForm::Text {
-                self.format_compact(&val)
-            } else {
-                None
-            };
+            let compact = self.inline_text(&val);
             if compact.is_some() {
                 notice_carried = workspace_notice.is_some();
             } else if let Some(n) = &workspace_notice {
@@ -2141,58 +2147,52 @@ pub trait Tool: Send + Sync {
                 }
                 notice_carried = true;
             }
-            if form == OutputForm::Text {
-                if let Some(text) = compact {
-                    // The notice must be re-attached HERE, not left to `inject_notice`.
-                    // That function writes `_workspace_notice` into the `Value`, and
-                    // `format_compact` builds its text by selecting the fields the tool
-                    // cares about — a field the framework added after the tool returned is
-                    // one no renderer knows to read. So the notice was injected and then
-                    // discarded, on every tool with a compact form: `symbols`, `grep`,
-                    // `tree`, `read_file`, `references`, `semantic_search`, … 18 of them,
-                    // which is precisely the read surface it exists to caveat. It survived
-                    // only on the pretty-JSON branch below.
-                    // docs/issues/archive/2026-09-02-the-worktree-notice-is-injected-then-discarded-by-every-compact-renderer.md
-                    //
-                    // PREFIXED, matching `inject_notice`'s own choice for `run_command`
-                    // ("so the warning sits in the channel that is actually read"): the
-                    // notice changes how the content below should be read, so it has to
-                    // arrive before it, not after a result the reader has already believed.
-                    //
-                    // `param_notice` (the hint STRING) is prefixed here too, for the same
-                    // reason: `format_compact` renders only the fields the tool selected,
-                    // so `param_corrections` (the OBJECT) has nowhere to land on this path
-                    // — a text renderer cannot carry a JSON object, which is why both
-                    // `param_notice` and `param_corrections` were built above.
-                    //
-                    // The tool's OWN `corrections` has no carrier here either, and for the
-                    // same reason — `format_compact` never selected it. That is safe today
-                    // by POPULATION, not by construction: the writers are exactly
-                    // `find.rs`'s filter repair and `update.rs`'s top-level lift, both `doc`
-                    // actions, and nothing under `src/librarian/` overrides `output_form`,
-                    // so every one of them is `OutputForm::Json` and never reaches this
-                    // branch. Re-derive the bound rather than trusting this sentence:
-                    // `grep -rn '"corrections"' src/librarian/tools/` for the writers,
-                    // `grep -rn 'fn output_form' src/librarian/` for the form. The first
-                    // Text-form tool to write its own `corrections` gets it dropped
-                    // silently, and no test here would red — the fix shape is this prefix,
-                    // which `param_notice` already demonstrates. The buffered-path twin of
-                    // exactly this drop was `1e11cf9357136e0e`.
-                    Content::text({
-                        let mut prefix = String::new();
-                        if let Some(notice) = &workspace_notice {
-                            prefix.push_str(&format!("⚠ {notice}\n\n"));
-                        }
-                        if let Some(n) = &param_notice {
-                            prefix.push_str(&format!("⚠ {n}\n\n"));
-                        }
-                        format!("{prefix}{text}")
-                    })
-                } else {
-                    Content::text(
-                        serde_json::to_string_pretty(&val).unwrap_or_else(|_| val.to_string()),
-                    )
-                }
+            if let Some(text) = compact {
+                // The notice must be re-attached HERE, not left to `inject_notice`.
+                // That function writes `_workspace_notice` into the `Value`, and
+                // `format_compact` builds its text by selecting the fields the tool
+                // cares about — a field the framework added after the tool returned is
+                // one no renderer knows to read. So the notice was injected and then
+                // discarded, on every tool with a compact form: `symbols`, `grep`,
+                // `tree`, `read_file`, `references`, `semantic_search`, … 18 of them,
+                // which is precisely the read surface it exists to caveat. It survived
+                // only on the pretty-JSON branch below.
+                // docs/issues/archive/2026-09-02-the-worktree-notice-is-injected-then-discarded-by-every-compact-renderer.md
+                //
+                // PREFIXED, matching `inject_notice`'s own choice for `run_command`
+                // ("so the warning sits in the channel that is actually read"): the
+                // notice changes how the content below should be read, so it has to
+                // arrive before it, not after a result the reader has already believed.
+                //
+                // `param_notice` (the hint STRING) is prefixed here too, for the same
+                // reason: `format_compact` renders only the fields the tool selected,
+                // so `param_corrections` (the OBJECT) has nowhere to land on this path
+                // — a text renderer cannot carry a JSON object, which is why both
+                // `param_notice` and `param_corrections` were built above.
+                //
+                // The tool's OWN `corrections` has no carrier here either, and for the
+                // same reason — `format_compact` never selected it. That is safe today
+                // by POPULATION, not by construction: the writers are exactly
+                // `find.rs`'s filter repair and `update.rs`'s top-level lift, both `doc`
+                // actions, and nothing under `src/librarian/` overrides `output_form`
+                // or `inline_text`, so none of them reaches this branch. Re-derive the
+                // bound rather than trusting this sentence:
+                // `grep -rn '"corrections"' src/librarian/tools/` for the writers,
+                // `grep -rn 'fn output_form' src/librarian/` for the form. The first
+                // Text-form tool to write its own `corrections` gets it dropped
+                // silently, and no test here would red — the fix shape is this prefix,
+                // which `param_notice` already demonstrates. The buffered-path twin of
+                // exactly this drop was `1e11cf9357136e0e`.
+                Content::text({
+                    let mut prefix = String::new();
+                    if let Some(notice) = &workspace_notice {
+                        prefix.push_str(&format!("⚠ {notice}\n\n"));
+                    }
+                    if let Some(n) = &param_notice {
+                        prefix.push_str(&format!("⚠ {n}\n\n"));
+                    }
+                    format!("{prefix}{text}")
+                })
             } else {
                 Content::text(
                     serde_json::to_string_pretty(&val).unwrap_or_else(|_| val.to_string()),

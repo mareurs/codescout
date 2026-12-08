@@ -2710,30 +2710,35 @@ fn tool_skips_server_timeout(name: &str, arguments: &Value) -> bool {
 }
 
 /// The `## Project Status (details)` segments, by label, that a `workspace` response already
-/// holds, so the block that rides it does not repeat them. A response that is not JSON (a
-/// buffered summary) carries none.
+/// holds, so the block that rides it does not repeat them. An activation answers in text and
+/// holds all four: it leaves the memory topics out only for the project whose topics the
+/// SessionStart hook listed. Any other text that is not JSON (a buffered summary) carries none.
 fn status_segments_carried(tool_name: &str, result: &CallToolResult) -> Vec<&'static str> {
     if tool_name != "workspace" {
         return Vec::new();
     }
-    let Some(val) = result
-        .content
-        .iter()
-        .find_map(|c| c.as_text())
-        .and_then(|t| serde_json::from_str::<Value>(&t.text).ok())
-    else {
-        return Vec::new();
-    };
-    [
+    const SEGMENTS: [(&str, &str); 4] = [
         ("languages", "languages"),
         ("memories", "memories"),
         ("index", "index status"),
         ("workspace", "workspace table"),
-    ]
-    .into_iter()
-    .filter(|(key, _)| val.get(key).is_some_and(|v| !v.is_null()))
-    .map(|(_, label)| label)
-    .collect()
+    ];
+    let Some(text) = result.content.iter().find_map(|c| c.as_text()) else {
+        return Vec::new();
+    };
+    // A notice may be prefixed to the text, so the head is looked for on any line.
+    let head = crate::tools::config::ACTIVATION_HEAD;
+    if text.text.lines().any(|line| line.starts_with(head)) {
+        return SEGMENTS.iter().map(|(_, label)| *label).collect();
+    }
+    let Ok(val) = serde_json::from_str::<Value>(&text.text) else {
+        return Vec::new();
+    };
+    SEGMENTS
+        .into_iter()
+        .filter(|(key, _)| val.get(key).is_some_and(|v| !v.is_null()))
+        .map(|(_, label)| label)
+        .collect()
 }
 
 /// The server's one buffer pool: 50 handles and [`MAX_POOL_BYTES`] of text. A setting that
@@ -15563,6 +15568,49 @@ mod guide_hint_tests {
             !content_carries_guide_body(&result, crate::prompts::SESSION_OPENING_GUIDE),
             "re-activating the SAME project must not re-arm the project-scoped topic \
              either — a same-project activation is not a switch"
+        );
+    }
+
+    /// An activation is read, not parsed: text on the wire, and the status block must still see
+    /// that the response holds the segments, or it would add them back. Every other `workspace`
+    /// action stays JSON.
+    #[tokio::test]
+    async fn an_activation_answers_in_text_and_the_status_block_repeats_none_of_it() {
+        let (dir, server) = make_server().await;
+        let first_block = |r: &CallToolResult| r.content[0].as_text().unwrap().text.clone();
+        let joined = |r: &CallToolResult| -> String {
+            r.content
+                .iter()
+                .filter_map(|c| c.as_text().map(|t| t.text.clone()))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+
+        let activated = server
+            .call_tool_by_name(
+                "workspace",
+                json!({ "action": "activate", "path": dir.path() }),
+            )
+            .await
+            .unwrap();
+        let head = first_block(&activated);
+        assert!(
+            head.starts_with(crate::tools::config::ACTIVATION_HEAD),
+            "{head}"
+        );
+        let all = joined(&activated);
+        for repeated in ["**Languages:**", "**Memories:**", "**Semantic index:**"] {
+            assert!(!all.contains(repeated), "{repeated} was added back:\n{all}");
+        }
+
+        let status = server
+            .call_tool_by_name("workspace", json!({ "action": "status" }))
+            .await
+            .unwrap();
+        let text = first_block(&status);
+        assert!(
+            serde_json::from_str::<Value>(&text).is_ok(),
+            "status stays JSON: {text}"
         );
     }
 

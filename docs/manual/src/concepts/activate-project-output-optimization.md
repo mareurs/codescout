@@ -1,77 +1,54 @@
-# workspace(action: activate) Output Optimization
+# workspace(action: activate) Output
 
+`workspace(action: activate)` answers with a short **orientation card** in text. Every other
+`workspace` action answers in JSON.
 
-`workspace(action: activate)` now returns a slim **orientation card** instead of the full raw config dump.
+## Shape
 
-## New response shape
+For the project the server started with:
 
-```json
-{
-  "status": "ok",
-  "project": "my-project",
-  "project_root": "/home/user/my-project",
-  "read_only": false,
-  "languages": ["rust"],
-  "index": { "status": "not_indexed", "hint": "Run codescout index to enable semantic_search." },
-  "memories": ["architecture", "conventions"],
-  "hint": "Run workspace(action: status) for health checks and memory staleness.",
-
-  // Only for a project that is not onboarded:
-  "project_hints": { "primary_language": "rust", "manifest": "Cargo.toml", "entry_points": ["src/main.rs"], "onboarded": false },
-
-  // RW only, and only when non-default (omitted for the sandboxed "default"):
-  "security_profile": "root",
-
-  // Multi-project workspaces only:
-  "workspace": [
-    { "id": "root", "root": ".", "languages": ["rust"], "depends_on": [] },
-    { "id": "web", "root": "packages/web", "languages": ["typescript"], "depends_on": ["root"] }
-  ],
-
-  // When dependencies were auto-registered:
-  "auto_registered_libs": { "count": 12, "without_source": 3 }
-}
+```text
+activated my-project (rw) at /home/user/my-project · moved: every caller
+index: behind by 6 commits — run codescout index
+projects: my-project (.), web (packages/web, depends on my-project)
+languages: python, rust
 ```
 
-## What changed
+For another project the card also lists its memory topics and says how to return:
 
-| Before | After |
-|--------|-------|
-| Full `config` object (all TOML fields) | Slim orientation card |
-| Security fields always present | `security_profile` only in RW mode, and only when non-default (`root`); `shell_enabled` dropped (it defaults to true everywhere, so it carried no signal) |
-| No workspace on activation | `workspace` array included when multi-project |
-| No memory list | `memories` array (topic names) |
-| No index status | `index.status` field |
-| Focus-switch returned minimal `{activated: {project_root}}` | Focus-switch returns the same full card |
-| `auto_registered_libs` was an array of objects | Now a summary `{count, without_source}` |
+```text
+activated other (rw) at /home/user/other · moved: every caller
+index: up_to_date
+languages: go
+memories: architecture, conventions (+ research/ 4)
+Switched project (read-write) — remember to workspace(action='activate', path="/home/user/my-project") when done.
+```
 
-## Hint scenarios
+The topics are left out for the startup project because the companion plugin's session-start
+hook already listed them. A server that started with no project has no such list, so the first
+activation shows the topics. `moved` is `every caller`, or `this subagent` for a subagent.
 
-| Scenario | Hint |
-|----------|------|
-| First activation (home project) | `"Run workspace(action: status) for health checks…"` |
-| Returning to home | `"Returned to home project. Run workspace(action: status)…"` |
-| Re-activating the active home project | `"Already the active home project; nothing changed. Run workspace(action: status)…"` |
-| Switching away (RO) | `"Browsing {name} (read-only) — remember to workspace(action: activate, path: ...)"` |
-| Switching away (RW) | `"Switched project (read-write) — remember to workspace(action: activate, path: ...)"` |
+## Lines that appear only when they apply
 
-The root is in `project_root` only; no hint repeats it. An up-to-date index is
-`{ "status": "up_to_date" }`, and the distance and commit fields appear only when it is behind.
+| Line | When |
+|------|------|
+| `⚠ concurrent_activation_warning: …` | Another caller moved the server's project moments ago |
+| `⚠ repo_name_unconfirmed: <instruction> (<action>)` | No `.codescout/repo.toml` exists, the user has not declined the dialog, and the activation is read-write |
+| `⚠ repo_name_error: …` | `repo.toml` exists and cannot be read |
+| `projects: …` | A multi-project workspace |
+| `security_profile: root` | The profile is not the sandboxed `default` |
+| `auto-registered libs: 12 (3 without source)` | Dependencies were registered |
+| `not onboarded: …` | The project has no `onboarding` memory (see [Project Hints](project-hints.md)) |
+| `linked worktree of …` | The root is a linked git worktree |
+| `legacy index …` | A pre-Qdrant index file is still on disk |
 
-## Repo name fields
+## Repo name
 
-The card may carry one more field about the repo's name, which lives in the committed file
-`.codescout/repo.toml` at the repo root.
-
-| Field | When | Meaning |
-|-------|------|---------|
-| `repo_name_unconfirmed: {suggested, action, instruction}` | No `repo.toml` exists, the user has not declined the dialog, and the activation is read-write | Ask the user to confirm or edit `suggested`, then run `codescout onboard --repo-name <name>`. That command writes the committed file. |
-| `repo_name_error: "<one line>"` | `repo.toml` exists and cannot be read, in either mode | The file is reported, not treated as unconfirmed, so no write is suggested over it. |
-
-A read-only activation carries no `repo_name_unconfirmed`, because it only browses the repo. The compact
-form shows each field as one banner line, `⚠ REPO NAME UNCONFIRMED` or `⚠ REPO NAME UNREADABLE`.
+The repo's name lives in the committed file `.codescout/repo.toml` at the repo root. On
+`repo_name_unconfirmed`, ask the user to confirm or edit the suggested name, then run
+`codescout onboard --repo-name <name>`. That command writes the committed file.
 
 ## `workspace(action: status)` for full details
 
-The orientation card is intentionally compact. For detailed health checks, memory staleness
-scores, and drift detection, call `workspace(action: status)` after activation.
+For health checks, memory staleness, drift detection and the commit ids of the index, call
+`workspace(action: status)`.

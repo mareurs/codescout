@@ -1188,13 +1188,13 @@ async fn activate_names_the_root_once() {
     };
     let input = json!({ "path": root.to_str().unwrap() });
     let result = ActivateProject.call(input, &ctx).await.unwrap();
-    // `project_root` carries the root; the hint says what to do next and does not
-    // repeat it. Response paths are forward-slash normalized (RepoPath convention).
+    // `project_root` carries the root. Response paths are forward-slash normalized
+    // (RepoPath convention).
     let root = crate::util::fs::to_forward_slash(&root);
     assert_eq!(result["project_root"], root.as_str(), "{result:#}");
-    let hint = result["hint"].as_str().unwrap();
-    assert!(!hint.contains(&root), "hint repeats project_root: {hint}");
-    assert!(hint.contains("workspace(action='status')"), "{hint}");
+    assert!(result.get("hint").is_none(), "{result:#}");
+    // The server had no project at start, so no session hook listed this one's memories.
+    assert_eq!(result["startup_project"], false, "{result:#}");
 }
 
 #[tokio::test]
@@ -1222,6 +1222,7 @@ async fn activate_hint_shows_switched_when_away_from_home() {
     };
     let input = json!({ "path": root2.to_str().unwrap() });
     let result = ActivateProject.call(input, &ctx).await.unwrap();
+    assert_eq!(result["startup_project"], false, "{result:#}");
     let hint = result["hint"].as_str().unwrap();
     // The hint names the way back home; the new root is in `project_root` only.
     assert!(
@@ -1382,7 +1383,7 @@ async fn switch_away_hint_carries_no_pin_notice_while_the_gate_is_shut() {
 }
 
 #[tokio::test]
-async fn activate_hint_shows_returned_when_back_home() {
+async fn returning_home_carries_no_hint_and_marks_the_startup_project() {
     let dir1 = tempdir().unwrap();
     let dir2 = tempdir().unwrap();
     std::fs::create_dir_all(dir1.path().join(".codescout")).unwrap();
@@ -1414,15 +1415,14 @@ async fn activate_hint_shows_returned_when_back_home() {
         .call(json!({ "path": root1.to_str().unwrap() }), &ctx)
         .await
         .unwrap();
-    let hint = result["hint"].as_str().unwrap();
-    assert!(hint.contains("Returned to home project"), "hint: {hint}");
+    assert!(result.get("hint").is_none(), "{result:#}");
+    assert_eq!(result["startup_project"], true, "{result:#}");
 }
 
-/// Activating the project that is already the active home project moved nothing. The hint
-/// must not say "Returned to home project", which tells the caller that the server had been
-/// pointed elsewhere. Albert's finding A-102.
+/// Activating the project that is already the active home project moved nothing, so the
+/// response says nothing about a return. Albert's finding A-102.
 #[tokio::test]
-async fn activate_hint_says_already_home_when_the_root_did_not_change() {
+async fn reactivating_the_home_project_carries_no_hint() {
     let dir1 = tempdir().unwrap();
     std::fs::create_dir_all(dir1.path().join(".codescout")).unwrap();
     let root1 = std::fs::canonicalize(dir1.path()).unwrap();
@@ -1443,15 +1443,8 @@ async fn activate_hint_says_already_home_when_the_root_did_not_change() {
         .call(json!({ "path": root1.to_str().unwrap() }), &ctx)
         .await
         .unwrap();
-    let hint = result["hint"].as_str().unwrap();
-    assert!(
-        !hint.contains("Returned to home project"),
-        "the server was already on this project, hint: {hint}"
-    );
-    assert!(
-        hint.contains("Already the active home project"),
-        "hint: {hint}"
-    );
+    assert!(result.get("hint").is_none(), "{result:#}");
+    assert_eq!(result["startup_project"], true, "{result:#}");
 }
 
 /// Re-activating the home project with another `read_only` changes the access mode, so the hint
@@ -2705,36 +2698,6 @@ async fn activate_project_names_top_level_memories_and_counts_namespaces() {
         format_activate_project(&result).contains("· 3 memories ·"),
         "the compact count covers every topic: {}",
         format_activate_project(&result)
-    );
-}
-
-#[tokio::test]
-async fn activate_project_rw_hint_promotes_project_status() {
-    let dir = tempdir().unwrap();
-    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
-    let ctx = ToolContext {
-        agent: Agent::new(None).await.unwrap(),
-        lsp: lsp(),
-        output_buffer: std::sync::Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
-        progress: None,
-        peer: None,
-        section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
-            crate::tools::section_coverage::SectionCoverage::new(),
-        )),
-        guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
-        workspace_override: None,
-    };
-    let result = ActivateProject
-        .call(
-            json!({"path": dir.path().to_str().unwrap(), "read_only": false}),
-            &ctx,
-        )
-        .await
-        .unwrap();
-    let hint = result["hint"].as_str().unwrap();
-    assert!(
-        hint.contains("workspace(action='status')"),
-        "RW hint should promote workspace status, got: {hint}"
     );
 }
 
@@ -4441,7 +4404,8 @@ async fn an_activate_response_names_its_root_in_one_field() {
         .await
         .unwrap();
 
-    let primary: Value = serde_json::from_str(&blocks[0].as_text().unwrap().text).unwrap();
-    assert!(primary["project_root"].is_string(), "{primary:#}");
-    assert!(primary.get("abs_path").is_none(), "{primary:#}");
+    let primary = &blocks[0].as_text().unwrap().text;
+    let shown = crate::util::fs::to_forward_slash(&root);
+    assert_eq!(primary.matches(shown.as_str()).count(), 1, "{primary}");
+    assert!(!primary.contains("abs_path"), "{primary}");
 }

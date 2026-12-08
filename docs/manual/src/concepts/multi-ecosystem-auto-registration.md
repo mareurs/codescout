@@ -43,18 +43,11 @@ workspace(action: register_library, path: "/path/to/source") and retry.
 
 ## Output
 
-The `workspace(action: activate)` response includes auto-registered libraries:
+The `workspace(action: activate)` response counts the auto-registered libraries:
 
-```json
-{
-  "auto_registered_libs": [
-    {"name": "express", "language": "javascript", "source_available": true},
-    {"name": "guava", "language": "java", "source_available": false}
-  ]
-}
+```text
+auto-registered libs: 5 (2 without source)
 ```
-
-The compact output shows: `activated · myproject · auto-registered 5 libs (2 without source)`
 
 `list_libraries` now includes `source_available` for each entry.
 

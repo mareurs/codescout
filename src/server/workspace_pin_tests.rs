@@ -1001,14 +1001,16 @@ async fn activation_proceeds_after_the_default_root_was_deleted() {
         "activation must not trip over the removed root; got: {text}"
     );
     // A recoverable refusal is `Ok` with `ok: false` and is not `is_error`, so the two checks
-    // above cannot tell it from a completed activation: require the success body, and that
-    // the project root it names is the target.
-    let body: serde_json::Value = serde_json::from_str(&result_text(&result))
-        .unwrap_or_else(|_| panic!("activation must answer with a JSON body; got: {text}"));
-    assert_eq!(body["status"], "ok", "activation did not complete: {text}");
-    assert_eq!(
-        body["project_root"],
-        serde_json::json!(target_root.to_string_lossy()),
+    // above cannot tell it from a completed activation: require the activation's head line, and
+    // that the project root it names is the target.
+    let answer = result_text(&result);
+    let head = answer.lines().next().unwrap_or_default();
+    assert!(
+        head.starts_with(crate::tools::config::ACTIVATION_HEAD),
+        "activation did not complete: {text}"
+    );
+    assert!(
+        head.contains(&format!(" at {} ", target_root.display())),
         "activation must land on the target; got: {text}"
     );
 }

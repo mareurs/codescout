@@ -9,6 +9,8 @@ anchors:
 **Date:** 2026-03-21
 **Status:** Draft
 **Branch:** experiments
+**Amended 2026-12-08:** the inline form of an activation is text, not JSON. The current shape is in
+`docs/manual/src/concepts/activate-project-output-optimization.md`.
 
 ## Problem
 

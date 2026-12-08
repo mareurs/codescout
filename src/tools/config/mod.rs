@@ -7,6 +7,9 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 
 mod activation_index;
+mod activation_text;
+use activation_text::activation_text;
+pub(crate) use activation_text::ACTIVATION_HEAD;
 
 pub struct Workspace;
 
@@ -147,6 +150,12 @@ impl Tool for Workspace {
         }
     }
 
+    /// An activation is read by an agent and parsed by nothing, so it goes out as text. Every
+    /// other action stays JSON.
+    fn inline_text(&self, result: &Value) -> Option<String> {
+        result.get("moved").map(|_| activation_text(result))
+    }
+
     fn format_compact(&self, result: &Value) -> Option<String> {
         // `activate` responses carry `auto_libs` or `project_root` at the top level;
         // `status` responses carry `index`/`memory_staleness`; `list_projects` carries
@@ -220,7 +229,7 @@ impl Tool for ActivateProject {
     fn description(&self) -> &str {
         "Switch the active project to the given path. All subsequent tool calls \
          operate relative to this project root. Until the project is onboarded, the \
-         response includes `project_hints` (primary language, manifest, entry points)."
+         response names its primary language, manifest and entry points."
     }
     fn input_schema(&self) -> Value {
         json!({
@@ -1294,21 +1303,20 @@ async fn build_activation_response(
     });
 
     let home_root = ctx.agent.home_root().await;
+    // The project the server started with: the one whose memory topics the SessionStart hook
+    // listed. A server that started with none had no such list.
+    let startup_project = !matches!(scenario, HintScenario::FirstActivation)
+        && home_root.as_deref() == Some(project_root_path.as_path());
     let hint = match scenario {
-        HintScenario::Subagent => "Relative paths resolve under project_root; no workspace= \
+        HintScenario::FirstActivation | HintScenario::ReturnToHome | HintScenario::AlreadyHome => {
+            None
+        }
+        HintScenario::Subagent => Some(
+            "Relative paths resolve under project_root; no workspace= \
              needed. The default project did not change."
-            .to_string(),
-        HintScenario::FirstActivation => {
-            "Run workspace(action='status') for health checks and memory staleness.".to_string()
-        }
-        HintScenario::ReturnToHome => {
-            "Returned to home project. Run workspace(action='status') to check memory staleness."
-                .to_string()
-        }
-        HintScenario::AlreadyHome => "Already the active home project; nothing changed. Run \
-             workspace(action='status') to check memory staleness."
-            .to_string(),
-        HintScenario::SwitchAway if read_only => {
+                .to_string(),
+        ),
+        HintScenario::SwitchAway if read_only => Some({
             let home_str = home_root
                 .as_ref()
                 .map(|p| to_forward_slash(p))
@@ -1326,8 +1334,8 @@ async fn build_activation_response(
                     crate::tools::guards::activate_call(&home_str),
                 )
             }
-        }
-        HintScenario::SwitchAway => {
+        }),
+        HintScenario::SwitchAway => Some({
             let home_str = home_root
                 .as_ref()
                 .map(|p| to_forward_slash(p))
@@ -1344,7 +1352,7 @@ async fn build_activation_response(
                     crate::tools::guards::activate_call(&home_str),
                 )
             }
-        }
+        }),
     };
 
     // Manifest-derived hints, for a project with no `onboarding` memory only: an onboarded
@@ -1370,11 +1378,14 @@ async fn build_activation_response(
         "languages": languages,
         "index": index,
         "memories": short.top,
-        "hint": hint,
+        "startup_project": startup_project,
         "moved": if subagent { "this subagent" } else { "every caller" },
     });
     if !short.namespaces.is_empty() {
         result["memory_namespaces"] = json!(short.namespaces);
+    }
+    if let Some(hint) = hint {
+        result["hint"] = json!(hint);
     }
     if !hints.onboarded {
         result["project_hints"] = json!(hints);

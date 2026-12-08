@@ -2415,7 +2415,7 @@ async fn an_activate_does_not_claim_a_checkout_it_wrote_to() {
         .unwrap_or_default();
 
     assert!(
-        text.contains("project_root"),
+        text.starts_with(crate::tools::config::ACTIVATION_HEAD),
         "the activate answered: {text}"
     );
     assert!(
