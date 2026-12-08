@@ -209,6 +209,7 @@ fn read_document(
 }
 
 /// The most worker threads one build uses.
+// cap-class: NOT_A_CAP — bounds the worker threads of parallel_map, not what the index holds; every item is processed and no result is shortened
 const MAX_WORKERS: usize = 8;
 
 /// `work` of every item, in the order of `items`, on up to [`MAX_WORKERS`] threads (the caller's
