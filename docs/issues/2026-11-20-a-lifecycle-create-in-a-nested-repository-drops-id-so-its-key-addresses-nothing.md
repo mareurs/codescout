@@ -1,15 +1,15 @@
 ---
 kind: bug
-status: open
-title: 'a lifecycle create in a nested repository drops id on the derived path, so its key addresses nothing on reads'
+status: investigating
+title: a lifecycle create in a nested repository drops id on the derived path, so its key addresses nothing on reads
 tags:
 - cluster/guard-narrower-than-its-name
+closed: null
 opened: 2026-11-20
-closed:
 owner: marius
-severity: low
 related: []
-unverified: 'Measured for an untracked nested repository (a directory with its own .git that the checkout does not track) in a unit-test fixture. Not measured: a submodule (a gitlink in the checkout index), and the same create through the live MCP server.'
+severity: low
+unverified: Candidate passes targeted tests on fix/nested-lifecycle-create. Integration into experiments is pending.
 ---
 
 # BUG: a lifecycle create in a nested repository drops id on the derived path, so its key addresses nothing on reads
@@ -100,3 +100,9 @@ Add the regression test from Reproduction (assert the result keeps `id`), then t
 ## Triage (2026-12-08)
 
 Reproduced through the current CLI in a disposable Git fixture on 2026-12-08. `doc(create)` returned an entry key and wrote the file in both layouts. The outer Git repository listed the control file and `doc(get)` by key succeeded. With an untracked nested Git repository, the outer Git repository did not list the file and `doc(get)` by the returned key failed. The submodule variant was not tested.
+
+## Candidate fix (2026-12-08)
+
+Candidate `fae6da271` on `fix/nested-lifecycle-create` checks the outer Git listing before lifecycle creation writes a file beneath an embedded repository or gitlink. The refusal names the nested repository and tells the caller to use its workspace or choose a destination in the current checkout. A directory that the outer checkout traverses still produces an entry readable by the returned key.
+
+The regression failed before the change because the embedded-repository create returned success. The candidate passed all 128 selected lifecycle create, scan and path-boundary tests, including embedded repositories, gitlinks with and without a checkout marker, and an outer-tracked control. Integration into `experiments` is pending.
