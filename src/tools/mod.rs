@@ -53,6 +53,7 @@ pub mod tree;
 pub use onboarding::Onboarding;
 pub use run_command::RunCommand;
 pub mod agent_records;
+pub(crate) mod anchored_ledger;
 pub mod guide;
 pub mod guide_ledger;
 pub mod guide_rearm;

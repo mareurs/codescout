@@ -191,12 +191,18 @@ impl GuideLedger {
     /// missing, unreadable or malformed file yields an empty set — degrading to
     /// re-sending a guide, never to suppressing one. `dir = None` ⇒ ephemeral.
     pub fn load(session_id: &str, dir: Option<PathBuf>) -> Self {
+        if let Some(d) = dir.as_deref() {
+            gc(d, &d.join(format!("{}.json", sanitize(session_id))));
+        }
+        Self::load_without_gc(session_id, dir)
+    }
+
+    /// [`load`](Self::load) without the garbage collection of idle ledger files, which scans
+    /// every file in `dir`. For a caller that holds a lock while it loads (the anchored ledger).
+    pub fn load_without_gc(session_id: &str, dir: Option<PathBuf>) -> Self {
         let path = dir
             .as_ref()
             .map(|d| d.join(format!("{}.json", sanitize(session_id))));
-        if let (Some(d), Some(p)) = (dir.as_deref(), path.as_deref()) {
-            gc(d, p);
-        }
         let emitted = path.as_deref().map(read_entries).unwrap_or_default();
         Self {
             path,
@@ -406,6 +412,17 @@ impl GuideLedger {
         if was_nonempty {
             self.note_rearm(cause);
             self.persist();
+        }
+        // The principal's anchored ledger re-arms with it, whether or not this ledger held a
+        // topic: a session that only met the native hook has an empty guide ledger and
+        // anchored stamps a compaction must still clear. The anchored and box ledgers are
+        // siblings, not principals: clearing them never cascades.
+        if let (Some(dir), Some(key)) = (self.path.as_deref().and_then(Path::parent), &self.key) {
+            if !key.starts_with(crate::tools::anchored_ledger::ANCHORED_PREFIX)
+                && !key.starts_with("box-")
+            {
+                crate::tools::anchored_ledger::clear_anchored_ledger(dir, key);
+            }
         }
     }
 
@@ -754,7 +771,7 @@ fn file_mtime(path: &Path) -> Option<DateTime<Utc>> {
 
 /// Session ids are uuids, but the env value / file fallback is untrusted — keep
 /// the basename to a safe charset so it can't escape the directory.
-fn sanitize(s: &str) -> String {
+pub(crate) fn sanitize(s: &str) -> String {
     s.chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
@@ -1841,5 +1858,93 @@ mod tests {
         l.insert("librarian".to_string());
         l.clear(RearmCause::PostCompact);
         assert!(l.rendezvous_active(), "clear must not close the gate");
+    }
+
+    #[test]
+    fn clearing_the_guide_ledger_removes_its_anchored_sibling() {
+        use crate::tools::anchored_ledger::with_anchored_ledger;
+        let dir = tempdir().unwrap();
+        let mut l = GuideLedger::load("s1", Some(dir.path().to_path_buf()));
+        l.insert("librarian".to_string());
+        with_anchored_ledger(dir.path(), "s1", |a| a.insert("anchored:b/k".into()));
+        with_anchored_ledger(dir.path(), "other", |a| a.insert("anchored:b/k".into()));
+
+        l.clear(RearmCause::PostCompact);
+
+        assert!(!dir.path().join("anchored-s1.json").exists());
+        assert!(
+            dir.path().join("anchored-other.json").exists(),
+            "another principal's anchored ledger is untouched"
+        );
+    }
+
+    #[test]
+    fn clearing_an_empty_guide_ledger_still_removes_a_native_only_sessions_anchored_stamps() {
+        use crate::tools::anchored_ledger::with_anchored_ledger;
+        let dir = tempdir().unwrap();
+        // A session that only ever met the native hook: no guide topic, anchored stamps only.
+        with_anchored_ledger(dir.path(), "s1", |a| a.insert("anchored:b/k".into()));
+        let mut l = GuideLedger::load("s1", Some(dir.path().to_path_buf()));
+        assert!(l.is_empty(), "precondition: the guide ledger holds nothing");
+
+        l.clear(RearmCause::PostCompact);
+
+        assert!(
+            !dir.path().join("anchored-s1.json").exists(),
+            "a compaction re-arms a session whose guide ledger was already empty"
+        );
+    }
+
+    #[test]
+    fn clearing_an_anchored_or_box_ledger_does_not_cascade() {
+        use crate::tools::anchored_ledger::with_anchored_ledger;
+        let dir = tempdir().unwrap();
+        with_anchored_ledger(dir.path(), "box-s1", |a| a.insert("x".into()));
+        // `anchored-box-s1` is the anchored sibling of the principal `box-s1`; clearing the
+        // box ledger `box-s1` must not look for `anchored-box-s1`.
+        let mut b = GuideLedger::load("box-s1", Some(dir.path().to_path_buf()));
+        b.insert("box-core".to_string());
+        b.clear(RearmCause::PostCompact);
+        assert!(dir.path().join("anchored-box-s1.json").exists());
+
+        // Clearing the anchored ledger itself never recurses into `anchored-anchored-...`.
+        with_anchored_ledger(dir.path(), "anchored-s1", |a| a.insert("y".into()));
+        let mut a = GuideLedger::load("anchored-s1", Some(dir.path().to_path_buf()));
+        a.clear(RearmCause::PostCompact);
+        assert!(!dir.path().join("anchored-s1.json").exists());
+        assert!(dir.path().join("anchored-anchored-s1.json").exists());
+    }
+
+    #[test]
+    fn load_without_gc_does_not_prune() {
+        let dir = tempdir().unwrap();
+        let hints = dir.path().join("guide_hints");
+        std::fs::create_dir_all(&hints).unwrap();
+        let ancient = chrono::Utc::now() - chrono::Duration::days(GC_MAX_IDLE_DAYS + 5);
+        let stale = hints.join("dead.json");
+        std::fs::write(
+            &stale,
+            serde_json::json!({ "librarian": ancient.to_rfc3339() }).to_string(),
+        )
+        .unwrap();
+
+        let _ = GuideLedger::load_without_gc("other", Some(hints.clone()));
+        assert!(
+            stale.exists(),
+            "load_without_gc leaves an idle ledger alone"
+        );
+
+        let _ = GuideLedger::load("other", Some(hints.clone()));
+        assert!(!stale.exists(), "load prunes it");
+    }
+
+    #[test]
+    fn load_without_gc_reads_the_same_file_as_load() {
+        let dir = tempdir().unwrap();
+        let mut l = GuideLedger::load("s1", Some(dir.path().to_path_buf()));
+        l.insert("librarian".to_string());
+        let r = GuideLedger::load_without_gc("s1", Some(dir.path().to_path_buf()));
+        assert!(r.contains("librarian"));
+        assert_eq!(r.key(), Some("s1"));
     }
 }
