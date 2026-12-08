@@ -53,7 +53,7 @@ The bugs of this repository. One entry per bug.
 
 ## How to add
 
-Run `codescout box <key> add '{"title":"...","fields":{"severity":"medium"}}'` with no body: the entry takes the skeleton below. Then fill its sections. `severity` is required: high, medium or low.
+Run `codescout box <key> add --title "..." --severity medium` with no body: the entry takes the skeleton below. Then fill its sections. `severity` is required: high, medium or low.
 
 ## How an entry ends
 

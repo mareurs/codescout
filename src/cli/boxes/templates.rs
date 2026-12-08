@@ -703,11 +703,7 @@ mod tests {
             schema.required_fields.iter().collect::<Vec<_>>(),
             ["severity"]
         );
-        assert!(
-            t.body.contains(r#""fields":{"severity":"medium"}"#),
-            "{}",
-            t.body
-        );
+        assert!(t.body.contains("--severity medium"), "{}", t.body);
     }
 
     #[test]

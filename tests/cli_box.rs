@@ -2886,6 +2886,111 @@ fn new_issues_makes_a_ledger_that_opens_lists_and_checks_clean_with_a_zombie_ent
     assert_eq!(check.status.code(), Some(0), "{}", text(&check.stdout));
 }
 
+/// `add --<field> V` sets a declared field, in the form `list --<field> V` filters on.
+#[test]
+fn add_takes_a_declared_field_as_a_flag() {
+    let fx = repo_fixture();
+    opt_in(&fx);
+    for args in [
+        &["new", "issues", "work/bugs", "--title", "B"][..],
+        &["new", "worklog", "work/notes", "--title", "N"],
+    ] {
+        let out = boxed(&fx, args);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    }
+    // The answer and the entry file of one `add` that must file.
+    let filed = |args: &[&str]| -> (String, String) {
+        let out = boxed(&fx, args);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {shown}");
+        let key = shown.lines().next().unwrap().to_string();
+        let path = fx.root.join(format!("docs/boxes/work/bugs/{key}.md"));
+        (shown, std::fs::read_to_string(path).unwrap())
+    };
+
+    let (shown, entry) = filed(&[
+        "work/bugs",
+        "add",
+        "--title",
+        "Spaced form",
+        "--severity",
+        "high",
+    ]);
+    assert!(entry.contains("severity: high\n"), "{entry}");
+    assert!(!shown.contains("ignored"), "{shown}");
+
+    let (_, entry) = filed(&[
+        "work/bugs",
+        "add",
+        "--title",
+        "Joined form",
+        "--Severity=low",
+    ]);
+    assert!(entry.contains("severity: low\n"), "{entry}");
+
+    // A box of several collections: the field is read before the kind routes the entry.
+    let (_, entry) = filed(&[
+        "work",
+        "add",
+        "--kind",
+        "bug",
+        "--severity",
+        "medium",
+        "--title",
+        "Routed by kind",
+    ]);
+    assert!(entry.contains("severity: medium\n"), "{entry}");
+
+    // A list field takes one element per flag; another field keeps the last, and says so.
+    let (shown, entry) = filed(&[
+        "work/bugs",
+        "add",
+        "--title",
+        "Repeated",
+        "--related",
+        "a",
+        "--related",
+        "b",
+        "--severity",
+        "low",
+        "--severity",
+        "high",
+    ]);
+    assert!(entry.contains("related:\n- a\n- b\n"), "{entry}");
+    assert!(entry.contains("severity: high\n"), "{entry}");
+    assert!(
+        shown.contains("`--severity` was given twice; used the last, high, and not low"),
+        "{shown}"
+    );
+
+    let twice = boxed(
+        &fx,
+        &[
+            "work/bugs",
+            "add",
+            r#"{"title":"Both ways","fields":{"severity":"low"}}"#,
+            "--severity",
+            "high",
+        ],
+    );
+    let shown = text(&twice.stdout);
+    assert_eq!(twice.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.contains("`--severity` and the JSON input both give the severity; give it once"),
+        "{shown}"
+    );
+
+    // A flag that names no field stays ignored, and the note names the fields there are.
+    let typo = boxed(
+        &fx,
+        &["work/bugs", "add", "--title", "Typo", "--sevrity", "high"],
+    );
+    let shown = text(&typo.stdout);
+    assert_eq!(typo.status.code(), Some(2), "{shown}");
+    assert!(shown.contains("ignored --sevrity high"), "{shown}");
+    assert!(shown.contains("--severity"), "{shown}");
+}
+
 #[test]
 fn box_new_runtime_makes_the_root_ledger() {
     let fx = repo_fixture();

@@ -32,8 +32,8 @@
 //! a session record the write instead ([`record_or_commit`]) and the answer is the key and
 //! [`PENDING`]; `codescout box flush` commits it.
 //!
-//! Input: `--title T`, `--kind K`, `--status S`, `--text <field> <source>` (repeatable, `-` is
-//! stdin), `--encoded`, or one JSON object as the first argument or on stdin, with the keys
+//! Input: `--title T`, `--kind K`, `--status S`, for `add` `--<field> V` of a declared field,
+//! `--text <field> <source>` (repeatable, `-` is stdin), `--encoded`, or one JSON object as the first argument or on stdin, with the keys
 //! `entry_kind` (or `kind`), `title`, `body`, `status` and `fields` (`doc(create)`'s `extra`). The
 //! JSON comes from stdin only when neither a JSON argument nor `--title` is given. The JSON is
 //! refused when one of its strings holds a control character an escape decoded to, unless
@@ -74,7 +74,7 @@ use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::box_folder::collection_addresses;
 use crate::librarian::lifecycle::collection::{load_collection, load_collection_lenient};
-use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode};
+use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode, FieldType};
 use crate::memory::intent::boxes::{
     file_entry_in, linked_worktree, AddContext, DocDoor, LiveDuplicate, NearDuplicate, NewBoxEntry,
 };
@@ -198,6 +198,8 @@ struct AddArgs {
     encoded: bool,
     /// The first argument that is not a flag, when it starts with `{`.
     json: Option<String>,
+    /// Each `--<field> V` of a declared field, as the value the entry gets.
+    fields: Map<String, Value>,
 }
 impl AddArgs {
     /// The input `add` reads: JSON comes from stdin only when neither a JSON argument nor
@@ -354,11 +356,113 @@ pub(super) fn ignored_note(words: &[&str], how: &str) -> String {
     format!("ignored {}: {how}", super::read::clipped(&words.join(" ")))
 }
 
-/// Read the arguments of `add`. A flag given twice keeps its last value, a flag without its value
+/// `arg` as the flag of a declared field: the declared spelling of the name (read without case), its
+/// type, and the value of the `--name=value` form.
+fn field_flag<'a, 'd>(
+    arg: &'a str,
+    declared: &'d BTreeMap<String, FieldType>,
+) -> Option<(&'d str, &'d FieldType, Option<&'a str>)> {
+    let flag = arg.strip_prefix("--")?;
+    let (name, value) = match flag.split_once('=') {
+        Some((name, value)) => (name, Some(value)),
+        None => (flag, None),
+    };
+    let (declared, ty) = declared
+        .iter()
+        .find(|(d, _)| d.eq_ignore_ascii_case(name))?;
+    Some((declared, ty, value))
+}
+
+/// Put the word of one field flag into `fields`: a list field takes one element per flag, a number
+/// field takes a number, any other keeps the last word and says so.
+fn take_field(
+    fields: &mut Map<String, Value>,
+    name: &str,
+    ty: &FieldType,
+    word: &str,
+    notes: &mut Vec<String>,
+) {
+    if matches!(ty, FieldType::List | FieldType::Ref { many: true, .. }) {
+        let list = fields
+            .entry(name)
+            .or_insert_with(|| Value::Array(Vec::new()));
+        if let Value::Array(items) = list {
+            items.push(json!(word));
+        }
+        return;
+    }
+    // A word that is no number stays a string, so the writer refuses it and names the type.
+    let value = match ty {
+        FieldType::Number => serde_json::from_str::<serde_json::Number>(word)
+            .map_or_else(|_| json!(word), Value::Number),
+        _ => json!(word),
+    };
+    if let Some(first) = fields.insert(name.to_string(), value) {
+        let first = first
+            .as_str()
+            .map_or_else(|| first.to_string(), str::to_string);
+        notes.push(format!(
+            "`--{name}` was given twice; used the last, {}, and not {}",
+            super::read::clipped(word),
+            super::read::clipped(&first)
+        ));
+    }
+}
+
+/// Add the field flags to the `fields` of the input. A field that both give is refused, as a title
+/// is. A `fields` that is no object is left for [`entry_of`] to refuse.
+fn merge_field_flags(
+    obj: &mut Map<String, Value>,
+    flags: Map<String, Value>,
+) -> Result<(), Refusal> {
+    if flags.is_empty() {
+        return Ok(());
+    }
+    let slot = obj.entry("fields").or_insert(Value::Null);
+    if slot.is_null() {
+        *slot = Value::Object(Map::new());
+    }
+    let Value::Object(given) = slot else {
+        return Ok(());
+    };
+    for (name, value) in flags {
+        if given.contains_key(&name) {
+            return Err(Refusal::new(format!(
+                "`--{name}` and the JSON input both give the {name}; give it once"
+            )));
+        }
+        given.insert(name, value);
+    }
+    Ok(())
+}
+
+/// The fields the target of an `add` declares: those of the collection, or of every collection of a
+/// box that has several, since the kind that picks one is not read yet. A collection that cannot be
+/// loaded declares none here.
+fn declared_fields(root: &Path, aimed: &super::names::Aim) -> BTreeMap<String, FieldType> {
+    let targets = match aimed {
+        super::names::Aim::Collection(target) => vec![target.clone()],
+        super::names::Aim::Box { collections, .. } => {
+            collections.iter().map(ToString::to_string).collect()
+        }
+    };
+    targets
+        .iter()
+        .filter_map(|target| load_collection_lenient(root, target).ok())
+        .flat_map(|loaded| loaded.schema().fields.clone())
+        .collect()
+}
+
+/// Read the arguments of `add`. `--<field> V` or `--<field>=V` sets a field of `declared`. A flag
+/// given twice keeps its last value (a list field keeps each), a flag without its value
 /// and any other argument are ignored; each says so in `notes`. `--project` (a flag of `box`,
 /// which goes before the key and is moved there when it names a directory), a `--text` without its
 /// field and source and an `--anchor` without its target are refused.
-fn add_args(args: &[String], notes: &mut Vec<String>) -> Result<AddArgs, String> {
+fn add_args(
+    args: &[String],
+    declared: &BTreeMap<String, FieldType>,
+    notes: &mut Vec<String>,
+) -> Result<AddArgs, String> {
     let mut a = AddArgs::default();
     let mut rest: Vec<&str> = Vec::new();
     let mut i = 0;
@@ -399,19 +503,38 @@ fn add_args(args: &[String], notes: &mut Vec<String>) -> Result<AddArgs, String>
                 i += 1;
             }
             "--project" => return Err(project_flag("add")),
-            _ => {
-                rest.push(arg);
-                i += 1;
-            }
+            _ => match field_flag(arg, declared) {
+                Some((name, ty, joined)) => {
+                    let (word, used) = match (joined, args.get(i + 1)) {
+                        (Some(word), _) => (Some(word), 1),
+                        (None, Some(word)) if !word.starts_with("--") => (Some(word.as_str()), 2),
+                        _ => (None, 1),
+                    };
+                    match word.filter(|w| !w.trim().is_empty()) {
+                        Some(word) => take_field(&mut a.fields, name, ty, word, notes),
+                        None => notes.push(no_value_note(&format!("--{name}"))),
+                    }
+                    i += used;
+                }
+                None => {
+                    rest.push(arg);
+                    i += 1;
+                }
+            },
         }
     }
     if rest.first().is_some_and(|r| is_json_arg(r)) {
         a.json = Some(rest.remove(0).to_string());
     }
     if !rest.is_empty() {
+        let mut flags = String::from("the title, kind and status are flags");
+        if !declared.is_empty() {
+            let names: Vec<String> = declared.keys().map(|n| format!("--{n}")).collect();
+            flags = format!("{flags}, as are the fields {}", names.join(", "));
+        }
         notes.push(ignored_note(
             &rest,
-            "the title, kind and status are flags, and the body goes in the JSON or in `--text body -`",
+            &format!("{flags}, and the body goes in the JSON or in `--text body -`"),
         ));
     }
     if a.hidden && a.attach.is_empty() {
@@ -615,11 +738,14 @@ fn entry_of(obj: &Map<String, Value>) -> Result<AddEntry, Refusal> {
 fn parse(
     root: &Path,
     args: &[String],
+    declared: &BTreeMap<String, FieldType>,
     stdin: &mut dyn Read,
     notes: &mut Vec<String>,
 ) -> Result<AddEntry, Refusal> {
-    let a = add_args(args, notes)?;
-    let mut entry = entry_of(&input_of(&a.source(), stdin)?)?;
+    let a = add_args(args, declared, notes)?;
+    let mut input = input_of(&a.source(), stdin)?;
+    merge_field_flags(&mut input, a.fields.clone())?;
+    let mut entry = entry_of(&input)?;
     entry.anchors = a.anchors;
     if !a.attach.is_empty() {
         entry.attach = super::files::check_sources(root, &a.attach)?;
@@ -741,7 +867,8 @@ pub async fn add(
         }
     }
     let mut parse_notes = Vec::new();
-    let entry = match parse(root, args, stdin, &mut parse_notes) {
+    let declared = declared_fields(root, &aimed);
+    let entry = match parse(root, args, &declared, stdin, &mut parse_notes) {
         Ok(entry) => entry,
         Err(r) => return Ok(refused(json, &r)),
     };
@@ -2584,6 +2711,7 @@ mod tests {
         let out = match parse(
             door.root(),
             &strings(args),
+            &BTreeMap::new(),
             &mut stdin.as_bytes(),
             &mut Vec::new(),
         ) {
@@ -4611,6 +4739,7 @@ mod tests {
         let mut notes = Vec::new();
         let a = add_args(
             &strings(&["--attach", "--title", "T", "--attach"]),
+            &BTreeMap::new(),
             &mut notes,
         )
         .unwrap();
@@ -4625,6 +4754,7 @@ mod tests {
         let mut notes = Vec::new();
         let a = add_args(
             &strings(&["--attach=a.pdf", "--title", "T", "--attach=", "--hidden"]),
+            &BTreeMap::new(),
             &mut notes,
         )
         .unwrap();
@@ -4975,6 +5105,7 @@ mod tests {
                 "--attach",
                 "only-at-root-9c1e.txt",
             ]),
+            &BTreeMap::new(),
             &mut "b\n".as_bytes(),
             &mut notes,
         )
@@ -4991,7 +5122,12 @@ mod tests {
     #[test]
     fn hidden_without_attach_is_a_note_and_attach_repeats() {
         let mut notes = Vec::new();
-        let a = add_args(&strings(&["--title", "T", "--hidden"]), &mut notes).unwrap();
+        let a = add_args(
+            &strings(&["--title", "T", "--hidden"]),
+            &BTreeMap::new(),
+            &mut notes,
+        )
+        .unwrap();
         assert!(a.attach.is_empty());
         assert_eq!(
             notes,
@@ -5000,6 +5136,7 @@ mod tests {
         let mut notes = Vec::new();
         let a = add_args(
             &strings(&["--attach", "a b.pdf", "--hidden", "--attach", "c.txt"]),
+            &BTreeMap::new(),
             &mut notes,
         )
         .unwrap();
@@ -5727,12 +5864,13 @@ mod tests {
                 "--anchor",
                 "docs/x.md#Head",
             ]),
+            &BTreeMap::new(),
             &mut Vec::new(),
         )
         .unwrap();
         assert_eq!(a.anchors, ["src/a.rs#f", "docs/x.md#Head"]);
         for args in [&["--anchor"][..], &["--anchor", "--title", "T"][..]] {
-            let why = add_args(&strings(args), &mut Vec::new()).unwrap_err();
+            let why = add_args(&strings(args), &BTreeMap::new(), &mut Vec::new()).unwrap_err();
             assert!(why.contains("`--anchor` needs a target"), "{why}");
         }
         let entry = parse(
@@ -5740,6 +5878,7 @@ mod tests {
             &strings(&[
                 "--title", "T", "--text", "body", "-", "--anchor", "src/a.rs",
             ]),
+            &BTreeMap::new(),
             &mut "b\n".as_bytes(),
             &mut Vec::new(),
         )
@@ -5751,7 +5890,7 @@ mod tests {
     fn an_add_written_another_way_is_read_as_meant_and_says_so() {
         let notes_of = |a: &[&str]| {
             let mut notes = Vec::new();
-            let parsed = add_args(&strings(a), &mut notes).unwrap();
+            let parsed = add_args(&strings(a), &BTreeMap::new(), &mut notes).unwrap();
             (parsed, notes)
         };
         let (a, n) = notes_of(&["--title", "A", "--title", "B", "--kind"]);
@@ -6046,6 +6185,7 @@ mod tests {
                 "--title", "Pick a", "--kind", "decision", "--text", "body", "-", "--anchor",
                 "src/a.rs",
             ]),
+            &BTreeMap::new(),
             &mut "We pick a.\n".as_bytes(),
             &mut Vec::new(),
         )
