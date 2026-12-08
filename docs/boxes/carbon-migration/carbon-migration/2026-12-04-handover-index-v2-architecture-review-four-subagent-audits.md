@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Handover index: v2 architecture review, four subagent audits, and execution order'
+closed: 2026-12-08
 created: 2026-12-04
 entry_kind: note
 log:
 - '2026-12-04 open created codescout:anonymous'
-status_since: 2026-12-04
+- '2026-12-08 open -> done codescout:22d18c64-6c1b-4f9f-89ef-29efcb9a43bd'
+status_since: 2026-12-08
 ---
 
 **What happened or what I chose:** Completed a full architectural review of HEAD 19643905b backed by four read-only empirical audits (`usage.db` 284,765 calls, `.codescout/derived.db` 216.5 MB, `.codescout/call_edges.db` 10,146 rows, `docs/boxes/` 7 boxes / 39 collections / 1,563 entries, and all 644 `.rs` files in `src/`). Saved the full blueprint at `docs/reviews/2026-12-04-architecture-review-and-v2-blueprint.md` and synced `README.md`, `docs/TEAM-ONBOARDING.md`, and `.codescout/memories/architecture.md` to E8-4 and `src/server.rs:424-485`.

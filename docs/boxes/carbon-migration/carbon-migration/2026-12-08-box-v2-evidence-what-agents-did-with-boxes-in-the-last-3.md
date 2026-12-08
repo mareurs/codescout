@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Box v2 evidence: what agents did with boxes in the last 3 days (usage.db and files, codescout and MRV-poc)'
+closed: 2026-12-08
 created: 2026-12-08
 entry_kind: note
 log:
 - '2026-12-08 open created codescout:97821387-518c-4fff-b9c7-a07bac4fa3ef'
+- '2026-12-08 open -> done codescout:22d18c64-6c1b-4f9f-89ef-29efcb9a43bd'
 status_since: 2026-12-08
 ---
 
