@@ -9,7 +9,7 @@ log:
 - '2026-11-24 open created codescout:9b880af2-23db-4b95-9e16-ebb0c6f8d466'
 - '2026-11-24 edited:title codescout:b93b94fc-25c1-47de-aa74-0d437673c264'
 - '2026-11-24 open -> fixed codescout:b93b94fc-25c1-47de-aa74-0d437673c264'
-severity: medium
+severity: med
 status_since: 2026-11-24
 ---
 

@@ -10,7 +10,7 @@ last_observed: 2026-11-26
 log:
 - '2026-11-26 open created codescout:anonymous'
 - '2026-11-26 open -> zombie codescout:53f71e3d-995b-49aa-b209-d7250eae3d57'
-severity: medium
+severity: med
 status_since: 2026-11-26
 unverified: What caused the Python ROCm backend to stop or fail is unverified.
 ---

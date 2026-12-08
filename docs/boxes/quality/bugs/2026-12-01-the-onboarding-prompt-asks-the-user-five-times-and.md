@@ -12,7 +12,7 @@ log:
 - '2026-12-01 open created codescout:648b7f33-a105-4903-aafc-63966f8241ed'
 - '2026-12-01 open -> landed codescout:anonymous'
 - '2026-12-03 landed -> fixed codescout:648b7f33-a105-4903-aafc-63966f8241ed'
-severity: medium
+severity: med
 status_since: 2026-12-03
 ---
 

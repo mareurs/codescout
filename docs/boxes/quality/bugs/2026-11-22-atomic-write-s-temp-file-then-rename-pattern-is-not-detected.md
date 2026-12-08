@@ -7,7 +7,7 @@ entry_kind: bug
 last_observed: 2026-06-09
 log:
 - '2026-11-22 zombie created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
-severity: medium
+severity: med
 status_since: 2026-11-22
 unverified: 'Windows half never reproduced or A/B-tested from any host available to codescout; no Windows machine, no wine watchfiles harness. Re-open trigger: a controlled Windows A/B (see Resume) or a second sibling-repo report.'
 ---

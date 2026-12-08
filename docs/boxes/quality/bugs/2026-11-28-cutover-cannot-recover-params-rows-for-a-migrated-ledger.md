@@ -10,7 +10,7 @@ entry_kind: bug
 log:
 - '2026-11-28 open created codescout:anonymous'
 - '2026-12-04 open -> wontfix codescout:5f8d3884-e23f-4ddc-961d-95e530f2e259'
-severity: medium
+severity: med
 status_since: 2026-12-04
 ---
 

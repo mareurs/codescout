@@ -3,7 +3,7 @@ kind: entry
 status: adopted
 title: The gate sets RUSTFLAGS once, so a worktree under the repo and the main checkout build the same artifact hashes
 closed: 2026-11-23
-confidence: medium
+confidence: med
 created: 2026-11-23
 entry_kind: proposal
 log:

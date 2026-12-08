@@ -6,7 +6,7 @@ anchors:
 - src/librarian/requirements.rs#enforce_on_create sha256:a7a46592f2ed330b39a28e1ea00681cf7b02a1731361e3a73d77b0883e534b05
 - '.codescout/requirements.toml sha256:974fdf97e0609036335fd4fb5dde9285c7302ecbfa27dd0fb9a627f06596818c'
 - scripts/pre-commit-ledger-counts.py#bug_files sha256:bad9068a58a61731df95deea95e246126a8e5a70ee77c0ff38fcf48a46bbfb3b
-confidence: medium
+confidence: med
 created: 2026-11-23
 entry_kind: decision
 log:

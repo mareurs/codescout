@@ -12,6 +12,7 @@ fields:
     - low
     - med
     - high
+    required: true
   friction_kind:
     type: enum
     values:

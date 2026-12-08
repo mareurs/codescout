@@ -11,7 +11,7 @@ entry_kind: bug
 log:
 - '2026-11-26 open created codescout:anonymous'
 - '2026-11-26 open -> fixed codescout:3cd6fb7f-6114-4f00-ab36-14fac1c335e4'
-severity: medium
+severity: med
 status_since: 2026-11-26
 ---
 

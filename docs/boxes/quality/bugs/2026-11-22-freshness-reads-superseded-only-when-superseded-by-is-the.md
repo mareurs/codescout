@@ -8,7 +8,7 @@ entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 - '2026-11-22 open -> fixed codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
-severity: medium
+severity: med
 status_since: 2026-11-22
 unverified: 'RESOLVED: the cause is the newest-event input, read in the code and reproduced by a test. Not run: the 5 live artifacts through a rebuilt binary.'
 ---

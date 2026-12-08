@@ -70,7 +70,7 @@ def test_no_reserved_key_is_a_field():
     for key in RESERVED:
         assert key not in names, key
     lines, _ = _split()
-    assert "  confidence: {type: enum, values: [high, medium, low]}" in lines
+    assert "  confidence: {type: enum, values: [high, med, low], required: true}" in lines
     assert "  source: {type: scalar}" in lines
 
 

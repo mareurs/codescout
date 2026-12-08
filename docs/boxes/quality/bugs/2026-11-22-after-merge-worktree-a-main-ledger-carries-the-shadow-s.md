@@ -8,7 +8,7 @@ entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 - '2026-11-28 open -> superseded codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
-severity: medium
+severity: med
 status_since: 2026-11-28
 unverified: The 55-row count is of main rows with a self-named fork event; how many are prose ledgers that take append_entry, and whether is_worktree_shadow misreads them in a worktree session, was not checked.
 ---

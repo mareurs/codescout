@@ -14,7 +14,7 @@ statuses:
   dropped: terminal
 initial_status: accepted
 fields:
-  confidence: {type: enum, values: [high, medium, low]}
+  confidence: {type: enum, values: [high, med, low], required: true}
   source: {type: scalar}
 commit: new-entries
 key_style: dated

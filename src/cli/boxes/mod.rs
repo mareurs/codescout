@@ -2660,6 +2660,7 @@ mod tests {
                 "title": "L",
                 "kinds": ["f"],
                 "fields": [],
+                "required_fields": [],
                 "statuses": {"open": "open", "fixed": "terminal"},
                 "initial_status": "open",
             }),

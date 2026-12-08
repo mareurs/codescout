@@ -11,7 +11,7 @@ log:
 - '2026-11-28 open created codescout:anonymous'
 - '2026-11-28 open -> landed codescout:anonymous'
 - '2026-12-06 landed -> wontfix codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
-severity: medium
+severity: med
 status_since: 2026-12-06
 ---
 

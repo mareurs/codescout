@@ -7,7 +7,7 @@ created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 mitigated created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
-severity: medium
+severity: med
 status_since: 2026-12-01
 unverified: 'Fixed for the family the record reports: seven lsp::manager tests (the six named plus a_mux_this_call_spawned_that_loses_the_lock_race_connects_to_the_winner) failed with XDG_RUNTIME_DIR unset and a 41-byte TMPDIR, and pass after the fix. The tempfile::tempdir() family: eight tests failed at an 88-byte TMPDIR and pass after 3f480c0d9; a longer TMPDIR than 88 bytes was not tried. Not fixed: (1) PRODUCTION: with XDG_RUNTIME_DIR unset the real mux cannot bind from a TMPDIR of 52 bytes (rust), measured on Linux; shorter limits for longer language names, see Production exposure. (2) macOS thresholds are computed, not measured; the typical macOS TMPDIR length is recalled. Windows: lint only, no test run.'
 ---

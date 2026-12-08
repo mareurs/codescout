@@ -9,7 +9,7 @@ log:
 - '2026-12-01 mitigated created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
 related:
 - docs/issues/archive/2026-08-31-cross-account-agents-cannot-see-each-other.md
-severity: medium
+severity: med
 status_since: 2026-12-01
 ---
 

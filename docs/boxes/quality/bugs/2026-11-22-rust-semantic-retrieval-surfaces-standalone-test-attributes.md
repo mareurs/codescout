@@ -11,7 +11,7 @@ log:
 - '2026-11-28 landed -> fixed codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 related:
 - c157bac9ef052351
-severity: medium
+severity: med
 status_since: 2026-11-28
 unverified: 'Minimal unrelated Rust repro now produces2standalone #[test] chunks among6stored chunks with source unchanged and owned cleanup. Current-main AST file is byte-identical to e6f07e9a6 by git diff, but current-main runtime and retrieval/repair effects remain untested.'
 ---

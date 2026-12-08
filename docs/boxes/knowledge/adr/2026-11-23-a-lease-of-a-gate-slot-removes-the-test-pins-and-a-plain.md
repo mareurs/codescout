@@ -6,7 +6,7 @@ anchors:
 - scripts/slot-pool.sh#slot_drop_incremental sha256:87bf2f98f41d1a39334718b8b4906d372a826b61470c2ee94812f29599ef556d
 - scripts/slot-pool.sh#slot_drop_pins sha256:81b88fe244511bcf105e20cc05ed1a1fde107f14ef515c6c2e628d28d2803e5a
 - scripts/in-canon-ns.sh sha256:81d22f8fc80d942be69fc4d6ce9fa10c06f0a79bcb846977895279f97dffbfec
-confidence: medium
+confidence: med
 created: 2026-11-23
 entry_kind: decision
 log:

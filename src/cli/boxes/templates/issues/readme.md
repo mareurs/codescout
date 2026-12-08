@@ -18,7 +18,7 @@ statuses:
 initial_status: open
 key_style: dated
 fields:
-  severity: {type: enum, values: [high, medium, low], required: true}
+  severity: {type: enum, values: [high, med, low], required: true}
   claimed_by: {type: scalar}
   unverified: {type: scalar}
   no_fix_commit: {type: scalar}
@@ -53,7 +53,7 @@ The bugs of this repository. One entry per bug.
 
 ## How to add
 
-Run `codescout box <key> add --title "..." --severity medium` with no body: the entry takes the skeleton below. Then fill its sections. `severity` is required: high, medium or low.
+Run `codescout box <key> add --title "..." --severity med` with no body: the entry takes the skeleton below. Then fill its sections. `severity` is required: high, med or low.
 
 ## How an entry ends
 

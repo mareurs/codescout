@@ -9,7 +9,7 @@ last_observed: 2026-10-28
 log:
 - '2026-11-22 zombie created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 - '2026-12-08 zombie -> wontfix codescout:75ee41c9-b84a-45d5-a2bd-58ade40328ea'
-severity: medium
+severity: med
 status_since: 2026-12-08
 unverified: Seen once, in a research worktree, not on experiments. Not reproduced in 60 loaded iterations here (Linux). A disk-full or quota condition was not induced. The cause is unknown.
 ---

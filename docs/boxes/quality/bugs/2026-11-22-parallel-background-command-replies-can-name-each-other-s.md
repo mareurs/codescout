@@ -10,7 +10,7 @@ log:
 - '2026-11-26 open -> zombie codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
 - '2026-11-26 edited:last_observed codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
 - '2026-12-08 edited:severity codescout:7e1e8036-5985-4b9b-8ddd-1812f9cf971c'
-severity: medium
+severity: med
 status_since: 2026-11-26
 unverified: Not reproduced. The server's own binding of handle to command is pinned by a test and seen right on one live pair from Claude Code. The transport and the Codex client, where it was observed, were not tested.
 ---

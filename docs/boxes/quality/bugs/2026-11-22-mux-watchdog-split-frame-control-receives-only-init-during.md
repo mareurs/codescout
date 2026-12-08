@@ -8,7 +8,7 @@ entry_kind: bug
 log:
 - '2026-11-22 investigating created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 - '2026-12-05 investigating -> wontfix codescout:5f8d3884-e23f-4ddc-961d-95e530f2e259'
-severity: medium
+severity: med
 status_since: 2026-12-05
 unverified: Single observed default-lane failure. Root cause and load/timing attribution unproven; no new Rust fix has been applied.
 ---

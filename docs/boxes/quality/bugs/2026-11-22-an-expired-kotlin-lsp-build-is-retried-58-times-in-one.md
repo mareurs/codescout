@@ -9,7 +9,7 @@ last_observed: 2026-11-04
 log:
 - '2026-11-22 zombie created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 - '2026-11-23 zombie -> mitigated codescout:37425ac2-c47a-4199-a114-863e8307384b'
-severity: medium
+severity: med
 status_since: 2026-11-23
 unverified: Why the circuit-breaker did not stop ~58 starts is not established (no project_root in lsp_events; 2026-11-03 logs rotated). That the 2026-11-03 directory held ~58 files is not verified. That called_at marks call end is assumed. The fix for the per-file restarts has no measurement on a real failing server.
 ---

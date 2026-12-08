@@ -6,7 +6,7 @@ created: 2026-12-07
 entry_kind: bug
 log:
 - '2026-12-07 open created codescout:e3a26c2d-0ae0-44fb-8117-42e084102d9f'
-severity: medium
+severity: med
 status_since: 2026-12-07
 ---
 

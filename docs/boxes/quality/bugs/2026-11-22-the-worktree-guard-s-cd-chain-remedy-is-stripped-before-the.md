@@ -7,7 +7,7 @@ entry_kind: bug
 last_observed: 2026-09-22
 log:
 - '2026-11-22 zombie created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
-severity: medium
+severity: med
 status_since: 2026-11-22
 unverified: 'The harness cd-strip was never observed directly: Bash is denied in all three profiles, so the discriminating test (cd to a different worktree) cannot be run. Re-open trigger: Bash re-allowed, or a guard refusal that echoes a Command: with the typed cd missing.'
 ---

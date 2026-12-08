@@ -8,7 +8,7 @@ entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 - '2026-11-25 open -> fixed codescout:8fe4d13e-d7a1-48d0-a84e-ff46954307f9'
-severity: medium
+severity: med
 status_since: 2026-11-25
 unverified: 'Read, not run: the interactive path was not exercised (it needs an MCP client with elicitation). Whether the dropped Child is reaped or killed by some other layer was not checked.'
 ---

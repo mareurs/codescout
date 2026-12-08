@@ -2,7 +2,7 @@
 kind: entry
 status: proposed
 title: Repo memories live in boxes only, with an entry cap, a duplicate check at write time and delivery at the edit
-confidence: medium
+confidence: med
 created: 2026-11-23
 entry_kind: proposal
 log:

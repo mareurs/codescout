@@ -685,7 +685,7 @@ mod tests {
         );
         assert_eq!(
             t.extra["fields"]["severity"]["values"],
-            serde_json::json!(["high", "medium", "low"])
+            serde_json::json!(["high", "med", "low"])
         );
     }
 
@@ -703,7 +703,7 @@ mod tests {
             schema.required_fields.iter().collect::<Vec<_>>(),
             ["severity"]
         );
-        assert!(t.body.contains("--severity medium"), "{}", t.body);
+        assert!(t.body.contains("--severity med"), "{}", t.body);
     }
 
     #[test]

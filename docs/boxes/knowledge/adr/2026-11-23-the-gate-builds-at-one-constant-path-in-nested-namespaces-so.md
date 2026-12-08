@@ -3,7 +3,7 @@ kind: entry
 status: adopted
 title: The gate builds at one constant path in nested namespaces, so a new checkout reuses the leased slot's incremental state
 closed: 2026-11-23
-confidence: medium
+confidence: med
 created: 2026-11-23
 entry_kind: proposal
 log:

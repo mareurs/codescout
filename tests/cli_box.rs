@@ -2935,11 +2935,11 @@ fn add_takes_a_declared_field_as_a_flag() {
         "--kind",
         "bug",
         "--severity",
-        "medium",
+        "med",
         "--title",
         "Routed by kind",
     ]);
-    assert!(entry.contains("severity: medium\n"), "{entry}");
+    assert!(entry.contains("severity: med\n"), "{entry}");
 
     // A list field takes one element per flag; another field keeps the last, and says so.
     let (shown, entry) = filed(&[

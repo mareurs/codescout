@@ -17,7 +17,7 @@ log:
 - '2026-12-01 edited:unverified codescout:anonymous'
 - '2026-12-01 landed -> fixed codescout:anonymous'
 related: []
-severity: medium
+severity: med
 status_since: 2026-12-01
 unverified: 'CLEARED 2026-12-01 on two backends, n=1 per arm. (1) sqlite-vec: a worktree debug build (f3f1c66d9, default features) on a 2-file project in /dev/shm: after index(action=build) and an edit_file, search_by_description showed the new text after 7.0 s; with CODESCOUT_NO_AUTO_REINDEX=1 it did not within 40 s. (2) Qdrant with sparse on (server log: backend="qdrant" sparse="on"): the release binary 8acc01aff, same project shape, local embedder at 127.0.0.1:48081: 6.2 s with the feature, never within 40 s with CODESCOUT_NO_AUTO_REINDEX=1. Not run: the reranker (not read from the log), a linked worktree (see bug auto-reindex-no-test-runs-sync-once), a large project.'
 ---

@@ -8,7 +8,7 @@ entry_kind: bug
 log:
 - '2026-11-23 open created codescout:d4d7bd93-855c-47ad-ae28-78c029869c34'
 - '2026-11-26 open -> fixed codescout:3cd6fb7f-6114-4f00-ab36-14fac1c335e4'
-severity: medium
+severity: med
 status_since: 2026-11-26
 unverified: the claude-plugins fix is not committed or released; whether inventory still reports a sidecar the source does not declare (see the context-migration friction)
 ---

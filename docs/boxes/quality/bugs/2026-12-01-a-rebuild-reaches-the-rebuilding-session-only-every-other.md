@@ -7,7 +7,7 @@ created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 mitigated created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
-severity: medium
+severity: med
 status_since: 2026-12-01
 unverified: 'STANDING — The librarian has no stale-binary write guard, so a server on a replaced binary still runs old code for doc(move) and every other librarian write. Adding one is an open policy decision for the operator: right after a rebuild it would refuse most sessions'' writes.'
 ---

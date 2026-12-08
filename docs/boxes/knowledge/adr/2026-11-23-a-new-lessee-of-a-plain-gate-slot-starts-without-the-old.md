@@ -3,7 +3,7 @@ kind: entry
 status: adopted
 title: A new lessee of a plain gate slot starts without the old incremental state, and a leased slot without old test pins
 closed: 2026-11-23
-confidence: medium
+confidence: med
 created: 2026-11-23
 entry_kind: proposal
 log:

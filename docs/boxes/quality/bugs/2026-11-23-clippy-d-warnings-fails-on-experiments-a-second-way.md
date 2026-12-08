@@ -10,7 +10,7 @@ log:
 - '2026-11-24 open -> fixed codescout:ff325b62-5287-4318-9995-60cd55853f6a'
 related:
 - '2026-11-23-clippy-d-warnings-fails-on-experiments-collapsible-match-at'
-severity: medium
+severity: med
 status_since: 2026-11-24
 ---
 

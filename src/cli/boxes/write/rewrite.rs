@@ -338,7 +338,7 @@ fn change_of(verb: RewriteVerb, obj: &Map<String, Value>) -> Result<Change, Refu
                 Some(Value::Object(m)) => m.clone(),
                 Some(_) => {
                     return Err(Refusal::new(
-                        "`fields` must be a JSON object such as {\"confidence\": \"medium\"}",
+                        "`fields` must be a JSON object such as {\"confidence\": \"med\"}",
                     ))
                 }
             };

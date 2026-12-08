@@ -8,7 +8,7 @@ entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 - '2026-12-04 open -> mitigated codescout:5f8d3884-e23f-4ddc-961d-95e530f2e259'
-severity: medium
+severity: med
 status_since: 2026-12-04
 unverified: The 23 s was one measurement on one worktree at load 54 with swap full. The probe rounds (two per arm, loads 39 to 70) cannot separate the options from load noise, and they stop at the first answer. The cost after the first answer is not measured. The telemetry rows mix calls from before and after the routing fix.
 ---

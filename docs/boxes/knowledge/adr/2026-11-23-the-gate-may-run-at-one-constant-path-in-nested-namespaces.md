@@ -4,7 +4,7 @@ status: accepted
 title: The gate may run at one constant path in nested namespaces through scripts/in-canon-ns.sh, as an opt-in
 anchors:
 - scripts/in-canon-ns.sh sha256:81d22f8fc80d942be69fc4d6ce9fa10c06f0a79bcb846977895279f97dffbfec
-confidence: medium
+confidence: med
 created: 2026-11-23
 entry_kind: decision
 log:

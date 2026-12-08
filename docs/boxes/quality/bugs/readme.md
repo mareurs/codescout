@@ -10,7 +10,7 @@ fields:
     type: enum
     values:
     - high
-    - medium
+    - med
     - low
     required: true
   claimed_by:
@@ -66,7 +66,7 @@ When the user asks, it blocks the current task, you will not fix it this session
 
 ## How to add
 
-Search first: `codescout box bugs find "<words>"`. Then `codescout box bugs add --title "..." --severity medium --anchor <path>` (`severity` is required: high, medium or low) and fill the template below. Anchor at the file the bug is about, not a tool it ran through (`--anchor <path>` or `<path>#<symbol>`, repeatable): a call that names that file shows the bug's title once per agent.
+Search first: `codescout box bugs find "<words>"`. Then `codescout box bugs add --title "..." --severity med --anchor <path>` (`severity` is required: high, med or low) and fill the template below. Anchor at the file the bug is about, not a tool it ran through (`--anchor <path>` or `<path>#<symbol>`, repeatable): a call that names that file shows the bug's title once per agent.
 
 ## Before you work a bug
 

@@ -7,7 +7,7 @@ created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 mitigated created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
-severity: medium
+severity: med
 status_since: 2026-12-01
 unverified: 'The ceiling has never run on the real pool. Its tests use fake pools (tests/gate-slot.sh case AA), and the full gate after the commit ran on the disk tier (the RAM tier was refused: 8207M free, 14335M needed), so the pool log has no `ceiling` event yet. The default 20480 MiB comes from 21 gate.sh runs in the log (11.3 GB cold, 8 to 9.4 GB growth after a source change). A slot just under it can still grow about 9.4 GB in one run and end near 30 GB, and the admission need for such a slot stays 4096 MB, so the root cause (the need is wrong for a gate run after a source change) is not addressed. Not examined: several warm slots growing at once. Not established: which slots held the 43.3 GB at the ENOSPC of 2026-11-20 (the pool log did not exist then). The zram logical size (44 GiB, real ratio about 3 against the 2.2 the pool rule assumes) is machine configuration and is unchanged.'
 ---

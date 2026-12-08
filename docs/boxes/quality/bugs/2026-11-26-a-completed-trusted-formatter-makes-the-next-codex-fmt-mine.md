@@ -11,7 +11,7 @@ log:
 - '2026-11-26 open created codescout:anonymous'
 - '2026-11-26 open -> landed codescout:anonymous'
 - '2026-11-26 landed -> fixed codescout:anonymous'
-severity: medium
+severity: med
 status_since: 2026-11-26
 ---
 

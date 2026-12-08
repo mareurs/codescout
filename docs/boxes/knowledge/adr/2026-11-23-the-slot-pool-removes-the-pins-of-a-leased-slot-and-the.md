@@ -3,7 +3,7 @@ kind: entry
 status: dropped
 title: The slot pool removes the pins of a leased slot and the incremental state of a plain slot whose lessee is gone
 closed: 2026-11-23
-confidence: medium
+confidence: med
 created: 2026-11-23
 entry_kind: proposal
 log:

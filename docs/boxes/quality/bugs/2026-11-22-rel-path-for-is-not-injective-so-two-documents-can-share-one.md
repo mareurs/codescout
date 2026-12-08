@@ -8,7 +8,7 @@ entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 - '2026-11-24 open -> mitigated codescout:ff325b62-5287-4318-9995-60cd55853f6a'
-severity: medium
+severity: med
 status_since: 2026-11-24
 unverified: 'Not established: whether any real repository holds two documents that collide; what a pre-existing sidecar from another document does to the export (no test, no owner in the file); the order of rows reversed (the new test runs one order). The cause was read from the code and is now shown by a test for the same-run case only.'
 ---

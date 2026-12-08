@@ -7,7 +7,7 @@ created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 mitigated created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
-severity: medium
+severity: med
 status_since: 2026-12-01
 unverified: 'MITIGATED for the file-writing tools only; NOT a boundary against a session with an enabled shell: under the default shell_command_mode = warn one run_command redirect raises the profile to Root (measured 2026-10-18, see Fix, Open decision). [embeddings].url stays editable (code and credential exfiltration channel, by reading). Windows spellings (trailing dot or space, ::$DATA) of the protected name are unverified. The real binary through an MCP client was not run; tests drive call_tool_inner in process. Fix is on branch fix/config-security-2026-10-18, not yet on experiments.'
 ---

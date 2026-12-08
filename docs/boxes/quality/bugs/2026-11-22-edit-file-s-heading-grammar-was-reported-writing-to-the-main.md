@@ -7,7 +7,7 @@ entry_kind: bug
 last_observed: 2026-10-06
 log:
 - '2026-11-22 zombie created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
-severity: medium
+severity: med
 status_since: 2026-11-22
 unverified: Not reproduced by the filing session; the original instance rests on a subagent report plus the controller verifying the aftermath only.
 ---

@@ -14,7 +14,7 @@ log:
 - '2026-11-28 open -> fixed codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
 related:
 - '2026-11-25-disk-gate-leases-lack-a-shared-space-budget-and-cleanup'
-severity: medium
+severity: med
 status_since: 2026-11-28
 ---
 

@@ -7,7 +7,7 @@ created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 mitigated created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
-severity: medium
+severity: med
 status_since: 2026-12-01
 unverified: Linux only. The threshold between 430 and 550 bytes was not narrowed. The commit that widened the sweep targeted Windows path spelling, not this bug, so no test was written for the long-TMPDIR premise itself. macOS and Windows runs of this test with a long TMPDIR were not made.
 ---

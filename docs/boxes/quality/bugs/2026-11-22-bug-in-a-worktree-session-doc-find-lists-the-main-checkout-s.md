@@ -8,7 +8,7 @@ entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 - '2026-11-28 open -> superseded codescout:2fafbbf1-9bcd-438a-81f9-de0c81cbbb46'
-severity: medium
+severity: med
 status_since: 2026-11-28
 unverified: 'CLEARED 2026-11-19 for the root cause: the shadow-row write is the worktree overlay working as designed (see Root cause). Still unverified: the new `requested_id` and `abs_path` fields were checked by a unit test only, not live in a worktree session; `update_entry`, `append_entry`, `link` and `augment` were not checked.'
 ---

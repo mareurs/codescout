@@ -7,7 +7,7 @@ entry_kind: bug
 last_observed: 2026-11-10
 log:
 - '2026-11-22 zombie created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
-severity: medium
+severity: med
 status_since: 2026-11-22
 unverified: Not reproduced for symbols on current bytes. Scratch crates only, rust-analyzer, one run per case; the symbols cases ran on the socket transport only (checked in the process tree); the retained worktree from the report was not used.
 ---

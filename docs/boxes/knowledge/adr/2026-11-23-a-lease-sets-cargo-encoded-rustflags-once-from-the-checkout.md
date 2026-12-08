@@ -6,7 +6,7 @@ anchors:
 - scripts/slot-pool.sh#gate_rustflags_apply sha256:1869370ef0c15cba866c97419220bb603f0cd828301418e176745fe67ba5bc2a
 - scripts/slot-pool.sh#gate_rustflags_once sha256:e05a6746683af117728ba216dcb17544a3c16c0129f808b7a2c91d29b02913a6
 - scripts/build-windows.sh sha256:1469d976dfd2bf0b3557ae78d2152abae0ac8f064ec58d98fcafba9206f3bff9
-confidence: medium
+confidence: med
 created: 2026-11-23
 entry_kind: decision
 log:

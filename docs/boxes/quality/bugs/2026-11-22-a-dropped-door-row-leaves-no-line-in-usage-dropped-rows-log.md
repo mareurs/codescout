@@ -8,7 +8,7 @@ entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 - '2026-11-22 open -> fixed codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
-severity: medium
+severity: med
 status_since: 2026-11-22
 unverified: 'RESOLVED: the loss was reproduced by a test that holds the lock past the busy timeout. Not re-measured: the loss rate in daily use.'
 ---

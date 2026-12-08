@@ -8,7 +8,7 @@ entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 - '2026-11-22 open -> fixed codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
-severity: medium
+severity: med
 status_since: 2026-11-22
 unverified: 'Not established: the probe of 2026-11-19 was a temporary test that was removed after it ran, and it was not re-run when this file was written (the evidence is that run, read from the task report, plus the code read again today); the deletion of the topic''s semantic point is read from the code (`mod.rs:1414-1430`) and was never run, so it is not known that a search by meaning stops finding the topic; whether the dashboard delete path has the same blind spot; whether a worktree session with a secondary-only topic behaves the same. No fix exists, so there is no regression test.'
 ---

@@ -8,7 +8,7 @@ entry_kind: bug
 log:
 - '2026-11-22 open created codescout:65d9443f-3f79-48a6-b3a9-0aaf1d44c2d2'
 - '2026-11-22 open -> fixed codescout:65d9443f-3f79-48a6-b3a9-0aaf1d44c2d2'
-severity: medium
+severity: med
 status_since: 2026-11-22
 unverified: 'Not established: how often a real body holds such text (one of 4 short-form creates read shows junk targets); whether a Rust file was ever formatted on this evidence.'
 ---

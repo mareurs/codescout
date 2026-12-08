@@ -9,7 +9,7 @@ entry_kind: bug
 log:
 - '2026-11-28 open created codescout:anonymous'
 - '2026-11-28 open -> landed codescout:anonymous'
-severity: medium
+severity: med
 status_since: 2026-11-28
 ---
 

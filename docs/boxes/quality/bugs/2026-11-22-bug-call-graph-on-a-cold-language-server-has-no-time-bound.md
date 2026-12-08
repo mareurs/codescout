@@ -8,7 +8,7 @@ entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 - '2026-11-26 open -> fixed codescout:3cd6fb7f-6114-4f00-ab36-14fac1c335e4'
-severity: medium
+severity: med
 status_since: 2026-11-26
 unverified: The live check is two runs on one machine; call 1 ended at the budget in both (55.1 s and 55.0 s). The seed document_symbols wait before the walk has no bound of its own. Why rust-analyzer cancelled the requests at 42.7 s in the first debug run and which progress token stayed open are NOT shown. The wait of the 3 hops is bug d90f74144f1022c7.
 ---

@@ -11,7 +11,7 @@ log:
 - '2026-12-08 open created codescout:7e1e8036-5985-4b9b-8ddd-1812f9cf971c'
 - '2026-12-08 open -> landed codescout:7e1e8036-5985-4b9b-8ddd-1812f9cf971c'
 - '2026-12-08 landed -> fixed codescout:7e1e8036-5985-4b9b-8ddd-1812f9cf971c'
-severity: medium
+severity: med
 status_since: 2026-12-08
 ---
 

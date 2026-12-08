@@ -11,8 +11,9 @@ fields:
     type: enum
     values:
     - high
-    - medium
+    - med
     - low
+    required: true
   source:
     type: scalar
 hot_cap: 12

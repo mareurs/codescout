@@ -10,7 +10,7 @@ log:
 - '2026-11-26 edited:severity codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
 - '2026-11-27 open -> landed codescout:anonymous'
 - '2026-11-27 landed -> fixed codescout:anonymous'
-severity: medium
+severity: med
 status_since: 2026-11-27
 ---
 

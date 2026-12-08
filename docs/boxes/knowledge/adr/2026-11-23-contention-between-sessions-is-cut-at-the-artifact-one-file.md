@@ -4,7 +4,7 @@ status: accepted
 title: 'Contention between sessions is cut at the artifact: one file per record, an owner on each shared resource, leased build trees'
 anchors:
 - scripts/with-slot.sh sha256:9d727af4b221f7845de8be3508b1b1c2bbb51c76068d6e4707e82c6ae2eef911
-confidence: medium
+confidence: med
 created: 2026-11-23
 entry_kind: decision
 log:
