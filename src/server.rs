@@ -7689,88 +7689,113 @@ mod tests {
     /// The two lists were *both* correct for their own author's moment, which is
     /// the tell for this class: neither is stale in isolation, and only their
     /// union is the real population.
-    /// `(name, note, ambiguous_as_english)`.
-    ///
-    /// `ambiguous_as_english` marks a retired name that is also an ordinary word in
-    /// this codebase's own vocabulary. Only a few qualify (`artifact`, `index`, `onboarding`); `artifact` is the domain's most common noun ("a librarian-managed artifact"), so a bare
-    /// `\bartifact\b` match reds the build on correct prose. Ambiguous names are
-    /// matched only in a *tool-reference* context (adjacent to a backtick, quote,
-    /// `|`, `_`, `(`, or preceded by `codescout `); unambiguous ones match as bare
-    /// words, which is what catches un-delimited drift like
-    /// `read_markdown/edit_markdown` in a bullet list.
-    ///
-    /// **The limitation, stated here rather than discovered later:** for an
-    /// ambiguous name, prose of the form `codescout artifact find` written with no
-    /// delimiters is caught only by the `codescout ` prefix, and a bare sentence
-    /// using the word as a verb-object would not be caught at all. That is the
-    /// price of not redding the build on the word "artifact", and it is the right
-    /// trade only because every *mechanical* reference — a CLI argv entry, a
-    /// matcher alternation, a call form, a backticked mention — carries a
-    /// delimiter by construction.
-    const RETIRED_TOOL_NAMES: &[(&str, &str, bool)] = &[
+    /// `(name, note, how the name is matched)`: see [`RetiredMatch`].
+    const RETIRED_TOOL_NAMES: &[(&str, &str, RetiredMatch)] = &[
         // Pre-collapse consolidations. `edit_lines` and `create_or_update_file`
         // have no individually-documented successor in-tree — recorded in
         // `codescout-usage-frictions` only as nonexistent handles still being
         // matched — so their notes stay generic rather than inventing a lineage.
-        ("replace_symbol", "consolidated into `edit_code`", false),
-        ("insert_code", "consolidated into `edit_code`", false),
-        ("remove_symbol", "consolidated into `edit_code`", false),
+        (
+            "replace_symbol",
+            "consolidated into `edit_code`",
+            RetiredMatch::Word,
+        ),
+        (
+            "insert_code",
+            "consolidated into `edit_code`",
+            RetiredMatch::Word,
+        ),
+        (
+            "remove_symbol",
+            "consolidated into `edit_code`",
+            RetiredMatch::Word,
+        ),
         (
             "edit_lines",
             "retired; use the live write-tool surface",
-            false,
+            RetiredMatch::Word,
         ),
         (
             "create_or_update_file",
             "retired; use `create_file` / `edit_file`",
-            false,
+            RetiredMatch::Word,
         ),
         // The 2026-09-02 tool-surface collapse: five folded into `doc`, two
         // markdown tools folded into `read_file`/`edit_file`. No alias shim by
         // design — these return the MCP unknown-tool error.
-        // The only ambiguous entry: also this domain's most common noun.
-        ("artifact", "renamed to `doc` (2026-09-02 collapse)", true),
+        // Also this domain's most common noun.
+        (
+            "artifact",
+            "renamed to `doc` (2026-09-02 collapse)",
+            RetiredMatch::Delimited,
+        ),
         (
             "artifact_event",
             "folded into `doc(action=event_create|event_list)` (2026-09-02)",
-            false,
+            RetiredMatch::Word,
         ),
         (
             "artifact_augment",
             "folded into `doc(action=augment)` (2026-09-02)",
-            false,
+            RetiredMatch::Word,
         ),
-        ("artifact_refresh", "folded into `doc` (2026-09-02)", false),
+        (
+            "artifact_refresh",
+            "folded into `doc` (2026-09-02)",
+            RetiredMatch::Word,
+        ),
         (
             "read_markdown",
             "folded into `read_file` (2026-09-02)",
-            false,
+            RetiredMatch::Word,
         ),
         (
             "edit_markdown",
             "folded into `edit_file` (2026-09-02)",
-            false,
+            RetiredMatch::Word,
         ),
         // No alias shim by design: a call returns the MCP unknown-tool error.
         (
             "approve_write",
             "replaced by the `@ack_*` handle a write tool answers with",
-            false,
+            RetiredMatch::Word,
         ),
-        // Both are English words an agent reads in prose, so both are ambiguous. `codescout
-        // index` is the live shell command, so that name loses the `codescout ` branch of
-        // `retired_name_regex`.
+        // Both are words that hook code also uses as identifiers, file names, an argv entry
+        // (`codescout index` is the live shell command) and an observed-name list, so only
+        // the call forms count.
         (
             "index",
             "replaced by the shell command `codescout index`",
-            true,
+            RetiredMatch::CallForm,
         ),
         (
             "onboarding",
             "replaced by the shell command `codescout onboard`",
-            true,
+            RetiredMatch::CallForm,
         ),
     ];
+
+    /// How [`retired_name_regex`] matches one [`RETIRED_TOOL_NAMES`] entry.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum RetiredMatch {
+        /// A bare word (`\bname\b`). It catches un-delimited drift such as
+        /// `read_markdown/edit_markdown` in a bullet list.
+        Word,
+        /// A name that is also an ordinary noun in prose (`artifact`, "a librarian-managed
+        /// artifact"): it matches only next to a backtick, quote, `|`, `_` or `(`, or after
+        /// `codescout `. Prose that uses the noun with no delimiter, or as a verb-object, is
+        /// not caught; that is the price of not redding the build on the word, and it holds
+        /// because every mechanical reference (an argv entry, a matcher alternation, a call
+        /// form, a backticked mention) carries a delimiter by construction.
+        Delimited,
+        /// A name that hook code also uses as an identifier part (`auto_index`), in a file
+        /// name (`'index-state.json'`), as a live argv entry (`['index', …]`) or in an
+        /// observed-name list (`"onboarding",`): only a tool reference counts — the call
+        /// form `name(`, a backticked `` `name` ``, a member of a regex alternation
+        /// (`(a|name)`), and `codescout name` unless `name` is the live command `index`.
+        /// `mcp__codescout__name` is the positive check's job.
+        CallForm,
+    }
 
     /// The pattern `companion_surfaces_reference_only_real_tools` reads a codescout tool
     /// name with: `mcp__codescout__<name>` or `mcp__codescout__(<a>|<b>)`. The group starts
@@ -7809,26 +7834,23 @@ mod tests {
     /// Extracted so `companion_surfaces_reference_only_real_tools` and the test
     /// that pins this behaviour share **one** implementation. A test asserting
     /// about its own copy of this regex would be green whatever the gate does.
-    fn retired_name_regex(name: &str, ambiguous: bool) -> regex::Regex {
+    fn retired_name_regex(name: &str, how: RetiredMatch) -> regex::Regex {
         let esc = regex::escape(name);
-        let pattern = if ambiguous {
-            // Tool-reference contexts only: adjacent to a delimiter that prose
-            // does not put next to a bare noun, or introduced by `codescout `.
-            // Note the trailing set omits `'`, which the leading set has. An
-            // apostrophe after the word is the English possessive ("this
-            // artifact's vectors"), not a delimiter — and nothing is lost, because
-            // every quoted form (`'artifact'`, `"artifact"`) carries a LEADING
-            // quote that the first branch already catches. Caught by
-            // `retired_name_matching_discriminates_tool_references_from_prose` on
-            // its first run, against a sentence taken from this repo's own ledger.
-            let cli = if name == "index" {
-                String::new()
-            } else {
-                format!(r"|codescout\s+{esc}\b")
-            };
-            format!(r#"(?:[`'"|_(]{esc}\b|\b{esc}[`"|_(]{cli})"#)
+        let cli = if name == "index" {
+            String::new()
         } else {
-            format!(r"\b{esc}\b")
+            format!(r"|codescout\s+{esc}\b")
+        };
+        let pattern = match how {
+            RetiredMatch::Word => format!(r"\b{esc}\b"),
+            // The trailing set omits `'`, which the leading set has. An apostrophe after
+            // the word is the English possessive ("this artifact's vectors"), not a
+            // delimiter — and nothing is lost, because every quoted form (`'artifact'`,
+            // `"artifact"`) carries a LEADING quote that the first branch already catches.
+            // Caught by `retired_name_matching_discriminates_tool_references_from_prose` on
+            // its first run, against a sentence taken from this repo's own ledger.
+            RetiredMatch::Delimited => format!(r#"(?:[`'"|_(]{esc}\b|\b{esc}[`"|_(]{cli})"#),
+            RetiredMatch::CallForm => format!(r"(?:\b{esc}\(|`{esc}`|[|(]{esc}[|)]{cli})"),
         };
         regex::Regex::new(&pattern).unwrap()
     }
@@ -7846,7 +7868,7 @@ mod tests {
     /// unrelated edit.
     #[test]
     fn retired_name_matching_discriminates_tool_references_from_prose() {
-        let amb = retired_name_regex("artifact", true);
+        let amb = retired_name_regex("artifact", RetiredMatch::Delimited);
         for fires in [
             r#"run(['artifact', 'find', '--kind', 'tracker'])"#,
             r#"artifact(action="find", kind="bug")"#,
@@ -7871,34 +7893,75 @@ mod tests {
             );
         }
 
-        // `codescout index` is the live shell command; the tool reference forms still fire.
-        let idx = retired_name_regex("index", true);
-        assert!(!idx.is_match("run `codescout index --status` first"));
-        assert!(idx.is_match("call `index` with action=build"));
-        assert!(!idx.is_match("rebuild the index when it is stale"));
-        let onb = retired_name_regex("onboarding", true);
-        assert!(onb.is_match("run codescout onboarding"));
-        assert!(onb.is_match(r#""matcher": "mcp__.*__(symbols|onboarding)""#));
-        assert!(!onb.is_match("the onboarding of a new project"));
+        // A call-form name fires on a tool reference only. The quiet cases are the hook
+        // lines that made the call form necessary: session-start.mjs's config key, its
+        // state file and its live `codescout index` argv, and observation-contract.mjs's
+        // observed-name list.
+        let idx = retired_name_regex("index", RetiredMatch::CallForm);
+        for fires in [
+            r#"call index(action="build") in the worktree"#,
+            "call `index` with action=build",
+            r#""matcher": "mcp__.*__(symbols|index)""#,
+        ] {
+            assert!(idx.is_match(fires), "`index` call form missed: {fires}");
+        }
+        for quiet in [
+            "run `codescout index --status` first",
+            "rebuild the index when it is stale",
+            "if (rc.auto_index === false) autoIndex = false;",
+            "const indexState = join(csProjectDir, 'index-state.json');",
+            "spawn(d.CS_BINARY, ['index', '--project', cwd], { detached: true })",
+            r#"export const TOOLS=["grep","index","onboarding","memory"]"#,
+        ] {
+            assert!(
+                !idx.is_match(quiet),
+                "`index` call form reds correct code: {quiet}"
+            );
+        }
+        let onb = retired_name_regex("onboarding", RetiredMatch::CallForm);
+        for fires in [
+            r#"onboarding(repo_name="x")"#,
+            "run codescout onboarding",
+            r#""matcher": "mcp__.*__(symbols|onboarding)""#,
+        ] {
+            assert!(
+                onb.is_match(fires),
+                "`onboarding` call form missed: {fires}"
+            );
+        }
+        for quiet in [
+            "the onboarding of a new project",
+            "run `codescout onboard` once",
+            r#"export const TOOLS=["grep","index","onboarding","memory"]"#,
+        ] {
+            assert!(
+                !onb.is_match(quiet),
+                "`onboarding` call form reds correct code: {quiet}"
+            );
+        }
 
         // An unambiguous name must keep matching bare, un-delimited words — that is
         // what caught `read_markdown/edit_markdown` in a slash-separated bullet.
-        let plain = retired_name_regex("read_markdown", false);
+        let plain = retired_name_regex("read_markdown", RetiredMatch::Word);
         assert!(plain.is_match("• Markdown: read_markdown/edit_markdown, NOT read_file"));
         assert!(!plain.is_match("read_markdownish is not the tool"));
 
-        // And the table must stay honest about which entries are ambiguous: exactly
-        // these three qualify, and silently adding a second would widen the blind spot
-        // this test exists to bound.
-        let ambiguous: Vec<&str> = RETIRED_TOOL_NAMES
+        // And the table must stay honest about which entries match narrowly: every
+        // narrowed entry is named here, and silently adding another would widen the
+        // blind spot this test exists to bound.
+        let narrowed: Vec<(&str, RetiredMatch)> = RETIRED_TOOL_NAMES
             .iter()
-            .filter(|(_, _, a)| *a)
-            .map(|(n, _, _)| *n)
+            .filter(|(_, _, how)| *how != RetiredMatch::Word)
+            .map(|(n, _, how)| (*n, *how))
             .collect();
         assert_eq!(
-            ambiguous,
-            vec!["artifact", "index", "onboarding"],
-            "a retired name was marked ambiguous-as-English; that weakens matching for it, \
+            narrowed,
+            vec![
+                ("artifact", RetiredMatch::Delimited),
+                ("index", RetiredMatch::CallForm),
+                ("onboarding", RetiredMatch::CallForm),
+            ],
+            "a retired name was given a narrower match; that weakens matching for it, \
          so it needs its own entry in this test's positive/negative cases first"
         );
     }
@@ -8048,8 +8111,8 @@ mod tests {
         let case_re = regex::Regex::new(r"\*__([a-z_]+)").unwrap();
 
         let mut stale_regexes: Vec<(&str, &str, regex::Regex)> = Vec::new();
-        for (name, note, ambiguous) in stale_names {
-            stale_regexes.push((name, note, retired_name_regex(name, *ambiguous)));
+        for (name, note, how) in stale_names {
+            stale_regexes.push((name, note, retired_name_regex(name, *how)));
         }
 
         fn scrub_shell_comments(content: &str) -> String {
@@ -8249,7 +8312,7 @@ mod tests {
         // tool is one edit and both directions follow — "must not be
         // registered" here, "must not be named in companion hook text" there.
         // They had drifted into two disjoint lists; see RETIRED_TOOL_NAMES.
-        for (dead, note, _ambiguous) in RETIRED_TOOL_NAMES {
+        for (dead, note, _how) in RETIRED_TOOL_NAMES {
             assert!(
                 server.find_tool(dead).is_none(),
                 "`{dead}` was retired ({note}) and must not be registered again. There is no \
