@@ -17713,7 +17713,7 @@ mod guide_hint_tests {
         assert_eq!(*guide_shaped[0], expected);
     }
 
-    /// docs/issues/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
+    /// docs/issues/archive/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
     ///
     /// A client that lays a reply's content blocks end to end (Claude Code and the `mcp`
     /// CLI both do) glues an appended block onto the tool's last line unless the block
