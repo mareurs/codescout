@@ -79,6 +79,7 @@ def parse_results(lines):
             "check_only": fields.get("check_only", ""),
             "exits": exits,
             "seconds": seconds,
+            "failed": fields.get("failed", ""),
         })
     return rows
 
@@ -158,7 +159,8 @@ def render_row(row):
     first = {True: "first", False: "rerun", None: "-"}[row.get("first_run")]
     position = row.get("position") or "-"
     return (f"{row['ts']}  {row['kind']:6s}  {row['checkout']}  {row['head'][:9]}  "
-            f"{minutes:5.1f} min  {first:5s}  {position:11s}  {lanes}")
+            f"{minutes:5.1f} min  {first:5s}  {position:11s}  {lanes}"
+            + (f"  failed: {row['failed']}" if row.get("failed") else ""))
 
 
 def render_report(rows, summary):

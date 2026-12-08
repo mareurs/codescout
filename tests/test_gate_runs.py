@@ -24,7 +24,7 @@ import gate_runs  # noqa: E402
 LANES = ("python", "fmt", "clippy", "lean", "default")
 
 
-def result_line(checkout="/w/a", head="h1", kind="linked", who="gate.sh", total=500, behind=None, ahead=None, **exits):
+def result_line(checkout="/w/a", head="h1", kind="linked", who="gate.sh", total=500, behind=None, ahead=None, failed=None, **exits):
     """One result line, written with the pool log's own formatter, so the format is the writer's.
 
     `behind` and `ahead` are written only when given: a line from before gate.sh wrote them has neither."""
@@ -33,10 +33,23 @@ def result_line(checkout="/w/a", head="h1", kind="linked", who="gate.sh", total=
         fields += [("base", "experiments"), ("behind", behind), ("ahead", ahead)]
     fields += [(f"exit_{lane}", exits.get(lane, 0)) for lane in LANES]
     fields += [("seconds_total", total)] + [(f"seconds_{lane}", 10) for lane in LANES]
+    if failed is not None:
+        fields += [("failed", failed)]
     return gpl.format_line("result", fields)
 
 
 class Parse(unittest.TestCase):
+    def test_the_failed_names_of_a_red_run_are_read_and_a_line_without_them_has_none(self):
+        names = "lean: FAIL codescout::lib a::b | default: error[E0432]: unresolved import `x`"
+        rows = gate_runs.parse_results([result_line(head="h1", failed=names, lean=100), result_line(head="h2", lean=100)])
+        self.assertEqual(rows[0]["failed"], names)
+        self.assertEqual(rows[1]["failed"], "")
+
+    def test_a_row_prints_the_failed_names_only_when_it_has_them(self):
+        rows = gate_runs.parse_results([result_line(head="h1", failed="lean: FAIL x::y", lean=100), result_line(head="h2", lean=100)])
+        self.assertTrue(gate_runs.render_row(rows[0]).endswith("failed: lean: FAIL x::y"))
+        self.assertNotIn("failed:", gate_runs.render_row(rows[1]))
+
     def test_only_gate_result_lines_are_read(self):
         lines = [
             gpl.format_line("lease", [("who", "gate.sh"), ("pid", "1")]),

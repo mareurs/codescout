@@ -118,7 +118,8 @@ gate_lane() {
 # (nextest prints each failure twice), at most 20 per lane. A red lane with no such line says so: silence
 # must never read as green. Names only; the full output is in the run above. Prints nothing for a green run.
 gate_failure_digest() {
-    local rc label file lines n any=0 out=""
+    local rc label file lines n any=0 out="" short
+    GATE_FAILED=""
     while [ "$#" -ge 3 ]; do
         rc="$1" label="$2" file="$3"; shift 3
         [ "$rc" -ne 0 ] || continue
@@ -133,9 +134,13 @@ gate_failure_digest() {
         any=1
         if [ -z "$lines" ]; then
             out+="$label: red (exit $rc), no FAIL or error line found in its output"$'\n'
+            GATE_FAILED+="${GATE_FAILED:+ | }$label: red (exit $rc), no name"
             continue
         fi
         n=$(printf '%s\n' "$lines" | wc -l | tr -d ' ')
+        short=$(printf '%s\n' "$lines" | head -5 | sed "s/^/$label: /" | awk 'NR > 1 { printf " | " } { printf "%s", $0 }')
+        GATE_FAILED+="${GATE_FAILED:+ | }$short"
+        [ "$n" -le 5 ] || GATE_FAILED+=" | $label: ... $((n - 5)) more"
         out+=$(printf '%s\n' "$lines" | head -20 | sed "s/^/$label: /")$'\n'
         [ "$n" -le 20 ] || out+="$label: ... $((n - 20)) more in the lane output above"$'\n'
     done
@@ -145,6 +150,8 @@ gate_failure_digest() {
     printf '%s' "$out"
     echo
 }
+# The names gate_failure_digest found, joined for the pool-log result line (set -u: it must exist before the digest runs).
+GATE_FAILED=""
 CONTEXT_SNAPSHOT=""
 trap 'rm -f -- "${CONTEXT_SNAPSHOT:-}"; gate_stop_python; gate_remove_tmp' EXIT
 trap 'exit 130' INT
@@ -390,7 +397,8 @@ if declare -F gate_pool_event >/dev/null 2>&1; then
         dirty_tracked="$(( $(git -C "$ROOT" status --porcelain --untracked-files=no 2>/dev/null | wc -l) ))" \
         check_only="$CHECK_ONLY" tier="${GATE_TIER:-none}" base="$GATE_BASE" behind="$GATE_BEHIND" ahead="$GATE_AHEAD" \
         exit_python="$PYTHON_LIGHT" exit_fmt="$FMT" exit_clippy="$CLIPPY" exit_lean="$LEAN" exit_default="$DEFAULT" fmt_state="$FMT_STATE" \
-        seconds_total="$T_TOTAL" seconds_python="$T_PYTHON" seconds_fmt="$T_FMT" seconds_clippy="$T_CLIPPY" seconds_lean="$T_LEAN" seconds_default="$T_DEFAULT"
+        seconds_total="$T_TOTAL" seconds_python="$T_PYTHON" seconds_fmt="$T_FMT" seconds_clippy="$T_CLIPPY" seconds_lean="$T_LEAN" seconds_default="$T_DEFAULT" \
+        failed="$(printf '%s' "$GATE_FAILED" | cut -c1-1200)"
 fi
 # A red lane in a RAM slot may be the tier, not the code. The gate does not read lane output, so this
 # is printed on every red RAM run, with the figures a reader needs to judge it.

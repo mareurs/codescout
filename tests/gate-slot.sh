@@ -2071,6 +2071,13 @@ eq "AB2 a red lane with no recognisable line says so" "$(grep -c -F 'lean: red (
 run_gate ab3 sid-ab3 GATE_TEST_NEXTEST_LEAN_OUT="$AB_LEAN"; rc=$?
 eq "AB3 a green run prints no GATE FAILURES block" "$(grep -c '^GATE FAILURES' "$WORK/out-ab3")" "0"
 eq "AB3 and exits 0" "$rc" "0"
+# The names also reach the pool log, so scripts/gate_runs.py can say why a run was red, not only that it was.
+ABLOG="$WORK/pool-ab.log"; rm -f "$ABLOG"
+run_gate ab5 sid-ab5 CODESCOUT_GATE_POOL_LOG="$ABLOG" GATE_TEST_EXIT=101 GATE_TEST_NEXTEST_LEAN_OUT="$AB_LEAN" GATE_TEST_NEXTEST_DEFAULT_OUT="$AB_DEFAULT"; rc=$?
+eq "AB5 the result line of a red run carries the failing test names" "$(grep -F 'event=result who=gate.sh' "$ABLOG" | grep -c -F 'lean: FAIL codescout::lib tools::foo::tests::lean_one')" "1"
+eq "AB5 and the build error of the other lane" "$(grep -F 'event=result who=gate.sh' "$ABLOG" | grep -c -F 'default: error[E0432]')" "1"
+run_gate ab6 sid-ab6 CODESCOUT_GATE_POOL_LOG="$ABLOG.green"; rc=$?
+eq "AB6 a green run writes an empty failed field" "$(grep -F 'event=result who=gate.sh' "$ABLOG.green" | grep -c -F 'failed=""')" "1"
 # The lane's exit code must survive the pipe that keeps its output.
 eq "AB4 GATE EXITS keeps the lane codes" "$(grep -c -F 'GATE EXITS -> FMT=0 CLIPPY=101 LEAN=101 DEFAULT=101' "$WORK/out-ab1")" "1"
 rm -rf "$POOL"
