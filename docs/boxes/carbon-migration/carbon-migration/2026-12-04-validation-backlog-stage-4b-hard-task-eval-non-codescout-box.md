@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: 'Validation backlog: Stage 4b hard-task eval, non-codescout box + S2 gate, and cross-harness smoke'
+closed: 2026-12-08
 created: 2026-12-04
 entry_kind: residual
 log:
 - '2026-12-04 open created codescout:anonymous'
-status_since: 2026-12-04
+- '2026-12-08 open -> promoted codescout:22d18c64-6c1b-4f9f-89ef-29efcb9a43bd'
+status_since: 2026-12-08
 ---
 
 **What happened or what I chose:** Four external validation steps remain before locking the full v2 scope:
@@ -35,3 +37,7 @@ status_since: 2026-12-04
 **Gate 1 next step, 2026-12-08:** the second band set is decided and fixed before any trial in [[2026-12-08-stage-4b-second-band-set-15-unscreened-python-and-rust-tasks]] (`cdedc7a0e`, run owner `kat:e3a26c2d`, approved by their user). The bare screen `screen2-bare-1` (k=3) started about 07:15 UTC; the band tasks get indexes and the three arms after it. The pooled interval of both sets decides code-intel. Caveat from that entry (corrected in `dc06d6121`): all 15 tasks share a repository with an already screened task, so the replication is less independent than a fresh set. Nothing to do here until the screen ends.
 
 **Gate 1 deferred, 2026-12-08 (operator ruling):** the screen found 4 band tasks, and the arms on them are not run. Gate 1 waits for two things: code-intel stable after the deep-optimization phase, and a task set with more complex tasks, where codescout could benefit; the present set does not measure them. The verdicts of the first set stay in force meanwhile: code-intel inconclusive, `full` kill. Ruling and simulation: [[2026-12-08-stage-4b-second-band-set-15-unscreened-python-and-rust-tasks]].
+
+## Closed
+
+**Promoted to:** [[2026-12-08-validation-backlog-stage-4b-hard-task-eval-non-codescout-box]]
