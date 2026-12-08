@@ -18,7 +18,7 @@ use clap::Args;
 use serde_json::{json, Value};
 
 use crate::concept_search::attach::{attach, Policy};
-use crate::concept_search::detect::{GrepEvent, GrepHits, Scope, Source, DETECTOR_VERSION};
+use crate::concept_search::detect::{GrepHits, DETECTOR_VERSION};
 use crate::concept_search::parse::{
     lenient_bool, pending_from_command, pending_from_grep_input, Pending,
 };
@@ -50,29 +50,6 @@ fn error_line(id: Value, msg: impl std::fmt::Display) -> Value {
 /// After a timed-out search the search keeps running in the background (and a `busy` outcome
 /// means earlier ones still do); the next search waits this long so it does not compete with them.
 const SETTLE_AFTER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
-
-/// One throwaway search through the attach path, so the cold embedder and index load does not
-/// land on the first replayed event. Its result, an error included, is ignored.
-async fn warm_up(ctx: &crate::tools::ToolContext) {
-    let event = GrepEvent {
-        source: Source::McpGrep,
-        pattern: "warm up".to_string(),
-        ignore_case: false,
-        fixed_string: false,
-        pipe_alternates: true,
-        scope: Scope::Project,
-        hits: None,
-    };
-    let policy = Policy {
-        enabled: true,
-        search_served: true,
-        emit_block: false,
-        threshold: 0.0,
-        floor: 0.0,
-        force_search: true,
-    };
-    let _ = attach(ctx, event, &policy).await;
-}
 
 /// The pending grep of one input line, `Ok(None)` when the parser does not take it.
 fn pending_of(v: &Value, root: &std::path::Path) -> Result<Option<Pending>, String> {
@@ -176,7 +153,7 @@ pub async fn run(args: ConceptReplayArgs) -> Result<()> {
         guide_hints_emitted: Arc::new(parking_lot::Mutex::new(Default::default())),
         workspace_override: None,
     };
-    warm_up(&ctx).await;
+    let _ = crate::concept_search::warm_up(&ctx).await;
     let mut stdin = std::io::stdin().lock();
     let mut buf = Vec::new();
     let mut settle = false;

@@ -156,6 +156,13 @@ hit without a score (the default hybrid stack returns none) has no score column.
   attachment after `call`, beside the async `doc_drift` lookup and before `run_post`, so no tool overrides
   `call_content`. The tool's own block is unchanged.
 - No hit above the floor, a timeout, no index, an embedder error or the switch off: no block, and the row says which.
+- A cold start must not lose the first fired grep. When the server starts with the switch on and serves
+  `search_by_description`, a background task (`spawn_warm_up`, spawned after tool selection in both transports, never
+  awaited) runs one throwaway search through `attach`, the same call the replay CLI makes before its stream. It takes
+  an in-flight slot like a real search and is skipped when none is free (a skipped warm-up does not use up the
+  once-per-project guard). It writes no `concept_searches` row and sends no notification. A failure (no index, an
+  embedder error, the 1500 ms bound) is logged at debug level and is not retried. With the switch off it does
+  nothing. A project activated after startup is not warmed.
 - The search calls `SemanticSearch.call` in-process with `{query, limit, path}`, which reuses the worktree, archive
   and error handling of `search_by_description` without copying it.
 - `FLOOR_SCORE` and the detector threshold are the two calibrated constants.

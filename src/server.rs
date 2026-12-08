@@ -656,6 +656,15 @@ impl CodeScoutServer {
         self.last_activity.clone()
     }
 
+    /// Warm the concept search in the background, so the first fired grep does not pay the cold
+    /// embedder and index load. Call after `select_tools` (it reads whether the server serves
+    /// `search_by_description`). Nothing waits for the task; with the switch off it does nothing.
+    pub(crate) fn spawn_concept_warm_up(
+        &self,
+    ) -> tokio::task::JoinHandle<Option<crate::concept_search::Decision>> {
+        crate::concept_search::spawn_warm_up(self.build_context(None, None, self.live_ledger()))
+    }
+
     /// Keep only the selected tools, and cut codescout's own prose to them: the instructions here,
     /// the status block and the trailing blocks of each response through `withheld_tools`.
     async fn select_tools(&mut self, selection: &McpToolSelection) -> Result<()> {
@@ -4291,6 +4300,7 @@ pub async fn run_with_tool_selection(
             tracing::info!("codescout MCP server ready (stdio)");
             let mut server = CodeScoutServer::from_parts(agent, lsp.clone(), debug).await;
             server.select_tools(&selection).await?;
+            drop(server.spawn_concept_warm_up());
 
             // Opt-in idle shutdown. Neither channel codescout can watch will ever fire for a
             // session whose client has been abandoned but not exited: stdin stays open because
@@ -4376,6 +4386,7 @@ pub async fn run_with_tool_selection(
             // Build the server once (async), then clone per session.
             let mut server = CodeScoutServer::from_parts(agent, lsp.clone(), debug).await;
             server.select_tools(&selection).await?;
+            drop(server.spawn_concept_warm_up());
 
             let ct = tokio_util::sync::CancellationToken::new();
             let service = StreamableHttpService::new(
@@ -9884,6 +9895,33 @@ mod tests {
         server.select_tools(&McpToolSelection::All).await.unwrap();
         assert!(server.withheld_tools.is_empty());
         assert_eq!(*server.instructions.read(), before);
+    }
+
+    /// The startup hook warms the concept search in the background when the switch is on, and does
+    /// nothing at all when it is off or the server withholds `search_by_description`.
+    #[tokio::test]
+    async fn the_startup_hook_warms_the_concept_search_only_with_the_switch_on() {
+        let on = "[project]\nname = \"t\"\n\n[concept_search]\nenabled = true\n";
+        let off = "[project]\nname = \"t\"\n\n[concept_search]\nenabled = false\n";
+
+        let (_dir, server) = make_server_with_project_toml(Some(off)).await;
+        assert!(server.spawn_concept_warm_up().await.unwrap().is_none());
+
+        let (_dir, server) = make_server_with_project_toml(None).await;
+        assert!(server.spawn_concept_warm_up().await.unwrap().is_none());
+
+        let (_dir, mut server) = make_server_with_project_toml(Some(on)).await;
+        server
+            .select_tools(&McpToolSelection::Exclude(vec![
+                "search_by_description".to_string()
+            ]))
+            .await
+            .unwrap();
+        assert!(server.spawn_concept_warm_up().await.unwrap().is_none());
+
+        let (_dir, server) = make_server_with_project_toml(Some(on)).await;
+        let ran = server.spawn_concept_warm_up().await.unwrap();
+        assert!(ran.is_some(), "the switch is on and search is served");
     }
 
     /// The concept block names `search_by_description`: a server that withholds it must not

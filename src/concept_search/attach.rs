@@ -200,6 +200,76 @@ pub async fn attach(
     (d, block)
 }
 
+/// One throwaway search through [`attach`], so the cold embedder and index load does not land
+/// on a real grep. It takes an in-flight slot like a real search (no free slot: `Busy`, nothing
+/// ran), carries no log notifications, and writes no `concept_searches` row: the row is the
+/// caller's, and no caller writes one for this.
+pub async fn warm_up(ctx: &ToolContext) -> Decision {
+    let event = GrepEvent {
+        source: Source::McpGrep,
+        pattern: "warm up".to_string(),
+        ignore_case: false,
+        fixed_string: false,
+        pipe_alternates: true,
+        scope: Scope::Project,
+        hits: None,
+    };
+    let policy = Policy {
+        enabled: true,
+        search_served: true,
+        emit_block: false,
+        threshold: 0.0,
+        floor: 0.0,
+        force_search: true,
+    };
+    attach(ctx, event, &policy).await.0
+}
+
+/// Projects already warmed in this process; an entry is never removed after a real attempt, so a
+/// failed warm-up is not retried.
+fn warmed() -> &'static parking_lot::Mutex<std::collections::HashSet<std::path::PathBuf>> {
+    static WARMED: std::sync::OnceLock<
+        parking_lot::Mutex<std::collections::HashSet<std::path::PathBuf>>,
+    > = std::sync::OnceLock::new();
+    WARMED.get_or_init(Default::default)
+}
+
+/// The warm-up of this project's first fired concept search: `None` (and no cost) when the
+/// switch is off, the server withholds `search_by_description` or the project was already
+/// warmed; otherwise the throwaway search's decision. A `Busy` result (no slot free) does not
+/// count as warmed. A failure is logged at debug level and stays final.
+pub async fn warm_up_once(ctx: &ToolContext) -> Option<Decision> {
+    if !ctx.agent.serves_search() {
+        return None;
+    }
+    let (enabled, root) = ctx
+        .agent
+        .with_project_at(ctx.workspace_override.as_deref(), |p| {
+            Ok((p.config.concept_search.enabled, p.root.clone()))
+        })
+        .await
+        .ok()?;
+    if !enabled || !warmed().lock().insert(root.clone()) {
+        return None;
+    }
+    let d = warm_up(ctx).await;
+    match d.outcome {
+        Outcome::Busy => {
+            warmed().lock().remove(&root);
+        }
+        Outcome::Timeout | Outcome::SearchError => {
+            tracing::debug!(outcome = ?d.outcome, error = ?d.error, "concept search warm-up failed");
+        }
+        _ => {}
+    }
+    Some(d)
+}
+
+/// Start [`warm_up_once`] in the background; nothing waits for it.
+pub fn spawn_warm_up(ctx: ToolContext) -> tokio::task::JoinHandle<Option<Decision>> {
+    tokio::spawn(async move { warm_up_once(&ctx).await })
+}
+
 /// How many concept searches may run at once, timed-out ones included.
 // cap-class: NOT_A_CAP — bounds concurrent background searches; a call over the bound attaches no advisory block, and the grep's own result is never cut
 const MAX_IN_FLIGHT: usize = 2;
@@ -479,6 +549,94 @@ mod tests {
         assert_eq!(d.search_ms, None);
         assert!(d.attached.is_empty());
         assert!(block.is_none());
+    }
+
+    /// A context whose project carries the `[concept_search]` switch as given; the config is
+    /// written before the agent reads it.
+    async fn ctx_with_switch(dir: &std::path::Path, enabled: bool) -> ToolContext {
+        std::fs::create_dir_all(dir.join(".codescout")).unwrap();
+        std::fs::write(
+            dir.join(".codescout/project.toml"),
+            format!("[project]\nname = \"warm\"\n\n[concept_search]\nenabled = {enabled}\n"),
+        )
+        .unwrap();
+        ctx_in(dir).await
+    }
+
+    #[tokio::test]
+    async fn a_warm_up_with_the_switch_off_runs_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_with_switch(dir.path(), false).await;
+        let pool = Slots::new(MAX_IN_FLIGHT);
+        let out = SLOT_POOL
+            .scope(
+                pool.clone(),
+                CANNED_SEARCH.scope(canned_hit(), warm_up_once(&ctx)),
+            )
+            .await;
+        assert!(
+            out.is_none(),
+            "the switch is off, yet the warm-up ran: {out:?}"
+        );
+        // Off costs nothing: not even the once-guard is marked, so turning it on later warms.
+        let root = ctx.agent.project_root().await.unwrap();
+        assert!(!warmed().lock().contains(&root));
+    }
+
+    #[tokio::test]
+    async fn a_warm_up_on_a_server_withholding_search_runs_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_with_switch(dir.path(), true).await;
+        ctx.agent.withhold_search();
+        let out = CANNED_SEARCH.scope(canned_hit(), warm_up_once(&ctx)).await;
+        assert!(out.is_none(), "{out:?}");
+    }
+
+    #[tokio::test]
+    async fn a_warm_up_runs_once_per_project_and_adds_no_block() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_with_switch(dir.path(), true).await;
+        let first = CANNED_SEARCH.scope(canned_hit(), warm_up_once(&ctx)).await;
+        let d = first.expect("the first warm-up runs");
+        assert_eq!(d.outcome, Outcome::Attached);
+        let second = CANNED_SEARCH.scope(canned_hit(), warm_up_once(&ctx)).await;
+        assert!(second.is_none(), "a second warm-up ran: {second:?}");
+    }
+
+    #[tokio::test]
+    async fn a_warm_up_takes_a_slot_and_is_skipped_when_none_is_free() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_with_switch(dir.path(), true).await;
+        let pool = Slots::new(1);
+        let held = pool.try_take().expect("a free slot");
+        let run = || {
+            SLOT_POOL.scope(
+                pool.clone(),
+                CANNED_SEARCH.scope(canned_hit(), warm_up_once(&ctx)),
+            )
+        };
+        let d = run().await.expect("the attempt is made");
+        assert_eq!(d.outcome, Outcome::Busy);
+        assert_eq!(d.search_ms, None, "a busy warm-up searches nothing");
+        // A skipped warm-up is not a spent one: with a free slot the next attempt runs.
+        drop(held);
+        let d = run()
+            .await
+            .expect("a skipped warm-up does not use up the guard");
+        assert_eq!(d.outcome, Outcome::Attached);
+    }
+
+    #[tokio::test]
+    async fn a_failed_warm_up_is_not_retried() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_with_switch(dir.path(), true).await;
+        // No canned result: the real search runs and fails (no index here).
+        let d = warm_up_once(&ctx).await.expect("the warm-up runs");
+        assert_ne!(d.outcome, Outcome::Attached, "{d:?}");
+        assert!(
+            warm_up_once(&ctx).await.is_none(),
+            "a failed warm-up was retried"
+        );
     }
 
     #[tokio::test]
