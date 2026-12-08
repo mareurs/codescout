@@ -12316,6 +12316,7 @@ async fn edit_code_rename_through_a_leaf_link_to_an_outside_file_is_refused_by_t
             && msg.contains("reached through the symbolic link"),
         "got: {msg}"
     );
+    assert!(!msg.contains("@ack_"), "rename mints no handle: {msg}");
 }
 
 /// The control: a link whose end is inside the root is a legal rename target, and the rename writes
@@ -13403,6 +13404,7 @@ async fn a_zero_under_a_path_points_nowhere_when_the_name_exists_nowhere() {
 
 /// A context over a project root whose language server knows `Point/a` in `file`, a file
 /// OUTSIDE the project root.
+#[cfg(unix)]
 async fn outside_root_ctx(dir: &tempfile::TempDir, file: &std::path::Path) -> ToolContext {
     use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
     use crate::symbol_model::{SymbolInfo, SymbolKind};
@@ -13435,6 +13437,7 @@ async fn outside_root_ctx(dir: &tempfile::TempDir, file: &std::path::Path) -> To
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn edit_code_outside_the_root_returns_an_ack_handle_and_the_replay_writes() {
     let dir = tempfile::tempdir().unwrap();
@@ -13474,6 +13477,7 @@ async fn edit_code_outside_the_root_returns_an_ack_handle_and_the_replay_writes(
     assert!(std::fs::read_to_string(&file).unwrap().contains("42.0"));
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn edit_code_rename_outside_the_root_refuses_without_naming_approve_write() {
     let dir = tempfile::tempdir().unwrap();

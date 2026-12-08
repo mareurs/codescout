@@ -956,6 +956,25 @@ impl EditCode {
             // resolved target must itself be writable. Delete it and a rename writes through an
             // in-root link to anywhere the deny list does not name. (A dangling link is refused here
             // too, but the pre-image read below would fail on it anyway.)
+            // A link whose end is outside the root gets the rename refusal, not the generic write
+            // refusal (which points at a handle rename does not mint).
+            if let Ok(end) = std::fs::canonicalize(&path) {
+                if end != path {
+                    if let Some(end_str) = end.to_str() {
+                        refuse_rename_outside_root(end_str, &root, &security, &session_roots)
+                            .map_err(|e| {
+                                RecoverableError::with_hint(
+                                    format!(
+                                        "{} — reached through the symbolic link '{}'",
+                                        e,
+                                        path.display()
+                                    ),
+                                    "rename works on files inside the project root only.",
+                                )
+                            })?;
+                    }
+                }
+            }
             crate::fs::validate_leaf_link_target(
                 &path,
                 &root,
