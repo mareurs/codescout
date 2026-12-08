@@ -28,4 +28,5 @@ pub mod table;
 pub(crate) mod testkit;
 pub mod timeline;
 pub mod tree;
+pub mod types;
 pub mod write;
