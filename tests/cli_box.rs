@@ -14469,3 +14469,173 @@ fn promote_into_a_collection_with_ref_fields_is_not_gated() {
         "{stdout}"
     );
 }
+
+// ---- natural verbs of a typed collection ---------------------------------------------------------
+
+const TYPED_BUGS: &str = "---\ntitle: Bugs\nlifetime: ledger\ntype: bug\n---\nBody.\n";
+const TYPED_TASKS: &str = "---\ntitle: Tasks\nlifetime: ledger\ntype: task\n---\nBody.\n";
+const BUGS_AND_TASKS: &str =
+    "---\ntitle: Mixed\nlifetime: ledger\ntypes: [bug, task]\n---\nBody.\n";
+const TASKS_AND_LAWS: &str =
+    "---\ntitle: Mixed\nlifetime: ledger\ntypes: [task, law]\n---\nBody.\n";
+
+/// A committed checkout with the one collection `work/items` of `readme`.
+fn typed_ledger(readme: &str) -> Fixture {
+    let fx = fixture();
+    collection_at(&fx, "work/items", readme);
+    opt_in(&fx);
+    fx
+}
+
+/// `codescout box work/items <args>`, which succeeds; its stdout.
+fn done(fx: &Fixture, args: &[&str]) -> String {
+    let out = boxed(fx, &[&["work/items"], args].concat());
+    let stdout = text(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{args:?}: {stdout}{}",
+        text(&out.stderr)
+    );
+    stdout
+}
+
+/// `codescout box work/items <args>`, which is refused and leaves the entry `key` as it was; its
+/// stdout.
+fn refused_unchanged(fx: &Fixture, key: &str, args: &[&str]) -> String {
+    let before = item_text(fx, key);
+    let out = boxed(fx, &[&["work/items"], args].concat());
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{args:?}: {stdout}");
+    assert!(stdout.starts_with("NOT DONE — "), "{args:?}: {stdout}");
+    assert_eq!(item_text(fx, key), before, "{args:?} wrote: {stdout}");
+    stdout
+}
+
+/// File an entry of `kind` with `body` and the further flags `more`; its key.
+fn file_item(fx: &Fixture, kind: &str, title: &str, body: &str, more: &[&str]) -> String {
+    let file = body_file(fx, body);
+    let args = [
+        &[
+            "add", "--kind", kind, "--title", title, "--text", "body", &file,
+        ],
+        more,
+    ]
+    .concat();
+    done(fx, &args).lines().next().unwrap().to_string()
+}
+
+fn item_text(fx: &Fixture, key: &str) -> String {
+    std::fs::read_to_string(fx.root.join(format!("docs/boxes/work/items/{key}.md"))).unwrap()
+}
+
+/// Whether the frontmatter of the entry `key` has the line `status: <status>`.
+fn has_status(fx: &Fixture, key: &str, status: &str) -> bool {
+    let line = format!("status: {status}");
+    item_text(fx, key).lines().any(|l| l == line)
+}
+
+// mutation: `moved` does not call `natural::apply`.
+#[test]
+fn fix_closes_a_bug_and_asks_nothing_close_does_not_ask() {
+    let fx = typed_ledger(TYPED_BUGS);
+    let recorded = file_item(
+        &fx,
+        "bug",
+        "Recorded",
+        "## Fix provenance\n\nNo commit holds it.\n",
+        &[
+            "--severity",
+            "low",
+            "--no_fix_commit",
+            "nothing was committed",
+        ],
+    );
+    done(&fx, &["fix", &recorded]);
+    assert!(
+        has_status(&fx, &recorded, "fixed"),
+        "{}",
+        item_text(&fx, &recorded)
+    );
+
+    // `close <entry> fixed` asks for no fix provenance, so `fix` asks for none.
+    let bare = file_item(&fx, "bug", "Bare", "Broken.\n", &["--severity", "low"]);
+    done(&fx, &["fix", &bare, "gone with the module"]);
+    assert!(has_status(&fx, &bare, "fixed"), "{}", item_text(&fx, &bare));
+    assert!(
+        item_text(&fx, &bare).contains("gone with the module"),
+        "the words after the entry are the reason: {}",
+        item_text(&fx, &bare)
+    );
+}
+
+#[test]
+fn take_moves_a_bug_to_taken() {
+    let fx = typed_ledger(TYPED_BUGS);
+    let key = file_item(&fx, "bug", "Held", "Broken.\n", &["--severity", "low"]);
+    done(&fx, &["take", &key]);
+    assert!(has_status(&fx, &key, "taken"), "{}", item_text(&fx, &key));
+}
+
+#[test]
+fn block_needs_the_revisit_date_and_takes_it_as_json() {
+    let fx = typed_ledger(TYPED_TASKS);
+    let key = file_item(&fx, "task", "Waits", "Later.\n", &[]);
+
+    let stdout = refused_unchanged(&fx, &key, &["block", &key]);
+    assert!(stdout.contains("revisit_by"), "{stdout}");
+
+    done(
+        &fx,
+        &["block", &key, r#"{"fields":{"revisit_by":"2099-01-01"}}"#],
+    );
+    assert!(has_status(&fx, &key, "blocked"), "{}", item_text(&fx, &key));
+    assert!(
+        item_text(&fx, &key).contains("2099-01-01"),
+        "{}",
+        item_text(&fx, &key)
+    );
+}
+
+#[test]
+fn a_verb_of_another_type_writes_nothing() {
+    let fx = typed_ledger(BUGS_AND_TASKS);
+    let task = file_item(&fx, "task", "A task", "Do it.\n", &[]);
+    let bug = file_item(&fx, "bug", "A bug", "Broken.\n", &["--severity", "low"]);
+
+    // A terminal target (`close`) and one that is not (`edit`), on each side.
+    for (key, verb, status, kind) in [
+        (&task, "fix", "fixed", "task"),
+        (&bug, "done", "done", "bug"),
+        (&bug, "block", "blocked", "bug"),
+    ] {
+        let stdout = refused_unchanged(&fx, key, &[verb, key]);
+        let want = format!("status \"{status}\" is not a status of kind \"{kind}\"");
+        assert!(stdout.contains(&want), "{verb}: {stdout}");
+    }
+}
+
+#[test]
+fn close_and_edit_refuse_a_status_of_another_type_in_a_mixed_ledger() {
+    let fx = typed_ledger(BUGS_AND_TASKS);
+    let task = file_item(&fx, "task", "A task", "Do it.\n", &[]);
+
+    for args in [
+        &["close", &task, "fixed"][..],
+        &["edit", &task, "--status", "zombie"],
+    ] {
+        let stdout = refused_unchanged(&fx, &task, args);
+        assert!(
+            stdout.contains("is not a status of kind \"task\""),
+            "{args:?}: {stdout}"
+        );
+    }
+}
+
+#[test]
+fn a_kind_alias_starts_at_the_initial_status_of_its_type_in_a_mixed_ledger() {
+    let fx = typed_ledger(TASKS_AND_LAWS);
+    // `task` is the first type, whose initial status is `open`; `gotcha` is a kind of `law`.
+    let key = file_item(&fx, "gotcha", "A trap", "Watch out.\n", &[]);
+    assert!(has_status(&fx, &key, "new"), "{}", item_text(&fx, &key));
+}

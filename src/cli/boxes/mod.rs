@@ -39,6 +39,9 @@
 //! is refused in one line ([`root::refusal`]). Their usage row has a `null` key. A
 //! repository with no root ledger refuses a moved core verb with the command that makes it.
 //!
+//! A natural verb of a typed collection, such as `fix` or `block`, is `close` or `edit` of its target
+//! status, rewritten in `moved` too ([`natural::apply`]); its usage row names that core verb.
+//!
 //! `codescout box new` lists the templates, built in or folders `.codescout/box/templates/<name>/` of
 //! the repository; `codescout box new <template> <box>/<collection> --title "<title>"` takes a
 //! template folder by name or by path, copies its verbs and their tests into the repository,
@@ -70,6 +73,7 @@ mod liveness;
 pub mod migrate;
 pub mod mv;
 mod names;
+mod natural;
 pub use names::reserved_words;
 pub mod new;
 mod on_box;
@@ -834,12 +838,15 @@ pub fn evaluate_in(
 }
 
 /// `args` as the dispatch reads it, rewritten once per call before any part of the dispatch reads
-/// the key or the verb, so the answer, the card and the usage row agree. The two rewrites, in order:
-/// a core verb name in the key slot is moved to the root ledger by [`root::root_form`] (a core name
-/// never runs a script, and `check.py` of the root runs only after the core `check`); any other
-/// word that names a runnable root script `docs/boxes/scripts/<word>.py` becomes a root verb with no
-/// key through [`as_root_verb`], which needs no ledger. A live box key wins over a root script of
-/// its name. A call whose root does not resolve stays as typed, and the path it takes reports why.
+/// the key or the verb, so the answer, the card and the usage row agree. A role in the key slot
+/// becomes its address ([`roles::apply`]). Then, in order: a core verb name in the key slot is
+/// moved to the root ledger by [`root::root_form`] (a core name never runs a script, and `check.py`
+/// of the root runs only after the core `check`); a natural verb of a typed collection becomes
+/// `close` or `edit` ([`natural::apply`]), so it wins over a collection script of its name; any
+/// other word that names a runnable root script `docs/boxes/scripts/<word>.py` becomes a root verb
+/// with no key through [`as_root_verb`], which needs no ledger. A live box key wins over a root
+/// script of its name. A call whose root does not resolve stays as typed, and the path it takes
+/// reports why.
 fn moved(args: BoxArgs, cwd: &Path) -> BoxArgs {
     let args = lift_project(args, cwd);
     let Ok(root) = project_root(&args, cwd) else {
@@ -850,6 +857,7 @@ fn moved(args: BoxArgs, cwd: &Path) -> BoxArgs {
     if args.root_form {
         return args;
     }
+    let args = natural::apply(args, &root);
     as_root_verb(&args, &root).unwrap_or(args)
 }
 
@@ -3260,6 +3268,24 @@ mod tests {
         );
         let second = call_in(&r, &s, Some("new"), None, &[], false);
         assert!(!second.stdout.contains(core::CARD), "{}", second.stdout);
+    }
+
+    // mutation: `moved` does not call `natural::apply`, so the script of the name runs instead.
+    #[test]
+    fn fix_typed_on_a_bug_ledger_is_moved_to_close_even_beside_a_script_of_the_name() {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/bugs/readme.md",
+            "---\nkind: box\ntitle: Bugs\n---\n",
+        );
+        r.write(
+            "docs/boxes/bugs/bugs/readme.md",
+            "---\ntitle: Bugs\nlifetime: ledger\ntype: bug\n---\n",
+        );
+        r.write("docs/boxes/bugs/bugs/scripts/fix.py", "\"\"\"Mine.\"\"\"\n");
+        let out = moved(args_of(Some("bugs"), Some("fix"), &["x"], false), r.path());
+        assert_eq!(out.verb.as_deref(), Some("close"), "{out:?}");
+        assert_eq!(out.args, ["x", "fixed"], "{out:?}");
     }
 
     #[test]
