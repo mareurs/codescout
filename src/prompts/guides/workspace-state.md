@@ -10,8 +10,8 @@ call instead.
 - Switches the caller's project. A relative `path` resolves against the caller's root. For the
   main agent, a bare project id, or a member of the current workspace, only switches focus. Any
   other path must be an existing directory, else a `RecoverableError`.
-- Prewarms LSP in the background, registers dependencies for cross-project navigation, and
-  returns `project_hints` (language, manifest, entry points, build commands).
+- Prewarms LSP in the background and registers dependencies for cross-project navigation. For a
+  project that is not onboarded, returns `project_hints` (language, manifest, entry points).
 - The main agent's response carries `[codescout] paths are relative to <root>`; later responses
   omit it. A subagent's activate response carries no such line.
 - Guide hints: with the companion hook, a same-project activation keeps the set of guides

@@ -28,6 +28,9 @@ pub(super) fn activation_index(has_index: bool, git_sync: Option<Value>) -> Valu
     // `workspace(status)`, so the two surfaces cannot name one state differently.
     let status = sync["status"].as_str().unwrap_or("indexed");
     let mut env = json!({ "status": status });
+    if status == "up_to_date" {
+        return env;
+    }
     for key in ["behind_commits", "last_indexed_commit", "head_commit"] {
         if let Some(v) = sync.get(key) {
             env[key] = v.clone();
@@ -90,7 +93,8 @@ mod tests {
         let env = activation_index(true, Some(level_with_head()));
 
         assert_eq!(env["status"], "up_to_date", "{env}");
-        assert_eq!(env["behind_commits"], 0, "{env}");
+        // A current index is one word: the distance and the commits say nothing more.
+        assert_eq!(env.as_object().map(|o| o.len()), Some(1), "{env}");
     }
 
     /// Freshness unknown (non-git root, no sidecar): the weaker true word

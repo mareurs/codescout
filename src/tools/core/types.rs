@@ -481,9 +481,10 @@ fn is_held_write(val: &Value) -> bool {
 /// Keyed by absoluteness rather than always `abs_path`, because
 /// `names_path_containing` scans both and a relative path filed under `abs_path`
 /// would be a lie the matcher happens not to notice. Never overwrites a path the
-/// tool set itself.
+/// tool set itself, and adds none beside a `project_root`: an activation targets a
+/// directory it already names.
 fn annotate_write_path(val: &mut Value, path: &str) {
-    if is_held_write(val) {
+    if is_held_write(val) || val.get("project_root").is_some() {
         return;
     }
     // Same promotion as `annotate_write_root`: a bare string has nowhere to hold

@@ -14,7 +14,10 @@
   "languages": ["rust"],
   "index": { "status": "not_indexed", "hint": "Run codescout index to enable semantic_search." },
   "memories": ["architecture", "conventions"],
-  "hint": "CWD: /home/user/my-project. Run workspace(action: status) for health checks and memory staleness.",
+  "hint": "Run workspace(action: status) for health checks and memory staleness.",
+
+  // Only for a project that is not onboarded:
+  "project_hints": { "primary_language": "rust", "manifest": "Cargo.toml", "entry_points": ["src/main.rs"], "onboarded": false },
 
   // RW only, and only when non-default (omitted for the sandboxed "default"):
   "security_profile": "root",
@@ -46,11 +49,14 @@
 
 | Scenario | Hint |
 |----------|------|
-| First activation (home project) | `"CWD: …. Run workspace(action: status) for health checks…"` |
-| Returning to home | `"Returned to home project. CWD: …. Run workspace(action: status)…"` |
-| Re-activating the active home project | `"Already the active home project; nothing changed. CWD: …. Run workspace(action: status)…"` |
-| Switching away (RO) | `"Browsing {name} (read-only). CWD: … — remember to workspace(action: activate, path: ...)"` |
-| Switching away (RW) | `"Switched project (read-write). CWD: … — remember to workspace(action: activate, path: ...)"` |
+| First activation (home project) | `"Run workspace(action: status) for health checks…"` |
+| Returning to home | `"Returned to home project. Run workspace(action: status)…"` |
+| Re-activating the active home project | `"Already the active home project; nothing changed. Run workspace(action: status)…"` |
+| Switching away (RO) | `"Browsing {name} (read-only) — remember to workspace(action: activate, path: ...)"` |
+| Switching away (RW) | `"Switched project (read-write) — remember to workspace(action: activate, path: ...)"` |
+
+The root is in `project_root` only; no hint repeats it. An up-to-date index is
+`{ "status": "up_to_date" }`, and the distance and commit fields appear only when it is behind.
 
 ## Repo name fields
 

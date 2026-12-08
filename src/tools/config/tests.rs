@@ -107,14 +107,8 @@ async fn activate_surfaces_project_hints_from_cargo_toml() {
     assert_eq!(hints["primary_language"], "rust");
     assert_eq!(hints["manifest"], "Cargo.toml");
     assert_eq!(hints["entry_points"], json!(["src/main.rs"]));
-    assert!(
-        hints["build_commands"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|v| v == "cargo test"),
-        "hints must include cargo test: {hints:?}"
-    );
+    // The manifest is a fact on disk; a command guessed from its name is not sent.
+    assert!(hints.get("build_commands").is_none(), "{hints:?}");
     assert_eq!(hints["onboarded"], false);
 }
 
@@ -146,7 +140,6 @@ async fn activate_hints_empty_for_unrecognised_project() {
     assert!(hints["primary_language"].is_null());
     assert!(hints["manifest"].is_null());
     assert_eq!(hints["entry_points"], json!([]));
-    assert_eq!(hints["build_commands"], json!([]));
 }
 
 #[tokio::test]
@@ -1174,7 +1167,7 @@ async fn project_status_keeps_memory_staleness_when_one_sidecar_is_a_link() {
 }
 
 #[tokio::test]
-async fn activate_includes_cwd_hint() {
+async fn activate_names_the_root_once() {
     let dir = tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
     // Canonicalize to match Agent::activate's canonicalization
@@ -1195,14 +1188,13 @@ async fn activate_includes_cwd_hint() {
     };
     let input = json!({ "path": root.to_str().unwrap() });
     let result = ActivateProject.call(input, &ctx).await.unwrap();
+    // `project_root` carries the root; the hint says what to do next and does not
+    // repeat it. Response paths are forward-slash normalized (RepoPath convention).
+    let root = crate::util::fs::to_forward_slash(&root);
+    assert_eq!(result["project_root"], root.as_str(), "{result:#}");
     let hint = result["hint"].as_str().unwrap();
-    assert!(
-        hint.starts_with("CWD: "),
-        "hint should start with CWD: but was: {hint}"
-    );
-    // Response paths are forward-slash normalized (RepoPath convention); the
-    // raw canonicalized PathBuf renders with native separators on Windows.
-    assert!(hint.contains(&crate::util::fs::to_forward_slash(&root)));
+    assert!(!hint.contains(&root), "hint repeats project_root: {hint}");
+    assert!(hint.contains("workspace(action='status')"), "{hint}");
 }
 
 #[tokio::test]
@@ -1231,16 +1223,16 @@ async fn activate_hint_shows_switched_when_away_from_home() {
     let input = json!({ "path": root2.to_str().unwrap() });
     let result = ActivateProject.call(input, &ctx).await.unwrap();
     let hint = result["hint"].as_str().unwrap();
-    // Non-home default is RO: "Browsing … (read-only). CWD: … — remember to workspace(action='activate', …)"
+    // The hint names the way back home; the new root is in `project_root` only.
     assert!(
         hint.contains("remember to workspace"),
         "hint should warn to switch back: {hint}"
     );
     // Response paths are forward-slash normalized (RepoPath convention); the
     // raw canonicalized PathBufs render with native separators on Windows.
-    assert!(
-        hint.contains(&crate::util::fs::to_forward_slash(&root2)),
-        "should contain new path: {hint}"
+    assert_eq!(
+        result["project_root"],
+        crate::util::fs::to_forward_slash(&root2).as_str()
     );
     assert!(
         hint.contains(&crate::util::fs::to_forward_slash(&root1)),
@@ -1424,9 +1416,6 @@ async fn activate_hint_shows_returned_when_back_home() {
         .unwrap();
     let hint = result["hint"].as_str().unwrap();
     assert!(hint.contains("Returned to home project"), "hint: {hint}");
-    // Response paths are forward-slash normalized (RepoPath convention); the
-    // raw canonicalized PathBuf renders with native separators on Windows.
-    assert!(hint.contains(&crate::util::fs::to_forward_slash(&root1)));
 }
 
 /// Activating the project that is already the active home project moved nothing. The hint
@@ -1463,7 +1452,6 @@ async fn activate_hint_says_already_home_when_the_root_did_not_change() {
         hint.contains("Already the active home project"),
         "hint: {hint}"
     );
-    assert!(hint.contains(&crate::util::fs::to_forward_slash(&root1)));
 }
 
 /// Re-activating the home project with another `read_only` changes the access mode, so the hint
@@ -4393,4 +4381,67 @@ async fn a_malformed_repo_toml_is_reported_not_treated_as_unconfirmed() {
             "{label}: activation must not touch the file"
         );
     }
+}
+
+/// A context with no project yet, for a test that activates one itself.
+async fn unprojected_ctx() -> ToolContext {
+    ToolContext {
+        agent: Agent::new(None).await.unwrap(),
+        lsp: lsp(),
+        output_buffer: Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
+        progress: None,
+        peer: None,
+        section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
+            crate::tools::section_coverage::SectionCoverage::new(),
+        )),
+        guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
+        workspace_override: None,
+    }
+}
+
+/// An onboarded project holds its commands in memories, so the manifest guess is not sent. The
+/// compact form must still read the response as an activation without that field.
+#[tokio::test]
+async fn activate_of_an_onboarded_project_sends_no_manifest_hints() {
+    let dir = tempdir().unwrap();
+    let memories = dir.path().join(".codescout/memories");
+    std::fs::create_dir_all(&memories).unwrap();
+    std::fs::write(memories.join("onboarding.md"), "# Onboarding\n").unwrap();
+    std::fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname = \"demo\"\n",
+    )
+    .unwrap();
+    let ctx = unprojected_ctx().await;
+
+    let result = ActivateProject
+        .call(json!({ "path": dir.path().to_str().unwrap() }), &ctx)
+        .await
+        .unwrap();
+
+    assert!(result.get("project_hints").is_none(), "{result:#}");
+    let compact = Workspace.format_compact(&result).unwrap();
+    assert!(compact.contains("activated · "), "{compact}");
+}
+
+/// `workspace` is a write call, so the generic annotation named its target a second time beside
+/// `project_root`.
+#[tokio::test]
+async fn an_activate_response_names_its_root_in_one_field() {
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let ctx = unprojected_ctx().await;
+
+    let blocks = Workspace
+        .call_content(
+            json!({ "action": "activate", "path": root.to_str().unwrap() }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    let primary: Value = serde_json::from_str(&blocks[0].as_text().unwrap().text).unwrap();
+    assert!(primary["project_root"].is_string(), "{primary:#}");
+    assert!(primary.get("abs_path").is_none(), "{primary:#}");
 }

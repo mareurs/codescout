@@ -1,17 +1,17 @@
 //! Manifest-derived project hints surfaced in the `activate_project` response.
 //!
-//! Goal: give agents useful project context even when the explicit `onboarding`
-//! workflow has never been run. All probes are cheap (a handful of `exists()`
-//! calls at the project root) and entirely read-only.
+//! Goal: give agents useful project context in a project that has not been onboarded.
+//! All probes are cheap (a handful of `exists()` calls at the project root) and entirely
+//! read-only. They report what is on disk and guess no commands.
 
 use serde::Serialize;
 use std::path::Path;
 
 /// Structured project hints populated from manifest files at the project root.
 ///
-/// Returned as part of `activate_project`. Agents that never call `onboarding`
-/// still get a minimum of project context (language, manifest, build commands,
-/// likely entry-point files).
+/// Returned as part of `activate_project` while the project has no `onboarding` memory:
+/// language, manifest and likely entry-point files. An onboarded project holds these in
+/// its memories.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct ProjectHints {
     /// Primary language detected from a manifest file (rust, typescript, etc.).
@@ -25,11 +25,8 @@ pub struct ProjectHints {
     pub manifest: Option<String>,
     /// Entry-point files that actually exist on disk (capped at 3).
     pub entry_points: Vec<String>,
-    /// Canonical build / test / run commands for the detected manifest.
-    pub build_commands: Vec<String>,
-    /// `true` when an `onboarding` memory is present — indicates full onboarding
-    /// was run at some point. When `false`, these hints are the agent's primary
-    /// project context.
+    /// `true` when an `onboarding` memory is present. The activation response leaves the
+    /// whole struct out then.
     pub onboarded: bool,
 }
 
@@ -47,20 +44,18 @@ pub fn probe_project_hints(project_root: &Path, memories: &[String]) -> ProjectH
     // (2026-06-03-project-languages-from-manifest-not-files)
     let (dominant, language_scan_partial) = crate::workspace::dominant_language(project_root);
     let primary_language = dominant.or_else(|| info.as_ref().map(|m| m.language.to_string()));
-    let (manifest, entry_points, build_commands) = match &info {
+    let (manifest, entry_points) = match &info {
         Some(m) => (
             Some(m.manifest.to_string()),
             probe_entry_points(project_root, m.language),
-            m.build_commands.iter().map(|s| s.to_string()).collect(),
         ),
-        None => (None, Vec::new(), Vec::new()),
+        None => (None, Vec::new()),
     };
     ProjectHints {
         primary_language,
         language_scan_partial,
         manifest,
         entry_points,
-        build_commands,
         onboarded,
     }
 }
@@ -71,8 +66,6 @@ struct ManifestInfo {
     manifest: &'static str,
     /// Canonical language tag.
     language: &'static str,
-    /// Build / test / run commands associated with the manifest.
-    build_commands: &'static [&'static str],
 }
 
 /// First match wins. `package.json` is checked before the other manifests
@@ -84,7 +77,6 @@ fn detect_manifest_info(project_root: &Path) -> Option<ManifestInfo> {
         return Some(ManifestInfo {
             manifest: "package.json",
             language: if is_ts { "typescript" } else { "javascript" },
-            build_commands: &["npm test", "npm run build"],
         });
     }
 
@@ -92,37 +84,30 @@ fn detect_manifest_info(project_root: &Path) -> Option<ManifestInfo> {
         ManifestInfo {
             manifest: "Cargo.toml",
             language: "rust",
-            build_commands: &["cargo build", "cargo test", "cargo run"],
         },
         ManifestInfo {
             manifest: "pyproject.toml",
             language: "python",
-            build_commands: &["pytest", "python -m <package>"],
         },
         ManifestInfo {
             manifest: "setup.py",
             language: "python",
-            build_commands: &["pytest", "python setup.py test"],
         },
         ManifestInfo {
             manifest: "go.mod",
             language: "go",
-            build_commands: &["go build ./...", "go test ./..."],
         },
         ManifestInfo {
             manifest: "pom.xml",
             language: "java",
-            build_commands: &["mvn test", "mvn package"],
         },
         ManifestInfo {
             manifest: "build.gradle.kts",
             language: "kotlin",
-            build_commands: &["./gradlew build", "./gradlew test"],
         },
         ManifestInfo {
             manifest: "build.gradle",
             language: "kotlin",
-            build_commands: &["./gradlew build", "./gradlew test"],
         },
     ];
 
@@ -131,7 +116,6 @@ fn detect_manifest_info(project_root: &Path) -> Option<ManifestInfo> {
             return Some(ManifestInfo {
                 manifest: m.manifest,
                 language: m.language,
-                build_commands: m.build_commands,
             });
         }
     }
@@ -177,7 +161,6 @@ mod tests {
         assert_eq!(hints.primary_language.as_deref(), Some("rust"));
         assert_eq!(hints.manifest.as_deref(), Some("Cargo.toml"));
         assert_eq!(hints.entry_points, vec!["src/main.rs"]);
-        assert!(hints.build_commands.iter().any(|c| c == "cargo test"));
         assert!(!hints.onboarded);
     }
 
@@ -234,7 +217,6 @@ mod tests {
         assert_eq!(hints.primary_language, None);
         assert_eq!(hints.manifest, None);
         assert!(hints.entry_points.is_empty());
-        assert!(hints.build_commands.is_empty());
     }
 
     #[test]
@@ -288,7 +270,6 @@ mod tests {
 
         let hints = probe_project_hints(dir.path(), &empty_memories());
         assert_eq!(hints.primary_language.as_deref(), Some("go"));
-        assert!(hints.build_commands.iter().any(|c| c == "go test ./..."));
     }
 
     #[test]

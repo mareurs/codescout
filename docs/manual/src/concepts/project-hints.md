@@ -1,16 +1,15 @@
 # Project Hints
-`workspace(action: activate)` now returns a `project_hints` field with manifest-derived
-context so agents have useful information even when `onboarding` has never been
-run.
+For a project that has not been onboarded, `workspace(action: activate)` returns a
+`project_hints` field with manifest-derived context. An onboarded project gets no such
+field: its memories hold this context.
 
 ## Why
 
-Previously, an agent hitting a codescout project in a client that never calls
-`onboarding` saw only the `languages` list. No build commands, no entry points,
-no manifest info. The agent had to probe the filesystem itself — or guess.
+An agent in a project with no memories sees only the `languages` list. `project_hints`
+adds the manifest and the entry points from a cheap probe of the project root.
 
-`project_hints` fills that gap with a cheap manifest probe that runs on every
-`workspace(action: activate)` call.
+It reports what is on disk and names no build or test commands. A command guessed from a
+manifest name can be wrong, and an agent that sees the manifest knows the usual ones.
 
 ## What you get
 
@@ -24,11 +23,10 @@ no manifest info. The agent had to probe the filesystem itself — or guess.
     "primary_language": "rust",
     "manifest": "Cargo.toml",
     "entry_points": ["src/main.rs", "src/lib.rs"],
-    "build_commands": ["cargo build", "cargo test", "cargo run"],
     "onboarded": false
   },
   "memories": [],
-  "hint": "CWD: /home/you/work/codescout. Run workspace(action: status) for health checks and memory staleness."
+  "hint": "Run workspace(action: status) for health checks and memory staleness."
 }
 ```
 
@@ -39,8 +37,7 @@ no manifest info. The agent had to probe the filesystem itself — or guess.
 | `primary_language` | Language inferred from the detected manifest. `null` when no manifest recognised. |
 | `manifest` | Filename that drove detection (`Cargo.toml`, `package.json`, etc.). |
 | `entry_points` | Canonical entry-point files that exist on disk. Capped at 3. |
-| `build_commands` | Build / test / run commands for the detected manifest. |
-| `onboarded` | `true` when an `onboarding` memory exists (indicates a full onboarding has been performed at some point). |
+| `onboarded` | Always `false` when the field is present: an onboarded project gets no `project_hints`. |
 
 ## Supported manifests
 
@@ -60,14 +57,12 @@ cheap fallback for when `codescout onboard` has never been run:
 
 | Signal | Source |
 |--------|--------|
-| Primary language, entry points, build commands | `project_hints` — always populated when a manifest exists |
+| Primary language, manifest, entry points | `project_hints` — only before onboarding |
 | README summary, architecture notes, memory writes | `onboarding` — only after full scan |
 | System prompt draft | `onboarding` — only after full scan |
 
-When `onboarded: true`, the real memories (`project-overview`, `architecture`,
-`language-patterns`) are the authoritative source. `project_hints` stays
-populated for consistency but agents should prefer memory content when
-available.
+After onboarding, the memories (`project-overview`, `architecture`, `development-commands`)
+are the source, and the activation response leaves `project_hints` out.
 
 ## Behaviour
 

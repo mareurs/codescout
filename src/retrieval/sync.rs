@@ -125,8 +125,8 @@ pub(crate) fn guard_stale_binary(exe_deleted: Option<bool>) -> Result<()> {
              and stamp them into shared per-project state."
                 .to_string(),
             "Restart the MCP server, then re-run the index — in Claude Code, run `/mcp` \
-             to reconnect. A release build (`cargo rb`) unlinks the running binary, so \
-             every server started before that build is in this state.",
+             to reconnect. Updating or rebuilding codescout replaces the binary, so every \
+             server started before that is in this state.",
         )
         .into());
     }
@@ -3667,6 +3667,8 @@ mod tests {
              not just the word — a hint the reader cannot act on is not a remedy; \
              got: {msg}"
         );
+        // The refusal reaches every project. A command of codescout's own build is no remedy there.
+        assert!(!msg.contains("cargo"), "got: {msg}");
     }
 
     /// The ordinary case: a live binary indexes normally. Without this, deleting

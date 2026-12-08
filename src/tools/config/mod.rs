@@ -153,12 +153,13 @@ impl Tool for Workspace {
         // only `workspace`. Use shape detection.
         if result["libraries"].is_array() {
             ListLibraries.format_compact(result)
-        } else if result.get("project_hints").is_none()
+        } else if result.get("moved").is_none()
             && result.get("name").is_some()
             && result.get("language").is_some()
         {
             RegisterLibrary.format_compact(result)
-        } else if result.get("project_hints").is_some() {
+        } else if result.get("moved").is_some() {
+            // `moved` is the one field every activation carries and no other action does.
             Some(format_activate_project(result))
         } else {
             Some(format_project_status(result))
@@ -218,9 +219,8 @@ impl Tool for ActivateProject {
     }
     fn description(&self) -> &str {
         "Switch the active project to the given path. All subsequent tool calls \
-         operate relative to this project root. Response includes `project_hints` \
-         (primary language, manifest, entry points, build commands) so agents have \
-         context before the project is onboarded."
+         operate relative to this project root. Until the project is onboarded, the \
+         response includes `project_hints` (primary language, manifest, entry points)."
     }
     fn input_schema(&self) -> Value {
         json!({
@@ -447,11 +447,7 @@ impl Tool for ActivateProject {
             let now = resp["read_only"].as_bool();
             if let (Some(before), Some(now)) = (mode_before, now) {
                 if before != now {
-                    let root_str = resp["project_root"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_string();
-                    resp["hint"] = json!(mode_change_hint(now, &root_str));
+                    resp["hint"] = json!(mode_change_hint(now));
                 }
             }
         }
@@ -864,14 +860,14 @@ enum HintScenario {
 
 /// The hint for re-activating the home project with another access mode: the root did not move,
 /// but the mode did, so "nothing changed" would be false.
-fn mode_change_hint(now_read_only: bool, project_root: &str) -> String {
+fn mode_change_hint(now_read_only: bool) -> String {
     let (from, to) = if now_read_only {
         ("read-write", "read-only")
     } else {
         ("read-only", "read-write")
     };
     format!(
-        "Already the active home project; the access mode changed from {from} to {to}. CWD: {project_root}. Run workspace(action='status') to check memory staleness."
+        "Already the active home project; the access mode changed from {from} to {to}. Run workspace(action='status') to check memory staleness."
     )
 }
 
@@ -1299,22 +1295,19 @@ async fn build_activation_response(
 
     let home_root = ctx.agent.home_root().await;
     let hint = match scenario {
-        HintScenario::Subagent => format!(
-            "CWD: {}. Relative paths resolve there; no workspace= needed. The default project did not change.",
-            project_root_str
-        ),
-        HintScenario::FirstActivation => format!(
-            "CWD: {}. Run workspace(action='status') for health checks and memory staleness.",
-            project_root_str
-        ),
-        HintScenario::ReturnToHome => format!(
-            "Returned to home project. CWD: {}. Run workspace(action='status') to check memory staleness.",
-            project_root_str
-        ),
-        HintScenario::AlreadyHome => format!(
-            "Already the active home project; nothing changed. CWD: {}. Run workspace(action='status') to check memory staleness.",
-            project_root_str
-        ),
+        HintScenario::Subagent => "Relative paths resolve under project_root; no workspace= \
+             needed. The default project did not change."
+            .to_string(),
+        HintScenario::FirstActivation => {
+            "Run workspace(action='status') for health checks and memory staleness.".to_string()
+        }
+        HintScenario::ReturnToHome => {
+            "Returned to home project. Run workspace(action='status') to check memory staleness."
+                .to_string()
+        }
+        HintScenario::AlreadyHome => "Already the active home project; nothing changed. Run \
+             workspace(action='status') to check memory staleness."
+            .to_string(),
         HintScenario::SwitchAway if read_only => {
             let home_str = home_root
                 .as_ref()
@@ -1322,15 +1315,14 @@ async fn build_activation_response(
                 .unwrap_or_default();
             if workspace_pin_notice_enabled() {
                 workspace_pin_contrast(
-                    &format!("Browsing {} (read-only). CWD: {}", project_name, project_root_str),
+                    &format!("Browsing {project_name} (read-only)"),
                     &project_root_str,
                     &home_str,
                 )
             } else {
                 format!(
-                    "Browsing {} (read-only). CWD: {} — remember to {} when done.",
+                    "Browsing {} (read-only) — remember to {} when done.",
                     project_name,
-                    project_root_str,
                     crate::tools::guards::activate_call(&home_str),
                 )
             }
@@ -1342,24 +1334,21 @@ async fn build_activation_response(
                 .unwrap_or_default();
             if workspace_pin_notice_enabled() {
                 workspace_pin_contrast(
-                    &format!("Switched project (read-write). CWD: {}", project_root_str),
+                    "Switched project (read-write)",
                     &project_root_str,
                     &home_str,
                 )
             } else {
                 format!(
-                    "Switched project (read-write). CWD: {} — remember to {} when done.",
-                    project_root_str,
+                    "Switched project (read-write) — remember to {} when done.",
                     crate::tools::guards::activate_call(&home_str),
                 )
             }
         }
     };
 
-    // Manifest-derived hints so agents that never call `onboarding` still have
-    // project context (primary language, entry points, build commands). When
-    // an `onboarding` memory is present these are redundant but cheap enough
-    // to always include.
+    // Manifest-derived hints, for a project with no `onboarding` memory only: an onboarded
+    // project holds this context in its memories.
     let hints =
         crate::mcp_resources::project_hints::probe_project_hints(&project_root_path, &memories);
     timer.lap("probe_project_hints");
@@ -1381,12 +1370,14 @@ async fn build_activation_response(
         "languages": languages,
         "index": index,
         "memories": short.top,
-        "project_hints": hints,
         "hint": hint,
         "moved": if subagent { "this subagent" } else { "every caller" },
     });
     if !short.namespaces.is_empty() {
         result["memory_namespaces"] = json!(short.namespaces);
+    }
+    if !hints.onboarded {
+        result["project_hints"] = json!(hints);
     }
 
     if legacy_db_present {
