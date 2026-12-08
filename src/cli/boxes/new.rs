@@ -24,7 +24,8 @@ use crate::librarian::lifecycle::schema::{
 };
 use crate::librarian::lifecycle::write::split_sections;
 
-/// Words that are not box keys at the key position: `codescout box flush`, `codescout box help`,
+/// Words that are not box keys at the key position: `codescout box at`, `codescout box flush`,
+/// `codescout box help`,
 /// `codescout box migrate`, `codescout box new`, `codescout box decisions`, `codescout box
 /// timeline` and `codescout box scratch` are the binary's own commands,
 /// and `scripts` is the folder of the code of a box: a box folder holds its collections and its
@@ -35,6 +36,7 @@ use crate::librarian::lifecycle::write::split_sections;
 /// one function that refuses them ([`door_input`]), so `core.rs` (which prints [`NEW_USAGE`]) and
 /// this file do not import each other.
 pub const RESERVED_KEYS: &[&str] = &[
+    "at",
     "batched",
     "decisions",
     "flush",
@@ -1778,6 +1780,7 @@ mod tests {
         assert_eq!(
             RESERVED_KEYS,
             [
+                "at",
                 "batched",
                 "decisions",
                 "flush",

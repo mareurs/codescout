@@ -1717,14 +1717,17 @@ pub struct ToolStats {
 #[derive(Debug, serde::Serialize)]
 pub struct UsageStats {
     pub window: String,
-    /// Calls the MCP server recorded. A `codescout call` row (`call:<tool>`) is not counted here.
+    /// Calls the MCP server recorded. A `codescout call` row (`call:<tool>`) or a native row
+    /// (`native:<Tool>`) is not counted here.
     pub total_calls: i64,
-    /// One entry per MCP tool. A `codescout call` row (`call:<tool>`) is not listed here.
+    /// One entry per MCP tool. A `codescout call` row (`call:<tool>`) or a native row
+    /// (`native:<Tool>`) is not listed here.
     pub by_tool: Vec<ToolStats>,
-    /// Calls the `codescout call` door recorded, kept apart so the totals above stay a count of
-    /// one population.
+    /// Calls recorded outside the MCP server: the `codescout call` door's `call:<tool>` rows and
+    /// the `native:<Tool>` rows of `codescout box at`, kept apart so the totals above stay a count
+    /// of one population.
     pub door_calls: i64,
-    /// One entry per `call:<tool>` row name, with the same fields as `by_tool`.
+    /// One entry per `call:<tool>` or `native:<Tool>` row name, with the same fields as `by_tool`.
     pub door: Vec<ToolStats>,
 }
 
@@ -1967,12 +1970,12 @@ pub fn query_stats(conn: &Connection, window: &str) -> Result<UsageStats> {
         })?
         .collect::<rusqlite::Result<_>>()?;
 
-    // Two populations share `tool_calls`: the MCP server's rows and the door's `call:<tool>`
-    // rows. They are counted apart, so a total or a rate never mixes them (the label beside the
-    // total says "MCP calls only").
-    let (door_rows, mcp_rows): (Vec<_>, Vec<_>) = rows
-        .into_iter()
-        .partition(|(name, ..)| super::door::is_door_tool_name(name));
+    // Two populations share `tool_calls`: the MCP server's rows and the rows recorded outside it
+    // (the door's `call:<tool>` and the native hook's `native:<Tool>`). They are counted apart, so
+    // a total or a rate never mixes them (the label beside the total says "MCP calls only").
+    let (door_rows, mcp_rows): (Vec<_>, Vec<_>) = rows.into_iter().partition(|(name, ..)| {
+        super::door::is_door_tool_name(name) || super::door::is_native_tool_name(name)
+    });
 
     let total_calls: i64 = mcp_rows.iter().map(|r| r.1).sum();
     let door_calls: i64 = door_rows.iter().map(|r| r.1).sum();
@@ -3837,6 +3840,29 @@ mod tests {
         let names: Vec<&str> = stats.door.iter().map(|t| t.tool.as_str()).collect();
         assert!(
             names.contains(&"call:box") && names.contains(&"call:py"),
+            "{names:?}"
+        );
+    }
+
+    // mutation: leave `native:` rows in the MCP partition of `query_stats`.
+    #[test]
+    fn query_stats_keeps_native_rows_apart() {
+        let (_dir, conn) = tmp();
+        insert_call(&conn, "read_file", 100, "success", false);
+        insert_call(&conn, "native:Read", 30, "success", false);
+        insert_call(&conn, "native:Edit", 40, "success", false);
+
+        let stats = query_stats(&conn, "30d").unwrap();
+        assert_eq!(stats.total_calls, 1, "native rows are not MCP calls");
+        assert_eq!(stats.by_tool.len(), 1);
+        assert_eq!(stats.by_tool[0].tool, "read_file");
+        assert_eq!(
+            stats.door_calls, 2,
+            "counted with the rows recorded outside the server"
+        );
+        let names: Vec<&str> = stats.door.iter().map(|t| t.tool.as_str()).collect();
+        assert!(
+            names.contains(&"native:Read") && names.contains(&"native:Edit"),
             "{names:?}"
         );
     }

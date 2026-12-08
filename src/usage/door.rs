@@ -36,6 +36,16 @@ pub(crate) fn is_door_tool_name(name: &str) -> bool {
     name.starts_with(DOOR_PREFIX)
 }
 
+/// The prefix of a native row's `tool_name`: a harness's own `Read`, `Edit` or `Write`, recorded by
+/// `codescout box at` after the call. No MCP tool carries it.
+const NATIVE_PREFIX: &str = "native:";
+
+/// Whether a `tool_calls.tool_name` is a native row's (`native:<Tool>`). Like a door row, it is a
+/// call of another program, not a tool of this server, so a reader that reports tools leaves it out.
+pub(crate) fn is_native_tool_name(name: &str) -> bool {
+    name.starts_with(NATIVE_PREFIX)
+}
+
 /// The tool a `tool_calls.tool_name` stands for: `read_file` for `call:read_file`, and the name
 /// itself for an MCP row. The error classifier keys some rules on the tool, and the write path
 /// ([`record_call`]) classifies a door call by the tool it called; a reader that re-classifies the
@@ -119,12 +129,8 @@ pub fn record_call(
     cc_session_id: Option<&str>,
     result: &anyhow::Result<Value>,
 ) -> anyhow::Result<bool> {
-    let root = lock_root(project);
-    let db_root = if root == project.git_root {
-        project.main_root.as_deref().unwrap_or(&root)
-    } else {
-        &root
-    };
+    let (root, db_root) = roots_of(project);
+    let db_root = db_root.as_path();
     if !db_root.join(".codescout").join("usage.db").is_file() {
         return Ok(false);
     }
@@ -214,7 +220,13 @@ pub fn record_call(
     // The row is lost: leave the line the server's recorder leaves, so a probe that counts the log
     // sees door drops too. The caller still gets the `Err`.
     if let Err(e) = &wrote {
-        note_dropped_door_row(db_root, tool, started_at, e, waited.elapsed());
+        note_dropped_door_row(
+            db_root,
+            &door_tool_name(tool),
+            started_at,
+            e,
+            waited.elapsed(),
+        );
     }
     wrote
 }
@@ -230,13 +242,13 @@ const ARG_COUNT_CAP: usize = 64;
 // cap-class: NOT_A_CAP — bounds the one-line reason stored in a usage row; the run's own output reaches the caller whole, so no result is shortened
 const REASON_CAP: usize = 400;
 
-/// Append one line to `<db_root>/.codescout/usage-dropped-rows.log` for a door row that was not
-/// written. Best effort, and never creating a directory: the caller found `usage.db` in that folder,
-/// so the folder exists, and a line that cannot be written is lost without a word (the `WARN` the
-/// caller prints is the other sink).
+/// Append one line to `<db_root>/.codescout/usage-dropped-rows.log` for a door or native row (its
+/// `tool_calls.tool_name` is `row_tool`) that was not written. Best effort, and never creating a
+/// directory: the caller found `usage.db` in that folder, so the folder exists, and a line that
+/// cannot be written is lost without a word (the `WARN` the caller prints is the other sink).
 fn note_dropped_door_row(
     db_root: &Path,
-    tool: &str,
+    row_tool: &str,
     started_at: &str,
     error: &anyhow::Error,
     waited: std::time::Duration,
@@ -249,7 +261,7 @@ fn note_dropped_door_row(
     let chain = format!("{error:#}").replace(['\n', '\r', '\t'], " ");
     let line = super::dropped_row_line(
         started_at,
-        &door_tool_name(tool),
+        row_tool,
         None,
         &chain,
         std::process::id(),
@@ -282,20 +294,8 @@ pub fn record_run(
     cc_session_id: Option<&str>,
     result: &anyhow::Result<Value>,
 ) -> anyhow::Result<bool> {
-    let git_root = lookup_git_root(root).unwrap_or_else(|| root.to_path_buf());
-    let main_root = if is_linked_worktree(&git_root) {
-        worktree_main_root(&git_root)
-    } else {
-        None
-    };
-    let project = CurrentProject {
-        abs_path: root.to_path_buf(),
-        git_root,
-        main_root,
-        umbrella: None,
-    };
     record_call(
-        &project,
+        &project_of(root),
         tool,
         input,
         started_at,
@@ -303,6 +303,114 @@ pub fn record_run(
         cc_session_id,
         result,
     )
+}
+
+/// The project a run at `root` records into, made the way [`record_run`] describes.
+fn project_of(root: &Path) -> CurrentProject {
+    let git_root = lookup_git_root(root).unwrap_or_else(|| root.to_path_buf());
+    let main_root = if is_linked_worktree(&git_root) {
+        worktree_main_root(&git_root)
+    } else {
+        None
+    };
+    CurrentProject {
+        abs_path: root.to_path_buf(),
+        git_root,
+        main_root,
+        umbrella: None,
+    }
+}
+
+/// The root a row of `project` names in its `project_root` column, and the root whose
+/// `.codescout/usage.db` takes the row, by the rule [`record_call`] states.
+fn roots_of(project: &CurrentProject) -> (std::path::PathBuf, std::path::PathBuf) {
+    let root = lock_root(project);
+    let db_root = if root == project.git_root {
+        project.main_root.clone().unwrap_or_else(|| root.clone())
+    } else {
+        root.clone()
+    };
+    (root, db_root)
+}
+
+/// Whether a run at `root` has a `usage.db` to record into ([`record_run`]'s rule): a caller that
+/// must do nothing in a project no codescout server has served asks it first.
+pub(crate) fn has_usage_db(root: &Path) -> bool {
+    let (_, db_root) = roots_of(&project_of(root));
+    db_root.join(".codescout").join("usage.db").is_file()
+}
+
+/// Write one `native:<tool>` row for a harness's native `Read`, `Edit` or `Write` that
+/// `codescout box at` ran after, when the project already has a `usage.db`.
+///
+/// The root rule and the never-create rule are [`record_run`]'s: `root` is the file's git root (a
+/// linked worktree writes into its main checkout's database), and `Ok(false)` means there is no
+/// `usage.db`, with nothing written and nothing created. The row: `input_json` is
+/// `{"path": rel_path}`, `outcome` is `success` (the hook runs after a call that succeeded),
+/// `cc_session_id` is `principal` and `agent_id` is `agent_id`, the spelling the MCP server's
+/// recorder stores for the same principal (the composed `<session>/<agent>` and its agent half), so
+/// a reader grouping by the pair puts a subagent's MCP calls and native calls together.
+/// `deliveries_json` is `deliveries` as the recorder serializes them (`[]` when none was due), and
+/// the build provenance is the binary's own, as a door row's.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn record_native(
+    root: &Path,
+    tool: &str,
+    rel_path: &str,
+    started_at: &str,
+    latency_ms: i64,
+    principal: &str,
+    agent_id: Option<&str>,
+    deliveries: &[super::deliveries::DeliveryRecord],
+) -> anyhow::Result<bool> {
+    let (row_root, db_root) = roots_of(&project_of(root));
+    if !db_root.join(".codescout").join("usage.db").is_file() {
+        return Ok(false);
+    }
+    let tool_name = format!("{NATIVE_PREFIX}{tool}");
+    let waited = std::time::Instant::now();
+    let wrote = (|| -> anyhow::Result<bool> {
+        let conn = db::open_db_door(&db_root)?;
+        let input_json = serde_json::to_string(&serde_json::json!({ "path": rel_path })).ok();
+        let deliveries_json = super::deliveries::to_column(&Some(deliveries.to_vec()));
+        let project_root_str = row_root.to_string_lossy().to_string();
+        let session_id = format!("native-{}", std::process::id());
+        db::insert_record(
+            &conn,
+            &tool_name,
+            latency_ms,
+            "success",
+            false,
+            None,
+            db::BuildProvenance::current(),
+            None,
+            &session_id,
+            input_json.as_deref(),
+            None,
+            Some(principal).filter(|s| !s.is_empty()),
+            None,
+            None,
+            None,
+            Some(project_root_str.as_str()),
+            Some(started_at),
+            agent_id.filter(|s| !s.is_empty()),
+            db::BufferLinkage::default(),
+            None,
+            db::MeasurementLinkage {
+                deliveries_json: deliveries_json.as_deref(),
+                client_name: Some("native"),
+                ..db::MeasurementLinkage::default()
+            },
+        )?;
+        let wal = db::door_wal_path(&conn)
+            .unwrap_or_else(|| db_root.join(".codescout").join("usage.db-wal"));
+        db::door_checkpoint_if_wal_large(&conn, &wal, db::DOOR_WAL_CHECKPOINT_BYTES);
+        Ok(true)
+    })();
+    if let Err(e) = &wrote {
+        note_dropped_door_row(&db_root, &tool_name, started_at, e, waited.elapsed());
+    }
+    wrote
 }
 
 /// The error a run that exits non-zero hands [`record_call`]. Its text is `exit code <N>: <reason>`,
@@ -1435,6 +1543,166 @@ mod tests {
         assert_eq!(
             sync, 1,
             "the target's live log makes the door sync a header"
+        );
+    }
+
+    /// One delivery record of the `anchored-entries` engine, as `deliver_path` hands it back.
+    fn anchored_delivery() -> crate::usage::deliveries::DeliveryRecord {
+        crate::usage::deliveries::DeliveryRecord {
+            engine: "anchored-entries",
+            ledger_keys: vec!["anchored:notes/notes/e1".to_string()],
+            blocks: vec![],
+            hint: false,
+            rearm: vec![],
+        }
+    }
+
+    /// The columns of a native row that [`Row`] does not read: `(codescout_sha, codescout_dirty,
+    /// agent_id, deliveries_json)` of the last row.
+    fn native_columns(root: &Path) -> (Option<String>, i64, Option<String>, Option<String>) {
+        let conn = Connection::open_with_flags(
+            root.join(".codescout").join("usage.db"),
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        conn.query_row(
+            "SELECT codescout_sha, codescout_dirty, agent_id, deliveries_json \
+             FROM tool_calls ORDER BY id DESC LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap()
+    }
+
+    // mutation: record under `call:Read` or the bare tool name; drop the path, the principal, the
+    // agent id, the deliveries or the build provenance.
+    #[test]
+    fn record_native_writes_the_native_row() {
+        let dir = git_fixture();
+        let wrote = record_native(
+            dir.path(),
+            "Read",
+            "src/a.rs",
+            "2026-12-08 10:00:00.000",
+            12,
+            "s1/agentA",
+            Some("agentA"),
+            &[anchored_delivery()],
+        )
+        .unwrap();
+        assert!(wrote);
+        let rows = rows(dir.path());
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        let r = &rows[0];
+        assert_eq!(r.tool_name, "native:Read");
+        assert!(is_native_tool_name(&r.tool_name));
+        assert!(!is_door_tool_name(&r.tool_name));
+        assert_eq!(r.outcome, "success");
+        assert_eq!(r.error_msg, None);
+        let input: Value = serde_json::from_str(r.input_json.as_deref().unwrap()).unwrap();
+        assert_eq!(input, json!({"path": "src/a.rs"}));
+        assert_eq!(r.cc_session_id.as_deref(), Some("s1/agentA"));
+        assert_eq!(
+            r.project_root.as_deref(),
+            Some(dir.path().to_string_lossy().as_ref())
+        );
+        assert_eq!(r.latency_ms, 12);
+        assert_eq!(r.started_at.as_deref(), Some("2026-12-08 10:00:00.000"));
+        assert_eq!(r.client_name.as_deref(), Some("native"));
+        let (sha, dirty, agent_id, deliveries) = native_columns(dir.path());
+        let build = db::BuildProvenance::current();
+        assert_eq!(
+            sha.as_deref(),
+            Some(build.sha),
+            "the build's sha, as a door row"
+        );
+        assert_eq!(dirty, i64::from(build.dirty), "the build's dirty bit");
+        assert_eq!(agent_id.as_deref(), Some("agentA"));
+        let deliveries = deliveries.expect("a native row always carries its deliveries");
+        assert!(deliveries.contains("\"anchored-entries\""), "{deliveries}");
+        assert_eq!(
+            Some(deliveries),
+            crate::usage::deliveries::to_column(&Some(vec![anchored_delivery()])),
+            "serialized as the MCP recorder serializes it"
+        );
+    }
+
+    // mutation: open the database with `open_db` (which creates it), or create `.codescout`.
+    #[test]
+    fn record_native_without_a_database_creates_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+        let wrote = record_native(
+            dir.path(),
+            "Read",
+            "src/a.rs",
+            "2026-12-08 10:00:00.000",
+            1,
+            "s1",
+            None,
+            &[],
+        )
+        .unwrap();
+        assert!(!wrote);
+        assert!(!dir.path().join(".codescout").exists());
+    }
+
+    // mutation: store the bare session (`s1`) in `cc_session_id`, or leave `agent_id` empty for a
+    // subagent, in the native row.
+    #[tokio::test]
+    async fn a_native_row_and_an_mcp_row_of_one_subagent_share_their_pair() {
+        let dir = git_fixture();
+        // The MCP server's recorder for the principal `s1/agentA`, filled as `src/server.rs` fills
+        // it: the composed principal as the session, its agent half as the agent id.
+        let agent = crate::agent::Agent::new(Some(dir.path().to_path_buf()))
+            .await
+            .unwrap();
+        let recorder = super::super::UsageRecorder::new(
+            agent,
+            false,
+            "mcp-session".to_string(),
+            "s1/agentA".to_string(),
+            Some("agentA".to_string()),
+            None,
+        );
+        let _ = recorder
+            .record_content("symbols", &json!({"path": "src/a.rs"}), None, || async {
+                Ok(vec![rmcp::model::Content::text("ok")])
+            })
+            .await;
+        assert!(record_native(
+            dir.path(),
+            "Edit",
+            "src/a.rs",
+            "2026-12-08 10:00:00.000",
+            1,
+            "s1/agentA",
+            Some("agentA"),
+            &[],
+        )
+        .unwrap());
+        let conn = Connection::open_with_flags(
+            dir.path().join(".codescout").join("usage.db"),
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let pair = |tool: &str| -> (Option<String>, Option<String>) {
+            conn.query_row(
+                "SELECT cc_session_id, agent_id FROM tool_calls WHERE tool_name = ?1",
+                [tool],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+        };
+        let mcp = pair("symbols");
+        assert_eq!(
+            mcp,
+            (Some("s1/agentA".to_string()), Some("agentA".to_string()))
+        );
+        assert_eq!(
+            pair("native:Edit"),
+            mcp,
+            "one (cc_session_id, agent_id) pair"
         );
     }
 }

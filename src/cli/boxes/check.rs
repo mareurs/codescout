@@ -100,7 +100,7 @@ pub struct Findings {
     /// The bytes of the readme body, whatever their number; `None` when the box has no readable
     /// readme. `--json` carries it as `readme_bytes`.
     pub readme_bytes: Option<usize>,
-    /// The box's key when it is one of [`RESERVED_KEYS`]: `flush`, `help`, `new`, `decisions`,
+    /// The box's key when it is one of [`RESERVED_KEYS`]: `at`, `flush`, `help`, `new`, `decisions`,
     /// `timeline`, `scratch` (the binary answers `codescout box <that key>` before it looks
     /// up a box, so no command line reaches `check` of such a box) or `batched` (no command of the
     /// binary answers it, so `codescout box batched check` does reach the box, but the box's state

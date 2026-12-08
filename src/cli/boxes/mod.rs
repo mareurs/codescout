@@ -27,7 +27,8 @@
 //! collection is shadowed by the same names. The keys `help` (`codescout box help`), `new` (`codescout box
 //! new`), `flush` (`codescout box flush`), `migrate` (`codescout box migrate`, which moves the old
 //! tracker layout and is the one command besides `help` that runs on it), `scratch` (`codescout box
-//! scratch`, the notes of the session in a box outside git: `scratch.rs`),
+//! scratch`, the notes of the session in a box outside git: `scratch.rs`), `at` (`codescout box at
+//! <path>`, what rests on a file, for a harness hook after a native call: `at.rs`),
 //! `decisions` and `timeline` (the same two verbs over every box, with no key) are reserved, and so
 //! is every core verb name ([`root::is_reserved_key`]): no box has them.
 //!
@@ -58,6 +59,7 @@
 //! `check` adds `1` (findings) and passes through a non-zero `check.py` code. Running a verb adds
 //! `1` when the commit step failed (a hook refused, or the commit could not be identified).
 
+mod at;
 pub mod batch;
 pub mod check;
 pub mod commit;
@@ -1213,7 +1215,12 @@ fn refusal_reason(stdout: &str) -> String {
 /// A script verb is recorded under its own name with its arguments as the box received them: a
 /// `--json`, `--help` or `-h` among them is the script's own and stays. The reason of such a run is
 /// the one [`run_a_verb`] hands back, not a part of the input.
+///
+/// `at` has no row here: it writes its own `native:<Tool>` row ([`at`]), one per hooked call.
 fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
+    if at::is_at(args) {
+        return None;
+    }
     let rest = || -> Vec<String> {
         read::without_json(&args.args, false)
             .0
@@ -1421,6 +1428,19 @@ pub async fn run(args: BoxArgs) -> Result<()> {
     use std::io::Write;
 
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    // `at` runs in a harness hook after a native call: it reads the file's own repository, never
+    // the current directory's, so it takes none of the steps below (the layout refusal, the
+    // skeleton, the sweep and its commits, the `call:box` row) and writes its own row.
+    if at::is_at(&args) {
+        let out = at::at_run(&args, &cwd);
+        let mut stdout = std::io::stdout();
+        let _ = stdout.write_all(out.stdout.as_bytes());
+        let _ = stdout.flush();
+        if out.code != 0 {
+            std::process::exit(out.code);
+        }
+        return Ok(());
+    }
     let typed_runs_on_it = runs_on_the_old_layout(&args);
     let (args, reading) = moved(args, &cwd);
     if let Some(out) = old_layout_refusal(&args, &cwd, typed_runs_on_it) {

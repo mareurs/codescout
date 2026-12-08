@@ -107,7 +107,7 @@ struct Report<'a> {
     door: Vec<ReportEntry<'a>>,
     /// Tools recorded in the window with fewer than `low_call_threshold` calls (and more than
     /// none), by the name stored in the row: the registered set is not checked, so a retired tool
-    /// name still appears. Door rows (`call:<tool>`) are left out.
+    /// name still appears. Door rows (`call:<tool>`) and native rows (`native:<Tool>`) are left out.
     prune_candidates: Vec<&'a str>,
     /// Registered tools not present in usage stats at all (zero calls).
     unused_tools: Vec<String>,
@@ -150,8 +150,12 @@ impl<S: UsageSource + 'static> ResourceProvider for ToolUsageProvider<S> {
             .by_tool
             .iter()
             .filter(|t| t.calls > 0 && t.calls < LOW_CALL_THRESHOLD)
-            // A `codescout call` row is a call, not a tool: nothing registers `call:doc`.
-            .filter(|t| !crate::usage::door::is_door_tool_name(&t.tool))
+            // A `codescout call` row or a native row is a call, not a tool: nothing registers
+            // `call:doc` or `native:Read`.
+            .filter(|t| {
+                !crate::usage::door::is_door_tool_name(&t.tool)
+                    && !crate::usage::door::is_native_tool_name(&t.tool)
+            })
             .map(|t| t.tool.as_str())
             .collect();
 
@@ -466,17 +470,19 @@ mod tests {
         assert_eq!(snap.door[0].calls, 3);
     }
 
-    /// A source may still hand `call:<tool>` rows to `tools[]` (the real source puts them in
-    /// `door`): `call:doc` is not a tool a prompt-surface review can prune, and
-    /// listing it beside the registered tools would send the reader to a name nothing registers.
+    /// A source may still hand `call:<tool>` or `native:<Tool>` rows to `tools[]` (the real source
+    /// puts them in `door`): `call:doc` and `native:Read` are not tools a prompt-surface review can
+    /// prune, and listing one beside the registered tools would send the reader to a name nothing
+    /// registers.
     #[tokio::test]
     async fn a_door_row_is_listed_in_tools_but_is_not_a_prune_candidate() {
         let provider = ToolUsageProvider::new(FakeSource {
             snap: UsageSnapshot {
-                total_calls: 201,
+                total_calls: 203,
                 by_tool: vec![
                     make_stats("symbols", 197),
                     make_stats("call:doc", 2), // below threshold, but not a tool
+                    make_stats("native:Read", 2), // below threshold, but not a tool
                     make_stats("edit_code", 2),
                 ],
                 ..Default::default()
