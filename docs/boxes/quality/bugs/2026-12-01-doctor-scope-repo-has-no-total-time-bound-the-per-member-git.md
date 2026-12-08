@@ -89,3 +89,7 @@ Start at `read_derived_checks` in `src/librarian/tools/doctor/population.rs`. De
 - Final whole-branch review of E4d, Important I4: `.superpowers/sdd/2026-11-21-artifact-identity-plan-e4d-doctor-scanner-hexlint/final-review.md`.
 - Task 3c report, measurements and concern 3: `.superpowers/sdd/2026-11-21-artifact-identity-plan-e4d-doctor-scanner-hexlint/task-3c-report.md`.
 - Ledger ruling P30 (this bug is filed, not fixed) and the deferred minor t3cm4: `.superpowers/sdd/2026-11-21-artifact-identity-plan-e4d-doctor-scanner-hexlint/progress.md`.
+
+## Timing — 2026-12-08
+
+One run of `codescout call librarian '{"action":"doctor","scope":"repo"}'` from the main checkout, binary of `01926805b`, 15 members served, all `derived` (every checkout is opted in), none `pending` (`not_run` empty): 40.9 s wall, 5,258 rows, 4,659,512 B. That is 19 s under the 60 s tool timeout, and it is about 2.8 times the warm figure of 2026-12-05 (14.8 s, 13 checkouts, 2 members still on the old catalog). No timeout, no truncated report. Not known: whether this run refreshed any index (cold) or read them warm, because the run is not split by phase; the margin therefore reads as a worst case of one run, not as a trend. The open half is unchanged: the 15 file-grain scans have no bound, and the run time rose when every member became a derived member. The decision for the operator stays the one under Resume: give the scans a budget, or cap the derived members of `scope=repo`.
