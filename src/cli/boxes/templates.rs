@@ -690,6 +690,27 @@ mod tests {
     }
 
     #[test]
+    fn the_issues_template_requires_severity_and_says_how_to_give_it() {
+        let t = builtin_named("issues");
+        let fm = Frontmatter {
+            title: Some("Bugs".into()),
+            extra: t.extra.clone(),
+            ..Default::default()
+        };
+        let schema = crate::librarian::lifecycle::schema::parse_schema(&fm)
+            .expect("the issues schema parses");
+        assert_eq!(
+            schema.required_fields.iter().collect::<Vec<_>>(),
+            ["severity"]
+        );
+        assert!(
+            t.body.contains(r#""fields":{"severity":"medium"}"#),
+            "{}",
+            t.body
+        );
+    }
+
+    #[test]
     fn the_issues_template_ranks_by_severity_and_sinks_zombie() {
         use crate::librarian::lifecycle::schema::StatusClass;
 
@@ -1077,7 +1098,7 @@ mod tests {
     }
 
     #[test]
-    fn the_builtin_set_is_issues_at_version_2_constitution_runtime_scratch_and_worklog_at_version_1(
+    fn the_builtin_set_is_issues_at_version_3_constitution_runtime_scratch_and_worklog_at_version_1(
     ) {
         let all = builtin();
         assert_eq!(
@@ -1085,7 +1106,7 @@ mod tests {
             ["constitution", "issues", "runtime", "scratch", "worklog"]
         );
         for t in &all {
-            let want = if t.name == "issues" { 2 } else { 1 };
+            let want = if t.name == "issues" { 3 } else { 1 };
             assert_eq!(t.version, want, "{}", t.name);
             assert!(!t.version_defaulted, "{} states its version", t.name);
             assert!(t.files.is_empty() && t.left_out.is_empty(), "{}", t.name);

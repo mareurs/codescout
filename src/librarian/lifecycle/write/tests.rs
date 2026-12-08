@@ -198,6 +198,28 @@ fn a_required_field_is_demanded_at_add_and_of_no_existing_entry() {
     change_status(&old.text, &schema, "fixed", None, d("2026-11-15"), ACTOR).unwrap();
 }
 
+// An edit cannot remove a required field that the entry holds. It can still change the value, and an
+// entry that never had the field keeps taking a delete of it as the no-op it is.
+// mutation: `apply_fields` allows the delete; it refuses every delete of a required field, held or
+// not; it refuses a new value too.
+#[test]
+fn an_edit_cannot_remove_a_required_field_that_the_entry_holds() {
+    let schema = required_schema();
+    let mut with = input("friction", "With severity");
+    with.fields.insert("severity".into(), json!("high"));
+    let held = new_entry(&schema, DIR, None, &with, d("2026-11-14"), ACTOR)
+        .unwrap()
+        .text;
+    for delete in [None, Some(Value::Null)] {
+        let refused = change_fields(&held, &schema, &edits(&[("severity", delete)])).unwrap_err();
+        assert_eq!(refused, [WriteProblem::FieldKept("severity".into())]);
+    }
+    change_fields(&held, &schema, &edits(&[("severity", Some(json!("low")))])).unwrap();
+
+    let lacking = make(&input("friction", "Old one")).unwrap().text;
+    change_fields(&lacking, &schema, &edits(&[("severity", None)])).unwrap();
+}
+
 // `required` is a boolean; any other value is a readme error that names the field.
 // mutation: `required: maybe` reads as false.
 #[test]
@@ -1330,6 +1352,7 @@ fn every_problem_text_names_its_remedy() {
         WriteProblem::NoFrontmatter,
         WriteProblem::FieldUndeclared("colour".into()),
         WriteProblem::FieldReserved("log".into()),
+        WriteProblem::FieldKept("severity".into()),
         WriteProblem::RevisitNotNeeded("open".into()),
         WriteProblem::RevisitPast(d("2026-11-13")),
         WriteProblem::EmptyUpdate,
@@ -1368,6 +1391,7 @@ fn every_problem_text_names_its_remedy() {
         | WriteProblem::NoFrontmatter
         | WriteProblem::FieldUndeclared(_)
         | WriteProblem::FieldReserved(_)
+        | WriteProblem::FieldKept(_)
         | WriteProblem::RevisitNotNeeded(_)
         | WriteProblem::RevisitPast(_)
         | WriteProblem::EmptyUpdate

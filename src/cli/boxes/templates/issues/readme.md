@@ -2,7 +2,7 @@
 lifetime: ledger
 singleton: false
 summary: bugs of a repository, from open to fixed, each fix with its anchor
-version: 2
+version: 3
 entry_kinds:
 - bug
 statuses:
@@ -18,7 +18,7 @@ statuses:
 initial_status: open
 key_style: dated
 fields:
-  severity: {type: enum, values: [high, medium, low]}
+  severity: {type: enum, values: [high, medium, low], required: true}
   claimed_by: {type: scalar}
   unverified: {type: scalar}
   no_fix_commit: {type: scalar}
@@ -53,7 +53,7 @@ The bugs of this repository. One entry per bug.
 
 ## How to add
 
-Run `codescout box <key> add --title "..."` and leave the body empty: the entry takes the skeleton below. Then fill the sections in the entry file.
+Run `codescout box <key> add '{"title":"...","fields":{"severity":"medium"}}'` with no body: the entry takes the skeleton below. Then fill its sections. `severity` is required: high, medium or low.
 
 ## How an entry ends
 

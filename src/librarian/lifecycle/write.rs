@@ -38,6 +38,8 @@ pub enum WriteProblem {
     FieldUndeclared(String),
     #[error("{}", field_reserved_text(.0))]
     FieldReserved(String),
+    #[error("field {0:?} is required by the collection readme and cannot be removed; give it another value instead")]
+    FieldKept(String),
     #[error("status {0:?} takes no revisit_by date; remove revisit_by")]
     RevisitNotNeeded(String),
     #[error("revisit_by {0} is before today; pass a revisit_by of today or later")]
@@ -555,6 +557,10 @@ fn apply_fields(
             if !deleting && is_table_column(name) {
                 return Some(WriteProblem::FieldReserved(name.clone()));
             }
+            let held = fm.extra.get(name).is_some_and(|value| !value.is_null());
+            if deleting && held && schema.required_fields.contains(name) {
+                return Some(WriteProblem::FieldKept(name.clone()));
+            }
             let known = if deleting {
                 schema.fields.contains_key(name) || fm.extra.contains_key(name)
             } else {
@@ -892,7 +898,8 @@ pub fn render_entry(
 }
 
 /// Render a new entry file, dated today. See [`render_entry`]. A field the readme declares
-/// `required: true` must be set (and not null) here; no later write asks for it again.
+/// `required: true` must be set (and not null) here. A later write does not ask an entry that
+/// lacks it, and does not remove it from an entry that holds it ([`WriteProblem::FieldKept`]).
 pub fn new_entry(
     schema: &CollectionSchema,
     collection_dir: &str,

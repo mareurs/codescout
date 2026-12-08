@@ -1509,6 +1509,7 @@ fn write_problem_text(n: &str, p: &WriteProblem) -> String {
         WriteProblem::EmptyUpdate
         | WriteProblem::KindFixed
         | WriteProblem::KindNotRepairable(_)
+        | WriteProblem::FieldKept(_)
         | WriteProblem::StatusNotLoggable(_)
         | WriteProblem::StoredStatusNotLoggable(_) => {
             format!("{n}: the entry cannot be rendered. Check entry_kind and overrides.{n}.")
