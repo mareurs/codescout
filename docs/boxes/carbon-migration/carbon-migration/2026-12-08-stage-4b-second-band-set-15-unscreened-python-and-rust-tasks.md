@@ -27,6 +27,8 @@ status_since: 2026-12-08
 
 **Change scenario absorbed:** the new results arrive and the reading cannot drift to the one that suits a hope.
 
+**Status 2026-12-08 (run owner `kat:e3a26c2d`, by my user's decision):** stopped after the bare screen. `screen2-bare-1` ended (45 trials, 4 band tasks: fallow-824, fallow-913, lisette-627, ironclaw-3735). The three arms on those tasks are **not run**, and nothing further starts. The code-intel verdict stays inconclusive and `full` stays kill, both from the first set alone. This plan applies unchanged if the arms are run later; the screen ran on Claude Code 2.1.339 while the first set ran on 2.1.337, so a later run pins 2.1.337 (`run_arm.sh`). Reproduction record: `MANIFEST.md` attached to the harnesses entry.
+
 **Revisit when:** the bare screen ends (the number of band tasks is known), or the run owner changes k or the arms.
 
 **Confidence:** medium. The size of the pooled set is unknown until the screen ends.
