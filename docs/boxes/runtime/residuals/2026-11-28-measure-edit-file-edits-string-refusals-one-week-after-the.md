@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: blocked
+status: done
 title: 'Measure edit_file edits-string refusals one week after the 9f912bdd9 binary runs: expect the collapsed-colon family at 0'
+closed: 2026-12-08
 created: 2026-11-28
 direction: box
 entry_kind: residual
 log:
 - '2026-11-28 blocked created codescout:74b857c4-d809-420d-b1d1-0a30928138a6'
-revisit_by: 2026-12-05
+- '2026-12-08 blocked -> done codescout:75ee41c9-b84a-45d5-a2bd-58ade40328ea'
 source: docs/boxes/quality/frictions/2026-11-28-edit-file-edits-arrives-as-a-string-whose-first-key-lost-its.md
-status_since: 2026-11-28
+status_since: 2026-12-08
 ---
 
 `9f912bdd9` (patch-id commit; first written as `6c399a314`) makes `edit_file` read an `edits` string whose `": "` after `old_string` and `new_string` became `>`, and run it. The repair is silent, like `offset` and `limit`; whether to add a note is open.
@@ -23,3 +24,7 @@ status_since: 2026-11-28
 **What it cannot see.** A model that now succeeds does not leave a row, so the repaired calls are invisible: the drop is the only signal, and the baseline is 20 days of one project. All 37 baseline rows had an `input_json`. A row from a server started without `--debug` has none and cannot be split by shape: count the rows with an empty `input_json` and say so. Native `Edit` calls are not recorded.
 
 **What closes it.** File the numbers as a `measurement` entry and close this one `done`. If the client stops damaging the string, the repair is dead code: remove it then.
+
+## Closed
+
+Measured 2026-12-08, numbers in [[2026-12-08-edit-file-edits-string-and-read-file-end-line-alone-refusals]]: 6 refusals after day 0, all in the collapsed shape, on builds that contain the fix. A new residual holds the open question.

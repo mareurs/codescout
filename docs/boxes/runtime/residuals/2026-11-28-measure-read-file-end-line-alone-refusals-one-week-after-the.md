@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: blocked
+status: done
 title: 'Measure read_file end_line-alone refusals one week after the e5ca4843d binary runs: expect 0 rows'
+closed: 2026-12-08
 created: 2026-11-28
 direction: memory-and-surface
 entry_kind: residual
 log:
 - '2026-11-28 blocked created codescout:74b857c4-d809-420d-b1d1-0a30928138a6'
-revisit_by: 2026-12-05
+- '2026-12-08 blocked -> done codescout:75ee41c9-b84a-45d5-a2bd-58ade40328ea'
 source: docs/usage-reports/2026-11-28-usage-analysis.md
-status_since: 2026-11-28
+status_since: 2026-12-08
 ---
 
 `e5ca4843d` (the rebased commit; its SHA before the rebase was `8730d3109`) makes `read_file` read lines 1..=`end_line` when `end_line` comes with no `start_line` key (or a null one). Before it, the call was refused with `end_line provided without start_line` (on `.md`: `both start_line and end_line are required`). The repair is silent, like `offset` and `limit`: no `corrections` note. Whether to add the note is still open (operator has not answered).
@@ -27,3 +28,7 @@ status_since: 2026-11-28
 **What it cannot see.** A model that learned to send both bounds after the old refusals does not fail, so a low count does not prove the fix was needed. Sessions on the old binary dilute the count. Native `Read` calls are not recorded.
 
 **What closes it.** File the two numbers as a `measurement` entry and close this one `done`. If the count is above 0, open a residual for each path found.
+
+## Closed
+
+Measured 2026-12-08, numbers in [[2026-12-08-edit-file-edits-string-and-read-file-end-line-alone-refusals]]: 0 refusals of the end_line-alone shape after day 0. One refusal of a different shape (markdown with offset only) is filed as a new residual.
