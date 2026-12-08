@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: done
+status: fixed
 title: the human `codescout doc find` table is unreachable, because `infer_shape` needs a top-level `total` and `find` returns `count`
+closed: 2026-12-08
 created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 open created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
 - '2026-12-07 open -> done codescout:932ac8e9-8d09-4045-a04b-882f544e2e6a'
+- '2026-12-08 done -> fixed codescout:75ee41c9-b84a-45d5-a2bd-58ade40328ea'
 severity: low
-status_since: 2026-12-07
-closed: 2026-12-07
+status_since: 2026-12-08
 ---
 
 ## Summary
@@ -56,3 +57,7 @@ Decide whether the human table is wanted. If yes: change `infer_shape` (`src/cli
 ## References
 - `src/cli/format.rs:61-63`, `:118-130`, `:215`; `src/librarian/tools/find.rs:1494-1502`, `:1120`; `src/librarian/tools/find_derived.rs:111`; `src/cli/doc.rs` (`run_find`).
 - Whole-branch review of E4c-1, `.superpowers/sdd/2026-11-19-artifact-identity-plan-e4c1-expand-keys-and-cli/final-fix-wave-findings.md` (M9).
+
+## Closed
+
+Verified 2026-12-08: the fix commits (ca95a91de, d95fa22ee) are in HEAD and the test the_cli_renders_a_real_find_answer_as_the_table passes.

@@ -1,16 +1,17 @@
 ---
 kind: entry
-status: done
+status: fixed
 title: 'A semantic query that carries a path scope runs an exact scan with one vec0 lookup per row: 58.6 s over 215,618 chunks, warm'
+anchors:
+- src/retrieval/sqlite_code_store.rs#query_within_path sha256:731ac81cedf6fd77d09fac86456237a4e15aa485df2444d35d5352d0826e1c95
+closed: 2026-12-08
 created: 2026-12-02
 entry_kind: bug
 log:
 - '2026-12-02 open created codescout:26bc9a6e-fbfd-4f34-ad97-824155fd9755'
 - '2026-12-07 open -> done codescout:932ac8e9-8d09-4045-a04b-882f544e2e6a'
-status_since: 2026-12-07
-closed: 2026-12-07
-anchors:
-- src/retrieval/sqlite_code_store.rs#query_within_path sha256:731ac81cedf6fd77d09fac86456237a4e15aa485df2444d35d5352d0826e1c95
+- '2026-12-08 done -> fixed codescout:75ee41c9-b84a-45d5-a2bd-58ade40328ea'
+status_since: 2026-12-08
 ---
 
 ## Summary
@@ -53,3 +54,7 @@ Done 2026-12-07 (no schema change / no reindex required). `query_within_path` no
 ## Resume
 
 Reproduce with a synthetic index of 200,000 rows under one prefix, then time `query_within_path` against `query`. Decide between the three options above.
+
+## Closed
+
+Verified 2026-12-08: the exactness tests scoped_strategies_agree_on_ranking_and_scores and large_scope_past_vec0_ceiling_falls_back_to_sequential_scan pass. The speed-up was NOT re-measured on a 200,000-chunk index; the 58.6 s figure is the old one.
