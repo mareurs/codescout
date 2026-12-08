@@ -330,6 +330,21 @@ Omitting `project_id` reads/writes workspace-level memory.
 > heading for a tool that no longer exists fails the build. Mention a retired name in
 > prose if it helps a reader arriving from an old transcript; never give it a heading.
 
+### Linked worktrees
+
+A linked git worktree shares the main checkout's memory and keeps its own changes apart.
+
+- A `read` of a topic, and a `read` with a `query`, see this worktree's memories and the
+  main checkout's. A topic this worktree holds in the semantic store hides main's copy of
+  the same name.
+- A `write`, a section verb and a `delete` change only this worktree: its files, and its
+  points under `<project>@<worktree>`. Main's copy shows through after a `delete`.
+- A fact filed with the unadvertised `remember` action goes to the main checkout, because
+  no file carries it back when the worktree is removed. `forget` can remove such a fact,
+  and refuses a topic of the main checkout.
+- A topic that a branch changed through git alone, and not through `memory`, is searched
+  with main's text until it is written here or merged.
+
 ## Private Store
 
 Pass `private: true` to any topic action to target the gitignored private store at `.codescout/private-memories/`. Private memories are never surfaced in system instructions and are not shared with teammates:

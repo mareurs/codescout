@@ -1366,8 +1366,9 @@ impl Agent {
         f(project)
     }
 
-    /// The key the semantic memory store files `project_id`'s memories under, resolved in the
-    /// workspace named by `workspace_override` (resident-on-demand), or the default one.
+    /// What this checkout's settings call the project `project_id`, and its root, resolved in the
+    /// workspace named by `workspace_override` (resident-on-demand), or the default one. The
+    /// semantic memory keys derive from the two: see [`Agent::checkout_keys`].
     ///
     /// An activated project answers with its `config.project.name`, which is the key the
     /// no-`project_id` path has always used for the focused project. A dormant one has no
@@ -1376,11 +1377,11 @@ impl Agent {
     ///
     /// Refuses an id the workspace does not hold, by name and with the valid ids: filing a
     /// memory under a key no project owns is how a typo earns a point nothing can recall.
-    pub async fn semantic_key_for_project(
+    async fn semantic_project_for(
         &self,
         workspace_override: Option<&Path>,
         project_id: &str,
-    ) -> Result<String> {
+    ) -> Result<(String, PathBuf)> {
         if let Some(root) = workspace_override {
             self.ensure_resident(root.to_path_buf()).await?;
         }
@@ -1411,10 +1412,30 @@ impl Agent {
                     format!("Valid project ids: {}.", ids.join(", ")),
                 )
             })?;
-        Ok(match &project.state {
+        let name = match &project.state {
             crate::workspace::ProjectState::Activated(active) => active.config.project.name.clone(),
             crate::workspace::ProjectState::Dormant => project_id.to_string(),
-        })
+        };
+        Ok((name, ws.project_root_by_id(project_id)?))
+    }
+
+    /// The keys the semantic memory store files a call's memories under: those of the project
+    /// `project_id` names, else of the focused project.
+    pub async fn checkout_keys(
+        &self,
+        workspace_override: Option<&Path>,
+        project_id: Option<&str>,
+    ) -> Result<crate::memory::checkout::CheckoutKeys> {
+        let (name, root) = match project_id {
+            Some(id) => self.semantic_project_for(workspace_override, id).await?,
+            None => {
+                self.with_project_at(workspace_override, |p| {
+                    Ok((p.config.project.name.clone(), p.root.clone()))
+                })
+                .await?
+            }
+        };
+        Ok(crate::memory::checkout::checkout_keys(&root, name))
     }
 
     /// Pinned twin of `project_root`: focused root of the workspace named by
@@ -2904,11 +2925,24 @@ impl Agent {
         workspace_override: Option<&Path>,
         sqlite_dir_for: impl Fn(Option<&Path>) -> anyhow::Result<PathBuf>,
     ) -> anyhow::Result<Arc<dyn SemanticMemoryStore>> {
-        use crate::memory::sqlite_semantic_store::SqliteVecSemanticMemoryStore;
         use crate::retrieval::code_store::VectorBackend;
         if !matches!(backend, VectorBackend::SqliteVec) {
             return self.semantic_memory_store().await;
         }
+        let root = match workspace_override {
+            Some(pin) => Some(self.require_project_root_for(Some(pin)).await?),
+            None => self.project_root().await,
+        };
+        self.sqlite_memory_store_of(root.as_deref(), &sqlite_dir_for)
+    }
+
+    /// The sqlite-vec memory store of the checkout at `root`.
+    fn sqlite_memory_store_of(
+        &self,
+        root: Option<&Path>,
+        sqlite_dir_for: &impl Fn(Option<&Path>) -> anyhow::Result<PathBuf>,
+    ) -> anyhow::Result<Arc<dyn SemanticMemoryStore>> {
+        use crate::memory::sqlite_semantic_store::SqliteVecSemanticMemoryStore;
         // A test double installed in the default cell stands for every root (the seam would
         // otherwise be bypassed under the lean build, where the backend resolves to sqlite-vec).
         // In production the cell holds a sqlite-vec store whenever this arm is reached, so the
@@ -2929,12 +2963,63 @@ impl Agent {
         // a cached store keeps its sqlite files open, so a worktree removed and recreated at the
         // same path would keep writing into a deleted inode. `at` only allocates; a connection is
         // opened on first use of the store, which is this call's own use.
-        let root = match workspace_override {
-            Some(pin) => Some(self.require_project_root_for(Some(pin)).await?),
-            None => self.project_root().await,
-        };
-        let dir = sqlite_dir_for(root.as_deref())?;
+        let dir = sqlite_dir_for(root)?;
         Ok(Arc::new(SqliteVecSemanticMemoryStore::at(dir)) as Arc<dyn SemanticMemoryStore>)
+    }
+
+    /// The memories a call with these `keys` reads and writes. See [`crate::memory::checkout`].
+    pub async fn checkout_memory(
+        &self,
+        keys: crate::memory::checkout::CheckoutKeys,
+        workspace_override: Option<&Path>,
+    ) -> anyhow::Result<crate::memory::checkout::CheckoutMemory> {
+        let own = self.semantic_memory_store_for(workspace_override).await?;
+        self.checkout_memory_over(
+            crate::retrieval::code_store::VectorBackend::resolve(),
+            own,
+            keys,
+            workspace_override,
+            |root| {
+                Ok(
+                    crate::retrieval::config::RetrievalConfig::from_env_and_project(root)?
+                        .sqlite_dir,
+                )
+            },
+        )
+        .await
+    }
+
+    /// [`Agent::checkout_memory`] with the backend, this checkout's store and the
+    /// root-to-directory resolver passed in. Under sqlite-vec the main checkout's points are in
+    /// the main checkout's own directory; Qdrant holds both keys in one collection.
+    pub(crate) async fn checkout_memory_over(
+        &self,
+        backend: crate::retrieval::code_store::VectorBackend,
+        own: Arc<dyn SemanticMemoryStore>,
+        keys: crate::memory::checkout::CheckoutKeys,
+        workspace_override: Option<&Path>,
+        sqlite_dir_for: impl Fn(Option<&Path>) -> anyhow::Result<PathBuf>,
+    ) -> anyhow::Result<crate::memory::checkout::CheckoutMemory> {
+        use crate::retrieval::code_store::VectorBackend;
+        let main = match &keys.main {
+            None => None,
+            Some(_) if !matches!(backend, VectorBackend::SqliteVec) => Some(own.clone()),
+            Some(_) => {
+                let root = match workspace_override {
+                    Some(pin) => Some(self.require_project_root_for(Some(pin)).await?),
+                    None => self.project_root().await,
+                };
+                match root.as_deref().and_then(crate::memory::checkout::main_twin) {
+                    Some(twin) => {
+                        Some(self.sqlite_memory_store_of(Some(&twin.path), &sqlite_dir_for)?)
+                    }
+                    None => Some(own.clone()),
+                }
+            }
+        };
+        Ok(crate::memory::checkout::CheckoutMemory::new(
+            keys, own, main,
+        ))
     }
 
     /// Lazily construct (or return cached) the semantic memory store.

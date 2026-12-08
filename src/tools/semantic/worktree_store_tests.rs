@@ -412,33 +412,49 @@ async fn verify_without_a_delta_covers_main_minus_the_changed_files() {
     assert_eq!(r["orphan_count"], 0, "{r}");
 }
 
-/// `recall` files and reads points under the project's own name, also in a worktree. The
-/// memory half of the report must read that key, not the code store's delta id.
+/// A worktree searches its own memories and main's, so coverage is checked over both: a topic
+/// is covered by either checkout's point, and a topic only main holds is not an orphan.
 #[tokio::test]
-async fn verify_in_a_linked_worktree_checks_memories_under_the_key_recall_reads() {
+async fn verify_in_a_linked_worktree_covers_memories_from_both_checkouts() {
     assert_sqlite_backend();
     let layout = linked_worktree_layout();
-    let memories = layout.wt.join(".codescout/memories");
-    std::fs::create_dir_all(&memories).unwrap();
-    std::fs::write(memories.join("gotchas.md"), "# gotchas\n").unwrap();
-    let point = crate::retrieval::memory_payload::SemanticMemory {
-        project_id: "proj-wt".into(),
-        bucket: "structured".into(),
-        title: "gotchas".into(),
-        content: "# gotchas\n".into(),
-        anchors: Vec::new(),
-        created_at: "0".into(),
-        updated_at: "0".into(),
-    };
-    SqliteVecSemanticMemoryStore::at(layout.wt.join(".codescout/embeddings"))
-        .upsert(&point, &[1.0, 0.0, 0.0])
-        .await
-        .unwrap();
+    let own_key = format!("proj@{WORKTREE_NAME}");
+    for (root, topic) in [
+        (&layout.wt, "gotchas"),
+        (&layout.wt, "branch-only"),
+        (&layout.main, "gotchas"),
+        (&layout.main, "main-only"),
+    ] {
+        let memories = root.join(".codescout/memories");
+        std::fs::create_dir_all(&memories).unwrap();
+        std::fs::write(memories.join(format!("{topic}.md")), "text\n").unwrap();
+    }
+    for (root, key, title) in [
+        (&layout.main, "proj", "gotchas"),
+        (&layout.main, "proj", "main-only"),
+        (&layout.wt, own_key.as_str(), "branch-only"),
+    ] {
+        let point = crate::retrieval::memory_payload::SemanticMemory {
+            project_id: key.into(),
+            bucket: "structured".into(),
+            title: title.into(),
+            content: "text\n".into(),
+            anchors: Vec::new(),
+            created_at: "0".into(),
+            updated_at: "0".into(),
+        };
+        SqliteVecSemanticMemoryStore::at(root.join(".codescout/embeddings"))
+            .upsert(&point, &[1.0, 0.0, 0.0])
+            .await
+            .unwrap();
+    }
 
     let r = verify(&layout.wt).await;
 
-    assert_eq!(r["memories"]["on_disk"], 1, "{r}");
+    assert_eq!(r["memories"]["on_disk"], 3, "{r}");
+    assert_eq!(r["memories"]["in_store"], 3, "{r}");
     assert_eq!(r["memories"]["missing_count"], 0, "{r}");
+    assert_eq!(r["memories"]["orphan_count"], 0, "{r}");
 }
 
 /// Delta chunks with no recorded dirty paths: the search warns that main may serve stale

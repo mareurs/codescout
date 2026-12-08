@@ -311,7 +311,7 @@ pub fn delta_project_id(main_project_id: &str, worktree_dir: &str) -> String {
 /// rather than threading the value through, deliberately: a parameter here is
 /// one more thing the two sides could pass differently, which is exactly the
 /// failure mode above.
-fn worktree_key(worktree_root: &Path) -> String {
+pub(crate) fn worktree_key(worktree_root: &Path) -> String {
     crate::prompts::detect_worktree_info(worktree_root)
         .and_then(|info| info.name)
         .or_else(|| {

@@ -594,22 +594,28 @@ impl crate::tools::Tool for IndexVerify {
         //
         // Degrades rather than propagates: the code index is this tool's primary
         // subject, and a memory-store outage must not turn its report into an error.
-        let memories = match ctx
-            .agent
-            .semantic_memory_store_for(ctx.workspace_override.as_deref())
-            .await
-        {
+        let pin = ctx.workspace_override.as_deref();
+        let keys = ctx.agent.checkout_keys(pin, None).await?;
+        let memories = match ctx.agent.checkout_memory(keys, pin).await {
             Ok(store) => {
                 // SHARED topics only — `cross_embed_memory` runs under `if !private`,
                 // so private memories have no point BY DESIGN and would otherwise
                 // report as missing, every one of them, forever.
-                let topics = ctx
+                let (mut topics, dir) = ctx
                     .agent
-                    .with_project_at(ctx.workspace_override.as_deref(), |p| p.memory.list())
+                    .with_project_at(pin, |p| {
+                        Ok((p.memory.list()?, p.memory.dir().to_path_buf()))
+                    })
                     .await?;
-                match crate::memory::verify_memory_coverage(&topics, store.as_ref(), &project_id)
-                    .await
-                {
+                // A linked worktree also reads the main checkout's topics and points.
+                if let Some(twin) = crate::memory::checkout::main_twin(&dir) {
+                    if twin.path.is_dir() {
+                        topics.extend(
+                            crate::memory::MemoryStore::from_dir_readonly(twin.path).list()?,
+                        );
+                    }
+                }
+                match crate::memory::verify_memory_coverage(&topics, &store).await {
                     Ok(m) => json!({
                         "on_disk": m.on_disk,
                         "in_store": m.in_store,

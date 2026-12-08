@@ -525,7 +525,7 @@ async fn read_with_query_returns_what_recall_returns() {
 #[tokio::test]
 async fn a_zero_hit_read_with_a_query_names_the_store_it_searched() {
     let (_dir, ctx) = test_ctx_with_project().await;
-    let project = semantic_project_key(&json!({}), &ctx).await.unwrap();
+    let project = semantic_keys(&json!({}), &ctx).await.unwrap().own;
 
     let read = Memory
         .call(json!({ "action": "read", "query": "nothing here" }), &ctx)

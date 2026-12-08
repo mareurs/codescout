@@ -304,7 +304,9 @@ async fn cross_embed_memory(
     // The key follows the call's `project_id`, not the focus: the file went to the named
     // project's directory, so its point must carry that project's key.
     // docs/issues/archive/2026-10-29-memory-write-with-a-project-id-cross-embeds-under-the-focused-project-not-the-named-one.md
-    let project_id = semantic_project_key_at(input, ctx, pin).await?;
+    let keys = semantic_keys_at(input, ctx, pin).await?;
+    // The anchor search reads the CODE index, where a worktree's files are under main's name.
+    let code_id = keys.main.clone().unwrap_or_else(|| keys.own.clone());
     let (min_sim, top_n, root) = ctx
         .agent
         .with_project_at(pin, |p| {
@@ -344,7 +346,7 @@ async fn cross_embed_memory(
     let anchors = match find_semantic_anchors(
         ctx,
         pin,
-        &project_id,
+        &code_id,
         // Bounded by the same budget the memory's own vector is segmented with; see the doc
         // comment of `find_semantic_anchors`.
         anchor_query_prefix(content, budget_chars),
@@ -364,7 +366,7 @@ async fn cross_embed_memory(
 
     let now = now_epoch_string();
     let memory = crate::retrieval::memory_payload::SemanticMemory {
-        project_id,
+        project_id: keys.own,
         bucket: "structured".into(),
         title: topic.to_string(),
         content: content.to_string(),
@@ -377,27 +379,25 @@ async fn cross_embed_memory(
     Ok(warnings)
 }
 
-/// The key the semantic store files this call's memories under: the call's `project_id`
-/// when it names one, else the focused project's name (the unchanged default).
-async fn semantic_project_key(input: &Value, ctx: &ToolContext) -> anyhow::Result<String> {
-    semantic_project_key_at(input, ctx, ctx.workspace_override.as_deref()).await
+/// The keys the semantic store files this call's memories under: those of the project its
+/// `project_id` names, else of the focused project.
+async fn semantic_keys(
+    input: &Value,
+    ctx: &ToolContext,
+) -> anyhow::Result<crate::memory::checkout::CheckoutKeys> {
+    semantic_keys_at(input, ctx, ctx.workspace_override.as_deref()).await
 }
 
-/// [`semantic_project_key`] resolved against an explicit pin, for a caller that has already
+/// [`semantic_keys`] resolved against an explicit pin, for a caller that has already
 /// pinned its call to one root (see [`call_pin`]).
-async fn semantic_project_key_at(
+async fn semantic_keys_at(
     input: &Value,
     ctx: &ToolContext,
     pin: Option<&Path>,
-) -> anyhow::Result<String> {
-    match input.get("project_id").and_then(Value::as_str) {
-        Some(id) => ctx.agent.semantic_key_for_project(pin, id).await,
-        None => {
-            ctx.agent
-                .with_project_at(pin, |p| Ok(p.config.project.name.clone()))
-                .await
-        }
-    }
+) -> anyhow::Result<crate::memory::checkout::CheckoutKeys> {
+    ctx.agent
+        .checkout_keys(pin, input.get("project_id").and_then(Value::as_str))
+        .await
 }
 
 /// The root a multi-step memory call resolves everything against: its own `workspace=` pin,
@@ -1232,7 +1232,9 @@ impl Tool for Memory {
              ## Linked worktrees\n\
              \n\
              A linked worktree reads the main checkout's topics under its own. A section verb \
-             on a topic only the main checkout holds is refused: a worktree never writes there.\n\
+             on a topic only the main checkout holds is refused: a worktree never writes there. \
+             A `read` with a `query` searches this worktree's memories and the main checkout's; \
+             its own copy of a topic hides main's.\n\
              \n\
              ## Private memories\n\
              \n\
@@ -1577,7 +1579,8 @@ impl Tool for Memory {
                 // The point id is derived from (project_id, "structured", topic),
                 // so we can delete without looking it up first.
                 if !private {
-                    let project_id = semantic_project_key(&input, ctx).await.ok();
+                    // This checkout's own point: a worktree leaves main's in place.
+                    let project_id = semantic_keys(&input, ctx).await.ok().map(|k| k.own);
                     if let Some(project_id) = project_id {
                         let id = crate::retrieval::memory_payload::point_id_for(
                             &project_id,
@@ -1617,7 +1620,7 @@ impl Tool for Memory {
                     .map(|s| s.to_string())
                     .unwrap_or_else(|| "unstructured".to_string());
 
-                let project_id = semantic_project_key(&input, ctx).await?;
+                let keys = semantic_keys(&input, ctx).await?;
 
                 let dense = ctx
                     .agent
@@ -1629,7 +1632,8 @@ impl Tool for Memory {
 
                 let now = now_epoch_string();
                 let memory = crate::retrieval::memory_payload::SemanticMemory {
-                    project_id,
+                    // `CheckoutMemory::remember` sets the key the fact is filed under.
+                    project_id: String::new(),
                     bucket: bucket.clone(),
                     title: title.clone(),
                     content: content.to_string(),
@@ -1639,18 +1643,25 @@ impl Tool for Memory {
                 };
                 let store = ctx
                     .agent
-                    .semantic_memory_store_for(ctx.workspace_override.as_deref())
+                    .checkout_memory(keys, ctx.workspace_override.as_deref())
                     .await?;
-                store.upsert(&memory, &dense).await?;
-
-                Ok(json!("ok"))
+                Ok(match store.remember(memory, &dense).await? {
+                    Some(main) => json!({
+                        "status": "ok",
+                        "note": format!(
+                            "filed in the main checkout's memory (`{main}`), so it stays when \
+                             this worktree is removed"
+                        ),
+                    }),
+                    None => json!("ok"),
+                })
             }
             "recall" => {
                 let query = super::require_str_param(&input, "query")?;
                 let limit = super::optional_u64_param(&input, "limit").unwrap_or(5) as usize;
                 let bucket_filter = input["bucket"].as_str();
 
-                let project_id = semantic_project_key(&input, ctx).await?;
+                let keys = semantic_keys(&input, ctx).await?;
 
                 // Embed via the shared dense-embedder seam so the query vector
                 // lives in the same space as the memories collection's stored
@@ -1666,14 +1677,12 @@ impl Tool for Memory {
 
                 let store = ctx
                     .agent
-                    .semantic_memory_store_for(ctx.workspace_override.as_deref())
+                    .checkout_memory(keys, ctx.workspace_override.as_deref())
                     .await?;
                 // Overfetch limit+1 to detect that more memories match than the
                 // page shows (silent-cap family — see
                 // docs/issues/archive/2026-07-10-silent-cap-missing-overflow-signals-audit.md).
-                let mut hits = store
-                    .search(&project_id, &query_vec, limit + 1, bucket_filter)
-                    .await?;
+                let mut hits = store.search(&query_vec, limit + 1, bucket_filter).await?;
                 let has_more = hits.len() > limit;
                 hits.truncate(limit);
 
@@ -1723,13 +1732,12 @@ impl Tool for Memory {
                     )
                 })?;
 
-                let project_id = semantic_project_key(&input, ctx).await?;
-
+                let keys = semantic_keys(&input, ctx).await?;
                 let store = ctx
                     .agent
-                    .semantic_memory_store_for(ctx.workspace_override.as_deref())
+                    .checkout_memory(keys, ctx.workspace_override.as_deref())
                     .await?;
-                store.delete(&project_id, id).await?;
+                store.forget(id).await?;
 
                 Ok(json!("ok"))
             }

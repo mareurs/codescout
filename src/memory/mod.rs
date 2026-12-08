@@ -5,6 +5,7 @@
 //! e.g. "debugging/async-patterns" → `.codescout/memories/debugging/async-patterns.md`
 
 pub mod anchors;
+pub mod checkout;
 pub mod classify;
 pub mod filter;
 pub mod guarded;
@@ -656,20 +657,16 @@ pub const TOPIC_BUCKET: &str = "structured";
 /// report rather than a destroyed corpus.
 pub async fn verify_memory_coverage(
     topics: &[String],
-    store: &dyn semantic_store::SemanticMemoryStore,
-    project_id: &str,
+    memory: &checkout::CheckoutMemory,
 ) -> Result<MemoryIntegrity> {
     use std::collections::BTreeSet;
 
     let expected: BTreeSet<&str> = topics.iter().map(String::as_str).collect();
-    let hits = store
-        .list(
-            project_id,
-            semantic_store::MemoryFilter {
-                bucket: Some(TOPIC_BUCKET.to_string()),
-                ..Default::default()
-            },
-        )
+    let hits = memory
+        .list(semantic_store::MemoryFilter {
+            bucket: Some(TOPIC_BUCKET.to_string()),
+            ..Default::default()
+        })
         .await?;
     let stored: BTreeSet<&str> = hits.iter().map(|h| h.memory.title.as_str()).collect();
 
@@ -1863,8 +1860,20 @@ mod tests {
     use crate::memory::semantic_store::SemanticMemoryStore;
     use crate::retrieval::memory_payload::SemanticMemory;
 
-    async fn store_with(project: &str, titles: &[&str]) -> InMemorySemanticMemoryStore {
-        let store = InMemorySemanticMemoryStore::default();
+    /// The memory of a checkout whose key is `p`, over `store`.
+    fn view(store: &std::sync::Arc<InMemorySemanticMemoryStore>) -> checkout::CheckoutMemory {
+        let keys = checkout::CheckoutKeys {
+            own: "p".to_string(),
+            main: None,
+        };
+        checkout::CheckoutMemory::new(keys, store.clone(), None)
+    }
+
+    async fn store_with(
+        project: &str,
+        titles: &[&str],
+    ) -> std::sync::Arc<InMemorySemanticMemoryStore> {
+        let store = std::sync::Arc::new(InMemorySemanticMemoryStore::default());
         for t in titles {
             let m = SemanticMemory {
                 project_id: project.to_string(),
@@ -1892,7 +1901,9 @@ mod tests {
         let store = store_with("p", &["shared", "orphaned"]).await;
         let topics = vec!["shared".to_string(), "lost".to_string()];
 
-        let m = verify_memory_coverage(&topics, &store, "p").await.unwrap();
+        let m = verify_memory_coverage(&topics, &view(&store))
+            .await
+            .unwrap();
 
         assert_eq!(m.on_disk, 2);
         assert_eq!(m.in_store, 2);
@@ -1913,7 +1924,9 @@ mod tests {
         let store = store_with("p", &["infra/friction-measurement"]).await;
         let topics = vec!["infra/friction-measurement".to_string()];
 
-        let m = verify_memory_coverage(&topics, &store, "p").await.unwrap();
+        let m = verify_memory_coverage(&topics, &view(&store))
+            .await
+            .unwrap();
 
         assert_eq!(m.missing_count, 0, "nested topic must match: {m:?}");
         assert_eq!(m.orphan_count, 0);
@@ -1928,7 +1941,9 @@ mod tests {
         let store = store_with("other-project", &["gotchas"]).await;
         let topics = vec!["gotchas".to_string()];
 
-        let m = verify_memory_coverage(&topics, &store, "p").await.unwrap();
+        let m = verify_memory_coverage(&topics, &view(&store))
+            .await
+            .unwrap();
 
         assert_eq!(m.in_store, 0, "must not see another project's points");
         assert_eq!(m.missing_count, 1, "so the topic IS missing here: {m:?}");
@@ -1939,7 +1954,9 @@ mod tests {
         let store = store_with("p", &["a", "b"]).await;
         let topics = vec!["a".to_string(), "b".to_string()];
 
-        let m = verify_memory_coverage(&topics, &store, "p").await.unwrap();
+        let m = verify_memory_coverage(&topics, &view(&store))
+            .await
+            .unwrap();
 
         assert_eq!((m.missing_count, m.orphan_count), (0, 0), "{m:?}");
         assert!(m.missing_sample.is_empty() && m.orphan_sample.is_empty());
@@ -1952,7 +1969,9 @@ mod tests {
         let store = store_with("p", &[]).await;
         let topics: Vec<String> = (0..35).map(|i| format!("topic-{i:02}")).collect();
 
-        let m = verify_memory_coverage(&topics, &store, "p").await.unwrap();
+        let m = verify_memory_coverage(&topics, &view(&store))
+            .await
+            .unwrap();
 
         assert_eq!(m.missing_count, 35, "count must be the true total");
         assert_eq!(m.missing_sample.len(), MEMORY_INTEGRITY_SAMPLE);
@@ -1969,7 +1988,7 @@ mod tests {
     /// here: a real `preferences` memory was reported as an orphan.
     #[tokio::test]
     async fn coverage_ignores_points_outside_the_topic_bucket() {
-        let store = InMemorySemanticMemoryStore::default();
+        let store = std::sync::Arc::new(InMemorySemanticMemoryStore::default());
         for (bucket, title) in [
             (TOPIC_BUCKET, "gotchas"),
             ("preferences", "Auto mode kept on"),
@@ -1987,7 +2006,7 @@ mod tests {
             store.upsert(&m, &[0.1, 0.2, 0.3]).await.unwrap();
         }
 
-        let m = verify_memory_coverage(&["gotchas".to_string()], &store, "p")
+        let m = verify_memory_coverage(&["gotchas".to_string()], &view(&store))
             .await
             .unwrap();
 

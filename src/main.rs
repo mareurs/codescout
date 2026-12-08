@@ -600,6 +600,8 @@ async fn run_main() -> Result<()> {
             let project_id = codescout::agent::workspace_member_id(&root)
                 .await
                 .unwrap_or(project_id);
+            // A linked worktree has its own key, the one its memory tool reads.
+            let project_id = codescout::memory::checkout::checkout_keys(&root, project_id).own;
             let store = agent.semantic_memory_store().await?;
 
             // Build the embedder once — re-embedding happens per-row inside

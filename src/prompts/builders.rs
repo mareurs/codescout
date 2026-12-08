@@ -437,25 +437,19 @@ pub(crate) async fn append_preferences_section(
     workspace_override: Option<&Path>,
     draft: &mut String,
 ) {
-    let project_id = match agent
-        .with_project_at(workspace_override, |p| Ok(p.config.project.name.clone()))
-        .await
-    {
-        Ok(id) => id,
-        Err(_) => return,
+    let Ok(keys) = agent.checkout_keys(workspace_override, None).await else {
+        return;
     };
-    let store = match agent.semantic_memory_store_for(workspace_override).await {
-        Ok(s) => s,
-        Err(_) => return,
+    let Ok(memory) = agent.checkout_memory(keys, workspace_override).await else {
+        return;
     };
-    append_preferences_from_store(store.as_ref(), &project_id, draft).await;
+    append_preferences_from_store(&memory, draft).await;
 }
 
 /// The store-reading half of [`append_preferences_section`], split out so a test can hand it a
-/// store and a project id without an `Agent`.
+/// checkout's memory without an `Agent`.
 async fn append_preferences_from_store(
-    store: &dyn crate::memory::semantic_store::SemanticMemoryStore,
-    project_id: &str,
+    memory: &crate::memory::checkout::CheckoutMemory,
     draft: &mut String,
 ) {
     let filter = crate::memory::semantic_store::MemoryFilter {
@@ -464,7 +458,7 @@ async fn append_preferences_from_store(
         limit: Some(10),
         ..Default::default()
     };
-    let hits = match store.list(project_id, filter).await {
+    let hits = match memory.list(filter).await {
         Ok(h) => h,
         Err(_) => return,
     };
@@ -1009,9 +1003,19 @@ mod workspace_toml_read_tests {
 #[cfg(test)]
 mod preferences_tests {
     use super::append_preferences_from_store;
+    use crate::memory::checkout::{CheckoutKeys, CheckoutMemory};
     use crate::memory::semantic_store::test_support::InMemorySemanticMemoryStore;
     use crate::memory::semantic_store::SemanticMemoryStore;
     use crate::retrieval::memory_payload::SemanticMemory;
+
+    /// The memory of a checkout whose key is `key`, over `store`.
+    fn view(key: &str, store: &std::sync::Arc<InMemorySemanticMemoryStore>) -> CheckoutMemory {
+        let keys = CheckoutKeys {
+            own: key.into(),
+            main: None,
+        };
+        CheckoutMemory::new(keys, store.clone(), None)
+    }
 
     fn preference(project: &str, title: &str) -> SemanticMemory {
         SemanticMemory {
@@ -1027,7 +1031,7 @@ mod preferences_tests {
 
     #[tokio::test]
     async fn the_section_lists_only_the_given_projects_preferences() {
-        let store = InMemorySemanticMemoryStore::new();
+        let store = std::sync::Arc::new(InMemorySemanticMemoryStore::new());
         store
             .upsert(&preference("proj-a", "tabs"), &[1.0])
             .await
@@ -1038,7 +1042,7 @@ mod preferences_tests {
             .unwrap();
 
         let mut for_b = String::new();
-        append_preferences_from_store(&store, "proj-b", &mut for_b).await;
+        append_preferences_from_store(&view("proj-b", &store), &mut for_b).await;
         assert!(for_b.contains("## User Preferences"), "{for_b}");
         assert!(for_b.contains("**spaces:**"), "{for_b}");
         assert!(
@@ -1047,7 +1051,7 @@ mod preferences_tests {
         );
 
         let mut for_none = String::new();
-        append_preferences_from_store(&store, "proj-c", &mut for_none).await;
+        append_preferences_from_store(&view("proj-c", &store), &mut for_none).await;
         assert!(
             for_none.is_empty(),
             "no preferences, no section: {for_none}"

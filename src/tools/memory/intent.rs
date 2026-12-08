@@ -60,10 +60,14 @@ async fn read_by_query(input: &Value, ctx: &ToolContext) -> anyhow::Result<Value
     recall["action"] = json!("recall");
     let mut answer = super::Memory.call(recall, ctx).await?;
     if answer["count"] == json!(0) && answer["has_more"] != json!(true) {
-        let project = super::semantic_project_key(input, ctx).await?;
+        let keys = super::semantic_keys(input, ctx).await?;
+        let project = match &keys.main {
+            Some(main) => format!("`{}` or of the main checkout's `{main}`", keys.own),
+            None => format!("`{}`", keys.own),
+        };
         let query = input["query"].as_str().unwrap_or_default();
         answer["note"] = json!(format!(
-            "nothing in the semantic memory store of project `{project}` (its memory topics and \
+            "nothing in the semantic memory store of project {project} (its memory topics and \
              remembered facts) matched `{query}`"
         ));
         answer["hint"] = json!(

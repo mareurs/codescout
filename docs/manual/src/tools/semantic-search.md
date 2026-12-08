@@ -328,8 +328,8 @@ with `codescout index`, whose prune runs against a walk it performed itself.
 `search_by_description` reads there: main's index minus the excluded paths, plus the
 delta. `project_id` is then the delta id and `main_project_id` names main's.
 `worktree_state_warning` appears when the delta holds chunks but no dirty paths are
-recorded. The `memories` block still uses the worktree's own project name, which is
-the key `recall` reads there.
+recorded. The `memories` block counts what memory search reads there: the topics and
+points of both checkouts (see [Linked worktrees](memory.md#linked-worktrees)).
 
 **Example:**
 
