@@ -216,34 +216,25 @@ fn stat_markdown(root: &Path, dir: &str, out: &mut Vec<(String, u128, u64)>) {
     }
 }
 
-/// Load every box folder and index its live entries by the files they anchor.
+/// Load every box folder and index its live entries by the files they anchor. The folders load
+/// on one thread each, so a cold build costs the slowest folder, not their sum; the results merge
+/// in the order of `boxes`.
 fn build(root: &Path, boxes: &[String]) -> Index {
+    let loaded: Vec<Vec<(String, AnchoredEntry)>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = boxes
+            .iter()
+            .map(|dir| scope.spawn(move || load_box(root, dir)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or_default())
+            .collect()
+    });
     let mut index = Index::new();
-    for dir in boxes {
-        let loaded = match load_collection_dir_lenient(root, dir) {
-            Ok(loaded) => loaded,
-            Err(e) => {
-                tracing::debug!(dir, error = %e, "anchored_at: box skipped");
-                continue;
-            }
-        };
-        if !loaded.unread.is_empty() {
-            let files: Vec<&str> = loaded.unread.iter().map(|u| u.rel_path.as_str()).collect();
-            tracing::debug!(dir, ?files, "anchored_at: entry files unread");
-        }
-        for row in rows(&loaded).into_iter().filter(|r| r.live) {
-            let entry = AnchoredEntry {
-                box_key: loaded.address.to_string(),
-                key: row.node.key.as_str().to_string(),
-                title: row.node.meta.title.clone(),
-                doc: None,
-            };
-            for anchor in &row.node.meta.anchors {
-                let at = index.entry(anchor.target.path().to_string()).or_default();
-                if !at.contains(&entry) {
-                    at.push(entry.clone());
-                }
-            }
+    for (target, entry) in loaded.into_iter().flatten() {
+        let at = index.entry(target).or_default();
+        if !at.contains(&entry) {
+            at.push(entry);
         }
     }
     build_documents(root, &mut index);
@@ -258,6 +249,35 @@ fn build(root: &Path, boxes: &[String]) -> Index {
         });
     }
     index
+}
+
+/// The live entries of one box folder, each with the path it anchors; empty when the folder
+/// cannot be loaded.
+fn load_box(root: &Path, dir: &str) -> Vec<(String, AnchoredEntry)> {
+    let loaded = match load_collection_dir_lenient(root, dir) {
+        Ok(loaded) => loaded,
+        Err(e) => {
+            tracing::debug!(dir, error = %e, "anchored_at: box skipped");
+            return Vec::new();
+        }
+    };
+    if !loaded.unread.is_empty() {
+        let files: Vec<&str> = loaded.unread.iter().map(|u| u.rel_path.as_str()).collect();
+        tracing::debug!(dir, ?files, "anchored_at: entry files unread");
+    }
+    let mut out = Vec::new();
+    for row in rows(&loaded).into_iter().filter(|r| r.live) {
+        let entry = AnchoredEntry {
+            box_key: loaded.address.to_string(),
+            key: row.node.key.as_str().to_string(),
+            title: row.node.meta.title.clone(),
+            doc: None,
+        };
+        for anchor in &row.node.meta.anchors {
+            out.push((anchor.target.path().to_string(), entry.clone()));
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -431,6 +451,51 @@ mod tests {
             anchored_at(t.path(), "src/a.rs"),
             [found("notes/notes", "good")]
         );
+    }
+
+    #[test]
+    fn the_index_is_the_same_whatever_order_the_boxes_load_in() {
+        let t = tempfile::tempdir().unwrap();
+        write_box(t.path(), "ledgers", "a");
+        write_box(t.path(), "streams", "b");
+        write_box(t.path(), "ledgers", "c");
+        write(
+            t.path(),
+            "docs/boxes/a/a/e2.md",
+            &entry_text("open", &["x.md", "only-a.md"]),
+        );
+        write(
+            t.path(),
+            "docs/boxes/a/a/e1.md",
+            &entry_text("open", &["x.md"]),
+        );
+        write(
+            t.path(),
+            "docs/boxes/b/b/e1.md",
+            &entry_text("open", &["x.md"]),
+        );
+        write(
+            t.path(),
+            "docs/boxes/c/c/e0.md",
+            &entry_text("open", &["x.md", "only-c.md"]),
+        );
+        let forward = box_dirs(t.path());
+        assert_eq!(forward.len(), 3);
+        let mut reversed = forward.clone();
+        reversed.reverse();
+        let (one, two) = (build(t.path(), &forward), build(t.path(), &reversed));
+        assert_eq!(one, two);
+        assert_eq!(
+            one["x.md"],
+            [
+                found("a/a", "e1"),
+                found("a/a", "e2"),
+                found("b/b", "e1"),
+                found("c/c", "e0"),
+            ]
+        );
+        assert_eq!(one["only-a.md"], [found("a/a", "e2")]);
+        assert_eq!(one["only-c.md"], [found("c/c", "e0")]);
     }
 
     const SPEC: &str = "docs/superpowers/specs/s.md";
