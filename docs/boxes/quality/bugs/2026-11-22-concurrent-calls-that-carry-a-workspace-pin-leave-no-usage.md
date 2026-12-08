@@ -7,6 +7,8 @@ entry_kind: bug
 log:
 - '2026-11-22 investigating created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 - '2026-11-29 edited:unverified codescout:anonymous'
+- '2026-12-08 edited:severity codescout:7e1e8036-5985-4b9b-8ddd-1812f9cf971c'
+severity: high
 status_since: 2026-11-22
 unverified: Which production writer holds the SQLite lock during dropped rows, and how often calls still exhaust both attempts after the recorder fix is deployed.
 ---

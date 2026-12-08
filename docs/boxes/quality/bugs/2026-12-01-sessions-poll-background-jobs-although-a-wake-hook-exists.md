@@ -6,6 +6,8 @@ created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 investigating created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
+- '2026-12-08 edited:severity codescout:7e1e8036-5985-4b9b-8ddd-1812f9cf971c'
+severity: low
 status_since: 2026-12-01
 unverified: The effect of the new hint, bootstrap bullet and subagent rule on polling is not measured. Re-run the mining from memory research/wake-hook-promotion-20261110 on or after 2026-11-17.
 ---

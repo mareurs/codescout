@@ -7,6 +7,8 @@ entry_kind: bug
 last_observed: 2026-09-23
 log:
 - '2026-11-22 zombie created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-12-08 edited:severity codescout:7e1e8036-5985-4b9b-8ddd-1812f9cf971c'
+severity: low
 status_since: 2026-11-22
 unverified: root cause not established -- could not reproduce; original incident not independently corroborated beyond the reporting session's own transcript
 ---
