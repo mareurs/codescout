@@ -243,6 +243,9 @@ impl Tool for EditCode {
     }
 
     async fn call(&self, input: Value, ctx: &ToolContext) -> anyhow::Result<Value> {
+        // A replay (`path` is an `@ack_*` handle) swaps in the stored input, so it runs before
+        // any parameter check.
+        let input = crate::tools::maybe_replay_ack(ctx, input, "edit_code").await?;
         // `name_path` is an accepted alias, primarily via `Tool::param_aliases()`
         // below (`("name_path", "symbol")`), which `call_content` rewrites before
         // `call()` runs. This `require_str_param_or_hint` fallback is a SECOND,
@@ -290,7 +293,12 @@ impl Tool for EditCode {
                 ));
                 Ok(result)
             }
-            "remove" => self.do_remove(ctx, name_path, rel_path, at_line).await,
+            "remove" => {
+                if let Some(pending) = pending_out_of_root(ctx, &input, rel_path).await? {
+                    return Ok(pending);
+                }
+                self.do_remove(ctx, name_path, rel_path, at_line).await
+            }
             "replace" => {
                 let Some(body) = body_param(&input) else {
                     // Message text held stable — usage.db classifies error families by
@@ -330,6 +338,9 @@ impl Tool for EditCode {
                     }
                 };
                 let reindent = reindent_param(&input)?;
+                if let Some(pending) = pending_out_of_root(ctx, &input, rel_path).await? {
+                    return Ok(pending);
+                }
                 // The callers text for `replace` is `advice`, set by `do_replace` only when
                 // it is warranted; `hint` is left to the unverified-edit warning.
                 self.do_replace(
@@ -354,12 +365,51 @@ impl Tool for EditCode {
                 };
                 let position = input["position"].as_str().unwrap_or("after");
                 let reindent = reindent_param(&input)?;
+                if let Some(pending) = pending_out_of_root(ctx, &input, rel_path).await? {
+                    return Ok(pending);
+                }
                 self.do_insert(ctx, name_path, rel_path, body, position, at_line, reindent)
                     .await
             }
             _ => Err(RecoverableError::new(format!("unknown action '{action}'")).into()),
         }
     }
+}
+
+/// The `pending_ack` envelope for a write outside the project root, or `None` when the path may
+/// be written now. Nothing is written; replaying the handle in `path` approves the directory and
+/// performs the edit, as for `edit_file` and `create_file`.
+async fn pending_out_of_root(
+    ctx: &ToolContext,
+    input: &Value,
+    rel_path: &str,
+) -> anyhow::Result<Option<Value>> {
+    match crate::tools::resolve_write_or_capture(ctx, "edit_code", input, rel_path).await? {
+        crate::tools::WriteOutcome::Write(_) => Ok(None),
+        crate::tools::WriteOutcome::Pending(envelope) => Ok(Some(envelope)),
+    }
+}
+
+/// `rename` mints no handle: it refuses a file outside the project root with the reason that is
+/// true of it, instead of the generic write refusal that points at a handle.
+fn refuse_rename_outside_root(
+    raw: &str,
+    root: &std::path::Path,
+    security: &crate::util::path_security::PathSecurityConfig,
+    session_roots: &[std::path::PathBuf],
+) -> anyhow::Result<()> {
+    use crate::util::path_security::{classify_write_path, WritePathDecision};
+    if matches!(
+        classify_write_path(raw, root, security, session_roots),
+        WritePathDecision::OutsideRoot { .. }
+    ) {
+        return Err(RecoverableError::with_hint(
+            format!("rename refused: '{raw}' is outside the project root"),
+            "rename works on files inside the project root only.",
+        )
+        .into());
+    }
+    Ok(())
 }
 
 /// The `hint` a successful `rename` or `replace` carries: the `references(...)` call that checks
@@ -825,6 +875,21 @@ impl EditCode {
         rel_path: &str,
         new_name: &str,
     ) -> anyhow::Result<Value> {
+        {
+            let root = ctx
+                .agent
+                .require_project_root_for(ctx.workspace_override.as_deref())
+                .await?;
+            let security = ctx
+                .agent
+                .security_config_for(ctx.workspace_override.as_deref())
+                .await;
+            let session_roots = ctx
+                .agent
+                .session_write_roots_snapshot_for(ctx.workspace_override.as_deref())
+                .await;
+            refuse_rename_outside_root(rel_path, &root, &security, &session_roots)?;
+        }
         let full_path =
             resolve_write_path_for(&ctx.agent, ctx.workspace_override.as_deref(), rel_path).await?;
         guard_not_markdown(&full_path)?;
@@ -878,6 +943,7 @@ impl EditCode {
             let path_str = path
                 .to_str()
                 .ok_or_else(|| anyhow::anyhow!("non-UTF8 path from LSP: {:?}", path))?;
+            refuse_rename_outside_root(path_str, &root, &security, &session_roots)?;
             crate::util::path_security::validate_write_path(
                 path_str,
                 &root,

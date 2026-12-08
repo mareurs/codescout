@@ -13400,3 +13400,107 @@ async fn a_zero_under_a_path_points_nowhere_when_the_name_exists_nowhere() {
         "a trustworthy zero stays bare"
     );
 }
+
+/// A context over a project root whose language server knows `Point/a` in `file`, a file
+/// OUTSIDE the project root.
+async fn outside_root_ctx(dir: &tempfile::TempDir, file: &std::path::Path) -> ToolContext {
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
+
+    let method = SymbolInfo {
+        name: "a".to_string(),
+        name_path: "Point/a".to_string(),
+        kind: SymbolKind::Method,
+        file: file.to_path_buf(),
+        start_line: 2,
+        end_line: 4,
+        start_col: 7,
+        children: vec![],
+        range_start_line: None,
+        detail: None,
+    };
+    let lsp = MockLspProvider::with_client(MockLspClient::new().with_symbols(file, vec![method]));
+    let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
+    ToolContext {
+        agent,
+        lsp,
+        output_buffer: buf(),
+        progress: None,
+        peer: None,
+        section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
+            crate::tools::section_coverage::SectionCoverage::new(),
+        )),
+        guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
+        workspace_override: None,
+    }
+}
+
+#[tokio::test]
+async fn edit_code_outside_the_root_returns_an_ack_handle_and_the_replay_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    // `/var/tmp` is outside the project root and outside the system temp dir the write
+    // allowlist names, so it is "outside" in every environment.
+    let outside = tempfile::tempdir_in("/var/tmp").unwrap();
+    let original =
+        "struct Point { x: f64, y: f64 }\nimpl Point {\n    fn a(&self) -> f64 {\n        1.0\n    }\n}\n";
+    let file = std::fs::canonicalize(outside.path()).unwrap().join("p.rs");
+    std::fs::write(&file, original).unwrap();
+    let ctx = outside_root_ctx(&dir, &file).await;
+
+    let first = EditCode
+        .call(
+            json!({
+                "action": "replace", "symbol": "Point/a",
+                "path": file.to_str().unwrap(),
+                "body": "fn a(&self) -> f64 {\n    42.0\n}",
+            }),
+            &ctx,
+        )
+        .await
+        .expect("an out-of-root write answers with a handle, not an error");
+    let handle = first["pending_ack"].as_str().expect("pending_ack handle");
+    assert!(handle.starts_with("@ack_"), "{first}");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        original,
+        "nothing is written before the replay"
+    );
+
+    EditCode
+        .call(json!({ "path": handle }), &ctx)
+        .await
+        .expect("the replay performs the edit");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("42.0"));
+}
+
+#[tokio::test]
+async fn edit_code_rename_outside_the_root_refuses_without_naming_approve_write() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    // `/var/tmp` is outside the project root and outside the system temp dir the write
+    // allowlist names, so it is "outside" in every environment.
+    let outside = tempfile::tempdir_in("/var/tmp").unwrap();
+    let file = std::fs::canonicalize(outside.path()).unwrap().join("p.rs");
+    std::fs::write(
+        &file,
+        "struct Point;\nimpl Point {\n    fn a(&self) {}\n}\n",
+    )
+    .unwrap();
+    let ctx = outside_root_ctx(&dir, &file).await;
+
+    let err = EditCode
+        .call(
+            json!({
+                "action": "rename", "symbol": "Point/a",
+                "path": file.to_str().unwrap(), "new_name": "b",
+            }),
+            &ctx,
+        )
+        .await
+        .expect_err("rename works inside the project root only");
+    let text = format!("{err:#}");
+    assert!(!text.contains("approve_write"), "{text}");
+    assert!(!text.contains("@ack_"), "rename mints no handle: {text}");
+    assert!(text.contains("project root"), "{text}");
+}

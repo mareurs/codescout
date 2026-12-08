@@ -981,16 +981,11 @@ fn validate_write_path_in(
             if let Some(denial) = too_broad_directory_denial_in(raw, dir, &env.homes) {
                 bail!("{denial}");
             }
-            // The directory is text a caller pastes into the call, so it is a JSON string
-            // literal: a `"` or `\` in a directory name (or a Windows separator) would otherwise
-            // end the literal early or start an escape.
-            let dir_literal = crate::util::text::json_quote(&dir.display().to_string());
             bail!(
                 "write denied: '{}' is outside the project root. \
-                 Call approve_write(path={}) first to grant write access for this \
-                 session.",
-                raw,
-                dir_literal
+                 edit_file, create_file and edit_code answer such a write with an @ack_* \
+                 handle; re-run the call with that handle as path.",
+                raw
             )
         }
         WritePathDecision::Denied(msg) => bail!("{msg}"),
@@ -6727,10 +6722,10 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
-    fn validate_write_path_outside_root_mentions_approve_write() {
+    fn validate_write_path_outside_root_names_the_ack_handle() {
         let dir = tempdir().unwrap();
         // Use /var — outside both the project root and /tmp, so the boundary check
-        // fires and the error message must mention approve_write.
+        // fires and the error message must name the @ack_* handle.
         let target = "/var/outside_ce_test_approve_write_hint.rs";
         let result = validate_write_path(
             target,
@@ -6740,8 +6735,8 @@ mod tests {
         );
         let err = result.unwrap_err().to_string();
         assert!(
-            err.contains("approve_write"),
-            "error should mention approve_write: {err}"
+            err.contains("@ack_"),
+            "error should name the @ack_* handle: {err}"
         );
     }
 
@@ -9583,15 +9578,12 @@ EOF"#;
         );
         assert!(msg.contains("which contains the home directory"), "{msg}");
 
-        // A file in a subdirectory of the home: approvable, so the callable form is named.
+        // A file in a subdirectory of the home: approvable, so the handle is named.
         let target = home.join("projects/x.txt");
         let msg = denial(&target);
         assert!(
-            msg.contains(&format!(
-                "approve_write(path={})",
-                crate::util::text::json_quote(&home.join("projects").display().to_string())
-            )),
-            "an approvable directory must still be named: {msg}"
+            msg.contains("@ack_"),
+            "an approvable directory must still name the handle: {msg}"
         );
     }
 
@@ -9625,86 +9617,30 @@ EOF"#;
         );
     }
 
-    /// A write denial must hand back a corrective action the reader can *execute*, not
-    /// merely the name of a tool.
-    ///
-    /// The message used to read `Call approve_write('<dir>')`, which fails twice over: the
-    /// directory is a literal placeholder, and `approve_write` has no positional form — it
-    /// takes a named `path`. An agent following it verbatim earned a second error, which
-    /// is the mechanism behind the measured behaviour: 26% of write denials are followed
-    /// by retrying the same denied write, the highest immediate-repeat rate in the corpus,
-    /// against 3% for `il3_pipe_to_trimmer` whose message carries a concrete action.
+    /// A write denial must hand back a corrective action the reader can *execute*: the
+    /// `@ack_*` handle that `edit_file`, `create_file` and `edit_code` mint for the same write.
     ///
     /// See `docs/issues/archive/2026-08-15-write-scope-denial-does-not-name-approve-write.md`.
     #[test]
     #[serial_test::serial]
-    fn write_denial_names_an_approve_write_call_that_can_be_run_verbatim() {
+    fn write_denial_names_the_ack_handle_the_write_tools_mint() {
         let tmp = tempfile::tempdir().unwrap();
         let cfg = PathSecurityConfig::default();
         let err = validate_write_path("/var/ce_denial_msg/x.rs", tmp.path(), &cfg, &[])
             .expect_err("a path outside the project root must be denied");
         let msg = err.to_string();
 
-        // Keeps `usage::db::normalize_err_family` classifying this as write_scope_denied —
-        // the family the 26% was measured over.
+        // Keeps `usage::db::normalize_err_family` classifying this as write_scope_denied.
         assert!(msg.contains("write denied"), "{msg}");
-
-        // The actual directory, not a placeholder. This is the whole fix.
+        assert!(msg.contains("'/var/ce_denial_msg/x.rs'"), "{msg}");
         assert!(
-            msg.contains("/var/ce_denial_msg"),
-            "the denial must name the directory to approve, which OutsideRoot already \
-             carries: {msg}"
+            msg.contains("@ack_*") && msg.contains("as path"),
+            "the denial must say what to do with the handle: {msg}"
         );
         assert!(
-            !msg.contains("<dir>"),
-            "a placeholder is not a corrective action: {msg}"
+            !msg.contains("approve_write"),
+            "approve_write is not a tool the reader has: {msg}"
         );
-
-        // The named-parameter form, because the positional one does not exist.
-        assert!(
-            msg.contains("approve_write(path="),
-            "approve_write takes a named `path`; a positional call shape sends the reader \
-             into a second error: {msg}"
-        );
-    }
-
-    /// The directory the denial tells the caller to approve is written into `approve_write(path=…)`,
-    /// a call the caller copies and runs. A `"` or `\` in a directory's name written between two
-    /// raw quotes ends the literal early or starts an escape, so the call stops being the one it
-    /// claims to be: the message must read back, with a real JSON parser, to the directory.
-    ///
-    /// Unix-only: the names hold `"` and `\`, which NTFS forbids. The directory need not exist, so
-    /// the test builds no file.
-    #[cfg(unix)]
-    #[test]
-    #[serial_test::serial]
-    fn the_approve_write_call_of_a_denial_reads_back_to_the_directory() {
-        let tmp = tempfile::tempdir().unwrap();
-        let cfg = PathSecurityConfig::default();
-        for dir_name in [
-            "sp ace",
-            "q\"uote",
-            "back\\slash",
-            "it's",
-            "tab\there",
-            "a\"b\\c 'd' $e ü",
-            "e\\\"\\\\\"",
-        ] {
-            let raw = format!("/var/ce_denial_route/{dir_name}/x.rs");
-            let msg = validate_write_path(&raw, tmp.path(), &cfg, &[])
-                .expect_err("a path outside the project root must be denied")
-                .to_string();
-
-            let (dir, rest) = crate::util::text::json_string_after(&msg, "approve_write(path=");
-            assert!(
-                dir.ends_with(&format!("/ce_denial_route/{dir_name}")),
-                "{dir_name:?}: the call names {dir:?}, not the directory: {msg}"
-            );
-            assert!(
-                rest.starts_with(") first to grant write access"),
-                "{dir_name:?}: {msg}"
-            );
-        }
     }
 
     /// The hard denials share the `write_scope_denied` family with the approvable case, so
@@ -9795,7 +9731,7 @@ EOF"#;
             .unwrap_err()
             .to_string();
         assert!(err.contains("is outside the project root"), "got: {err}");
-        assert!(err.contains("Call approve_write"), "got: {err}");
+        assert!(err.contains("@ack_"), "got: {err}");
     }
 
     // ── Commit-message backtick gate ─────────────────────────────────────
