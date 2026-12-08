@@ -1462,8 +1462,8 @@ impl Agent {
     /// there is no consent: the default project's own read-only state binds its callers.
     /// A project that disables writes in its own `project.toml` is not lifted either.
     ///
-    /// Both places that decide a write — the server's access gate and the `@ack_*` replay —
-    /// use this, so the two cannot disagree about what a pin means.
+    /// The server's access gate is the one place that decides a write, and it uses this, so a
+    /// pin means the same for every write tool.
     /// docs/issues/archive/2026-09-28-a-pinned-write-lifts-a-read-only-activation-for-every-caller.md
     pub async fn security_config_for_write(
         &self,

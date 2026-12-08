@@ -6731,8 +6731,8 @@ mod tests {
         );
         let err = result.unwrap_err().to_string();
         assert!(
-            err.contains("@ack_"),
-            "error should name the @ack_* handle: {err}"
+            err.contains("re-run the call with that handle"),
+            "error should say to replay the @ack_* handle: {err}"
         );
     }
 
@@ -9578,7 +9578,7 @@ EOF"#;
         let target = home.join("projects/x.txt");
         let msg = denial(&target);
         assert!(
-            msg.contains("@ack_"),
+            msg.contains("re-run the call with that handle"),
             "an approvable directory must still name the handle: {msg}"
         );
     }

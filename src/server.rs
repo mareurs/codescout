@@ -11962,17 +11962,20 @@ mod tests {
         result_text(&replayed)
     }
 
-    /// The other enforcement site. The `@ack_*` replay reads `security_config_for_write`
-    /// itself, separately from the server's gate, so a fix that scoped consent only in the
-    /// gate would leave a pinned replay refused under a read-only guard — or, done the other
-    /// way, would lift it. It must behave exactly like any other pinned write: succeed for
-    /// that call, lift nothing.
+    /// The `@ack_*` replay is a write call like any other, so the server's gate
+    /// (`check_tool_access`, the one place that decides a write) judges it. A pinned replay
+    /// must behave exactly like any other pinned write: succeed for that call, lift nothing.
+    /// It is kept next to the pinned `memory` write above because the replay is the one write
+    /// whose `path` is a handle rather than a file, so a gate that read `path` could misjudge it.
+    #[cfg(unix)]
     #[tokio::test]
     #[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
     async fn a_pinned_ack_replay_under_read_only_lifts_nothing_for_unpinned_callers() {
         let (_home, server) = make_server().await;
         let browsed = tempdir().unwrap();
-        let outside = tempdir().unwrap();
+        // Outside the system temp dir, which is always a write root: a directory under it needs
+        // no approval and would mint no handle.
+        let outside = tempfile::tempdir_in("/var/tmp").unwrap();
         std::fs::create_dir_all(browsed.path().join(".codescout")).unwrap();
         let root = std::fs::canonicalize(browsed.path()).unwrap();
         let outside_dir = std::fs::canonicalize(outside.path()).unwrap();
@@ -12001,6 +12004,10 @@ mod tests {
             "a pinned replay is a pinned write and must succeed for that call; got: \
              {replay_text}"
         );
+        assert!(
+            outside_dir.join("approved.txt").exists(),
+            "the pinned replay must have written the file; got: {replay_text}"
+        );
 
         let after = dispatch_tool(
             &server,
@@ -12027,12 +12034,15 @@ mod tests {
     /// needs no approval, so an in-root write would be refused (or allowed) for reasons that
     /// have nothing to do with the approved-roots list, and the test could not tell the
     /// difference.
+    #[cfg(unix)]
     #[tokio::test]
     #[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
     async fn an_approved_root_cannot_widen_a_write_past_a_read_only_guard() {
         let (_home, server) = make_server().await;
         let browsed = tempdir().unwrap();
-        let outside = tempdir().unwrap();
+        // Outside the system temp dir, which is always a write root: a directory under it needs
+        // no approval and would mint no handle.
+        let outside = tempfile::tempdir_in("/var/tmp").unwrap();
         std::fs::create_dir_all(browsed.path().join(".codescout")).unwrap();
         let root = std::fs::canonicalize(browsed.path()).unwrap();
         let outside_dir = std::fs::canonicalize(outside.path()).unwrap();
@@ -12053,9 +12063,9 @@ mod tests {
 
         let replay_text = pinned_ack_replay(&server, &pin, &outside_dir).await;
         assert!(
-            !replay_text.contains("File writes are disabled"),
-            "precondition: the pinned approval must have been RECORDED, or the assertion below \
-             proves nothing about the roots list; got: {replay_text}"
+            outside_dir.join("approved.txt").exists(),
+            "precondition: the pinned replay must have written and so recorded the approval, or \
+             the assertion below proves nothing about the roots list; got: {replay_text}"
         );
 
         let target = outside_dir.join("widened.txt");
