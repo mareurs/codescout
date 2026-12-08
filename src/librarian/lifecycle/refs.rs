@@ -83,7 +83,30 @@ pub struct Evaluated {
     pub understood: Vec<String>,
 }
 
-/// Judge the `ref` fields of `schema` that `fields` holds. Every other field, and a `ref` value of
+/// The declared value an enum field's `value` means when it is not one: the same value in another
+/// case, or the one declared value that starts `value` or that `value` starts (`medium` for `med`).
+/// `None` when `value` is declared, or when no declared value, or more than one, fits.
+fn enum_meant<'a>(declared: &'a [String], value: &str) -> Option<&'a str> {
+    if declared.iter().any(|d| d == value) {
+        return None;
+    }
+    let lower = value.trim().to_lowercase();
+    if lower.is_empty() {
+        return None;
+    }
+    let mut fits = declared.iter().filter(|d| {
+        let d = d.to_lowercase();
+        d == lower || d.starts_with(&lower) || lower.starts_with(&d)
+    });
+    match (fits.next(), fits.next()) {
+        (Some(only), None) => Some(only.as_str()),
+        _ => None,
+    }
+}
+
+/// Judge the `ref` fields of `schema` that `fields` holds. An enum value that is not declared but
+/// means one ([`enum_meant`]) is replaced by it and named in `understood`; any other enum value
+/// stays for the field-type check to refuse. Every other field, and a `ref` value of
 /// the wrong shape (left to the field-type check), passes through untouched. A `[[key]]` wrapper
 /// is stripped and named in `understood`; a fragment stays in the key and so names no entry. Each
 /// target collection is loaded once per `targets`, and only when a value names it. A name in the
@@ -98,6 +121,15 @@ pub fn evaluate(
     let mut understood = Vec::new();
     let mut problems = Vec::new();
     for (field, ty) in &schema.fields {
+        if let FieldType::Enum(declared) = ty {
+            if let Some(Value::String(value)) = fields.get(field) {
+                if let Some(meant) = enum_meant(declared, value) {
+                    understood.push(format!("{field}: {value} read as {meant}"));
+                    out.insert(field.clone(), Value::String(meant.to_string()));
+                }
+            }
+            continue;
+        }
         let FieldType::Ref { to, status, many } = ty else {
             continue;
         };
@@ -343,6 +375,33 @@ mod tests {
     /// [`schema_problems`] with a fresh [`Targets`].
     fn readme_problems(root: &Path, schema: &CollectionSchema) -> Vec<RefProblem> {
         schema_problems(root, schema, &mut Targets::new())
+    }
+
+    #[test]
+    fn an_enum_value_that_means_a_declared_one_is_read_as_it_and_said() {
+        let t = repo();
+        let s = schema("  severity: {type: enum, values: [high, med, low]}\n");
+        for (given, meant) in [
+            ("medium", "med"),
+            ("Medium", "med"),
+            ("HIGH", "high"),
+            ("hi", "high"),
+        ] {
+            let e = eval(t.path(), &s, &one("severity", json!(given))).unwrap();
+            assert_eq!(e.fields["severity"], json!(meant), "{given}");
+            assert_eq!(e.understood, [format!("severity: {given} read as {meant}")]);
+        }
+        // A declared value, a value that fits none and a value that fits two stay as given.
+        let two = schema("  size: {type: enum, values: [small, smaller]}\n");
+        for (s, field, given) in [
+            (&s, "severity", "med"),
+            (&s, "severity", "urgent"),
+            (&two, "size", "sma"),
+        ] {
+            let e = eval(t.path(), s, &one(field, json!(given))).unwrap();
+            assert_eq!(e.fields[field], json!(given), "{given}");
+            assert!(e.understood.is_empty(), "{given}");
+        }
     }
 
     #[test]
