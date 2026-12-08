@@ -101,8 +101,27 @@ pub(crate) async fn sync_once(
     force: bool,
     ignore_patterns: Vec<String>,
 ) -> anyhow::Result<(crate::retrieval::sync::SyncReport, String)> {
+    sync_once_on(
+        root,
+        project_id,
+        force,
+        ignore_patterns,
+        crate::retrieval::code_store::VectorBackend::resolve(),
+    )
+    .await
+}
+
+/// [`sync_once`] on a backend the caller names instead of the one the environment selects.
+pub(crate) async fn sync_once_on(
+    root: PathBuf,
+    project_id: String,
+    force: bool,
+    ignore_patterns: Vec<String>,
+    backend: crate::retrieval::code_store::VectorBackend,
+) -> anyhow::Result<(crate::retrieval::sync::SyncReport, String)> {
     tracing::info!("constructing RetrievalClient::from_env");
-    let client = crate::retrieval::client::RetrievalClient::from_env(Some(&root)).await?;
+    let client =
+        crate::retrieval::client::RetrievalClient::from_env_on(Some(&root), backend).await?;
 
     // A linked worktree gets its own delta sync: reuse main's vectors
     // for byte-identical files, embed only what differs under

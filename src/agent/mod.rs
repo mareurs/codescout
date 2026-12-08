@@ -7,7 +7,7 @@ mod declared_member_tests;
 #[cfg(test)]
 mod existing_root_tests;
 mod principal_roots;
-mod project_sync;
+pub(crate) mod project_sync;
 mod write_guard;
 pub(crate) use project_sync::{BeginRefusal, ProjectSyncJob};
 #[allow(unused_imports)]

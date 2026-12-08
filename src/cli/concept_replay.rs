@@ -11,7 +11,6 @@
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use clap::Args;
@@ -140,19 +139,7 @@ pub async fn run(args: ConceptReplayArgs) -> Result<()> {
     };
     let root = std::fs::canonicalize(&root)
         .with_context(|| format!("project directory {}", root.display()))?;
-    let agent = crate::agent::Agent::new(Some(root.clone())).await?;
-    let ctx = crate::tools::ToolContext {
-        agent,
-        lsp: crate::lsp::LspManager::new_arc(),
-        output_buffer: Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
-        progress: None,
-        peer: None,
-        section_coverage: Arc::new(std::sync::Mutex::new(
-            crate::tools::section_coverage::SectionCoverage::new(),
-        )),
-        guide_hints_emitted: Arc::new(parking_lot::Mutex::new(Default::default())),
-        workspace_override: None,
-    };
+    let ctx = crate::cli::tool_ctx::server_tool_ctx(&root).await?;
     let _ = crate::concept_search::warm_up(&ctx).await;
     let mut stdin = std::io::stdin().lock();
     let mut buf = Vec::new();

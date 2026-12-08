@@ -8,7 +8,7 @@ mod score;
 mod search_error;
 mod semantic_search;
 
-pub use index::{Index, IndexProject, IndexStatus};
+pub use index::{Index, IndexProject, IndexStatus, IndexVerify};
 pub use semantic_search::SemanticSearch;
 
 #[cfg(test)]

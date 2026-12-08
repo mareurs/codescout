@@ -27,16 +27,86 @@ pub async fn index_project_on(
     let project_id = crate::agent::workspace_member_id(root)
         .await
         .unwrap_or(project_id);
-    let client =
-        crate::retrieval::client::RetrievalClient::from_env_on(Some(root), backend).await?;
-    let opts = crate::retrieval::sync::SyncOpts {
-        force_reindex: force,
-        record_index_state: true,
-        ignore_patterns: crate::config::project::ProjectConfig::load_or_default(root)
-            .map(|c| c.ignored_paths.patterns)
-            .unwrap_or_default(),
-        ..Default::default()
-    };
-    let report = client.sync_project(&project_id, root, opts).await?;
-    Ok(format!("{report}"))
+    let ignore_patterns = crate::config::project::ProjectConfig::load_or_default(root)
+        .map(|c| c.ignored_paths.patterns)
+        .unwrap_or_default();
+    // The same sync the server runs: a linked worktree builds its delta index.
+    let (report, suffix) = crate::agent::project_sync::sync_once_on(
+        root.to_path_buf(),
+        project_id,
+        force,
+        ignore_patterns,
+        backend,
+    )
+    .await?;
+    Ok(format!("{report}{suffix}"))
+}
+
+/// The JSON `index(action='status')` answers for the project at `root`.
+pub async fn index_status(root: &Path) -> anyhow::Result<String> {
+    run_tool(&crate::tools::semantic::IndexStatus, root).await
+}
+
+/// The JSON `index(action='verify')` answers for the project at `root`.
+pub async fn index_verify(root: &Path) -> anyhow::Result<String> {
+    run_tool(&crate::tools::semantic::IndexVerify, root).await
+}
+
+async fn run_tool<T: crate::tools::Tool>(tool: &T, root: &Path) -> anyhow::Result<String> {
+    let ctx = crate::cli::tool_ctx::server_tool_ctx(root).await?;
+    let out = tool.call(serde_json::json!({}), &ctx).await?;
+    Ok(serde_json::to_string_pretty(&out)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::retrieval::code_store::VectorBackend;
+
+    /// `project.toml` for a fixture root. The `[embeddings]` url is never answered: the
+    /// embedder is built lazily, so a build that embeds fails and one that does not succeeds.
+    /// No ambient env decides which embedder runs (docs/conventions/test-env-isolation.md).
+    fn project_toml(name: &str) -> String {
+        format!(
+            "[project]\nname = \"{name}\"\nlanguages = [\"rust\"]\n\n\
+             [embeddings]\nmodel = \"fixture-model\"\nurl = \"http://127.0.0.1:9/v1\"\n"
+        )
+    }
+
+    /// `<tmp>/proj` (main) and `<tmp>/wt` (a linked worktree of it holding `src/a.rs`).
+    fn linked_worktree() -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("proj");
+        let wt = dir.path().join("wt");
+        let meta = main.join(".git").join("worktrees").join("wtname");
+        std::fs::create_dir_all(&meta).unwrap();
+        std::fs::write(meta.join("HEAD"), "ref: refs/heads/feature\n").unwrap();
+        std::fs::create_dir_all(main.join(".codescout")).unwrap();
+        std::fs::write(main.join(".codescout/project.toml"), project_toml("proj")).unwrap();
+        std::fs::create_dir_all(wt.join(".codescout")).unwrap();
+        std::fs::create_dir_all(wt.join("src")).unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", meta.display())).unwrap();
+        std::fs::write(wt.join(".codescout/project.toml"), project_toml("proj-wt")).unwrap();
+        std::fs::write(wt.join("src/a.rs"), "fn a() {}\n").unwrap();
+        (dir, wt)
+    }
+
+    /// In a linked worktree the build is the delta sync (`sync_worktree`), as the server's
+    /// build is. Only `sync_worktree` records the dirty set, and it does so before it embeds,
+    /// so it is on disk even though the fixture's embedder cannot be reached. `sync_project`,
+    /// which the build used to call directly, records none.
+    #[tokio::test]
+    async fn cli_index_in_a_linked_worktree_runs_the_delta_sync() {
+        let (_dir, wt) = linked_worktree();
+
+        let _ = index_project_on(&wt, false, VectorBackend::SqliteVec).await;
+
+        let state = crate::retrieval::index_state::read_index_state(&wt)
+            .expect("a worktree build must record the dirty set for the delta it syncs");
+        assert!(
+            state.dirty_paths.contains(&"src/a.rs".to_string()),
+            "src/a.rs is not in main's index, so it is dirty: {:?}",
+            state.dirty_paths
+        );
+    }
 }

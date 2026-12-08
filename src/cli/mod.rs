@@ -25,6 +25,7 @@ pub mod key_gate;
 pub mod py;
 pub mod tee;
 mod text_fields;
+pub(crate) mod tool_ctx;
 pub mod trackers;
 pub mod transcripts;
 

@@ -66,8 +66,16 @@ enum Commands {
         project: Option<std::path::PathBuf>,
 
         /// Force full reindex (skip incremental)
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["status", "verify"])]
         force: bool,
+
+        /// Print the index status as JSON (chunk count, freshness) instead of building
+        #[arg(long, conflicts_with = "verify")]
+        status: bool,
+
+        /// Print the index verification as JSON (stored chunks against the files on disk) instead of building
+        #[arg(long)]
+        verify: bool,
     },
 
     /// Launch the project dashboard web UI
@@ -529,15 +537,26 @@ async fn run_main() -> Result<()> {
             )
             .await?;
         }
-        Commands::Index { project, force } => {
+        Commands::Index {
+            project,
+            force,
+            status,
+            verify,
+        } => {
             let root = project
                 .or_else(|| std::env::current_dir().ok())
                 .unwrap_or_else(|| std::path::PathBuf::from("."));
-            tracing::info!("Indexing project at {}", root.display());
-            println!(
-                "{}",
-                codescout::cli::index::index_project(&root, force).await?
-            );
+            if status {
+                println!("{}", codescout::cli::index::index_status(&root).await?);
+            } else if verify {
+                println!("{}", codescout::cli::index::index_verify(&root).await?);
+            } else {
+                tracing::info!("Indexing project at {}", root.display());
+                println!(
+                    "{}",
+                    codescout::cli::index::index_project(&root, force).await?
+                );
+            }
         }
         Commands::MigrateMemories {
             project,
