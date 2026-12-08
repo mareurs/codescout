@@ -1,0 +1,106 @@
+---
+anchors:
+- src/engines/emitters.rs#emit_anchored_entries sha256:db3ee12379b95ed033ce915673aa4eaa92e5834759e6ee92980c78195ed0f2af
+- src/engines/emitters.rs#emit_stale_anchors sha256:f0d5fd7590f28858854266ca6cd7d1625fdaa4982f462acd7adefb19bfb7f2d3
+- src/engines/emitters.rs#emit_anchor_teach sha256:70635d55b1aff0fa1ef9844ad9018e74884b5960b01d140147d9d0e45719da5b
+- src/librarian/lifecycle/anchored.rs#anchored_at sha256:7554a67098b4e9125dab7260618fd58cecca2f112668dd73bb39b2d86f443abd
+- src/tools/guide_ledger.rs#GuideLedger/load sha256:3a03fc216623292dbecc1cc63f63c7cccaffab6ce78c61015a5fbfafd11fb9a4
+- src/usage/door.rs#record_call sha256:3eba2e6f97b83c6e35882edf007a2826f24966103fcaea7af3af081e0ce382af
+- src/tools/core/types.rs#Tool/call_content sha256:9ddc8e655ec6f81be77161e7d3f856af96c908e9c99e78306212cb9d409b1796
+---
+
+# Native tools deliver the box: one delivery chokepoint, a CLI verb and the mod's post-call path
+
+**Status:** draft, 2026-12-08. Operator decisions recorded as D1–D7.
+
+## Intent
+
+The operator is shrinking codescout's MCP tool surface and the harness around it, slowly, because their weight now costs more than it returns. The native tools `Read`, `Edit` and `Write` will come back into use. Three things must survive the shrink: the box, the decision lifecycle and the overseer.
+
+Today a box entry anchored at a file reaches the agent only inside the response of a codescout MCP call that names the file. When an agent reads or edits that file with a native tool, nothing arrives. This design moves the delivery to a place that every call can reach: one Rust function, a `codescout box` CLI verb over it, and the companion mod's existing post-call path.
+
+This design is a sibling of `docs/superpowers/plans/2026-12-08-four-mcp-tools-leave-the-surface.md`, which moves rare lifecycle work from MCP tools to the CLI. Its rule holds here too: frequent work stays where the agent already is.
+
+## How it works today
+
+- **Delivery.** `call_content` in `src/tools/core/types.rs` (from line 1872) reads the `path` of each MCP call. After a successful call it looks up the live box entries anchored at that file (`anchored_at`, `src/librarian/lifecycle/anchored.rs:64`). It also judges the drift of a spec or plan (`doc_drift`) and whether a written spec or plan lacks anchors (`lacks_anchors`). Both document lookups run only for a path that `anchor::document::in_scope` accepts, a spec or plan, after one string test.
+- **Engines.** Three emitters in `src/engines/emitters.rs` turn those lookups into trailing blocks and stamp the guide ledger:
+  - `emit_anchored_entries` (lines 224-266): box entries under `anchored:<box>/<collection>/<key>`, then specs and plans that rest on the file under `anchored:<doc path>`;
+  - `emit_stale_anchors` (lines 393-412): the drift of the spec or plan the call names, under `stale-anchors:<doc>|<state>`;
+  - `emit_anchor_teach` (lines 419-437): a written spec or plan with no anchors, under `anchor-teach:<doc>`.
+  Three more engines (`session-opener`, `guide-sections`, `operator-rules`) are triggered by the call, not by a path.
+- **Ledger.** `GuideLedger::load(session_id, dir)` (`src/tools/guide_ledger.rs:207`) reads one JSON file per session from the per-user hints directory. The box CLI already writes a sibling ledger `box-<id>` in the same directory (`src/cli/boxes/core.rs:281`).
+- **Stamp in usage.db.** Each MCP call writes one `tool_calls` row. Its `deliveries_json` lists records of the form `{"engine": "anchored-entries", "ledger_keys": [...]}`. `docs/research/data/2026-11-24-s2-delivery-replay/s2_live_measure.py` reads those records and the `input_json` path of each edit call to compute the S2 gate (ADR `2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a`, line 108).
+- **A CLI call without the server.** `src/usage/door.rs` (`record_call`, `record_run`) writes the `tool_calls` row of a CLI call that bypasses the MCP server, under a prefixed tool name (`call:<tool>`). It never creates `usage.db`.
+- **The mod.** `codescout-companion/hooks/register.ts` intercepts native `Read` (lines 534-579) and runs it as codescout `read_file`; later blocks go into the model's context (line 571). Native `Write` and `Edit` are answered by codescout only in the sandbox folder or for a REPL script (line 661); elsewhere the guard decides. A generic post-call path (`afterTool` → `postTool`, lines 450-465, registered at 911-929) already runs after the call for `Bash` and the codescout MCP tools, but not for `Read`, `Edit` or `Write`. The mod can start a process (`$.process.run`, line 140).
+
+## Goals
+
+1. A native `Read`, `Edit` or `Write` that names a file delivers what the three path engines deliver today, once per ledger, as context after the call.
+2. One function owns the delivery. The MCP path and the CLI verb both call it. No second copy of the sequence exists.
+3. An entry delivered by an MCP call is not delivered again by a native call of the same principal, and the reverse.
+4. The S2 measure keeps seeing deliveries and edits after the switch.
+5. Every hooked native call leaves one `usage.db` row, whether it delivered or not, so the tool-use evidence for the shrink stays whole.
+
+## Non-goals
+
+- Removing any MCP tool. The four-tools plan and later steps do that.
+- A route for the three call-triggered engines (`session-opener`, `guide-sections`, `operator-rules`). A native call does not carry them. This is a known gap; it matters only if the MCP surface shrinks to zero. Record it, do not solve it here.
+- A Codex hook. The verb is harness-neutral, so a Codex hook can call it later.
+- A daemon, a socket or a persistent anchored index across processes.
+- Any change to the box read contract (`box decisions --json`, `box timeline --json`, `schema_version` 1) that the overseer depends on.
+
+## Anti-goals (a failure even if it works)
+
+- A native call that fails, waits visibly or changes its own result because the delivery failed. The delivery is advice; it never blocks.
+- The same entry delivered twice to one principal because two paths keep two ledgers.
+- The S2 measure going blind, or reading high, because native rows lack what the script reads.
+- A second delivery sequence that must be changed in step with `call_content`.
+
+## Approaches considered
+
+- **A — keep the redirect.** Every native call runs as a codescout MCP tool, as `Read` does today. Delivery stays inside `call_content`. Rejected: the MCP server and the redirect code stay on the path of every read, so the harness does not get lighter, which is the reason for the shrink.
+- **B′ — a CLI verb with its own copy of the lookup, the ledger and the emitters.** Rejected: two delivery paths that must change together. This project has recorded that leak shape several times (a law obeyed by one call site and not its sibling).
+- **C — a daemon the mod queries.** Rejected for now: one more process to start, supervise and version, before anyone has measured that a process per call is too slow.
+- **B — chosen.** One chokepoint function, two callers (`call_content` and the verb), the mod's existing post-call path calling the verb.
+
+## Decisions
+
+- **D1 — one chokepoint.** A function in the codescout crate takes a project root, a path relative to it, the kind of call (read or write; a write also says whether it was held), and a ledger. It runs the three path lookups and the three path emitters, stamps the ledger, and returns the trailing blocks and the delivery records (the same records `deliveries_json` holds). `call_content` calls it in place of its inlined lookups for these three engines. The verb calls it. Tests of the shared contract move to this function (see D7).
+- **D2 — scope: the three path engines.** `anchored-entries`, `stale-anchors` and `anchor-teach`, from the start. The two document lookups cost one string test on a code file, so including them is nearly free, and leaving them out would lose the drift warning on a native `Read` of a spec.
+- **D3 — a `codescout box` verb.** Working name `codescout box at <path>`. Input: the path (absolute or relative to the project root), the call kind (`read` or `write`), the native tool name, the session id and the agent id (empty for the main conversation). Output with `--json`: one object holding the blocks to show and nothing else the mod must parse. Exit 0 with no blocks when nothing is due. The verb never fails the caller for a missing box, a path outside the root, a directory, or an unparsable entry: each yields no blocks, as `call_content` treats them today.
+- **D4 — the path keys get their own ledger file per principal (operator's choice, option b).** The keys `anchored:`, `stale-anchors:` and `anchor-teach:` move out of the guide ledger into a sibling file per principal in the same hints directory (working name `anchored-<principal>`). The MCP server and the verb both write it with a locked read-modify-write: take an exclusive lock, read, add the new stamps, write, release. The server re-arms it at the causes that re-arm the guide ledger (compaction, `/clear` rekey, idle TTL), as `re_arm_box_ledgers` re-arms `box-<id>`. A failed lock or read degrades to delivering again, never to suppressing. The lock cost is measured before the plan (§ Measures). Why the guide ledger itself cannot be shared: the MCP server's guide ledger cannot be shared as it is: `GuideLedger::persist` (`src/tools/guide_ledger.rs`) writes the server's whole in-memory map, last writer wins, deliberately not read-modify-write; and `adopt_request_conversation` (`src/server.rs`) reads a principal's file only the first time the process serves that principal. So a stamp the verb writes is never read by the server and is erased at the server's next save, and two verb processes for parallel native calls race on one file.
+- **D5 — one usage row per hooked call.** The verb writes one `tool_calls` row for every call, delivering or not, through the door's writer or its sibling. Tool name `native:<Tool>` (`native:Read`, `native:Edit`, `native:Write`), a prefix no MCP tool carries; readers that rank MCP tools for removal treat it as the door's `call:` prefix is treated. `input_json` holds the path under the key `path`. `deliveries_json` holds the records from D1. `cc_session_id` and `agent_id` are filled with the same spelling the MCP server records for that principal (today `cc_session_id` holds the principal `<session>/<agent>` for a subagent, `src/server.rs` `recorded_session`), so `s2_live_measure.py`, which groups by `(cc_session_id, agent_id)`, puts a subagent's MCP deliveries and its native edits in one pair. If that spelling is fixed later, both writers change together. Like the door, the verb never creates `usage.db`. *(Builder-check answer; the designer's call.)*
+- **D5a — the project root.** The verb resolves the root from the file it is given: the git root at or above the file, with a linked worktree mapped to its main checkout as `boxes_root_of` maps it. That root decides which boxes are read and which `usage.db` gets the row. A file in no git repository, or in a repository with no `usage.db`, yields no blocks and no row. The mod passes the absolute path; it does not pass a root. *(Builder-check answer; the designer's call: anchors are relative to the repository that holds the box, so the file's own repository is the one whose entries can rest on it, also when a subagent works in a foreign project or a worktree.)*
+- **D6 — the mod.** `Read`, `Edit` and `Write` join the regex of the post-call path. After a successful native call, `postTool` (or a branch beside it) starts the verb with `$.process.run`, with a timeout, and adds its blocks to the call's context. A timeout, a non-zero exit or unparsable output adds nothing and leaves the native result unchanged.
+- **D7 — two phases, additive first.**
+  - *Phase 1 (additive):* D1–D6. The redirect of native `Read` and the guard's refusals stay as they are. A redirected `Read` delivers through `call_content`; the post-call verb then finds the ledger stamped and delivers nothing (Goal 3). A native call that does run (a path the guard exempts, a project with reads unblocked) now delivers.
+  - *Phase 2 (removal):* the mod stops redirecting native `Read`, and stops answering native `Write`/`Edit` through codescout; the guard stops refusing native `Read`, `Edit` and `Write` in favour of codescout tools. `s2_live_measure.py` adds `native:Edit` and `native:Write` to its `EDIT` set and reads the native rows. Every prompt surface that tells an agent the box arrives at a codescout call is updated in the same change (`src/prompts/README.md` rule).
+  - **This design's first plan covers Phase 1 only.** Phase 2 is a separate plan and release. It may start when (i) the Phase 1 cost measure (§ Measures) is reported and under the threshold, and (ii) no pre-registered S2 window is open on a project the release reaches, because Phase 2 moves edits from MCP rows to `native:` rows. *(Builder-check answer; the designer's call.)*
+  - Before Phase 2 deletes or moves any test in `src/tools/core/tests.rs` that pins delivery to `PathTool`, the tests are sorted: a test of the shared contract (once per ledger, a directory delivers nothing, a path outside the root delivers nothing, the shown cap) moves to the chokepoint; only a test of MCP detail goes.
+
+## Constraints
+
+- The gate-2 window on MRV-poc reaches 7 days at 2026-12-09 07:44 UTC (the scratch entry rounds it to 08:00); its read is judged by the rule fixed in `cd26f6f20`. No release that changes delivery reaches MRV-poc before that read is recorded, so the exact minute does not matter.
+- `s2_live_measure.py` drops rows from a dirty or pre-engine build by `codescout_sha` and `codescout_dirty`. A native row must carry both, as an MCP row does.
+- The overseer reads only the box CLI's JSON contract. Nothing here changes it.
+- Repository text is English. Agent-facing text states the current situation only.
+
+## Measures
+
+- The hook's own cost per call: the verb's wall time from the mod's side and the row's `latency_ms`. Report p50 and p95 for one working day after Phase 1.
+- Before Phase 1 ships, the builder benchmarks the verb on this repository (about 1,693 box files and 661 specs and plans by the builder check's count; `anchored_at` caches only inside one process, so each verb process rebuilds the index). If p95 is already over the threshold, the builder stops and brings the number back; a cache on disk is a design change, not a builder call.
+- **Revisit-when:** p95 above about 150 ms per hooked call (the operator's working threshold, not a measured one), or a harness whose hooks cannot add context after a call.
+
+## D4: options that lost
+
+- (a) the server reloads or merges its guide ledger file before the path engines run: rejected, because it changes the persistence contract that `re_arm` and `expire_idle` rely on (a merge resurrects removed keys).
+- (c) accept double delivery in Phase 1 and fix only the race between verb processes: rejected, because it leaves anti-goal 2 broken for all of Phase 1.
+
+## Left to the builder
+
+- The verb's final name and flag spelling, checked against the reserved box keys and verbs.
+- Where the chokepoint lives (module and name), and the exact type of its result.
+- The mod's timeout value and whether the branch lives in `postTool` or beside it.
+- How a REPL script's native calls are treated after Phase 2 (today `isRepl` routes them through codescout because the guard refuses native tools).
+- The test layout for the chokepoint, the verb and the mod branch.
