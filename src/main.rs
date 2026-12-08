@@ -78,6 +78,9 @@ enum Commands {
         verify: bool,
     },
 
+    /// Onboard the project: print the instructions to follow, or set the repo name
+    Onboard(codescout::cli::onboard::OnboardArgs),
+
     /// Launch the project dashboard web UI
     #[cfg(feature = "dashboard")]
     Dashboard {
@@ -558,6 +561,7 @@ async fn run_main() -> Result<()> {
                 );
             }
         }
+        Commands::Onboard(args) => codescout::cli::onboard::run(args).await?,
         Commands::MigrateMemories {
             project,
             db_path,
