@@ -17,3 +17,7 @@ tool: box
 **What the help says:** "--text FIELD SOURCE sets a field from raw text (not JSON; - reads stdin)". "Raw text" reads as a literal. SOURCE is a file path, or `-` for stdin.
 
 **Worth keeping:** the help should say "SOURCE is a file path or - for stdin", in those words. A literal is the guess an agent makes first (IRON LAW 2).
+
+## Now
+
+2026-12-08: Reproduced the literal-value refusal and confirmed that `codescout box help add` described the input as raw text without identifying `SOURCE` as a file path. The rebuilt CLI now says `SOURCE is a file path or - for stdin`. The same clarification covers `box help edit` and the collection help card. CLI output was checked directly. The post-release recovery rate has yet to be measured with `scripts/friction-probe.py`.
