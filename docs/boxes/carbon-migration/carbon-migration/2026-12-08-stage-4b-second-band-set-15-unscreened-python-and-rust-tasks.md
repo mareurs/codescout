@@ -29,7 +29,13 @@ status_since: 2026-12-08
 
 **Status 2026-12-08 (run owner `kat:e3a26c2d`, by my user's decision):** stopped after the bare screen. `screen2-bare-1` ended (45 trials, 4 band tasks: fallow-824, fallow-913, lisette-627, ironclaw-3735). The three arms on those tasks are **not run**, and nothing further starts. The code-intel verdict stays inconclusive and `full` stays kill, both from the first set alone. This plan applies unchanged if the arms are run later; the screen ran on Claude Code 2.1.339 while the first set ran on 2.1.337, so a later run pins 2.1.337 (`run_arm.sh`). Reproduction record: `MANIFEST.md` attached to the harnesses entry.
 
-**Revisit when:** the bare screen ends (the number of band tasks is known), or the run owner changes k or the arms.
+**Ruling 2026-12-08 (operator): deferred, kept in the record.** The arms on the 4 band tasks are not run now. This plan stays as written for a later run. Two reasons:
+1. The project is in a deep-optimization phase. Eval runs wait until code-intel is stable, so that a run measures the version that ships.
+2. The task set does not measure every case that matters. The operator wants more complex tasks, where codescout could benefit. The operator's prior is that code-intel helps on such tasks; that is a prior, not a result, and the current set cannot test it.
+
+A simulation on the first set's per-task values (attached `sim_pool.py`, same verdict rule as `analyze_pair.py`) agrees that the run would add little: with 4 new tasks drawn like the first 10, 956 of 1000 pooled verdicts stay inconclusive and 44 are kill (median pooled cost interval [1.26, 1.48]). A keep needs all 4 new tasks at about x0.6; a kill needs all 4 at about x1.6 or more. The first set has one task below x1.0 (x0.97).
+
+**Revisit when:** code-intel is stable after the optimization phase, and a task set with more complex tasks exists. Then either these arms run with this plan unchanged (Claude Code pinned to 2.1.337), or a new plan for the new task set is written before any trial.
 
 **Confidence:** medium. The size of the pooled set is unknown until the screen ends.
 
