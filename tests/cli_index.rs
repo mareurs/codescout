@@ -53,6 +53,8 @@ fn cli_index_status_prints_the_status_json() {
     assert!(v.get("indexed").is_some(), "no `indexed` field: {v}");
 }
 
+// Verify builds the retrieval client, and the fixture's embeddings url needs the HTTP transport.
+#[cfg(feature = "remote-embed")]
 #[test]
 fn cli_index_verify_prints_the_verify_json() {
     let dir = project();

@@ -63,8 +63,9 @@ mod tests {
     use super::*;
     use crate::retrieval::code_store::VectorBackend;
 
-    /// `project.toml` for a fixture root. The `[embeddings]` url is never answered: the
-    /// embedder is built lazily, so a build that embeds fails and one that does not succeeds.
+    /// `project.toml` for a fixture root. The `[embeddings]` url is never answered: the HTTP
+    /// embedder is built without contacting it, so a build that embeds fails and one that does
+    /// not succeeds. (Only a `remote-embed` build has that transport; the test is gated on it.)
     /// No ambient env decides which embedder runs (docs/conventions/test-env-isolation.md).
     fn project_toml(name: &str) -> String {
         format!(
@@ -95,6 +96,7 @@ mod tests {
     /// build is. Only `sync_worktree` records the dirty set, and it does so before it embeds,
     /// so it is on disk even though the fixture's embedder cannot be reached. `sync_project`,
     /// which the build used to call directly, records none.
+    #[cfg(feature = "remote-embed")]
     #[tokio::test]
     async fn cli_index_in_a_linked_worktree_runs_the_delta_sync() {
         let (_dir, wt) = linked_worktree();
