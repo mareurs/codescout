@@ -195,8 +195,9 @@ pub fn shell_command_configured(cmd: &str) -> tokio::process::Command {
 }
 
 /// Tokenize a command string using POSIX shell rules: single quotes are
-/// literal, double quotes group without consuming backslash escapes, and an
-/// unescaped backslash escapes the next character outside single quotes.
+/// literal, a backslash in double quotes escapes only `$`, a backtick, `"` and `\`
+/// (before any other character it stays in the token), and an unescaped
+/// backslash escapes the next character outside quotes.
 ///
 /// Shared by both platforms because both now execute through a POSIX shell
 /// (`sh -c` on Unix, Git Bash `bash -c` on Windows).
@@ -244,6 +245,11 @@ pub fn posix_tokenize(cmd: &str) -> Result<Vec<String>, String> {
 
     for ch in cmd.chars() {
         if escape_next {
+            // In double quotes a backslash escapes only `$`, a backtick, `"` and `\`;
+            // before any other character the shell keeps it.
+            if in_double && !matches!(ch, '$' | '`' | '"' | '\\' | '\n') {
+                current.push('\\');
+            }
             current.push(ch);
             escape_next = false;
             continue;
@@ -405,6 +411,27 @@ mod tests {
             vec!["echo", r"\n"],
             "backslash stays literal inside single quotes"
         );
+    }
+
+    #[test]
+    fn posix_tokenize_keeps_a_backslash_in_double_quotes_unless_the_shell_drops_it() {
+        // A POSIX shell keeps the backslash in double quotes before any character except
+        // `$`, a backtick, `"`, `\` and a newline.
+        for (cmd, arg) in [
+            (r#"echo "\bfoo\b""#, r"\bfoo\b"),
+            (r#"echo "a\nb""#, r"a\nb"),
+            (r#"echo "a\ b""#, r"a\ b"),
+            (r#"echo "\$HOME""#, "$HOME"),
+            (r#"echo "a\"b""#, "a\"b"),
+            (r#"echo "a\\b""#, r"a\b"),
+            ("echo \"a\\`b\"", "a`b"),
+            // Outside double quotes the backslash still escapes the next character.
+            (r"echo \bfoo", "bfoo"),
+        ] {
+            assert_eq!(posix_tokenize(cmd).unwrap(), vec!["echo", arg], "{cmd}");
+        }
+        // The unclosed-quote refusal holds when the backslash is the last character.
+        assert!(posix_tokenize(r#"echo "a\"#).is_err());
     }
 
     #[test]
