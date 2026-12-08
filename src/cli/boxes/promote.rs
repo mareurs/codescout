@@ -685,7 +685,7 @@ fn target_fields(
 }
 
 /// The file contract of the target box, asked before anything is filed or moved: the entry is filed in
-/// the `initial_status` of the target readme, and a kind whose contract binds that status takes it only
+/// the initial status of its kind in the target readme, and a kind whose contract binds that status takes it only
 /// with the files it requires. The files of the source count, as they will stand under the target
 /// ([`moved_files_as_planned`], by the contract of the target kind). A kind with a contract also gets
 /// its hash lines planned (`plan_moved_hashes` in `files`: the source hash file is read, an ignored target hash
@@ -707,11 +707,7 @@ fn target_planned(
     };
     let schema = target.schema();
     let mut notes = Vec::new();
-    let kind = match (args.kind.as_deref(), schema.entry_kinds.as_slice()) {
-        (Some(kind), _) => Some(kind),
-        (None, [only]) => Some(only.as_str()),
-        (None, _) => None,
-    };
+    let kind = args.kind.as_deref().or_else(|| schema.default_kind());
     let fields = target_fields(schema, kind, &args.field_flags, &mut notes)?;
     let Some(kind) = kind else {
         return Ok(TargetPlan {
@@ -730,7 +726,7 @@ fn target_planned(
         entry: &title,
         entry_key: None,
         kind,
-        status: &schema.initial_status,
+        status: schema.initial_for(kind),
         // A promote takes no `--attach`: a file the target needs is attached to the source entry.
         attach_via: Some((source_box, &source.key)),
     };

@@ -277,6 +277,25 @@ pub struct FileContract {
 }
 
 impl CollectionSchema {
+    /// The kind of an entry that names none: the first of `entry_kinds` when the readme names one
+    /// type, else the only entry kind when there is one, else `None`.
+    pub fn default_kind(&self) -> Option<&str> {
+        match (self.types.len(), self.entry_kinds.as_slice()) {
+            (1, [first, ..]) => Some(first),
+            (_, [only]) => Some(only),
+            _ => None,
+        }
+    }
+
+    /// The statuses of the type that holds `kind`, sorted, when `status` is not one of them; `None`
+    /// when it is one, or when no type holds the kind.
+    pub fn kind_excludes(&self, kind: &str, status: &str) -> Option<Vec<String>> {
+        self.kind_statuses
+            .get(kind)
+            .filter(|statuses| !statuses.contains(status))
+            .map(|statuses| statuses.iter().cloned().collect())
+    }
+
     /// The status a new entry of `kind` takes: that of the type that holds the kind, else
     /// `initial_status`.
     pub fn initial_for(&self, kind: &str) -> &str {
@@ -399,7 +418,7 @@ pub enum SchemaError {
     TypeKeyBesideType { key: String, types: Vec<String> },
     #[error("`type` and `types` are both set; keep one of them")]
     TypeAndTypes,
-    /// Two named types define `name` differently; `what` is `kind`, `status`, `field` or `verb`.
+    /// Two named types define `name` differently; `what` is `kind`, `status`, `field`, `hint` or `verb`.
     #[error("the types {} clash on the {what} {name:?}; take one of them out of `types`", .types.join(", "))]
     TypeConflict {
         what: String,
@@ -2380,6 +2399,39 @@ mod tests {
         assert!(s.kind_statuses["decision"].contains("accepted"));
         assert!(s.statuses.contains_key("blocked") && s.statuses.contains_key("accepted"));
         assert_eq!(s.judged_kinds, ["decision"]);
+    }
+
+    fn schema_of(types_line: &str) -> CollectionSchema {
+        parse_schema(&fm(&format!("title: R\nlifetime: ledger\n{types_line}\n"))).unwrap()
+    }
+
+    #[test]
+    fn a_collection_of_two_types_still_asks_for_the_kind() {
+        assert_eq!(schema_of("types: [task, decision]").default_kind(), None);
+    }
+
+    #[test]
+    fn a_collection_of_one_type_defaults_to_its_first_kind() {
+        assert_eq!(schema_of("type: task").default_kind(), Some("task"));
+        assert_eq!(schema_of("types: [law]").default_kind(), Some("law"));
+    }
+
+    #[test]
+    fn a_readme_without_a_type_defaults_only_to_its_only_kind() {
+        let legacy = |kinds: &str| {
+            schema_of(&format!(
+                "entry_kinds: {kinds}\nstatuses: {{open: open, done: terminal}}\ninitial_status: open"
+            ))
+        };
+        assert_eq!(legacy("[finding]").default_kind(), Some("finding"));
+        assert_eq!(legacy("[finding, question]").default_kind(), None);
+    }
+
+    #[test]
+    fn a_type_named_twice_is_that_type_once() {
+        let twice = schema_of("types: [bug, bug]");
+        assert_eq!(twice, schema_of("types: [bug]"));
+        assert_eq!(twice.types, ["bug"]);
     }
 
     #[test]

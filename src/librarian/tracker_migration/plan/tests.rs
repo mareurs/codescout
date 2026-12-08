@@ -524,6 +524,28 @@ fn an_unmapped_status_is_a_problem() {
     assert!(!p.writes.contains_key(F2_PATH));
 }
 
+/// A status of another type of the collection names the record, the kind and the override.
+#[test]
+fn a_status_outside_the_kinds_type_is_a_problem() {
+    let schema = parse_schema(&fm(
+        "---\ntitle: X\nlifetime: ledger\ntypes: [task, bug]\n---\n",
+    ))
+    .unwrap();
+    let mut m = existing_mapping();
+    m.entry_kind = crate::librarian::tracker_migration::mapping::EntryKindRule::One("task".into());
+    let p = plan_with(
+        &m,
+        vec![source(X, TRACKER)],
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        Some((&schema, None, Vec::new())),
+    );
+    assert_problem(
+        &p,
+        "F-2: status \"fixed\" is not a status of kind \"task\" (its statuses: blocked, done, dropped, open, superseded, taken). Set overrides.F-2.status.",
+    );
+}
+
 /// `### F-1a — Sub` (line 17) is token-shaped and inside F-1. Breaks if the planner plans a
 /// possible record that nothing settled, or refuses one that `possibles_inside` settled.
 #[test]

@@ -182,9 +182,9 @@ pub(crate) async fn box_add(
     Ok(answer)
 }
 
-/// One new entry of a box, as [`file_entry`] files it. `kind` may be `None` when the box declares
-/// exactly one entry kind; `status` `None` lets `doc` give the readme's `initial_status`; `fields`
-/// goes to `doc(create)` as `extra`.
+/// One new entry of a box, as [`file_entry`] files it. `kind` may be `None` when the box has a
+/// default kind (`CollectionSchema::default_kind`); `status` `None` lets `doc` give the initial
+/// status of the kind; `fields` goes to `doc(create)` as `extra`.
 pub(crate) struct NewBoxEntry<'a> {
     pub(crate) kind: Option<&'a str>,
     pub(crate) title: &'a str,
@@ -217,8 +217,8 @@ impl std::error::Error for LiveDuplicate {}
 
 /// Files `entry` in the box `box_key`, the one implementation of `add` for both routes. Opens the
 /// box to write (every entry file must be readable, so the duplicate check sees every title),
-/// takes the box's one entry kind when `entry.kind` is `None` (and refuses, naming the kinds,
-/// when it declares several), refuses a title a live entry has with a [`LiveDuplicate`], asks the
+/// takes the box's default kind when `entry.kind` is `None` (and refuses, naming the kinds,
+/// when it has none), refuses a title a live entry has with a [`LiveDuplicate`], asks the
 /// file contract of the readme (an add into a status its kind binds needs the required files; the
 /// memory route plans none), then
 /// calls `doc(create)`. A refusal of `doc` passes through with what the box declares
@@ -250,15 +250,14 @@ pub(crate) async fn file_entry_in(
     ctx: &AddContext<'_>,
 ) -> Result<Value> {
     let bx = open_box(door, box_key, Opening::Write).await?;
-    let kind = match (entry.kind, bx.entry_kinds.as_slice()) {
-        (Some(kind), _) => kind.to_string(),
-        (None, [only]) => only.clone(),
-        (None, kinds) => {
+    let kind = match entry.kind.or_else(|| bx.schema.default_kind()) {
+        Some(kind) => kind.to_string(),
+        None => {
             return Err(refuse(
                 format!(
                     "no entry kind was given, and box `{box_key}` declares {} entry kinds: {}",
-                    kinds.len(),
-                    kinds.join(", ")
+                    bx.entry_kinds.len(),
+                    bx.entry_kinds.join(", ")
                 ),
                 "name one of them as the kind of the entry",
             ))
@@ -285,7 +284,7 @@ pub(crate) async fn file_entry_in(
         entry: &title,
         entry_key: None,
         kind: &kind,
-        status: entry.status.unwrap_or(&bx.schema.initial_status),
+        status: entry.status.unwrap_or_else(|| bx.schema.initial_for(&kind)),
         attach_via: None,
     };
     gate_status(door.root(), &bx.schema, &write, ctx.planned)
@@ -1929,6 +1928,8 @@ pub(super) struct Declared {
     /// The folder of the box, repo-relative and `/`-separated, without a trailing separator.
     pub(super) dir: String,
     pub(super) entry_kinds: Vec<String>,
+    /// The kind of an entry that names none (`CollectionSchema::default_kind`).
+    pub(super) default_kind: Option<String>,
     /// The kinds whose entries take anchors: `anchored_kinds` of the readme, else `decision`.
     pub(super) anchored_kinds: Vec<String>,
     /// Status word to class (`open`, `blocked`, `deferred`, `terminal`).
@@ -1945,6 +1946,7 @@ pub(super) async fn box_declarations(door: &dyn DocDoor, key: &str) -> Result<De
         .unwrap_or_else(|_| bx.dir.clone());
     Ok(Declared {
         dir,
+        default_kind: bx.schema.default_kind().map(String::from),
         entry_kinds: bx.entry_kinds,
         anchored_kinds: bx.anchored_kinds,
         statuses: bx.statuses,

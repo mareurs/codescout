@@ -19,13 +19,21 @@ use crate::markdown::frontmatter::{self, Frontmatter, RESERVED_KEYS};
 use crate::util::markdown_fence::FenceState;
 
 /// Why a write function refused to produce a document. Every text has the shape
-/// `<what is wrong>; <remedy>`: one `; `, then an imperative clause the caller can act on.
+/// `<what is wrong>; <remedy>`: one `; `, then an imperative clause the caller can act on, or, for
+/// `StatusNotOfKind`, the statuses to choose from.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum WriteProblem {
     #[error("entry_kind {0:?} is not declared in the collection readme; use one of the entry_kinds the readme declares")]
     KindUndeclared(String),
     #[error("status {0:?} is not declared in the collection readme; use one of the statuses the readme declares")]
     StatusUndeclared(String),
+    #[error("status {status:?} is not a status of kind {kind:?}; its statuses: {}", allowed.join(", "))]
+    StatusNotOfKind {
+        status: String,
+        kind: String,
+        /// The statuses of the kind's type, sorted.
+        allowed: Vec<String>,
+    },
     #[error("title {0:?} is not a one-line title with a slug; give a one-line title with at least one letter or digit from a-z, A-Z or 0-9")]
     Title(String),
     #[error("the fixed stem {0:?} is not a valid file stem; pass a stem of lowercase letters and digits joined by single hyphens, and not readme")]
@@ -198,7 +206,7 @@ fn problems_text(problems: &[EntryProblem]) -> String {
 pub struct NewEntry<'a> {
     pub entry_kind: &'a str,
     pub title: &'a str,
-    /// `None` takes the schema's `initial_status`.
+    /// `None` takes the initial status of the kind ([`CollectionSchema::initial_for`]).
     pub status: Option<&'a str>,
     pub tags: Vec<String>,
     /// The text after `**Valid:**`, e.g. `dated 2026-11-14`.
@@ -332,6 +340,16 @@ pub fn change_status(
     Ok(text)
 }
 
+/// `StatusNotOfKind` when the type that holds `kind` does not hold `status`.
+fn not_of_kind(schema: &CollectionSchema, kind: &str, status: &str) -> Option<WriteProblem> {
+    let allowed = schema.kind_excludes(kind, status)?;
+    Some(WriteProblem::StatusNotOfKind {
+        status: status.to_string(),
+        kind: kind.to_string(),
+        allowed,
+    })
+}
+
 /// The status step of `change_status` on a frontmatter, without the re-read: every refusal comes
 /// before any edit. The frontmatter must parse as an entry. Appends one log item, dated `today`:
 /// `Confirmed` when `new_status` is the entry's status, else `Changed`; an item equal to the last
@@ -348,6 +366,9 @@ fn apply_status(
     let Some(class) = schema.statuses.get(new_status).copied() else {
         return Err(vec![WriteProblem::StatusUndeclared(new_status.to_string())]);
     };
+    if let Some(problem) = not_of_kind(schema, &meta.entry_kind, new_status) {
+        return Err(vec![problem]);
+    }
     let event = if meta.status == new_status {
         LogEvent::Confirmed {
             status: new_status.to_string(),
@@ -758,8 +779,13 @@ pub fn render_entry(
     if !schema.entry_kinds.iter().any(|k| k == input.entry_kind) {
         problems.push(WriteProblem::KindUndeclared(input.entry_kind.to_string()));
     }
-    let status = input.status.unwrap_or(&schema.initial_status);
+    let status = input
+        .status
+        .unwrap_or_else(|| schema.initial_for(input.entry_kind));
     let class = schema.statuses.get(status).copied();
+    if class.is_some() {
+        problems.extend(not_of_kind(schema, input.entry_kind, status));
+    }
     match class {
         None => problems.push(WriteProblem::StatusUndeclared(status.to_string())),
         Some(c) if !c.needs_revisit() && input.revisit_by.is_some() => {
@@ -918,7 +944,11 @@ pub fn new_entry(
     }
     let terminal = schema
         .statuses
-        .get(input.status.unwrap_or(&schema.initial_status))
+        .get(
+            input
+                .status
+                .unwrap_or_else(|| schema.initial_for(input.entry_kind)),
+        )
         .is_some_and(|class| *class == StatusClass::Terminal);
     render_entry(
         schema,

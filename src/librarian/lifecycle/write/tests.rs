@@ -1380,6 +1380,7 @@ fn every_problem_text_names_its_remedy() {
     let all = vec![
         WriteProblem::KindUndeclared("bug".into()),
         WriteProblem::StatusUndeclared("nope".into()),
+        task_refuses_fixed(),
         WriteProblem::Title("???".into()),
         WriteProblem::Stem(StemError::ReservedName("readme".into())),
         WriteProblem::Stem(hex_stem),
@@ -1420,6 +1421,7 @@ fn every_problem_text_names_its_remedy() {
     let _exhaustive = |p: &WriteProblem| match p {
         WriteProblem::KindUndeclared(_)
         | WriteProblem::StatusUndeclared(_)
+        | WriteProblem::StatusNotOfKind { .. }
         | WriteProblem::Title(_)
         | WriteProblem::Stem(_)
         | WriteProblem::BadYaml(_)
@@ -1448,8 +1450,11 @@ fn every_problem_text_names_its_remedy() {
         let parts: Vec<&str> = text.split("; ").collect();
         assert_eq!(parts.len(), 2, "{text}");
         assert!(parts.iter().all(|p| !p.trim().is_empty()), "{text}");
+        // The remedy of a status of another type is the list to choose from.
+        let lists = matches!(problem, WriteProblem::StatusNotOfKind { .. })
+            && parts[1].starts_with("its statuses: ");
         assert!(
-            OPENERS.iter().any(|o| parts[1].starts_with(o)),
+            lists || OPENERS.iter().any(|o| parts[1].starts_with(o)),
             "the remedy of {text:?} must start with one of {OPENERS:?}"
         );
     }
@@ -2345,4 +2350,77 @@ fn dedupe_compares_with_the_last_item_only_and_a_later_day_appends() {
             status: "open".into()
         }
     );
+}
+
+// ---- the lifecycle of the entry's type -------------------------------------------------------
+
+/// The schema of a ledger whose readme names the types `types_line` (`type: law`, `types: [..]`).
+fn typed(types_line: &str) -> CollectionSchema {
+    parse_schema(&fm(&format!("title: R\nlifetime: ledger\n{types_line}\n"))).unwrap()
+}
+
+fn added(schema: &CollectionSchema, kind: &str) -> String {
+    new_entry(schema, DIR, None, &input(kind, "One"), d0(), ACTOR)
+        .unwrap()
+        .text
+}
+
+fn close_in_mixed_ledger(kind: &str, status: &str) -> Vec<WriteProblem> {
+    let schema = typed("types: [bug, task]");
+    let text = added(&schema, kind);
+    change_status(&text, &schema, status, None, d1(), ACTOR).unwrap_err()
+}
+
+fn added_status(kind: &str) -> String {
+    meta(&added(&typed("types: [task, decision]"), kind)).status
+}
+
+fn added_status_in_law_ledger(kind: &str) -> String {
+    meta(&added(&typed("type: law"), kind)).status
+}
+
+fn task_refuses_fixed() -> WriteProblem {
+    WriteProblem::StatusNotOfKind {
+        status: "fixed".into(),
+        kind: "task".into(),
+        allowed: ["blocked", "done", "dropped", "open", "superseded", "taken"]
+            .map(String::from)
+            .to_vec(),
+    }
+}
+
+#[test]
+fn a_status_of_another_type_is_refused_in_a_mixed_ledger() {
+    // types: [bug, task]; a task entry closed `fixed`.
+    let problems = close_in_mixed_ledger("task", "fixed");
+    assert!(problems.contains(&task_refuses_fixed()), "{problems:?}");
+}
+
+#[test]
+fn the_refusal_of_a_status_of_another_type_lists_the_statuses_of_the_kind() {
+    assert_eq!(
+        task_refuses_fixed().to_string(),
+        "status \"fixed\" is not a status of kind \"task\"; its statuses: blocked, done, dropped, open, superseded, taken"
+    );
+}
+
+#[test]
+fn a_new_entry_given_a_status_of_another_type_is_refused() {
+    let mut i = input("task", "One");
+    i.status = Some("fixed");
+    let problems = new_entry(&typed("types: [bug, task]"), DIR, None, &i, d0(), ACTOR).unwrap_err();
+    assert_eq!(problems, [task_refuses_fixed()]);
+}
+
+#[test]
+fn a_new_entry_starts_at_the_initial_status_of_its_kinds_type() {
+    // types: [task, decision]; add --kind decision with no status.
+    assert_eq!(added_status("decision"), "accepted");
+    assert_eq!(added_status("residual"), "open");
+}
+
+#[test]
+fn a_kind_alias_takes_its_types_lifecycle() {
+    // type: law; add --kind gotcha.
+    assert_eq!(added_status_in_law_ledger("gotcha"), "new");
 }

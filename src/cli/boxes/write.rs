@@ -947,13 +947,17 @@ struct ReadmeSetup {
 
 /// The readme `extra` that lets the box take `memory` ([`StatusClass::word`] names the classes), the one
 /// line of the answer for each change, and the schema as the readme will then read. `None` when the
-/// box declares the kind. `anchored_kinds` keeps every kind that held anchors: an empty list means
+/// box declares the kind, and for a readme that names its types: it declares no type key itself.
+/// `anchored_kinds` keeps every kind that held anchors: an empty list means
 /// `decision` only.
 fn memory_setup(
     schema: &CollectionSchema,
     statuses_in_order: Option<Map<String, Value>>,
 ) -> Option<MemorySetup> {
     use crate::librarian::lifecycle::schema::StatusClass;
+    if !schema.types.is_empty() {
+        return None;
+    }
     let mut next = schema.clone();
     let mut extra = Map::new();
     let mut undo = Map::new();
@@ -1212,14 +1216,14 @@ async fn file(
         }
         Err(_) => None,
     };
-    // The kind the entry is filed as: the one it names, or the box's only kind. The door refuses an
-    // add that names no kind in a box of several.
+    // The kind the entry is filed as: the one it names, or the box's default kind. The door refuses
+    // an add that names none in a box without a default.
     let kind: Option<String> = plan.as_ref().and_then(|(_, schema, _)| {
-        match (entry.kind.as_deref(), schema.entry_kinds.as_slice()) {
-            (Some(kind), _) => Some(kind.to_string()),
-            (None, [only]) => Some(only.clone()),
-            (None, _) => None,
-        }
+        entry
+            .kind
+            .as_deref()
+            .or_else(|| schema.default_kind())
+            .map(str::to_string)
     });
     // The hidden files of the contract of that kind: the only ones whose hash a hidden attach commits.
     let hashed: Vec<String> = match (&plan, kind.as_deref()) {
@@ -1249,7 +1253,10 @@ async fn file(
             entry: &title,
             entry_key: None,
             kind,
-            status: entry.status.as_deref().unwrap_or(&schema.initial_status),
+            status: entry
+                .status
+                .as_deref()
+                .unwrap_or_else(|| schema.initial_for(kind)),
             attach_via: None,
         };
         if let Err(r) = super::contract::gate(root, schema, &write, &planned) {
@@ -3851,6 +3858,80 @@ mod tests {
             door.calls().iter().all(|c| c["action"] == "create"),
             "no readme write"
         );
+    }
+
+    /// A session whose box `k` has a readme that names its entry types, as `types_line` says.
+    fn typed_box(types_line: &str) -> super::super::door::worktree_testkit::Session {
+        super::super::door::worktree_testkit::session_with_readme(
+            &format!(
+                "---\nkind: collection\ntitle: k\nlifetime: ledger\n{types_line}\n---\nThe readme body.\n"
+            ),
+            &[],
+        )
+    }
+
+    /// The frontmatter of the entry an `add` of `args` files in [`typed_box`].
+    async fn added_in_typed_box(types_line: &str, args: &[&str]) -> Value {
+        let s = typed_box(types_line);
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+        let mut all = vec!["--title", "T", "--text", "body", "-"];
+        all.extend_from_slice(args);
+        let (out, notes) = add_through(&door, &all, "b\n", false).await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let key = out.stdout.lines().next().unwrap();
+        let text = std::fs::read_to_string(s.wt.join(format!("docs/boxes/k/k/{key}.md"))).unwrap();
+        let (fm, _) = crate::markdown::frontmatter::parse(&text).unwrap();
+        let fm = fm.unwrap();
+        json!({"entry_kind": fm.extra["entry_kind"], "status": fm.status})
+    }
+
+    async fn added_kind_without_flag(types_line: &str) -> Value {
+        added_in_typed_box(types_line, &[]).await["entry_kind"].clone()
+    }
+
+    #[tokio::test]
+    async fn an_add_that_names_no_kind_takes_the_first_kind_of_a_one_type_collection() {
+        // box of `type: task`: `add --title T` files kind "task".
+        assert_eq!(added_kind_without_flag("type: task").await, "task");
+    }
+
+    // mutation: `file_decision` takes only the one kind of a box that declares one.
+    #[tokio::test]
+    async fn an_anchored_add_that_names_no_kind_takes_the_first_kind_of_a_one_type_collection() {
+        let entry = added_in_typed_box("type: law", &["--anchor", "src/a.rs"]).await;
+        assert_eq!(entry["entry_kind"], "law", "{entry}");
+    }
+
+    #[tokio::test]
+    async fn an_add_starts_at_the_initial_status_of_its_kinds_type() {
+        let entry = added_in_typed_box("types: [task, decision]", &["--kind", "decision"]).await;
+        assert_eq!(entry["status"], "accepted", "{entry}");
+    }
+
+    // mutation: `memory_setup` changes the readme of a collection that names its types.
+    #[tokio::test]
+    async fn a_memory_add_never_writes_type_keys_into_a_typed_readme() {
+        // `law` lists `memory_kinds`, `task` lists none.
+        for types_line in ["type: task", "type: law"] {
+            let s = typed_box(types_line);
+            let door = LibrarianDoor::new(&s.ctx).unwrap();
+            let readme = s.wt.join(K_README);
+            let before = std::fs::read(&readme).unwrap();
+            let (out, notes) = add_through(
+                &door,
+                &["--kind", "memory", "--title", "T", "--text", "body", "-"],
+                "b\n",
+                false,
+            )
+            .await;
+            assert_eq!(out.code, 2, "{types_line}: {out:?} {notes}");
+            assert!(
+                out.stdout.contains("entry_kind \"memory\" is not declared"),
+                "{types_line}: {}",
+                out.stdout
+            );
+            assert_eq!(std::fs::read(&readme).unwrap(), before, "{types_line}");
+        }
     }
 
     #[tokio::test]

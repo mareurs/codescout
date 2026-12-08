@@ -284,6 +284,14 @@ pub enum EntryProblem {
     TagUndeclared { tag: String, declared: Vec<String> },
     #[error("status {0:?} is not declared in the collection readme")]
     StatusUndeclared(String),
+    /// The readme declares the status, but not for the type that holds the entry's kind.
+    #[error("status {status:?} is not a status of kind {kind:?}; its statuses: {}", allowed.join(", "))]
+    StatusNotOfKind {
+        status: String,
+        kind: String,
+        /// The statuses of the kind's type, sorted.
+        allowed: Vec<String>,
+    },
     #[error("status {status:?} needs a revisit_by date")]
     RevisitMissing { status: String },
     #[error("status {status:?} is terminal but the entry has no closed date")]
@@ -396,7 +404,8 @@ pub(crate) fn missing_required_entry_fields(
 }
 
 /// Check an entry against its collection's schema. A status the schema gives no class
-/// reports `StatusUndeclared` and no class-rule problems.
+/// reports `StatusUndeclared` and no class-rule problems. A declared status that the type of the
+/// entry's kind does not hold reports `StatusNotOfKind`.
 pub fn validate_entry(schema: &CollectionSchema, meta: &EntryMeta) -> Vec<EntryProblem> {
     let mut probs = Vec::new();
 
@@ -408,6 +417,13 @@ pub fn validate_entry(schema: &CollectionSchema, meta: &EntryMeta) -> Vec<EntryP
         None => probs.push(EntryProblem::StatusUndeclared(meta.status.clone())),
         Some(class) => {
             let status = || meta.status.clone();
+            if let Some(allowed) = schema.kind_excludes(&meta.entry_kind, &meta.status) {
+                probs.push(EntryProblem::StatusNotOfKind {
+                    status: status(),
+                    kind: meta.entry_kind.clone(),
+                    allowed,
+                });
+            }
             if class.needs_revisit() && meta.revisit_by.is_none() {
                 probs.push(EntryProblem::RevisitMissing { status: status() });
             }
@@ -926,5 +942,29 @@ mod tests {
     #[test]
     fn a_null_field_value_is_absent() {
         assert_eq!(problems("severity:\nghost:\n"), vec![]);
+    }
+
+    fn mixed_schema() -> CollectionSchema {
+        parse_schema(&fm("title: R\nlifetime: ledger\ntypes: [bug, task]\n")).unwrap()
+    }
+
+    fn meta(kind: &str, status: &str) -> EntryMeta {
+        parse_entry(&fm(&format!(
+            "entry_kind: {kind}\ntitle: T\nstatus: {status}\nstatus_since: 2026-11-11\ncreated: 2026-11-10\nclosed: 2026-11-11\n"
+        )))
+        .unwrap()
+    }
+
+    #[test]
+    fn validate_entry_reports_a_status_outside_the_kinds_type() {
+        let probs = validate_entry(&mixed_schema(), &meta("task", "fixed"));
+        assert!(probs
+            .iter()
+            .any(|p| matches!(p, EntryProblem::StatusNotOfKind { kind, .. } if kind == "task")));
+        // The same status is a status of a bug.
+        assert_eq!(
+            validate_entry(&mixed_schema(), &meta("bug", "fixed")),
+            vec![]
+        );
     }
 }

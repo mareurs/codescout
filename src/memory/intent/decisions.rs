@@ -209,6 +209,7 @@ async fn resolve_olds(door: &dyn DocDoor, olds: &[&str], new_dir: &str) -> Resul
         let declared = Declared {
             dir: placement.collection_dir.clone(),
             entry_kinds: schema.entry_kinds.clone(),
+            default_kind: schema.default_kind().map(String::from),
             anchored_kinds: schema.anchored().into_iter().map(String::from).collect(),
             statuses: schema
                 .statuses
@@ -685,8 +686,8 @@ pub(crate) async fn box_reaffirm(
 
 /// Files the decision `entry` in the box `box_key` with `anchors` (targets, as `--anchor` gives
 /// them), the `add` of a decision. Refused, with nothing written: an entry of a kind the box does
-/// not anchor (`anchored_kinds` of its readme, else `decision`; the kind a box that declares one
-/// entry kind gives is the one it declares), an anchor that a live entry of the box already holds
+/// not anchor (`anchored_kinds` of its readme, else `decision`; an entry that names no kind takes
+/// the box's default kind), an anchor that a live entry of the box already holds
 /// ([`NearDuplicate`](super::boxes::NearDuplicate)), and an anchor that cannot be hashed at `HEAD`.
 /// A held anchor does not refuse the add when that entry's key is in `distinct_from`, or when the
 /// readme lists the new entry's kind in `shared_anchor_kinds`: the entry is then filed and the holder
@@ -704,10 +705,9 @@ pub(crate) async fn file_decision(
     planned: &[PlannedFile],
 ) -> Result<Value> {
     let declared = box_declarations(door, box_key).await?;
-    let kind = match (entry.kind, declared.entry_kinds.as_slice()) {
-        (Some(kind), _) => kind,
-        (None, [only]) => only.as_str(),
-        (None, _) => {
+    let kind = match entry.kind.or(declared.default_kind.as_deref()) {
+        Some(kind) => kind,
+        None => {
             return Err(refuse(
                 format!(
                     "`--anchor` needs a kind this box anchors, and no kind was given: box \

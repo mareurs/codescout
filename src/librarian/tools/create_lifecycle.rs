@@ -325,7 +325,7 @@ pub(super) async fn entry_mode(
     let status = a
         .status
         .clone()
-        .unwrap_or_else(|| loaded.schema().initial_status.clone());
+        .unwrap_or_else(|| loaded.schema().initial_for(input.entry_kind).to_string());
     let art = NewArtifact {
         rel_path: entry.rel_path.clone(),
         content: Content::Rendered(entry.text),

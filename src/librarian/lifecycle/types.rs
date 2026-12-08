@@ -96,9 +96,12 @@ pub(crate) fn expand_types(
         (Some(v), None) => string_of(v, KEY_TYPE, &mut errs).map(|name| vec![name]),
         (None, Some(v)) => string_list(v, KEY_TYPES, "`types`", &mut errs),
     };
-    let Some(names) = names else {
+    let Some(mut names) = names else {
         return Err(errs);
     };
+    // A type named twice is that type once.
+    let mut seen = BTreeSet::new();
+    names.retain(|name| seen.insert(name.clone()));
 
     let mut defs = Vec::new();
     for name in &names {
@@ -197,10 +200,11 @@ fn merge(defs: &[&TypeDef]) -> Result<(BTreeMap<String, Value>, TypeFacts), Vec<
                     }
                 }
                 KEY_STATUSES | KEY_FIELDS | KEY_HINTS | KEY_FILES => {
-                    // `hints` is keyed by status and `files` by entry kind.
+                    // `files` is keyed by entry kind; `hints` is keyed by status.
                     let what = match key.as_str() {
                         KEY_FIELDS => "field",
                         KEY_FILES => "kind",
+                        KEY_HINTS => "hint",
                         _ => "status",
                     };
                     let union = keys
@@ -364,12 +368,19 @@ mod tests {
             clash("kind", "one"),
             clash("status", "wait"),
             clash("field", "f"),
-            clash("status", "gone"),
+            clash("hint", "gone"),
             clash("verb", "finish"),
         ] {
             assert!(errs.contains(&expected), "{expected}: {errs:?}");
         }
         assert_eq!(errs.len(), 5, "{errs:?}");
+    }
+
+    #[test]
+    fn all_core_types_merge_into_one_readme() {
+        let defs: Vec<&TypeDef> = core_types().iter().collect();
+        let (_, facts) = merge(&defs).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(facts.names, ["bug", "decision", "law", "task"]);
     }
 
     #[test]

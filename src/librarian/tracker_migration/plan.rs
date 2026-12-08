@@ -1452,6 +1452,14 @@ fn write_problem_text(n: &str, p: &WriteProblem) -> String {
         WriteProblem::StatusUndeclared(status) => format!(
             "{n}: status \"{status}\" is not declared by the collection. Set overrides.{n}.status."
         ),
+        WriteProblem::StatusNotOfKind {
+            status,
+            kind,
+            allowed,
+        } => format!(
+            "{n}: status \"{status}\" is not a status of kind \"{kind}\" (its statuses: {}). Set overrides.{n}.status.",
+            allowed.join(", ")
+        ),
         WriteProblem::Title(title) if title.trim().is_empty() || title.contains(['\n', '\r']) => {
             format!("{n}: the record has no one-line title. Give its first heading a title in the source.")
         }
