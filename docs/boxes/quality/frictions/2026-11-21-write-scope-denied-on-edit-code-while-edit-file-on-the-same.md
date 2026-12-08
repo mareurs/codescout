@@ -18,3 +18,7 @@ tool: edit_code
 **Why it waits:** No scope-guard difference found in the call sites; whether row 296251 wrote the file is unverified (see [[quality-frictions:FR-6]]).
 
 Source: the Watchlist of the frictions ledger, moved on 2026-11-21.
+
+## Now
+
+2026-12-08: the cause was real and a peer removed it today. Until then `edit_code` refused an out-of-root write with `write denied ... Call approve_write(...)`, while `edit_file` and `create_file` answered with an `@ack_*` handle through `resolve_write_or_capture`; the 12 `edit_code` rows of usage.db (2026-11-09 to 2026-11-26) all carry that refusal. Fix: `fae695bf0` (`feat(edit_code): an out-of-root write answers with an @ack_* handle, like edit_file and create_file`; `pending_out_of_root` in `src/tools/symbol/edit_code.rs`; `rename` still refuses, by design). Not verified live: this session's root was already approved, so a probe wrote instead of answering with a handle (reverted). Close as fixed-verified after `scripts/friction-probe.py` shows no `edit_code` refusal of this kind after the fix.
