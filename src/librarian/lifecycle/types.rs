@@ -418,6 +418,31 @@ mod tests {
     }
 
     #[test]
+    fn only_the_bug_kinds_share_an_anchor_alone_or_beside_decisions_and_laws() {
+        for types in [
+            json!(["bug"]),
+            json!(["bug", "decision"]),
+            json!(["decision", "bug"]),
+            json!(["law", "bug"]),
+        ] {
+            let fm = Frontmatter {
+                title: Some("T".into()),
+                extra: BTreeMap::from([
+                    ("lifetime".to_string(), json!("ledger")),
+                    ("types".to_string(), types.clone()),
+                ]),
+                ..Frontmatter::default()
+            };
+            let schema = parse_schema(&fm).unwrap_or_else(|e| panic!("{types}: {e:?}"));
+            assert_eq!(schema.shared_anchor_kinds, ["bug", "friction"], "{types}");
+        }
+        for name in ["decision", "law", "task"] {
+            let keys = &core_type(name).unwrap().keys;
+            assert!(!keys.contains_key("shared_anchor_kinds"), "{name}");
+        }
+    }
+
+    #[test]
     fn no_entry_kind_appears_in_two_core_types() {
         let mut held = BTreeMap::new();
         for t in core_types() {

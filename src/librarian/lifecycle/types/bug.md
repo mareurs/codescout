@@ -31,4 +31,7 @@ hints: {landed: verify, zombie: reproduce first}
 anchored_kinds:
 - bug
 - friction
+shared_anchor_kinds:
+- bug
+- friction
 ---

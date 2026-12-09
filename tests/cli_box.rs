@@ -2997,6 +2997,76 @@ fn every_typed_preset_makes_a_collection_that_files_with_a_title_and_takes_its_v
     }
 }
 
+/// A second live bug, or a friction, anchored at a file that a live bug holds is filed beside it and
+/// names it as related; a second decision or law at a file that one holds is refused.
+// mutation: take `shared_anchor_kinds` out of the bug type, or give it to the decision or law type.
+#[test]
+fn bugs_and_frictions_share_an_anchor_where_decisions_and_laws_do_not() {
+    let fx = repo_fixture();
+    opt_in(&fx);
+    std::fs::create_dir_all(fx.root.join("src")).unwrap();
+    std::fs::write(fx.root.join("src/a.rs"), "fn a() {}\n").unwrap();
+    commit_all(&fx);
+    // The `add` of a committed `commit: new-entries` collection commits its entry.
+    git(&fx.root, &["config", "user.name", "t"]);
+    git(&fx.root, &["config", "user.email", "t@example.com"]);
+    for (preset, target) in [
+        ("issues", "work/bugs"),
+        ("adr", "work/adr"),
+        ("laws", "work/laws"),
+    ] {
+        let out = boxed(&fx, &["new", preset, target, "--title", "T"]);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    }
+    commit_all(&fx);
+    // `add` anchored at src/a.rs: the exit code and the answer.
+    let add = |target: &str, more: &[&str]| -> (Option<i32>, String) {
+        let args = [&[target, "add", "--anchor", "src/a.rs"], more].concat();
+        let out = boxed(&fx, &args);
+        (out.status.code(), text(&out.stdout))
+    };
+    let filed = |target: &str, more: &[&str]| -> (String, String) {
+        let (code, shown) = add(target, more);
+        assert_eq!(code, Some(0), "{more:?}: {shown}");
+        (shown.lines().next().unwrap().to_string(), shown)
+    };
+
+    let bug = |title: &'static str| ["--severity", "med", "--title", title];
+    let (first, _) = filed("work/bugs", &bug("Parser drops trailing commas"));
+    let (second, shown) = filed("work/bugs", &bug("Window never repaints"));
+    assert!(
+        shown.contains(&format!("related: {first} [anchor]")),
+        "{shown}"
+    );
+    let friction = [
+        &bug("Flag order surprises callers")[..],
+        &["--kind", "friction"],
+    ]
+    .concat();
+    let (third, shown) = filed("work/bugs", &friction);
+    for held in [&first, &second] {
+        assert!(shown.contains(&format!("{held} [anchor]")), "{shown}");
+    }
+    let entry =
+        std::fs::read_to_string(fx.root.join(format!("docs/boxes/work/bugs/{third}.md"))).unwrap();
+    assert!(
+        entry.contains("\nentry_kind: friction\n") && entry.contains("\n- src/a.rs sha256:"),
+        "{entry}"
+    );
+
+    for target in ["work/adr", "work/laws"] {
+        let (held, _) = filed(target, &["--title", "Parser keeps trailing commas"]);
+        let (code, shown) = add(target, &["--title", "Window repaints on resize"]);
+        assert_eq!(code, Some(2), "{target}: {shown}");
+        assert!(
+            shown.contains("a live entry holds the same anchor") && shown.contains(&held),
+            "{target}: {shown}"
+        );
+    }
+    let check = boxed(&fx, &["work/bugs", "check"]);
+    assert_eq!(check.status.code(), Some(0), "{}", text(&check.stdout));
+}
+
 /// `add --<field> V` sets a declared field, in the form `list --<field> V` filters on.
 #[test]
 fn add_takes_a_declared_field_as_a_flag() {
