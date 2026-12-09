@@ -7946,13 +7946,13 @@ fn core_promote_to_a_box_that_refuses_the_kind_leaves_the_source_and_the_target_
     );
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{stdout}");
-    // The refusal is the real `doc(create)` of the target box, which only the target step reaches.
     assert!(
         stdout.starts_with(
-            "NOT DONE — the entry cannot be created: entry_kind \"bogus\" is not declared"
+            "NOT DONE — entry kind \"bogus\" is not declared by box `lessons`. Available kinds are lesson"
         ),
         "{stdout}"
     );
+    assert!(stdout.contains("pass `--kind <kind>`"), "{stdout}");
     assert_eq!(
         std::fs::read(&source_rel).unwrap(),
         before,
