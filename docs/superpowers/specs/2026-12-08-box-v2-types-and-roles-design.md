@@ -1,7 +1,7 @@
 ---
 anchors:
-- src/librarian/lifecycle/schema.rs#CollectionSchema sha256:56e063b64f15e3f414cf970bdc577cbad5b5a4c4d17c046a2e348fba4bce2a9a
-- src/cli/boxes/templates.rs#builtin sha256:f96f512d4a41bf654f6d33a01a49d42e73aa0dac5e1e45edc1e606819062d97d
+- src/librarian/lifecycle/schema.rs#CollectionSchema sha256:7410f50dc2f469ad3a8926f9d632246906bae58a41fbe6735aa040b95a4e6d98
+- src/cli/boxes/templates.rs#builtin sha256:bb1828e75d9d535100e6a6b14bbdb56ed93a7def83683c30867b05b638650f50
 - src/cli/boxes/templates.rs#load sha256:259cff7df005898bb76c3d3d5514447ac01386c27cf059477adf5349b1665080
 - src/cli/boxes/roles.rs#load sha256:1791a5cd870df169ecb9d37ca4e24e7df3280d78939fdfbf506f29dd2dbd1d95
 - src/librarian/lifecycle/timeline/load.rs#DECISION_KIND sha256:11239a567e8f61418ad369055bfc96180bf45f89d6e4e5e32abb0c6ffe7c6f92
@@ -78,7 +78,7 @@ This section is the target. Not built in phase 1: local types and `extends`, typ
 
 | Type | Kinds | Lifecycle (open -> terminal) | Natural verbs | Traits and sections |
 |---|---|---|---|---|
-| `bug` | bug, friction | open, taken, investigating, landed, zombie -> fixed, mitigated, wontfix, superseded | take, fix, mitigate, wontfix | `severity` (high, med, low) required; fields `claimed_by`, `last_observed`, `no_fix_commit`, `unverified`, `related`; hints on `landed` and `zombie`; sections Symptom, Reproduction, Root cause, Fix; may anchor, and shares an anchor: a second live entry at the same file is filed and named as related |
+| `bug` | bug, friction | open, taken, investigating, landed, zombie -> fixed, mitigated, wontfix, superseded | take, fix, mitigate, wontfix | `severity` (high, med, low) required; fields `claimed_by`, `last_observed`, `no_fix_commit`, `unverified`, `related`; hints on `landed` and `zombie`; sections Symptom, Reproduction, Root cause, Fix; may anchor; a bug or friction whose anchor overlaps a live entry's (same file and fragment, or a whole-file anchor) is filed beside it and named as related |
 | `task` | task, residual, todo | open, taken, blocked -> done, dropped, superseded | take, block, done, drop | — |
 | `decision` | decision | proposed, accepted (initial) -> adopted, superseded, dropped | accept, adopt, drop | anchored, judged; optional fields `confidence` (high, med, low), `source`; sections Context, Alternatives, Consequences, Scope, Revisit when |
 | `law` | law, gotcha | new, in-force -> superseded, dropped | enforce, drop | anchored, judged, memory; `entry_cap` 8192; sections Rule, Applies when, Because |
