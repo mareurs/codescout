@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust; the engines registry (`src/engines/`), `GuideLedger`, `lifecycle::collection` loaders.
 
-**Spec:** ADR `docs/boxes/knowledge/adr/2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a.md` (step S2 and its amendments), and the evidence in [[knowledge-memory-architecture-session-log]] F-13 (the replay and the code facts). Operator decisions of 2026-11-24: every box, not only `laws`; a cap of N lines per answer; the 8 paths of the S1 reach gap reach nothing on purpose.
+**Spec:** ADR `docs/boxes/knowledge/adr/2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a.md` (step S2 and its amendments), and the evidence in [[knowledge-log-memory-architecture-session-log]] F-13 (the replay and the code facts). Operator decisions of 2026-11-24: every box, not only `laws`; a cap of N lines per answer; the 8 paths of the S1 reach gap reach nothing on purpose.
 
 ## Global Constraints
 

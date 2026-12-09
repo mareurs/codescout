@@ -24,7 +24,7 @@ The what-if column adds 13 anchors to 5 entries, each a file that the entry's bo
 **What follows for S2:**
 - The ADR pass rule ("delivered or read" rises from 9.4% to at least 50% of the combinations) cannot fail. An edit call carries its own path, so every (pair, anchoring entry) combination at an edit is delivered by construction: 46 of 46. The informative part is the order: 38 of 46 (83%) arrive at a read before the edit, and 8 arrive in the edit's answer, after the change.
 - The byte rule holds by a wide margin: 27 B per pair on average against the 2 KB limit.
-- Reach is small. Only 34 of the 515 pairs that edit a file edit one that a `laws` entry anchors; the baseline of [[knowledge-memory-architecture-session-log:F-3]] had 164 such pairs on the topic anchors. Five anchor files are archived issues with 0 calls in the window.
+- Reach is small. Only 34 of the 515 pairs that edit a file edit one that a `laws` entry anchors; the baseline of [[knowledge-log-memory-architecture-session-log:F-3]] had 164 such pairs on the topic anchors. Five anchor files are archived issues with 0 calls in the window.
 - The 8 paths of the S1 reach gap carry 1,351 calls (`src/lsp/client.rs` 373, `src/util/path_security.rs` 352, `CLAUDE.md` 233, `Cargo.toml` 161, `src/memory/anchors.rs` 72, `src/librarian/catalog/audit/mod.rs` 56, `.codescout/system-prompt.md` 52, `src/tools/mod.rs` 52). No `laws` entry anchors any of them, and no entry body names any of them.
 
 **Code facts for the build (read 2026-11-24):**

@@ -27,7 +27,7 @@ status_since: 2026-11-23
 - Topic queries use `SemanticMemoryStore`; box queries use `doc(find, semantic=…)` in the librarian catalog (`box_query`, `boxes.rs:869-894`).
 
 **Delivery:**
-- At session start the full list of names arrives three times: the SessionStart hook (`codescout MEMORIES:`, built by the JS walk in `hooks/detect.mjs`, see [[knowledge-memory-architecture-session-log:F-2]]), the `memories` array of `workspace(activate)`, and the "Project Status (details)" block of the first tool response (`build_status_response_block`, `src/prompts/mod.rs:299`). About 7 KB each, about 14 KB duplicated. Each subagent gets another copy through `hooks/subagent-guidance.mjs`.
+- At session start the full list of names arrives three times: the SessionStart hook (`codescout MEMORIES:`, built by the JS walk in `hooks/detect.mjs`, see [[knowledge-log-memory-architecture-session-log:F-2]]), the `memories` array of `workspace(activate)`, and the "Project Status (details)" block of the first tool response (`build_status_response_block`, `src/prompts/mod.rs:299`). About 7 KB each, about 14 KB duplicated. Each subagent gets another copy through `hooks/subagent-guidance.mjs`.
 - No copy has a description line, so the model chooses from slugs.
 - The hot view hook (`hooks/hot-view.mjs`, `MAX_COLLECTIONS = 8`) checks collections in alphabetical order, so `runtime` and `work-streams` fall off in this repository.
 - Doc drift: `src/prompts/README.md` and the comments at `src/prompts/mod.rs:42-45` imply that the name list is in the server instructions; `persistent_status_segments` filters it out (`mod.rs:263-269`).

@@ -15,7 +15,7 @@ topic: memory-architecture
 
 **Temporary.** This tracker holds one open question for a separate session. When the question is decided, the answer goes into the proposal `[[2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a]]` (an amendment, or a decision in the `adr` box), and this file is archived.
 
-**Evidence log:** [[knowledge-memory-architecture-session-log]] (`docs/trackers/memory-architecture-session-log.md`), F-1 to F-4.
+**Evidence log:** [[knowledge-log-memory-architecture-session-log]] (`docs/trackers/memory-architecture-session-log.md`), F-1 to F-4.
 
 ## Why it matters
 
