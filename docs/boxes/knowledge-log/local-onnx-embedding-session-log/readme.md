@@ -91,7 +91,7 @@ tests passed without ever loading a model, and the totals were identical either 
 - **Clippy** `--workspace --all-targets --features local-embed`: clean. The earlier bare
   `cargo clippy` resolves to the root package under default features and lints neither
   `codescout-embed` nor any local-embed code.
-- **`--features local-embed,retrieval-e2e`** compiles — [[knowledge-local-onnx-embedding-session-log:F-5]] stays fixed.
+- **`--features local-embed,retrieval-e2e`** compiles — [[knowledge-log-local-onnx-embedding-session-log:F-5]] stays fixed.
 - **All four `--no-default-features` combos** build, including the network-free
   `local-embed`-only shape.
 - **End-to-end on the release binary:** `resolve_weights_dir` descends into the lone
@@ -101,7 +101,7 @@ tests passed without ever loading a model, and the totals were identical either 
   functions last — so the vectors are semantically meaningful, not zeros or noise.
 
 **One defect found and fixed** (`38e0980b`): a configured url silently discarded a
-`local-dir:` model, inverting the offline guarantee. See [[knowledge-local-onnx-embedding-session-log:F-7]], [[knowledge-local-onnx-embedding-session-log:F-8]], [[knowledge-local-onnx-embedding-session-log:W-5]] above and
+`local-dir:` model, inverting the offline guarantee. See [[knowledge-log-local-onnx-embedding-session-log:F-7]], [[knowledge-log-local-onnx-embedding-session-log:F-8]], [[knowledge-log-local-onnx-embedding-session-log:W-5]] above and
 `docs/issues/2026-08-13-url-silently-overrides-local-dir-model.md`. `cargo rb` was also
 widened to include `local-embed`, since that alias **is** the live-MCP build and a routine
 rebuild otherwise strips the capability from a running setup.

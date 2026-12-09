@@ -13,7 +13,7 @@ archived: 2026-11-28
 
 **Observed:** Task 8, round 2.
 
-**Got:** the round-1 fix for the inert guard ([[knowledge-local-onnx-embedding-session-log:F-2]]) introduced `known_dim()`, which returned `Some(0)` for a remote-resolved backend — `RemoteEmbedder::dimensions()` is 0 until the first embed. `Some(0).or(pin)` short-circuits, so an operator pin could not rescue it, and the guard then errored on every query, self-sustainingly: it runs before the embed that would populate the dimension. A permanent wedge.
+**Got:** the round-1 fix for the inert guard ([[knowledge-log-local-onnx-embedding-session-log:F-2]]) introduced `known_dim()`, which returned `Some(0)` for a remote-resolved backend — `RemoteEmbedder::dimensions()` is 0 until the first embed. `Some(0).or(pin)` short-circuits, so an operator pin could not rescue it, and the guard then errored on every query, self-sustainingly: it runs before the embed that would populate the dimension. A permanent wedge.
 
 **Probable cause:** two nearly-identical predicates one line apart. `build_embedder` selects the adapter on `embedder_url.is_none()`; `backend_is_local` additionally requires a `local:` prefix. The new code's comment assumed the second.
 

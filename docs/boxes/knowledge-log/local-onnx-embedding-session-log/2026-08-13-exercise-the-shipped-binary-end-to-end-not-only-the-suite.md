@@ -28,7 +28,7 @@ ships with its headline guarantee failing open.
 
 **Confirming data points:**
 1. This session — the url/local-dir defect, invisible to the suite, obvious to the binary.
-2. [[knowledge-local-onnx-embedding-session-log:F-1]] / [[knowledge-local-onnx-embedding-session-log:W-2]] (same work stream) — guards deletable with the suite green; same root shape,
+2. [[knowledge-log-local-onnx-embedding-session-log:F-1]] / [[knowledge-log-local-onnx-embedding-session-log:W-2]] (same work stream) — guards deletable with the suite green; same root shape,
    found by mutation rather than by running anything.
 
 **Impact:** high — it is the difference between "the tests pass" and "the feature does what

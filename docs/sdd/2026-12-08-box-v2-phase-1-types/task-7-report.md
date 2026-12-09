@@ -48,7 +48,7 @@ Not covered by the gate (its own list): the three heavy Python suites, `server-s
 | What | Result |
 |---|---|
 | `box check --json \| jq -S .` | identical (1519 bytes each); no finding added or removed |
-| `box <box>/<collection>` open card, 41 collections | identical (40 exit 0; `knowledge/local-onnx-embedding-session-log` exit 2 in both: ended) |
+| `box <box>/<collection>` open card, 41 collections | identical (40 exit 0; `knowledge-log/local-onnx-embedding-session-log` exit 2 in both: ended) |
 | `box <box>/<collection> check --json`, 41 collections | identical (32 exit 0, 9 exit 1 in both: findings that the base has too) |
 | `box <box>` open, 9 boxes | identical |
 | `box --json` | identical |
