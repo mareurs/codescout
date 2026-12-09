@@ -48,6 +48,6 @@ template_version: 1
 
 # Codex frictions
 
-File codescout, plugin, hook and skill friction specific to this client. Record the client surface and version, the exact observation or reproduction, and the recovery or impact. Search for an existing entry before filing. Use the core `add` verb to file an observation in the inbox.
+File codescout, plugin, hook and skill friction specific to Codex. Record the client surface and version, the exact observation or reproduction, and the recovery or impact. Search for an existing entry before filing. Use the core `add` verb to file an observation in the inbox.
 
 The general codescout frictions collection holds Claude Code and shared findings.

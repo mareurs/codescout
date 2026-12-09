@@ -23,7 +23,7 @@ template_version: 1
 
 # Bug claim liveness work stream
 
-The log of one work stream. It ends: when every entry is terminal, the stream is archived whole.
+The log of the bug claim liveness work stream. It ends: when every entry is terminal, the stream is archived whole.
 
 ## Entry template
 

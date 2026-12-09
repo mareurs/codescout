@@ -23,7 +23,7 @@ template_version: 1
 
 # Probes of the runtime box
 
-The probes of this box. A probe is a script that measures; it is not a box verb. One entry holds one probe: the entry says what it measures and what it does not check, and the script is attached to it.
+The probes of the runtime box. A probe is a script that measures; it is not a box verb. One entry holds one probe: the entry says what it measures and what it does not check, and the script is attached to it.
 
 ## Rules
 

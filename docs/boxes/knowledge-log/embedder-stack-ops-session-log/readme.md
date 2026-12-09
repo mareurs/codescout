@@ -23,7 +23,7 @@ template_version: 1
 
 # Embedder stack ops work stream
 
-The log of one work stream. It ends: when every entry is terminal, the stream is archived whole.
+The log of the embedder stack ops work stream. It ends: when every entry is terminal, the stream is archived whole.
 
 ## Entry template
 
