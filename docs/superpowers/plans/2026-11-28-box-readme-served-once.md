@@ -165,7 +165,7 @@ Rule (the algorithm the signature does not decide): the result is the box body a
 ### Task 9: Migrate the existing readmes
 
 **Files:**
-- Modify: the `readme.md` of `knowledge/adr`, `knowledge/probes`, `quality/probes`, `runtime/probes`, `quality/windows`, `runtime/runtime`, `runtime/recon` (under `docs/boxes/`)
+- Modify: the `readme.md` of `knowledge/adr`, `knowledge/probes`, `quality/probes`, `runtime/probes`, `quality/windows`, `runtime/runtime`, `codescout/recon` (under `docs/boxes/`)
 - The script lives in the scratchpad and is not committed (a one-off, not a verb).
 
 - [ ] **Step 1:** Write the script: for each readme with a `template:` line that resolves (`templates::load` names: `adr`, `probes`, `issues`, `runtime`, `worklog`, `sprint`, `constitution`), drop each `##` section whose trimmed text equals the template's section of the same heading, except `Entry template`. Print the sections dropped per box. Dry run first; compare the dropped total with the 8456-byte measure of the design minus the `Entry template` bytes that stay.

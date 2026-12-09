@@ -22,7 +22,7 @@ This design changes what a box *is*, not where it is stored. Today one collectio
 ## Evidence (2026-12-05 to 2026-12-08, codescout and MRV-poc; full record in the evidence entry)
 
 - **Copies drift.** The `issues` template seeds 8 codescout collections whose statuses now differ (`provenance-subsystem`: settled/descoped/killed; `tool-usage-patterns`: open/recorded). `inbox` was copied into `quality/codex`, `opencode` and `copilot-frictions` without its `note`/`admit` verbs, which live only in `quality/frictions/scripts/`. codescout renamed severity `medium` to `med` (`8b0360522`); MRV-poc's bugs readme still says `medium`.
-- **Verbs are not guessable.** 32 `lessons` errors in MRV-poc: its `codescout/recon` was made from an older copy without the verb that codescout's `runtime/recon` has. Agents also tried `read`, `readme`, `bugs`; the refusal says "its verbs: none".
+- **Verbs are not guessable.** 32 `lessons` errors in MRV-poc: its `codescout/recon` was made from an older copy without the verb that codescout's `codescout/recon` has. Agents also tried `read`, `readme`, `bugs`; the refusal says "its verbs: none".
 - **Fields are not visible.** 10 `add quality/bugs` refusals for a missing required `severity`, each fixed by a retry; `severity` and `old_string` sent as keys in MRV-poc.
 - **Agents invent the missing structure.** 48 MRV-poc bugs carry an undeclared `**Lane:**`; bug bodies repeat Symptom / Reproduction / Root cause / Fix. MRV-poc agents use `scratch` as a to-do inbox ("File in bugs/bugs: ...", 27 adds in 3 sessions).
 - **Retrieval is by words.** codescout: 77 `find`, 0 with `--kind`, `--tag`, `--status` or `--meaning`; 238 `show`->`show` pairs. MRV-poc: 165 `find`, `--kind` 19, `--meaning` 0.

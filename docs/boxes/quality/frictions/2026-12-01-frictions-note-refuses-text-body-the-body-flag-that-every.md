@@ -24,7 +24,7 @@ tool: codescout box
 ## Evidence (auto)
 
 - row 519888 · symbols · path_not_found · 2026-12-01 10:38:31.244 · path not found: <project>/src/tools/onboarding — hint: Use tree to explore the directory structure, or symbols(path) to list symbols in a file or directory. Nearest existing d
-- row 519884 · call:box recon/lessons · - · 2026-12-01 10:38:29.611 · exit code 2: box runtime/recon has no verb "lessons"; its verbs: none
+- row 519884 · call:box recon/lessons · - · 2026-12-01 10:38:29.611 · exit code 2: box codescout/recon has no verb "lessons"; its verbs: none
 
 ## Closed
 

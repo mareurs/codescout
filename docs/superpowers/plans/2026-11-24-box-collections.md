@@ -204,7 +204,7 @@ The path layout is still the old one in this task; readmes gain `lifetime`.
   - `add_on_a_box_refuses_a_kind_two_collections_declare` (both declare `residual`): exit 2, text holds `codescout box runtime/runtime add` and `codescout box runtime/residuals add`.
   - `a_box_key_wins_over_a_bare_collection_name` (Review Focus): box `bugs` and box `quality` holding `bugs` → `codescout box bugs` opens box `bugs`; `codescout box quality/bugs` opens the collection.
   - `the_root_view_groups_a_box_of_several_collections` (text lines exact as above) and `a_box_of_one_collection_prints_todays_line`.
-  - `end_writes_ended_and_moves_nothing`: after `codescout box runtime/recon end`, `docs/boxes/runtime/recon/readme.md` holds `ended: <today>`, every other byte of the readme is unchanged, no folder moved; the root view no longer lists `recon`; `codescout box runtime/recon list --all` still lists its entries.
+  - `end_writes_ended_and_moves_nothing`: after `codescout box codescout/recon end`, `docs/boxes/codescout/recon/readme.md` holds `ended: <today>`, every other byte of the readme is unchanged, no folder moved; the root view no longer lists `recon`; `codescout box codescout/recon list --all` still lists its entries.
 - [ ] **Step 2: Run them, expect FAIL.**
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `scripts/with-slot.sh cargo test --test cli_box` and `--lib cli::boxes`; expect PASS.

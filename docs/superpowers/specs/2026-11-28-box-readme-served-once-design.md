@@ -32,7 +32,7 @@ Measured on 2026-11-28 (`.codescout/usage.db`, table `tool_calls`, `tool_name='c
   3067, the readme 1859 to 1963. The readme is about 36% of the view.
 - 8456 bytes of readme text in 11 boxes are byte-identical to the same section of their template
   (`knowledge/adr` 1614, the three `probes` boxes 2055 + 431 + 1193, `quality/windows` 1259,
-  `runtime/runtime` 1200, `runtime/recon` 704). Only `adr`, `probes`, `windows`, `runtime` and
+  `runtime/runtime` 1200, `codescout/recon` 704). Only `adr`, `probes`, `windows`, `runtime` and
   `recon` copy sections whole; the other `issues` boxes edited theirs.
 - 4 of 18 boxes that name a template name one that does not exist: `client-frictions` (3 boxes) and
   `box` (`quality/prompt-hamsa`). Neither the binary nor `.codescout/box/templates/` holds them.

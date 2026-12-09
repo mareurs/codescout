@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust (tokio, serde_json), git, Node (the companion hook), bash (the hook's test).
 
-**Spec:** the horizon entry `docs/boxes/knowledge/horizon/2026-11-23-batched-boxes-write-and-flush-in-a-linked-worktree-records.md`; `docs/superpowers/specs/2026-11-22-box-batched-commits-design.md` D3 to D6; `docs/superpowers/plans/2026-11-23-artifact-identity-plan-e6-derived-writes.md` ruling R7. Seam facts read at `282898007`: recon entry `docs/boxes/runtime/recon/2026-11-23-batched-worktree-the-scout-before-the-slice-settled-the-mcp.md`. Read the horizon entry and the recon entry before Task 1.
+**Spec:** the horizon entry `docs/boxes/knowledge/horizon/2026-11-23-batched-boxes-write-and-flush-in-a-linked-worktree-records.md`; `docs/superpowers/specs/2026-11-22-box-batched-commits-design.md` D3 to D6; `docs/superpowers/plans/2026-11-23-artifact-identity-plan-e6-derived-writes.md` ruling R7. Seam facts read at `282898007`: recon entry `docs/boxes/codescout/recon/2026-11-23-batched-worktree-the-scout-before-the-slice-settled-the-mcp.md`. Read the horizon entry and the recon entry before Task 1.
 
 ## Global Constraints
 

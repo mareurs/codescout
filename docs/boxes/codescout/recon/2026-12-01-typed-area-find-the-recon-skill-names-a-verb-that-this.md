@@ -11,7 +11,7 @@ log:
 status_since: 2026-12-03
 ---
 
-**What happened:** The skill's Phase 1 says to run `codescout box recon lessons`. In this repository the call printed `NOT DONE — box runtime/recon has no verb "lessons"; its verbs: none`. The box lives at `runtime/recon`, and the address `recon` resolves to it.
+**What happened:** The skill's Phase 1 says to run `codescout box recon lessons`. In this repository the call printed `NOT DONE — box codescout/recon has no verb "lessons"; its verbs: none`. The box lives at `codescout/recon`, and the address `recon` resolves to it.
 
 **What I did:** Skipped the lessons read and scouted the code directly (src/cli/boxes/read.rs, promote.rs, write/rewrite.rs).
 

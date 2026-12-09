@@ -19,4 +19,4 @@ status_since: 2026-11-29
 
 **Detectable by:** an anchor on the spec at `src/cli/boxes/templates.rs#Lifetime` and `src/librarian/lifecycle/layout.rs#Lifecycle`, judged at commit time; proposed in `docs/superpowers/specs/2026-11-29-anchored-specs-design.md` (S4, test 1 replays this commit).
 
-**Narrated in:** `runtime/recon` [[2026-11-29-box-lifetimes-spec-d1-built-the-scratch-box-on-a-temp]].
+**Narrated in:** `codescout/recon` [[2026-11-29-box-lifetimes-spec-d1-built-the-scratch-box-on-a-temp]].

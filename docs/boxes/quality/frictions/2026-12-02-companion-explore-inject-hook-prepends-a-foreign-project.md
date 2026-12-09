@@ -15,4 +15,4 @@ tool: Agent
 
 ## Evidence (auto)
 
-- row 531918 · call:box recon/lessons · - · 2026-12-02 09:40:57.834 · exit code 2: box runtime/recon has no verb "lessons"; its verbs: none
+- row 531918 · call:box recon/lessons · - · 2026-12-02 09:40:57.834 · exit code 2: box codescout/recon has no verb "lessons"; its verbs: none
