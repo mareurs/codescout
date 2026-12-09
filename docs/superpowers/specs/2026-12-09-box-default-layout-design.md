@@ -78,7 +78,7 @@ A project may keep a box for a subject that is not a record of the project itsel
 | `codescout` (5) | `recon`, `hygiene`, `pika`, `prompt-hamsa` (done by `codescout-c4`), `tool-usage-patterns` | `codescout/tool-usage-patterns` |
 | `quality` (10) | `bugs`, `windows`, `frictions`, `review-catches`, `claim-decay`, `albert-feedback`, `probes`, `codex`, `copilot`, `opencode` | `quality/copilot`, `quality/opencode` |
 | `knowledge` (7) | `adr`, `laws`, `debug`, `horizon`, `harnesses`, `provenance-subsystem`, `probes` | `knowledge/harnesses` |
-| `runtime` (8) | `runtime`, `residuals`, `open-issue-work-queue`, `work-streams`, `context-migration`, `system-retrospective-improvements`, `carbon-migration`, `probes` | `carbon-migration/carbon-migration` |
+| `runtime` (8) | `runtime`, `residuals`, `open-issue-work-queue`, `work-streams`, `context-migration`, `system-retrospective-improvements`, `carbon-migration`, `probes` | `runtime/carbon-migration` |
 | `knowledge-log` (11) | the 11 session logs | done by `codescout-c4` |
 
 Five placements are a judgement, not a measurement: `provenance-subsystem`, `horizon`, `carbon-migration`, `albert-feedback` and `harnesses` sit on the border of `knowledge` and `runtime`. The operator may move any of them; each is one `box mv`. Their moves wait for the operator's word; the other moves do not.

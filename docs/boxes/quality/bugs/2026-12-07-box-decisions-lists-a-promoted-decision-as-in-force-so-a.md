@@ -19,13 +19,13 @@ status_since: 2026-12-07
 
 **Symptom:** after promoting two decisions on 2026-12-07:
 ```
-decisions: carbon-migration (docs/boxes/carbon-migration/carbon-migration): 6 in force, 0 suspect, 0 hidden (superseded or dropped)
+decisions: carbon-migration (docs/boxes/runtime/carbon-migration): 6 in force, 0 suspect, 0 hidden (superseded or dropped)
 - [[2026-12-05-codescout-publishes-a-versioned-read-contract-for-box]] promoted since 2026-12-07, unanchored: ...
 - [[2026-12-04-target-v2-workspace-dag-cs-core-to-feature-gated-cs-box-and]] promoted since 2026-12-07, unanchored: ...
 ```
 The first one is also `accepted` in `knowledge/adr` as `2026-12-07-codescout-publishes-a-versioned-read-contract-for-box`, so the root view counts one decision twice.
 
-**Reproduction:** HEAD `68fbce8f5`. `codescout box carbon-migration/carbon-migration decisions`.
+**Reproduction:** HEAD `68fbce8f5`. `codescout box runtime/carbon-migration decisions`.
 
 **Root cause:** `src/librarian/lifecycle/timeline/mod.rs:26-29`: the two end statuses are the constants `SUPERSEDED` and `DROPPED`; no other terminal status leaves force. Not checked: whether `done` should stay in force. A test pins a `done` decision as in force (`src/cli/boxes/timeline.rs`, the expected text "[[2026-11-02-moved]] done since 2026-11-02"), so `done` looks intended: a decision carried out stays in force.
 

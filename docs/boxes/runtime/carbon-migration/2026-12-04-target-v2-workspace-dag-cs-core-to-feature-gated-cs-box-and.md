@@ -23,7 +23,7 @@ status_since: 2026-12-07
 **Validation 2026-12-05 (second session):**
 - `cs-core` as listed (`RecoverableError`, `detect_worktree_info`, `OutputBuffer`, `TelemetrySink`, markdown sections) holds unrelated concerns under one name: a utils crate. Name the domain concept of each part before extraction (errors, worktree detection, telemetry, markdown), or the crate becomes the place every module imports from.
 - Box v2 adds new agent surfaces (repo-wide kind traits, reserved status names, composite box templates, `freeze`, `box context`, `box ready --claim`) and does not name which IRON LAW item each costs, as `CLAUDE.md` requires. The three status "collisions" are per-collection mappings, not shown defects. The `88.5%` buried-knowledge figure has no stated method; it counts words, not content.
-- This collection's own key, `carbon-migration/carbon-migration`, has the single-collection wrapper shape that §5.1 of the review counts as a flaw.
+- This collection's own key, `runtime/carbon-migration`, has the single-collection wrapper shape that §5.1 of the review counts as a flaw.
 - On hold: `box ready --claim`, composite templates and `freeze` wait until the read contract lands ([[2026-12-05-codescout-publishes-a-versioned-read-contract-for-box]]); the overseer is the first outside reader of box output.
 
 **Why it matters later:** Extracting `cs-core` (`RecoverableError`, `detect_worktree_info`, `TelemetrySink`, markdown heading helpers) immediately makes `ast`, `symbol`, `retrieval`, and `lsp` acyclic, while splitting `src/memory/intent/` and non-box `src/cli/` into feature-gated `cs-box` removes `pulldown-cmark`, `ulid`, `jsonschema`, `serde_yml`, and ~75% of `git2`/`rusqlite` call sites from lean builds.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Stage 4b paired run: the verdict by the analysis plan
-(docs/boxes/carbon-migration/carbon-migration/2026-12-07-stage-4b-paired-run-the-verdict-reads-cost-first-by-task.md).
+(docs/boxes/runtime/carbon-migration/2026-12-07-stage-4b-paired-run-the-verdict-reads-cost-first-by-task.md).
 
     python3 -I scripts/analyze_pair.py pair-all.jsonl
 

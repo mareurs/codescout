@@ -30,7 +30,7 @@ The log of the Carbon Migration stream: decoupling the v1 monolith into an acycl
 
 **Full baseline report:** `docs/reviews/2026-12-04-architecture-review-and-v2-blueprint.md` (HEAD `19643905b`).
 
-It holds what is true while the plan runs: a choice, a deviation, a rule the change must keep, something the code or a tool taught. It ends when every entry is terminal, and `codescout box carbon-migration/carbon-migration end` ends the collection.
+It holds what is true while the plan runs: a choice, a deviation, a rule the change must keep, something the code or a tool taught. It ends when every entry is terminal, and `codescout box runtime/carbon-migration end` ends the collection.
 
 ## Entry template
 

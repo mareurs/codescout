@@ -11,7 +11,7 @@ anchors:
 
 **Date:** 2026-12-08
 **Status:** Phase 1 built; phases 2-5 open.
-**Decision records:** `carbon-migration/carbon-migration` entries `2026-12-08-box-v2-partition-entry-types-are-named-once-a-small-core-set` (option C, refined to two roles) and `2026-12-08-box-v2-evidence-what-agents-did-with-boxes-in-the-last-3` (the evidence).
+**Decision records:** `runtime/carbon-migration` entries `2026-12-08-box-v2-partition-entry-types-are-named-once-a-small-core-set` (option C, refined to two roles) and `2026-12-08-box-v2-evidence-what-agents-did-with-boxes-in-the-last-3` (the evidence).
 
 ## Intent
 
