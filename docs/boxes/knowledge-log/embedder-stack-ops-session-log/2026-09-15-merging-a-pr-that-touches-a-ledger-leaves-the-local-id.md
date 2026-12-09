@@ -26,7 +26,7 @@ The local checkout was 5 commits behind origin (`8c217e1a..17c9a338`, derived at
 
 **Detected only because the scout read the high-water mark before appending** rather than after. Had the `W` been written first and verified after, the collision would have been durable and would have surfaced as an Ambiguous citation later, far from its cause.
 
-**Scope, stated rather than assumed:** `F` was unaffected here — both sides sat at 2, so `F-3` was safe either way, and [[knowledge-embedder-stack-ops-session-log:F-3]]/[[knowledge-embedder-stack-ops-session-log:F-4]]/[[knowledge-embedder-stack-ops-session-log:F-5]] were written on that basis. This is not a property of `F`; it is a coincidence of this ledger's two namespaces advancing independently. A merge touching the `F` half would poison `F` identically.
+**Scope, stated rather than assumed:** `F` was unaffected here — both sides sat at 2, so `F-3` was safe either way, and [[knowledge-log-embedder-stack-ops-session-log:F-3]]/[[knowledge-log-embedder-stack-ops-session-log:F-4]]/[[knowledge-log-embedder-stack-ops-session-log:F-5]] were written on that basis. This is not a property of `F`; it is a coincidence of this ledger's two namespaces advancing independently. A merge touching the `F` half would poison `F` identically.
 
 **Narrowest seam for a mechanism:** `append_entry` already knows the artifact's path and the repo. Comparing the ledger's blob against its upstream counterpart (or simply refusing when `git rev-list --count HEAD..@{upstream} -- <ledger path>` is non-zero) would turn a silent collision into a refusal naming the pull that clears it. Cheaper alternative with no git dependency: have the merge path mark touched ledgers stale in the catalog.
 

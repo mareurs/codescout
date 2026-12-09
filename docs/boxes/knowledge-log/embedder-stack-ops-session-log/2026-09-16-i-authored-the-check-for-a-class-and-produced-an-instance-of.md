@@ -19,7 +19,7 @@ between.
 
 | | |
 |---|---|
-| tell authored | `16575b1a`, 2026-09-16 **10:52:32Z** — [[knowledge-embedder-stack-ops-session-log:F-7]] gains *"the tell is that I had no measurement, only a direction"* |
+| tell authored | `16575b1a`, 2026-09-16 **10:52:32Z** — [[knowledge-log-embedder-stack-ops-session-log:F-7]] gains *"the tell is that I had no measurement, only a direction"* |
 | tell tripped | ~**14:15Z** — I told a peer that `UNKNOWN`-with-no-hint is *"what the default floor produces most often"* |
 | measured by that peer | 12 files, **7** `UNKNOWN`, **5 hinted, 2 silent** — the hinted case is the common one |
 
