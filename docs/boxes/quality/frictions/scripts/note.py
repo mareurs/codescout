@@ -1,8 +1,10 @@
 """File one friction in the frictions inbox, with the caller's recent failed calls attached.
 
-Input is either flags or one JSON object on stdin (stdin is read only when `--title` is absent):
-    --title "..." --tool grep [--body "..."] [--kind other] [--severity low] [--tag system ...]
+Input is either flags with `--title` and `--tool` or one JSON object on stdin:
+    --title "..." --tool grep [--body "..." | --text body SOURCE] [--kind other] [--severity low] [--tag system ...]
     {"title": "...", "tool": "grep", "body": "...", "kind": "other", "severity": "low", "tags": ["system"]}
+`--text body SOURCE` reads a UTF-8 file or raw text on stdin when SOURCE is `-`.
+Without `--title`, stdin is reserved for the JSON object.
 Other flags: `--no-evidence` (attach nothing), `--minutes 30` and `--rows 5` (the window and the
 most rows attached), `--db <path>` (default: the usage database of the main checkout).
 `--tag` is repeatable and joins the JSON `tags`; repeats are filed once. A tag is lowercase letters
@@ -238,7 +240,9 @@ def parse(argv):
     p = Parser(prog=f"codescout box {codescout.box.key()} note", add_help=False)
     p.add_argument("--title")
     p.add_argument("--tool")
-    p.add_argument("--body")
+    body = p.add_mutually_exclusive_group()
+    body.add_argument("--body")
+    body.add_argument("--text", nargs=2, metavar=("FIELD", "SOURCE"))
     p.add_argument("--kind")
     p.add_argument("--severity")
     p.add_argument("--tag", action="append", default=[])
@@ -253,6 +257,8 @@ def read_fields(args):
     """The title, tool, body, kind and severity, from flags or from one JSON object on stdin."""
     data = {}
     if args.title is None:
+        if args.text is not None:
+            raise Refusal("--text body SOURCE needs --title; give --title and --tool")
         text = sys.stdin.read()
         if text.strip():
             try:
@@ -274,6 +280,16 @@ def read_fields(args):
             raise Refusal(f"`{name}` is missing or empty; it must be a non-empty string")
         out[name] = value.strip()
     body = data.get("body", "")
+    if args.text is not None:
+        field, source = args.text
+        if field != "body":
+            raise Refusal(f"--text body SOURCE is the supported form; got field {field!r}")
+        try:
+            body = sys.stdin.read() if source == "-" else Path(source).read_bytes().decode("utf-8")
+        except (OSError, UnicodeError) as e:
+            raise Refusal(
+                f"cannot read {source!r} as UTF-8: {e}; give a UTF-8 file or use --text body -"
+            ) from e
     if not isinstance(body, str):
         raise Refusal("`body` must be a string")
     out["body"] = body

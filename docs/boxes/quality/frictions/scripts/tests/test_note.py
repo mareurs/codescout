@@ -400,6 +400,39 @@ def test_a_body_with_shell_characters_round_trips(world, monkeypatch, capsys):
     assert sent["extra"]["tool"] == "run_command"
 
 
+@pytest.mark.parametrize("from_file", [False, True])
+def test_text_body_reads_stdin_or_a_utf8_file(world, monkeypatch, capsys, tmp_path, from_file):
+    body = "Two lines with UTF-8: ș and é.\n\nSecond paragraph."
+    source = "-"
+    if from_file:
+        path = tmp_path / "note with spaces.md"
+        path.write_text(body, encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+        source = path.name
+    code, out = run(
+        world, monkeypatch, capsys, base_argv() + ["--text", "body", source],
+        stdin="" if from_file else body,
+    )
+    assert code == 0, out
+    assert world.creates[0]["body"] == body
+
+
+@pytest.mark.parametrize(
+    ("argv", "reason"),
+    [
+        (["--text", "title", "-"], "--text body SOURCE"),
+        (["--text", "body", "missing.md"], "cannot read 'missing.md'"),
+        (["--body", "inline", "--text", "body", "-"], "not allowed with"),
+    ],
+)
+def test_invalid_text_body_is_refused_before_filing(world, monkeypatch, capsys, tmp_path, argv, reason):
+    monkeypatch.chdir(tmp_path)
+    code, out = run(world, monkeypatch, capsys, base_argv() + argv)
+    assert code == 2, out
+    assert out.startswith(REFUSAL) and reason in out, out
+    assert world.creates == []
+
+
 def test_a_missing_title_or_tool_is_refused_and_nothing_is_created(world, monkeypatch, capsys):
     code, out = run(world, monkeypatch, capsys, ["--tool", "grep", "--no-evidence"], stdin="")
     assert (code, out.startswith(REFUSAL)) == (2, True)
