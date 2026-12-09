@@ -3106,7 +3106,8 @@ fn a_box_with_no_type_inherits_nothing_from_a_preset_that_names_one() {
         for absent in [taught, "## How an entry lives", "of 3000 bytes"] {
             assert!(!opened.contains(absent), "{preset}: {absent:?}: {opened}");
         }
-        // `check` answers as it does for the same box with no template line.
+        // `check` answers as it does for the same box with no template line, and adds the note
+        // that the template is not inherited: a note is no finding, so the exit code is the same.
         let check = |address: &str| {
             let out = boxed(&fx, &[address, "check"]);
             (
@@ -3114,7 +3115,17 @@ fn a_box_with_no_type_inherits_nothing_from_a_preset_that_names_one() {
                 text(&out.stdout).replace(address, "<box>"),
             )
         };
-        assert_eq!(check("work/items"), check("work/plain"), "{preset}");
+        let (code, answer) = check("work/items");
+        let (plain_code, plain) = check("work/plain");
+        assert_eq!(code, plain_code, "{preset}");
+        let note = answer
+            .strip_prefix(&plain)
+            .unwrap_or_else(|| panic!("{preset}: {answer}"));
+        assert!(
+            note.starts_with(&format!("notes (1):\n- template {preset} names type"))
+                && note.ends_with(" does not hold; its sections are not inherited\n"),
+            "{preset}: {note}"
+        );
     }
 }
 

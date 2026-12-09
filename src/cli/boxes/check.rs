@@ -426,6 +426,7 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
     let readme_bytes = served.as_ref().map(|s| s.text.len());
     let readme_inherited = served.as_ref().and_then(|s| s.inherited.clone());
     let missing_template = served.as_ref().and_then(|s| s.missing_template.clone());
+    let not_inherited = served.as_ref().and_then(|s| s.not_inherited.clone());
     let readme_path = served.map(|s| s.path);
     // A reserved key makes the bare name of a collection unreachable (`codescout box <key>` is the
     // binary's own command) or shares its folder (`batched`): a finding.
@@ -438,6 +439,13 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
     if let Some(name) = missing_template {
         notes.push(format!(
             "template {name} not found; the readme is read as written"
+        ));
+    }
+    if let Some((name, lacking)) = not_inherited {
+        let noun = if lacking.len() == 1 { "type" } else { "types" };
+        notes.push(format!(
+            "template {name} names {noun} {}, which this box does not hold; its sections are not inherited",
+            lacking.join(", ")
         ));
     }
     if let (Some(path), Some(bytes)) = (&readme_path, readme_bytes) {
@@ -1121,6 +1129,40 @@ mod tests {
             "{f:?}"
         );
         assert!(f.is_empty(), "{f:?}");
+    }
+
+    // mutation: `check` says nothing of a template its box does not inherit.
+    #[test]
+    fn a_template_that_names_a_type_the_box_does_not_hold_is_a_note_and_not_a_finding() {
+        let r = Repo::new();
+        let untyped = |extra: &str| {
+            README.replace("lifetime: ledger\n", &format!("lifetime: ledger\n{extra}"))
+        };
+        r.write("docs/boxes/l/l/readme.md", &untyped("template: adr\n"));
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(
+            f.notes,
+            vec![
+                "template adr names type decision, which this box does not hold; its sections are not inherited"
+                    .to_string()
+            ],
+            "{f:?}"
+        );
+        assert!(f.is_empty(), "{f:?}");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
+
+        // The built-in `issues` states core verbs only: every box inherits it.
+        r.write("docs/boxes/l/l/readme.md", &untyped("template: issues\n"));
+        assert!(findings(r.0.path(), "l").unwrap().notes.is_empty());
+
+        // A box that holds the type inherits the template and says nothing.
+        r.write(
+            "docs/boxes/l/l/readme.md",
+            "---\ntitle: L\nlifetime: ledger\ntype: decision\ntemplate: adr\n---\nBody.\n",
+        );
+        let f = findings(r.0.path(), "l").unwrap();
+        assert!(f.notes.is_empty(), "{f:?}");
     }
 
     #[test]

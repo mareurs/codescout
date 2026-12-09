@@ -42,6 +42,9 @@ pub struct Served {
     pub inherited: Option<(String, usize)>,
     /// The template the readme names when none holds that name: the text is the readme as written.
     pub missing_template: Option<String>,
+    /// The template the readme names that is not inherited because it names entry types the box
+    /// does not hold, and those types: the text is the readme as written.
+    pub not_inherited: Option<(String, Vec<String>)>,
 }
 
 /// Whether a box that holds the entry types `held` inherits the sections of `t`. A template that
@@ -74,24 +77,33 @@ pub fn served(root: &Path, dir: &str, template: Option<(&str, &[String])>) -> Op
         Ok((_, body)) => body.to_string(),
         Err(_) => text,
     };
-    let (text, inherited, missing_template) = match template {
-        None => (body, None, None),
+    let (mut inherited, mut missing_template, mut not_inherited) = (None, None, None);
+    let text = match template {
+        None => body,
         Some((wanted, held)) => match templates::load(root)
             .templates
             .into_iter()
             .find(|t| t.name == wanted)
         {
-            Some(t) if !inherits(&t, held) => (body, None, None),
+            Some(t) if !inherits(&t, held) => {
+                let lacking = templates::types(&t)
+                    .into_iter()
+                    .filter(|wanted| !held.iter().any(|h| h == wanted))
+                    .map(str::to_string)
+                    .collect();
+                not_inherited = Some((wanted.to_string(), lacking));
+                body
+            }
             Some(t) => {
                 let composed = compose(&body, &t.body);
                 let added = composed.len().saturating_sub(body.len());
-                (
-                    composed,
-                    (added > 0).then(|| (wanted.to_string(), added)),
-                    None,
-                )
+                inherited = (added > 0).then(|| (wanted.to_string(), added));
+                composed
             }
-            None => (body, None, Some(wanted.to_string())),
+            None => {
+                missing_template = Some(wanted.to_string());
+                body
+            }
         },
     };
     Some(Served {
@@ -99,6 +111,7 @@ pub fn served(root: &Path, dir: &str, template: Option<(&str, &[String])>) -> Op
         text,
         inherited,
         missing_template,
+        not_inherited,
     })
 }
 
