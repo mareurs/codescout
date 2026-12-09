@@ -27,4 +27,8 @@ Also: `codescout box frictions note` refuses `--text body -`, which every other 
 
 The secondary `frictions note` report, also filed as [[2026-12-01-frictions-note-refuses-text-body-the-body-flag-that-every]], is addressed by `0166195f0` (patch-id `4dc8bdb55df73d5d501a61ae148fdc2ee5ec6b34`). With `--title` and `--tool`, use `--text body -` for standard input or give a UTF-8 file as the source. The existing inline and JSON forms are covered by the same test suite.
 
-In a temporary checkout the verb filed the expected multiline body from each source, including a relative filename with spaces. The collection tests and `scripts/gate.sh --check` passed. The first-collection opt-in and lock-file ignore report is still open.
+In a temporary checkout the verb filed the expected multiline body from each source, including a relative filename with spaces. The collection tests and `scripts/gate.sh --check` passed.
+
+`box new` now names the local lock files that Git sees as untracked. The note points to path-scoped staging. In a separate temporary checkout the emitted commands committed the two readmes and the `.hidden/` rule while all four locks stayed untracked. A second run with effective local excludes omitted the note. Both Rust configurations in `scripts/gate.sh --check` passed. Fix `f3c643d8d` (patch-id `d68cef5dcf84869a79b6292c3c86938662671232`).
+
+Activation owns the lock-file excludes under [[2026-11-21-a-make-in-a-fresh-repository-leaves-codescout-write-lock-and]]. The index opt-in still requires a committed root `.gitignore` line and the regression test checks that a refusal leaves no lock files.
