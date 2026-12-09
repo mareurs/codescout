@@ -223,7 +223,7 @@ doc(action="get", id="fc97be512112fea4", full=true)
 
 ### `tool-usage-patterns` — id `f2ecdd76a6189efb`
 
-Its observations are entries of the box `tool-usage-patterns` (`docs/boxes/quality/tool-usage-patterns/`),
+Its observations are entries of the box `tool-usage-patterns` (`docs/boxes/codescout/tool-usage-patterns/`),
 one file per T-N, with the verdict as a line of the entry. codescout writes no params.
 
 **Two corrections to this example (2026-08-17).** The heading's id is stale —

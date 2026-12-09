@@ -10,7 +10,7 @@ Date: 2026-11-26. Size: a small change. Status: approach chosen by the user in c
 
 `edit_file` refuses a multi-line edit of a source file that changes a line with a definition keyword (`fn `, `def `, `struct `, …) and sends the agent to `edit_code`. The refusal has no override. The user's priority is the least friction (see the IL-1 design, `2026-11-26-il1-serve-the-range-design.md`), and the IRON LAW in `CLAUDE.md` says: do what the agent meant, refuse only what you cannot read or undo.
 
-## Measured basis (T-40, `quality/tool-usage-patterns`; scripts attached to it; `.codescout/usage.db`, 2026-11-10 to 2026-11-26, one database)
+## Measured basis (T-40, `codescout/tool-usage-patterns`; scripts attached to it; `.codescout/usage.db`, 2026-11-10 to 2026-11-26, one database)
 
 - 643 refusals: 432 single edits, 211 `edits[]` batches (a refused batch loses every edit of the batch). Rust 582, Python 59.
 - Next three calls: `edit_code` 46.2%, `edit_file` on the same path 46.0%, a write through the shell 5.0%, other 2.8%.

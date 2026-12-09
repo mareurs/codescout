@@ -83,7 +83,7 @@ Order: smallest first. Each follows the per-ledger procedure above.
 |---|---|---|---|
 | 2 | claim-decay | `quality/claim-decay` | 6 |
 | 3 | system-retrospective-improvements | `runtime/system-retrospective-improvements` | 17 |
-| 4 | tool-usage-patterns | `quality/tool-usage-patterns` | 34 |
+| 4 | tool-usage-patterns | `codescout/tool-usage-patterns` | 34 |
 | 5 | review-catches | `quality/review-catches` | 56 |
 | 6 | provenance-subsystem | `knowledge/provenance-subsystem` | 68 |
 | 7 | open-issue-work-queue | `runtime/open-issue-work-queue` | 77 |

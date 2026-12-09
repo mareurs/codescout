@@ -166,8 +166,8 @@ Three confounds must be handled every time, and a fourth is unhandled:
   `rel_path` only: `command`-addressed calls (438 rows) remain target-less **by decision**,
   and historical rows were **not** backfilled, so any attribution figure computed over rows
   written before `db76f69a` still understates coverage.
-- **Tool-usage lessons**: box `quality/tool-usage-patterns`, entries `t-25` (corrected, with the decay story) and
-  `t-26` (grep-vs-structured-telemetry, with false-positive rates), in `docs/boxes/quality/tool-usage-patterns/`.
+- **Tool-usage lessons**: box `codescout/tool-usage-patterns`, entries `t-25` (corrected, with the decay story) and
+  `t-26` (grep-vs-structured-telemetry, with false-positive rates), in `docs/boxes/codescout/tool-usage-patterns/`.
 - **Prior art that must be read first**: `2026-08-15-tool-usage-investigation:TU-7` and
   `2026-08-16-iron-law-gate-firing-audit`. Both are dated snapshots whose own contracts forbid
   extending them — new evidence opens a new dated document.

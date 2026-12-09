@@ -96,6 +96,10 @@ docs/boxes/codescout/recon/2026-12-06-artifact-identity-e8-6-the-roadmap-row-dri
 docs/boxes/codescout/recon/2026-12-06-artifact-identity-e8-6-the-roadmap-row-drifted-from-the-tree.md	tools/doctor/population.rs
 docs/boxes/codescout/recon/2026-12-06-artifact-identity-e8-6-the-roadmap-row-drifted-from-the-tree.md	tools/event_create.rs
 docs/boxes/codescout/recon/2026-12-06-carbon-migration-commit-a-staged-rename-by-naming-both-paths.md	src/tools/markdown/frontmatter.rs
+docs/boxes/codescout/tool-usage-patterns/2026-11-25-t-14-the-ledger-query-that-was-never-made-artifact-find-kind.md	docs/issues/2026-07-27-ast-chunker-no-minimum-chunk-size.md
+docs/boxes/codescout/tool-usage-patterns/2026-11-25-t-15-a-throwaway-printing-test-beat-reading-the-source-for.md	src/mystore.rs
+docs/boxes/codescout/tool-usage-patterns/2026-11-25-t-16-reporting-a-three-command-local-subset-as-the-gate.md	tests/link_scan.rs
+docs/boxes/codescout/tool-usage-patterns/2026-11-25-t-22-a-gate-that-approves-the-tool-name-is-not-a-gate-on-the.md	docs/issues/2026-08-16-librarian-guard-misses-quoted-frontmatter-ids.md
 docs/boxes/harnesses/harnesses/2026-12-05-codescout-costs-about-4-9k-tokens-per-claude-code-request.md	scripts/capture_tool_schemas.py
 docs/boxes/harnesses/harnesses/2026-12-05-codescout-costs-about-4-9k-tokens-per-claude-code-request.md	tools/list
 docs/boxes/knowledge-log/architecture-boundary-session-log/2026-09-21-the-census-i-built-to-validate-the-adr-cannot-see-the.md	docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md
@@ -366,10 +370,6 @@ docs/boxes/quality/frictions/2026-11-25-box-commands-refuse-a-repository-under-t
 docs/boxes/quality/frictions/2026-11-26-box-close-a-wrong-text-form-says-not-a-key-of-close-and.md	docs/does-not-exist-zz.md
 docs/boxes/quality/frictions/2026-11-26-the-frictions-box-refuses-severity-medium-while-the-bugs-box.md	.codescout/box/scripts/quality/frictions/tests
 docs/boxes/quality/probes/2026-11-29-do-agents-act-on-the-anchored-specs-lines-and-how-many-live.md	tools/context.rs
-docs/boxes/quality/tool-usage-patterns/2026-11-25-t-14-the-ledger-query-that-was-never-made-artifact-find-kind.md	docs/issues/2026-07-27-ast-chunker-no-minimum-chunk-size.md
-docs/boxes/quality/tool-usage-patterns/2026-11-25-t-15-a-throwaway-printing-test-beat-reading-the-source-for.md	src/mystore.rs
-docs/boxes/quality/tool-usage-patterns/2026-11-25-t-16-reporting-a-three-command-local-subset-as-the-gate.md	tests/link_scan.rs
-docs/boxes/quality/tool-usage-patterns/2026-11-25-t-22-a-gate-that-approves-the-tool-name-is-not-a-gate-on-the.md	docs/issues/2026-08-16-librarian-guard-misses-quoted-frontmatter-ids.md
 docs/boxes/quality/windows/2026-11-25-win-18-edr-quarantines-freshly-built-unsigned-binaries.md	docs/issues/2026-09-01-vdi-endpoint-protection-quarantines-six-freshly-linked-test-binaries.md
 docs/boxes/quality/windows/2026-11-25-win-37-a-local-wine-run-cannot-reproduce-short-names-or.md	src/held.rs
 docs/boxes/runtime/context-migration/2026-11-23-a-plugin-test-that-pins-how-many-files-trackers-apply.md	./tests/run-all.sh

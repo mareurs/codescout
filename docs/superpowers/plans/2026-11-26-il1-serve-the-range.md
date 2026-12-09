@@ -81,16 +81,16 @@
 ### Task 2: Mark the change for the evaluation
 
 **Files:**
-- Modify: the T-36 entry `docs/boxes/quality/tool-usage-patterns/2026-11-26-t-36-read-file-past-a-symbol-needs-force-true-and-agents.md`
+- Modify: the T-36 entry `docs/boxes/codescout/tool-usage-patterns/2026-11-26-t-36-read-file-past-a-symbol-needs-force-true-and-agents.md`
 
 **Interfaces:**
 - Consumes: the merge date and SHA of Task 1.
 - Produces: the dates the evaluation reads.
 
-- [ ] **Step 1: Add one line to T-36** with `codescout box quality/tool-usage-patterns edit <entry> --old '**Ideal.**' --new '**Change merged <date> (<sha>, patch-id <id>).** Evaluate on the 14 full days after that day with `files/<entry>/il1_baseline.py`; review thresholds are in the spec.\n\n**Ideal.**'`. Get the patch-id with `git show <sha> | git patch-id --stable`.
+- [ ] **Step 1: Add one line to T-36** with `codescout box codescout/tool-usage-patterns edit <entry> --old '**Ideal.**' --new '**Change merged <date> (<sha>, patch-id <id>).** Evaluate on the 14 full days after that day with `files/<entry>/il1_baseline.py`; review thresholds are in the spec.\n\n**Ideal.**'`. Get the patch-id with `git show <sha> | git patch-id --stable`.
 - [ ] **Step 2: Commit** the entry by pathspec.
 - [ ] **Step 3 (after the 14 days): Run the evaluation.**
-  Run: `python3 -I docs/boxes/quality/tool-usage-patterns/files/<entry>/il1_baseline.py .codescout/usage.db <first day after the merge day>`
+  Run: `python3 -I docs/boxes/codescout/tool-usage-patterns/files/<entry>/il1_baseline.py .codescout/usage.db <first day after the merge day>`
   Expected: per-day rows. Compare with the baseline file in the same folder against the review thresholds of the spec (median bytes per source range read above 4.8 KB, or `symbols` calls per session down by half). Record the result in T-36.
 
 ## Self-Review

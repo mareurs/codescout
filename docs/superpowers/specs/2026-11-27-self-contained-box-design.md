@@ -40,7 +40,7 @@ case and write a `statistics` entry. Today:
   `src/cli/boxes/on_box.rs`), but the verb still runs as that collection's verb, and the helper
   writes only to that collection (`CODESCOUT_BOX_KEY`, `src/cli/py/codescout.py`).
 
-This repository has the same shape twice more: `quality/probes` and `quality/tool-usage-patterns`
+This repository has the same shape twice more: `quality/probes` and `codescout/tool-usage-patterns`
 attach their scripts to entries (52 attached files in 6 collections on 2026-11-27, 45 of them
 scripts).
 
