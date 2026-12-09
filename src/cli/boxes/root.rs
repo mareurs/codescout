@@ -415,8 +415,8 @@ fn render_candidates(found: &[Candidate]) -> String {
 /// names), then the box candidates, then a root `check.py` if
 /// there is one. Exit `1` when any finding exists; candidates alone keep the exit `0`. The scope line
 /// names what the check read: the ledger folder, the root scripts and the keys and readmes of the live
-/// collections. After the candidates come the layout notes, one line each ([`layout_notes`]); they
-/// never change the exit code. With `json`: `{"shown", "scope", "findings": <the ledger's object>,
+/// collections. After the candidates come the layout notes ([`layout_notes`]) as a `layout notes (N):`
+/// list with one `- <note>` line each, nothing when there are none; they never change the exit code. With `json`: `{"shown", "scope", "findings": <the ledger's object>,
 /// "box_check", "no_topic", "root_problems", "candidates": [{topic, open, entries}],
 /// "layout_notes": [string]}`.
 ///
@@ -433,6 +433,8 @@ pub fn check_root(
     let problems = root_problems(root);
     let found = candidates(&loaded);
     let layout = layout_notes(root);
+    let mut notes = render_candidates(&found);
+    check::push_list(&mut notes, "layout notes", &layout);
     let live = collection_addresses(root).len();
     let extra = Addendum {
         scope: format!(
@@ -444,9 +446,8 @@ pub fn check_root(
             ("entries with no topic", no_topic.clone()),
             ("root problems", problems.clone()),
         ],
-        notes: render_candidates(&found)
-            + &layout.iter().map(|n| format!("{n}\n")).collect::<String>(),
-        json: [
+        notes,
+            json: [
             ("no_topic".to_string(), serde_json::json!(no_topic)),
             ("root_problems".to_string(), serde_json::json!(problems)),
             (

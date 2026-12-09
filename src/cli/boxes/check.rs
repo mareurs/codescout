@@ -712,7 +712,7 @@ fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
 
 /// `<label> (<n>):` and one `- <item>` line each, the item on one line (a line break in a reason
 /// or a name would start a line of its own); nothing for an empty list.
-fn push_list(text: &mut String, label: &str, list: &[String]) {
+pub(super) fn push_list(text: &mut String, label: &str, list: &[String]) {
     if !list.is_empty() {
         text.push_str(&format!("{label} ({}):\n", list.len()));
         for item in list {

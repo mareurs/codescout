@@ -15,7 +15,7 @@ const SKILL_BOX: &str = "codescout";
 const SKILL_COLLECTIONS: [&str; 4] = ["recon", "hygiene", "pika", "prompt-hamsa"];
 
 /// The five default boxes, in order: the box key and its filing rule. The rule is one line; a new
-/// box of that key gets it as the lead line of its readme.
+/// box of that key gets it as the `summary:` key of its readme.
 pub const DEFAULT_BOXES: [(&str, &str); 5] = [
     (
         "codescout",
@@ -50,8 +50,9 @@ pub fn filing_rule(box_key: &str) -> Option<&'static str> {
 /// The notes of the layout drift in the live collections of `root`, one line each: advisory, never
 /// a finding. In order: a collection named as its box (`runtime/runtime` and
 /// `constitution/constitution` are fixed names and stay), a skill's collection outside the box
-/// `codescout`, and collections whose readmes open with the same sentence. A collection with no
-/// readable readme gives no summary and so no note of the third kind.
+/// `codescout`, and collections whose readmes open with the same sentence. A skill's collection
+/// gets the skill note only: the repeat note is skipped for a collection the skill note names. A
+/// collection with no readable readme gives no summary and so no note of the third kind.
 pub fn layout_notes(root: &Path) -> Vec<String> {
     // `collection_addresses` is sorted by address, so each list below is too.
     let mut repeated = Vec::new();
@@ -306,9 +307,26 @@ mod tests {
             .unwrap();
         let text = String::from_utf8(out).unwrap();
         assert_eq!(got.code, 0, "{text}");
+        assert!(text.lines().any(|l| l == "layout notes (3):"), "{text}");
         for line in THREE {
-            assert!(text.lines().any(|l| l == line), "{line}\n{text}");
+            let bullet = format!("- {line}");
+            assert!(text.lines().any(|l| l == bullet), "{bullet}\n{text}");
         }
+    }
+
+    #[test]
+    fn no_layout_note_prints_no_header() {
+        let t = repo(&[
+            ("docs/boxes/runtime/readme.md", crate::librarian::lifecycle::testkit::BOX),
+            (
+                "docs/boxes/runtime/runtime/readme.md",
+                "---\ntitle: R\nlifetime: ledger\nentry_kinds: [note]\nfields:\n  topics:\n    type: list\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\n",
+            ),
+        ]);
+        let mut out = Vec::new();
+        super::super::root::check_root(Err("no binary"), t.path(), false, &[], &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(!text.contains("layout notes"), "{text}");
     }
 
     #[test]
@@ -319,6 +337,7 @@ mod tests {
             .unwrap();
         assert_eq!(got.code, 0, "{}", got.stdout);
         let object: serde_json::Value = serde_json::from_str(&got.stdout).unwrap();
+        // The array holds the plain strings: no header and no `- ` bullet.
         assert_eq!(object["layout_notes"], serde_json::json!(THREE));
         // The scope line says the check read the readmes of the collections.
         let scope = object["scope"].as_str().unwrap();
