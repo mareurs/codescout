@@ -414,7 +414,7 @@ fn render_candidates(found: &[Candidate]) -> String {
 /// `docs/boxes/runtime/runtime/scripts/`, a root script a box shadows, a box a reserved word
 /// names), then the box candidates, then a root `check.py` if
 /// there is one. Exit `1` when any finding exists; candidates alone keep the exit `0`. The scope line
-/// names what the check read: the ledger folder, the root scripts and the keys of the live
+/// names what the check read: the ledger folder, the root scripts and the keys and readmes of the live
 /// collections. After the candidates come the layout notes, one line each ([`layout_notes`]); they
 /// never change the exit code. With `json`: `{"shown", "scope", "findings": <the ledger's object>,
 /// "box_check", "no_topic", "root_problems", "candidates": [{topic, open, entries}],
@@ -436,7 +436,7 @@ pub fn check_root(
     let live = collection_addresses(root).len();
     let extra = Addendum {
         scope: format!(
-            "check: {ROOT_LEDGER} ({dir}) and the root box. Scope: the ledger folder {dir}, the scripts in {SCRIPTS_DIR}/, the old folders of the box system and the keys of {live} live {collections}; a cited target in another folder is not checked.",
+            "check: {ROOT_LEDGER} ({dir}) and the root box. Scope: the ledger folder {dir}, the scripts in {SCRIPTS_DIR}/, the old folders of the box system and the keys and readmes of {live} live {collections}; a cited target in another folder is not checked.",
             dir = loaded.dir,
             collections = if live == 1 { "collection" } else { "collections" }
         ),

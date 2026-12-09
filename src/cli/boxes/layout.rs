@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::open::collection_summary;
+use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::box_folder::collection_addresses;
 
 /// The collections whose name repeats their box on purpose: the root ledger and the constitution.
@@ -52,42 +53,38 @@ pub fn filing_rule(box_key: &str) -> Option<&'static str> {
 /// `codescout`, and collections whose readmes open with the same sentence. A collection with no
 /// readable readme gives no summary and so no note of the third kind.
 pub fn layout_notes(root: &Path) -> Vec<String> {
+    // `collection_addresses` is sorted by address, so each list below is too.
     let mut repeated = Vec::new();
     let mut skills = Vec::new();
-    let mut by_summary: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut by_summary: BTreeMap<String, Vec<Address>> = BTreeMap::new();
     for address in collection_addresses(root) {
         let (box_key, name) = (address.box_key.as_str(), address.collection.as_str());
         let full = address.to_string();
-        if box_key == name && !FIXED_NAMES.contains(&full.as_str()) {
+        if box_key != SKILL_BOX && SKILL_COLLECTIONS.contains(&name) {
+            // The target `codescout/<name>` also removes a repeat of the box name.
+            skills.push(format!(
+                "{full} is a skill's collection; move it: codescout box mv {full} {SKILL_BOX}/{name}"
+            ));
+        } else if box_key == name && !FIXED_NAMES.contains(&full.as_str()) {
             repeated.push(format!(
                 "{full} repeats its box name; move it: codescout box mv {full} <box>/<name>"
             ));
         }
-        if box_key != SKILL_BOX && SKILL_COLLECTIONS.contains(&name) {
-            skills.push(format!(
-                "{full} is a skill's collection; move it: codescout box mv {full} {SKILL_BOX}/{name}"
-            ));
-        }
         let summary = collection_summary(root, &address.dir());
         if !summary.is_empty() {
-            by_summary.entry(summary).or_default().push(full);
+            by_summary.entry(summary).or_default().push(address);
         }
     }
-    let mut groups: Vec<Vec<String>> = by_summary
+    let mut groups: Vec<Vec<Address>> = by_summary
         .into_values()
         .filter(|group| group.len() > 1)
-        .map(|mut group| {
-            group.sort();
-            group
-        })
         .collect();
     groups.sort();
-    repeated.sort();
-    skills.sort();
     let same = groups.iter().map(|group| {
+        let listed: Vec<String> = group.iter().map(ToString::to_string).collect();
         format!(
             "{} carry the same summary; edit the readme of each",
-            group.join(", ")
+            listed.join(", ")
         )
     });
     repeated.into_iter().chain(skills).chain(same).collect()
@@ -187,6 +184,57 @@ mod tests {
     }
 
     #[test]
+    fn a_skill_collection_named_as_its_box_gets_the_skill_note_only() {
+        // Rule 2's target `codescout/<name>` removes the repeat: one note, one `mv` target.
+        let t = repo(&[
+            ("docs/boxes/pika/pika/readme.md", &readme("Pika one.")),
+            ("docs/boxes/bugs/bugs/readme.md", &readme("Bugs one.")),
+            (
+                "docs/boxes/codescout/recon/readme.md",
+                &readme("Recon one."),
+            ),
+        ]);
+        assert_eq!(
+            layout_notes(t.path()),
+            [
+                "bugs/bugs repeats its box name; move it: codescout box mv bugs/bugs <box>/<name>",
+                "pika/pika is a skill's collection; move it: codescout box mv pika/pika codescout/pika",
+            ]
+        );
+    }
+
+    #[test]
+    fn groups_sort_by_their_first_address_not_by_their_summary() {
+        // The summaries sort Alpha < Zeta; the addresses sort a/* < m/*.
+        let t = repo(&[
+            ("docs/boxes/m/one/readme.md", &readme("Alpha words.")),
+            ("docs/boxes/m/two/readme.md", &readme("Alpha words.")),
+            ("docs/boxes/a/one/readme.md", &readme("Zeta words.")),
+            ("docs/boxes/a/two/readme.md", &readme("Zeta words.")),
+        ]);
+        assert_eq!(
+            layout_notes(t.path()),
+            [
+                "a/one, a/two carry the same summary; edit the readme of each",
+                "m/one, m/two carry the same summary; edit the readme of each",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_addresses_of_a_group_follow_the_address_order() {
+        // `a` sorts before `a-b` as a box key; the strings `a-b/x` and `a/x` sort the other way.
+        let t = repo(&[
+            ("docs/boxes/a-b/x/readme.md", &readme("Same words.")),
+            ("docs/boxes/a/x/readme.md", &readme("Same words.")),
+        ]);
+        assert_eq!(
+            layout_notes(t.path()),
+            ["a/x, a-b/x carry the same summary; edit the readme of each"]
+        );
+    }
+
+    #[test]
     fn two_collections_with_one_summary_are_one_note() {
         let t = repo(&[
             ("docs/boxes/a/two/readme.md", &readme("Same words. More.")),
@@ -272,6 +320,12 @@ mod tests {
         assert_eq!(got.code, 0, "{}", got.stdout);
         let object: serde_json::Value = serde_json::from_str(&got.stdout).unwrap();
         assert_eq!(object["layout_notes"], serde_json::json!(THREE));
+        // The scope line says the check read the readmes of the collections.
+        let scope = object["scope"].as_str().unwrap();
+        assert!(
+            scope.contains("the keys and readmes of 4 live collections"),
+            "{scope}"
+        );
         // No drift: the key is an empty array.
         let clean = repo(&[
             ("docs/boxes/runtime/readme.md", crate::librarian::lifecycle::testkit::BOX),
