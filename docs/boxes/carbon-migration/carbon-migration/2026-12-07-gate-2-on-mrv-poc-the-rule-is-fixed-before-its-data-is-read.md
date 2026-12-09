@@ -9,7 +9,7 @@ log:
 status_since: 2026-12-07
 ---
 
-**What happened or what I chose:** The operator chose MRV-poc (`/home/marius/work/stefanini/southpole/MRV-poc`) for gate 2 of [[2026-12-04-validation-backlog-stage-4b-hard-task-eval-non-codescout-box]] on 2026-12-07. This rule was written before any MRV-poc number of the two measures below was read. Seen before writing: the box list of MRV-poc (`recon` 98 hot, `research` 55, `bugs` 32, `laws` 1) and its commit count since 2026-11-01 (797).
+**What happened or what I chose:** The operator chose MRV-poc (`/home/marius/work/stefanini/southpole/MRV-poc`) for gate 2 of [[2026-12-08-validation-backlog-stage-4b-hard-task-eval-non-codescout-box]] on 2026-12-07. This rule was written before any MRV-poc number of the two measures below was read. Seen before writing: the box list of MRV-poc (`recon` 98 hot, `research` 55, `bugs` 32, `laws` 1) and its commit count since 2026-11-01 (797).
 
 **The rule.**
 - **G2-use (box used outside codescout):** at least 20 distinct Claude Code session ids author a `log:` line of a MRV-poc box entry (`<date> <status> created|changed codescout:<uuid>`) in the window. Not counted: `codescout:anonymous` and lines that a batched `box flush` writes with no session id. Source: the `log:` frontmatter of `docs/boxes/**/*.md` in MRV-poc.

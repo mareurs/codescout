@@ -17,7 +17,7 @@ status_since: 2026-12-07
 3. `SymbolInfo` leaves `lsp::symbols`, so that `ast` is a leaf again: `ast` imports `crate::lsp::symbols` 3 times, although the blueprint says it has 0 upward imports.
 4. `src/librarian/adapter.rs`, the bridge from `LibToolContext` to `crate::tools::Tool` (`impl crate::tools::Tool for LibrarianAdapter`, `adapters_for`), moves to the `tools` side, so the librarian does not depend on `Tool`.
 
-**Context:** Production `crate::<module>` references (method: [[2026-12-05-v2-order-answer-the-product-question-with-a-code-intel]]): `librarian -> tools` 45, `tools -> librarian` 14, `memory -> tools` 11, `retrieval -> tools` 9, `usage -> tools` 8. The symbols behind them are the four above, plus `tools::session_key` and `tools::param_alias` in `librarian` (2 each), which step 4 should cover or name.
+**Context:** Production `crate::<module>` references (method: [[2026-12-08-v2-order-answer-the-product-question-with-a-code-intel]]): `librarian -> tools` 45, `tools -> librarian` 14, `memory -> tools` 11, `retrieval -> tools` 9, `usage -> tools` 8. The symbols behind them are the four above, plus `tools::session_key` and `tools::param_alias` in `librarian` (2 each), which step 4 should cover or name.
 
 **Alternatives considered:**
 - A `cs-core` crate with `RecoverableError`, `detect_worktree_info`, `OutputBuffer`, `TelemetrySink` and markdown sections. Rejected: a utils crate that every module would depend on, with no domain name.
