@@ -35,7 +35,7 @@ The bugs of this repository. One entry per bug.
 
 ## How to add
 
-Run `codescout box <key> add --title "..." --severity med` with no body: the entry takes the skeleton below. Then fill its sections. `severity` is required: high, med or low.
+`codescout box <key> add --kind bug --title "..." --severity med --text body -` takes the report from stdin or a file path in place of `-`. Severity is `high`, `med`, or `low`.
 
 ## How an entry ends
 

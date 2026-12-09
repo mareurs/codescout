@@ -66,7 +66,14 @@ When the user asks, it blocks the current task, you will not fix it this session
 
 ## How to add
 
-Search first: `codescout box bugs find "<words>"`. Then `codescout box bugs add --title "..." --severity med --anchor <path>` (`severity` is required: high, med or low) and fill the template below. Anchor at the file the bug is about, not a tool it ran through (`--anchor <path>` or `<path>#<symbol>`, repeatable): a call that names that file shows the bug's title once per agent.
+Search first with `codescout box quality/bugs find "<words>"`. Write the report using the sections below and file it in one call.
+
+```sh
+codescout box quality/bugs add --kind bug --title "Describe the bug" \
+  --severity med --anchor src/parser.rs --text body bug-report.md
+```
+
+Use `--text body -` to read the report from stdin. Choose `high`, `med`, or `low` for `--severity`. Point `--anchor` at the committed file or `path#symbol` the report concerns. Repeat the flag for additional targets. A call that names an anchored file shows the bug's title once per agent.
 
 ## Before you work a bug
 
