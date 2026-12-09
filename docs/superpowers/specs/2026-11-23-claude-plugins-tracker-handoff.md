@@ -1,5 +1,7 @@
 # Handoff to claude-plugins: the `tracker-conventions` cut
 
+> Note (2026-12-09): a bare name in `codescout box new <template> <name>` now makes the collection in the template's default box, and `box new` takes `<box>/<collection>`; see `2026-12-09-box-default-layout-design.md`. The text below records the earlier rule.
+
 Written 2026-11-23, read-only research. Nothing in either repo was changed. Line numbers are those of `claude-plugins` at `14af68a`; `0da78f5` on top of it changed a tracker document only. Re-run the `git grep` of section 3 before editing. Cut under review: codescout `86c7fc926` .. `ce46d35ce` on `experiments`.
 
 New guide (1,021 B): `/home/marius/work/claude/codescout/src/prompts/guides/tracker-conventions.md`. Its headings are `# Tracker Conventions`, `## Citing`, `## Two entry lines the server reads`. It holds: what a box is, `[[key]]` / `[[key:TOKEN]]` / `[[repo/key]]`, `**Valid:**`, `**Rests on:**`. Nothing else.

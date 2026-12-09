@@ -12,6 +12,8 @@ anchors:
 
 # ADR box: design
 
+> Note (2026-12-09): a bare name in `codescout box new <template> <name>` now makes the collection in the template's default box, and `box new` takes `<box>/<collection>`; see `2026-12-09-box-default-layout-design.md`. The text below records the earlier rule.
+
 ## Intent
 
 Architecture decisions go into a box, `adr`, one entry per decision. The box manages the life of each decision: from proposal to accepted, then amended, superseded or dropped. It finds its own defects, and it repairs a defect only when the repair has exactly one correct reading. The box comes from a repository template, `.codescout/templates/adr.md`, so that the template can move to the built-in set later.

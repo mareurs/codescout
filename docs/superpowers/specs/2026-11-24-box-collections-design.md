@@ -8,6 +8,8 @@ anchors:
 
 # Box collections: a box is a folder of collections, and lifetime is a property
 
+> Note (2026-12-09): a bare name in `codescout box new <template> <name>` now makes the collection in the template's default box, and `box new` takes `<box>/<collection>`; see `2026-12-09-box-default-layout-design.md`. The text below records the earlier rule.
+
 Status: approved by the operator on 2026-11-24. Corrected the same day after the plan's
 reconnaissance: readme keys (section "Names and keys"), release order, and the constraints.
 Origin: [[2026-11-24-one-box-holds-several-ledgers-and-streams-runtime-takes]] (horizon), and a

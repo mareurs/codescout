@@ -6,7 +6,7 @@ anchors:
 # The default box layout: five boxes, by owner and by role, the same in every project
 
 **Date:** 2026-12-09
-**Status:** proposed. Nothing is built or moved by this document.
+**Status:** built and merged into `experiments` (3326c95bf); this repository was migrated by `codescout box mv` on 2026-12-09. Other repositories get their own plans.
 **Continues:** `docs/superpowers/specs/2026-11-24-box-collections-design.md` (a box is a folder of collections) and its section "The grouping of this repository's collections".
 
 ## Intent

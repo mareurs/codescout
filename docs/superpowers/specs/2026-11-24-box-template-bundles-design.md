@@ -9,6 +9,8 @@ anchors:
 
 # Box template bundles: a skill or a user brings the shape of a box
 
+> Note (2026-12-09): a bare name in `codescout box new <template> <name>` now makes the collection in the template's default box, and `box new` takes `<box>/<collection>`; see `2026-12-09-box-default-layout-design.md`. The text below records the earlier rule.
+
 **Date:** 2026-11-24
 **Status:** design approved 2026-11-24 (approach A; the inbox placed by approach B of "The inbox shape")
 **Supersedes:** the "verbs by name, not by copy" direction of

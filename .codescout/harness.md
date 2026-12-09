@@ -5,6 +5,8 @@ The harness is everything under `.codescout/` that makes a session in this repos
 `codescout box add` files in `runtime/runtime`, the root ledger, anything that no other box takes.
 Each box in the view says what it takes.
 
+The five default boxes (`codescout`, `quality`, `knowledge`, `runtime`, `knowledge-log`) each state in their readme what they take.
+
 `codescout box <box>` opens one box, and `codescout box <box>/<collection>` (or the collection's bare name, when one box holds it) one collection with its readme, hot view and verbs. This file is the index of the root box: it says what lives where, and it lists no entries and no verbs (`codescout box` lists the verbs it finds).
 
 ## What is committed, what is regenerable
