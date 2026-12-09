@@ -3379,34 +3379,34 @@ fn new_with_an_address_makes_the_box_too() {
     assert_eq!(check.status.code(), Some(0), "{}", text(&check.stdout));
 }
 
-/// A bare name is the box and the collection: `docs/boxes/<name>/<name>/readme.md`, and the box
-/// readme of `<name>`.
+/// A bare name with a template that names no default box is the box and the collection:
+/// `docs/boxes/<name>/<name>/readme.md`, and the box readme of `<name>`.
 #[test]
 fn new_with_a_bare_name_makes_a_box_of_one() {
     let fx = repo_fixture();
     opt_in(&fx);
-    let out = boxed(
-        &fx,
-        &["new", "worklog", "notes/notes", "--title", "My notes"],
-    );
+    let notes = fx.root.join(".codescout/box/templates/notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::write(notes.join("readme.md"), NO_BOX_README).unwrap();
+    let out = boxed(&fx, &["new", "notes", "thing", "--title", "My notes"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
-    assert!(fx.root.join("docs/boxes/notes/notes/readme.md").is_file());
+    assert!(fx.root.join("docs/boxes/thing/thing/readme.md").is_file());
     assert_eq!(
-        front_of(&fx, "docs/boxes/notes/readme.md")["title"],
-        "Notes"
+        front_of(&fx, "docs/boxes/thing/readme.md")["title"],
+        "Thing"
     );
     assert!(
         shown.contains(
-            "made the box notes (title \"Notes\"); change its title in docs/boxes/notes/readme.md\n"
+            "made the box thing (title \"Thing\"); change its title in docs/boxes/thing/readme.md\n"
         ),
         "{shown}"
     );
     assert!(
-        shown.contains("open it:    codescout box notes\n"),
+        shown.contains("open it:    codescout box thing\n"),
         "{shown}"
     );
-    let check = boxed(&fx, &["notes", "check"]);
+    let check = boxed(&fx, &["thing", "check"]);
     assert_eq!(check.status.code(), Some(0), "{}", text(&check.stdout));
 }
 
@@ -4256,6 +4256,9 @@ const BUNDLE_README: &str = include_str!("../src/cli/boxes/templates/worklog/rea
 /// The readme of the `adr` template of this repository.
 const ADR_README: &str = include_str!("../.codescout/box/templates/adr/readme.md");
 
+/// The readme of a minimal ledger template of a repository that names no default box (no `box:` key).
+const NO_BOX_README: &str = "---\nlifetime: ledger\nsingleton: false\nsummary: notes of one kind\nversion: 1\nentry_kinds:\n- note\nstatuses:\n  open: open\n  done: terminal\ninitial_status: open\ncommit: new-entries\nkey_style: dated\nhot_cap: 12\n---\n\n# {title}\n\nNotes of one kind.\n";
+
 /// A bundle folder `name` in `parent`: the readme, and below `scripts/` the verb `note` and its test.
 fn bundle_in(parent: &std::path::Path, name: &str) -> std::path::PathBuf {
     let dir = parent.join(name);
@@ -4930,7 +4933,8 @@ fn box_new_by_path_to_the_repositorys_own_template_is_not_a_clash() {
         opt_in(&fx);
         let adr = fx.root.join(".codescout/box/templates/adr");
         std::fs::create_dir_all(&adr).unwrap();
-        std::fs::write(adr.join("readme.md"), ADR_README).unwrap();
+        // A fixture readme with no `box:` key: a bare name is box and collection both.
+        std::fs::write(adr.join("readme.md"), NO_BOX_README).unwrap();
         let out = boxed(&fx, &["new", arg, "k", "--title", "K"]);
         let shown = text(&out.stdout);
         assert_eq!(out.status.code(), Some(0), "{arg}: {shown}");
