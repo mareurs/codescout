@@ -72,7 +72,8 @@ pub(super) use typed_help;
 pub const NEW_USAGE: &str = concat!(
     "codescout box new                                                    the templates\n",
     "codescout box new <template> <box>/<collection> --title \"<title>\"    make a collection from a template, and its box when it is missing\n",
-    "codescout box new <template> <name> --title \"<title>\"               the same with the box and the collection both <name>\n",
+    "codescout box new <template> <name> --title \"<title>\"               the same with the box and the collection both <name>, when the template has no default box\n",
+    "a name with no slash is the collection, in the template's default box\n",
     "  [--owner \"<who>\"]        the owner line of the readme\n",
     "  [--exit-when \"<text>\"]   a stream's end condition, in place of the template's\n",
     "  [--json]                 one JSON object\n",
@@ -377,6 +378,48 @@ fn own_body(template_body: &str) -> String {
     format!("{}\n", parts.join("\n\n"))
 }
 
+/// The target `box new` reads from the key given for `t`: an address, or a bare name that is both
+/// box and collection. The note says what a default of the template added, when one did.
+fn resolve_target(t: &Template, key: Option<&str>) -> Result<(String, Option<String>), String> {
+    let name = &t.name;
+    if t.singleton {
+        return match key {
+            None => Ok((name.clone(), None)),
+            Some(k) if k == name || k == format!("{name}/{name}") => Ok((name.clone(), None)),
+            Some(k) => Err(format!(
+                "the template {name} makes one box, with the key {name}; {k:?} is not it (give no key)"
+            )),
+        };
+    }
+    // An address always wins; a template with no default box reads a bare name as both box and
+    // collection, and needs a key.
+    let Some(box_key) = t.default_box.as_deref() else {
+        return match key {
+            Some(k) => Ok((k.to_string(), None)),
+            None => Err(format!(
+                "the template {name} needs a key: codescout box new {name} <box>/<collection> --title \"<title>\""
+            )),
+        };
+    };
+    let filed = |collection: &str| {
+        let target = format!("{box_key}/{collection}");
+        let note = format!("the template {name} files in {box_key}: made {target}");
+        (target, Some(note))
+    };
+    match (key, t.default_collection.as_deref()) {
+        (Some(k), _) if k.contains('/') => Ok((k.to_string(), None)),
+        (Some(k), _) => {
+            // A name that is no key is refused as typed, not as the address it would have become.
+            address_of(k)?;
+            Ok(filed(k))
+        }
+        (None, Some(collection)) => Ok(filed(collection)),
+        (None, None) => Err(format!(
+            "the template {name} needs a key, the name of its collection in {box_key}; run codescout box new {name} <name> --title \"<title>\""
+        )),
+    }
+}
+
 /// The argument object of `doc(action="create", kind="collection")` for this template and these
 /// arguments, with the address of the new collection: `<box>/<collection>`, or a bare name that is
 /// both.
@@ -384,23 +427,7 @@ pub fn door_input(t: &Template, a: &NewArgs) -> Result<(Address, Value), String>
     if t.lifetime == Lifetime::Scratch {
         return Err("a scratch box is made by its first codescout box scratch add; run codescout box scratch add --title <title>".into());
     }
-    let given = match (t.singleton, a.key.as_deref()) {
-        (true, None) => t.name.clone(),
-        (true, Some(k)) if k == t.name || k == format!("{0}/{0}", t.name) => t.name.clone(),
-        (true, Some(k)) => {
-            return Err(format!(
-            "the template {name} makes one box, with the key {name}; {k:?} is not it (give no key)",
-            name = t.name
-        ))
-        }
-        (false, Some(k)) => k.to_string(),
-        (false, None) => {
-            return Err(format!(
-            "the template {name} needs a key: codescout box new {name} <box>/<collection> --title \"<title>\"",
-            name = t.name
-        ))
-        }
-    };
+    let (given, _) = resolve_target(t, a.key.as_deref())?;
     let address = address_of(&given)?;
     // One rule for both names: `box check` reports a box or a collection named by a reserved word
     // as unreachable, so `box new` makes neither.
@@ -1090,6 +1117,8 @@ pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal
     let (new_args, parse_notes) = parse_args(&args.args)?;
     let mut notes: Vec<String> = read_note.into_iter().chain(parse_notes).collect();
     let (address, input) = door_input(&template, &new_args)?;
+    // `door_input` has read the same key, and cannot return a note: the one of a default is here.
+    notes.extend(resolve_target(&template, new_args.key.as_deref())?.1);
     let target = target_of(&address);
     let rel_path = input["rel_path"].as_str().unwrap_or_default().to_string();
     check_root_verbs(&root, &address)?;
@@ -1401,7 +1430,7 @@ mod tests {
     #[test]
     fn door_input_builds_the_create_call_of_a_stream() {
         let args = NewArgs {
-            key: Some("my-stream".into()),
+            key: Some("my-stream/my-stream".into()),
             title: "My stream".into(),
             owner: Some("me".into()),
             exit_when: None,
@@ -1425,7 +1454,7 @@ mod tests {
             .into_iter()
             .find(|t| t.name == "issues")
             .expect("the built-in issues template");
-        let (key, v) = door_input(&issues, &args_of(Some("bugs"), "Bugs")).unwrap();
+        let (key, v) = door_input(&issues, &args_of(Some("bugs/bugs"), "Bugs")).unwrap();
         assert_eq!(key.to_string(), "bugs/bugs");
         assert_eq!(v["kind"], "collection");
         assert_eq!(v["rel_path"], "docs/boxes/bugs/bugs/readme.md");
@@ -2319,5 +2348,192 @@ mod tests {
             !root.join(".codescout").exists(),
             "refused box new must not create .codescout/ or write.lock"
         );
+    }
+
+    fn built_in(name: &str) -> Template {
+        templates::builtin()
+            .into_iter()
+            .find(|t| t.name == name)
+            .unwrap_or_else(|| panic!("the built-in {name} template"))
+    }
+
+    fn target(t: &Template, key: Option<&str>) -> Result<(String, Option<String>), String> {
+        resolve_target(t, key)
+    }
+
+    #[test]
+    fn a_bare_name_goes_to_the_default_box_of_the_template() {
+        let (given, note) = target(&built_in("adr"), Some("foo")).unwrap();
+        assert_eq!(given, "knowledge/foo");
+        assert_eq!(
+            note.as_deref(),
+            Some("the template adr files in knowledge: made knowledge/foo")
+        );
+        let (_, v) = door_input(&built_in("adr"), &args_of(Some("foo"), "T")).unwrap();
+        assert_eq!(v["rel_path"], "docs/boxes/knowledge/foo/readme.md");
+    }
+
+    #[test]
+    fn no_key_makes_the_default_address() {
+        let (given, note) = target(&built_in("issues"), None).unwrap();
+        assert_eq!(given, "quality/bugs");
+        assert_eq!(
+            note.as_deref(),
+            Some("the template issues files in quality: made quality/bugs")
+        );
+        let (given, note) = target(&built_in("adr"), None).unwrap();
+        assert_eq!(given, "knowledge/adr");
+        assert_eq!(
+            note.as_deref(),
+            Some("the template adr files in knowledge: made knowledge/adr")
+        );
+        let (address, _) = door_input(&built_in("laws"), &args_of(None, "Laws")).unwrap();
+        assert_eq!(address.to_string(), "knowledge/laws");
+    }
+
+    #[test]
+    fn an_explicit_address_always_wins() {
+        let (given, note) = target(&built_in("adr"), Some("notes/log")).unwrap();
+        assert_eq!((given.as_str(), note), ("notes/log", None));
+        let (given, note) = target(&built_in("worklog"), Some("work/notes")).unwrap();
+        assert_eq!((given.as_str(), note), ("work/notes", None));
+    }
+
+    #[test]
+    fn worklog_without_a_name_is_refused_with_the_command() {
+        let err = target(&built_in("worklog"), None).unwrap_err();
+        assert!(
+            err.contains("codescout box new worklog <name> --title \"<title>\""),
+            "{err}"
+        );
+        assert!(err.contains("; ") && !err.contains('\n'), "{err}");
+        assert_eq!(
+            err,
+            door_input(&built_in("worklog"), &args_of(None, "T")).unwrap_err()
+        );
+    }
+
+    #[test]
+    fn worklog_with_a_name_goes_to_knowledge_log() {
+        let (given, note) = target(&built_in("worklog"), Some("notes")).unwrap();
+        assert_eq!(given, "knowledge-log/notes");
+        assert_eq!(
+            note.as_deref(),
+            Some("the template worklog files in knowledge-log: made knowledge-log/notes")
+        );
+    }
+
+    #[test]
+    fn a_template_without_a_default_keeps_the_old_grammar() {
+        let mut t = built_in("adr");
+        t.default_box = None;
+        t.default_collection = None;
+        let (given, note) = target(&t, Some("foo")).unwrap();
+        assert_eq!((given.as_str(), note), ("foo", None));
+        let (address, _) = door_input(&t, &args_of(Some("foo"), "T")).unwrap();
+        assert_eq!(address.to_string(), "foo/foo");
+        let err = target(&t, None).unwrap_err();
+        assert!(
+            err.contains("needs a key: codescout box new adr <box>/<collection>"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_singleton_keeps_its_one_key() {
+        let mut t = built_in("adr");
+        t.singleton = true;
+        assert_eq!(target(&t, None).unwrap(), ("adr".to_string(), None));
+        assert!(target(&t, Some("foo"))
+            .unwrap_err()
+            .contains("makes one box"));
+    }
+
+    #[test]
+    fn box_new_help_states_the_grammar() {
+        assert!(
+            NEW_USAGE.contains(
+                "a name with no slash is the collection, in the template's default box\n"
+            ),
+            "{NEW_USAGE}"
+        );
+    }
+
+    fn new_args(template: &str, root: &Path, args: &[&str]) -> BoxArgs {
+        BoxArgs {
+            project: Some(root.to_path_buf()),
+            json: false,
+            help: false,
+            root_form: false,
+            key: Some("new".to_string()),
+            verb: Some(template.to_string()),
+            args: args.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    #[tokio::test]
+    async fn make_box_says_where_a_default_filed_the_collection() {
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
+        let made = make_box(&new_args("adr", &root, &["--title", "Decisions"]), &root)
+            .await
+            .unwrap_or_else(|r| panic!("refused: {}", r.reason));
+        assert_eq!(made.target, "knowledge/adr");
+        assert!(
+            made.notes
+                .contains(&"the template adr files in knowledge: made knowledge/adr".to_string()),
+            "{:?}",
+            made.notes
+        );
+        assert!(root.join("docs/boxes/knowledge/adr/readme.md").is_file());
+        let made = make_box(
+            &new_args("adr", &root, &["notes/log", "--title", "L"]),
+            &root,
+        )
+        .await
+        .unwrap_or_else(|r| panic!("refused: {}", r.reason));
+        assert!(
+            !made.notes.iter().any(|n| n.contains("files in")),
+            "{:?}",
+            made.notes
+        );
+    }
+
+    #[tokio::test]
+    async fn a_second_issues_box_is_refused_and_writes_nothing() {
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
+        make_box(&new_args("issues", &root, &["--title", "Bugs"]), &root)
+            .await
+            .unwrap_or_else(|r| panic!("refused: {}", r.reason));
+        let readme = root.join("docs/boxes/quality/bugs/readme.md");
+        let before = std::fs::read_to_string(&readme).unwrap();
+        let snapshot = |root: &Path| -> Vec<String> {
+            let mut all = Vec::new();
+            let mut stack = vec![root.join("docs")];
+            while let Some(dir) = stack.pop() {
+                for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        stack.push(path);
+                    } else {
+                        all.push(path.to_string_lossy().into_owned());
+                    }
+                }
+            }
+            all.sort();
+            all
+        };
+        let files_before = snapshot(&root);
+        let Err(refusal) = make_box(&new_args("issues", &root, &["--title", "Bugs"]), &root).await
+        else {
+            panic!("a second box new issues was made");
+        };
+        assert!(
+            refusal.reason.contains("quality/bugs exists"),
+            "{}",
+            refusal.reason
+        );
+        assert!(refusal.wrote.is_empty(), "{:?}", refusal.wrote);
+        assert_eq!(snapshot(&root), files_before);
+        assert_eq!(std::fs::read_to_string(&readme).unwrap(), before);
     }
 }

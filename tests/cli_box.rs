@@ -2672,7 +2672,7 @@ fn a_subfolder_gitignore_that_undoes_the_line_is_named_not_hidden_behind_a_promi
     opt_in_with(&fx, "/.codescout/derived.db*\n");
     std::fs::create_dir_all(fx.root.join("docs")).unwrap();
     std::fs::write(fx.root.join("docs/.gitignore"), "!.hidden/\n").unwrap();
-    let out = boxed(&fx, &["new", "worklog", "one", "--title", "One"]);
+    let out = boxed(&fx, &["new", "worklog", "one/one", "--title", "One"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}");
     assert!(
@@ -2687,7 +2687,7 @@ fn box_new_adds_the_hidden_line_and_names_gitignore_in_the_commit_line() {
     let fx = bare_repo_fixture();
     // Opted in, with no `.hidden/` line yet: the `box new` adds it.
     opt_in_with(&fx, "/.codescout/derived.db*\n");
-    let first = boxed(&fx, &["new", "worklog", "one", "--title", "One"]);
+    let first = boxed(&fx, &["new", "worklog", "one/one", "--title", "One"]);
     let shown = text(&first.stdout);
     assert_eq!(first.status.code(), Some(0), "{shown}");
     assert!(
@@ -2708,7 +2708,7 @@ fn box_new_adds_the_hidden_line_and_names_gitignore_in_the_commit_line() {
     let ignore = std::fs::read_to_string(fx.root.join(".gitignore")).unwrap();
     assert_eq!(ignore, "/.codescout/derived.db*\n.hidden/\n");
 
-    let second = boxed(&fx, &["new", "worklog", "two", "--title", "Two"]);
+    let second = boxed(&fx, &["new", "worklog", "two/two", "--title", "Two"]);
     let shown = text(&second.stdout);
     assert_eq!(second.status.code(), Some(0), "{shown}");
     assert!(!shown.contains(".gitignore"), "{shown}");
@@ -2739,7 +2739,13 @@ fn new_worklog_makes_a_stream_that_opens_and_checks_clean() {
     opt_in(&fx);
     let out = boxed(
         &fx,
-        &["new", "worklog", "my-stream", "--title", "My stream"],
+        &[
+            "new",
+            "worklog",
+            "my-stream/my-stream",
+            "--title",
+            "My stream",
+        ],
     );
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
@@ -2846,7 +2852,7 @@ fn box_check_accepts_a_scripts_folder_and_reports_invalid_entries() {
 fn new_issues_makes_a_ledger_that_opens_lists_and_checks_clean_with_a_zombie_entry() {
     let fx = repo_fixture();
     opt_in(&fx);
-    let out = boxed(&fx, &["new", "issues", "bugs", "--title", "Bugs"]);
+    let out = boxed(&fx, &["new", "issues", "bugs/bugs", "--title", "Bugs"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
     let rel = "docs/boxes/bugs/bugs/readme.md";
@@ -3379,7 +3385,10 @@ fn new_with_an_address_makes_the_box_too() {
 fn new_with_a_bare_name_makes_a_box_of_one() {
     let fx = repo_fixture();
     opt_in(&fx);
-    let out = boxed(&fx, &["new", "worklog", "notes", "--title", "My notes"]);
+    let out = boxed(
+        &fx,
+        &["new", "worklog", "notes/notes", "--title", "My notes"],
+    );
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
     assert!(fx.root.join("docs/boxes/notes/notes/readme.md").is_file());
@@ -3399,6 +3408,31 @@ fn new_with_a_bare_name_makes_a_box_of_one() {
     );
     let check = boxed(&fx, &["notes", "check"]);
     assert_eq!(check.status.code(), Some(0), "{}", text(&check.stdout));
+}
+
+/// `box new adr` with no key files in the default box of the template, and the answer says where in
+/// one note line, with the commit line of the two readmes.
+// mutation: drop the note, or the default box or collection of the built-in adr.
+#[test]
+fn box_new_adr_makes_knowledge_adr_and_says_so() {
+    let fx = repo_fixture();
+    opt_in(&fx);
+    let out = boxed(&fx, &["new", "adr", "--title", "Decisions"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
+    let rel = "docs/boxes/knowledge/adr/readme.md";
+    assert!(fx.root.join(rel).is_file(), "{shown}");
+    let notes: Vec<&str> = shown.lines().filter(|l| l.starts_with("note: ")).collect();
+    assert_eq!(
+        notes,
+        ["note: the template adr files in knowledge: made knowledge/adr"],
+        "{shown}"
+    );
+    assert_eq!(
+        printed_add(&shown),
+        ["git", "add", "docs/boxes/knowledge/readme.md", rel],
+        "{shown}"
+    );
 }
 
 /// A box that has its readme keeps it byte for byte: no box line, and the commit line names the new
@@ -3432,7 +3466,7 @@ fn new_of_a_collection_name_another_box_holds_says_so() {
     opt_in(&fx);
     let first = boxed(&fx, &["new", "worklog", "work/notes", "--title", "N"]);
     assert_eq!(first.status.code(), Some(0), "{}", text(&first.stdout));
-    let out = boxed(&fx, &["new", "worklog", "notes", "--title", "N"]);
+    let out = boxed(&fx, &["new", "worklog", "notes/notes", "--title", "N"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}");
     let notes: Vec<&str> = shown.lines().filter(|l| l.starts_with("note: ")).collect();
@@ -3553,7 +3587,7 @@ fn a_collection_the_door_would_refuse_is_refused_before_anything_is_written() {
 fn new_of_an_address_whose_collection_name_a_box_of_one_holds_says_so() {
     let fx = repo_fixture();
     opt_in(&fx);
-    let first = boxed(&fx, &["new", "worklog", "notes", "--title", "N"]);
+    let first = boxed(&fx, &["new", "worklog", "notes/notes", "--title", "N"]);
     assert_eq!(first.status.code(), Some(0), "{}", text(&first.stdout));
     let out = boxed(&fx, &["new", "worklog", "work/notes", "--title", "N"]);
     let shown = text(&out.stdout);
@@ -3641,7 +3675,7 @@ fn new_refuses_a_box_named_like_a_root_verb() {
     let scripts = fx.root.join("docs/boxes/scripts");
     std::fs::create_dir_all(&scripts).unwrap();
     std::fs::write(scripts.join("tally.py"), "print('x')\n").unwrap();
-    for target in ["tally", "tally/notes"] {
+    for target in ["tally/tally", "tally/notes"] {
         let out = boxed(&fx, &["new", "worklog", target, "--title", "T"]);
         let shown = text(&out.stdout);
         assert_eq!(out.status.code(), Some(2), "{target}: {shown}");
@@ -3668,14 +3702,14 @@ fn a_second_new_with_the_same_key_is_refused_and_changes_nothing() {
     let fx = repo_fixture();
     opt_in(&fx);
     assert_eq!(
-        boxed(&fx, &["new", "worklog", "s", "--title", "One"])
+        boxed(&fx, &["new", "worklog", "s/s", "--title", "One"])
             .status
             .code(),
         Some(0)
     );
     let path = fx.root.join("docs/boxes/s/s/readme.md");
     let before = std::fs::read(&path).unwrap();
-    let out = boxed(&fx, &["new", "worklog", "s", "--title", "Two"]);
+    let out = boxed(&fx, &["new", "worklog", "s/s", "--title", "Two"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(shown.starts_with("NOT DONE — "), "{shown}");
@@ -3698,15 +3732,15 @@ fn new_refuses_on_one_line_and_writes_nothing() {
             "the template worklog needs a key",
         ),
         (
-            &["new", "worklog", "new", "--title", "T"][..],
+            &["new", "worklog", "new/new", "--title", "T"][..],
             "the box name \"new\" is reserved (batched, decisions, flush, help, migrate, mv, new, scratch, scripts, timeline)",
         ),
         (
-            &["new", "worklog", "help", "--title", "T"][..],
+            &["new", "worklog", "help/help", "--title", "T"][..],
             "the box name \"help\" is reserved (batched, decisions, flush, help, migrate, mv, new, scratch, scripts, timeline)",
         ),
         (
-            &["new", "worklog", "scratch", "--title", "T"][..],
+            &["new", "worklog", "scratch/scratch", "--title", "T"][..],
             "the box name \"scratch\" is reserved (batched, decisions, flush, help, migrate, mv, new, scratch, scripts, timeline)",
         ),
         (
@@ -3872,7 +3906,7 @@ fn the_printed_commit_line_runs_from_a_subdirectory() {
         &fx,
         &sub,
         None,
-        &["new", "worklog", "from-sub", "--title", "T"],
+        &["new", "worklog", "from-sub/from-sub", "--title", "T"],
     );
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}");
@@ -3929,7 +3963,7 @@ fn the_printed_commit_line_names_the_repository_given_by_project() {
             "--project",
             root.to_str().unwrap(),
             "worklog",
-            "y",
+            "y/y",
             "--title",
             "T",
         ],
@@ -3981,7 +4015,7 @@ fn project_after_the_template_name_is_read_as_before_it_and_makes_the_box() {
         &[
             "new",
             "worklog",
-            "x",
+            "x/x",
             "--title",
             "T",
             "--project",
@@ -4035,7 +4069,7 @@ fn project_after_the_template_name_is_read_as_before_it_in_each_spelling_and_fro
         &fx,
         outside.path(),
         None,
-        &["new", "worklog", "k", "--title", "T", equals.as_str()],
+        &["new", "worklog", "k/k", "--title", "T", equals.as_str()],
     );
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}");
@@ -4160,7 +4194,7 @@ fn a_stray_file_beside_a_good_template_folder_does_not_disable_the_folder() {
         ),
         "{shown}"
     );
-    let made = boxed(&fx, &["new", "notes", "k", "--title", "K"]);
+    let made = boxed(&fx, &["new", "notes", "k/k", "--title", "K"]);
     let shown = text(&made.stdout);
     assert_eq!(made.status.code(), Some(0), "{shown}");
     assert!(
@@ -4243,7 +4277,13 @@ fn recon_bundle() -> (tempfile::TempDir, std::path::PathBuf) {
 fn new_recon(fx: &Fixture, bundle: &std::path::Path) -> Output {
     boxed(
         fx,
-        &["new", bundle.to_str().unwrap(), "recon", "--title", "Recon"],
+        &[
+            "new",
+            bundle.to_str().unwrap(),
+            "recon/recon",
+            "--title",
+            "Recon",
+        ],
     )
 }
 
@@ -4634,14 +4674,14 @@ fn a_bare_name_that_no_template_has_is_read_as_the_folder_and_says_so() {
     let by_path_out = new_in_dir(
         &by_path,
         &bundles,
-        &["./recon", "recon", "--title", "Recon"],
+        &["./recon", "recon/recon", "--title", "Recon"],
     );
     let by_path_shown = text(&by_path_out.stdout);
     assert_eq!(by_path_out.status.code(), Some(0), "{by_path_shown}");
     assert!(!by_path_shown.contains("note:"), "{by_path_shown}");
     let fx = repo_fixture();
     opt_in(&fx);
-    let out = new_in_dir(&fx, &bundles, &["recon", "recon", "--title", "Recon"]);
+    let out = new_in_dir(&fx, &bundles, &["recon", "recon/recon", "--title", "Recon"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
     // The answers differ only in the path of each fixture repository.
@@ -4663,7 +4703,7 @@ fn a_bare_name_that_no_template_has_is_read_as_the_folder_and_says_so() {
     let out = new_in_dir(
         &fx,
         &bundles,
-        &["recon", "recon", "--title", "Recon", "--json"],
+        &["recon", "recon/recon", "--title", "Recon", "--json"],
     );
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}");
@@ -4684,7 +4724,7 @@ fn a_bare_name_that_a_template_has_is_the_template_and_says_nothing() {
     opt_in(&fx);
     let tmp = tempfile::tempdir().unwrap();
     bundle_in(tmp.path(), "worklog");
-    let out = new_in_dir(&fx, tmp.path(), &["worklog", "k", "--title", "K"]);
+    let out = new_in_dir(&fx, tmp.path(), &["worklog", "k/k", "--title", "K"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}");
     assert!(
@@ -4813,7 +4853,7 @@ fn box_new_from_a_path_written_another_way_is_the_same_bundle() {
     ] {
         let fx = repo_fixture();
         opt_in(&fx);
-        let out = new_in_dir(&fx, &bundles, &[&arg, "recon", "--title", "Recon"]);
+        let out = new_in_dir(&fx, &bundles, &[&arg, "recon/recon", "--title", "Recon"]);
         let shown = text(&out.stdout);
         assert_eq!(out.status.code(), Some(0), "{what}: {shown}");
         assert!(
@@ -4838,7 +4878,7 @@ fn a_relative_path_is_read_from_the_folder_inside_the_repository_the_call_runs_i
         &fx,
         &sub,
         None,
-        &["new", "../local-recon", "mine", "--title", "Mine"],
+        &["new", "../local-recon", "mine/mine", "--title", "Mine"],
     );
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}");
@@ -5237,7 +5277,7 @@ fn box_new_json_names_the_verbs_and_the_files_it_copied() {
         &[
             "new",
             bundle.to_str().unwrap(),
-            "recon",
+            "recon/recon",
             "--title",
             "Recon",
             "--json",
@@ -5254,7 +5294,7 @@ fn box_new_json_names_the_verbs_and_the_files_it_copied() {
     assert_eq!(v["template"], "recon", "{v}");
     // A template with no verbs has neither key.
     let fx = repo_fixture();
-    let out = boxed(&fx, &["new", "worklog", "w", "--title", "W", "--json"]);
+    let out = boxed(&fx, &["new", "worklog", "w/w", "--title", "W", "--json"]);
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(v.get("verbs").is_none() && v.get("files").is_none(), "{v}");
 }
@@ -5303,7 +5343,7 @@ fn a_title_with_braces_quotes_and_a_dollar_is_written_as_typed() {
     let fx = repo_fixture();
     opt_in(&fx);
     let title = "A {title} of \"quotes\" and $HOME";
-    let out = boxed(&fx, &["new", "worklog", "tt", "--title", title]);
+    let out = boxed(&fx, &["new", "worklog", "tt/tt", "--title", title]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
     let readme = std::fs::read_to_string(fx.root.join("docs/boxes/tt/tt/readme.md")).unwrap();
     let mut parts = readme.splitn(3, "---\n");
@@ -5450,7 +5490,14 @@ fn new_from_a_subdirectory_lands_in_the_repository_root_and_json_is_one_object()
         &fx,
         &sub,
         None,
-        &["new", "worklog", "from-sub", "--title", "T", "--json"],
+        &[
+            "new",
+            "worklog",
+            "from-sub/from-sub",
+            "--title",
+            "T",
+            "--json",
+        ],
     );
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}");
@@ -5479,7 +5526,10 @@ fn new_from_a_subdirectory_lands_in_the_repository_root_and_json_is_one_object()
 #[test]
 fn a_refusal_under_json_is_one_not_done_object() {
     let fx = repo_fixture();
-    let out = boxed(&fx, &["new", "worklog", "new", "--title", "T", "--json"]);
+    let out = boxed(
+        &fx,
+        &["new", "worklog", "new/new", "--title", "T", "--json"],
+    );
     assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
     let v: serde_json::Value = serde_json::from_str(text(&out.stdout).trim()).unwrap();
     assert_eq!(v["done"], false);
@@ -6701,7 +6751,10 @@ fn a_read_changes_no_file_and_two_runs_give_the_same_json() {
 fn a_box_named_decisions_or_timeline_is_refused_by_box_new() {
     let fx = repo_fixture();
     for key in ["decisions", "timeline"] {
-        let out = boxed(&fx, &["new", "worklog", key, "--title", "T"]);
+        let out = boxed(
+            &fx,
+            &["new", "worklog", &format!("{key}/{key}"), "--title", "T"],
+        );
         let shown = text(&out.stdout);
         assert_eq!(out.status.code(), Some(2), "{key}: {shown}");
         assert!(
@@ -9229,7 +9282,7 @@ fn box_flush_refuses_a_session_flag_that_differs_from_the_environment() {
 fn flush_is_a_reserved_key() {
     let fx = repo_fixture();
     let before = git(&fx.root, &["status", "--porcelain"]);
-    let out = boxed(&fx, &["new", "worklog", "flush", "--title", "T"]);
+    let out = boxed(&fx, &["new", "worklog", "flush/flush", "--title", "T"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(
@@ -10706,7 +10759,7 @@ fn keyless_find_searches_the_boxes_of_a_repository_with_no_root_ledger() {
 #[test]
 fn new_refuses_a_reserved_word_as_key() {
     let fx = repo_fixture();
-    let out = boxed(&fx, &["new", "worklog", "list", "--title", "X"]);
+    let out = boxed(&fx, &["new", "worklog", "list/list", "--title", "X"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(
