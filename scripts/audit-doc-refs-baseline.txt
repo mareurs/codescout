@@ -27,7 +27,6 @@ docs/boxes/codescout/hygiene/2026-09-02-miss-plans-have-no-hygiene-owner-and-the
 docs/boxes/codescout/hygiene/2026-09-02-the-verify-open-cadence-reaches-45-of-frictions-and-7-of-bug.md	scratchpad/verify_bugs.py
 docs/boxes/codescout/hygiene/2026-09-02-the-verify-open-cadence-reaches-45-of-frictions-and-7-of-bug.md	scratchpad/verify_open3.py
 docs/boxes/codescout/hygiene/2026-10-30-hit-d11-found-two-void-promotions-in-the-profile-claude-md.md	docs/trackers/bug-fix-session-log.md
-docs/boxes/codescout/pika/2026-05-13-wire-audit-doc-refs-into-ci-for-claude-md-and-docs-md.md	./target/release/codescout
 docs/boxes/codescout/pika/2026-05-13-wire-audit-doc-refs-into-ci-for-claude-md-and-docs-md.md	docs/adrs/2026-05-13-semantic-anchors-qdrant-payload.md
 docs/boxes/codescout/pika/2026-05-13-wire-audit-doc-refs-into-ci-for-claude-md-and-docs-md.md	docs/manual/src/tools/ast.md
 docs/boxes/codescout/pika/2026-05-13-wire-audit-doc-refs-into-ci-for-claude-md-and-docs-md.md	src/embed/index.rs
@@ -84,7 +83,6 @@ docs/boxes/codescout/recon/2026-11-26-e7c-2-scope-the-e7c-1-plan-calls-graft-and
 docs/boxes/codescout/recon/2026-11-26-e7c-the-series-cut-and-the-code-disagree-on-four-seams-box.md	src/librarian/tools/old_row.rs
 docs/boxes/codescout/recon/2026-11-29-box-lifetimes-spec-d1-built-the-scratch-box-on-a-temp.md	docs/trackers/temp/scratch/
 docs/boxes/codescout/recon/2026-11-29-box-lifetimes-spec-the-scratch-box-s-session-source-was.md	src/tools/session_key.rs
-docs/boxes/codescout/recon/2026-12-01-onboarding-refactor-two-memories-give-the-setup-a-b-harness.md	tools/setup-ab-eval/
 docs/boxes/codescout/recon/2026-12-01-onboarding-refactor-two-memories-state-a-tool-set-that-the.md	tools/list
 docs/boxes/codescout/recon/2026-12-04-artifact-identity-e8-3-the-roadmap-row-missed-the-trigger.md	tools/audit_log.rs
 docs/boxes/codescout/recon/2026-12-04-e8-5-catalog-deleted-tests-inside-catalog-pinned-live-policy.md	src/librarian/catalog/
@@ -125,7 +123,6 @@ docs/boxes/knowledge-log/local-onnx-embedding-session-log/readme.md	docs/issues/
 docs/boxes/knowledge-log/local-onnx-embedding-session-log/readme.md	docs/issues/2026-08-13-url-silently-overrides-local-dir-model.md
 docs/boxes/knowledge-log/memory-architecture-session-log/2026-11-23-b6-as-planned-compares-paths-and-thresholds-a-meaning-layer.md	src/a.rs
 docs/boxes/knowledge-log/memory-architecture-session-log/2026-11-23-s1-ran-the-pass-rule-holds-but-20-of-the-44-missed-pairs.md	src/librarian/catalog/audit/mod.rs
-docs/boxes/knowledge-log/memory-architecture-session-log/2026-11-23-the-doc-semantic-index-lacks-the-entries-filed-since-its.md	docs/trackers/ledgers/
 docs/boxes/knowledge-log/memory-architecture-session-log/2026-11-24-s2-replayed-before-the-build-delivery-at-the-path-reaches-8.md	src/librarian/catalog/audit/mod.rs
 docs/boxes/knowledge-log/prompt-surface-compaction-session-log/2026-08-18-19-2-of-the-tool-surface-is-bought-for-38-calls-and-the-data.md	tools/list
 docs/boxes/knowledge-log/prompt-surface-compaction-session-log/2026-08-18-anchor-heading-inserts-only-before-a-heading-so-a-ledger.md	docs/adrs/2026-07-10-repair-and-continue-input-handling.md
@@ -218,7 +215,6 @@ docs/boxes/knowledge/horizon/2026-11-30-one-call-for-a-whole-file-question-symbo
 docs/boxes/knowledge/horizon/2026-12-01-semantic-search-over-claude-code-session-transcripts-one.md	src/deviations/context.ts
 docs/boxes/knowledge/horizon/2026-12-01-typed-area-tagged-knowledge-across-boxes-one-query-by-kind.md	.codescout/box/roles.toml
 docs/boxes/knowledge/horizon/2026-12-01-typed-area-tagged-knowledge-across-boxes-one-query-by-kind.md	docs/superpowers/specs/2026-12-01-box-reorganization-design.md
-docs/boxes/knowledge/laws/mcp-binary-symlink.md	./target/debug/codescout
 docs/boxes/quality/albert-feedback/2026-11-17-create-file-through-an-in-project-symlink-writes-outside-the.md	tests/fixtures/python-library/outlink/probe.txt
 docs/boxes/quality/albert-feedback/2026-11-17-create-file-with-a-path-ending-in-a-slash-creates-a-regular.md	tests/fixtures/python-library/trail
 docs/boxes/quality/albert-feedback/2026-11-17-create-file-with-a-path-ending-in-a-slash-creates-a-regular.md	tests/fixtures/python-library/trail/
@@ -241,8 +237,6 @@ docs/boxes/quality/bugs/2026-11-22-bug-in-a-worktree-session-doc-find-lists-the-
 docs/boxes/quality/bugs/2026-11-22-bug-in-a-worktree-session-doc-find-lists-the-main-checkout-s.md	src/librarian/tools/worktree.rs
 docs/boxes/quality/bugs/2026-11-22-cli-audit-doc-refs-and-doctor-fix-write-audited-tables.md	src/librarian/catalog/audit/mod.rs
 docs/boxes/quality/bugs/2026-11-22-codescout-box-lists-a-root-verb-under-root-verbs-but-cannot.md	.codescout/scripts/repoint.py
-docs/boxes/quality/bugs/2026-11-22-codescout-box-lists-a-root-verb-under-root-verbs-but-cannot.md	docs/trackers/ledgers
-docs/boxes/quality/bugs/2026-11-22-codescout-call-doc-with-a-collection-resolves-it-against-the.md	docs/trackers/ledgers
 docs/boxes/quality/bugs/2026-11-22-cutover-held-field-rule-counts-a-params-field-as-held-when.md	src/librarian/cutover/entries.rs
 docs/boxes/quality/bugs/2026-11-22-deleted-rust-worktree-retains-5-2-gib-swapped-lsp-state.md	evidence/2026-11-19-rust-lsp-deleted-worktree/
 docs/boxes/quality/bugs/2026-11-22-deleted-rust-worktree-retains-5-2-gib-swapped-lsp-state.md	evidence/2026-11-19-rust-lsp-deleted-worktree/environment.json
@@ -277,7 +271,6 @@ docs/boxes/quality/bugs/2026-11-22-sdd-ledger-directory-and-this-work-stream-s-c
 docs/boxes/quality/bugs/2026-11-22-sdd-ledger-directory-and-this-work-stream-s-catalog-rows.md	docs/trackers/tool-usage-patterns.md
 docs/boxes/quality/bugs/2026-11-22-sdd-ledger-directory-and-this-work-stream-s-catalog-rows.md	src/librarian/catalog/mod.rs
 docs/boxes/quality/bugs/2026-11-22-state-at-seeds-the-past-frontmatter-from-the-current-row-so.md	src/librarian/catalog/artifact.rs
-docs/boxes/quality/bugs/2026-11-22-the-door-and-codescout-py-write-a-workspace-member-s-rows.md	crates/codescout-embed/.codescout/
 docs/boxes/quality/bugs/2026-11-22-the-frictions-loop-guard-leaves-out-the-call-box-rows-of-the.md	.codescout/scripts/frictions/note.py
 docs/boxes/quality/bugs/2026-11-22-the-frictions-loop-guard-leaves-out-the-call-box-rows-of-the.md	.codescout/scripts/frictions/recent.py
 docs/boxes/quality/bugs/2026-11-22-the-frictions-loop-guard-leaves-out-the-call-box-rows-of-the.md	tests/test_box_frictions_note.py
@@ -296,8 +289,6 @@ docs/boxes/quality/bugs/2026-11-23-the-adr-box-refuses-revisit-by-on-a-proposal-
 docs/boxes/quality/bugs/2026-11-23-the-adr-box-refuses-revisit-by-on-a-proposal-which-its-own.md	.codescout/templates/adr.md
 docs/boxes/quality/bugs/2026-11-23-the-artifact-vec-v2-dimension-rebuild-warns-about-every.md	src/librarian/catalog/schema.sql
 docs/boxes/quality/bugs/2026-11-23-the-artifact-vec-v2-dimension-rebuild-warns-about-every.md	src/librarian/indexer.rs
-docs/boxes/quality/bugs/2026-11-23-the-class-fit-requirement-never-applies-to-bugs-box-entries.md	docs/trackers/ledgers/bugs
-docs/boxes/quality/bugs/2026-11-23-the-class-fit-requirement-never-applies-to-bugs-box-entries.md	docs/trackers/ledgers/bugs/
 docs/boxes/quality/bugs/2026-11-23-twinwrite-undo-backticks-a-document-label-that-document.md	src/librarian/catalog/dual_write.rs
 docs/boxes/quality/bugs/2026-11-24-box-end-leaves-the-verb-copy-and-the-state-folder-of-a.md	.codescout/box/scripts/plan-q
 docs/boxes/quality/bugs/2026-11-24-box-end-leaves-the-verb-copy-and-the-state-folder-of-a.md	.codescout/box/state/plan-q
@@ -344,7 +335,10 @@ docs/boxes/quality/bugs/2026-12-01-long-tmpdir-prevents-mux-manager-tests-from-b
 docs/boxes/quality/bugs/2026-12-01-mcp-rust-smoke-reports-no-grep-matches-for-recoverableerror.md	src/tools/file.rs
 docs/boxes/quality/bugs/2026-12-01-memory-provenance-boundary-sweep-depends-on-tmpdir-path.md	docs/research/2026-10-28-fresh-producer-status-pilot.md
 docs/boxes/quality/bugs/2026-12-01-scope-umbrella-refuses-a-project-that-declares-its-umbrella.md	docs/manual/src/concepts/artifact-cutover.md
+docs/boxes/quality/bugs/2026-12-01-skill-owned-boxes-recon-hygiene-pika-frictions-are-created.md	docs/boxes/hygiene
 docs/boxes/quality/bugs/2026-12-01-skill-owned-boxes-recon-hygiene-pika-frictions-are-created.md	tests/lib/tracker-migration-fixture.sh
+docs/boxes/quality/bugs/2026-12-01-skill-owned-boxes-recon-hygiene-pika-frictions-are-created.md	tests/run-all.sh
+docs/boxes/quality/bugs/2026-12-01-skill-owned-boxes-recon-hygiene-pika-frictions-are-created.md	tests/test-skill-call-legality.sh
 docs/boxes/quality/bugs/2026-12-01-staging-a-path-by-name-records-the-stager-as-its-owner-so-a.md	docs/adrs/2026-09-02-isolate-what-is-cheap-own-what-is-shared.md
 docs/boxes/quality/bugs/2026-12-01-the-artifact-id-side-doors-of-state-at-and-event-list-skip.md	docs/plan.md
 docs/boxes/quality/bugs/2026-12-01-the-root-filesystem-is-96-full-again-and-no-component-owns.md	.codescout/harness-identity-pool
@@ -406,7 +400,6 @@ docs/boxes/runtime/context-migration/2026-11-25-tracker-hygiene-log-move-the-fla
 docs/boxes/runtime/context-migration/2026-11-25-trackers-inventory-and-the-skill-do-not-see-a-params-ledger.md	docs/trackers/prompt-hamsa-audit-log.md
 docs/boxes/runtime/context-migration/2026-11-25-windows-and-prompt-hamsa-moves-leave-code-comments-and-a.md	docs/trackers/prompt-hamsa-audit-log.md
 docs/boxes/runtime/context-migration/2026-11-25-windows-and-prompt-hamsa-moves-leave-code-comments-and-a.md	src/librarian/catalog/augmentation.rs
-docs/boxes/runtime/context-migration/2026-11-25-windows-to-box-py-and-hamsa-to-box-py-the-e7b-2-scripts-are.md	docs/trackers/ledgers/
 docs/boxes/runtime/context-migration/2026-11-27-trackers-apply-refuses-a-record-with-no-status-unless-status.md	docs/trackers/sp-opened-questions-registry.md
 docs/boxes/runtime/context-migration/2026-11-28-trackers-check-blocks-on-a-scripts-folder-in-an-existing.md	scripts/tests/test_check.py
 docs/boxes/runtime/open-issue-work-queue/2026-11-26-bl-29-append-entry-writes-catalog-only-state-so-the.md	src/librarian/catalog/augmentation.rs
@@ -439,11 +432,9 @@ docs/boxes/runtime/residuals/2026-11-19-the-claude-plugins-skill-legality-suite-
 docs/boxes/runtime/residuals/2026-11-20-a-door-call-written-at-the-start-of-a-line-inside-a-heredoc.md	docs/x.md
 docs/boxes/runtime/residuals/2026-11-21-the-door-key-check-honours-key-space-toml-so-a-repository.md	.codescout/templates
 docs/boxes/runtime/residuals/2026-11-21-the-temp-write-guard-refuses-a-write-rooted-under-the-temp.md	src/librarian/tools/temp_write_guard.rs
-docs/boxes/runtime/residuals/2026-11-22-about-54-documents-still-cite-the-60-legacy-bug-paths-that.md	.codescout/memories/.history/
 docs/boxes/runtime/residuals/2026-11-22-box-frictions-check-exits-1-on-an-entry-that-is-fixed.md	.codescout/scripts/frictions/check.py
 docs/boxes/runtime/residuals/2026-11-22-box-frictions-check-exits-1-on-an-entry-that-is-fixed.md	tests/test_box_frictions_admit.py
 docs/boxes/runtime/residuals/2026-11-22-box-frictions-check-exits-1-on-an-entry-that-is-fixed.md	tests/test_box_frictions_check.py
-docs/boxes/runtime/residuals/2026-11-22-collection-mode-door-creates-carry-no-path-so-the-file.md	docs/trackers/ledgers/bugs/
 docs/boxes/runtime/residuals/2026-11-22-collection-mode-door-creates-carry-no-path-so-the-file.md	docs/trackers/streams/identity-e5-e8/
 docs/boxes/runtime/residuals/2026-11-22-end-leaves-the-catalog-rows-of-a-moved-stream-behind-re-key.md	docs/trackers/streams/
 docs/boxes/runtime/residuals/2026-11-22-the-dead-artifact-ids-hook-refuses-a-merge-that-stages.md	scripts/pre-commit-dead-artifact-ids.sh
@@ -484,7 +475,6 @@ docs/boxes/runtime/runtime/2026-11-23-bundled-move-the-packaged-includes-gate-ha
 docs/boxes/runtime/runtime/2026-11-24-box-folder-move-review-findings-deferred-at-the-merge-of.md	.codescout/memories/research/python-script-runner-state-20261117.anchors.toml
 docs/boxes/runtime/runtime/2026-11-24-box-template-bundles-review-findings-deferred-at-the-merge.md	.codescout/templates
 docs/boxes/runtime/runtime/2026-11-24-box-templates-lenient-review-findings-deferred-at-the-merge.md	docs/readme.md
-docs/boxes/runtime/runtime/2026-11-24-handoff-2026-11-24-box-template-bundles-the-box-folder-and.md	.codescout/box/state/batched
 docs/boxes/runtime/runtime/2026-11-24-handoff-2026-11-24-box-template-bundles-the-box-folder-and.md	.codescout/box/templates/client-log
 docs/boxes/runtime/runtime/2026-11-24-handoff-2026-11-24-box-template-bundles-the-box-folder-and.md	.codescout/box/templates/client-log.md
 docs/boxes/runtime/runtime/2026-11-24-handoff-2026-11-24-box-template-bundles-the-box-folder-and.md	.codescout/box/templates/client-log/readme.md
@@ -499,7 +489,6 @@ docs/boxes/runtime/system-retrospective-improvements/2026-11-25-sri-8-advertise-
 docs/boxes/runtime/work-streams/2026-11-20-box-pattern-for-trackers.md	.codescout/memories/lifecycle-session-state.md
 docs/boxes/runtime/work-streams/2026-11-20-box-pattern-for-trackers.md	.codescout/scripts/albert-feedback/file.py
 docs/boxes/runtime/work-streams/2026-11-20-box-pattern-for-trackers.md	docs/trackers/tracker-organization-session-log.md
-docs/boxes/runtime/work-streams/2026-11-20-lifecycle-line.md	docs/trackers/ledgers
 docs/conventions/project-activation-bootstrap-derivations.md	src/tools/core/emitters.rs
 docs/conventions/test-env-isolation.md	docs/trackers/codescout-usage-frictions.md
 docs/conventions/test-env-isolation.md	src/librarian/indexer.rs
@@ -508,7 +497,6 @@ docs/evals/2026-12-01-onboarding-memory-ab-preregistration.md	src/intl/duties.py
 docs/evals/2026-12-01-onboarding-memory-ab-preregistration.md	src/prompt_tdd/adapters/anthropic_mcp.py
 docs/evals/2026-12-01-onboarding-memory-ab-preregistration.md	src/prompt_tdd/cli.py
 docs/evals/data/2026-09-24-rule-tell/jev-research.md	docs/trackers/local-semantic-evaluator-design.md
-docs/evals/harness-channel-hint-authority-preregistration.md	tools/setup-ab-eval/
 docs/evals/rule-tell-controls.md	docs/adrs/2026-08-27-negative-results-name-their-scope.md
 docs/evals/rule-tell-controls.md	docs/adrs/2026-09-14-a-subagent-is-a-principal.md
 docs/evals/rule-tell-controls.md	docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md
