@@ -1401,6 +1401,24 @@ mod tests {
         assert!(v["body"].as_str().unwrap().starts_with("# Bugs\n"));
     }
 
+    /// The readme a `box new` of `issues` writes names the type and spells none of its keys.
+    #[test]
+    fn box_new_issues_writes_a_readme_that_names_the_bug_type() {
+        let (_, v) = door_input(&issues(), &args_of(Some("bugs"), "Bugs")).unwrap();
+        let extra: std::collections::BTreeMap<String, Value> =
+            serde_json::from_value(v["extra"].clone()).unwrap();
+        let readme = crate::librarian::lifecycle::collection::collection_readme(
+            "Bugs",
+            &extra,
+            v["body"].as_str().unwrap(),
+        )
+        .unwrap();
+        assert!(readme.contains("\ntype: bug\n"), "{readme}");
+        for key in crate::librarian::lifecycle::types::TYPE_KEYS {
+            assert!(!readme.contains(&format!("\n{key}:")), "{key}: {readme}");
+        }
+    }
+
     #[test]
     fn exit_when_of_the_call_replaces_the_one_of_the_template() {
         let args = NewArgs {

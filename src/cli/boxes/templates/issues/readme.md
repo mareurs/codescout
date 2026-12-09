@@ -2,32 +2,12 @@
 lifetime: ledger
 singleton: false
 summary: bugs of a repository, from open to fixed, each fix with its anchor
-version: 3
-entry_kinds:
-- bug
-statuses:
-  open: open
-  taken: open
-  investigating: open
-  zombie: open
-  landed: open
-  fixed: terminal
-  mitigated: terminal
-  wontfix: terminal
-  superseded: terminal
-initial_status: open
+version: 4
+type: bug
 key_style: dated
-fields:
-  severity: {type: enum, values: [high, med, low], required: true}
-  claimed_by: {type: scalar}
-  unverified: {type: scalar}
-  no_fix_commit: {type: scalar}
-  last_observed: {type: scalar}
-  related: {type: list}
 commit: new-entries
 rank: [severity]
 sink: [zombie]
-hints: {landed: verify, zombie: reproduce first}
 hot_cap: 12
 stale_after: 30d
 ---

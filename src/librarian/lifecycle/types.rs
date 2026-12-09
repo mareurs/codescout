@@ -417,18 +417,6 @@ mod tests {
         }
     }
 
-    // Temporary: it holds only while the `issues` template declares these keys itself. It goes when
-    // the template names `type: bug` instead.
-    #[test]
-    fn the_bug_type_agrees_with_the_issues_template() {
-        let text = include_str!("../../cli/boxes/templates/issues/readme.md");
-        let template = frontmatter::parse(text).unwrap().0.unwrap();
-        let bug = core_type("bug").unwrap();
-        for key in [KEY_STATUSES, KEY_INITIAL_STATUS, KEY_FIELDS, KEY_HINTS] {
-            assert_eq!(bug.keys[key], template.extra[key], "{key}");
-        }
-    }
-
     #[test]
     fn no_entry_kind_appears_in_two_core_types() {
         let mut held = BTreeMap::new();

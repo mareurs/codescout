@@ -2858,8 +2858,7 @@ fn new_issues_makes_a_ledger_that_opens_lists_and_checks_clean_with_a_zombie_ent
     for needle in [
         "title: Bugs",
         "template: issues",
-        "zombie: open",
-        "superseded: terminal",
+        "type: bug",
         "# Bugs",
         "## Entry template",
     ] {
@@ -2884,6 +2883,118 @@ fn new_issues_makes_a_ledger_that_opens_lists_and_checks_clean_with_a_zombie_ent
     );
     let check = boxed(&fx, &["bugs", "check"]);
     assert_eq!(check.status.code(), Some(0), "{}", text(&check.stdout));
+}
+
+/// Each preset that names a type makes a collection that files an entry with a title and no more
+/// than its type requires, takes a natural verb of the type, and checks clean.
+// mutation: give a preset a key its `add` refuses, spell a type key in it, or name another type.
+#[test]
+fn every_typed_preset_makes_a_collection_that_files_with_a_title_and_takes_its_verbs() {
+    let fx = repo_fixture();
+    opt_in(&fx);
+    let ok = |args: &[&str]| -> String {
+        let out = boxed(&fx, args);
+        let shown = text(&out.stdout);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {shown}{}",
+            text(&out.stderr)
+        );
+        shown
+    };
+    struct Preset {
+        name: &'static str,
+        type_name: &'static str,
+        /// The kind of an `add` that names none.
+        kind: &'static str,
+        /// What `add` needs beside the title.
+        required: &'static [&'static str],
+        /// A natural verb of the type, and what follows the entry.
+        verb: &'static str,
+        after: &'static [&'static str],
+        status: &'static str,
+    }
+    let presets = [
+        Preset {
+            name: "issues",
+            type_name: "bug",
+            kind: "bug",
+            required: &["--severity", "med"],
+            verb: "fix",
+            after: &[],
+            status: "fixed",
+        },
+        Preset {
+            name: "adr",
+            type_name: "decision",
+            kind: "decision",
+            required: &[],
+            verb: "drop",
+            after: &[],
+            status: "dropped",
+        },
+        Preset {
+            name: "laws",
+            type_name: "law",
+            kind: "law",
+            required: &[],
+            verb: "enforce",
+            after: &[r#"{"fields":{"revisit_by":"2999-01-01"}}"#],
+            status: "in-force",
+        },
+        Preset {
+            name: "residuals",
+            type_name: "task",
+            kind: "task",
+            required: &[],
+            verb: "done",
+            after: &[],
+            status: "done",
+        },
+    ];
+    for Preset {
+        name: preset,
+        type_name,
+        kind,
+        required,
+        verb,
+        after,
+        status,
+    } in presets
+    {
+        let target = format!("work/{preset}-items");
+        ok(&["new", preset, &target, "--title", "Items"]);
+        let readme =
+            std::fs::read_to_string(fx.root.join(format!("docs/boxes/{target}/readme.md")))
+                .unwrap();
+        assert!(
+            readme.contains(&format!("\ntype: {type_name}\n"))
+                && readme.contains(&format!("\ntemplate: {preset}\n")),
+            "{preset}: {readme}"
+        );
+        assert!(
+            !readme.contains("\nstatuses:") && !readme.contains("\nentry_kinds:"),
+            "{preset}: {readme}"
+        );
+        let title = format!("A first entry of {preset}");
+        let add = [&[&target, "add", "--title", &title], required].concat();
+        let key = ok(&add).lines().next().unwrap().to_string();
+        let path = fx.root.join(format!("docs/boxes/{target}/{key}.md"));
+        let entry = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            entry.contains(&format!("\nentry_kind: {kind}\n")),
+            "{preset}: {entry}"
+        );
+        let card = ok(&[&target]);
+        assert!(card.contains(type_name), "{preset}: {card}");
+        let call = [&[target.as_str(), verb, &key], after].concat();
+        ok(&call);
+        // A terminal entry may have moved to the archive of its collection.
+        let found = ok(&[&target, "show", &key]);
+        assert!(found.contains(status), "{preset}: {found}");
+        ok(&[&target, "check"]);
+    }
 }
 
 /// `add --<field> V` sets a declared field, in the form `list --<field> V` filters on.
@@ -3391,7 +3502,7 @@ fn new_refuses_on_one_line_and_writes_nothing() {
     for (args, needle) in [
         (
             &["new", "nope", "k", "--title", "T"][..],
-            "no template named \"nope\"; the templates are: constitution, issues, runtime, scratch, worklog",
+            "no template named \"nope\"; the templates are: adr, constitution, issues, laws, residuals, runtime, scratch, worklog",
         ),
         (&["new", "worklog", "--owner", "me"][..], "--title is required"),
         (
@@ -4447,7 +4558,7 @@ fn a_bare_name_whose_folder_is_a_broken_bundle_gets_the_bundles_reason() {
 fn box_new_of_a_name_with_no_template_and_no_folder_is_refused_as_before() {
     let fx = repo_fixture();
     let plain =
-        "NOT DONE — no template named \"recon\"; the templates are: constitution, issues, runtime, scratch, worklog\n";
+        "NOT DONE — no template named \"recon\"; the templates are: adr, constitution, issues, laws, residuals, runtime, scratch, worklog\n";
     // No folder of that name.
     let tmp = tempfile::tempdir().unwrap();
     let out = new_in_dir(&fx, tmp.path(), &["recon", "recon", "--title", "Recon"]);
@@ -10964,7 +11075,7 @@ fn a_refusal_of_a_verb_or_a_template_points_at_the_old_folder() {
     box_with_verb(&fx, "file", "print('RAN file')\n");
     let no_verb = "NOT DONE — box l/l has no verb \"nope\"; its verbs: file; verbs of its type: none; core verbs: add, check, close, decisions, edit, end, find, help, list, now, promote, reaffirm, show, supersede, timeline\n";
     let no_template =
-        "NOT DONE — no template named \"nope\"; the templates are: constitution, issues, runtime, scratch, worklog\n";
+        "NOT DONE — no template named \"nope\"; the templates are: adr, constitution, issues, laws, residuals, runtime, scratch, worklog\n";
     let verb = |fx: &Fixture| text(&boxed(fx, &["l", "nope"]).stdout);
     let template = |fx: &Fixture| text(&boxed(fx, &["new", "nope", "k", "--title", "T"]).stdout);
     assert_eq!(verb(&fx), no_verb);

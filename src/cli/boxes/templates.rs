@@ -4,8 +4,9 @@
 //! `tests/test_<verb>.py`, and a `version` in the frontmatter of the readme. The bundle mirrors the
 //! scripts folder of the box it makes, with `readme.md` added. The frontmatter of the readme holds
 //! the header keys `lifetime`, `singleton`, `summary` and `version`, then the schema keys of a
-//! collection readme; its body is the readme body, which may hold `{title}`. The binary ships
-//! `constitution`, `issues`, `runtime`, `scratch` and `worklog`; a repository adds its own as
+//! collection readme; its body is the readme body, which may hold `{title}`. A template may name a
+//! `type` in place of its type keys. The binary ships `adr`, `constitution`, `issues`, `laws`,
+//! `residuals`, `runtime`, `scratch` and `worklog`; a repository adds its own as
 //! `.codescout/box/templates/<name>/readme.md`, and a repository folder replaces a built-in one of the
 //! same name. The name of a template is the folder name and is a key.
 //!
@@ -224,11 +225,14 @@ fn builtin_template(name: &str, readme: &str) -> Template {
 pub fn builtin() -> Vec<Template> {
     // Alphabetical: `load` sorts by name, and tests compare its list with this one.
     vec![
+        builtin_template("adr", include_str!("templates/adr/readme.md")),
         builtin_template(
             "constitution",
             include_str!("templates/constitution/readme.md"),
         ),
         builtin_template("issues", include_str!("templates/issues/readme.md")),
+        builtin_template("laws", include_str!("templates/laws/readme.md")),
+        builtin_template("residuals", include_str!("templates/residuals/readme.md")),
         builtin_template("runtime", include_str!("templates/runtime/readme.md")),
         builtin_template("scratch", include_str!("templates/scratch/readme.md")),
         builtin_template("worklog", include_str!("templates/worklog/readme.md")),
@@ -604,6 +608,8 @@ fn repo_entries(dir: &Path) -> Vec<Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::librarian::lifecycle::schema::{parse_schema, CollectionSchema, FieldType};
+    use crate::librarian::lifecycle::types::TYPE_KEYS;
 
     #[test]
     fn the_builtin_worklog_parses_with_its_schema() {
@@ -626,6 +632,16 @@ mod tests {
             .into_iter()
             .find(|t| t.name == name)
             .unwrap_or_else(|| panic!("no built-in template named {name}"))
+    }
+
+    /// The schema a box made from the built-in `name` has: its keys, with those of its type.
+    fn schema_of(name: &str) -> CollectionSchema {
+        parse_schema(&Frontmatter {
+            title: Some("T".into()),
+            extra: builtin_named(name).extra,
+            ..Default::default()
+        })
+        .unwrap_or_else(|e| panic!("{name}: {e:?}"))
     }
 
     /// The `sprint` template of this repository is read by `load` as a stream with its verb and the
@@ -664,14 +680,13 @@ mod tests {
             (t.lifetime, t.singleton, t.origin),
             (Lifetime::Ledger, false, Origin::Builtin)
         );
-        assert!(t.extra.contains_key("statuses") && t.extra.contains_key("fields"));
+        assert_eq!(t.extra["type"], "bug");
         assert!(!t.extra.contains_key("exit_when"));
         assert_eq!(t.extra["lifetime"], "ledger");
         assert!(!t.extra.contains_key("summary"));
         assert!(t.body.starts_with("# {title}"));
-        let fields = t.extra["fields"].as_object().expect("fields is a map");
-        let mut keys: Vec<&str> = fields.keys().map(String::as_str).collect();
-        keys.sort_unstable();
+        let schema = schema_of("issues");
+        let keys: Vec<&str> = schema.fields.keys().map(String::as_str).collect();
         assert_eq!(
             keys,
             [
@@ -684,8 +699,8 @@ mod tests {
             ]
         );
         assert_eq!(
-            t.extra["fields"]["severity"]["values"],
-            serde_json::json!(["high", "med", "low"])
+            schema.fields["severity"],
+            FieldType::Enum(vec!["high".into(), "med".into(), "low".into()])
         );
     }
 
@@ -733,16 +748,122 @@ mod tests {
 
     #[test]
     fn the_issues_statuses_are_five_open_and_four_terminal() {
-        let t = builtin_named("issues");
+        use crate::librarian::lifecycle::schema::StatusClass::{Open, Terminal};
+
+        let schema = schema_of("issues");
+        let statuses: Vec<_> = schema
+            .statuses
+            .iter()
+            .map(|(name, class)| (name.as_str(), *class))
+            .collect();
         assert_eq!(
-            t.extra["statuses"],
-            serde_json::json!({
-                "open": "open", "taken": "open", "investigating": "open", "zombie": "open",
-                "landed": "open",
-                "fixed": "terminal", "mitigated": "terminal", "wontfix": "terminal",
-                "superseded": "terminal"
-            })
+            statuses,
+            [
+                ("fixed", Terminal),
+                ("investigating", Open),
+                ("landed", Open),
+                ("mitigated", Terminal),
+                ("open", Open),
+                ("superseded", Terminal),
+                ("taken", Open),
+                ("wontfix", Terminal),
+                ("zombie", Open),
+            ]
         );
+    }
+
+    // mutation: give the preset its own statuses, fields or hints again, or name another type.
+    #[test]
+    fn the_issues_preset_is_the_bug_type_with_a_ranking_of_names_the_type_declares() {
+        let preset = schema_of("issues");
+        let bug = parse_schema(&Frontmatter {
+            title: Some("T".into()),
+            extra: BTreeMap::from([
+                ("lifetime".to_string(), serde_json::json!("ledger")),
+                ("type".to_string(), serde_json::json!("bug")),
+            ]),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(preset.types, ["bug"]);
+        assert_eq!(preset.statuses, bug.statuses);
+        assert_eq!(preset.initial_status, bug.initial_status);
+        assert_eq!(preset.fields, bug.fields);
+        assert_eq!(preset.required_fields, bug.required_fields);
+        assert_eq!(preset.ranking.hints, bug.ranking.hints);
+        assert!(!preset.ranking.rank.is_empty() && !preset.ranking.sink.is_empty());
+        for term in &preset.ranking.rank {
+            assert!(preset.fields.contains_key(&term.name), "{}", term.name);
+        }
+        for status in &preset.ranking.sink {
+            assert!(preset.statuses.contains_key(status), "{status}");
+        }
+    }
+
+    #[test]
+    fn the_built_in_presets_are_listed_in_name_order() {
+        let names: Vec<_> = builtin().into_iter().map(|t| t.name).collect();
+        assert_eq!(
+            names,
+            [
+                "adr",
+                "constitution",
+                "issues",
+                "laws",
+                "residuals",
+                "runtime",
+                "scratch",
+                "worklog"
+            ]
+        );
+    }
+
+    #[test]
+    fn every_preset_that_names_a_type_holds_no_type_key() {
+        let mut typed = Vec::new();
+        for t in builtin().iter().filter(|t| t.extra.contains_key("type")) {
+            assert!(
+                t.extra.keys().all(|k| !TYPE_KEYS.contains(&k.as_str())),
+                "{}",
+                t.name
+            );
+            typed.push((t.name.clone(), t.extra["type"].clone()));
+        }
+        assert_eq!(
+            typed,
+            [
+                ("adr".to_string(), serde_json::json!("decision")),
+                ("issues".to_string(), serde_json::json!("bug")),
+                ("laws".to_string(), serde_json::json!("law")),
+                ("residuals".to_string(), serde_json::json!("task")),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_adr_laws_and_residuals_presets_are_committed_ledgers_with_a_short_body() {
+        use crate::librarian::lifecycle::schema::KeyStyle;
+
+        for (name, key_style) in [
+            ("adr", KeyStyle::Dated),
+            ("laws", KeyStyle::Name),
+            ("residuals", KeyStyle::Dated),
+        ] {
+            let t = builtin_named(name);
+            assert_eq!(
+                (t.lifetime, t.singleton),
+                (Lifetime::Ledger, false),
+                "{name}"
+            );
+            assert_eq!(t.extra["commit"], "new-entries", "{name}");
+            assert_eq!(t.extra["hot_cap"], 12, "{name}");
+            assert_eq!(schema_of(name).key_style, key_style, "{name}");
+            assert!(t.body.starts_with("# {title}"), "{name}");
+            for heading in ["\n## What goes in\n", "\n## How an entry lives\n"] {
+                assert!(t.body.contains(heading), "{name}: {heading:?}");
+            }
+            assert!(t.body.len() < 2000, "{name}: {} bytes", t.body.len());
+        }
     }
 
     #[test]
@@ -1094,15 +1215,9 @@ mod tests {
     }
 
     #[test]
-    fn the_builtin_set_is_issues_at_version_3_constitution_runtime_scratch_and_worklog_at_version_1(
-    ) {
-        let all = builtin();
-        assert_eq!(
-            all.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
-            ["constitution", "issues", "runtime", "scratch", "worklog"]
-        );
-        for t in &all {
-            let want = if t.name == "issues" { 3 } else { 1 };
+    fn the_issues_preset_is_at_version_4_and_every_other_built_in_at_version_1() {
+        for t in &builtin() {
+            let want = if t.name == "issues" { 4 } else { 1 };
             assert_eq!(t.version, want, "{}", t.name);
             assert!(!t.version_defaulted, "{} states its version", t.name);
             assert!(t.files.is_empty() && t.left_out.is_empty(), "{}", t.name);
@@ -1131,9 +1246,12 @@ mod tests {
                 .map(|t| t.name.as_str())
                 .collect::<Vec<_>>(),
             [
+                "adr",
                 "constitution",
                 "issues",
+                "laws",
                 "notes",
+                "residuals",
                 "runtime",
                 "scratch",
                 "worklog"
@@ -1329,7 +1447,16 @@ mod tests {
                 .iter()
                 .map(|t| t.name.as_str())
                 .collect::<Vec<_>>(),
-            ["constitution", "issues", "notes", "runtime", "scratch"]
+            [
+                "adr",
+                "constitution",
+                "issues",
+                "laws",
+                "notes",
+                "residuals",
+                "runtime",
+                "scratch"
+            ]
         );
         assert_eq!(loaded.broken.len(), 1);
         assert_eq!(loaded.broken[0].0, "worklog/");
@@ -1352,7 +1479,15 @@ mod tests {
                 .iter()
                 .map(|t| t.name.as_str())
                 .collect::<Vec<_>>(),
-            ["constitution", "issues", "runtime", "scratch"]
+            [
+                "adr",
+                "constitution",
+                "issues",
+                "laws",
+                "residuals",
+                "runtime",
+                "scratch"
+            ]
         );
         assert_eq!(loaded.broken.len(), 1, "{:?}", loaded.broken);
         assert_eq!(loaded.broken[0].0, "worklog.md");
