@@ -49,7 +49,7 @@ statuses:
   duplicate: terminal
 ---
 
-Measured places where an agent loses calls, work or trust to a codescout tool. Client-specific findings go to [[quality-codex|Codex]], [[opencode-opencode|OpenCode]], or [[copilot-frictions-copilot|Copilot]].
+Measured places where an agent loses calls, work or trust to a codescout tool. Client-specific findings go to [[quality-codex|Codex]], [[opencode-opencode|OpenCode]], or [[quality-copilot|Copilot]].
 
 ## What counts as a friction
 
