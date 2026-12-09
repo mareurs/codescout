@@ -14,7 +14,7 @@ anchors:
 - src/librarian/lifecycle/anchor/drift.rs#doc_drift sha256:18b8d31ccb7b15d923826a29f77e8bff37976ef804c86388a40d8bb5ec4590cd
 - src/cli/anchor_gate.rs#judge sha256:7c77e30329986d29084ec7c10c3201ed63e806fc98fa982969fb9e8ddea14eb7
 - src/engines/emitters.rs#emit_stale_anchors sha256:f0d5fd7590f28858854266ca6cd7d1625fdaa4982f462acd7adefb19bfb7f2d3
-- src/cli/anchors.rs#set sha256:9586f8d47b26062d61322c8f8ba5e6e870872fc33e87f8a7762ee1a88c136deb
+- src/cli/anchors.rs#set sha256:6d7da0b59458bec791b32e13b7df253c9cfff01747ea7479e9224e7cd39a1153
 - src/librarian/lifecycle/write.rs#set_document_anchors sha256:8653af99ca8f32774452eb1fdfa492475af1a423fee78b66e3c0f9f0cc2aebcb
 ---
 
