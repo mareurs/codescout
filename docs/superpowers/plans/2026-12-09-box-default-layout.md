@@ -143,10 +143,10 @@ anchors:
 ### Task 5: Prompt surfaces and the spec status
 
 **Files:**
-- Modify: `src/prompts/*.md` and `.codescout/system-prompt.md` (only where they name an address that this plan changes: `codescout/tool-usage-patterns`, `harnesses/harnesses`, `carbon-migration/carbon-migration`, `quality/copilot`, `opencode/opencode`), `.codescout/harness.md` (one line: the five boxes and where their rules are), the spec (`Status:` line)
+- Modify: `src/prompts/*.md` and `.codescout/system-prompt.md` (only where they name an address that this plan changes: `codescout/tool-usage-patterns`, `harnesses/harnesses`, `carbon-migration/carbon-migration`, `quality/copilot`, `quality/opencode`), `.codescout/harness.md` (one line: the five boxes and where their rules are), the spec (`Status:` line)
 - Test: the prompt-surface checks of `src/prompts/README.md`
 
-- [ ] **Step 1: Find the hits**: `grep -rn "tool-usage-patterns\|harnesses/harnesses\|carbon-migration/carbon-migration\|copilot-frictions\|opencode/opencode" src/prompts .codescout/system-prompt.md .codescout/harness.md`; list file:line in the task report.
+- [ ] **Step 1: Find the hits**: `grep -rn "tool-usage-patterns\|harnesses/harnesses\|carbon-migration/carbon-migration\|copilot-frictions\|quality/opencode" src/prompts .codescout/system-prompt.md .codescout/harness.md`; list file:line in the task report.
 - [ ] **Step 2: Edit each hit** to the new address (Task 6 moves), present tense; add the harness line: `The five boxes (codescout, quality, knowledge, runtime, knowledge-log) each state in their readme what they take.` Keep the first paragraph of `harness.md` unchanged (a test pins it to fit the root view).
 - [ ] **Step 3: Run the prompt-surface tests** named in `src/prompts/README.md`; expect PASS.
 - [ ] **Step 4: Set the spec status** to `Status: binary built; the codescout migration is Task 6 of the plan.`
@@ -160,7 +160,7 @@ anchors:
 
 - [ ] **Step 1: Tell the peers.** Post a notice (`session-bridge:coordinating-sessions`) that addresses of five collections change, and ask `codescout-c4` whether its moves are finished. Do not start before it answers or the checkout is quiet.
 - [ ] **Step 2: Write the five rules** as the `summary:` key of the frontmatter of the five existing box readmes (the texts of Global Constraints; one line each). Commit. Then `codescout box` shows each rule beside its box.
-- [ ] **Step 3: Batch 1, no gate.** For each of these, dry run, read the list, `--apply`, run the printed commit line, then `codescout box check` (no finding): `codescout/tool-usage-patterns` → `codescout/tool-usage-patterns`; `quality/copilot` → `quality/copilot`; `opencode/opencode` → `quality/opencode`.
+- [ ] **Step 3: Batch 1, no gate.** For each of these, dry run, read the list, `--apply`, run the printed commit line, then `codescout box check` (no finding): `codescout/tool-usage-patterns` → `codescout/tool-usage-patterns`; `quality/copilot` → `quality/copilot`; `quality/opencode` → `quality/opencode`.
 - [ ] **Step 4: Gate on the operator.** Show the operator the five border placements (`provenance-subsystem`, `horizon`, `carbon-migration`, `albert-feedback`, `harnesses`) and wait for the word.
 - [ ] **Step 5: Batch 2, after the word.** `harnesses/harnesses` → `knowledge/harnesses`; `carbon-migration/carbon-migration` → `runtime/carbon-migration`; same routine as Step 3.
 - [ ] **Step 6: Verify.** `codescout box` lists 5 boxes and 41 collections; `codescout box check` prints no finding and no layout note; `grep -rn` of the old addresses over tracked markdown, `src/prompts` and `.codescout` finds none outside `docs/boxes/**/archive` and research history; then `codescout box` bare names `copilot`, `opencode`, `harnesses` still resolve.

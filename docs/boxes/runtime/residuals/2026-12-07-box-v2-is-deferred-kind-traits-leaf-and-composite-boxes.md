@@ -15,7 +15,7 @@ status_since: 2026-12-07
 
 **What is open:** Box v2, deferred. Three ideas from the 2026-12-04 architecture review (`docs/reviews/2026-12-04-architecture-review-and-v2-blueprint.md`, §5 and §7) wait for a decision:
 - Kind traits and status classes shared across collections (lift `decision`, `law`, `bug` out of each collection's readme).
-- Leaf and composite boxes: remove the single-collection wrappers (`codescout/pika`, `codescout/hygiene`, `opencode/opencode`, `quality/copilot`, and `carbon-migration/carbon-migration` itself), composite box templates, box-level checks, `freeze`.
+- Leaf and composite boxes: remove the single-collection wrappers (`codescout/pika`, `codescout/hygiene`, `quality/opencode`, `quality/copilot`, and `carbon-migration/carbon-migration` itself), composite box templates, box-level checks, `freeze`.
 - Relational projections in `.codescout/derived.db` (anchors, status classes, areas and tags, `blocked_by` edges, secondary indexes) for a fast `codescout box context <path|area>` and `codescout box ready --claim`.
 
 **Where it came from:** the carbon-migration decision "Target v2 workspace DAG (cs-core to feature-gated cs-box) and Box v2" (2026-12-04). Its other half was replaced: the `cs-core` crate by the leaf-module moves (done 2026-12-07; `error`, `markdown`, `symbol_model`, `progress`, `session_key` are leaves and no production module outside `tools` imports `crate::tools`), the 5-crate order by [[2026-12-05-v2-order-answer-the-product-question-with-a-code-intel]], and `cs-box` by [[2026-12-05-the-box-boundary-is-the-versioned-json-contract-not-a-crate]].
