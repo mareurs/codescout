@@ -495,12 +495,17 @@ fn box_title(box_key: &str) -> String {
 fn box_door_input(box_key: &str) -> (String, String, Value) {
     let rel_path = box_readme_rel(box_key);
     let title = box_title(box_key);
+    // A default box carries its filing rule right under the heading.
+    let body = match super::layout::filing_rule(box_key) {
+        Some(rule) => format!("# {title}\n\n{rule}\n"),
+        None => format!("# {title}\n"),
+    };
     let input = json!({
         "action": "create",
         "kind": "box",
         "rel_path": rel_path,
         "title": title,
-        "body": format!("# {title}\n"),
+        "body": body,
     });
     (rel_path, title, input)
 }
@@ -2146,6 +2151,46 @@ mod tests {
             v,
             json!({"action": "create", "kind": "box", "rel_path": rel, "title": "Work", "body": "# Work\n"})
         );
+    }
+
+    /// `box new <template> <box>/<collection>` on an opted-in checkout; returns the checkout.
+    async fn make_in_a_fresh_checkout(
+        template: &str,
+        address: &str,
+    ) -> (tempfile::TempDir, PathBuf) {
+        let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
+        let args = BoxArgs {
+            project: Some(root.clone()),
+            json: false,
+            help: false,
+            root_form: false,
+            key: Some("new".to_string()),
+            verb: Some(template.to_string()),
+            args: vec![address.to_string(), "--title".to_string(), "T".to_string()],
+        };
+        if let Err(refusal) = make_box(&args, &root).await {
+            panic!("the make was refused: {}", refusal.reason);
+        }
+        (tmp, root)
+    }
+
+    #[tokio::test]
+    async fn a_new_box_named_knowledge_gets_its_rule_as_the_lead_line() {
+        let (_tmp, root) = make_in_a_fresh_checkout("adr", "knowledge/adr").await;
+        let readme = std::fs::read_to_string(root.join("docs/boxes/knowledge/readme.md")).unwrap();
+        // The door writes the frontmatter first; the body is the heading, a blank line, the rule.
+        assert!(
+            readme.ends_with("# Knowledge\n\nRead to learn what is true or what was decided.\n"),
+            "{readme:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_new_box_named_notes_gets_the_title_only_readme() {
+        let (_tmp, root) = make_in_a_fresh_checkout("adr", "notes/log").await;
+        let readme = std::fs::read_to_string(root.join("docs/boxes/notes/readme.md")).unwrap();
+        // The heading is the last line: no rule line follows it.
+        assert!(readme.ends_with("# Notes\n"), "{readme:?}");
     }
 
     /// What fails after the box readme was written is exit 1 and names the file, with one remedy.

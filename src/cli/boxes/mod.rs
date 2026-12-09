@@ -71,6 +71,7 @@ pub mod flush;
 pub mod judge;
 #[cfg(test)]
 mod judge_fixtures;
+pub mod layout;
 mod liveness;
 pub mod migrate;
 pub mod mv;
