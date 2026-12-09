@@ -420,12 +420,16 @@ pub enum SchemaError {
     EndedOnLedger,
     #[error("field name {name:?} is reserved (a table column or a frontmatter key no write can set); give the field another name")]
     FieldNameReserved { name: String },
-    #[error("type {name:?} is not a type; the types are: {}", .known.join(", "))]
+    /// A name this build has no type for: a typo, or a type a newer release defines.
+    #[error("this codescout ({}) does not know type {name:?}, only {}; update codescout if a newer one defines it, else use one of those", env!("CARGO_PKG_VERSION"), .known.join(", "))]
     UnknownType { name: String, known: Vec<String> },
     #[error("`{key}` belongs to the type, and the readme names {}; delete `{key}`", .types.join(", "))]
     TypeKeyBesideType { key: String, types: Vec<String> },
     #[error("`type` and `types` are both set; keep one of them")]
     TypeAndTypes,
+    /// `type` or `types` on a readme whose lifetime is not `ledger`; `lifetime` is its name.
+    #[error("`type` or `types` is set on a {lifetime}, and a type belongs to a ledger; delete it, the {lifetime} holds entries of any type")]
+    TypeOnNonLedger { lifetime: String },
     /// Two named types define `name` differently; `what` is `kind`, `status`, `field`, `hint` or `verb`.
     #[error("the types {} clash on the {what} {name:?}; take one of them out of `types`", .types.join(", "))]
     TypeConflict {
@@ -1186,6 +1190,14 @@ pub fn parse_schema(fm: &Frontmatter) -> Result<CollectionSchema, Vec<SchemaErro
             }
         },
     };
+
+    // A type is the lifecycle of a ledger; a stream or a scratch box holds entries of any type under
+    // its own.
+    if let Some(lifetime) = lifetime.filter(|l| *l != Lifetime::Ledger && !facts.names.is_empty()) {
+        errs.push(SchemaError::TypeOnNonLedger {
+            lifetime: lifetime.name().to_string(),
+        });
+    }
 
     let title = match fm.title.as_deref().map(str::trim) {
         Some(t) if !t.is_empty() => Some(t.to_string()),
@@ -2463,6 +2475,34 @@ mod tests {
         }));
     }
 
+    // mutation: `parse_schema` reads the type of a stream or a scratch readme as its lifecycle.
+    #[test]
+    fn a_type_on_a_stream_or_a_scratch_readme_is_refused_naming_the_lifetime() {
+        for (lifetime, extra) in [("stream", "exit_when: done\n"), ("scratch", "")] {
+            for line in ["type: bug", "types: [bug, task]"] {
+                let errs = parse_schema(&fm(&format!(
+                    "title: S\nlifetime: {lifetime}\n{extra}{line}\n"
+                )))
+                .unwrap_err();
+                assert_eq!(
+                    errs,
+                    [SchemaError::TypeOnNonLedger {
+                        lifetime: lifetime.into()
+                    }],
+                    "{lifetime} {line}"
+                );
+            }
+        }
+        let text = SchemaError::TypeOnNonLedger {
+            lifetime: "stream".into(),
+        }
+        .to_string();
+        assert_eq!(text.matches("; ").count(), 1, "{text}");
+        assert!(text.contains("stream") && text.contains("ledger"), "{text}");
+        // A ledger holds the type.
+        assert!(parse_schema(&fm("title: L\nlifetime: ledger\ntype: bug\n")).is_ok());
+    }
+
     #[test]
     fn type_and_types_together_are_refused() {
         let errs = parse_schema(&fm(
@@ -2497,7 +2537,11 @@ mod tests {
                 known: vec!["bug".into(), "task".into()],
             }
             .to_string(),
-            "type \"bugs\" is not a type; the types are: bug, task"
+            format!(
+                "this codescout ({}) does not know type \"bugs\", only bug, task; update codescout \
+                 if a newer one defines it, else use one of those",
+                env!("CARGO_PKG_VERSION")
+            )
         );
         assert_eq!(
             SchemaError::TypeKeyBesideType {
