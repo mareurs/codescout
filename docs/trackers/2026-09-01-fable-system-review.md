@@ -168,7 +168,7 @@ both directions (memory `research/loadbearing-mcp-guidance`, audit log A-3→A-7
 Limits the harness itself records: single-turn ceiling (decay/persistence escape it), small N,
 pinned-model sensitivity, and coverage — the big CLAUDE.md laws are not under arms. The
 harness's own construction re-derived the Testing Discipline laws independently for a prose
-substrate ([[knowledge-prompt-surface-measurement-session-log:F-29]], [[knowledge-prompt-surface-measurement-session-log:W-19]] and [[knowledge-prompt-surface-measurement-session-log:W-24]]), which is evidence the
+substrate ([[knowledge-log-prompt-surface-measurement-session-log:F-29]], [[knowledge-log-prompt-surface-measurement-session-log:W-19]] and [[knowledge-log-prompt-surface-measurement-session-log:W-24]]), which is evidence the
 method transfers.
 
 ## SR-5 — The metabolism: ~74% of commits touch docs; corpus ~1.4M words
