@@ -1,7 +1,7 @@
 ---
 kind: entry
 status: open
-title: 'Box v2 is deferred: kind traits, leaf and composite boxes, derived.db projections wait for the evals and an IRON LAW cost per surface'
+title: 'Box v2 is partly deferred: composite box templates, box-level checks, freeze and derived.db projections wait for the evals and an IRON LAW cost per surface'
 created: 2026-12-07
 direction: box
 entry_kind: residual
@@ -9,13 +9,14 @@ log:
 - '2026-12-07 open created codescout:75840d0b-294c-4395-8871-c0310db04460'
 - '2026-12-07 edited:direction codescout:75840d0b-294c-4395-8871-c0310db04460'
 - '2026-12-07 edited:source codescout:75840d0b-294c-4395-8871-c0310db04460'
+- '2026-12-09 edited:title codescout:97821387-518c-4fff-b9c7-a07bac4fa3ef'
 source: carbon-migration review 2026-12-07
 status_since: 2026-12-07
 ---
 
-**What is open:** Box v2, deferred. Three ideas from the 2026-12-04 architecture review (`docs/reviews/2026-12-04-architecture-review-and-v2-blueprint.md`, §5 and §7) wait for a decision:
-- Kind traits and status classes shared across collections (lift `decision`, `law`, `bug` out of each collection's readme).
-- Leaf and composite boxes: remove the single-collection wrappers (`codescout/pika`, `codescout/hygiene`, `quality/opencode`, `quality/copilot`, and `runtime/carbon-migration` itself), composite box templates, box-level checks, `freeze`.
+**What is open:** Box v2, partly built (2026-12-09). Two ideas from the 2026-12-04 architecture review (`docs/reviews/2026-12-04-architecture-review-and-v2-blueprint.md`, §5 and §7) wait for a decision:
+- Built: the types `bug`, `task`, `decision` and `law` ship in the binary (Box v2 phase 1, 2026-12-09); phases 2-5 stay open in `docs/superpowers/specs/2026-12-08-box-v2-types-and-roles-design.md`.
+- Built: the single-collection wrappers are gone; the five default boxes each hold several collections (the default layout, 2026-12-09). Still open: composite box templates, box-level checks, `freeze`.
 - Relational projections in `.codescout/derived.db` (anchors, status classes, areas and tags, `blocked_by` edges, secondary indexes) for a fast `codescout box context <path|area>` and `codescout box ready --claim`.
 
 **Where it came from:** the carbon-migration decision "Target v2 workspace DAG (cs-core to feature-gated cs-box) and Box v2" (2026-12-04). Its other half was replaced: the `cs-core` crate by the leaf-module moves (done 2026-12-07; `error`, `markdown`, `symbol_model`, `progress`, `session_key` are leaves and no production module outside `tools` imports `crate::tools`), the 5-crate order by [[2026-12-05-v2-order-answer-the-product-question-with-a-code-intel]], and `cs-box` by [[2026-12-05-the-box-boundary-is-the-versioned-json-contract-not-a-crate]].
