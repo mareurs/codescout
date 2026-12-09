@@ -493,7 +493,7 @@ Slice 3 is blocked on *"audit the unresolved helper paths before selecting the i
 
 **Status:** review evidence collected; recommendations below are proposals, not approved runtime changes.
 **Valid:** dated 2026-09-13
-**Rests on:** the frozen-source reports and live workflow record below; production-function reproductions and regression tests; [[knowledge-architecture-boundary-session-log:F-1]] and [[knowledge-architecture-boundary-session-log:W-1]].
+**Rests on:** the frozen-source reports and live workflow record below; production-function reproductions and regression tests; [[knowledge-log-architecture-boundary-session-log:F-1]] and [[knowledge-log-architecture-boundary-session-log:W-1]].
 
 ### Evidence identity and acceptance bounds
 
