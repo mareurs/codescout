@@ -15,7 +15,7 @@ status_since: 2026-10-30
 
 **Verdict:** a `false-positive-pattern`. D3 fires per file, but liveness belongs to a work stream. Four files of one stream give one answer. Convention surfaces (`archive-cadence-policy-2026-11-24`, rejected in the 2026-08-16 sweep as well) and the resume queues, which exist to hold remaining work, fire the same way.
 
-**Proposal:** group D3 findings by stream before asking. A stream is a shared `topic:` or a shared entry prefix family (`FND-N`, `FT-N`, `SM-N`). The sweep asks once per stream. Add the [[hygiene-hygiene:HY-29]] clock fix, because the files that fired this time were stale only by their last bulk touch.
+**Proposal:** group D3 findings by stream before asking. A stream is a shared `topic:` or a shared entry prefix family (`FND-N`, `FT-N`, `SM-N`). The sweep asks once per stream. Add the [[codescout-hygiene:HY-29]] clock fix, because the files that fired this time were stale only by their last bulk touch.
 
 **Reject reasons:** for the TU audit, the GF audit and the Fable family the owner chose the option "Still live" (or "All four still live") and gave no longer reason. The sweep recorded that choice as the reason. For the first approval, the evidence came from the sweep, not from the owner: `docs/RELEASE.md` step 4 no longer reconciles SHAs, so the queue had no consumer.
 

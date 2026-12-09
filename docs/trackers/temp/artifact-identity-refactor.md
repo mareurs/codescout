@@ -17,7 +17,7 @@ topic: artifact identity refactor
 
 > **Temporary tracker.** It is the first file in `docs/trackers/temp/`. The cleanup policy
 > for that folder is parked until measured: the tracker-hygiene sweep records `temp/` data
-> per [[hygiene-hygiene:HY-34]] (`tracker-hygiene-log.md`). Until a policy exists, this file leaves `temp/` by
+> per [[codescout-hygiene:HY-34]] (`tracker-hygiene-log.md`). Until a policy exists, this file leaves `temp/` by
 > hand under § Exit.
 
 ## Why
@@ -109,4 +109,4 @@ fired: `doc(link, rel="supersedes")` from the spec set this tracker to `supersed
 **Superseded by:** `docs/superpowers/specs/2026-11-11-repo-relative-artifact-key-design.md`
 
 The file stays in `temp/` until the tracker-lifecycle migration moves it, because an archive
-move now would land in the legacy layout. [[hygiene-hygiene:HY-34]] counts it as the first `temp/` outcome.
+move now would land in the legacy layout. [[codescout-hygiene:HY-34]] counts it as the first `temp/` outcome.

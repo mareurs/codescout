@@ -67,7 +67,7 @@ live in a running MCP session until `cargo rb` + `/mcp`.
      sibling bug `docs/issues/archive/2026-08-17-prose-ledger-worktree-id-collision.md`).
 4. Now compact the remaining HY-9/HY-10 out too, or archive the whole file and
    start a successor at the same path. `body_max` is `None`.
-5. `append_entry(id_prefix="HY")` returns **[[hygiene-hygiene:HY-1]]**.
+5. `append_entry(id_prefix="HY")` returns **[[codescout-hygiene:HY-1]]**.
 6. `link_scan` binds every pre-existing `HY-1` citation to the new entry.
 
 ## Environment
@@ -178,7 +178,7 @@ absent.
 *Measured 2026-08-17:* `grep __allocated` over `*.rs`, `*.md`, `*.json`
 including hidden paths → **0 matches**. Nothing writes it, nothing reads it,
 no doc prescribes it. It is correct today by coincidence and will not track
-[[hygiene-hygiene:HY-11]]. It is also the one place a reader *would* look for a committed
+[[codescout-hygiene:HY-11]]. It is also the one place a reader *would* look for a committed
 high-water mark — this session read it as the counter before checking.
 
 ## Hypotheses tried
@@ -320,6 +320,6 @@ N/A — fixed and verified on `experiments`.
   archived-definer tie-break
 - `docs/issues/archive/2026-08-17-prose-ledger-worktree-id-collision.md` — sibling defect,
   same counter, different trigger
-- `docs/trackers/tracker-hygiene-log.md` — [[hygiene-hygiene:HY-10]] (ledger vs tracker), [[hygiene-hygiene:HY-11]]
+- `docs/trackers/tracker-hygiene-log.md` — [[codescout-hygiene:HY-10]] (ledger vs tracker), [[codescout-hygiene:HY-11]]
 - `docs/trackers/archive/archive-cadence-policy-2026-11-24.md` — surface 2 (promote-or-die) and
   surface 3 (archive destination), the two procedures that trigger this

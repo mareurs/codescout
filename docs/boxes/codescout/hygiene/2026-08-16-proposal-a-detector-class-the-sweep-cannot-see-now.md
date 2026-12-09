@@ -68,5 +68,5 @@ record it as such.
 
 **Evidence:** `99aaf83f` (detection + write-time signal), `6ff00eee` (first
 reconciliation, 11 → 23 rows), `0dbfd0ee` (majority gate + the false positive it
-fixed), `af2508b4` (scope correction). Kin: [[hygiene-hygiene:HY-5]] (a Phase-5 action creating drift
+fixed), `af2508b4` (scope correction). Kin: [[codescout-hygiene:HY-5]] (a Phase-5 action creating drift
 Phase 5 does not repair), [[reconnaissance-patterns:R-97]], [[reconnaissance-patterns:R-95]].

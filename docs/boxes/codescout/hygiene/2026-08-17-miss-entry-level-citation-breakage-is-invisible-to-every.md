@@ -51,7 +51,7 @@ should either widen explicitly or this should land as its own detector.
 | **Confidence** | high on detection (deterministic resolver, shipped with tests), medium on the fix — live-vs-archived is a per-entry judgment |
 | **Cost** | one `link_scan` call, read-only by default |
 
-**Two conditions, inherited verbatim from [[hygiene-hygiene:HY-8]] because they are the same two mistakes:**
+**Two conditions, inherited verbatim from [[codescout-hygiene:HY-8]] because they are the same two mistakes:**
 
 1. **Filter to the sweep's scope, and do not quote the sample as a census.**
    `link_scan` reported 1023 artifacts scanned, and its `dangling` / `ambiguous` arrays
@@ -72,5 +72,5 @@ ever *"the citation was the error, not the missing heading"*, record it — that
 signal the fix side is inverted.
 
 **Evidence:** `link_scan` counts above; `extract.rs` (headings define tokens);
-`resolve.rs` tests named above. Kin: [[hygiene-hygiene:HY-8]] (the sibling entry-level detector, and the
+`resolve.rs` tests named above. Kin: [[codescout-hygiene:HY-8]] (the sibling entry-level detector, and the
 same two conditions), [[reconnaissance-patterns:R-95]], [[reconnaissance-patterns:R-99]].

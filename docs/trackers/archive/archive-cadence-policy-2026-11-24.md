@@ -189,7 +189,7 @@ so a prefix would move the qualifier to a leading date and make every qualified 
 unreadable.
 
 **And the rename is not the whole operation.** A whole-file archival changes the path, which
-changes `id = sha256(abs_path)`, which breaks every prose citation of both. [[hygiene-hygiene:HY-5]] §1 already
+changes `id = sha256(abs_path)`, which breaks every prose citation of both. [[codescout-hygiene:HY-5]] §1 already
 proposes the repair step and measured its cost — 24 moves broke 8 path references in 7 live
 surfaces, none caught by `link_scan`. The hygiene skill's D10 step 5 is currently
 `update(status)` + `move(…)` and **stops there**, omitting the repoint that
@@ -218,7 +218,7 @@ And the move is not the whole operation. Whole-file archival changes the path, w
    rounds alone — those are historical snapshots, and `apply_drops`' `archive_drop` exists so
    a retired document citing a moved path does not gate.
 
-Step 3 is the half that gets skipped: [[hygiene-hygiene:HY-5]] §1 measured 24 moves breaking 8 path references
+Step 3 is the half that gets skipped: [[codescout-hygiene:HY-5]] §1 measured 24 moves breaking 8 path references
 across 7 live surfaces, none caught by `link_scan`, one of them failing CI on a release tip.
 The hygiene skill's D10 step 5 has been updated to carry all three.
 ### 4. Recovery — how do archived entries get found?

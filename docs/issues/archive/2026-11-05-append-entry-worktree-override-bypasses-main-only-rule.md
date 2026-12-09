@@ -30,7 +30,7 @@ Recorded actual request: actionappend_entry,id7728cf1b9c13a59b,workspaceV,id_pre
 
 ## Root cause
 
-Corrected 2026-11-07 (the earlier text below said Unknown): reproduced on a fixture before the fix, append_entry on a worktree shadow of a main ledger allocated [[hygiene-hygiene:HY-11]] and wrote the section. The guard in the prose-ledger branch of append_entry only refused rows under main_root, and did not refuse a shadow row under the worktree root. Earlier text, kept as recorded: Unknown. The request arrived through an active MAIN session with a per-call worktree override and a catalog ID whose path is inV. Whether the guard checks caller workspace, target ledger root or the wrong artifact must be traced before fixing. No duplicate ID or lost entry was observed.
+Corrected 2026-11-07 (the earlier text below said Unknown): reproduced on a fixture before the fix, append_entry on a worktree shadow of a main ledger allocated [[codescout-hygiene:HY-11]] and wrote the section. The guard in the prose-ledger branch of append_entry only refused rows under main_root, and did not refuse a shadow row under the worktree root. Earlier text, kept as recorded: Unknown. The request arrived through an active MAIN session with a per-call worktree override and a catalog ID whose path is inV. Whether the guard checks caller workspace, target ledger root or the wrong artifact must be traced before fixing. No duplicate ID or lost entry was observed.
 
 ## Evidence
 

@@ -18,7 +18,7 @@ write tools returned "ok" / `updated: true` for all three, and only a subsequent
 `doctor` or `find` re-check surfaced the problem.
 
 1. **A file dropped from a 20-item parallel `edit_markdown` batch.** Fixing the "missing
-   `kind:`" class ([[hygiene-hygiene:HY-16]]) required 21 edits; only 20 were fired, `docs/trackers/archive/
+   `kind:`" class ([[codescout-hygiene:HY-16]]) required 21 edits; only 20 were fired, `docs/trackers/archive/
    tracker-redesign-session-log.md` was simply left out of the tool-call list by transcription
    error. All 20 calls returned `"ok"`. Caught by an explicit post-batch verification pass
    (`awk` over frontmatter for all 21 target files), not by anything in the write path. Initially

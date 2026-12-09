@@ -165,7 +165,7 @@ N/A — fixed and archived.
 - `src/librarian/catalog/augmentation.rs` — `AllocateOutcome`, `allocate_entry_id`
 - `docs/issues/archive/2026-08-17-ledger-id-reissue-silently-repoints-citations.md` —
   the fix this field was added for, and the claim that is now half wrong
-- `docs/trackers/tracker-hygiene-log.md` — [[hygiene-hygiene:HY-12]]
+- `docs/trackers/tracker-hygiene-log.md` — [[codescout-hygiene:HY-12]]
 
 ## Fix provenance
 

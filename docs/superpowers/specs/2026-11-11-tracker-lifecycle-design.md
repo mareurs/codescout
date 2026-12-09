@@ -25,7 +25,7 @@ amends G8 and § Repo scope: an agent-run skill with three CLI commands, not one
 brainstorm; leaf archives and three lifecycle folders approved after the builder check;
 repo scope (§ Repo scope) taken as option a, the recommended one. Work-stream log:
 `docs/trackers/tracker-organization-session-log.md`. Measurements:
-`docs/trackers/tracker-hygiene-log.md` [[hygiene-hygiene:HY-34]] (temp/ policy, parked) and [[hygiene-hygiene:HY-35]] (why trackers go
+`docs/trackers/tracker-hygiene-log.md` [[codescout-hygiene:HY-34]] (temp/ policy, parked) and [[codescout-hygiene:HY-35]] (why trackers go
 stale). Identity layer this design depends on:
 `docs/superpowers/specs/2026-11-11-repo-relative-artifact-key-design.md` (v5, `2fbffdca1`),
 owned by a parallel session.
@@ -46,9 +46,9 @@ rewritten from scratch. What must survive is listed in § Consumers that read tr
 |---|---|---|
 | Live top-level trackers | 76 files, 80,236 lines; 17 ≥ 1000 lines; 34 ≥ 500 | inventory script |
 | Largest | `bug-fix-session-log` 18,343 lines / 392 entries; `reconnaissance-patterns` 8,849 / 140 | same |
-| Trackers with no commit since before 2026-10-01 | 32 | [[hygiene-hygiene:HY-35]] |
-| Of those: ended but not closed / dormant / live but lagging / correct by design | 18 / 13 / 10 / 5 (pure + mixed) | [[hygiene-hygiene:HY-35]] |
-| Last commit on most of the 32 | a bulk sweep (citation repoint, tool-name retirement), not content | [[hygiene-hygiene:HY-35]] cause 1 |
+| Trackers with no commit since before 2026-10-01 | 32 | [[codescout-hygiene:HY-35]] |
+| Of those: ended but not closed / dormant / live but lagging / correct by design | 18 / 13 / 10 / 5 (pure + mixed) | [[codescout-hygiene:HY-35]] |
+| Last commit on most of the 32 | a bulk sweep (citation repoint, tool-name retirement), not content | [[codescout-hygiene:HY-35]] cause 1 |
 | Files citing live trackers by path / 16-hex id / stem | 908 / 399 / 420 | inventory script |
 | Repair commits after archive moves (path + id citations) | 144 | `git log` subject regex |
 | Ambiguous citations that are bare `F-n`/`W-n` | 700 of 754 | `link_scan` census |
@@ -80,7 +80,7 @@ rewritten from scratch. What must survive is listed in § Consumers that read tr
 - The identity model (keys, the citation grammar, the derived catalog). This design uses it.
 - Moving `docs/issues/`. It stays where it is and already conforms to the entry model: one
   date+slug file per bug, with an `archive/` folder inside the collection.
-- The `temp/` cleanup policy. [[hygiene-hygiene:HY-34]] measures it over two hygiene sweeps first.
+- The `temp/` cleanup policy. [[codescout-hygiene:HY-34]] measures it over two hygiene sweeps first.
 - Deciding, per existing tracker, which content is worth carrying; § Migration gives the
   method, not the verdicts.
 - The augmentation machinery for non-tracker artifacts.
@@ -190,7 +190,7 @@ docs/trackers/
   table built from entry frontmatter, filterable with `entry_filter`. Nothing in git holds a
   copy of that table, so it cannot drift (anti-goal 1).
 - **No companion files.** A stream's frictions and wins are entries of the stream itself
-  (`entry_kind: friction` / `win`), so a log cannot outlive its stream ([[hygiene-hygiene:HY-35]] cause 7).
+  (`entry_kind: friction` / `win`), so a log cannot outlive its stream ([[codescout-hygiene:HY-35]] cause 7).
 - **Notes about a collection are entries** (`entry_kind: note`), never appends to the readme,
   so two sessions never write the same file (anti-goal 7, v5 single-writer appends). An event
   about one entry is an edit of that entry's own file.
@@ -225,7 +225,7 @@ that form. A new entry has no token and no number; it is cited only as `[[key]]`
 |---|---|---|
 | `ledgers/` | never ends | close one at a time (terminal status), then move to the collection's `archive/` |
 | `streams/` | ends when its `exit_when` fires; then the whole folder moves to `streams/archive/` | close inside the stream; move with it |
-| `temp/` | is temporary; policy parked until [[hygiene-hygiene:HY-34]] has two sweeps of data | as a stream |
+| `temp/` | is temporary; policy parked until [[codescout-hygiene:HY-34]] has two sweeps of data | as a stream |
 
 - The folder **is** the lifecycle declaration. There is no `lifecycle:` frontmatter key, so
   the two cannot disagree (anti-goal 4). The server holds the three names as constants beside

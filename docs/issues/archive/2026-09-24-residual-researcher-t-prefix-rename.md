@@ -23,7 +23,7 @@ Remaining work split out of `docs/issues/archive/2026-08-18-three-ledgers-own-pr
 
 `docs/issues/archive/2026-08-18-three-ledgers-own-prefix-t-kept-apart-only-by-zero-padding.md` (status `fixed`):
 
-> Item (4) of the Fix is still open and handed off: renaming `researcher`'s prefix in docs/trackers/langfuse-tracing-roadmap.md. Downgraded from urgent — unpadded T-1/T-2 now have no codescout definer, since tool-usage-patterns spells those T-001/T-002 — so a backfill there cannot create ambiguity. Recorded 2026-08-28 ([[hygiene-hygiene:HY-22]]): the caveat was stated in prose only, so no query could reach it while status reads `fixed`.
+> Item (4) of the Fix is still open and handed off: renaming `researcher`'s prefix in docs/trackers/langfuse-tracing-roadmap.md. Downgraded from urgent — unpadded T-1/T-2 now have no codescout definer, since tool-usage-patterns spells those T-001/T-002 — so a backfill there cannot create ambiguity. Recorded 2026-08-28 ([[codescout-hygiene:HY-22]]): the caveat was stated in prose only, so no query could reach it while status reads `fixed`.
 
 ## Fix
 

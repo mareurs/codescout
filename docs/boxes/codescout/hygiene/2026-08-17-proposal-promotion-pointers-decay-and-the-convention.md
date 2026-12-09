@@ -29,7 +29,7 @@ check a pointer that was never written"*:
    see *Carried forward* below.
 
 **Process deviation, recorded rather than hidden.** This SKILL.md's own rule is *"proposals
-confirmed across 2+ sweeps → PR"*. [[hygiene-hygiene:HY-11]] had one sweep. It shipped anyway because an
+confirmed across 2+ sweeps → PR"*. [[codescout-hygiene:HY-11]] had one sweep. It shipped anyway because an
 independent n=2 measurement corroborated it from outside the sweep process —
 `docs/issues/archive/2026-08-19-no-check-detects-a-fired-unharvested-promote-when.md`, re-opened the
 same day on its own pre-registered criterion. Corroboration from a second instrument is what
@@ -79,7 +79,7 @@ Their bullets have been reworded repeatedly since 2026-05 and both anchors still
 with no maintenance. Every quote-anchored claim needed re-syncing when its rule changed.
 
 The decay/distill pattern has a direction no detector looks in. D1 checks index → file.
-[[hygiene-hygiene:HY-5]] §1 proposes basename → live surface after a move. `audit_doc_refs` checks doc → code.
+[[codescout-hygiene:HY-5]] §1 proposes basename → live surface after a move. `audit_doc_refs` checks doc → code.
 All three run from the tracker outward to a *path*. Nothing checks **entry → the permanent
 surface its lesson was promoted into**, and that is the pointer distillation invalidates —
 in bulk, because distillation does not move rules one at a time, it merges many into one.
@@ -105,7 +105,7 @@ The wins block of the template (lines 105–109) is `Impact` / `Promote-when` / 
 **there is no destination field.** The frictions block has one (`**Fix idea / Pointer:**`,
 line 83); the wins block, which is the side that promotes into permanent docs, does not. So
 the convention requires a pointer, the template omits the field, and 0 of 14 completed
-promotions record where they went. This is the same defect shape as [[hygiene-hygiene:HY-10]]'s root cause —
+promotions record where they went. This is the same defect shape as [[codescout-hygiene:HY-10]]'s root cause —
 the entry template naming one field of four — one level up.
 
 **The prerequisite is a field, not a detector.** A detector cannot check a pointer that was
@@ -165,6 +165,6 @@ minted only by `append_entry(cites=…)` at write time, for citations. An entry-
 which is a reason to add the field now and keep it machine-parseable (line-start, one
 surface per line), not a reason to wait for substrate.
 
-**Related:** [[hygiene-hygiene:HY-5]] §1 (path drift after archive moves — the sibling direction, still open),
-[[hygiene-hygiene:HY-10]] (ledger vs. tracker; same one-field-of-four root cause), `archive-cadence-policy-2026-11-24` §3
+**Related:** [[codescout-hygiene:HY-5]] §1 (path drift after archive moves — the sibling direction, still open),
+[[codescout-hygiene:HY-10]] (ledger vs. tracker; same one-field-of-four root cause), `archive-cadence-policy-2026-11-24` §3
 (where archived entries land, which decides what "active" scopes to).

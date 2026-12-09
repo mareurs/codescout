@@ -594,7 +594,7 @@ origin in `tracker_design`'s archetype defaults, not the guide).
 - Does this subsume the id half of CAP-4, or complement it? CAP-4 warns about collisions
   between sessions; CAP-5 removes one class of them at the source.
 
-**Kin:** [[reconnaissance-patterns:R-98]] (the race, measured), [[reconnaissance-patterns:R-99]] (the entry template as root cause), [[hygiene-hygiene:HY-9]] / proposed
+**Kin:** [[reconnaissance-patterns:R-98]] (the race, measured), [[reconnaissance-patterns:R-99]] (the entry template as root cause), [[codescout-hygiene:HY-9]] / proposed
 detector D12 (headings are what define tokens), and the entry-level standard now in
 `get_guide("tracker-conventions")`.
 
@@ -655,12 +655,12 @@ mapping. (1) closes the drift class on its own.
 - Does the generated block belong *in* TAXONOMY.md, or should TAXONOMY link to the
   rendered output and stop restating it? Restating is what drifts.
 - Should a TAXONOMY row with no declaration be an error or a warning? **F/W are
-  deliberately undeclared** pending [[hygiene-hygiene:HY-10]]'s namespace decision, so at least one
+  deliberately undeclared** pending [[codescout-hygiene:HY-10]]'s namespace decision, so at least one
   legitimate row has no declaration — the check needs an explicit exemption or it
   fires on a state we chose on purpose. A check that flags a deliberate decision is
   how gates lose their authority.
 
-**Kin:** [[hygiene-hygiene:HY-10]] (the 3:27 ledger/tracker ratio, and the F/W blocker), CAP-5 (the
+**Kin:** [[codescout-hygiene:HY-10]] (the 3:27 ledger/tracker ratio, and the F/W blocker), CAP-5 (the
 allocator this builds on), [[reconnaissance-patterns:R-99]] (a convention documented anywhere other than where
 authors look is not a convention).
 

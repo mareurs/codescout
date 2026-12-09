@@ -95,7 +95,7 @@ severity: high
 > So the "Sequenced remedy, revised" section below was already fully executed within hours of
 > being written — the plan just never got a status update saying so, which given the subject
 > of this bug is worth sitting with for a second. **All three of steps 1–3 are now accounted
-> for:** 1 done (`02352393`), 2 done (`claude-plugins:10dfe5d5`, [[hygiene-hygiene:HY-11]]), 3 explicitly
+> for:** 1 done (`02352393`), 2 done (`claude-plugins:10dfe5d5`, [[codescout-hygiene:HY-11]]), 3 explicitly
 > deferred-by-design pending evidence 1–2 are insufficient — none seen. No claude-plugins issue
 > was filed; there is nothing left open to file it for.
 >

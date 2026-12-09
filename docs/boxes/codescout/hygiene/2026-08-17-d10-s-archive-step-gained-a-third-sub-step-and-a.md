@@ -29,7 +29,7 @@ as amended, and one of them is a precondition the skill cannot check for itself.
 
 **1. Step 5 is three sub-steps, not two.** `artifact(update, status)` →
 `artifact(move, …-YYYY-MM-DD.md)` → **repoint citations of the old path AND the old
-16-hex id**, verified by a scoped `audit_doc_refs`. The third is the one [[hygiene-hygiene:HY-5]] §1 measured
+16-hex id**, verified by a scoped `audit_doc_refs`. The third is the one [[codescout-hygiene:HY-5]] §1 measured
 getting skipped, and the skill's own text omitted it while
 `get_guide("tracker-conventions")` mandated it for the identical operation on bug files.
 The timestamped name is also now load-bearing rather than cosmetic: `artifact(move)`
@@ -56,7 +56,7 @@ machine-local reservation — which does not survive a clone or an `artifact(mov
 *Measured 2026-08-17, after `cargo rb`:* five ledgers declare `entry_prefix`
 (`capability-proposals`, `codescout-usage-frictions`, `codescout-usage-hookify`,
 `reconnaissance-patterns`, `tracker-hygiene-log`) and **none carried a mark** until the
-[[hygiene-hygiene:HY-12]] allocation stamped one on this file. The others install theirs on next use.
+[[codescout-hygiene:HY-12]] allocation stamped one on this file. The others install theirs on next use.
 
 The reason this is currently safe, and the reason it is contingent: compaction so far has
 moved the **oldest** entries out. `reconnaissance-patterns` live body max is `R-100`
@@ -88,8 +88,8 @@ it also holds right after any ordinary reservation; the shipped condition is the
 leading both other inputs) and
 `docs/issues/archive/2026-08-17-link-scan-names-the-same-field-raw-in-dangling-and-token-in-ambiguous.md`
 (a resolvability query across both finding arrays silently answers half — relevant to
-[[hygiene-hygiene:HY-9]]'s proposed D12, which consumes exactly those arrays).
+[[codescout-hygiene:HY-9]]'s proposed D12, which consumes exactly those arrays).
 
-**Related:** [[hygiene-hygiene:HY-5]] §1 (path drift after archive moves — its proposal is now adopted in D10
-step 5c), [[hygiene-hygiene:HY-9]] (D12 on link_scan's arrays), [[hygiene-hygiene:HY-11]] (promotion-pointer drift; its
+**Related:** [[codescout-hygiene:HY-5]] §1 (path drift after archive moves — its proposal is now adopted in D10
+step 5c), [[codescout-hygiene:HY-9]] (D12 on link_scan's arrays), [[codescout-hygiene:HY-11]] (promotion-pointer drift; its
 prerequisite `**Promoted-to:**` field is still unwritten).

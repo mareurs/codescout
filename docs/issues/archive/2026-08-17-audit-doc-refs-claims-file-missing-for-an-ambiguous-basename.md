@@ -352,7 +352,7 @@ catch-up fixes, and one table would have caught every one of them.
   same *missing capability* shape, one resolver over, plus `cap_inferred_path`
 - `docs/issues/archive/2026-05-17-audit-doc-refs-basename-false-positives.md` — where
   `AmbiguousBasename` came from
-- `docs/trackers/tracker-hygiene-log.md` — [[hygiene-hygiene:HY-6]] (`degraded` flag, same file), [[hygiene-hygiene:HY-13]]
+- `docs/trackers/tracker-hygiene-log.md` — [[codescout-hygiene:HY-6]] (`degraded` flag, same file), [[codescout-hygiene:HY-13]]
 
 ## Fix provenance
 

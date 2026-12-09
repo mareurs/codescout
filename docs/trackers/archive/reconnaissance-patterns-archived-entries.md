@@ -392,7 +392,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** dzo-legibility F-9; ADR docs/boxes/knowledge/adr/2026-11-23-the-legibility-scan-measures-only-language-agnostic-defects.md; kin R-26/R-27 (read ≠ verified)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-30 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-30 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-32 — An off-the-cuff root-cause unification across a bug cluster is a hypothesis, not a finding —
 
@@ -402,7 +402,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** bug-fix F-21; issues 2026-06-13 catalog trio; kin R-12/R-19/R-27
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-32 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-32 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-36 — Struct/config-field removal blast radius includes serde data fixtures, not just source — scope
 
@@ -412,7 +412,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** issues/2026-06-28-vestigial-shell-output-limit-bytes; tests/fixtures/{rust,kotlin}-library/.codescout/project.toml:18-19; kin R-3/R-20
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-36 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-36 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-55 — A file's open-bug ledger is part of its shape — query it by FILE IDENTITY, not by task category
 
@@ -422,7 +422,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion F-2; `docs/issues/2026-07-27-ast-chunker-no-minimum-chunk-size.md` (open, high) named this exact fix as candidate 1 verbatim — reimplemented at `ca442498` with its stated precondition ("validated against the retrieval benchmark … must be measured, not assumed") unmet and its recorded ordering (throughput work first, being vector-identical) jumped; separately re-filed `2026-07-28-audit-doc-refs-json-pointer-false-positive` as new. Both surfaced ~60 tool calls late, by an unrelated verify-open pass, not by recon. Kin [[reconnaissance-patterns:R-49]] (re-scout your own bug file before implementing it), [[reconnaissance-patterns:R-19]]
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-55 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-55 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-56 — The record of a change is not the change — verify at the artifact, never from the report of it
 
@@ -432,7 +432,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion F-4; ast-chunker trailing-gap dump (chunk `"}\n\nfn tail_marker…"` lines 12-16 proved EOF-wide duplication); `ResilientStdin` absorbs only `WouldBlock` so 0-byte EOF already propagates; `grep 'WIN-2[89]' docs/trackers/windows-platform-support.md` → 0 matches. **Already at 2 datapoints — promote-when has fired:** `bug-fix-session-log` F-27 records the identical shape from an earlier session ("Prior-session summary claimed two bug files were logged; neither exists on disk or in git history"), and F-24 a near-miss ("documented 'implemented on experiments' but is an uncommitted working-tree change on no branch"). Three independent instances of *the record asserting work that did not land*. Promote to CLAUDE.md as: **before citing prior work as done — an entry, a row, a commit, a file — grep the artifact for it.** Kin [[reconnaissance-patterns:R-19]] (read the symbol before asserting a checkable fact), [[reconnaissance-patterns:R-49]], R-55
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-56 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-56 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-57 — When the seam is a TOOL, the scout is one real invocation whose output you read — and first, a
 
@@ -442,7 +442,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** This session: `EXIT=134` panic at gitignore.rs:232 in the vendored ignore-0.4.25 crate (un-code-spanned: it is a registry path, not a repo path); `assertion left != right … /etc/passwd:12 must not resolve, left: Resolved`; `grep RefPosition` → 13 matches, all writes + test constructors, zero reads in the decision path; `ls -la target/release/codescout` 2026-08-04 vs. four newer `audit_doc_refs/*.rs`. Kin [[reconnaissance-patterns:R-50]] (the view is not the set — the 50-finding cap again made every aggregate wrong, ×5 low), [[reconnaissance-patterns:R-19]], R-56
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-57 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-57 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-58 — A gate whose verdict depends on the filesystem must be scouted against a CLEAN CHECKOUT, and a
 
@@ -452,7 +452,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion W-7; CI run 31106899289 `Audit Doc Refs: failure` with 4 high vs. local `EXIT=0` ×6; fix + fresh-clone proof in `6348dfad`. Kin R-57 (run the tool, don't read it — this is the same law applied to the *environment* rather than the binary), W-5
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-58 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-58 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-62 — A bug file's ## Fix section is a plan, and plans get scouted like any other plan — read the
 
@@ -462,7 +462,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** WIN-30 (`docs/issues/archive/2026-08-07-windows-ci-timing-flakes-block-the-gate.md`), Root cause + Fix corrected in place; release-promotion F-11 / W-11. The replacement diagnostic paid off on its first run under wine, naming the missing `py` and retiring one member of WIN-27's twelve-test unknown-root-cause cluster. Kin [[reconnaissance-patterns:R-19]], and the same doc-vs-code drift class as F-3. **Third datapoint, self-referential, same session:** the `grep` bug file I wrote an hour later prescribed inverting `hidden()` into a counting `filter_entry` closure — derived from reading `src/tools/grep.rs:106` but not the `ignore` crate's semantics, where `hidden` also honours `FILE_ATTRIBUTE_HIDDEN` on Windows. Implementing it as written would have silently changed which files are searched on the one platform the repo cannot test locally. So the rule applies to a Fix section written from *partial* code reading too, not only from log lines: scout the dependency's contract, not just the call site that names it
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-62 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-62 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-63 — A target's existing tests encode the behaviour you are about to change; read them before
 
@@ -472,7 +472,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** `src/librarian/tools/audit_doc_refs/resolver.rs`; commit `6e608545`; release-promotion #17/#18
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-63 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-63 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-64 — Scout RUNTIME state, not only code, before committing to a long job — a config file's claim
 
@@ -482,7 +482,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** `.env.gpu` re-enable note vs Qdrant scroll; commits `da5176d5`, `9886773e`; release-promotion round 9
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-64 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-64 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-65 — Build configuration is a seam, and it was not treated as one
 
@@ -492,7 +492,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion F-17; commit `5b77b8b8`; `src/retrieval/code_store.rs::VectorBackend::resolve`
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-65 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-65 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-66 — When a gate reports N failures, scout the gate's own severity and scope policy before fixing N
 
@@ -502,7 +502,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** `src/librarian/tools/audit_doc_refs/{resolver.rs:82, severity.rs:21, mod.rs:149}`; CI run 31218234007; `docs/issues/2026-08-08-audit-doc-refs-never-scans-changelog-or-contributing.md`
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-66 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-66 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-67 — Scout the artifact that claims the work is already done — a doc comment, a test name, a count
 
@@ -512,7 +512,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion F-21; `src/platform/{windows.rs,mod.rs}`, `src/librarian/tools/doctor.rs`; commit `6f261da9`
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-67 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-67 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-68 — When dispatching reviewers at a diff, the seam is WHICH TREE they will read — and the default
 
@@ -522,7 +522,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion W-15, F-23; PR #10 review, 2026-08-08
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-68 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-68 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-69 — Before working from a bug file, plan, or spec, git log -- <the file it names>
 
@@ -532,7 +532,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion F-30; chunker file reconciled 2026-08-08
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-69 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-69 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-70 — Before citing a test as coverage, confirm it RUNS — cargo test --test <file> and look for the
 
@@ -542,7 +542,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion F-31; buddy memory `tests-that-cannot-fail`
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-70 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-70 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-71 — A remediation hint inside an error message is a claim about an API, not an instruction —
 
@@ -552,7 +552,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion F-32 + W-24; `docs/issues/archive/2026-08-08-qdrant-compat-check-printlns-to-stdout.md`
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-71 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-71 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-112 — A git SHA in a subagent brief is a claim with an expiry date — re-derive HEAD at dispatch, and
 
@@ -562,7 +562,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion F-34
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-112 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-112 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-113 — Before reasoning about whether a mechanism exists, grep the layer that would own it
 
@@ -572,7 +572,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion F-35
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-113 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-113 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-114 — Before recommending at a trait boundary, enumerate the implementors and read the second one
 
@@ -582,7 +582,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion F-36; caught by applying architecture-snow-lion Self-Trap 2
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-114 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-114 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-72 — A plan's code block is a claim about an API, and the workspace usually already holds the
 
@@ -592,7 +592,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** pr-review F-5 + F-6 + W-4; CI run 31377316509 `Feature check (opt-in build configs): FAILURE` (E0596 + E0277) against 16 green lanes; `docs/issues/2026-08-08-cyberark-epm-blocks-ort-sys-build-script.md`. Kin R-70 (a `#[cfg(feature)]` test is a claim that some lane enables it — here a whole module), R-71 (an error message's remediation hint is a claim about an API; here a *plan* is), [[reconnaissance-patterns:R-34]] (the host build is not the gate for the target the branch exists to support)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-72 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-72 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-73 — A guard's unit test proves the guard works
 
@@ -602,7 +602,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** local-onnx-embedding session log F-1, W-2; `src/retrieval/client.rs` `build_embedder`; branch `feat/local-onnx-query-path`, 15 fix rounds. Kin [[reconnaissance-patterns:R-49]] (your own bug file is a hypothesis), R-57 (run the tool, don't read it)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-73 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-73 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-77 — A search that does not cover the space produces the same confident absence as no search at all
 
@@ -612,7 +612,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** worktree-semantic-search session log F-5; fix `d65f96d`. Kin [[reconnaissance-patterns:R-3]] (scout limited grep to one file/crate), [[reconnaissance-patterns:R-45]] (relocating a file needs discovery-by-scan, which caller enumeration cannot substitute for), [[reconnaissance-patterns:R-26]] (a grep line-match locates a symbol, it does not confirm a mechanism)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-77 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-77 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-76 — Extracting a decision into a testable unit CREATES a new seam — the dispatch to it — and the
 
@@ -622,7 +622,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** worktree-semantic-search SDD ledger, final whole-branch review + fix-wave re-review; `src/retrieval/code_store.rs` `query_overlay`, `src/retrieval/qdrant.rs` `build_query_filter`, fix `c284786c`. Kin R-73 (mutate the call site, not the function), R-70 (a test that cannot run is indistinguishable from one that does not exist), [[reconnaissance-patterns:R-49]]
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-76 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-76 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-78 — A bug file's ## Symptom is observed; its ## Root cause is usually inferred and then written in
 
@@ -632,7 +632,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** bug-fix session log F-39; fixes `2a36bfbf`, `6bb88a22`, `ffaf67a3`. Kin R-59 (the seam this recurs from), [[reconnaissance-patterns:R-26]] (a grep line-match locates a symbol, it does not confirm a mechanism), [[reconnaissance-patterns:R-19]] (do not assert a checkable fact unread)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-78 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-78 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-82 — A tool's error message is a hypothesis about itself, not a reading of its own code — verify
 
@@ -642,7 +642,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** bug-fix work stream; F-44 (corrected), F-46, [[bug-fix-session-log:W-38]]; `138de7c5`, `cafa4b37`. Kin R-80 (a bug file's fix rationale is unverified), R-59/R-78 (its root cause is unverified) — same failure with a different author: there the bug file, here the tool itself
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-82 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-82 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-86 — A component's transport or deployment mode is an instrument, and a test that constructs the
 
@@ -652,7 +652,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** bug-fix work stream; F-49, [[bug-fix-session-log:W-41]]; `eedb308c` (inert) → `7c8863f0` (real). Kin R-81 (build configuration as instrument), R-77/R-79 (a bounded probe's empty result), [[bug-fix-session-log:W-41]] (live-verify after rebuild)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-86 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-86 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-83 — "Reproduces only on platform X" is a claim about your tooling, not about the bug — check
 
@@ -662,7 +662,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** bug-fix work stream; [[bug-fix-session-log:W-39]]; `2f76136e`. Kin R-81 (the build configuration is an instrument), R-77 family (a search that does not cover the space)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-83 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-83 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-84 — A count and a category are two claims
 
@@ -672,7 +672,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** bug-fix work stream; [[bug-fix-session-log:W-39]]; `130c93a5`. Kin R-80 / R-78 / R-59 (a bug file's own reasoning is unverified), [[reconnaissance-patterns:R-54]] (before counting rows, ask what one row IS)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-84 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-84 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-85 — When a test blocks your change, ask what it is a statement ABOUT: a defect, or a contract
 
@@ -682,7 +682,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** bug-fix work stream; F-47, [[bug-fix-session-log:W-39]]; `9b902e0a`, `eedb308c`. Kin R-82 (an error message is a hypothesis), F-46 (a test can pin a false diagnosis)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-85 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-85 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-81 — A build configuration is an instrument, and a zero from the wrong one is evidence about the
 
@@ -692,7 +692,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** bug-fix work stream; F-43, and the archived memory query-prefix bug's § Resume. Kin R-77 / R-79 (a bounded search's empty result), [[reconnaissance-patterns:R-50]] (the view is not the set)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-81 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-81 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-80 — Verify the bug file's argument for NOT fixing, not only its root cause
 
@@ -702,7 +702,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** bug-fix work stream; F-41 + `5b7536f5`. Kin R-59 / R-78 (a bug file's root cause is unverified reading), [[reconnaissance-patterns:R-3]] (grep the workspace, not the file in front of you)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-80 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-80 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-79 — A bounded search returning nothing is evidence about the search, not about the world — and it
 
@@ -712,7 +712,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** bug-fix work stream, `2faaf32a` cleanup (25 GB → 285 MB, `25d5a84d`). Kin R-77 (the class), [[reconnaissance-patterns:R-50]] (the view is not the set), [[reconnaissance-patterns:R-3]] (a grep scoped to one file misses cross-boundary sites)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-79 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-79 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-74 — The controller's own plan text is a claim, not an instruction — write briefs that demand a
 
@@ -722,7 +722,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** local-onnx-embedding session log F-2, F-3, W-4; plan corrections `893ade0e` + the `docs(plan)` commits on `feat/local-onnx-query-path`. Kin R-62 (a `## Fix` section is a plan and gets scouted like one), R-71 (an error message's hint is a claim about an API)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-74 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-74 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-61 — Before filing a bug against configuration that looks wrong, grep for a test that asserts it
 
@@ -732,7 +732,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** kotlin-lsp uncapped-heap bug, 2026-08-07 update; pids 173473 / 3148316 / 3478380. Kin [[reconnaissance-patterns:R-19]] (assert nothing checkable you have not read this session)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-61 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-61 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-60 — When you implement a surface that already exists elsewhere in the codebase, read the existing
 
@@ -742,7 +742,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion W-10 / F-10 session; tests `format_search_symbols_surfaces_completeness_warning_on_zero_matches` + `format_search_symbols_leaves_a_trustworthy_zero_bare`; the mutation reverting the early-return warning kills the first and nothing else. Kin R-57 (read what it does, not what it intends)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-60 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-60 resolve ([[codescout-hygiene:HY-9]] / proposed D12).
 
 ## R-59 — Before building the harness a bug file asks for, read the FALLBACK GATE — the condition that
 
@@ -752,4 +752,4 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Evidence:** release-promotion W-8; the harness as specified would have instrumented LSP readiness, i.e. the wrong variable; correct instrument is the resolved `root` per 0-match. Kin R-57, [[reconnaissance-patterns:R-50]] (the view is not the set)
 
-**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-59 resolve ([[hygiene-hygiene:HY-9]] / proposed D12).
+**Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-59 resolve ([[codescout-hygiene:HY-9]] / proposed D12).

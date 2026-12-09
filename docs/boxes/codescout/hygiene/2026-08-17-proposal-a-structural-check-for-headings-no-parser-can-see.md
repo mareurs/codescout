@@ -65,5 +65,5 @@ surfaces that scan these files all passed it — `read_markdown` silently omits 
 *you got the name wrong*, and `audit_doc_refs` has no opinion about structure. Kin to
 `R-104`: absence from an index is a claim about the index.
 
-**Related:** [[hygiene-hygiene:HY-13]] (vocabulary compression — same shape, one level up: the standard has to
-be measured, not decreed), [[hygiene-hygiene:HY-5]] §1, `R-104`.
+**Related:** [[codescout-hygiene:HY-13]] (vocabulary compression — same shape, one level up: the standard has to
+be measured, not decreed), [[codescout-hygiene:HY-5]] §1, `R-104`.

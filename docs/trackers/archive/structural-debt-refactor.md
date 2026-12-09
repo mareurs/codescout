@@ -647,7 +647,7 @@ while scoped ones do not, so subset scans are not merely cheaper but strictly
 more trustworthy."* Both halves fail.
 
 The threshold is not a threshold: a ~40-file scan degraded and a ~3-file scan
-did not, minutes apart, with no change in server state ([[hygiene-hygiene:HY-6]] in
+did not, minutes apart, with no change in server state ([[codescout-hygiene:HY-6]] in
 `docs/trackers/tracker-hygiene-log.md`). Reading the source settled why — the
 flag is raised by three call sites in `note_degraded`, and **scan size is only a
 proxy for how many chances a run had to hit one of them**. A bigger scan meets a

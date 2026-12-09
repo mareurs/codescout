@@ -30,7 +30,7 @@ it).
 today's doctor scan changed the *shape* of the sweep, not just its size:
 `terminal_status_with_caveat` went from 1 finding to 12 (1 → 12×), and
 `terminal_status_without_fix_anchor` went from a check that couldn't fire on any of the 221
-uncatalogued files to 8 findings. The 2026-08-16 sweep ([[hygiene-hygiene:HY-3]] through [[hygiene-hygiene:HY-13]]) necessarily ran
+uncatalogued files to 8 findings. The 2026-08-16 sweep ([[codescout-hygiene:HY-3]] through [[codescout-hygiene:HY-13]]) necessarily ran
 against whatever catalog state existed then — if it was similarly behind, its D4/D9 findings
 undercounted by an unknown amount that no entry in this ledger flags, because the ledger has
 no way to record "the catalog I searched was incomplete."
@@ -42,6 +42,6 @@ in the sweep entry that pre-repair detector counts from the *previous* sweep are
 is a **process** gate, not a doctor check — cheap (a `reindex` call the sweep should run anyway
 for D4) and it converts a silent blind spot into a logged one.
 
-**Kin:** [[hygiene-hygiene:HY-8]], [[hygiene-hygiene:HY-9]] (the same shape — a detector class the file-level sweep cannot see because
+**Kin:** [[codescout-hygiene:HY-8]], [[codescout-hygiene:HY-9]] (the same shape — a detector class the file-level sweep cannot see because
 the state it's missing leaves no trace in any file); this session's tracker-hygiene sweep,
 which ran the reindex first specifically because of this.

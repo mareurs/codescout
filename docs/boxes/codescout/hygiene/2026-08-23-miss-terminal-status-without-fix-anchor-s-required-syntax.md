@@ -45,6 +45,6 @@ should show the literal expected line shape, not just describe it in prose, or (
 convention doc should give one canonical worked example with the exact markdown, adjacent to
 the existing "Record both lines" instruction.
 
-**Kin:** [[hygiene-hygiene:HY-8]], [[hygiene-hygiene:HY-9]] (a structural-syntax miss with the same "invisible until you diff against a
+**Kin:** [[codescout-hygiene:HY-8]], [[codescout-hygiene:HY-9]] (a structural-syntax miss with the same "invisible until you diff against a
 passing example" shape); the bug file `2026-08-19-terminal-bug-file-with-no-recoverable-fix-anchor.md`
 this entry cites.

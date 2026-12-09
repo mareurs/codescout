@@ -22,6 +22,6 @@ status_since: 2026-10-30
 1. D2's input does not include the intent that the corpus records elsewhere: a registry row (`docs/TAXONOMY.md`), an index note (`resume-queue-index.md`). **Proposal:** D2 reads the TAXONOMY row for each finding and shows the row's own words in the evidence pair. A row that says "kept" or "only documentation" turns the finding into a question, like D3.
 2. The vocabulary has a gap: `done` is neither live nor archived. **Proposal:** the archive policy states what `done` means. This sweep's answer: `done` stays live.
 
-**D1:** no index exists to diff, as [[hygiene-hygiene:HY-5]] recorded in 2026-08. `docs/TAXONOMY.md` maps prefixes to files and is not a tracker index. 53 of 90 live top-level trackers do not appear in it, and that is a fact about a registry, not a drift. D1 stays at zero findings until an index exists.
+**D1:** no index exists to diff, as [[codescout-hygiene:HY-5]] recorded in 2026-08. `docs/TAXONOMY.md` maps prefixes to files and is not a tracker index. 53 of 90 live top-level trackers do not appear in it, and that is a fact about a registry, not a drift. D1 stays at zero findings until an index exists.
 
 **A finding is not automatically a fix.** The two `done` trackers are cited from code and live issues. Archiving them would have needed the full procedure for no gain.

@@ -271,7 +271,7 @@ id must be assigned by the call that writes the entry.
 **One requirement Fix (1) does not yet name.** `link_scan`'s `def_re` is
 `^\s*([A-Z]{1,3}-\d+)\s+[—–-]\s+` — a heading defines its token *only* as
 `R-N — title`. So a server-side writer that formats the heading itself removes a
-second defect class: an entry can never be born undefined. See [[hygiene-hygiene:HY-9]] in
+second defect class: an entry can never be born undefined. See [[codescout-hygiene:HY-9]] in
 `docs/trackers/tracker-hygiene-log.md`.
 
 Design now lives in **[[capability-proposals:CAP-5]]** (`docs/trackers/capability-proposals.md`), which

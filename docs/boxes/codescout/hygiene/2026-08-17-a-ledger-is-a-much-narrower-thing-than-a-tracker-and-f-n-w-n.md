@@ -69,7 +69,7 @@ from the committed body, which is exactly why the allocator reads the body — b
 **declaration is not**. That is a direct argument for putting `entry_prefix` in
 **frontmatter**, which is committed, rather than in the augmentation: a ledger's
 identity should travel with the repo, not with one profile's SQLite file. Same defect
-family as [[hygiene-hygiene:HY-8]]/BL-29, where 54 of 68 rows existed nowhere but one DB on one of three
+family as [[codescout-hygiene:HY-8]]/BL-29, where 54 of 68 rows existed nowhere but one DB on one of three
 profiles.
 
 **Promote-when: FIRED 2026-08-17 — decision taken, and it is a fourth option this
@@ -105,5 +105,5 @@ meantime. One useful property for the sweep: a qualified citation whose stem res
 but whose entry does not exist now reports as **dangling**, not ambiguous — so a
 rewrite that got the stem right and the number wrong announces itself.
 
-**Kin:** [[hygiene-hygiene:HY-9]] (D12, and the ambiguous half of the same scan), [[reconnaissance-patterns:R-98]] (the allocation
+**Kin:** [[codescout-hygiene:HY-9]] (D12, and the ambiguous half of the same scan), [[reconnaissance-patterns:R-98]] (the allocation
 race), [[reconnaissance-patterns:R-100]], [[capability-proposals:CAP-5]].

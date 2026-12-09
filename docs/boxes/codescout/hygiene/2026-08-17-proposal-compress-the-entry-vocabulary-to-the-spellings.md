@@ -141,10 +141,10 @@ agents write; that issue standardizes what tools return.**
 **Promote-when:** the standard table lands in `get_guide("tracker-conventions")` §
 *Entry-level standard* and `docs/templates/session-log.md` — whichever comes first — at
 which point this entry becomes `promoted`, with the destination recorded in the
-`**Promoted-to:**` field [[hygiene-hygiene:HY-11]] is waiting on. Until ratified, treat the table above as a
+`**Promoted-to:**` field [[codescout-hygiene:HY-11]] is waiting on. Until ratified, treat the table above as a
 proposal and keep writing the plurality spellings, which is already what 82% of entries do.
 
-**Related:** [[hygiene-hygiene:HY-11]] (promotion-pointer drift — its `**Promoted-to:**` field is the
-destination half of `promoted` here, so the two should land together), [[hygiene-hygiene:HY-9]] (D12), [[hygiene-hygiene:HY-12]]
+**Related:** [[codescout-hygiene:HY-11]] (promotion-pointer drift — its `**Promoted-to:**` field is the
+destination half of `promoted` here, so the two should land together), [[codescout-hygiene:HY-9]] (D12), [[codescout-hygiene:HY-12]]
 (D10's precondition), and `get_guide("tracker-conventions")` § *Required fields*, which
 already says `**Status:**` is not optional — this entry says what it is allowed to contain.

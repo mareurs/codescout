@@ -67,7 +67,7 @@ untouched 4–5 weeks; backend-kotlin's May zombies and README-missing trackers 
 logs; MRV's index-missing files likewise. Root cause: the terminal state ("work stream wrapped")
 has no detectable event — streams fizzle, nobody fires the archive step. Existing but unused
 primitives: `append_mode + history_cap` (built-in history trimming, shrink-guard-exempt), the
-tracker-hygiene skill (never run in codescout), backend-kotlin [[hygiene-hygiene:HY-2]] finding ("staleness keeps
+tracker-hygiene skill (never run in codescout), backend-kotlin [[codescout-hygiene:HY-2]] finding ("staleness keeps
 re-deferring — model as distinct state").
 
 **Bugs filed from the survey (out-of-scope for this design):**

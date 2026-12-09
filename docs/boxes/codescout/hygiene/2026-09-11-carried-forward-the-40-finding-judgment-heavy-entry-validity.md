@@ -53,7 +53,7 @@ librarian(action="link_scan") # read counts.prefix_conflicts_live
    publishing a floor under the name of a total (`issue-clusters:IC-20`).
 2. **A finding here is not automatically a fix.** Several of these checks' own `detail` strings
    end *"this is a worklist, not a verdict"*, and `cited_prefix_with_no_definer` has a filed
-   argument that part of its population is correct-by-construction. Expect rejects; [[hygiene-hygiene:HY-27]] is
+   argument that part of its population is correct-by-construction. Expect rejects; [[codescout-hygiene:HY-27]] is
    this sweep's evidence that the reject rate on doctor-sourced findings is high.
 
 **Also deferred, for a different reason — do not fold these in.** `open_bug_cited_from_source`

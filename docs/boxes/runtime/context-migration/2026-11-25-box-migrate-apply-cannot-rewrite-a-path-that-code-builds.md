@@ -9,7 +9,7 @@ log:
 status_since: 2026-11-25
 ---
 
-**What happened:** In claude-plugins, `codescout box migrate --apply` moved `docs/trackers/streams/hygiene` to `docs/boxes/hygiene/hygiene` and rewrote 87 citations in 49 files, with 0 problems in the dry run. `codescout-companion/hooks/session-start.mjs:253` built the path as `join(root, 'docs', 'trackers', 'streams', 'hygiene')`, so no text match found it. The hygiene nudge silently read an empty folder, and `session-start.test.sh` failed 9 checks in the post-migration run. The test helper `hbox_reset` had the same old path in a `rm -rf`.
+**What happened:** In claude-plugins, `codescout box migrate --apply` moved `docs/trackers/streams/hygiene` to `docs/boxes/codescout/hygiene` and rewrote 87 citations in 49 files, with 0 problems in the dry run. `codescout-companion/hooks/session-start.mjs:253` built the path as `join(root, 'docs', 'trackers', 'streams', 'hygiene')`, so no text match found it. The hygiene nudge silently read an empty folder, and `session-start.test.sh` failed 9 checks in the post-migration run. The test helper `hbox_reset` had the same old path in a `rm -rf`.
 
 **What I did:** Changed both to the new path (commit 1329122 in claude-plugins). Found it only because I ran the full suite after the migration.
 

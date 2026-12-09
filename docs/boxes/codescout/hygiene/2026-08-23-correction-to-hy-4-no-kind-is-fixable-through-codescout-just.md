@@ -13,7 +13,7 @@ status_since: 2026-08-23
 
 **Type:** correction · **Observed:** 2026-08-23, this sweep.
 
-[[hygiene-hygiene:HY-4]] stated the "no `kind:`" D4 sub-class "cannot be fixed through the librarian at all." That
+[[codescout-hygiene:HY-4]] stated the "no `kind:`" D4 sub-class "cannot be fixed through the librarian at all." That
 was true of `artifact(update)` specifically (`kind` is not in its accepted patch-key list) but
 not of codescout as a whole. Tested directly on `docs/trackers/archive/index-scope-default-ignores.md`
 (then applied to 21 more): `edit_markdown(path=..., frontmatter={set:{"kind":"tracker"}})`
@@ -26,6 +26,6 @@ files confirmed reclassified via a follow-up `artifact(find, filter={"rel_path":
 augmentation, no stamped `id:`, no `entry_prefix`. `librarian_guard` only blocks direct
 markdown edits on files that are catalogued *and* augmented/stamped/a declared ledger; a
 plain `kind: unknown` tracker with none of those is directly editable. The fix is one call
-class narrower than [[hygiene-hygiene:HY-4]] implied, not absent.
+class narrower than [[codescout-hygiene:HY-4]] implied, not absent.
 
-**Kin:** [[hygiene-hygiene:HY-4]] (the claim being corrected).
+**Kin:** [[codescout-hygiene:HY-4]] (the claim being corrected).

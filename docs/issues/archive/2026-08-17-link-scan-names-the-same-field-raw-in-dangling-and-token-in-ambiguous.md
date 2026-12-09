@@ -57,7 +57,7 @@ read_file("@tool_<id>", json_path="$.ambiguous[0]")   # -> has "token"
 ## Environment
 
 Linux, `experiments` @ `dc2d1dd8`. Affects any caller querying link_scan findings —
-the tracker-hygiene sweep's proposed D12 (citation-resolvability, [[hygiene-hygiene:HY-9]]) is built
+the tracker-hygiene sweep's proposed D12 (citation-resolvability, [[codescout-hygiene:HY-9]]) is built
 directly on these arrays.
 
 ## Root cause
@@ -139,7 +139,7 @@ shared shape does not flatten what makes `ambiguous` useful.
 
 **Wire change, deliberately.** `ambiguous[].token` is now `ambiguous[].raw`, and `kind`
 is present on all three arrays instead of one. Nothing in-repo consumes these — the
-audience is agents reading a report, and [[hygiene-hygiene:HY-9]]'s proposed D12 is not built — so this is
+audience is agents reading a report, and [[codescout-hygiene:HY-9]]'s proposed D12 is not built — so this is
 the cheapest moment it will ever be.
 
 **One adjacent fragility removed rather than propagated.** `kind` was serialized as
@@ -192,8 +192,8 @@ N/A — fixed, replayed on the wire, archived.
 - `src/librarian/tools/link_scan/` — finding serialization
 - `get_guide("tracker-conventions")` § *Detecting these fields* — the anchor-on-structure
   rule this defeats
-- `docs/trackers/tracker-hygiene-log.md` — [[hygiene-hygiene:HY-9]] (proposed D12, built on these arrays),
-  [[hygiene-hygiene:HY-12]]
+- `docs/trackers/tracker-hygiene-log.md` — [[codescout-hygiene:HY-9]] (proposed D12, built on these arrays),
+  [[codescout-hygiene:HY-12]]
 
 ## Fix provenance
 

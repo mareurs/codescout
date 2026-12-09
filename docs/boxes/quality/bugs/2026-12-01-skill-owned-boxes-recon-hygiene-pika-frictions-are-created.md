@@ -15,14 +15,14 @@ status_since: 2026-12-04
 
 **Why it is a defect:**
 - A reader cannot tell project knowledge (decisions, research, bugs) from tool meta-work (recon, hygiene, friction) in the box list.
-- The addresses repeat the name (`recon/recon`, `hygiene/hygiene`, `frictions/frictions`), so the box level carries no information.
+- The addresses repeat the name (`recon/recon`, `codescout/hygiene`, `frictions/frictions`), so the box level carries no information.
 - The two friction boxes overlap: `frictions/frictions` holds entries about `trackers apply`, a codescout tool, which is the scope that `codescout/frictions` declares.
 - The session-start hot view shows only 8 boxes and cuts at 6000 bytes. The meta boxes use that budget before the project boxes.
 - `codescout box check` reports "no findings" on all of this. It checks keys and scripts, not layout.
 
 **Expected:** One box named `codescout` for everything that only codescout work produces. Its collections are `recon`, `hygiene`, `frictions`, and the pika and probe logs. Skill templates (`recon-box`, `hygiene-box`, `pika-box`) create their collection inside it by default. The other boxes stay project boxes (adr, bugs, research, decisions) so an agent that works on a task finds them first.
 
-**Landed (claude-plugins:5c91d9e8):** the recon, hygiene and pika skills (and their migration notes) now run `box new <template> codescout/<name>`; checked in a scratch repo: all three nest under `codescout`, and the bare `codescout box recon` still resolves. The SessionStart hygiene nudge hard-coded `docs/boxes/hygiene/hygiene`; it now reads `codescout/hygiene` and the older path (two new tests). Existing boxes are not moved. Not done: the two friction boxes (a tool, not a skill) and `prompt-hamsa` (same defect, its skill still runs `box new <dir>/box prompt-hamsa`); `tests/lib/tracker-migration-fixture.sh:121` still makes the old layout; the plugin version is not bumped.
+**Landed (claude-plugins:5c91d9e8):** the recon, hygiene and pika skills (and their migration notes) now run `box new <template> codescout/<name>`; checked in a scratch repo: all three nest under `codescout`, and the bare `codescout box recon` still resolves. The SessionStart hygiene nudge hard-coded `docs/boxes/codescout/hygiene`; it now reads `codescout/hygiene` and the older path (two new tests). Existing boxes are not moved. Not done: the two friction boxes (a tool, not a skill) and `prompt-hamsa` (same defect, its skill still runs `box new <dir>/box prompt-hamsa`); `tests/lib/tracker-migration-fixture.sh:121` still makes the old layout; the plugin version is not bumped.
 
 **Open points (not verified):**
 - Whether `box migrate` can move an existing top-level collection into another box with its state and [[keys]] rewritten. Its help describes a mapping file (`{"boxes": {"<box>": [...]}}`) for the first migration only.

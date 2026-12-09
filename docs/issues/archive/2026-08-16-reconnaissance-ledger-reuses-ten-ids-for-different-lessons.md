@@ -227,7 +227,7 @@ resolver**, since the bare tokens resolve to nothing. The tradeoff should be
 re-decided on that basis rather than re-inherited.
 
 Prevention is tracked separately: **[[capability-proposals:CAP-5]]** (server-assigned ids, so collisions
-stop being possible) and **[[hygiene-hygiene:HY-9]]** / proposed detector D12 (a sweep that sees
+stop being possible) and **[[codescout-hygiene:HY-9]]** / proposed detector D12 (a sweep that sees
 unresolvable citations at all). The entry-level rules are now in
 `get_guide("tracker-conventions")` § *Entry-level standard*, which states the id
 grammar and forbids suffixes.
