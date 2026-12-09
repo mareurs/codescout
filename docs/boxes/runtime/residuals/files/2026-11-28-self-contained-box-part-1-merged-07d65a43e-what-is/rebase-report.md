@@ -145,4 +145,4 @@ All hooks passed during the rebase. I used no `--no-verify` and no ack variable.
 
 ### experiments moved again
 
-After the tests, `experiments` is `de70a940f`, one commit after `b76452b24`: "docs(trackers): close the background guide routing audit". It changes one tracker file, `docs/boxes/quality/prompt-hamsa/2026-11-28-a-62-foreground-overflow-carries-background-job-recovery.md`, and no code. `git merge-tree --write-tree experiments HEAD` is clean (exit 0). `git cherry experiments HEAD` gives 18 `+`. I did not rebase onto it, because the delta is docs only.
+After the tests, `experiments` is `de70a940f`, one commit after `b76452b24`: "docs(trackers): close the background guide routing audit". It changes one tracker file, `docs/boxes/codescout/prompt-hamsa/2026-11-28-a-62-foreground-overflow-carries-background-job-recovery.md`, and no code. `git merge-tree --write-tree experiments HEAD` is clean (exit 0). `git cherry experiments HEAD` gives 18 `+`. I did not rebase onto it, because the delta is docs only.

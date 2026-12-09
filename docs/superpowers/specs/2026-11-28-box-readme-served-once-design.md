@@ -35,7 +35,7 @@ Measured on 2026-11-28 (`.codescout/usage.db`, table `tool_calls`, `tool_name='c
   `runtime/runtime` 1200, `codescout/recon` 704). Only `adr`, `probes`, `windows`, `runtime` and
   `recon` copy sections whole; the other `issues` boxes edited theirs.
 - 4 of 18 boxes that name a template name one that does not exist: `client-frictions` (3 boxes) and
-  `box` (`quality/prompt-hamsa`). Neither the binary nor `.codescout/box/templates/` holds them.
+  `box` (`codescout/prompt-hamsa`). Neither the binary nor `.codescout/box/templates/` holds them.
 - `add` with no body files the readme's `## Entry template` section as the body
   (`render_entry`, `src/librarian/lifecycle/write.rs`; `entry_template`, same file). 93 of the 255
   (session, box) pairs that opened a box also ran `add` in it.

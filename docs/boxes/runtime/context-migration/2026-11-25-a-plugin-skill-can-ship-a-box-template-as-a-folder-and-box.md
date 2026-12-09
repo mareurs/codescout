@@ -9,7 +9,7 @@ log:
 status_since: 2026-11-25
 ---
 
-**What happened (measured 2026-11-25):** no built-in template fitted an audit ledger (`issues` is for bugs, `worklog` has friction/win/residual, `runtime` is a singleton). I put a template folder, `buddy/skills/prompt-hamsa/box/readme.md`, beside the skill, and ran `codescout box new <absolute folder> prompt-hamsa --title "Prompt audits"`. It made `docs/boxes/quality/prompt-hamsa/readme.md` with `template: box` and `template_version: 1`, and `codescout box prompt-hamsa check` found nothing.
+**What happened (measured 2026-11-25):** no built-in template fitted an audit ledger (`issues` is for bugs, `worklog` has friction/win/residual, `runtime` is a singleton). I put a template folder, `buddy/skills/prompt-hamsa/box/readme.md`, beside the skill, and ran `codescout box new <absolute folder> prompt-hamsa --title "Prompt audits"`. It made `docs/boxes/codescout/prompt-hamsa/readme.md` with `template: box` and `template_version: 1`, and `codescout box prompt-hamsa check` found nothing.
 
 **Without it:** the skill could only tell an agent in another repository to "create the box", with no schema, so each repository would invent its own kinds and statuses, and a score (`held`, `partial`, `failed`) would be a free-text word that no hot view or check could read.
 

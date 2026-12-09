@@ -1,7 +1,7 @@
 # Load-bearing MCP guidance — validated findings (2026-07-03)
 
 Full synthesis: `docs/research/2026-07-03-mcp-guidance-findings.md`. Chronological
-detail: audit log A-3→A-7 (box `docs/boxes/quality/prompt-hamsa/`, entries `a-3` to `a-7`; the flat tracker became the box in `b69998317`). Evidence:
+detail: audit log A-3→A-7 (box `docs/boxes/codescout/prompt-hamsa/`, entries `a-3` to `a-7`; the flat tracker became the box in `b69998317`). Evidence:
 `docs/evals/2026-07-03-*.md`. Scope: Claude, single-turn, prompt-tdd, small N.
 
 ## Headline

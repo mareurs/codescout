@@ -24,7 +24,7 @@ grep -rhoE '/[^ `]*/\.cache/cc-tmp/[^ `)"]+|/tmp/[A-Za-z0-9._/-]+' docs/boxes --
 # a loop with [ -e "$p" ] over them: exist=3
 ```
 
-A read-only survey on 2026-11-28 read them by hand: 14 entries in 5 collections cite uncommitted evidence (quality/bugs 3, quality/frictions 2, quality/prompt-hamsa 7, runtime/residuals 1, runtime/runtime 1, the last one now moved), and 13 of those files are gone. `codescout box check` and `codescout box runtime/runtime check` print no finding.
+A read-only survey on 2026-11-28 read them by hand: 14 entries in 5 collections cite uncommitted evidence (quality/bugs 3, quality/frictions 2, codescout/prompt-hamsa 7, runtime/residuals 1, runtime/runtime 1, the last one now moved), and 13 of those files are gone. `codescout box check` and `codescout box runtime/runtime check` print no finding.
 
 **Reproduction:** run the two commands above, then `codescout box check`.
 

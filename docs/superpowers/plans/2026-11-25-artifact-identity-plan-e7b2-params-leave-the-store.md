@@ -13,7 +13,7 @@
 ## Status (2026-11-25)
 
 - **Tasks 1 and 2 are done**, in the main checkout, on `experiments`: Task 1 `df3e268d7` (the 37 entries `036f21921`..`53c07d344`, script `6b92b74ee`, live pointers `4750a3e02`); Task 2 `b69998317` (the 53 entries, script and mapping `cdcd5283f`, live pointers `09ade4a61`). Their evidence: `docs/research/data/2026-11-25-e7b2-*`.
-- **The boxes moved after the tasks ran.** Box collections landed in `experiments` (`b871a93d5`): `docs/trackers/ledgers/windows/` is now `docs/boxes/quality/windows/` (key `quality-windows`), `prompt-hamsa` is `docs/boxes/quality/prompt-hamsa/` (key `quality-prompt-hamsa`), `context-migration` is `docs/boxes/runtime/context-migration/`. The short keys still resolve. The two migration scripts name the old folder, so they are evidence and no longer run as they are.
+- **The boxes moved after the tasks ran.** Box collections landed in `experiments` (`b871a93d5`): `docs/trackers/ledgers/windows/` is now `docs/boxes/quality/windows/` (key `quality-windows`), `prompt-hamsa` is `docs/boxes/codescout/prompt-hamsa/` (key `quality-prompt-hamsa`), `context-migration` is `docs/boxes/runtime/context-migration/`. The short keys still resolve. The two migration scripts name the old folder, so they are evidence and no longer run as they are.
 - **Tasks 3 to 5 are open.** Wherever their text says `docs/trackers/ledgers/<key>/`, read `docs/boxes/<box>/<key>/`.
 
 ## Global Constraints
@@ -89,7 +89,7 @@ Main checkout, with the operator. No subagent.
 Main checkout, with the operator. No subagent.
 
 **Files:**
-- Create: box `docs/boxes/quality/prompt-hamsa/` from the folder `/home/marius/work/claude/claude-plugins/buddy/skills/prompt-hamsa/box` (`codescout box new <folder> prompt-hamsa`), 53 entries
+- Create: box `docs/boxes/codescout/prompt-hamsa/` from the folder `/home/marius/work/claude/claude-plugins/buddy/skills/prompt-hamsa/box` (`codescout box new <folder> prompt-hamsa`), 53 entries
 - Create: `docs/research/data/2026-11-25-e7b2-hamsa-to-box.py`
 - Move: `docs/trackers/prompt-hamsa-audit-log.md` to `docs/research/2026-11-25-prompt-hamsa-audit-history.md`, cut to the History and Protocol (P-1..P-8) sections; remove its sidecar
 - Modify: the citations of the old path (dry run first)

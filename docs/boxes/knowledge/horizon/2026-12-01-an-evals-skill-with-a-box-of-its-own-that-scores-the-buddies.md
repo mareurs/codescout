@@ -17,7 +17,7 @@ when: later
 - Evals are documents in `docs/evals/`. `reconnaissance-trigger.md` scores the description string. `reconnaissance-output.md` scores what happens after the skill fires: 15 scenarios, a rubric and a log of runs.
 - The runs happen in another repository. The command in the log is `prompt-tdd run --config scenarios/reconnaissance/arm-recon.yaml --paired`. The 2026-09-04 sweep took 49 minutes (90 agent runs and 90 judge runs). The 2026-07-19 sweep cost about $27.
 - Results live in prose. The status line of `reconnaissance-output.md` says "NOT yet run — n=0", and its own log holds three runs. A reader cannot ask "what was the last result, and for which version of the skill".
-- `docs/evals/` lists no eval for a buddy. `quality/prompt-hamsa` is a box for one buddy's audits.
+- `docs/evals/` lists no eval for a buddy. `codescout/prompt-hamsa` is a box for one buddy's audits.
 
 **The case that prompted it (2026-12-01, one session, no control):** the operator asked which buddy helped and which got in the way. The answer was an impression. The measurable parts were two payload sizes (53,832 B for `architecture-snow-lion`, 24,793 B for `refactoring-yak`) and my count of the memories that applied (1 of 10 for the Snow Lion). What each buddy changed in the work could not be measured without a run that has no buddy.
 
