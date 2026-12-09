@@ -1,7 +1,6 @@
 ---
 anchors:
-- src/librarian/lifecycle/layout.rs#place sha256:8ca4c387dca62cd0ad4e6eaa86b5d3f84d41873097dbb71c2d00086409720203
-- src/librarian/lifecycle/collection.rs#DEFAULT_BOX sha256:4b95cf0aa0bde53e6afd3b3b572ef2a4af9e6253c20cd23917010114e429a550
+- src/cli/boxes/roles.rs#load sha256:1791a5cd870df169ecb9d37ca4e24e7df3280d78939fdfbf506f29dd2dbd1d95
 ---
 
 # The default box layout: five boxes, by owner and by role, the same in every project
@@ -28,6 +27,7 @@ Operator words, 2026-12-09: "a `knowledge` box for knowledge, bugs and the like 
 - **A fixed address is hard-coded in many places.** claude-plugins: about 60 address lines in four skills, 3 hook sites, about 110 lines of tests and fixtures. overseer: `docs/boxes/runtime/work-streams` (`src/sources/projects.ts:36`) and `overseer/rulings` (`src/deviations/rulings.ts:17`); it reads the history of supervised projects through `box decisions --json` and `box timeline --json`, which do not depend on addresses.
 - **The binary supports two levels.** `place()` in `src/librarian/lifecycle/layout.rs` accepts exactly three segments below `docs/boxes/` (box, collection, file). A fourth is `OutsideCollection`. The overseer scan reads two folder levels (`src/sources/projects.ts:255-261`).
 - **A bare name shared by two collections goes to the holder in the box `runtime`** (`DEFAULT_BOX`, `src/librarian/lifecycle/collection.rs:121`); without a holder there, the address is required.
+- **`roles.toml` exists and no skill uses it.** `src/cli/boxes/roles.rs` maps a bare role to an address per project; this repository has no such file, and claude-plugins uses full `codescout/<name>` addresses.
 - **`codescout box mv` exists** (dry run by default): it moves a collection and rewrites the path, the address and the `[[box-collection]]` citation in tracked markdown. It does not rewrite skills, hooks or code.
 - **A box of one collection was never needed by the agent** and the traffic does not split into a read box and a write box: `laws` takes 83 writes, close to the work queue (82); `adr` takes 41 writes and 208 reads. The role of a collection is its purpose, not its traffic.
 - **Peer work in flight.** Session `codescout-c4` moved `hygiene`, `pika`, `recon` and `prompt-hamsa` into `codescout/`, and the 11 session logs into `knowledge-log/` (commits `13d366058`..`875d0fdc0`, 2026-12-09).
@@ -71,24 +71,33 @@ Rules that hold for all five:
 
 A project may keep a box for a subject that is not a record of the project itself: raw captures, notes about supervised projects (the overseer's `raw` and `project-notes`). It does not make a box for a work stream or an area: that is a collection of `knowledge-log` or a tag. *(My call; see "Left to the builder".)*
 
-## The codescout repository under this layout (41 collections become 37, 9 boxes become 5)
+## The codescout repository under this layout (41 collections stay 41, 9 boxes become 5)
 
-| Box | Collections | Moves |
+| Box | Collections | Moves still to do (`box mv`) |
 |---|---|---|
 | `codescout` (5) | `recon`, `hygiene`, `pika`, `prompt-hamsa` (done by `codescout-c4`), `tool-usage-patterns` | `quality/tool-usage-patterns` |
-| `quality` (6) | `bugs`, `frictions`, `review-catches`, `claim-decay`, `albert-feedback`, `probes` | `codex`, `copilot-frictions/copilot`, `opencode/opencode` fold into `frictions` with a `client` tag; `windows` (37 entries, all kind `bug`) folds into `bugs` with a `windows` tag |
+| `quality` (10) | `bugs`, `windows`, `frictions`, `review-catches`, `claim-decay`, `albert-feedback`, `probes`, `codex`, `copilot`, `opencode` | `copilot-frictions/copilot`, `opencode/opencode` |
 | `knowledge` (7) | `adr`, `laws`, `debug`, `horizon`, `harnesses`, `provenance-subsystem`, `probes` | `harnesses/harnesses` |
 | `runtime` (8) | `runtime`, `residuals`, `open-issue-work-queue`, `work-streams`, `context-migration`, `system-retrospective-improvements`, `carbon-migration`, `probes` | `carbon-migration/carbon-migration` |
 | `knowledge-log` (11) | the 11 session logs | done by `codescout-c4` |
 
-Five placements are a judgement, not a measurement: `provenance-subsystem`, `horizon`, `carbon-migration`, `albert-feedback` and `harnesses` sit on the border of `knowledge` and `runtime`. The operator may move any of them; each is one `box mv`.
+Five placements are a judgement, not a measurement: `provenance-subsystem`, `horizon`, `carbon-migration`, `albert-feedback` and `harnesses` sit on the border of `knowledge` and `runtime`. The operator may move any of them; each is one `box mv`. Their moves wait for the operator's word; the other moves do not.
+
+Folds are not part of this layout. `windows` (37 entries, all kind `bug`) could fold into `bugs` with a `windows` tag, and `codex`, `copilot` and `opencode` into `frictions` with a `client` tag; `box mv` refuses a destination that exists, and a fold changes entry keys and citations. A fold is an optional later step, entry by entry with `promote`, and only where the schemas fit.
 
 ## Mechanism (my call)
 
-1. **A template names its default box.** `codescout box new adr` with no address makes `knowledge/adr`; `issues` makes `quality/bugs`; `laws` makes `knowledge/laws`; `residuals` makes `runtime/residuals`; the skill templates make `codescout/<name>`. This is the "templates are presets" rule of Box v2 phase 1, applied to the box. An explicit address always wins.
-2. **`box check` judges layout.** It reports a collection that repeats its box name, a skill-owned collection outside `codescout`, a collection whose summary is the template placeholder, and two collections with overlapping summaries. (This is item 6 of horizon entry `2026-12-01-typed-area-tagged-knowledge-across-boxes-one-query-by-kind`.)
-3. **The root readme states the five filing rules** in one short block, and the harness text names the contract addresses. Agent-facing text states the present situation only.
-4. **`box mv` does the migration**, one collection per commit, in each repository's own plan.
+1. **A template names its default box and its default collection name** (a `box:` and a `collection:` line of the template readme). The grammar of `codescout box new <template> <target>`:
+   - A target with a slash is an explicit address and always wins.
+   - A target with no slash is the collection name, made in the template's default box (`box new adr decisions` makes `knowledge/decisions`).
+   - No target makes the default address: `adr` makes `knowledge/adr`; `issues` makes `quality/bugs`; `laws` makes `knowledge/laws`; `residuals` makes `runtime/residuals`; `worklog` and `sprint` make `knowledge-log/<name>`, the name being required; `constitution` makes `knowledge/constitution`; the skill templates make `codescout/<name>`.
+   - A template with no default box (`probes`, a user template, a template folder that names none) keeps today's form: a target with no slash makes box and collection both `<name>`; `probes` refuses it and prints the five boxes, because a probe goes to the box of its domain.
+   - The reply says in one line which address was made.
+2. **`box check` reports three layout notes, never findings.** A note does not fail the gate. The notes: a collection that repeats its box name (not the root ledger `runtime/runtime`); a collection named `recon`, `hygiene`, `pika` or `prompt-hamsa` outside `codescout`; a collection whose summary is the template placeholder. A box outside the five is not reported. (This is part of item 6 of horizon entry `2026-12-01-typed-area-tagged-knowledge-across-boxes-one-query-by-kind`; the overlap of summaries is left out of the first build.)
+3. **The layout is a default, not a rule.** No command creates the five boxes in advance; a box exists when a first collection is made in it. `box check` does not require them.
+4. **`roles.toml` stays the per-project override.** `.codescout/box/roles.toml` (`src/cli/boxes/roles.rs`) maps a bare role such as `recon` to an address; a live box of that key wins. It is a second way to place a collection, so it is not the contract: the contract is the fixed addresses of the layout. A project that has not migrated, or that chose another place, writes a role line, and the skills need no change.
+5. **Surfaces that state the five filing rules and the contract addresses:** the text of the root view (`src/cli/boxes/root.rs`), `.codescout/harness.md` and, under the rules of `src/prompts/README.md`, the prompt surfaces. The skills of claude-plugins already use `codescout/*` (only the `prompt-hamsa` skill still creates a top-level box); that change is a cross-repository step in its own plan.
+6. **`box mv` does the migration**, one collection per commit, in each repository's own plan. The codescout plan has five moves (listed above); the text changes that `box mv` does not make are listed in the plan.
 
 ## Approaches
 
@@ -126,7 +135,7 @@ Five placements are a judgement, not a measurement: `provenance-subsystem`, `hor
 
 - The per-repository migration plans (codescout first, then claude-plugins, then MRV-poc, then overseer), each with its `box mv` list and the text changes that `box mv` does not make.
 - The name `knowledge-log` (the peer chose it) against `log`.
-- Whether `windows` and the three client collections fold with a tag or stay as they are.
+- Whether and when `windows` and the three client collections fold (optional, see above).
 - The home of the overseer's `overseer/rulings` and `project-notes` (a subject of the overseer, a change in its repository).
 - The template default-box field in the template readme, and the text of the new `check` findings.
 
