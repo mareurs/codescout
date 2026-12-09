@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use super::names;
 use super::new::NEW_USAGE;
+use super::{names, natural};
 use crate::librarian::lifecycle::collection::resolve;
 use crate::tools::guide_ledger::GuideLedger;
 
@@ -284,7 +284,8 @@ pub fn first_box_call(session: &Session) -> bool {
 /// The text of `help`. Without `verb` it is the [`CARD`], and at the root (no `key`) the card and
 /// [`ROOT_HELP`]; `new` and `migrate` at the root are the usages of `codescout box new` and
 /// `codescout box migrate`; a core verb gives its
-/// usage and summary; a script verb of `key` (`None`: the root box) gives its module docstring.
+/// usage and summary; a natural verb of the types of `key` gives its usage ([`natural::usage`]); a
+/// script verb of `key` (`None`: the root box) gives its module docstring.
 /// Any other verb is a [`NotDone`] naming the verbs the box has. `new` is reserved at the key
 /// position only, so `box <key> help new` looks `new` up as a script verb of the box.
 pub fn help_text(root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<String> {
@@ -326,6 +327,15 @@ pub fn help_text(root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<S
             }
         }
         return Ok(text);
+    }
+    // A natural verb of the types is no script: its help is its usage.
+    if let Some(a) = &address {
+        if let Some((status, class)) = names::natural_verbs(root, a).remove(verb) {
+            return Ok(format!(
+                "{}\n",
+                natural::usage(&a.to_string(), verb, &status, class)
+            ));
+        }
     }
     // `verbs` leaves out every script named like a core verb: `list.py`, `show.py`, `find.py` and
     // `help.py` never run, and `check.py` runs only after the core `check`, so `help check` (above)

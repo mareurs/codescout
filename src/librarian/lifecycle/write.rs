@@ -19,15 +19,14 @@ use crate::markdown::frontmatter::{self, Frontmatter, RESERVED_KEYS};
 use crate::util::markdown_fence::FenceState;
 
 /// Why a write function refused to produce a document. Every text has the shape
-/// `<what is wrong>; <remedy>`: one `; `, then an imperative clause the caller can act on, or, for
-/// `StatusNotOfKind`, the statuses to choose from.
+/// `<what is wrong>; <remedy>`: one `; `, then an imperative clause the caller can act on.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum WriteProblem {
     #[error("entry_kind {0:?} is not declared in the collection readme; use one of the entry_kinds the readme declares")]
     KindUndeclared(String),
     #[error("status {0:?} is not declared in the collection readme; use one of the statuses the readme declares")]
     StatusUndeclared(String),
-    #[error("status {status:?} is not a status of kind {kind:?}; its statuses: {}", allowed.join(", "))]
+    #[error("status {status:?} is not a status of kind {kind:?}; use one of its statuses: {}", allowed.join(", "))]
     StatusNotOfKind {
         status: String,
         kind: String,

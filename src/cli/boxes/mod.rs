@@ -21,9 +21,9 @@
 //! which is async, so it runs in the async path of [`run`] (`write_run`, as a make runs in
 //! `make_run`), and the sync [`evaluate`] refuses it. So does `find --meaning`, which asks the
 //! semantic index through the same door (`meaning_run`); `find` without `--meaning` reads the
-//! folder in the sync path. A script with a core name is never run,
-//! except `check.py`, which runs after the core `check`; the open view lists the others as
-//! `shadowed scripts, never run:`. The keys `help` (`codescout box help`), `new` (`codescout box
+//! folder in the sync path. A script with a core name, or with the name of a natural verb of the
+//! types of its collection, is never run, except `check.py`, which runs after the core `check`; the
+//! open view lists the others as `shadowed scripts, never run:`. The keys `help` (`codescout box help`), `new` (`codescout box
 //! new`), `flush` (`codescout box flush`), `migrate` (`codescout box migrate`, which moves the old
 //! tracker layout and is the one command besides `help` that runs on it), `scratch` (`codescout box
 //! scratch`, the notes of the session in a box outside git: `scratch.rs`),
@@ -40,7 +40,8 @@
 //! repository with no root ledger refuses a moved core verb with the command that makes it.
 //!
 //! A natural verb of a typed collection, such as `fix` or `block`, is `close` or `edit` of its target
-//! status, rewritten in `moved` too ([`natural::apply`]); its usage row names that core verb.
+//! status, rewritten in `moved` too ([`natural::apply`]); its answer says what it was read as, and its
+//! usage row names that core verb.
 //!
 //! `codescout box new` lists the templates, built in or folders `.codescout/box/templates/<name>/` of
 //! the repository; `codescout box new <template> <box>/<collection> --title "<title>"` takes a
@@ -834,7 +835,17 @@ pub fn evaluate_in(
     exe: Result<&Path, &str>,
     session: &Session,
 ) -> Outcome {
-    evaluate_run(&moved(args.clone(), cwd), cwd, today, exe, session).outcome
+    let (args, read_as) = moved(args.clone(), cwd);
+    let out = evaluate_run(&args, cwd, today, exe, session).outcome;
+    with_reading(out, read_as, wants_json(&args))
+}
+
+/// `out` with the note of the rewrite [`moved`] made, when it read a natural verb.
+fn with_reading(out: Outcome, read_as: Option<String>, json: bool) -> Outcome {
+    match read_as {
+        Some(note) => read::with_notes(out, &[note], json),
+        None => out,
+    }
 }
 
 /// `args` as the dispatch reads it, rewritten once per call before any part of the dispatch reads
@@ -846,19 +857,19 @@ pub fn evaluate_in(
 /// other word that names a runnable root script `docs/boxes/scripts/<word>.py` becomes a root verb
 /// with no key through [`as_root_verb`], which needs no ledger. A live box key wins over a root
 /// script of its name. A call whose root does not resolve stays as typed, and the path it takes
-/// reports why.
-fn moved(args: BoxArgs, cwd: &Path) -> BoxArgs {
+/// reports why. The second value is the line that says what a natural verb was read as.
+fn moved(args: BoxArgs, cwd: &Path) -> (BoxArgs, Option<String>) {
     let args = lift_project(args, cwd);
     let Ok(root) = project_root(&args, cwd) else {
-        return args;
+        return (args, None);
     };
     let args = roles::apply(args, &root);
     let args = root::root_form(args);
     if args.root_form {
-        return args;
+        return (args, None);
     }
-    let args = natural::apply(args, &root);
-    as_root_verb(&args, &root).unwrap_or(args)
+    let (args, read_as) = natural::apply(args, &root);
+    (as_root_verb(&args, &root).unwrap_or(args), read_as)
 }
 
 /// `--project <dir>` or `--project=<dir>` among the arguments after the key, where `<dir>` is a
@@ -1402,7 +1413,7 @@ pub async fn run(args: BoxArgs) -> Result<()> {
 
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let typed_runs_on_it = runs_on_the_old_layout(&args);
-    let args = moved(args, &cwd);
+    let (args, read_as) = moved(args, &cwd);
     if let Some(out) = old_layout_refusal(&args, &cwd, typed_runs_on_it) {
         let mut stdout = std::io::stdout();
         let _ = stdout.write_all(out.stdout.as_bytes());
@@ -1446,6 +1457,7 @@ pub async fn run(args: BoxArgs) -> Result<()> {
             &session,
         )
     };
+    done.outcome = with_reading(done.outcome, read_as, wants_json(&args));
     pending::attach(&args, &mut done.outcome, &sweep_lines);
     pending::attach_lines(&args, &mut done.outcome, "skeleton", &skeleton_lines);
     record_box_run(
@@ -3283,7 +3295,7 @@ mod tests {
             "---\ntitle: Bugs\nlifetime: ledger\ntype: bug\n---\n",
         );
         r.write("docs/boxes/bugs/bugs/scripts/fix.py", "\"\"\"Mine.\"\"\"\n");
-        let out = moved(args_of(Some("bugs"), Some("fix"), &["x"], false), r.path());
+        let (out, _) = moved(args_of(Some("bugs"), Some("fix"), &["x"], false), r.path());
         assert_eq!(out.verb.as_deref(), Some("close"), "{out:?}");
         assert_eq!(out.args, ["x", "fixed"], "{out:?}");
     }

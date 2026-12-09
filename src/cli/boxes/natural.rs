@@ -3,68 +3,91 @@
 //!
 //! The types a collection names map each natural verb to a target status. [`apply`] rewrites such
 //! a call once, before the dispatch reads it, as [`super::roles::apply`] does: a terminal target is
-//! `close <entry> <status>`, any other `edit <entry> --status <status>`. The rewritten call is
-//! checked as that core verb checks it and by nothing else, so a status the type of the entry's
-//! kind does not hold, or one that needs a `revisit_by`, is refused there.
+//! `close <entry> <status>`, any other `edit <entry> --status <status>`, and the answer says which
+//! one it was read as. The rewritten call is checked as that core verb checks it and by nothing
+//! else, so a status the type of the entry's kind does not hold, or one that needs a `revisit_by`,
+//! is refused there. A natural verb that names no entry is not rewritten: its refusal and its help
+//! show [`usage`].
 
 use std::path::Path;
 
 use super::names::{self, Aim};
+use super::read::clipped;
 use super::write::is_json_arg;
 use super::{core, BoxArgs};
-use crate::librarian::lifecycle::collection::load_collection;
+use crate::librarian::lifecycle::collection::resolve;
 use crate::librarian::lifecycle::schema::StatusClass;
 
-/// `args` with a natural verb of its collection replaced by the core verb. A call is returned as it
-/// came when it is the key-less form, its verb is a core verb, its key is not one collection, that
-/// collection's types do not have the verb, or no entry is where the entry belongs: the first
-/// argument, `--json` aside. A flag or a JSON object in that place is no entry, and a status put
-/// after it would be read as the flag's value or as the entry.
-pub(super) fn apply(mut args: BoxArgs, root: &Path) -> BoxArgs {
+/// `args` with a natural verb of its collection replaced by the core verb, and the line that says
+/// what it was read as. A call is returned as it came, with no line, when it is the key-less form,
+/// its verb is a core verb, its key is not one collection, that collection's types do not have the
+/// verb, or no entry is where the entry belongs: the first argument, `--json` aside. A flag or a
+/// JSON object in that place is no entry, and a status put after it would be read as the flag's
+/// value or as the entry.
+pub(super) fn apply(mut args: BoxArgs, root: &Path) -> (BoxArgs, Option<String>) {
     if args.root_form {
-        return args;
+        return (args, None);
     }
     let (Some(key), Some(verb)) = (args.key.as_deref(), args.verb.as_deref()) else {
-        return args;
+        return (args, None);
     };
     if core::is_core(verb) {
-        return args;
+        return (args, None);
     }
     let entry = args.args.iter().position(|a| a != "--json");
     let Some(at) =
         entry.filter(|&at| !args.args[at].starts_with('-') && !is_json_arg(&args.args[at]))
     else {
-        return args;
+        return (args, None);
     };
     let Some((status, class)) = target(root, key, verb) else {
-        return args;
+        return (args, None);
     };
-    let (verb, added) = if class == StatusClass::Terminal {
-        ("close", vec![status])
-    } else {
-        ("edit", vec!["--status".to_string(), status])
-    };
-    args.verb = Some(verb.to_string());
+    let (core_verb, added) = core_call(&status, class);
+    let mut named = clipped(&args.args[at]);
+    if named.contains(char::is_whitespace) {
+        named = format!("{named:?}");
+    }
+    let read_as = format!("read `{verb}` as `{core_verb} {named} {}`", added.join(" "));
+    args.verb = Some(core_verb.to_string());
     args.args.splice(at + 1..at + 1, added);
-    args
+    (args, Some(read_as))
+}
+
+/// The core verb that moves an entry to `status`, and the arguments it takes after the entry.
+fn core_call(status: &str, class: StatusClass) -> (&'static str, Vec<String>) {
+    if class == StatusClass::Terminal {
+        ("close", vec![status.to_string()])
+    } else {
+        ("edit", vec!["--status".to_string(), status.to_string()])
+    }
+}
+
+/// How the natural verb `verb` of the collection `address` is called, and the core call it is read
+/// as: what a call that named no entry is refused with, and what its help answers. A status that
+/// needs a `revisit_by` shows how to give it.
+pub(super) fn usage(address: &str, verb: &str, status: &str, class: StatusClass) -> String {
+    let rest = if class.needs_revisit() {
+        r#"'{"fields":{"revisit_by":"YYYY-MM-DD"}}'"#
+    } else {
+        "…"
+    };
+    let (core_verb, added) = core_call(status, class);
+    format!(
+        "codescout box {address} {verb} <entry> {rest} (read as `{core_verb} <entry> {}`)",
+        added.join(" ")
+    )
 }
 
 /// The status the natural verb `verb` moves an entry to in the collection `key` names, with the
-/// class of that status. `None` when `key` is not one collection that loads, or its types do not
-/// have the verb.
+/// class of that status. `None` when `key` is not one collection, or its types do not have the
+/// verb. Only the readme is read.
 fn target(root: &Path, key: &str, verb: &str) -> Option<(String, StatusClass)> {
     let Aim::Collection(collection) = names::aim(root, key) else {
         return None;
     };
-    let loaded = load_collection(root, &collection).ok()?;
-    let node = loaded
-        .tree
-        .collections
-        .iter()
-        .find(|c| c.dir == loaded.dir)?;
-    let status = node.schema.verbs.get(verb)?;
-    let class = *node.schema.statuses.get(status)?;
-    Some((status.clone(), class))
+    let address = resolve(root, &collection).ok()?;
+    names::natural_verbs(root, &address).remove(verb)
 }
 
 #[cfg(test)]
@@ -112,7 +135,7 @@ mod tests {
     #[test]
     fn fix_on_a_bug_ledger_becomes_close_fixed() {
         let r = repo_with("bugs/bugs", BUGS);
-        let out = apply(
+        let (out, _) = apply(
             call(
                 "bugs/bugs",
                 "fix",
@@ -128,7 +151,7 @@ mod tests {
     #[test]
     fn take_becomes_edit_status_because_taken_is_not_terminal() {
         let r = repo_with("bugs/bugs", BUGS);
-        let out = apply(call("bugs/bugs", "take", &["2026-12-08-x"]), r.path());
+        let (out, _) = apply(call("bugs/bugs", "take", &["2026-12-08-x"]), r.path());
         assert_eq!(out.verb.as_deref(), Some("edit"));
         assert_eq!(out.args, ["2026-12-08-x", "--status", "taken"]);
     }
@@ -137,7 +160,7 @@ mod tests {
     fn a_status_that_needs_a_date_is_an_edit_that_keeps_the_json() {
         let r = repo_with("work/tasks", "title: Tasks\nlifetime: ledger\ntype: task\n");
         let json = r#"{"fields":{"revisit_by":"2099-01-01"}}"#;
-        let out = apply(call("work/tasks", "block", &["x", json]), r.path());
+        let (out, _) = apply(call("work/tasks", "block", &["x", json]), r.path());
         assert_eq!(out.verb.as_deref(), Some("edit"));
         assert_eq!(out.args, ["x", "--status", "blocked", json]);
     }
@@ -146,7 +169,7 @@ mod tests {
     #[test]
     fn json_before_the_entry_stays_before_it() {
         let r = repo_with("bugs/bugs", BUGS);
-        let out = apply(call("bugs/bugs", "fix", &["--json", "x"]), r.path());
+        let (out, _) = apply(call("bugs/bugs", "fix", &["--json", "x"]), r.path());
         assert_eq!(out.verb.as_deref(), Some("close"));
         assert_eq!(out.args, ["--json", "x", "fixed"]);
     }
@@ -162,7 +185,7 @@ mod tests {
             &["--json"],
         ] {
             let typed = call("bugs/bugs", "take", rest);
-            assert_eq!(apply(typed.clone(), r.path()), typed);
+            assert_eq!(apply(typed.clone(), r.path()), (typed, None));
         }
     }
 
@@ -170,21 +193,21 @@ mod tests {
     fn a_legacy_collection_is_never_rewritten() {
         let r = repo_with("bugs/bugs", LEGACY_BUGS_README);
         let typed = call("bugs/bugs", "fix", &["2026-12-08-x"]);
-        assert_eq!(apply(typed.clone(), r.path()), typed);
+        assert_eq!(apply(typed.clone(), r.path()), (typed, None));
     }
 
     #[test]
     fn a_verb_with_no_entry_is_left_for_the_refusal() {
         let r = repo_with("bugs/bugs", BUGS);
         let typed = call("bugs/bugs", "fix", &[]);
-        assert_eq!(apply(typed.clone(), r.path()), typed);
+        assert_eq!(apply(typed.clone(), r.path()), (typed, None));
     }
 
     #[test]
     fn a_verb_the_types_do_not_have_is_left_alone() {
         let r = repo_with("bugs/bugs", BUGS);
         let typed = call("bugs/bugs", "block", &["x"]);
-        assert_eq!(apply(typed.clone(), r.path()), typed);
+        assert_eq!(apply(typed.clone(), r.path()), (typed, None));
     }
 
     // mutation: `apply` does not ask for `root_form`.
@@ -193,14 +216,14 @@ mod tests {
         let r = repo_with("bugs/bugs", BUGS);
         let mut typed = call("bugs/bugs", "fix", &["x"]);
         typed.root_form = true;
-        assert_eq!(apply(typed.clone(), r.path()), typed);
+        assert_eq!(apply(typed.clone(), r.path()), (typed, None));
     }
 
     // mutation: the key is loaded as typed, so a box key of one collection is not found.
     #[test]
     fn a_box_of_one_collection_has_its_verbs_and_a_box_of_several_does_not() {
         let r = repo_with("quality/issues", BUGS);
-        let out = apply(call("quality", "fix", &["x"]), r.path());
+        let (out, _) = apply(call("quality", "fix", &["x"]), r.path());
         assert_eq!(out.verb.as_deref(), Some("close"));
         assert_eq!(out.key.as_deref(), Some("quality"));
 
@@ -210,7 +233,7 @@ mod tests {
             "title: Tasks\nlifetime: ledger\ntype: task\n",
         );
         let typed = call("quality", "fix", &["x"]);
-        assert_eq!(apply(typed.clone(), r.path()), typed);
+        assert_eq!(apply(typed.clone(), r.path()), (typed, None));
     }
 
     /// A rewritten call is refused only by the statuses of the entry's type. So a verb is refused on
@@ -232,5 +255,49 @@ mod tests {
                 }
             }
         }
+    }
+
+    // mutation: the note names `<entry>` instead of the entry, or the wrong core verb.
+    #[test]
+    fn a_rewrite_says_what_the_verb_was_read_as() {
+        let r = repo_with("bugs/bugs", BUGS);
+        for (verb, rest, said) in [
+            (
+                "fix",
+                &["2026-12-08-x"][..],
+                "read `fix` as `close 2026-12-08-x fixed`",
+            ),
+            (
+                "take",
+                &["--json", "x"],
+                "read `take` as `edit x --status taken`",
+            ),
+            (
+                "fix",
+                &["two words"],
+                "read `fix` as `close \"two words\" fixed`",
+            ),
+        ] {
+            let (_, note) = apply(call("bugs/bugs", verb, rest), r.path());
+            assert_eq!(note.as_deref(), Some(said));
+        }
+    }
+
+    // mutation: the schema is read through the loader that refuses an unreadable entry file.
+    #[test]
+    fn an_unreadable_entry_file_does_not_take_the_verbs_away() {
+        let r = repo_with("bugs/bugs", BUGS);
+        std::fs::write(
+            r.path().join("docs/boxes/bugs/bugs/2026-12-08-broken.md"),
+            [0xff, 0xfe, 0x00, 0xff],
+        )
+        .unwrap();
+        assert!(
+            crate::librarian::lifecycle::collection::load_collection(r.path(), "bugs/bugs")
+                .is_err(),
+            "the fixture's entry file is unreadable"
+        );
+        let (out, _) = apply(call("bugs/bugs", "fix", &["x"]), r.path());
+        assert_eq!(out.verb.as_deref(), Some("close"));
     }
 }

@@ -184,12 +184,33 @@ fn memory_lines(key: &str, memories: &[(String, String)]) -> String {
     text
 }
 
-/// One declared field as the open view prints it: `name`, then `*` when an entry must set it, `[]`
-/// for a list, and `(a|b|c)` for the values of an enum.
+/// Each required field that only some of the entry kinds must set, with those kinds in the order of
+/// `entry_kinds`. Empty when every required field binds every kind.
+fn required_only_for(schema: &CollectionSchema) -> BTreeMap<&str, Vec<&str>> {
+    schema
+        .required_fields
+        .iter()
+        .filter_map(|field| {
+            let kinds: Vec<&str> = schema
+                .entry_kinds
+                .iter()
+                .filter(|kind| schema.required_for(kind).contains(field))
+                .map(String::as_str)
+                .collect();
+            (kinds.len() < schema.entry_kinds.len()).then_some((field.as_str(), kinds))
+        })
+        .collect()
+}
+
+/// One declared field as the open view prints it: `name`, then `*` when an entry must set it (with
+/// ` for a|b` when only those kinds must), `[]` for a list, and `(a|b|c)` for the values of an enum.
 fn field_signature(schema: &CollectionSchema, name: &str, ty: &FieldType) -> String {
     let mut out = name.to_string();
     if schema.required_fields.contains(name) {
         out.push('*');
+        if let Some(kinds) = required_only_for(schema).get(name) {
+            let _ = write!(out, " for {}", kinds.join("|"));
+        }
     }
     match ty {
         FieldType::List => out.push_str("[]"),
@@ -201,9 +222,9 @@ fn field_signature(schema: &CollectionSchema, name: &str, ty: &FieldType) -> Str
     out
 }
 
-/// Open the box of the collection `key`: what the box declares (its title, kinds, fields and
-/// statuses), its own verbs (its `check.py` among them, marked as running after the core `check`)
-/// and the scripts a core verb shadows (for a box of one collection, the verbs of the whole box and
+/// Open the box of the collection `key`: what the box declares (its title, kinds, types and their
+/// verbs, fields and statuses), its own verbs (its `check.py` among them, marked as running after the
+/// core `check`) and the scripts a core or natural verb shadows (for a box of one collection, the verbs of the whole box and
 /// its shadowed scripts too), the hot view as `codescout
 /// hot-view` prints it, then the readme body. An error is a `NOT SHOWN` reason. The line or card of
 /// the core that comes first is the caller's. A readme that this session printed already is not
@@ -321,6 +342,14 @@ pub fn open_box(
         if let Some(write) = schema.write_contract() {
             value["schema"]["write"] = json!(write);
         }
+        if !schema.types.is_empty() {
+            value["types"] = json!(schema.types);
+            value["type_verbs"] = json!(schema.verbs);
+        }
+        let partly = required_only_for(schema);
+        if !partly.is_empty() {
+            value["schema"]["required_only_for"] = json!(partly);
+        }
         if let Some(name) = &schema.template_name {
             value["schema"]["template"] = json!(name);
         }
@@ -349,6 +378,20 @@ pub fn open_box(
         }
         if !schema.entry_kinds.is_empty() {
             let _ = writeln!(text, "kinds: {}", schema.entry_kinds.join(", "));
+        }
+        if !schema.types.is_empty() {
+            let label = if schema.types.len() == 1 {
+                "type"
+            } else {
+                "types"
+            };
+            let verbs: Vec<&str> = schema.verbs.keys().map(String::as_str).collect();
+            let _ = writeln!(
+                text,
+                "{label}: {} (verbs: {})",
+                schema.types.join(", "),
+                verbs.join(", ")
+            );
         }
         if !field_signatures.is_empty() {
             let _ = writeln!(text, "fields: {}", field_signatures.join(", "));
@@ -3186,5 +3229,134 @@ mod tests {
         }
         // A text that fits is left alone.
         assert_eq!(fit_to_cap("short\n".to_string(), 1_000), "short\n");
+    }
+
+    // ---- the card of a typed collection ----
+
+    const BUGS: &str = "title: Bugs\nlifetime: ledger\ntype: bug\n";
+    const MIXED: &str = "title: Mixed\nlifetime: ledger\ntypes: [bug, task]\n";
+    const LEGACY_BUGS_README: &str = "title: Bugs\nlifetime: ledger\nentry_kinds: [bug]\nfields:\n  severity: {type: enum, values: [high, med, low], required: true}\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n";
+
+    /// A temp directory with the collection `bugs/bugs` whose readme has the frontmatter `front`.
+    fn carded(front: &str) -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        assert!(git_command(d.path(), &["init", "-q"])
+            .status()
+            .unwrap()
+            .success());
+        for (rel, text) in [
+            (
+                "docs/boxes/bugs/readme.md",
+                "---\nkind: box\ntitle: bugs\n---\n".to_string(),
+            ),
+            (
+                "docs/boxes/bugs/bugs/readme.md",
+                format!("---\n{front}---\n"),
+            ),
+        ] {
+            let path = d.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        d
+    }
+
+    fn card_of(d: &tempfile::TempDir, json: bool) -> String {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
+        let out = open_box(d.path(), "bugs/bugs", today, json, &Session::none(), false).unwrap();
+        assert_eq!(out.code, 0, "{out:?}");
+        out.stdout
+    }
+
+    fn open_card(front: &str) -> String {
+        card_of(&carded(front), false)
+    }
+
+    fn card_json(front: &str) -> Value {
+        serde_json::from_str(&card_of(&carded(front), true)).unwrap()
+    }
+
+    #[test]
+    fn the_card_of_a_typed_collection_names_its_type_and_verbs() {
+        let out = open_card(BUGS);
+        assert!(
+            out.contains("kinds: bug, friction\ntype: bug (verbs: fix, mitigate, take, wontfix)\n"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn the_card_of_two_types_names_both_and_their_verbs_once() {
+        let out = open_card("title: Work\nlifetime: ledger\ntypes: [task, decision]\n");
+        assert!(
+            out.contains(
+                "\ntypes: task, decision (verbs: accept, adopt, block, done, drop, take)\n"
+            ),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn the_card_of_a_legacy_collection_has_no_type_line() {
+        let out = open_card(LEGACY_BUGS_README);
+        assert!(
+            !out.contains("\ntype: ") && !out.contains("\ntypes: "),
+            "{out}"
+        );
+        assert!(out.contains("fields: severity* (high|med|low)\n"), "{out}");
+        let v = card_json(LEGACY_BUGS_README);
+        for key in ["types", "type_verbs"] {
+            assert!(v.get(key).is_none(), "{key}: {v}");
+        }
+        assert!(v["schema"].get("required_only_for").is_none(), "{v}");
+    }
+
+    #[test]
+    fn the_json_card_of_a_typed_collection_carries_types_and_type_verbs() {
+        let v = card_json(BUGS);
+        assert_eq!(v["types"], json!(["bug"]), "{v}");
+        assert_eq!(
+            v["type_verbs"],
+            json!({"fix": "fixed", "mitigate": "mitigated", "take": "taken", "wontfix": "wontfix"}),
+            "{v}"
+        );
+    }
+
+    // mutation: every required field of a mixed ledger is marked for the whole collection.
+    #[test]
+    fn a_field_only_some_kinds_require_is_marked_with_those_kinds() {
+        let out = open_card(MIXED);
+        assert!(
+            out.contains("severity* for bug|friction (high|med|low)"),
+            "{out}"
+        );
+        let v = card_json(MIXED);
+        assert_eq!(v["schema"]["required_fields"], json!(["severity"]), "{v}");
+        assert_eq!(
+            v["schema"]["required_only_for"],
+            json!({"severity": ["bug", "friction"]}),
+            "{v}"
+        );
+        // One type: every kind requires it, so the card names no kind.
+        let out = open_card(BUGS);
+        assert!(out.contains("severity* (high|med|low)"), "{out}");
+        assert!(card_json(BUGS)["schema"].get("required_only_for").is_none());
+    }
+
+    // mutation: the natural verbs of the types shadow no script.
+    #[test]
+    fn a_script_with_a_natural_verb_name_is_listed_as_shadowed() {
+        for (front, shadows) in [(BUGS, true), (LEGACY_BUGS_README, false)] {
+            let d = carded(front);
+            let scripts = d.path().join("docs/boxes/bugs/bugs/scripts");
+            std::fs::create_dir_all(&scripts).unwrap();
+            std::fs::write(scripts.join("fix.py"), "\"\"\"Fix it.\"\"\"\n").unwrap();
+            std::fs::write(scripts.join("note.py"), "\"\"\"Note.\"\"\"\n").unwrap();
+            let out = card_of(&d, false);
+            let line = "shadowed scripts, never run: docs/boxes/bugs/bugs/scripts/fix.py\n";
+            assert_eq!(out.contains(line), shadows, "{out}");
+            assert_eq!(out.contains("- fix: Fix it.\n"), !shadows, "{out}");
+            assert!(out.contains("- note: Note.\n"), "{out}");
+        }
     }
 }

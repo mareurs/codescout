@@ -33,11 +33,13 @@ use anyhow::{Context, Result};
 
 use super::commit::{created_paths, refusal, CommitOutcome};
 use super::names::{
-    box_script, box_state_dir, box_verbs, plain_name, script, state_dir, target_name, verbs,
+    box_script, box_state_dir, box_verbs, natural_verbs, plain_name, script, state_dir,
+    target_name, verbs,
 };
 use super::record::{
     record_or_commit, say_not_recorded, Landing, Lock, Recorder, Step, Writes, PENDING,
 };
+use super::{core, natural};
 use crate::cli::py::signals::Watch;
 use crate::cli::tee::{reason_of, Sink, Tee};
 use crate::librarian::identity::key::Key;
@@ -170,17 +172,27 @@ pub fn run_verb_with(
     // `check.py` runs here too, so the script is looked up among the scripts that can run: `script`
     // leaves out `find`, `help`, `list` and `show`, and finds `check.py`. A refusal names the own verbs.
     let Some(found) = script(root, Some(address), verb) else {
-        let list = verbs(root, Some(address));
-        let have = if list.is_empty() {
-            "none".to_string()
-        } else {
-            list.iter()
-                .map(|v| v.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
+        let mut typed = natural_verbs(root, address);
+        // `natural::apply` rewrites a natural verb that names its entry, so this one names none.
+        if let Some((status, class)) = typed.remove(verb) {
+            return Err(refuse(format!(
+                "`{verb}` takes the entry first: {}",
+                natural::usage(&address.to_string(), verb, &status, class)
+            )));
+        }
+        let listed = |names: Vec<String>| {
+            if names.is_empty() {
+                "none".to_string()
+            } else {
+                names.join(", ")
+            }
         };
+        let own = verbs(root, Some(address));
         return Err(refuse(format!(
-            "box {address} has no verb {verb:?}; its verbs: {have}"
+            "box {address} has no verb {verb:?}; its verbs: {}; verbs of its type: {}; core verbs: {}",
+            listed(own.into_iter().map(|v| v.name).collect()),
+            listed(typed.into_keys().collect()),
+            listed(core::CORE.iter().map(|v| v.name.to_string()).collect()),
         )));
     };
 
@@ -778,12 +790,80 @@ mod tests {
         let reason = not_done(run_verb(&exe, r.path(), "l", "nope", &[]));
         assert!(reason.contains("\"nope\""), "{reason}");
         // The own verbs: `check.py` runs under the core `check`, so it is no verb of its own.
-        assert!(reason.ends_with("its verbs: file"), "{reason}");
+        assert!(
+            reason.contains("its verbs: file; verbs of its type: none; core verbs: add"),
+            "{reason}"
+        );
         assert!(
             !r.path().join(".codescout/box/state").exists(),
             "nothing ran"
         );
         assert!(!r.path().join("stub.sh.record").exists(), "nothing ran");
+    }
+
+    /// A repository with the typed bug ledger `bugs/bugs` and one script per name of `scripts`.
+    fn typed_repo(readme: &str, scripts: &[&str]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let mut files = vec![(
+            "docs/boxes/bugs/bugs/readme.md".to_string(),
+            format!("---\n{readme}---\n"),
+        )];
+        for name in scripts {
+            files.push((
+                format!("docs/boxes/bugs/bugs/scripts/{name}.py"),
+                "\"\"\"Do.\"\"\"\n".to_string(),
+            ));
+        }
+        for (rel, text) in files {
+            let p = dir.path().join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        dir
+    }
+
+    fn typed_bugs_repo() -> tempfile::TempDir {
+        typed_repo("title: Bugs\nlifetime: ledger\ntype: bug\n", &[])
+    }
+
+    #[test]
+    fn an_unknown_verb_is_refused_with_type_and_core_verbs() {
+        let r = typed_bugs_repo();
+        let exe = stub(r.path(), 0);
+        let reason = not_done(run_verb(&exe, r.path(), "bugs/bugs", "lessons", &[]));
+        assert_eq!(
+            reason,
+            "box bugs/bugs has no verb \"lessons\"; its verbs: none; verbs of its type: fix, \
+             mitigate, take, wontfix; core verbs: add, check, close, decisions, edit, end, find, \
+             help, list, now, promote, reaffirm, show, supersede, timeline"
+        );
+    }
+
+    // mutation: a natural verb with no entry falls to the unknown-verb refusal, or its script runs.
+    #[test]
+    fn a_natural_verb_with_no_entry_is_refused_with_its_usage() {
+        let r = typed_repo("title: Bugs\nlifetime: ledger\ntype: bug\n", &["fix"]);
+        let exe = stub(r.path(), 0);
+        let reason = not_done(run_verb(&exe, r.path(), "bugs", "fix", &[]));
+        assert_eq!(
+            reason,
+            "`fix` takes the entry first: codescout box bugs/bugs fix <entry> … (read as \
+             `close <entry> fixed`)"
+        );
+        assert!(!r.path().join("stub.sh.record").exists(), "nothing ran");
+    }
+
+    // mutation: the usage of a verb that sets a blocked status leaves out its date.
+    #[test]
+    fn the_usage_of_a_verb_that_needs_a_date_shows_how_to_give_it() {
+        let r = typed_repo("title: T\nlifetime: ledger\ntype: task\n", &[]);
+        let exe = stub(r.path(), 0);
+        let reason = not_done(run_verb(&exe, r.path(), "bugs/bugs", "block", &[]));
+        assert_eq!(
+            reason,
+            "`block` takes the entry first: codescout box bugs/bugs block <entry> \
+             '{\"fields\":{\"revisit_by\":\"YYYY-MM-DD\"}}' (read as `edit <entry> --status blocked`)"
+        );
     }
 
     #[test]

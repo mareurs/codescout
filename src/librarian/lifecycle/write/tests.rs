@@ -1450,11 +1450,8 @@ fn every_problem_text_names_its_remedy() {
         let parts: Vec<&str> = text.split("; ").collect();
         assert_eq!(parts.len(), 2, "{text}");
         assert!(parts.iter().all(|p| !p.trim().is_empty()), "{text}");
-        // The remedy of a status of another type is the list to choose from.
-        let lists = matches!(problem, WriteProblem::StatusNotOfKind { .. })
-            && parts[1].starts_with("its statuses: ");
         assert!(
-            lists || OPENERS.iter().any(|o| parts[1].starts_with(o)),
+            OPENERS.iter().any(|o| parts[1].starts_with(o)),
             "the remedy of {text:?} must start with one of {OPENERS:?}"
         );
     }
@@ -2400,7 +2397,7 @@ fn a_status_of_another_type_is_refused_in_a_mixed_ledger() {
 fn the_refusal_of_a_status_of_another_type_lists_the_statuses_of_the_kind() {
     assert_eq!(
         task_refuses_fixed().to_string(),
-        "status \"fixed\" is not a status of kind \"task\"; its statuses: blocked, done, dropped, open, superseded, taken"
+        "status \"fixed\" is not a status of kind \"task\"; use one of its statuses: blocked, done, dropped, open, superseded, taken"
     );
 }
 

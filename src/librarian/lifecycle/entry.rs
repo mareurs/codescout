@@ -285,7 +285,7 @@ pub enum EntryProblem {
     #[error("status {0:?} is not declared in the collection readme")]
     StatusUndeclared(String),
     /// The readme declares the status, but not for the type that holds the entry's kind.
-    #[error("status {status:?} is not a status of kind {kind:?}; its statuses: {}", allowed.join(", "))]
+    #[error("status {status:?} is not a status of kind {kind:?}; use one of its statuses: {}", allowed.join(", "))]
     StatusNotOfKind {
         status: String,
         kind: String,

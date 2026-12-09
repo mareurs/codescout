@@ -64,8 +64,8 @@ pub(super) fn without_json(args: &[String], json: bool) -> (Vec<String>, bool) {
 }
 
 /// `out` with what the call understood differently from how it was written: one `note: …` line
-/// each after the answer, or `notes` in the object of `--json`. A call with no note is `out` as it
-/// is. The decision "a box verb does what the agent meant" (adr box) is why a note is not a refusal.
+/// each after the answer, or `notes` in the object of `--json`, after the notes it already has. A
+/// call with no note is `out` as it is. The decision "a box verb does what the agent meant" (adr box) is why a note is not a refusal.
 pub(super) fn with_notes(mut out: Outcome, notes: &[String], json: bool) -> Outcome {
     if notes.is_empty() {
         return out;
@@ -74,7 +74,10 @@ pub(super) fn with_notes(mut out: Outcome, notes: &[String], json: bool) -> Outc
         if let Ok(serde_json::Value::Object(mut object)) =
             serde_json::from_str::<serde_json::Value>(out.stdout.trim())
         {
-            object.insert("notes".to_string(), json!(notes));
+            match object.entry("notes").or_insert_with(|| json!([])) {
+                serde_json::Value::Array(all) => all.extend(notes.iter().map(|n| json!(n))),
+                other => *other = json!(notes),
+            }
             out.stdout = format!("{}\n", serde_json::Value::Object(object));
             return out;
         }
@@ -5550,5 +5553,21 @@ mod tests {
             notes.iter().any(|n| n.contains("ignored --status=open")),
             "{notes:?}"
         );
+    }
+
+    // mutation: a second note replaces the `notes` the answer already has.
+    #[test]
+    fn notes_of_one_call_add_up_in_json() {
+        let first = with_notes(
+            Outcome {
+                code: 0,
+                stdout: "{\"done\":true}\n".to_string(),
+            },
+            &["one".to_string()],
+            true,
+        );
+        let both = with_notes(first, &["two".to_string()], true);
+        let value: serde_json::Value = serde_json::from_str(&both.stdout).unwrap();
+        assert_eq!(value["notes"], json!(["one", "two"]), "{value}");
     }
 }

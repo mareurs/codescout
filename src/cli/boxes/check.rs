@@ -63,7 +63,8 @@ pub struct Findings {
     pub problems: Vec<String>,
     /// `<entry path>: <complaint>` for each entry (archived ones included) whose log ends at another status.
     pub log_disagreements: Vec<String>,
-    /// The repo-relative scripts of the collection that never run because a core verb has their name.
+    /// The repo-relative scripts of the collection that never run because a core verb, or a natural
+    /// verb of its types, has their name.
     pub shadowed: Vec<String>,
     /// The repo-relative scripts of the whole box (`docs/boxes/<box>/scripts/`) that never run
     /// because a core verb has their name, `check.py` included.
@@ -579,9 +580,13 @@ fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
         .shadowed
         .iter()
         .map(|file| {
-            format!(
-                "{file}: a script with the name of a core verb is never run; give it another name"
-            )
+            let name = file.rsplit('/').next().and_then(|n| n.strip_suffix(".py"));
+            let whose = if name.is_some_and(super::core::is_core) {
+                "a core verb"
+            } else {
+                "a verb of the box's type"
+            };
+            format!("{file}: a script with the name of {whose} is never run; give it another name")
         })
         .collect();
     let box_shadowed: Vec<String> = f
@@ -2348,6 +2353,24 @@ mod tests {
         let f = findings(r.0.path(), "l").unwrap();
         assert!(f.shadowed.is_empty(), "{f:?}");
         assert!(f.is_empty(), "{f:?}");
+    }
+
+    // mutation: every shadowed script is said to have the name of a core verb.
+    #[test]
+    fn a_script_with_a_natural_verb_name_is_a_finding_that_names_the_type() {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/l/l/readme.md",
+            "---\ntitle: L\nlifetime: ledger\ntype: bug\n---\n",
+        );
+        r.write("docs/boxes/l/l/scripts/fix.py", "\"\"\"Shadow.\"\"\"\n");
+        let text = render_text(&findings(r.0.path(), "l").unwrap(), None);
+        assert!(
+            text.contains(
+                "- docs/boxes/l/l/scripts/fix.py: a script with the name of a verb of the box's type is never run; give it another name\n"
+            ),
+            "{text}"
+        );
     }
 
     /// An entry file of the box `l` whose bytes are not UTF-8.

@@ -196,6 +196,23 @@ fn load_collection_in(
     read_collection_dir(root, &address.dir(), mode)
 }
 
+/// The schema the readme of the collection `address` declares, read from that one file: no entry
+/// file is opened, so one that cannot be read changes nothing. `None` when the folder holds no
+/// readme that can be read, or the readme gives no schema.
+pub fn readme_schema(root: &Path, address: &Address) -> Option<CollectionSchema> {
+    let dir = root.join(address.dir());
+    // The first in name order, as the tree takes it when a folder holds two.
+    let name = std::fs::read_dir(&dir)
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| !t.is_dir()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|name| is_folder_index(name))
+        .min()?;
+    let text = read_door::for_project(root).text(&dir.join(name)).ok()?;
+    parse_schema(&frontmatter::parse(&text).ok()?.0?).ok()
+}
+
 /// `OldLayout` while the checkout has `docs/trackers/<lifecycle>/<key>/` collections: nothing is
 /// read in both layouts. `codescout box migrate` validates what it writes without these loaders,
 /// which refuse on exactly the checkout it works on.

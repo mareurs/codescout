@@ -164,14 +164,29 @@ fn verb_home<'a>(
         .collect();
     match has.as_slice() {
         [one] => Ok(one),
-        [] => Err(format!(
-            "no collection of box `{key}` has the verb `{verb}`; open one to see its verbs: {}",
-            collections
+        [] => {
+            // A natural verb is rewritten for a call that names one collection, so a box key of
+            // several names the collections whose types have it.
+            let typed: Vec<&Address> = collections
                 .iter()
-                .map(|a| format!("codescout box {a}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )),
+                .filter(|a| names::natural_verbs(root, a).contains_key(verb))
+                .collect();
+            if !typed.is_empty() {
+                return Err(name_one(
+                    &format!("box `{key}` holds several collections, and `{verb}` runs in one"),
+                    &typed,
+                    &format!("{verb} <entry>"),
+                ));
+            }
+            Err(format!(
+                "no collection of box `{key}` has the verb `{verb}`; open one to see its verbs: {}",
+                collections
+                    .iter()
+                    .map(|a| format!("codescout box {a}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+        }
         many => Err(name_one(
             &format!(
                 "{} collections of box `{key}` have the verb `{verb}`",

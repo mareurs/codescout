@@ -1294,7 +1294,10 @@ pub(crate) async fn box_set_with_tags(
                 .collect();
             return Err(refuse(
                 format!("`{status}` is not a status that box `{box_key}` declares"),
-                format!("the statuses `edit` can set: {}", open_words.join(", ")),
+                format!(
+                    "the statuses `edit` can set: {}",
+                    held_by_kind(&bx, &entry.kind, open_words).join(", ")
+                ),
             ));
         }
         if bx
@@ -1358,6 +1361,14 @@ pub(crate) async fn box_set_with_tags(
         answer["understood"] = updated["understood"].clone();
     }
     Ok(answer)
+}
+
+/// `words` cut to the statuses of the type that holds `kind`; all of them when no type holds it.
+fn held_by_kind<'a>(bx: &BoxInfo, kind: &str, words: Vec<&'a str>) -> Vec<&'a str> {
+    match bx.schema.kind_statuses.get(kind) {
+        Some(held) => words.into_iter().filter(|w| held.contains(*w)).collect(),
+        None => words,
+    }
 }
 
 /// The entry's body with `old_string` replaced once. The section functions of [`super::text`] edit
@@ -1496,7 +1507,11 @@ pub(crate) async fn box_close_with(
         let hint = if terminal.is_empty() {
             format!("box `{box_key}` declares no terminal status, so it cannot close an entry")
         } else {
-            format!("close with a terminal status: {}", terminal.join(", "))
+            let offered = match find_entry(&bx, subject) {
+                Ok(entry) => held_by_kind(&bx, &entry.kind, terminal),
+                Err(_) => terminal,
+            };
+            format!("close with a terminal status: {}", offered.join(", "))
         };
         return Err(refuse(message, hint));
     }

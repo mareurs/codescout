@@ -10962,7 +10962,7 @@ fn root_check_without_a_ledger_still_names_an_old_folder() {
 fn a_refusal_of_a_verb_or_a_template_points_at_the_old_folder() {
     let fx = fixture();
     box_with_verb(&fx, "file", "print('RAN file')\n");
-    let no_verb = "NOT DONE — box l/l has no verb \"nope\"; its verbs: file\n";
+    let no_verb = "NOT DONE — box l/l has no verb \"nope\"; its verbs: file; verbs of its type: none; core verbs: add, check, close, decisions, edit, end, find, help, list, now, promote, reaffirm, show, supersede, timeline\n";
     let no_template =
         "NOT DONE — no template named \"nope\"; the templates are: constitution, issues, runtime, scratch, worklog\n";
     let verb = |fx: &Fixture| text(&boxed(fx, &["l", "nope"]).stdout);
@@ -14638,4 +14638,112 @@ fn a_kind_alias_starts_at_the_initial_status_of_its_type_in_a_mixed_ledger() {
     // `task` is the first type, whose initial status is `open`; `gotcha` is a kind of `law`.
     let key = file_item(&fx, "gotcha", "A trap", "Watch out.\n", &[]);
     assert!(has_status(&fx, &key, "new"), "{}", item_text(&fx, &key));
+}
+
+// mutation: the pre-check hints of `close` and `edit --status` list the statuses of every type.
+#[test]
+fn the_hints_of_close_and_edit_list_the_statuses_of_the_entrys_kind() {
+    let fx = typed_ledger(BUGS_AND_TASKS);
+    let task = file_item(&fx, "task", "A task", "Do it.\n", &[]);
+
+    for status in ["open", "bogus"] {
+        let stdout = refused_unchanged(&fx, &task, &["close", &task, status]);
+        assert!(
+            stdout.contains("close with a terminal status: done, dropped, superseded\n"),
+            "{status}: {stdout}"
+        );
+    }
+    let stdout = refused_unchanged(&fx, &task, &["edit", &task, "--status", "bogus"]);
+    assert!(
+        stdout.contains("the statuses `edit` can set: blocked, open, taken\n"),
+        "{stdout}"
+    );
+}
+
+// mutation: `run` drops the note of a natural verb, or `with_notes` replaces the notes of the call.
+#[test]
+fn a_natural_verb_says_what_it_was_read_as() {
+    let fx = typed_ledger(TYPED_BUGS);
+    let first = file_item(&fx, "bug", "First", "Broken.\n", &["--severity", "low"]);
+    let second = file_item(&fx, "bug", "Second", "Broken.\n", &["--severity", "low"]);
+
+    let stdout = done(&fx, &["take", &first]);
+    let note = format!("note: read `take` as `edit {first} --status taken`\n");
+    assert!(stdout.contains(&note), "{stdout}");
+
+    let stdout = done(&fx, &["fix", &second, "--json"]);
+    let value: serde_json::Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("one JSON object: {e}: {stdout}"));
+    let notes = value["notes"].as_array().unwrap();
+    let said = format!("read `fix` as `close {second} fixed`");
+    assert!(notes.iter().any(|n| n == said.as_str()), "{stdout}");
+
+    // The core verb says nothing about a reading.
+    let stdout = done(&fx, &["close", &first, "fixed"]);
+    assert!(!stdout.contains("read `"), "{stdout}");
+}
+
+// mutation: a natural verb that cannot be rewritten is answered as a verb the box does not have.
+#[test]
+fn a_natural_verb_without_its_entry_answers_with_its_usage() {
+    let fx = typed_ledger(TYPED_TASKS);
+    let key = file_item(&fx, "task", "A task", "Do it.\n", &[]);
+
+    for args in [&["done"][..], &["take", "--tag", "x", &key]] {
+        let stdout = refused_unchanged(&fx, &key, args);
+        assert!(!stdout.contains("has no verb"), "{args:?}: {stdout}");
+        let usage = format!("codescout box work/items {} <entry>", args[0]);
+        assert!(stdout.contains(&usage), "{args:?}: {stdout}");
+    }
+    for args in [&["done", "--help"][..], &["help", "done"]] {
+        let stdout = done(&fx, args);
+        assert!(
+            stdout.contains(
+                "codescout box work/items done <entry> … (read as `close <entry> done`)\n"
+            ),
+            "{args:?}: {stdout}"
+        );
+        assert!(!stdout.contains("no verb"), "{args:?}: {stdout}");
+    }
+}
+
+// mutation: a box of several collections says no collection has a verb that one's type has.
+#[test]
+fn a_box_of_several_collections_names_the_collection_whose_type_has_the_verb() {
+    let fx = typed_ledger(TYPED_BUGS);
+    collection_at(&fx, "work/todo", TYPED_TASKS);
+
+    let out = boxed(&fx, &["work", "fix", "x"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(
+        stdout.contains("name the collection: codescout box work/items fix"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("work/todo"), "{stdout}");
+}
+
+// Pins the required-field refusal of a core type: it names the field and its values.
+#[test]
+fn add_without_the_severity_a_bug_requires_names_it_and_its_values() {
+    let fx = typed_ledger(TYPED_BUGS);
+
+    let body = body_file(&fx, "Broken.\n");
+    let out = boxed(
+        &fx,
+        &[
+            "work/items",
+            "add",
+            "--title",
+            "No severity",
+            "--text",
+            "body",
+            &body,
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    for word in ["severity", "high", "med", "low"] {
+        assert!(stdout.contains(word), "{word}: {stdout}");
+    }
 }

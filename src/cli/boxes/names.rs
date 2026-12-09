@@ -8,7 +8,7 @@
 //! Its name is the file stem and its description is the
 //! first line of its module docstring, read as text: the binary never starts Python to list verbs.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::core;
@@ -16,7 +16,9 @@ use super::new::ROOT_LEDGER;
 use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::box_folder::{box_keys, collection_addresses};
+use crate::librarian::lifecycle::collection::readme_schema;
 use crate::librarian::lifecycle::layout::{BOXES_DIR, SCRIPTS_FOLDER};
+use crate::librarian::lifecycle::schema::StatusClass;
 
 /// The folder the box system keeps in a repository beside the box folders, repo-relative:
 /// templates and the state of the verbs. `STATE_DIR`, `TEMPLATES_DIR` and `BATCH_DIR` are this
@@ -169,13 +171,44 @@ fn scripts_in(dir: &Path) -> Vec<Verb> {
     out
 }
 
+/// The natural verbs of the types the readme of `address` names, each with the status it sets and
+/// the class of that status. Empty for a readme that names no type, or that cannot be read.
+pub fn natural_verbs(root: &Path, address: &Address) -> BTreeMap<String, (String, StatusClass)> {
+    let Some(schema) = readme_schema(root, address) else {
+        return BTreeMap::new();
+    };
+    schema
+        .verbs
+        .iter()
+        .filter_map(|(verb, status)| {
+            let class = *schema.statuses.get(status)?;
+            Some((verb.clone(), (status.clone(), class)))
+        })
+        .collect()
+}
+
+/// The natural verbs that keep a script of `address` from running. None for the root box and its
+/// ledger: their scripts are the root scripts, which `codescout box <name>` runs with no collection.
+fn shadowing_verbs(root: &Path, address: Option<&Address>) -> BTreeSet<String> {
+    match address {
+        Some(a) if !is_root_ledger(a) => natural_verbs(root, a).into_keys().collect(),
+        _ => BTreeSet::new(),
+    }
+}
+
 /// The own verbs of the collection `address` (`None`: the root box), sorted by name: its scripts
-/// without the ones named like a core verb, which the binary answers, and, for the root ledger,
-/// without the ones a box has as its name ([`a_box_has_the_name`]).
+/// without the ones named like a core verb, which the binary answers, or like a natural verb of its
+/// types ([`shadowing_verbs`]), and, for the root ledger, without the ones a box has as its name
+/// ([`a_box_has_the_name`]).
 pub fn verbs(root: &Path, address: Option<&Address>) -> Vec<Verb> {
+    let typed = shadowing_verbs(root, address);
     scripts(root, address)
         .into_iter()
-        .filter(|v| !core::is_core(&v.name) && !a_box_has_the_name(root, address, &v.name))
+        .filter(|v| {
+            !core::is_core(&v.name)
+                && !typed.contains(&v.name)
+                && !a_box_has_the_name(root, address, &v.name)
+        })
         .collect()
 }
 
@@ -208,12 +241,14 @@ pub fn names_a_box(root: &Path, name: &str) -> bool {
             .any(|a| a.box_key.as_str() == name || a.collection.as_str() == name)
 }
 
-/// The scripts of the collection `address` that never run because a core verb has their name, as
-/// repo-relative paths, sorted. `check.py` is not one of them: it runs after the core findings.
+/// The scripts of the collection `address` that never run because a core verb or a natural verb of
+/// its types has their name, as repo-relative paths, sorted. `check.py` is not one of them: it runs
+/// after the core findings.
 pub fn shadowed(root: &Path, address: &Address) -> Vec<String> {
+    let typed = shadowing_verbs(root, Some(address));
     scripts(root, Some(address))
         .into_iter()
-        .filter(|v| core::never_runs_a_script(&v.name))
+        .filter(|v| core::never_runs_a_script(&v.name) || typed.contains(&v.name))
         .map(|v| format!("{}/{}.py", scripts_rel(Some(address)), v.name))
         .collect()
 }
@@ -222,10 +257,14 @@ pub fn shadowed(root: &Path, address: &Address) -> Vec<String> {
 /// name that never runs a script ([`core::never_runs_a_script`]: every core verb but `check`:
 /// `add`, `close`, `decisions`, `edit`, `find`, `help`, `list`, `now`, `reaffirm`, `show`,
 /// `supersede`, `timeline`), even when the file exists. `check` finds `check.py` through it,
-/// because `check.py` runs after the core `check`. [`shadowed`] reads the files that never run. A
-/// root script that a box has as its name is no script of the root ledger ([`a_box_has_the_name`]).
+/// because `check.py` runs after the core `check`. `None` too for a natural verb of the types of
+/// `address` ([`shadowing_verbs`]). [`shadowed`] reads the files that never run. A root script that
+/// a box has as its name is no script of the root ledger ([`a_box_has_the_name`]).
 pub fn script(root: &Path, address: Option<&Address>, name: &str) -> Option<Verb> {
-    if core::never_runs_a_script(name) || a_box_has_the_name(root, address, name) {
+    if core::never_runs_a_script(name)
+        || a_box_has_the_name(root, address, name)
+        || shadowing_verbs(root, address).contains(name)
+    {
         return None;
     }
     scripts(root, address).into_iter().find(|v| v.name == name)
