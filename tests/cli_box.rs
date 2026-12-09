@@ -14747,3 +14747,55 @@ fn add_without_the_severity_a_bug_requires_names_it_and_its_values() {
         assert!(stdout.contains(word), "{word}: {stdout}");
     }
 }
+
+// mutation: `box <box> <verb>` runs the box script when the call names no entry.
+#[test]
+fn a_box_script_named_like_a_verb_of_the_one_typed_collection_never_runs() {
+    let fx = typed_ledger(TYPED_BUGS);
+    let scripts = fx.root.join("docs/boxes/work/scripts");
+    std::fs::create_dir_all(&scripts).unwrap();
+    std::fs::write(scripts.join("fix.py"), "print('RAN box fix')\n").unwrap();
+    let key = file_item(&fx, "bug", "Held", "Broken.\n", &["--severity", "low"]);
+    let work = |args: &[&str]| {
+        let out = boxed(&fx, &[&["work"], args].concat());
+        (out.status.code(), text(&out.stdout))
+    };
+
+    let (code, stdout) = work(&["fix"]);
+    assert_eq!(code, Some(2), "{stdout}");
+    assert!(!stdout.contains("RAN box fix"), "{stdout}");
+    assert!(
+        stdout.contains("codescout box work/items fix <entry> … (read as `close <entry> fixed`)"),
+        "{stdout}"
+    );
+    let (code, stdout) = work(&["fix", "--help"]);
+    assert_eq!(code, Some(0), "{stdout}");
+    assert!(stdout.contains("fix <entry>"), "{stdout}");
+
+    let (_, card) = work(&[]);
+    assert!(
+        card.contains("shadowed box scripts, never run: docs/boxes/work/scripts/fix.py\n"),
+        "{card}"
+    );
+    assert!(!card.contains("box verbs:"), "{card}");
+    let (code, report) = work(&["check"]);
+    assert_eq!(code, Some(1), "{report}");
+    assert!(
+        report.contains(
+            "docs/boxes/work/scripts/fix.py: a box script with the name of a verb of the box's \
+             type is never run; give it another name\n"
+        ),
+        "{report}"
+    );
+
+    let (code, stdout) = work(&["fix", &key]);
+    assert_eq!(code, Some(0), "{stdout}");
+    assert!(!stdout.contains("RAN box fix"), "{stdout}");
+    assert!(has_status(&fx, &key, "fixed"), "{}", item_text(&fx, &key));
+
+    // A box of several collections takes no natural verb at its key, so its script runs.
+    collection_at(&fx, "work/todo", TYPED_TASKS);
+    let (code, stdout) = work(&["fix"]);
+    assert_eq!(code, Some(0), "{stdout}");
+    assert!(stdout.contains("RAN box fix"), "{stdout}");
+}

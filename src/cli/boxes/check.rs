@@ -67,7 +67,8 @@ pub struct Findings {
     /// verb of its types, has their name.
     pub shadowed: Vec<String>,
     /// The repo-relative scripts of the whole box (`docs/boxes/<box>/scripts/`) that never run
-    /// because a core verb has their name, `check.py` included.
+    /// because a core verb has their name (`check.py` included), or a natural verb of a box of one
+    /// typed collection.
     pub box_shadowed: Vec<String>,
     /// The own verbs of the collection whose name a verb of the whole box also has: at the box key
     /// the box verb runs, so this one runs only at the address.
@@ -576,12 +577,16 @@ fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
     if f.is_empty() && !extra.is_some_and(Addendum::has_findings) {
         text.push_str("no findings.\n");
     }
+    // A shadowed script has the name of a core verb or of a natural verb of the box's type.
+    let is_core_named = |file: &str| {
+        let name = file.rsplit('/').next().and_then(|n| n.strip_suffix(".py"));
+        name.is_some_and(super::core::is_core)
+    };
     let shadowed: Vec<String> = f
         .shadowed
         .iter()
         .map(|file| {
-            let name = file.rsplit('/').next().and_then(|n| n.strip_suffix(".py"));
-            let whose = if name.is_some_and(super::core::is_core) {
+            let whose = if is_core_named(file) {
                 "a core verb"
             } else {
                 "a verb of the box's type"
@@ -593,9 +598,12 @@ fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
         .box_shadowed
         .iter()
         .map(|file| {
-            format!(
-                "{file}: a box script with the name of a core verb is never run (a check.py runs only from the scripts/ folder of a collection); give it another name"
-            )
+            let why = if is_core_named(file) {
+                "a core verb is never run (a check.py runs only from the scripts/ folder of a collection)"
+            } else {
+                "a verb of the box's type is never run"
+            };
+            format!("{file}: a box script with the name of {why}; give it another name")
         })
         .collect();
     let hidden: Vec<String> = f

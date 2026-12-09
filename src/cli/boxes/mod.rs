@@ -23,7 +23,8 @@
 //! semantic index through the same door (`meaning_run`); `find` without `--meaning` reads the
 //! folder in the sync path. A script with a core name, or with the name of a natural verb of the
 //! types of its collection, is never run, except `check.py`, which runs after the core `check`; the
-//! open view lists the others as `shadowed scripts, never run:`. The keys `help` (`codescout box help`), `new` (`codescout box
+//! open view lists the others as `shadowed scripts, never run:`. A script of a box of one
+//! collection is shadowed by the same names. The keys `help` (`codescout box help`), `new` (`codescout box
 //! new`), `flush` (`codescout box flush`), `migrate` (`codescout box migrate`, which moves the old
 //! tracker layout and is the one command besides `help` that runs on it), `scratch` (`codescout box
 //! scratch`, the notes of the session in a box outside git: `scratch.rs`),
@@ -419,7 +420,7 @@ fn run_a_verb(
     }
     // At a box key the verb of the whole box (`docs/boxes/<box>/scripts/<verb>.py`) comes first,
     // before a box of one collection is sent to it and before the collections are asked for the
-    // verb. A core name is never a box verb.
+    // verb. A core name is never a box verb, and neither is a natural verb of the one collection.
     if let Some(box_key) = names::as_box_key(root, key) {
         if verb == "help" {
             let (rest, _) = read::without_json(&args.args, json);

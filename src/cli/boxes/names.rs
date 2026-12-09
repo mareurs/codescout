@@ -288,29 +288,46 @@ pub fn box_scripts_dir(root: &Path, box_key: &Key) -> PathBuf {
         .join(SCRIPTS_FOLDER)
 }
 
+/// The natural verbs that keep a script of the whole box `box_key` from running: those of the types
+/// of its one collection, which the box key stands for. None for a box of several collections, whose
+/// key takes no natural verb.
+fn box_shadowing_verbs(root: &Path, box_key: &Key) -> BTreeSet<String> {
+    let mut of_box = collection_addresses(root)
+        .into_iter()
+        .filter(|a| a.box_key == *box_key);
+    match (of_box.next(), of_box.next()) {
+        (Some(only), None) => natural_verbs(root, &only).into_keys().collect(),
+        _ => BTreeSet::new(),
+    }
+}
+
 /// The verbs of the whole box `box_key`, sorted by name: its scripts without the ones named like a
-/// core verb. `check` is a core verb, so a box has no `check.py` verb: only a collection runs one.
+/// core verb or like a natural verb the box key takes ([`box_shadowing_verbs`]). `check` is a core
+/// verb, so a box has no `check.py` verb: only a collection runs one.
 pub fn box_verbs(root: &Path, box_key: &Key) -> Vec<Verb> {
+    let typed = box_shadowing_verbs(root, box_key);
     scripts_in(&box_scripts_dir(root, box_key))
         .into_iter()
-        .filter(|v| !core::is_core(&v.name))
+        .filter(|v| !core::is_core(&v.name) && !typed.contains(&v.name))
         .collect()
 }
 
-/// The verb `name` of the whole box `box_key`, or `None`: no such script, or a core name (which
-/// never runs a box script, `check` included).
+/// The verb `name` of the whole box `box_key`, or `None`: no such script, or a name that never runs
+/// one ([`box_shadowed`]; a core name, `check` included, or a natural verb of the box key).
 pub fn box_script(root: &Path, box_key: &Key, name: &str) -> Option<Verb> {
     box_verbs(root, box_key)
         .into_iter()
         .find(|v| v.name == name)
 }
 
-/// The scripts of the whole box `box_key` that never run because a core verb has their name (its
-/// `check.py` included), as repo-relative paths, sorted.
+/// The scripts of the whole box `box_key` that never run because a core verb (its `check.py`
+/// included) or a natural verb of the box key ([`box_shadowing_verbs`]) has their name, as
+/// repo-relative paths, sorted.
 pub fn box_shadowed(root: &Path, box_key: &Key) -> Vec<String> {
+    let typed = box_shadowing_verbs(root, box_key);
     scripts_in(&box_scripts_dir(root, box_key))
         .into_iter()
-        .filter(|v| core::is_core(&v.name))
+        .filter(|v| core::is_core(&v.name) || typed.contains(&v.name))
         .map(|v| format!("{BOXES_DIR}/{box_key}/{SCRIPTS_FOLDER}/{}.py", v.name))
         .collect()
 }
@@ -943,5 +960,42 @@ mod tests {
         assert!(script(d.path(), Some(&l), "note").is_some());
         // `shadowed` still sees every file that never runs.
         assert_eq!(shadowed(d.path(), &l).len(), 10);
+    }
+
+    // mutation: box scripts are shadowed by core names only, or by the types of any collection.
+    #[test]
+    fn a_box_script_is_shadowed_by_the_verbs_of_the_one_typed_collection_of_its_box() {
+        let d = tempfile::tempdir().unwrap();
+        let put = |rel: &str, text: &str| {
+            let path = d.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let typed = "---\ntitle: T\nlifetime: ledger\ntype: bug\n---\n";
+        let legacy = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\n";
+        for name in ["fix", "note"] {
+            put(&format!("docs/boxes/one/scripts/{name}.py"), "");
+            put(&format!("docs/boxes/old/scripts/{name}.py"), "");
+            put(&format!("docs/boxes/two/scripts/{name}.py"), "");
+        }
+        put("docs/boxes/one/bugs/readme.md", typed);
+        put("docs/boxes/old/ledger/readme.md", legacy);
+        put("docs/boxes/two/bugs/readme.md", typed);
+        put("docs/boxes/two/other/readme.md", legacy);
+        let seen = |key: &str| {
+            let key = Key::parse(key).unwrap();
+            let run: Vec<String> = box_verbs(d.path(), &key)
+                .into_iter()
+                .map(|v| v.name)
+                .collect();
+            let can_run = box_script(d.path(), &key, "fix").is_some();
+            (run, can_run, box_shadowed(d.path(), &key))
+        };
+        let shadows = vec!["docs/boxes/one/scripts/fix.py".to_string()];
+        assert_eq!(seen("one"), (vec!["note".to_string()], false, shadows));
+        let both = vec!["fix".to_string(), "note".to_string()];
+        for key in ["old", "two"] {
+            assert_eq!(seen(key), (both.clone(), true, Vec::new()), "{key}");
+        }
     }
 }
