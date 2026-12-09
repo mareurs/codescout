@@ -725,6 +725,37 @@ mod tests {
         );
     }
 
+    // mutation: `shadowing_verbs` does not exempt the root ledger, so a root script named like a
+    // verb of its type stops running.
+    #[test]
+    fn a_typed_root_ledger_shadows_no_root_script() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for (rel, text) in [
+            (
+                "docs/boxes/runtime/runtime/readme.md",
+                "---\ntitle: R\nlifetime: ledger\ntype: bug\n---\n",
+            ),
+            ("docs/boxes/scripts/fix.py", "print(1)\n"),
+        ] {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let runtime = root_ledger_address();
+        assert!(
+            natural_verbs(root, &runtime).contains_key("fix"),
+            "the fixture's root ledger is typed"
+        );
+        let own: Vec<String> = verbs(root, Some(&runtime))
+            .into_iter()
+            .map(|v| v.name)
+            .collect();
+        assert_eq!(own, ["fix"]);
+        assert!(script(root, Some(&runtime), "fix").is_some());
+        assert_eq!(shadowed(root, &runtime), Vec::<String>::new());
+    }
+
     // mutation: return the box keys alone, the addresses alone, or the bare collection names.
     #[test]
     fn live_keys_are_the_box_keys_and_the_addresses() {
