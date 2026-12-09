@@ -35,4 +35,6 @@ python3 -I s2_live_measure.py ../../../.. --since '2026-12-01 09:30'
 
 Replay to compare with (F-13, before the engine ran): reach 33.6% of pairs against 8.7% for `laws` only; 87% of (pair, entry) combinations at an edit delivered before the first edit; 234 B per pair on average, p99 2,758 B.
 
+**Blind spot: a gone worktree (2026-12-09).** The script keeps a row only when its `project_root` is the checkout or a linked worktree that exists at the time of the run. A repository that removes worktrees (MRV-poc does) loses their rows from every later read: on 2026-12-09, 42% of the rows with `deliveries_json` in the Gate 2 window came from gone roots. Since the script saves a snapshot of every live root in `<root>/.codescout/s2-roots/`, a gone root is judged from the snapshot of its last run (`snapshot used:` line), and one that never had a snapshot is counted as `unjudged` and left out. The line `roots (counted binaries): ...` gives rows, pairs and delivery records for `live`, `snapshot`, `unjudged` and `other`; read it before you quote (a), (c) or (d). Write each reading as a dated paragraph in the record of its gate, with that line copied. Design: `docs/superpowers/specs/2026-12-09-s2-measure-keeps-the-rows-of-gone-worktrees-design.md`.
+
 The ruling on S2 of `2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a` waits for 7 days live.

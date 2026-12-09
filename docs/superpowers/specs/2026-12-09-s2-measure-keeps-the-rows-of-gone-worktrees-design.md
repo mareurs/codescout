@@ -20,8 +20,10 @@ Record of the reading: `runtime/residuals`, entry `2026-12-08-validation-backlog
 
 ## Goals
 
-1. A row from a gone root is never dropped without being counted. The "left out" line names, for each of three
-   classes (judged live, judged from a snapshot, unjudged), the rows, the pairs and the delivery records.
+1. A row from a gone root is never dropped without being counted. A line `roots (counted binaries): ...` names, for each of
+   four classes (`live`, `snapshot`, `unjudged`, `other`), the rows, the pairs and the delivery records. `other` keeps
+   the text of today ("another or gone project root"): a gone root outside the repository path cannot be shown to be
+   this repository's. The line counts only the rows of binaries that pass the engine check, as the measure does.
 2. A gone root that has a snapshot is judged from it, and the output says so, with the snapshot date.
 3. Every run saves a snapshot of each live root: the anchor map the script builds today (`path -> {(address, key)}`
    and each entry's `created` day), in `<root>/.codescout/s2-roots/`.
@@ -67,7 +69,7 @@ Record of the reading: `runtime/residuals`, entry `2026-12-08-validation-backlog
 - The wording of the three-class line, if the first line of the output keeps the window and pairs as today.
 - A test: a temporary git repository with a linked worktree, one row in a root that is removed after a snapshot and
   one in a root that is removed before it. The first must be judged from the snapshot, the second counted as
-  unjudged. The directory has no tests today.
+  unjudged. The directory had no tests before this change; they are in `tests/test_s2_live_measure_gone_roots.py`.
 - Where the instrument lives: it is in `docs/research/data/` and documented in `knowledge/debug`; `PROBES.md` asks
   for probes in `quality/probes`. Do not make a second copy. Moving it is a separate choice for the operator.
 

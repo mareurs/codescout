@@ -18,9 +18,15 @@ build; `--clean-only` leaves them out. `--sha` (repeatable, prefix match) accept
 fails the engine check. The script prints how many rows and pairs it left out, and why. Day 0 of
 the window is the restart of the first binary with the engine: pass it with --since (UTC, as
 `called_at`). Without --since the window starts at the first counted row with a delivery.
-A row whose `project_root` is another project, or a worktree that is gone, is left out. A row of a
-linked worktree of this repository counts, and its edits are judged against the entry files of
-that worktree (its branch's entries), as the engine reads them.
+A row whose `project_root` is the checkout or a linked worktree that exists counts, and its edits are
+judged against the entry files of that worktree (its branch's entries), as the engine reads them. A
+root that is gone is classed by `root_class`: `snapshot` (the script saved a snapshot of it at an
+earlier run, in `<root>/.codescout/s2-roots/`, and judges it from that), `unjudged` (gone, under this
+repository's path, no snapshot: counted and left out) or `other` (another project, or a gone root
+that cannot be shown to be this repository's: left out). Each run saves a snapshot of every live
+root. The line `roots (counted binaries): ...` gives the rows, pairs and delivery records of each
+class, and `snapshots: ...` says what was saved. Design:
+docs/superpowers/specs/2026-12-09-s2-measure-keeps-the-rows-of-gone-worktrees-design.md.
 
 A delivery is a record of `deliveries_json` with engine `anchored-entries`. Its `ledger_keys`
 hold one `anchored:<box>/<collection>/<key>` per entry shown, and its `blocks` hold the bytes of the one

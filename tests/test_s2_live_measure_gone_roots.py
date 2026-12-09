@@ -9,6 +9,8 @@ directory name, `save_snapshot` letting an `OSError` out.
 
 import importlib.util
 import json
+import sqlite3
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -99,14 +101,7 @@ class CountDeliveriesTests(unittest.TestCase):
         self.assertEqual(m.count_deliveries(json.dumps({"engine": m.ENGINE})), 0)  # not a list
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 # ---- Task 2: the whole script over a temporary repository -------------------------------------
-
-import sqlite3
-import subprocess
 
 SHA = "abc1234"
 EMPTY = "0 rows, 0 pairs, 0 deliveries"
@@ -212,3 +207,7 @@ class WholeScriptTests(unittest.TestCase):
         out = run_measure(self.repo)
         self.assertIn("snapshots: not saved (", out)
         self.assertIn("(a) (pair, entry) at an edit: 1", out)
+
+
+if __name__ == "__main__":
+    unittest.main()
