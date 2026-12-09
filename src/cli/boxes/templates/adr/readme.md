@@ -22,7 +22,7 @@ Decisions about the system, with their alternatives and what they cost.
 The verbs below follow `codescout box <key>`.
 
 - `add --title "..."` files it `accepted`. A proposal: add `--status proposed '{"fields":{"revisit_by":"YYYY-MM-DD"}}'`, later `accept <entry>`.
-- `adopt <entry>`: carried into another entry; name it with `**Adopted as:** [[key]]`. `drop <entry> --text reason -`: withdrawn.
+- `adopt <entry> --text reason -`: carried into another entry; the reason is `**Adopted as:** [[key]]`. `drop <entry> --text reason -`: withdrawn.
 - A decision that replaces one: `supersede <old> --title "..."`.
 - Anchor a decision that code implements: `--anchor <path>` or `<path>#<symbol>`. After you checked that it still holds: `reaffirm <entry>`.
 - A premise that is an entry is a `**Rests on:** [[key]]` line.

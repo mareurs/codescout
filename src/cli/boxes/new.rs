@@ -56,6 +56,18 @@ pub const ROOT_LEDGER: &str = "runtime/runtime";
 /// name, which is also the name of its box and of its built-in template.
 pub const ROOT_LEDGER_NAME: &str = "runtime";
 
+/// What a typed collection is, said by [`NEW_USAGE`] and by `codescout box help` at the root. A
+/// test holds the templates, types and verbs it names to the built-in files.
+macro_rules! typed_help {
+    () => {
+        concat!(
+            "Typed collections: codescout box new issues|adr|laws|residuals <box>/<collection> (built-in; types bug, decision, law, task). Their readme says type: <name> (or types: [..]) in place of type keys.\n",
+            "Their verbs, codescout box <key> <verb> <entry>: bug take fix mitigate wontfix; task take block done drop; decision accept adopt drop; law enforce drop.\n",
+        )
+    };
+}
+pub(super) use typed_help;
+
 /// The usage of `codescout box new`, the answer of every spelling of its help.
 pub const NEW_USAGE: &str = concat!(
     "codescout box new                                                    the templates\n",
@@ -69,6 +81,7 @@ pub const NEW_USAGE: &str = concat!(
     "A role of .codescout/box/roles.toml ([roles] recon = \"codescout/recon\") stands for its address, as the target of new and as a box key; a live box of that key wins.\n",
     "A -h or --help after new asks for this help, also when it stands where a value would.\n",
     "A singleton template of a repository needs .codescout/box/templates under exclude in .codescout/key-space.toml.\n",
+    typed_help!(),
 );
 
 /// The command that makes a scratch box, which `box new` refuses: said in the text list and the JSON.

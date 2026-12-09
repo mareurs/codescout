@@ -2987,7 +2987,10 @@ fn every_typed_preset_makes_a_collection_that_files_with_a_title_and_takes_its_v
             "{preset}: {entry}"
         );
         let card = ok(&[&target]);
-        assert!(card.contains(type_name), "{preset}: {card}");
+        assert!(
+            card.contains(&format!("\ntype: {type_name} (verbs: ")),
+            "{preset}: {card}"
+        );
         let call = [&[target.as_str(), verb, &key], after].concat();
         ok(&call);
         // A terminal entry may have moved to the archive of its collection.

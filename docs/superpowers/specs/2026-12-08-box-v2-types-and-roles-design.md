@@ -10,7 +10,7 @@ anchors:
 # Box v2: entry types named once, ledgers and staging collections
 
 **Date:** 2026-12-08
-**Status:** design, approved in conversation part by part; the whole document waits for the operator's approval.
+**Status:** Phase 1 built; phases 2-5 open.
 **Decision records:** `carbon-migration/carbon-migration` entries `2026-12-08-box-v2-partition-entry-types-are-named-once-a-small-core-set` (option C, refined to two roles) and `2026-12-08-box-v2-evidence-what-agents-did-with-boxes-in-the-last-3` (the evidence).
 
 ## Intent
@@ -65,6 +65,8 @@ This design changes what a box *is*, not where it is stored. Today one collectio
 
 ## Design
 
+This section is the target. Not built in phase 1: local types and `extends`, type body sections, type-added checks, value aliases, skill-installed types, the area vocabulary, the staging rules for typed entries, `promote` without `--to`, the `box check` report of a legacy readme, `migrate --types`, the `type` key of the read contract, and the consumer and retrieval changes of phases 2 and 4.
+
 ### Concepts
 
 - **Type:** a named definition: entry kinds it accepts (aliases, e.g. `law` and `gotcha`), statuses with their classes and the initial status, fields (with `required`), body sections (with `required`), traits (`anchored`, `judged`, `memory`, `shared_anchor`, `entry_cap`, `files` contract) and verbs.
@@ -76,25 +78,27 @@ This design changes what a box *is*, not where it is stored. Today one collectio
 
 | Type | Kinds | Lifecycle (open -> terminal) | Natural verbs | Traits and sections |
 |---|---|---|---|---|
-| `bug` | bug, friction | open, taken, investigating, landed, zombie -> fixed, mitigated, wontfix, superseded | take, fix, mitigate, wontfix | `severity` required; fields `claimed_by`, `last_observed`, `no_fix_commit`, `unverified`, `related`; sections Symptom, Reproduction, Root cause, Fix; may anchor |
+| `bug` | bug, friction | open, taken, investigating, landed, zombie -> fixed, mitigated, wontfix, superseded | take, fix, mitigate, wontfix | `severity` (high, med, low) required; fields `claimed_by`, `last_observed`, `no_fix_commit`, `unverified`, `related`; hints on `landed` and `zombie`; sections Symptom, Reproduction, Root cause, Fix; may anchor, and shares an anchor: a second live entry at the same file is filed and named as related |
 | `task` | task, residual, todo | open, taken, blocked -> done, dropped, superseded | take, block, done, drop | — |
-| `decision` | decision | proposed -> accepted -> superseded, dropped | accept, supersede, reaffirm | anchored, judged; sections Context, Alternatives, Consequences, Scope, Revisit when |
-| `law` | law, gotcha | new -> in-force -> superseded, dropped | enforce, supersede, reaffirm | anchored, judged; sections Rule, Applies when, Because |
+| `decision` | decision | proposed, accepted (initial) -> adopted, superseded, dropped | accept, adopt, drop | anchored, judged; optional fields `confidence` (high, med, low), `source`; sections Context, Alternatives, Consequences, Scope, Revisit when |
+| `law` | law, gotcha | new, in-force -> superseded, dropped | enforce, drop | anchored, judged, memory; `entry_cap` 8192; sections Rule, Applies when, Because |
 | `record` | measurement, finding, fact, lesson, probe | open -> recorded, retired, superseded, retracted | record, retire, retract | sections Claim, Evidence, Caveats |
 | `question` | question | open, asked -> answered, withdrawn | ask, answer, withdraw | answer quoted verbatim |
 | `idea` | idea | open, exploring, parked -> adopted, dropped, superseded | explore, park, adopt | — |
 
+Phase 1 builds `bug`, `task`, `decision` and `law`, each at version 1; `record`, `question` and `idea` are not built. No type holds body sections yet: those in the table are the target, and a preset's readme body states its own entry template.
+
 The table is a minimum that covers every status and field the code reads today (`read.rs`, `ranking.rs`, `hot_view.rs`, `doctor.rs`, `templates.rs`); phase 1 fits the types to today's ledgers, and a rename or a removed code path happens only where the operator approves it in the `migrate --types` plan.
 
-Core verbs that every type keeps: `add`, `show`, `list`, `find`, `edit`, `close`, `promote`, `supersede`, `reaffirm`, `check`, `timeline`, `decisions`. A natural verb is a named transition (`fix` = `close` to `fixed` with the checks the type adds, e.g. a fix pair); `close <entry> <status>` keeps working for every status.
+Core verbs that every type keeps: `add`, `show`, `list`, `find`, `edit`, `now`, `close`, `promote`, `supersede`, `reaffirm`, `end`, `check`, `help`, `timeline`, `decisions`. A natural verb is a named transition, read as `close <entry> <status>` when the status is terminal and as `edit <entry> --status <status>` otherwise (`fix` = `close` to `fixed`). It makes the checks that call makes and no other: checks that a type adds (e.g. a fix pair) are not in phase 1. `close <entry> <status>` keeps working for every status.
 
 ### Where types live
 
-- **Core types:** in the binary, beside the built-in templates (`src/cli/boxes/templates/`), loaded by the same path as `templates::builtin()`. Their verbs are Rust, or Python scripts shipped with the type, run by the existing `run_verb` machinery from the type's folder, never copied into a collection.
-- **Templates** stay the one way to make a box and become thin presets: a template names its type(s) and place keys and holds no type keys. A skill ships a type together with its template (recon: a type that owns the `lessons` verb). `box new` installs a skill's type once per repository into `.codescout/box/types/<name>/`, with its `version`, and the collection names it; a later `box new` of a newer version updates that one copy, never a collection. The `claude-plugins` skills (`recon-box`, `pika-box`, `hygiene-box`) change in step with the phase that changes templates.
+- **Core types:** in the binary, one file per type, `src/librarian/lifecycle/types/<name>.md` (version, verbs, type keys). A verb is data of the type (verb to status) that the binary reads as `close` or `edit`; no script ships with a type or is copied into a collection.
+- **Templates** stay the one way to make a box and become thin presets: a template names its type(s) and place keys and holds no type keys. A skill ships a type together with its template (recon: a type that owns the `lessons` verb). `box new` installs a skill's type once per repository into `.codescout/box/types/<name>/`, with its `version`, and the collection names it; a later `box new` of a newer version updates that one copy, never a collection. The `claude-plugins` skills (`recon-box`, `pika-box`, `hygiene-box`) change in step with the phase that changes templates. Built in phase 1: the presets `issues`, `adr`, `laws` and `residuals`. A box inherits the body sections of a template that names a type only when the box holds that type (each one, when the template names several); the built-in `issues` is the exception, inherited by every box that names it.
 - **Type versions and aliases:** a type carries a `version` and may declare aliases for old values and statuses (`medium` -> `med`). `check` reports entries that hold an alias; `migrate --types` rewrites them only on request. A repository on an older codescout keeps reading its entries.
 - **Local types:** `.codescout/box/types/<name>/type.md` (frontmatter as a readme's type keys today, plus `extends: <core type>` when it extends) with an optional `scripts/` and `tests/` folder, the bundle shape that `templates::read_bundle` reads today. A local type with the name of a core type is refused; it extends under its own name (MRV-poc: `mrv-bug`, `extends: bug`, adds field `lane`, section `Lane`).
-- **Collection readme:** `type: bug` or `types: [...]`, plus place keys (`lifetime` among them): `title`, `lifetime`, `owner`, `commit`, `hot_cap`, `stale_after`, `ranking`, `entry_tags` (narrowing the area vocabulary). A readme that also declares type keys (`statuses`, `fields`, ...) is a legacy collection and keeps today's behaviour; `box check` reports it with the `migrate` command that converts it.
+- **Collection readme:** `type: bug` or `types: [...]`, plus place keys (`lifetime` among them): `title`, `lifetime`, `owner`, `commit`, `hot_cap`, `stale_after`, `rank`, `sink`, `entry_tags` (narrowing the area vocabulary). A readme that names a type and also declares type keys (`statuses`, `fields`, ...) is refused. One that names no type and declares them is a legacy collection and keeps today's behaviour; `box check` reports it with the `migrate` command that converts it.
 - **Area vocabulary:** one repository-wide declaration (working place `.codescout/box/areas`; the builder may pick the file), which `add` and `edit --tag` enforce when it exists.
 
 ### Staging and promotion

@@ -781,25 +781,28 @@ mod tests {
         );
     }
 
-    // mutation: give the preset its own statuses, fields or hints again, or name another type.
+    // mutation: change, add or drop a field of the bug type, un-require severity, require another, or name another type.
     #[test]
     fn the_issues_preset_is_the_bug_type_with_a_ranking_of_names_the_type_declares() {
         let preset = schema_of("issues");
-        let bug = parse_schema(&Frontmatter {
-            title: Some("T".into()),
-            extra: BTreeMap::from([
-                ("lifetime".to_string(), serde_json::json!("ledger")),
-                ("type".to_string(), serde_json::json!("bug")),
-            ]),
-            ..Default::default()
-        })
-        .unwrap();
         assert_eq!(preset.types, ["bug"]);
-        assert_eq!(preset.statuses, bug.statuses);
-        assert_eq!(preset.initial_status, bug.initial_status);
-        assert_eq!(preset.fields, bug.fields);
-        assert_eq!(preset.required_fields, bug.required_fields);
-        assert_eq!(preset.ranking.hints, bug.ranking.hints);
+        assert_eq!(preset.initial_status, "open");
+        let severity = FieldType::Enum(vec!["high".into(), "med".into(), "low".into()]);
+        assert_eq!(
+            preset.fields,
+            BTreeMap::from([
+                ("claimed_by".to_string(), FieldType::Scalar),
+                ("last_observed".to_string(), FieldType::Scalar),
+                ("no_fix_commit".to_string(), FieldType::Scalar),
+                ("related".to_string(), FieldType::List),
+                ("severity".to_string(), severity),
+                ("unverified".to_string(), FieldType::Scalar),
+            ])
+        );
+        assert_eq!(
+            preset.required_fields.iter().collect::<Vec<_>>(),
+            ["severity"]
+        );
         assert!(!preset.ranking.rank.is_empty() && !preset.ranking.sink.is_empty());
         for term in &preset.ranking.rank {
             assert!(preset.fields.contains_key(&term.name), "{}", term.name);

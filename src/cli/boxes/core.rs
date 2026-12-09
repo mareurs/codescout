@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use super::new::NEW_USAGE;
+use super::new::{typed_help, NEW_USAGE};
 use super::{names, natural};
 use crate::librarian::lifecycle::collection::resolve;
 use crate::tools::guide_ledger::GuideLedger;
@@ -172,6 +172,7 @@ pub const ROOT_HELP: &str = concat!(
     "  codescout box runtime/runtime ...  the same ledger, as a normal collection view\n",
     "  codescout box find <text>  search every live box\n",
     "  codescout box check  the ledger's findings and the box candidates\n",
+    typed_help!(),
     "Note: flags of `box` itself (`--project`, `--json`, `--help`) go before the verb.\n",
 );
 
@@ -657,6 +658,56 @@ mod tests {
         );
         assert!(ROOT_HELP.contains("codescout box new"));
     }
+    // mutation: rename, add or drop a verb or a type in a type file or in the typed lines of the
+    // help, or give a built-in template another type.
+    #[test]
+    fn the_typed_help_names_every_core_type_its_verbs_and_the_typed_templates() {
+        use std::collections::{BTreeMap, BTreeSet};
+
+        let held: BTreeMap<&str, BTreeSet<&str>> = crate::librarian::lifecycle::types::core_types()
+            .iter()
+            .map(|t| {
+                (
+                    t.name.as_str(),
+                    t.verbs.keys().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        let typed: BTreeMap<String, String> = crate::cli::boxes::templates::builtin()
+            .into_iter()
+            .filter_map(|t| Some((t.name, t.extra.get("type")?.as_str()?.to_string())))
+            .collect();
+        for text in [ROOT_HELP, NEW_USAGE] {
+            let after = |head: &str| {
+                text.split_once(head)
+                    .unwrap_or_else(|| panic!("no {head:?} in {text}"))
+                    .1
+            };
+            let line = after("Their verbs, codescout box <key> <verb> <entry>: ");
+            let said: BTreeMap<&str, BTreeSet<&str>> = line
+                .split_once(".\n")
+                .unwrap()
+                .0
+                .split("; ")
+                .map(|part| {
+                    let mut words = part.split(' ');
+                    (words.next().unwrap(), words.collect())
+                })
+                .collect();
+            assert_eq!(said, held, "{text}");
+
+            let made = after("Typed collections: codescout box new ");
+            let names = made.split_once(' ').unwrap().0.split('|');
+            let types = made.split_once("types ").unwrap().1;
+            let types = types.split_once(')').unwrap().0.split(", ");
+            let said: BTreeMap<String, String> = names
+                .zip(types)
+                .map(|(name, kind)| (name.to_string(), kind.to_string()))
+                .collect();
+            assert_eq!(said, typed, "{text}");
+        }
+    }
+
     #[test]
     fn root_help_teaches_the_keyless_form() {
         assert!(ROOT_HELP.contains("codescout box add"), "{ROOT_HELP}");
