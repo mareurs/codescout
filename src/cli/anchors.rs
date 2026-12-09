@@ -2,8 +2,9 @@
 //!
 //! A document under `docs/superpowers/specs` or `plans` may carry `anchors:` in its frontmatter:
 //! the code symbols it rests on, each with the hash of its text. With no flag the command shows
-//! each anchor as `fresh`, `changed` or `gone`. `--anchor <target>` replaces the list;
-//! `--reaffirm` re-hashes the targets the document holds. The command writes the document and
+//! each anchor as `fresh`, `changed` or `gone`. `--anchor <target>` replaces and hashes the list;
+//! `--drop <target>` removes a held target and preserves the other hashes; `--reaffirm` re-hashes
+//! the targets the document holds. The command writes the document and
 //! commits nothing: it prints the `git add … && git commit …` line to run.
 //!
 //! A refusal is one line on stdout: `NOT DONE — <reason>; <next step>`, exit code 2. With
@@ -16,7 +17,7 @@ use serde_json::json;
 
 use crate::librarian::current_project::lookup_git_root;
 use crate::librarian::lifecycle::anchor::document::{in_scope, read_doc_anchors, resolve_target};
-use crate::librarian::lifecycle::anchor::{prepare, Anchor};
+use crate::librarian::lifecycle::anchor::{parse_target, prepare, Anchor};
 use crate::librarian::lifecycle::timeline::load::{AnchorState, WorktreeHasher};
 use crate::librarian::lifecycle::write::set_document_anchors;
 use crate::util::fs::atomic_write;
@@ -27,9 +28,13 @@ pub struct AnchorsArgs {
     /// The spec or plan, relative to the project root (or the working directory) or absolute.
     pub doc: PathBuf,
     /// A target the document rests on: `path#symbol`, `path.md#heading`, `path`, or `path:line`
-    /// (the symbol that holds the line). Repeat the flag. The given targets replace the list.
+    /// (the symbol that holds the line). Repeat the flag. Replaces the list and hashes every target.
     #[arg(long = "anchor")]
     pub anchors: Vec<String>,
+    /// Remove a target as shown by `codescout anchors <doc>` and preserve all other hashes.
+    /// Repeat the flag to remove multiple targets.
+    #[arg(long = "drop", value_name = "TARGET")]
+    pub drop_targets: Vec<String>,
     /// Re-hash the targets the document already holds, as they are committed now.
     #[arg(long)]
     pub reaffirm: bool,
@@ -74,6 +79,12 @@ fn evaluate_inner(args: &AnchorsArgs, cwd: &Path) -> Result<Outcome, String> {
     if args.reaffirm && !args.anchors.is_empty() {
         return Err("give --anchor or --reaffirm, not both; run it once for each".into());
     }
+    if !args.drop_targets.is_empty() && (args.reaffirm || !args.anchors.is_empty()) {
+        return Err(
+            "give --drop on its own; use --anchor to replace the list or --reaffirm to re-hash it"
+                .into(),
+        );
+    }
     let start = args.project.clone().unwrap_or_else(|| cwd.to_path_buf());
     let start = std::fs::canonicalize(&start).map_err(|e| {
         format!(
@@ -101,7 +112,7 @@ fn evaluate_inner(args: &AnchorsArgs, cwd: &Path) -> Result<Outcome, String> {
             "{rel} has a frontmatter that does not parse ({e}); fix the YAML by hand, then run again"
         ));
     }
-    if args.anchors.is_empty() && !args.reaffirm {
+    if args.anchors.is_empty() && !args.reaffirm && args.drop_targets.is_empty() {
         return Ok(show(&root, &rel, &text, args.json));
     }
     set(args, &root, &rel, &text)
@@ -193,32 +204,55 @@ fn show(root: &Path, rel: &str, text: &str, json: bool) -> Outcome {
     }
 }
 
-fn set(args: &AnchorsArgs, root: &Path, rel: &str, text: &str) -> Result<Outcome, String> {
-    let mut notes = Vec::new();
-    let raw: Vec<String> = if args.reaffirm {
-        let doc = read_doc_anchors(text);
-        if !doc.unread.is_empty() {
+fn anchors_after_drop(
+    rel: &str,
+    mut held: Vec<Anchor>,
+    targets: &[String],
+) -> Result<Vec<Anchor>, String> {
+    let targets = targets
+        .iter()
+        .map(|raw| parse_target(raw).map_err(|e| e.to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    for target in &targets {
+        if !held.iter().any(|a| &a.target == target) {
             return Err(format!(
-                "{rel} holds anchor items that do not read: {}; fix them by hand, or give \
-                 every anchor again with --anchor",
-                doc.unread.join("; ")
+                "{rel} has no anchor for {target}; run `codescout anchors <doc>` to list its targets"
             ));
         }
-        let held = doc.anchors;
-        if held.is_empty() {
-            return Err(format!("{rel} has no anchors; give them with --anchor"));
-        }
-        held.iter().map(|a| a.target.to_string()).collect()
+    }
+    held.retain(|a| !targets.contains(&a.target));
+    Ok(held)
+}
+
+fn set(args: &AnchorsArgs, root: &Path, rel: &str, text: &str) -> Result<Outcome, String> {
+    let mut notes = Vec::new();
+    let doc = read_doc_anchors(text);
+    if (args.reaffirm || !args.drop_targets.is_empty()) && !doc.unread.is_empty() {
+        return Err(format!(
+            "{rel} holds anchor items that do not read: {}; fix them by hand, or give \
+             every anchor again with --anchor",
+            doc.unread.join("; ")
+        ));
+    }
+    let anchors = if args.drop_targets.is_empty() {
+        let raw: Vec<String> = if args.reaffirm {
+            if doc.anchors.is_empty() {
+                return Err(format!("{rel} has no anchors; give them with --anchor"));
+            }
+            doc.anchors.iter().map(|a| a.target.to_string()).collect()
+        } else {
+            let mut targets = Vec::new();
+            for t in &args.anchors {
+                let (target, note) = resolve_target(root, t)?;
+                notes.extend(note);
+                targets.push(target);
+            }
+            targets
+        };
+        prepare(root, &raw).map_err(|e| e.to_string())?
     } else {
-        let mut targets = Vec::new();
-        for t in &args.anchors {
-            let (target, note) = resolve_target(root, t)?;
-            notes.extend(note);
-            targets.push(target);
-        }
-        targets
+        anchors_after_drop(rel, doc.anchors, &args.drop_targets)?
     };
-    let anchors: Vec<Anchor> = prepare(root, &raw).map_err(|e| e.to_string())?;
     let new = set_document_anchors(text, &anchors).map_err(|p| {
         format!("cannot write the anchors of {rel}: {p:?}; fix the frontmatter by hand")
     })?;
@@ -332,6 +366,7 @@ mod tests {
             doc: PathBuf::from(doc),
             anchors: anchors.iter().map(|s| s.to_string()).collect(),
             reaffirm,
+            drop_targets: Vec::new(),
             project: None,
             json: false,
         }
@@ -466,11 +501,15 @@ mod tests {
         let text = spec_text(dir.path()).replacen("anchors:\n", "anchors:\n- not an anchor\n", 1);
         write(dir.path(), SPEC, &text);
         commit_all(dir.path(), "a bad item");
-        let out = evaluate(&args(SPEC, &[], true), dir.path());
-        assert_eq!(out.code, 2, "{}", out.stdout);
-        assert!(out.stdout.contains("not an anchor"), "{}", out.stdout);
-        assert!(out.stdout.contains("do not read"), "{}", out.stdout);
-        assert_eq!(spec_text(dir.path()), text, "nothing is written");
+        let mut drop = args(SPEC, &[], false);
+        drop.drop_targets.push("src/a.rs#f".into());
+        for command in [args(SPEC, &[], true), drop] {
+            let out = evaluate(&command, dir.path());
+            assert_eq!(out.code, 2, "{}", out.stdout);
+            assert!(out.stdout.contains("not an anchor"), "{}", out.stdout);
+            assert!(out.stdout.contains("do not read"), "{}", out.stdout);
+            assert_eq!(spec_text(dir.path()), text, "nothing is written");
+        }
     }
 
     #[test]

@@ -437,6 +437,7 @@ mod tests {
         let a = AnchorsArgs {
             doc: PathBuf::from(SPEC),
             anchors: vec!["src/a.rs#f".into()],
+            drop_targets: Vec::new(),
             reaffirm: false,
             project: None,
             json: false,

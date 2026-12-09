@@ -30,10 +30,11 @@ fn git(dir: &Path, args: &[&str]) {
     );
 }
 
-fn anchors(dir: &Path, doc: &str) -> Output {
+fn anchors(dir: &Path, doc: &str, flags: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_codescout"))
         .arg("anchors")
         .arg(doc)
+        .args(flags)
         .arg("--project")
         .arg(dir)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -64,7 +65,7 @@ fn repo() -> tempfile::TempDir {
 #[test]
 fn a_spec_with_no_anchors_exits_0_and_says_so() {
     let dir = repo();
-    let out = anchors(dir.path(), "docs/superpowers/specs/s.md");
+    let out = anchors(dir.path(), "docs/superpowers/specs/s.md", &[]);
     assert_eq!(out.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&out.stdout).contains("no anchors"));
 }
@@ -72,7 +73,68 @@ fn a_spec_with_no_anchors_exits_0_and_says_so() {
 #[test]
 fn a_document_outside_scope_exits_2_with_not_done() {
     let dir = repo();
-    let out = anchors(dir.path(), "docs/notes.md");
+    let out = anchors(dir.path(), "docs/notes.md", &[]);
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("NOT DONE — "));
+}
+
+#[test]
+fn dropping_a_gone_anchor_preserves_the_hash_of_a_changed_anchor() {
+    let dir = repo();
+    let root = dir.path();
+    let spec = "docs/superpowers/specs/s.md";
+    let kept = "docs/notes.md";
+    let gone = "docs/other.md";
+    std::fs::write(root.join(gone), "# Old material\n").unwrap();
+    git(root, &["add", "--", gone]);
+    git(root, &["commit", "-qm", "add old material"]);
+    let out = anchors(root, spec, &["--anchor", kept, "--anchor", gone]);
+    assert!(out.status.success(), "{out:?}");
+    let before = std::fs::read_to_string(root.join(spec)).unwrap();
+    let kept_line = before
+        .lines()
+        .find(|line| line.contains("docs/notes.md sha256:"))
+        .unwrap();
+
+    std::fs::write(root.join(kept), "# Revised material\n").unwrap();
+    git(root, &["add", "--", kept]);
+    git(root, &["rm", "--", gone]);
+    git(
+        root,
+        &["commit", "-qm", "revise one target and remove the other"],
+    );
+    let out = anchors(root, spec, &[]);
+    let status = String::from_utf8_lossy(&out.stdout);
+    assert!(status.contains("docs/notes.md changed"), "{status}");
+    assert!(status.contains("docs/other.md gone"), "{status}");
+
+    let out = anchors(root, spec, &["--drop", gone, "--drop", "docs/unknown.md"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let refusal = String::from_utf8_lossy(&out.stdout);
+    assert!(refusal.contains("docs/unknown.md"), "{out:?}");
+    assert_eq!(std::fs::read_to_string(root.join(spec)).unwrap(), before);
+
+    for other in [&["--anchor", kept][..], &["--reaffirm"][..]] {
+        let flags = [&["--drop", gone][..], other].concat();
+        let out = anchors(root, spec, &flags);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert_eq!(std::fs::read_to_string(root.join(spec)).unwrap(), before);
+    }
+
+    let out = anchors(root, spec, &["--drop", "./docs/other.md", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    let response: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(response["wrote"], serde_json::json!([kept]));
+    let after = std::fs::read_to_string(root.join(spec)).unwrap();
+    assert!(after.lines().any(|line| line == kept_line), "{after}");
+    assert!(!after.contains(gone), "{after}");
+    let out = anchors(root, spec, &[]);
+    let status = String::from_utf8_lossy(&out.stdout);
+    assert!(status.contains("docs/notes.md changed"), "{status}");
+
+    let out = anchors(root, spec, &["--drop", kept]);
+    assert!(out.status.success(), "{out:?}");
+    let after = std::fs::read_to_string(root.join(spec)).unwrap();
+    assert!(!after.contains("anchors:"), "{after}");
+    assert!(after.ends_with("# S\n"), "{after}");
 }

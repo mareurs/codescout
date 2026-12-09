@@ -236,7 +236,8 @@ enum Commands {
 
     /// Show, set or re-hash the anchors of a spec or plan under `docs/superpowers/specs` or
     /// `plans`: the code symbols it rests on, each with the hash of its text. With no flag it
-    /// prints each anchor as `fresh`, `changed` or `gone`; `--anchor <target>` replaces the list;
+    /// prints each anchor as `fresh`, `changed` or `gone`. `--anchor <target>` replaces the list
+    /// and hashes every target. `--drop <target>` removes a held target and preserves other hashes.
     /// `--reaffirm` re-hashes the held targets. It commits nothing and prints the commit line.
     /// Exits 0 when done, 2 and prints `NOT DONE — <reason>` when it is not.
     Anchors(codescout::cli::anchors::AnchorsArgs),
