@@ -693,6 +693,53 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn the_printed_stage_command_includes_the_old_collection_and_box_readme() {
+        let dir = fixture(false);
+        let r = dir.path();
+        put(r, "src/x.rs", "// Unrelated working-tree change.\n");
+        let out = run(r, &["runtime/recon", "codescout", "--apply"]).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        let commit = out
+            .stdout
+            .lines()
+            .find_map(|line| line.strip_prefix("commit: "))
+            .unwrap_or_else(|| panic!("{}", out.stdout));
+        let (stage, _) = commit
+            .split_once(" && ")
+            .unwrap_or_else(|| panic!("{commit}"));
+        let staged = std::process::Command::new("sh")
+            .args(["-c", stage])
+            .current_dir(r)
+            .output()
+            .unwrap();
+        assert!(
+            staged.status.success(),
+            "{stage}: {}",
+            String::from_utf8_lossy(&staged.stderr)
+        );
+
+        let paths = git(r, &["diff", "--cached", "--no-renames", "--name-only"]).unwrap();
+        assert_eq!(
+            String::from_utf8(paths)
+                .unwrap()
+                .lines()
+                .collect::<Vec<_>>(),
+            [
+                ".codescout/box/roles.toml",
+                "docs/boxes/codescout/readme.md",
+                "docs/boxes/codescout/recon/e1.md",
+                "docs/boxes/codescout/recon/e2.md",
+                "docs/boxes/codescout/recon/readme.md",
+                "docs/boxes/quality/bugs/b1.md",
+                "docs/boxes/runtime/readme.md",
+                "docs/boxes/runtime/recon/e1.md",
+                "docs/boxes/runtime/recon/e2.md",
+                "docs/boxes/runtime/recon/readme.md",
+            ]
+        );
+    }
+
     // mutation: the box readme of the source is removed although another collection stays in it.
     #[tokio::test]
     async fn a_box_that_keeps_another_collection_keeps_its_readme() {

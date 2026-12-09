@@ -1650,11 +1650,9 @@ fn outermost(paths: &BTreeSet<String>) -> Vec<String> {
         .collect()
 }
 
-/// The line that commits what the runs recorded in `touched` wrote and moved: an add of each path
-/// that exists now, listed by `git ls-files` so that every path is named on the command line of
-/// `git add`, and a commit of those and of each gone path that `HEAD` holds (a pathspec
-/// git knows neither in the index nor in `HEAD` would fail the commit). The kept mapping goes in
-/// when it is new or changed, whichever run wrote it.
+/// The line that stages and commits what the runs recorded in `touched` wrote and moved.
+/// It lists paths that exist now or that `HEAD` holds, so `git add` names each changed, new or
+/// deleted file explicitly. The kept mapping goes in when new or changed, whichever run wrote it.
 fn commit_line(root: &Path, touched: &Touched) -> Result<String, String> {
     commit_line_for(
         root,
@@ -1690,16 +1688,7 @@ pub(super) fn commit_line_for(
     if kept_changed {
         all.insert(KEPT_MAPPING.to_string());
     }
-    let add: BTreeSet<String> = all
-        .iter()
-        .filter(|p| root.join(p).exists())
-        .cloned()
-        .collect();
-    let commit: BTreeSet<String> = all
-        .iter()
-        .filter(|p| add.contains(*p) || in_head(p))
-        .cloned()
-        .collect();
+    all.retain(|p| root.join(p).exists() || in_head(p));
     let quote = |paths: Vec<String>| -> Result<String, String> {
         paths
             .iter()
@@ -1711,15 +1700,11 @@ pub(super) fn commit_line_for(
             .collect::<Result<Vec<_>, _>>()
             .map(|words| words.join(" "))
     };
-    let added = quote(outermost(&add))?;
-    let committed = quote(outermost(&commit))?;
+    let paths = quote(outermost(&all))?;
     // A run that moved only untracked files (caches gone, untracked verbs) has nothing to commit;
     // an empty pathspec would make `git add` take the whole tree.
-    if committed.is_empty() {
+    if paths.is_empty() {
         return Ok("none: git tracks nothing this run moved".to_string());
-    }
-    if added.is_empty() {
-        return Ok(format!("{message} {committed}"));
     }
     // The add names every path on its own command line: the recorder of ownership knows a path
     // only when `git add` is given it, and a folder (`git add -A -- <folder>`) names none, so the
@@ -1727,7 +1712,7 @@ pub(super) fn commit_line_for(
     // what `-A` would stage in those folders (changed, deleted and new files), and `xargs` passes
     // each path to `git add`.
     Ok(format!(
-        "git ls-files -z -dmo --exclude-standard -- {added} | xargs -0 git add -- && {message} {committed}"
+        "git ls-files -z -dmo --exclude-standard -- {paths} | xargs -0 git add -- && {message} {paths}"
     ))
 }
 
