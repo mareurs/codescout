@@ -1,4 +1,6 @@
 ---
+box: knowledge
+collection: adr
 lifetime: ledger
 singleton: false
 summary: decisions about the system, each with its alternatives, its cost and its anchors

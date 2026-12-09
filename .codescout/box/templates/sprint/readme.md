@@ -1,4 +1,5 @@
 ---
+box: knowledge-log
 lifetime: stream
 singleton: false
 summary: the log of one plan's implementation; ends when every entry is terminal
