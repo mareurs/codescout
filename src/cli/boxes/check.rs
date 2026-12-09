@@ -422,7 +422,7 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
             .flat_map(|c| &c.entries)
             .flat_map(|e| e.meta.tags.iter().map(String::as_str)),
     );
-    let served = readme::served(root, &loaded.dir, loaded.schema().template_name.as_deref());
+    let served = readme::served(root, &loaded.dir, loaded.schema().template_with_types());
     let readme_bytes = served.as_ref().map(|s| s.text.len());
     let readme_inherited = served.as_ref().and_then(|s| s.inherited.clone());
     let missing_template = served.as_ref().and_then(|s| s.missing_template.clone());

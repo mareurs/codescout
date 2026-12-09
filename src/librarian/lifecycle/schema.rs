@@ -277,6 +277,14 @@ pub struct FileContract {
 }
 
 impl CollectionSchema {
+    /// The template the readme names, with the entry types the box holds: what decides which
+    /// sections of the template the box inherits. `None` when the readme names no template.
+    pub fn template_with_types(&self) -> Option<(&str, &[String])> {
+        self.template_name
+            .as_deref()
+            .map(|name| (name, self.types.as_slice()))
+    }
+
     /// The kind of an entry that names none: the first of `entry_kinds` when the readme names one
     /// type, else the only entry kind when there is one, else `None`.
     pub fn default_kind(&self) -> Option<&str> {

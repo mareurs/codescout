@@ -44,9 +44,22 @@ pub struct Served {
     pub missing_template: Option<String>,
 }
 
+/// Whether a box that holds the entry types `held` inherits the sections of `t`. A template that
+/// names types may teach their verbs, which a box without them refuses: such a box inherits only
+/// when it holds each of them. The built-in `issues` states core verbs only, so every box that names
+/// it inherits it.
+fn inherits(t: &templates::Template, held: &[String]) -> bool {
+    (t.origin == templates::Origin::Builtin && t.name == "issues")
+        || templates::types(t)
+            .iter()
+            .all(|wanted| held.iter().any(|h| h == wanted))
+}
+
 /// The readme of the folder `dir` (repo-relative). A readme with no frontmatter is read whole.
+/// `template` is the template the readme names and the entry types its schema holds: they decide
+/// what it inherits ([`inherits`]), and a box that inherits nothing is read as written.
 /// `None` when the folder has no readme or it cannot be read as text.
-pub fn served(root: &Path, dir: &str, template: Option<&str>) -> Option<Served> {
+pub fn served(root: &Path, dir: &str, template: Option<(&str, &[String])>) -> Option<Served> {
     let mut names: Vec<String> = std::fs::read_dir(root.join(dir))
         .ok()?
         .flatten()
@@ -63,11 +76,12 @@ pub fn served(root: &Path, dir: &str, template: Option<&str>) -> Option<Served> 
     };
     let (text, inherited, missing_template) = match template {
         None => (body, None, None),
-        Some(wanted) => match templates::load(root)
+        Some((wanted, held)) => match templates::load(root)
             .templates
             .into_iter()
             .find(|t| t.name == wanted)
         {
+            Some(t) if !inherits(&t, held) => (body, None, None),
             Some(t) => {
                 let composed = compose(&body, &t.body);
                 let added = composed.len().saturating_sub(body.len());
@@ -437,7 +451,7 @@ mod tests {
     fn served_inherits_the_sections_of_a_built_in_template() {
         let d = box_dir("---\ntitle: B\n---\n# B\nThe intro.\n");
         let body = "# B\nThe intro.\n";
-        let s = served(d.path(), "docs/boxes/b/b", Some("issues")).unwrap();
+        let s = served(d.path(), "docs/boxes/b/b", Some(("issues", &[]))).unwrap();
         assert!(s.text.starts_with(body), "{}", s.text);
         assert!(s.text.contains("## Statuses"), "{}", s.text);
         let (name, bytes) = s.inherited.clone().unwrap();
@@ -449,7 +463,7 @@ mod tests {
     #[test]
     fn served_names_a_template_nothing_holds_and_reads_the_body_as_written() {
         let d = box_dir("---\ntitle: B\n---\n# B\nThe intro.\n");
-        let s = served(d.path(), "docs/boxes/b/b", Some("no-such-template")).unwrap();
+        let s = served(d.path(), "docs/boxes/b/b", Some(("no-such-template", &[]))).unwrap();
         assert_eq!(s.text, "# B\nThe intro.\n");
         assert_eq!(s.inherited, None);
         assert_eq!(s.missing_template.as_deref(), Some("no-such-template"));

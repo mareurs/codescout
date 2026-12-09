@@ -22,7 +22,7 @@ use serde_json::Value;
 use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::collection::collection_readme;
 use crate::librarian::lifecycle::schema::{
-    Lifetime, KEY_LIFETIME, KEY_TEMPLATE, KEY_TEMPLATE_VERSION, SCHEMA_KEYS,
+    Lifetime, KEY_LIFETIME, KEY_TEMPLATE, KEY_TEMPLATE_VERSION, KEY_TYPE, KEY_TYPES, SCHEMA_KEYS,
 };
 use crate::librarian::read_door::{ReadDoor, ReadError};
 use crate::markdown::frontmatter::{self, Frontmatter};
@@ -212,6 +212,15 @@ fn take_version(extra: &mut BTreeMap<String, Value>) -> Result<(u32, bool), Stri
                 )
             }),
     }
+}
+
+/// The entry types `t` names (`type` or `types`); empty for a template that declares its keys.
+pub fn types(t: &Template) -> Vec<&str> {
+    let one = t.extra.get(KEY_TYPE).into_iter();
+    let several = t.extra.get(KEY_TYPES).and_then(Value::as_array);
+    one.chain(several.into_iter().flatten())
+        .filter_map(Value::as_str)
+        .collect()
 }
 
 /// A built-in template, from its embedded readme.
@@ -816,6 +825,37 @@ mod tests {
                 "worklog"
             ]
         );
+    }
+
+    /// The natural verbs of the type `type_name` that `body` writes as a command: a code span that
+    /// starts with the verb and goes on (`fix <entry>`), or one after `codescout box <key>`. A span
+    /// that is the one word names a status.
+    fn verbs_taught(body: &str, type_name: &str) -> Vec<String> {
+        let verbs = &crate::librarian::lifecycle::types::core_type(type_name)
+            .unwrap()
+            .verbs;
+        body.split('`')
+            .skip(1)
+            .step_by(2)
+            .filter_map(|span| {
+                let command = span.strip_prefix("codescout box <key> ");
+                let mut words = command.unwrap_or(span).split_whitespace();
+                let verb = words.next()?;
+                let called = command.is_some() || words.next().is_some();
+                (called && verbs.contains_key(verb)).then(|| verb.to_string())
+            })
+            .collect()
+    }
+
+    // Every box that names `issues` inherits the built-in one, with or without the bug type, so its
+    // text may teach no verb that only the type gives.
+    #[test]
+    fn the_built_in_issues_body_teaches_no_natural_verb_of_the_bug_type() {
+        let body = builtin_named("issues").body;
+        assert_eq!(verbs_taught(&body, "bug"), Vec::<String>::new(), "{body}");
+        // The reader of the spans finds the verbs of a body that does teach them.
+        let adr = builtin_named("adr").body;
+        assert_eq!(verbs_taught(&adr, "decision"), ["accept", "adopt", "drop"]);
     }
 
     #[test]

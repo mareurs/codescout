@@ -102,8 +102,12 @@ fn readme_body(root: &Path, dir: &str) -> Result<String> {
 
 /// The body of the readme of `dir` as the open view prints it (trimmed), and the bytes that
 /// [`readme::served`] measures (untrimmed): the number the budget line and `check` name. `template`
-/// is the template the readme names, whose sections it inherits.
-fn readme_served(root: &Path, dir: &str, template: Option<&str>) -> Result<(String, usize)> {
+/// is the template the readme names and the types the box holds, as [`readme::served`] takes them.
+fn readme_served(
+    root: &Path,
+    dir: &str,
+    template: Option<(&str, &[String])>,
+) -> Result<(String, usize)> {
     let served =
         readme::served(root, dir, template).ok_or_else(|| anyhow!("{dir} has no readme"))?;
     Ok((served.text.trim().to_string(), served.text.len()))
@@ -247,7 +251,7 @@ pub fn open_box(
     let key = target.as_str();
     let loaded = load_collection_lenient(root, key)?;
     let (readme, readme_bytes) =
-        readme_served(root, &loaded.dir, loaded.schema().template_name.as_deref())?;
+        readme_served(root, &loaded.dir, loaded.schema().template_with_types())?;
     // One judgement of the box serves the flags of the hot view and the counts of the open view.
     let judged = judge_box(root, &loaded);
     let hot = hot_view::evaluate_without_unread_note(

@@ -3067,6 +3067,110 @@ fn bugs_and_frictions_share_an_anchor_where_decisions_and_laws_do_not() {
     assert_eq!(check.status.code(), Some(0), "{}", text(&check.stdout));
 }
 
+/// A readme that names the template `template` and declares its keys itself, the shape of a box made
+/// before the templates named types. Its body is long enough that any inherited text passes the size
+/// from which an open and a `check` name the size of the readme. `template` empty: no template line.
+fn untyped_readme(template: &str) -> String {
+    let names = if template.is_empty() {
+        String::new()
+    } else {
+        format!("template: {template}\ntemplate_version: 1\n")
+    };
+    format!(
+        "---\nkind: collection\ntitle: Patterns\nlifetime: ledger\nentry_kinds: [decision, proposal]\n\
+         statuses: {{proposed: deferred, accepted: open, adopted: terminal, superseded: terminal, dropped: terminal}}\n\
+         initial_status: accepted\n{names}---\n# Patterns\n\n{}\n",
+        "A line of the rules of this box, kept here.\n".repeat(58)
+    )
+}
+
+/// A template that names a type teaches the verbs of that type: a box that declares its keys itself
+/// has none of them, so it is served as written, and `check` says nothing about the template.
+// mutation: inherit every template again, or report a template that is not inherited as missing.
+#[test]
+fn a_box_with_no_type_inherits_nothing_from_a_preset_that_names_one() {
+    for (preset, taught) in [
+        ("adr", "adopt <entry>"),
+        ("laws", "enforce <entry>"),
+        ("residuals", "take <entry>"),
+    ] {
+        let fx = fixture();
+        collection_at(&fx, "work/items", &untyped_readme(preset));
+        collection_at(&fx, "work/plain", &untyped_readme(""));
+        opt_in(&fx);
+        let opened = text(&boxed(&fx, &["work/items"]).stdout);
+        assert!(opened.contains("# Patterns"), "{preset}: {opened}");
+        for absent in [taught, "## How an entry lives", "of 3000 bytes"] {
+            assert!(!opened.contains(absent), "{preset}: {absent:?}: {opened}");
+        }
+        // `check` answers as it does for the same box with no template line.
+        let check = |address: &str| {
+            let out = boxed(&fx, &[address, "check"]);
+            (
+                out.status.code(),
+                text(&out.stdout).replace(address, "<box>"),
+            )
+        };
+        assert_eq!(check("work/items"), check("work/plain"), "{preset}");
+    }
+}
+
+/// The two boxes that do inherit a built-in: one made from a preset that names a type, and one that
+/// names `issues`, typed or not.
+#[test]
+fn a_box_made_from_a_preset_and_a_box_that_names_issues_still_inherit() {
+    let fx = repo_fixture();
+    opt_in(&fx);
+    let out = boxed(&fx, &["new", "adr", "work/adr", "--title", "Decisions"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let readme = std::fs::read_to_string(fx.root.join("docs/boxes/work/adr/readme.md")).unwrap();
+    assert!(!readme.contains("## How an entry lives"), "{readme}");
+    let opened = text(&boxed(&fx, &["work/adr"]).stdout);
+    assert!(
+        opened.contains("## How an entry lives") && opened.contains("adopt <entry>"),
+        "{opened}"
+    );
+    collection_at(&fx, "work/items", &untyped_readme("issues"));
+    let opened = text(&boxed(&fx, &["work/items"]).stdout);
+    assert!(opened.contains("## When to open a bug"), "{opened}");
+}
+
+/// A repository template follows the rule of its own keys, `issues` too: one that names types is
+/// inherited by a box that holds each of them.
+// mutation: make the exception of the built-in `issues` an exception of the name, or inherit when
+// the box holds only one of the template's types.
+#[test]
+fn a_repository_template_that_names_types_is_inherited_only_by_a_box_that_holds_them() {
+    let template = |types: &str| {
+        format!("---\nlifetime: ledger\nsummary: s\n{types}\n---\n\n# {{title}}\n\n## Rules of the type\n\nMine.\n")
+    };
+    let typed_box = |types: &str, template: &str| {
+        format!("---\ntitle: B\nlifetime: ledger\n{types}\ntemplate: {template}\n---\nBody.\n")
+    };
+    let fx = fixture();
+    for (name, types) in [("issues", "type: bug"), ("both", "types: [bug, task]")] {
+        let dir = fx.root.join(format!(".codescout/box/templates/{name}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("readme.md"), template(types)).unwrap();
+    }
+    for (address, readme, inherits) in [
+        ("work/untyped", untyped_readme("issues"), false),
+        ("work/bugs", typed_box("type: bug", "issues"), true),
+        ("work/one", typed_box("type: bug", "both"), false),
+        ("work/each", typed_box("types: [task, bug]", "both"), true),
+    ] {
+        collection_at(&fx, address, &readme);
+        let out = boxed(&fx, &[address]);
+        let opened = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{address}: {opened}");
+        assert_eq!(
+            opened.contains("## Rules of the type"),
+            inherits,
+            "{address}: {opened}"
+        );
+    }
+}
+
 /// `add --<field> V` sets a declared field, in the form `list --<field> V` filters on.
 #[test]
 fn add_takes_a_declared_field_as_a_flag() {
