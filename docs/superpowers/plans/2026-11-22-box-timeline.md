@@ -15,7 +15,7 @@ title: Box Timeline Implementation Plan
 
 **Tech Stack:** Rust (`codescout` crate), tree-sitter via `crate::ast`, `sha2`, `chrono`, `serde_json`; tests with `cargo test` / `cargo nextest`, e2e in `tests/cli_box.rs`.
 
-**Spec:** `docs/superpowers/specs/2026-11-22-box-timeline-design.md` (id `353f290fcec8794c`). Read it before any task. Session log: the box `knowledge/box-timeline-session-log` (`codescout box knowledge/box-timeline-session-log`; entries W-1, F-1, F-2).
+**Spec:** `docs/superpowers/specs/2026-11-22-box-timeline-design.md` (id `353f290fcec8794c`). Read it before any task. Session log: the box `knowledge-log/box-timeline-session-log` (`codescout box knowledge-log/box-timeline-session-log`; entries W-1, F-1, F-2).
 
 ## Global Constraints
 

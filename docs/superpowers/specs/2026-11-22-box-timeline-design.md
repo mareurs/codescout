@@ -13,7 +13,7 @@ anchors:
 
 # Box timeline: decisions, supersession and staleness
 
-**Status:** draft, 2026-11-22. Written from a brainstorming conversation with the operator (session `c49182f2`), then read by a builder check (a fresh Opus subagent); its questions are answered below. Scout record: [[knowledge-box-timeline-session-log]] `W-1`; the two wrong evidence claims of the first draft: `F-1`.
+**Status:** draft, 2026-11-22. Written from a brainstorming conversation with the operator (session `c49182f2`), then read by a builder check (a fresh Opus subagent); its questions are answered below. Scout record: [[knowledge-log-box-timeline-session-log]] `W-1`; the two wrong evidence claims of the first draft: `F-1`.
 
 ## Intent
 
