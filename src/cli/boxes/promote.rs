@@ -642,11 +642,10 @@ struct TargetPlan {
     notes: Vec<String>,
 }
 
-/// Resolve the destination's field flags and validate them before preparing either checkout. `kind`
-/// is the kind of the new entry; `None` (not settled) asks the fields required of any kind.
+/// Validate the destination's field flags against the kind of the new entry.
 fn target_fields(
     schema: &CollectionSchema,
-    kind: Option<&str>,
+    kind: &str,
     flags: &[String],
     notes: &mut Vec<String>,
 ) -> Result<Option<Value>, Refusal> {
@@ -668,7 +667,7 @@ fn target_fields(
         i += used;
     }
     let fields = fields.into_iter().collect::<BTreeMap<_, _>>();
-    let problems = missing_required_entry_fields(schema, kind.unwrap_or_default(), &fields)
+    let problems = missing_required_entry_fields(schema, kind, &fields)
         .into_iter()
         .chain(validate_entry_fields(schema, &fields))
         .map(|problem| problem.to_string())
@@ -690,8 +689,8 @@ fn target_fields(
 /// ([`moved_files_as_planned`], by the contract of the target kind). A kind with a contract also gets
 /// its hash lines planned (`plan_moved_hashes` in `files`: the source hash file is read, an ignored target hash
 /// file refused), so everything `deliver` reads or checks afterwards is read or checked here. A target
-/// box that cannot be read, or a kind that is not settled, is left to the filing, which words its
-/// refusal.
+/// box that cannot be read is left to the filing when there are no field flags. A readable target
+/// must resolve a declared kind before field checks or attachment preparation.
 fn target_planned(
     root: &Path,
     to: &str,
@@ -706,16 +705,27 @@ fn target_planned(
         Err(error) => return Err(refusal_of(error.into())),
     };
     let schema = target.schema();
-    let mut notes = Vec::new();
-    let kind = args.kind.as_deref().or_else(|| schema.default_kind());
-    let fields = target_fields(schema, kind, &args.field_flags, &mut notes)?;
-    let Some(kind) = kind else {
-        return Ok(TargetPlan {
-            fields,
-            notes,
-            ..TargetPlan::default()
-        });
+    let kind = match args.kind.as_deref().or_else(|| schema.default_kind()) {
+        Some(kind) if schema.entry_kinds.iter().any(|declared| declared == kind) => kind,
+        unsettled => {
+            let choices = schema.entry_kinds.join(", ");
+            let reason = match unsettled {
+                Some(kind) => format!(
+                    "entry kind {kind:?} is not declared by box `{to}`. Available kinds are {choices}"
+                ),
+                None => format!(
+                    "no entry kind was given, and box `{to}` declares {} entry kinds: {choices}",
+                    schema.entry_kinds.len()
+                ),
+            };
+            return Err(Refusal {
+                reason,
+                hint: Some("pass `--kind <kind>` with one of the declared kinds".into()),
+            });
+        }
     };
+    let mut notes = Vec::new();
+    let fields = target_fields(schema, kind, &args.field_flags, &mut notes)?;
     let planned =
         moved_files_as_planned(root, parent_of(&source.rel), files, schema.files.get(kind));
     let title = format!("{:?}", args.title.as_deref().unwrap_or(&source.title));
@@ -3427,15 +3437,48 @@ mod tests {
         assert_eq!(out.code, 0, "{out:?}");
         assert_eq!(filed, [json!({"entry_kind": "bug", "severity": "med"})]);
 
-        // No kind in a box of two types: it cannot be known, so the fields of every kind are asked.
+        // In a mixed ledger the caller must select a kind before its fields are checked.
         let (out, source_kept, filed) = promote_into_typed(MIXED, &[]).await;
         assert_eq!(out.code, 2, "{out:?}");
-        assert!(
-            out.stdout.contains("field \"severity\" is required"),
-            "{out:?}"
-        );
+        assert!(out.stdout.contains("no entry kind was given"), "{out:?}");
+        assert!(out.stdout.contains("--kind"), "{out:?}");
+        assert!(!out.stdout.contains("severity"), "{out:?}");
         assert!(source_kept, "{out:?}");
         assert_eq!(filed, Vec::<Value>::new());
+    }
+
+    #[tokio::test]
+    async fn promote_checks_the_destination_kind_before_preparing_hidden_files() {
+        let r = boxes();
+        r.write(
+            "docs/boxes/t/t/readme.md",
+            "---\ntitle: T\nlifetime: ledger\ntypes: [bug, task]\n---\n",
+        );
+        with_files(&r, &[], &["b.pdf"]);
+        let door = PromoteDoor::new(&r);
+        let source_before = text_of(&r, SRC);
+        let target_before = files_of(&r, "t");
+        let attachment = format!("{S_DIR}/.hidden/{SRC_KEY}/b.pdf");
+
+        for (fields, message) in [
+            (&["--severity", "med"][..], "no entry kind was given"),
+            (
+                &["--kind", "absent", "--severity", "med"][..],
+                "entry kind \"absent\"",
+            ),
+        ] {
+            let mut args = vec!["cache", "--to", "t"];
+            args.extend_from_slice(fields);
+            let out = run(&door, "s", &args, "", false).await;
+            assert_eq!(out.code, 2, "{out:?}");
+            assert!(out.stdout.contains(message), "{out:?}");
+            assert!(out.stdout.contains("--kind"), "{out:?}");
+            assert!(!r.path().join(".gitignore").exists(), "{out:?}");
+            assert_eq!(text_of(&r, SRC), source_before);
+            assert_eq!(text_of(&r, &attachment), "b.pdf");
+            assert_eq!(files_of(&r, "t"), target_before);
+            assert!(door.actions().is_empty(), "{out:?}");
+        }
     }
 
     #[tokio::test]
