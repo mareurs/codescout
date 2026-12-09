@@ -244,6 +244,20 @@ def count_deliveries(dj):
     return sum(1 for r in records if isinstance(r, dict) and r.get("engine") == ENGINE) \
         if isinstance(records, list) else 0
 
+ROOT_CLASSES = ("live", "snapshot", "unjudged", "other")
+# The reason a row of each class is left out of the measure; None when it counts.
+ROOT_REASON = {"live": None, "snapshot": None, "unjudged": "gone worktree without a snapshot",
+               "other": "another or gone project root"}
+
+
+def roots_line(stats):
+    """One line: the rows, pairs and delivery records of the rows of counted binaries, by root class."""
+    return "roots (counted binaries): " + "; ".join(
+        f"{c} {stats[c]['rows']} rows, {len(stats[c]['pairs'])} pairs, "
+        f"{stats[c]['deliveries']} deliveries" for c in ROOT_CLASSES)
+
+
+
 
 
 
@@ -365,6 +379,11 @@ def main():
         "from tool_calls where cc_session_id is not null and called_at >= ? order by id",
         (since,)).fetchall()
 
+    stats = {c: {"rows": 0, "pairs": set(), "deliveries": 0} for c in ROOT_CLASSES}
+    snaps, snap_roots = {}, {}  # home -> its snapshot or None; gone roots judged from a snapshot
+    saved = [h for h in sorted(roots) if h.is_dir()]
+    today = datetime.date.today().isoformat()
+    failed = [h for h in saved if not save_snapshot(root, h, today)]
     pairs = collections.defaultdict(list)  # pair -> [(id, tool, outcome, input, project_root)]
     at_of = {}  # call id -> called_at, for the (a') split
     delivered = collections.defaultdict(dict)  # pair -> {(box, key): first delivery call id}
@@ -378,11 +397,24 @@ def main():
         pair = (sid, aid)
         pairs_all.add(pair)
         r = binaries.reason(sha, dirty)
-        if r is None and proot:
-            # A root of this repository that is gone cannot be judged; another project is no part of
-            # this rule.
-            home = pathlib.Path(proot).resolve()
-            r = None if home in roots and home.is_dir() else "another or gone project root"
+        if r is None:
+            # A row of a binary that counts is judged by its root: a live root, a gone root with a
+            # snapshot, a gone root of this repository without one (unjudged), or another root.
+            cls = "live"
+            if proot:
+                home = pathlib.Path(proot).resolve()
+                if home not in snaps:
+                    snaps[home] = load_snapshot(root, home)
+                cls = root_class(home, root, roots, snaps[home])
+                if cls == "snapshot" and home not in snap_roots:
+                    snap_roots[home] = snaps[home]
+                    for k, day in snaps[home]["created"].items():
+                        _CREATED[(home, *k.split("\t", 1))] = day
+            st = stats[cls]
+            st["rows"] += 1
+            st["pairs"].add(pair)
+            st["deliveries"] += count_deliveries(dj)
+            r = ROOT_REASON[cls]
         if r is not None:
             rows_out[r] += 1
             continue
@@ -413,8 +445,13 @@ def main():
                 delivered[pair].setdefault((box, key), cid)
 
     left = left_out_line(rows_out, pairs_all, set(pairs))
+    notes = [roots_line(stats)]
+    notes += [f"snapshot used: {h} taken {s['taken']}" for h, s in snap_roots.items()]
+    notes.append(f"snapshots: not saved ({len(failed)} of {len(saved)} roots could not be written)"
+                 if failed else f"snapshots: {len(saved)} roots saved in {root / SNAP_DIR}")
     if not n_deliveries:
         print(f"{NONE_LINE} since {since}; {left}")
+        print("\n".join(notes))
         return 0
 
     days = (datetime.datetime.fromisoformat(last_at)
@@ -425,6 +462,7 @@ def main():
     print(left)
     print(f"counted: {counted} rows, {counted_dirty} from a dirty build "
           f"({'left out by --clean-only' if clean_only else 'counted; --clean-only leaves them out'})")
+    print("\n".join(notes))
 
     # (a) combinations at an edit
     addresses = {box for box, _ in load_entries(root)} | {
@@ -446,9 +484,13 @@ def main():
                 home = pathlib.Path(proot).resolve() if proot else root
                 if home not in by_root:
                     by_root[home] = collections.defaultdict(set)
-                    for k, paths in load_entries(home).items():
-                        for p in paths:
-                            by_root[home][p].add(k)
+                    if home in snap_roots:
+                        for p, keys in snap_roots[home]["anchors"].items():
+                            by_root[home][p].update(tuple(k) for k in keys)
+                    else:
+                        for k, paths in load_entries(home).items():
+                            for p in paths:
+                                by_root[home][p].add(k)
                 p = rel_path(j.get("path"), proot, root)
                 for k in by_root[home].get(p, ()):
                     first_edit.setdefault(k, (cid, p, home))

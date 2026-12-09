@@ -101,3 +101,114 @@ class CountDeliveriesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---- Task 2: the whole script over a temporary repository -------------------------------------
+
+import sqlite3
+import subprocess
+
+SHA = "abc1234"
+EMPTY = "0 rows, 0 pairs, 0 deliveries"
+
+
+def git(cwd, *args):
+    subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True)
+
+
+def make_repo(base: Path) -> Path:
+    """A git repository with a linked worktree `.worktrees/wt` whose entry anchors src/w.py."""
+    repo = make_root(base.resolve() / "repo")
+    git(repo, "init", "-q")
+    git(repo, "config", "user.email", "t@example.invalid")
+    git(repo, "config", "user.name", "t")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "init")
+    wt = repo / ".worktrees/wt"
+    git(repo, "worktree", "add", "-q", "-b", "wt", str(wt))
+    (wt / "docs/boxes/b/c/e.md").write_text("---\nstatus: open\nanchors:\n- src/w.py\n---\nbody\n")
+    return repo
+
+
+def write_db(repo: Path, rows):
+    """rows: (project_root or None, kind, path) with kind `deliver` or `edit`; one pair `s1`."""
+    folder = repo / ".codescout"
+    folder.mkdir(exist_ok=True)
+    db = sqlite3.connect(folder / "usage.db")
+    db.execute(
+        "create table tool_calls (id integer primary key, cc_session_id text, agent_id text, "
+        "tool_name text, outcome text, input_json text, project_root text, deliveries_json text, "
+        "called_at text, codescout_sha text, codescout_dirty integer)")
+    for i, (proot, kind, path) in enumerate(rows, 1):
+        if kind == "deliver":
+            dj = json.dumps([{"engine": m.ENGINE, "ledger_keys": ["anchored:b/c/e"],
+                              "blocks": [{"sha256": "x", "bytes": 100}]}])
+            tool, inp = "read_file", json.dumps({"path": path})
+        else:
+            dj, tool, inp = None, "edit_file", json.dumps({"path": path})
+        db.execute("insert into tool_calls values (?,?,?,?,?,?,?,?,?,?,?)",
+                   (i, "s1", None, tool, "success", inp, proot and str(proot), dj,
+                    f"2026-12-01 10:00:{i:02d}", SHA, 0))
+    db.commit()
+    db.close()
+
+
+def run_measure(repo: Path) -> str:
+    out = subprocess.run(["python3", "-I", str(SCRIPT), str(repo), "--since", "2026-01-01",
+                          "--sha", SHA], capture_output=True, text=True, check=True)
+    return out.stdout
+
+
+def roots_expect(live=EMPTY, snapshot=EMPTY, unjudged=EMPTY, other=EMPTY) -> str:
+    return (f"roots (counted binaries): live {live}; snapshot {snapshot}; "
+            f"unjudged {unjudged}; other {other}")
+
+
+class WholeScriptTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.repo = make_repo(Path(self._tmp.name))
+        self.wt = self.repo / ".worktrees/wt"
+
+    def test_a_gone_worktree_is_judged_from_its_snapshot(self):
+        write_db(self.repo, [(self.wt, "deliver", "src/w.py"), (self.wt, "edit", "src/w.py")])
+        run_measure(self.repo)  # the worktree lives: the run saves its snapshot
+        git(self.repo, "worktree", "remove", "--force", str(self.wt))
+        out = run_measure(self.repo)
+        self.assertIn(roots_expect(snapshot="2 rows, 1 pairs, 1 deliveries"), out)
+        self.assertIn("(a) (pair, entry) at an edit: 1; delivered on an earlier call: 1", out)
+        self.assertIn("snapshot used: " + str(self.wt), out)
+
+    def test_a_gone_worktree_without_a_snapshot_is_unjudged_and_counted(self):
+        never = self.repo / ".worktrees/never"
+        write_db(self.repo, [(never, "deliver", "src/w.py"), (never, "edit", "src/w.py")])
+        out = run_measure(self.repo)
+        self.assertIn(roots_expect(unjudged="2 rows, 1 pairs, 1 deliveries"), out)
+        self.assertIn("gone worktree without a snapshot 2", out)
+        self.assertNotIn("(a) (pair, entry)", out)  # nothing counted: the early-return path
+
+    def test_a_gone_root_outside_the_repository_stays_other(self):
+        sibling = self.repo.parent / "repo-sibling/x"
+        write_db(self.repo, [(sibling, "deliver", "src/w.py"), (sibling, "edit", "src/w.py")])
+        out = run_measure(self.repo)
+        self.assertIn(roots_expect(other="2 rows, 1 pairs, 1 deliveries"), out)
+        self.assertIn("another or gone project root 2", out)
+
+    def test_a_row_without_project_root_counts_as_the_checkout(self):
+        write_db(self.repo, [(None, "deliver", "src/a.py"), (None, "edit", "src/a.py")])
+        out = run_measure(self.repo)
+        self.assertIn(roots_expect(live="2 rows, 1 pairs, 1 deliveries"), out)
+
+    def test_the_run_names_what_it_saved(self):
+        write_db(self.repo, [(self.repo, "deliver", "src/a.py"), (self.repo, "edit", "src/a.py")])
+        out = run_measure(self.repo)
+        self.assertIn("snapshots: 2 roots saved", out)
+        self.assertEqual(len(list((self.repo / m.SNAP_DIR).glob("*.json"))), 2)
+
+    def test_a_run_prints_when_nothing_can_be_saved(self):
+        write_db(self.repo, [(self.repo, "deliver", "src/a.py"), (self.repo, "edit", "src/a.py")])
+        (self.repo / m.SNAP_DIR).write_text("a file where the folder should be")
+        out = run_measure(self.repo)
+        self.assertIn("snapshots: not saved (", out)
+        self.assertIn("(a) (pair, entry) at an edit: 1", out)
