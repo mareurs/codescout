@@ -100,6 +100,15 @@ fn readme_body(root: &Path, dir: &str) -> Result<String> {
     Ok(readme_served(root, dir, None)?.0)
 }
 
+/// The summary of the collection folder `dir` (repo-relative): the first sentence of its readme, as
+/// the open view lists it; empty when the readme is missing, unreadable or has no text beyond its
+/// heading.
+pub(super) fn collection_summary(root: &Path, dir: &str) -> String {
+    readme_body(root, dir)
+        .map(|body| first_sentence(&body, SUMMARY_BYTES))
+        .unwrap_or_default()
+}
+
 /// The body of the readme of `dir` as the open view prints it (trimmed), and the bytes that
 /// [`readme::served`] measures (untrimmed): the number the budget line and `check` name. `template`
 /// is the template the readme names and the types the box holds, as [`readme::served`] takes them.
@@ -755,9 +764,7 @@ fn collection_line(
             hot: build_hot_view(&loaded, today, suspects).ok().map(|v| v.hot),
             lifecycle: lifecycle_word(loaded.schema().lifetime),
             unread: loaded.unread.len(),
-            summary: readme_body(root, &loaded.dir)
-                .map(|body| first_sentence(&body, SUMMARY_BYTES))
-                .unwrap_or_default(),
+            summary: collection_summary(root, &loaded.dir),
             hot_cap: loaded.schema().hot_cap,
             dir: Some(loaded.dir.clone()),
             ended: loaded.schema().ended,

@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use super::check::{self, Addendum};
 use super::core;
+use super::layout::layout_notes;
 use super::names::{self, BOX_DIR, OLD_SCRIPTS_DIR, SCRIPTS_DIR, STATE_DIR};
 use super::new::RESERVED_KEYS;
 use super::templates::TEMPLATES_DIR;
@@ -414,8 +415,10 @@ fn render_candidates(found: &[Candidate]) -> String {
 /// names), then the box candidates, then a root `check.py` if
 /// there is one. Exit `1` when any finding exists; candidates alone keep the exit `0`. The scope line
 /// names what the check read: the ledger folder, the root scripts and the keys of the live
-/// collections. With `json`: `{"shown", "scope", "findings": <the ledger's object>, "box_check",
-/// "no_topic", "root_problems", "candidates": [{topic, open, entries}]}`.
+/// collections. After the candidates come the layout notes, one line each ([`layout_notes`]); they
+/// never change the exit code. With `json`: `{"shown", "scope", "findings": <the ledger's object>,
+/// "box_check", "no_topic", "root_problems", "candidates": [{topic, open, entries}],
+/// "layout_notes": [string]}`.
 ///
 /// An error is a `NOT SHOWN` reason, as in [`check::check_box`]: the ledger cannot be loaded.
 pub fn check_root(
@@ -429,6 +432,7 @@ pub fn check_root(
     let no_topic = without_topic(&loaded);
     let problems = root_problems(root);
     let found = candidates(&loaded);
+    let layout = layout_notes(root);
     let live = collection_addresses(root).len();
     let extra = Addendum {
         scope: format!(
@@ -440,7 +444,8 @@ pub fn check_root(
             ("entries with no topic", no_topic.clone()),
             ("root problems", problems.clone()),
         ],
-        notes: render_candidates(&found),
+        notes: render_candidates(&found)
+            + &layout.iter().map(|n| format!("{n}\n")).collect::<String>(),
         json: [
             ("no_topic".to_string(), serde_json::json!(no_topic)),
             ("root_problems".to_string(), serde_json::json!(problems)),
@@ -451,6 +456,7 @@ pub fn check_root(
                     .map(|c| serde_json::json!({"topic": c.topic, "open": c.open, "entries": c.entries}))
                     .collect(),
             ),
+            ("layout_notes".to_string(), serde_json::json!(layout)),
         ]
         .into_iter()
         .collect(),
