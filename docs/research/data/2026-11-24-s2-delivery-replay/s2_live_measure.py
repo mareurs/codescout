@@ -61,7 +61,7 @@ Exit 0, also when there is no counted delivery: before the first one it prints
 left-out line. The ADR rule of S2 (2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a):
 a window of at least 7 days, (a) >= 80%, (b) average <= 2 KB. (c) and (d) have no threshold.
 """
-import collections, datetime, json, pathlib, re, sqlite3, subprocess, sys
+import collections, datetime, hashlib, json, pathlib, re, sqlite3, subprocess, sys
 
 EDIT = {"edit_code", "edit_file", "create_file"}
 ENGINE = "anchored-entries"
@@ -183,6 +183,68 @@ def created_day(home, box, key):
             pass
         _CREATED[k] = day or (key[:10] if re.match(r"\d{4}-\d{2}-\d{2}", key) else "")
     return _CREATED[k]
+
+SNAP_DIR = ".codescout/s2-roots"
+
+
+def root_key(home):
+    """The file stem of a root's snapshot: a hash of its resolved path, so two worktrees with one
+    directory name under different parents do not share a file."""
+    return hashlib.sha1(str(home).encode()).hexdigest()[:16]
+
+
+def save_snapshot(root, home, today):
+    """Writes what the script knows of the entries of `home` to `<root>/SNAP_DIR/<key>.json`: the
+    anchor map and each entry's creation day. False when the folder cannot be written."""
+    try:
+        anchors = collections.defaultdict(list)
+        created = {}
+        for (box, key), paths in load_entries(home).items():
+            created[f"{box}\t{key}"] = created_day(home, box, key)
+            for p in paths:
+                anchors[p].append([box, key])
+        folder = root / SNAP_DIR
+        folder.mkdir(parents=True, exist_ok=True)
+        data = {"home": str(home), "taken": today,
+                "anchors": {p: sorted(v) for p, v in anchors.items()}, "created": created}
+        (folder / f"{root_key(home)}.json").write_text(json.dumps(data, sort_keys=True))
+        return True
+    except OSError:
+        return False
+
+
+def load_snapshot(root, home):
+    """The snapshot of `home`, or None when it is absent, not JSON, or lacks a field."""
+    try:
+        data = json.loads((root / SNAP_DIR / f"{root_key(home)}.json").read_text())
+    except (OSError, ValueError):
+        return None
+    ok = isinstance(data, dict) and all(k in data for k in ("taken", "anchors", "created"))
+    return data if ok else None
+
+
+def root_class(home, root, roots, snapshot):
+    """How a row's `project_root` is judged: `live` (the checkout or a linked worktree that exists),
+    `snapshot` (gone, with a snapshot), `unjudged` (gone, under this repository's path, no
+    snapshot) or `other` (anything else: another project, or a gone root that cannot be shown to be
+    this repository's)."""
+    if home in roots and home.is_dir():
+        return "live"
+    if snapshot is not None:
+        return "snapshot"
+    return "unjudged" if str(home).startswith(str(root) + "/") else "other"
+
+
+def count_deliveries(dj):
+    """The number of `anchored-entries` records in a row's `deliveries_json`; 0 when it has none."""
+    try:
+        records = json.loads(dj) if dj else []
+    except ValueError:
+        return 0
+    return sum(1 for r in records if isinstance(r, dict) and r.get("engine") == ENGINE) \
+        if isinstance(records, list) else 0
+
+
 
 
 def pct(n, d):
