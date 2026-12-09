@@ -2,6 +2,8 @@
 lifetime: ledger
 singleton: false
 summary: decisions about the system, with their alternatives and what they cost
+box: knowledge
+collection: adr
 version: 1
 type: decision
 commit: new-entries

@@ -61,6 +61,10 @@ pub struct Template {
     pub lifetime: Lifetime,
     pub singleton: bool,
     pub summary: String,
+    /// The box a `box new` without a box makes the collection in (readme key `box`).
+    pub default_box: Option<String>,
+    /// The collection name `box new` takes without one (readme key `collection`); only with `default_box`.
+    pub default_collection: Option<String>,
     /// The version of the bundle, a positive integer; `1` when the readme holds none.
     pub version: u32,
     /// Whether `version` is the default, because the readme holds none.
@@ -109,6 +113,7 @@ pub fn parse(name: &str, text: &str, origin: Origin) -> Result<Template, String>
     let lifetime = take_lifetime(&extra)?;
     let summary = take_summary(&mut extra)?;
     let singleton = take_singleton(&mut extra)?;
+    let (default_box, default_collection) = take_default_target(&mut extra)?;
     let (version, version_defaulted) = take_version(&mut extra)?;
     if let Some(k) = extra.keys().find(|k| !SCHEMA_KEYS.contains(&k.as_str())) {
         let schema: Vec<&str> = SCHEMA_KEYS
@@ -117,7 +122,7 @@ pub fn parse(name: &str, text: &str, origin: Origin) -> Result<Template, String>
             .filter(|k| ![KEY_LIFETIME, KEY_TEMPLATE, KEY_TEMPLATE_VERSION].contains(k))
             .collect();
         return Err(format!(
-            "unknown key {k:?}; a template takes lifetime, singleton, summary, version and {}",
+            "unknown key {k:?}; a template takes lifetime, singleton, summary, box, collection, version and {}",
             schema.join(", ")
         ));
     }
@@ -133,6 +138,8 @@ pub fn parse(name: &str, text: &str, origin: Origin) -> Result<Template, String>
         lifetime,
         singleton,
         summary,
+        default_box,
+        default_collection,
         version,
         version_defaulted,
         extra,
@@ -194,6 +201,30 @@ fn take_singleton(extra: &mut BTreeMap<String, Value>) -> Result<bool, String> {
         Some(Value::Bool(b)) => Ok(b),
         Some(other) => Err(format!("`singleton` {other} must be true or false")),
     }
+}
+
+/// The default `(box, collection)` the template names: the keys `box` and `collection`, each a
+/// key. A collection needs a box. Both leave `extra`, so a collection made from the template does
+/// not spell them.
+fn take_default_target(
+    extra: &mut BTreeMap<String, Value>,
+) -> Result<(Option<String>, Option<String>), String> {
+    let mut take = |name: &str| -> Result<Option<String>, String> {
+        let Some(v) = extra.remove(name) else {
+            return Ok(None);
+        };
+        let s = v
+            .as_str()
+            .ok_or_else(|| format!("`{name}` {v} must be a key such as `knowledge`"))?;
+        Key::parse(s).map_err(|e| format!("`{name}` {s:?} is not a key: {e}"))?;
+        Ok(Some(s.to_string()))
+    };
+    let box_key = take("box")?;
+    let collection = take("collection")?;
+    if collection.is_some() && box_key.is_none() {
+        return Err("`collection` needs `box`: name the box too".into());
+    }
+    Ok((box_key, collection))
 }
 
 /// The version of the template and whether it is the default: a readme without `version` is
@@ -1065,6 +1096,85 @@ mod tests {
         assert_eq!(t.lifetime, Lifetime::Scratch);
     }
 
+    const NOTES_HEADER: &str = "lifetime: ledger\nsummary: s\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n";
+
+    fn notes_with(extra: &str) -> String {
+        format!("---\n{NOTES_HEADER}{extra}---\n\n# {{title}}\n")
+    }
+
+    #[test]
+    fn a_template_may_name_a_default_box_and_collection() {
+        let t = parse(
+            "notes",
+            &notes_with("box: knowledge\ncollection: adr\n"),
+            Origin::Repo,
+        )
+        .unwrap();
+        assert_eq!(t.default_box.as_deref(), Some("knowledge"));
+        assert_eq!(t.default_collection.as_deref(), Some("adr"));
+        assert!(
+            !t.extra.contains_key("box") && !t.extra.contains_key("collection"),
+            "{:?}",
+            t.extra
+        );
+        let box_only = parse("notes", &notes_with("box: knowledge\n"), Origin::Repo).unwrap();
+        assert_eq!(
+            (box_only.default_box.as_deref(), box_only.default_collection),
+            (Some("knowledge"), None)
+        );
+        let none = parse("notes", &notes_with(""), Origin::Repo).unwrap();
+        assert_eq!((none.default_box, none.default_collection), (None, None));
+        // A collection made from the template does not spell the keys.
+        let readme = collection_readme("x", &t.extra, &t.body).unwrap();
+        assert!(
+            !readme.contains("box:") && !readme.contains("collection:"),
+            "{readme}"
+        );
+    }
+
+    #[test]
+    fn a_default_collection_without_a_default_box_is_refused() {
+        let err = parse("notes", &notes_with("collection: adr\n"), Origin::Repo).unwrap_err();
+        assert!(
+            err.contains("`collection` needs `box`: name the box too"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_default_box_that_is_not_a_key_is_refused() {
+        let err = parse("notes", &notes_with("box: Bad_Name\n"), Origin::Repo).unwrap_err();
+        assert!(err.contains("`box`") && err.contains("Bad_Name"), "{err}");
+        let err = parse(
+            "notes",
+            &notes_with("box: knowledge\ncollection: 7\n"),
+            Origin::Repo,
+        )
+        .unwrap_err();
+        assert!(err.contains("`collection`"), "{err}");
+    }
+
+    #[test]
+    fn the_built_in_templates_name_their_default_targets() {
+        for (name, want) in [
+            ("adr", Some(("knowledge", Some("adr")))),
+            ("issues", Some(("quality", Some("bugs")))),
+            ("laws", Some(("knowledge", Some("laws")))),
+            ("residuals", Some(("runtime", Some("residuals")))),
+            ("worklog", Some(("knowledge-log", None))),
+            ("constitution", None),
+            ("runtime", None),
+            ("scratch", None),
+        ] {
+            let t = builtin_named(name);
+            let got = t
+                .default_box
+                .as_deref()
+                .map(|b| (b, t.default_collection.as_deref()));
+            assert_eq!(got, want, "{name}");
+        }
+    }
+
     #[test]
     fn parse_refuses_each_broken_header_with_its_reason() {
         let ok = "---\nlifetime: ledger\nsummary: s\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n";
@@ -1172,7 +1282,9 @@ mod tests {
         let text = "---\nlifetime: ledger\nsummary: s\ncolour: red\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n";
         let err = parse("notes", text, Origin::Repo).unwrap_err();
         assert!(
-            err.contains("a template takes lifetime, singleton, summary, version and "),
+            err.contains(
+                "a template takes lifetime, singleton, summary, box, collection, version and "
+            ),
             "{err:?}"
         );
         let listed = err.split_once(" and ").unwrap().1;

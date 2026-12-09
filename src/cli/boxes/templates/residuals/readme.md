@@ -2,6 +2,8 @@
 lifetime: ledger
 singleton: false
 summary: work that a finished step or plan leaves undone
+box: runtime
+collection: residuals
 version: 1
 type: task
 commit: new-entries

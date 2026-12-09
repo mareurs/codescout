@@ -2,6 +2,8 @@
 lifetime: ledger
 singleton: false
 summary: bugs of a repository, from open to fixed, each fix with its anchor
+box: quality
+collection: bugs
 version: 4
 type: bug
 key_style: dated

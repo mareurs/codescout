@@ -2,6 +2,8 @@
 lifetime: ledger
 singleton: false
 summary: rules and traps of a repository, each anchored at the files it is about
+box: knowledge
+collection: laws
 version: 1
 type: law
 key_style: name

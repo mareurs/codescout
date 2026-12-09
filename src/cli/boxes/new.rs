@@ -107,6 +107,9 @@ pub fn list(root: &Path, json: bool) -> Outcome {
                 if t.lifetime == Lifetime::Scratch {
                     object["made_by"] = serde_json::json!(SCRATCH_MADE_BY);
                 }
+                if let Some(address) = default_address(t) {
+                    object["default"] = serde_json::json!(address);
+                }
                 object
             })
             .collect();
@@ -150,9 +153,13 @@ pub fn list(root: &Path, json: bool) -> Outcome {
         );
         for (t, cell) in loaded.templates.iter().zip(&cells) {
             out.push_str(&format!(
-                "  {:<name_w$}   {cell:<cell_w$}   {}\n",
+                "  {:<name_w$}   {cell:<cell_w$}   {}",
                 t.name, t.summary
             ));
+            if let Some(address) = default_address(t) {
+                out.push_str(&format!(" -> {address}"));
+            }
+            out.push('\n');
         }
         if loaded
             .templates
@@ -171,6 +178,14 @@ pub fn list(root: &Path, json: bool) -> Outcome {
         out
     };
     Outcome { code: 0, stdout }
+}
+
+/// Where `box new` puts a collection made from `t` when it is given no address: `<box>/<collection>`,
+/// or `<box>/<name>` when the template names a box only; `None` when it names no box.
+fn default_address(t: &Template) -> Option<String> {
+    let box_key = t.default_box.as_deref()?;
+    let collection = t.default_collection.as_deref().unwrap_or(&t.name);
+    Some(format!("{box_key}/{collection}"))
 }
 
 fn origin_name(origin: Origin) -> &'static str {
@@ -1664,6 +1679,42 @@ mod tests {
         );
         let json: Value = serde_json::from_str(&list(dir.path(), true).stdout).unwrap();
         assert_eq!(json["broken"][0]["entry"], format!("{file}/"));
+    }
+
+    /// A template that names a default box shows it as `-> <box>/<collection>` (`<box>/<name>`
+    /// when it names no collection); one that names none shows nothing.
+    #[test]
+    fn the_template_list_shows_the_default_address() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = list(dir.path(), false).stdout;
+        let line = |name: &str| {
+            text.lines()
+                .find(|l| l.trim_start().starts_with(name))
+                .unwrap_or_else(|| panic!("no line for {name}: {text}"))
+                .to_string()
+        };
+        assert!(line("adr").ends_with(" -> knowledge/adr"), "{text}");
+        assert!(line("issues").ends_with(" -> quality/bugs"), "{text}");
+        assert!(
+            line("worklog").ends_with(" -> knowledge-log/worklog"),
+            "{text}"
+        );
+        assert!(!line("scratch").contains("->"), "{text}");
+        assert!(!line("constitution").contains("->"), "{text}");
+        let json: Value = serde_json::from_str(&list(dir.path(), true).stdout).unwrap();
+        let of = |name: &str| {
+            json["templates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["name"] == name)
+                .unwrap_or_else(|| panic!("no template {name}"))
+                .clone()
+        };
+        assert_eq!(of("adr")["default"], "knowledge/adr");
+        assert_eq!(of("worklog")["default"], "knowledge-log/worklog");
+        assert!(of("scratch").get("default").is_none());
+        assert!(of("runtime").get("default").is_none());
     }
 
     #[test]
