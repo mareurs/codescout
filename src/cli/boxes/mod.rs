@@ -3236,6 +3236,30 @@ mod tests {
     }
 
     #[test]
+    fn box_new_help_states_the_grammar() {
+        let r = Repo::new();
+        let out = call(&r, Some("new"), Some("worklog"), &["--help"], false, false);
+        assert_eq!(out.code, 0, "{out:?}");
+        for line in [
+            "codescout box new <template> [<name>] --title \"<title>\"",
+            "codescout box new <template> <box>/<collection> --title \"<title>\"",
+        ] {
+            assert!(out.stdout.contains(line), "{line}\n{}", out.stdout);
+        }
+        assert!(
+            out.stdout
+                .contains("<name> is the collection in the template's default box"),
+            "{}",
+            out.stdout
+        );
+        assert!(
+            !out.stdout.contains("a name with no slash"),
+            "{}",
+            out.stdout
+        );
+    }
+
+    #[test]
     fn the_first_session_call_of_new_puts_the_card_before_the_list_and_the_second_does_not() {
         let r = Repo::new();
         let hints = tempfile::tempdir().unwrap();

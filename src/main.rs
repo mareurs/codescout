@@ -297,7 +297,8 @@ enum Commands {
     /// `codescout box new` lists the templates (built in, or a folder `.codescout/box/templates/<name>/`
     /// of the repository); `codescout box new <template> <box>/<collection> --title "<title>"` makes
     /// the collection, and the box readme when the box has none, and prints the commit line (a
-    /// bare `<name>` is the box and the collection both); `<template>` is a name, or the path of a
+    /// bare `<name>` is the collection in the template's default box, or the box and the collection
+    /// both when the template names none); `<template>` is a name, or the path of a
     /// template folder (`./recon`), and a name that no template has is read as the folder
     /// `./<name>` when it holds `readme.md`. `box new` copies the `scripts/` folder of the template into
     /// `docs/boxes/<box>/<collection>/scripts/`. `codescout box new -h` prints its

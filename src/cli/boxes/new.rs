@@ -71,9 +71,8 @@ pub(super) use typed_help;
 /// The usage of `codescout box new`, the answer of every spelling of its help.
 pub const NEW_USAGE: &str = concat!(
     "codescout box new                                                    the templates\n",
-    "codescout box new <template> <box>/<collection> --title \"<title>\"    make a collection from a template, and its box when it is missing\n",
-    "codescout box new <template> <name> --title \"<title>\"               the same with the box and the collection both <name>, when the template has no default box\n",
-    "a name with no slash is the collection, in the template's default box\n",
+    "codescout box new <template> [<name>] --title \"<title>\"              make a collection from a template: <name> is the collection in the template's default box (no <name> makes the template's default address); with no default box, <name> is box and collection both\n",
+    "codescout box new <template> <box>/<collection> --title \"<title>\"    the same at an explicit address, and its box when it is missing\n",
     "  [--owner \"<who>\"]        the owner line of the readme\n",
     "  [--exit-when \"<text>\"]   a stream's end condition, in place of the template's\n",
     "  [--json]                 one JSON object\n",
@@ -378,8 +377,9 @@ fn own_body(template_body: &str) -> String {
     format!("{}\n", parts.join("\n\n"))
 }
 
-/// The target `box new` reads from the key given for `t`: an address, or a bare name that is both
-/// box and collection. The note says what a default of the template added, when one did.
+/// The target `box new` reads from the key given for `t`: an address, or a bare name, which is the
+/// collection in the template's default box, or both box and collection when the template names
+/// none. The note says what a default of the template added, when one did.
 fn resolve_target(t: &Template, key: Option<&str>) -> Result<(String, Option<String>), String> {
     let name = &t.name;
     if t.singleton {
@@ -421,8 +421,8 @@ fn resolve_target(t: &Template, key: Option<&str>) -> Result<(String, Option<Str
 }
 
 /// The argument object of `doc(action="create", kind="collection")` for this template and these
-/// arguments, with the address of the new collection: `<box>/<collection>`, or a bare name that is
-/// both.
+/// arguments, with the address of the new collection: `<box>/<collection>`, or a bare name, which
+/// is the collection in the template's default box, or both when the template names none.
 pub fn door_input(t: &Template, a: &NewArgs) -> Result<(Address, Value), String> {
     if t.lifetime == Lifetime::Scratch {
         return Err("a scratch box is made by its first codescout box scratch add; run codescout box scratch add --title <title>".into());
@@ -2447,16 +2447,6 @@ mod tests {
         assert!(target(&t, Some("foo"))
             .unwrap_err()
             .contains("makes one box"));
-    }
-
-    #[test]
-    fn box_new_help_states_the_grammar() {
-        assert!(
-            NEW_USAGE.contains(
-                "a name with no slash is the collection, in the template's default box\n"
-            ),
-            "{NEW_USAGE}"
-        );
     }
 
     fn new_args(template: &str, root: &Path, args: &[&str]) -> BoxArgs {
