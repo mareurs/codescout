@@ -29,7 +29,7 @@ put a justification into a new test's doc comment that I had not checked:
 carve-out I had just written. The claim was false, and it was the *reason* given for the
 test's design.
 
-**Why this is worth an entry rather than a quiet correction.** One hour earlier I filed [[knowledge-bug-claim-liveness-session-log:F-3]] in
+**Why this is worth an entry rather than a quiet correction.** One hour earlier I filed [[knowledge-log-bug-claim-liveness-session-log:F-3]] in
 this same ledger, whose entire subject is `doctor` emitting a `detail` string that *asserts a
 false cause* — prose that is confident, load-bearing, and untested by construction. I then
 committed the same defect, in the same shape, into a test comment, while writing the fix for
