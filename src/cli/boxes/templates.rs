@@ -3,7 +3,7 @@
 //! A template is a folder: `readme.md`, optional verbs `<verb>.py`, the test of each verb
 //! `tests/test_<verb>.py`, and a `version` in the frontmatter of the readme. The bundle mirrors the
 //! scripts folder of the box it makes, with `readme.md` added. The frontmatter of the readme holds
-//! the header keys `lifetime`, `singleton`, `summary` and `version`, then the schema keys of a
+//! the header keys `lifetime`, `singleton`, `summary`, `box`, `collection` and `version`, then the schema keys of a
 //! collection readme; its body is the readme body, which may hold `{title}`. A template may name a
 //! `type` in place of its type keys. The binary ships `adr`, `constitution`, `issues`, `laws`,
 //! `residuals`, `runtime`, `scratch` and `worklog`; a repository adds its own as
@@ -213,10 +213,13 @@ fn take_default_target(
         let Some(v) = extra.remove(name) else {
             return Ok(None);
         };
-        let s = v
-            .as_str()
-            .ok_or_else(|| format!("`{name}` {v} must be a key such as `knowledge`"))?;
-        Key::parse(s).map_err(|e| format!("`{name}` {s:?} is not a key: {e}"))?;
+        let not_a_key = || {
+            format!(
+                "`{name}` {v} must be a key: lowercase letters and digits, one '-' between runs; edit the value"
+            )
+        };
+        let s = v.as_str().ok_or_else(not_a_key)?;
+        Key::parse(s).map_err(|_| not_a_key())?;
         Ok(Some(s.to_string()))
     };
     let box_key = take("box")?;
@@ -1144,14 +1147,24 @@ mod tests {
     #[test]
     fn a_default_box_that_is_not_a_key_is_refused() {
         let err = parse("notes", &notes_with("box: Bad_Name\n"), Origin::Repo).unwrap_err();
-        assert!(err.contains("`box`") && err.contains("Bad_Name"), "{err}");
-        let err = parse(
-            "notes",
-            &notes_with("box: knowledge\ncollection: 7\n"),
-            Origin::Repo,
-        )
-        .unwrap_err();
-        assert!(err.contains("`collection`"), "{err}");
+        assert_eq!(
+            err,
+            "`box` \"Bad_Name\" must be a key: lowercase letters and digits, one '-' between runs; edit the value"
+        );
+        for (extra, key) in [
+            ("box: a/b\n", "box"),
+            ("box: \"\"\n", "box"),
+            ("box: 3\n", "box"),
+            ("box: knowledge\ncollection: Bad_Name\n", "collection"),
+            ("box: knowledge\ncollection: 7\n", "collection"),
+        ] {
+            let err = parse("notes", &notes_with(extra), Origin::Repo).unwrap_err();
+            assert!(
+                err.starts_with(&format!("`{key}` ")) && err.contains("must be a key"),
+                "{extra:?}: {err}"
+            );
+            assert!(!err.contains("rename the file"), "{extra:?}: {err}");
+        }
     }
 
     #[test]

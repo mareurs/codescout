@@ -180,11 +180,12 @@ pub fn list(root: &Path, json: bool) -> Outcome {
     Outcome { code: 0, stdout }
 }
 
-/// Where `box new` puts a collection made from `t` when it is given no address: `<box>/<collection>`,
-/// or `<box>/<name>` when the template names a box only; `None` when it names no box.
+/// The address a list shows for `t`: `<box>/<collection>`, or `<box>/<name>` with the literal
+/// placeholder `<name>` when the template names a box only (the caller gives the name); `None`
+/// when it names no box.
 fn default_address(t: &Template) -> Option<String> {
     let box_key = t.default_box.as_deref()?;
-    let collection = t.default_collection.as_deref().unwrap_or(&t.name);
+    let collection = t.default_collection.as_deref().unwrap_or("<name>");
     Some(format!("{box_key}/{collection}"))
 }
 
@@ -1696,7 +1697,7 @@ mod tests {
         assert!(line("adr").ends_with(" -> knowledge/adr"), "{text}");
         assert!(line("issues").ends_with(" -> quality/bugs"), "{text}");
         assert!(
-            line("worklog").ends_with(" -> knowledge-log/worklog"),
+            line("worklog").ends_with(" -> knowledge-log/<name>"),
             "{text}"
         );
         assert!(!line("scratch").contains("->"), "{text}");
@@ -1712,7 +1713,7 @@ mod tests {
                 .clone()
         };
         assert_eq!(of("adr")["default"], "knowledge/adr");
-        assert_eq!(of("worklog")["default"], "knowledge-log/worklog");
+        assert_eq!(of("worklog")["default"], "knowledge-log/<name>");
         assert!(of("scratch").get("default").is_none());
         assert!(of("runtime").get("default").is_none());
     }
