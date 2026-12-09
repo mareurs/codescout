@@ -43,7 +43,7 @@ archived: 2026-11-28
 
 Both fixed in claude-plugins:c95adee. The companion side is now caught up; future drift surfaces immediately in CI.
 
-**Filters added** (lint-FP control, similar to [[pika-pika:H-5]] precursor work):
+**Filters added** (lint-FP control, similar to [[codescout-pika:H-5]] precursor work):
 - Skip `*.test.sh` files (regression sentinels that intentionally cite stale names)
 - Allowlist `activate_project` as a host-harness equivalent of codescout's `workspace`
 - Scrub shell `#` comments before stale-name check (lets header docs explain consolidation history)

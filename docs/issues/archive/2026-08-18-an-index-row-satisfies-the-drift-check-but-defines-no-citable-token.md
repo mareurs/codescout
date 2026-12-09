@@ -131,7 +131,7 @@ predicates disagree". `append_entry` has **two** paths, ~65 lines apart in one f
   already fully correct. `append_entry.rs:23` documents the heading as `<level> <ID> — <title>`;
   `:201` and `:210` tell the caller *"the shape link_scan defines an entry token only…"*; `:136`
   says a section written that way **"cannot be born undefined"**. It even derives the ledger's own
-  heading level so a `###`-level ledger is told `### U-40 — <title>` rather than `##` (the [[pika-pika:U-40]]
+  heading level so a `###`-level ledger is told `### U-40 — <title>` rather than `##` (the [[codescout-pika:U-40]]
   fix).
 - **Params ledgers** (`entry_collection`, rows in the catalog) — says *"Add the row(s) to the
   body's table/section"* and never mentions a heading at all.

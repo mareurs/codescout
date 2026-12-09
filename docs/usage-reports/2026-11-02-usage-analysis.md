@@ -46,7 +46,7 @@ Other LSP failures in the window: java, 21 "LSP server disconnected" (last 2026-
 
 ### 4. `edit_file(replace_all=true)` reports no count
 
-Reproduced on a scratch file: three occurrences replaced, response carries no count. Reproduced on a scratch file: three occurrences replaced, response carries no count. Filed as `docs/issues/archive/2026-11-02-edit-file-replace-all-answers-a-bare-ok-with-no-count-of-the-sites-it-replaced.md` (friction log [[pika-pika:U-37]], [[pika-pika:U-38]]). Fixed afterwards on `experiments` at `f77ac83c9`: with `replace_all` the answer now carries `replaced`.
+Reproduced on a scratch file: three occurrences replaced, response carries no count. Reproduced on a scratch file: three occurrences replaced, response carries no count. Filed as `docs/issues/archive/2026-11-02-edit-file-replace-all-answers-a-bare-ok-with-no-count-of-the-sites-it-replaced.md` (friction log [[codescout-pika:U-37]], [[codescout-pika:U-38]]). Fixed afterwards on `experiments` at `f77ac83c9`: with `replace_all` the answer now carries `replaced`.
 
 ### 5. Writes to the shared catalog from under `/tmp` are refused (11)
 
@@ -58,7 +58,7 @@ The 12 longest `run_command` rows (all over 1,780 s, up to 1,890 s) are `sleep` 
 
 ### 7. The friction log held five fixed entries marked open
 
-See `docs/trackers/bug-fix-session-log.md` [[bug-fix-session-log:F-212]]. 31 entries were archived on 2026-11-02 (commit `26f1b10ff`); 17 stay live: 6 fixed in part, each with its remaining half in the Status line ([[pika-pika:U-29]], [[pika-pika:U-34]], [[pika-pika:U-40]], [[pika-pika:U-41]], [[pika-pika:U-46]], [[pika-pika:U-47]]); [[pika-pika:U-28]] flipped to fixed-verified and left live for the next quarterly pass; the other 10 are unchanged ([[pika-pika:U-12]], [[pika-pika:U-13]], [[pika-pika:U-18]], [[pika-pika:U-32]], [[pika-pika:U-37]], [[pika-pika:U-38]], [[pika-pika:U-48]], [[pika-pika:U-49]], [[pika-pika:U-50]], [[pika-pika:U-51]]).
+See `docs/trackers/bug-fix-session-log.md` [[bug-fix-session-log:F-212]]. 31 entries were archived on 2026-11-02 (commit `26f1b10ff`); 17 stay live: 6 fixed in part, each with its remaining half in the Status line ([[codescout-pika:U-29]], [[codescout-pika:U-34]], [[codescout-pika:U-40]], [[codescout-pika:U-41]], [[codescout-pika:U-46]], [[codescout-pika:U-47]]); [[codescout-pika:U-28]] flipped to fixed-verified and left live for the next quarterly pass; the other 10 are unchanged ([[codescout-pika:U-12]], [[codescout-pika:U-13]], [[codescout-pika:U-18]], [[codescout-pika:U-32]], [[codescout-pika:U-37]], [[codescout-pika:U-38]], [[codescout-pika:U-48]], [[codescout-pika:U-49]], [[codescout-pika:U-50]], [[codescout-pika:U-51]]).
 
 ### 8. The other databases show the same shape
 
@@ -153,4 +153,4 @@ Both are in the database only; no transcript was read. Both are dominated by the
 
 ## Not done
 
-Cost and stop-reason analysis from the proxy (`claude-traces`, Langfuse; needs the proxy keys, which I did not read), the native-tool side of every drilled session (no transcript was found for the two sessions of finding 13, and none was read for those of finding 14), the 26 unreadable eval-copy databases, the transcripts of worktree-started sessions, user corrections and git-history measures (wrong implementations, fix-on-fix rate) from the 10-24 report, and the cause of [[pika-pika:U-52]].
+Cost and stop-reason analysis from the proxy (`claude-traces`, Langfuse; needs the proxy keys, which I did not read), the native-tool side of every drilled session (no transcript was found for the two sessions of finding 13, and none was read for those of finding 14), the 26 unreadable eval-copy databases, the transcripts of worktree-started sessions, user corrections and git-history measures (wrong implementations, fix-on-fix rate) from the 10-24 report, and the cause of [[codescout-pika:U-52]].

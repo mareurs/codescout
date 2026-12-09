@@ -115,8 +115,8 @@ instructs the LLM how to map criterion → paths.
 **Got:** LLM has to invent paths. Likely outcome: empty
 `evidence_commits` list every refresh, defeating the purpose.
 
-**Pointer:** Audit issue #1 ([[pika-pika:H-8]]) already captures this — same
-class. Resolves alongside [[pika-pika:H-8]] fix.
+**Pointer:** Audit issue #1 ([[codescout-pika:H-8]]) already captures this — same
+class. Resolves alongside [[codescout-pika:H-8]] fix.
 
 ---
 

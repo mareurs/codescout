@@ -9,9 +9,9 @@ log:
 status_since: 2026-11-28
 ---
 
-**Seen:** 2026-11-28, moving the second Pika tracker (`codescout-usage-hookify`, 16 records) into the collection `pika/pika` that already held the first tracker's 29 entries (`codescout-usage-frictions`, committed).
+**Seen:** 2026-11-28, moving the second Pika tracker (`codescout-usage-hookify`, 16 records) into the collection `codescout/pika` that already held the first tracker's 29 entries (`codescout-usage-frictions`, committed).
 
-**What happened:** `apply` rewrote the citations `[[codescout-usage-hookify:H-N]]` to `[[pika-pika:H-N]]` inside 3 of the first tracker's entries ([[2026-05-23-iron-law-slips-persist-under-deny-mode-session-2026-05-23-4:U-18]], [[2026-11-08-il3-pipe-to-trimmer-followed-by-newline-310-refusals-in-14:U-53]], [[2026-11-08-il3-shell-on-source-files-sed-n-awk-through-run-command-220:U-54]]). That is correct. `check` then counted those 3 files as changed entries and reported each one as "has the token U-N in its first heading, and no source record has it", so the run was not clean. The 4 files of the box's `scripts/` folder were reported too (known, see the scripts-folder entry).
+**What happened:** `apply` rewrote the citations `[[codescout-usage-hookify:H-N]]` to `[[codescout-pika:H-N]]` inside 3 of the first tracker's entries ([[2026-05-23-iron-law-slips-persist-under-deny-mode-session-2026-05-23-4:U-18]], [[2026-11-08-il3-pipe-to-trimmer-followed-by-newline-310-refusals-in-14:U-53]], [[2026-11-08-il3-shell-on-source-files-sed-n-awk-through-run-command-220:U-54]]). That is correct. `check` then counted those 3 files as changed entries and reported each one as "has the token U-N in its first heading, and no source record has it", so the run was not clean. The 4 files of the box's `scripts/` folder were reported too (known, see the scripts-folder entry).
 
 **Why it matters:** the second tracker of a pair that cite each other always trips it, and the report reads like data loss when it is not.
 

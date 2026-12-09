@@ -11,7 +11,7 @@ archived: 2026-11-28
 
 ### H-7 — Do NOT deny `read_file` on source extensions (rejected); at most warn on full no-range large-source reads
 
-**Pattern:** A transient proposal this session was to deny `read_file` on source extensions (`.rs/.kt/.ts/.go/…`), mirroring [[pika-pika:H-2]]'s `.md` deny. Investigation **rejects** it.
+**Pattern:** A transient proposal this session was to deny `read_file` on source extensions (`.rs/.kt/.ts/.go/…`), mirroring [[codescout-pika:H-2]]'s `.md` deny. Investigation **rejects** it.
 
 **Confirming data:**
 - **[[codescout-usage-frictions-2026-q2:U-27]]** — `usage.db` across 4 projects: source `read_file` is 82–94% sliced line-range reads; imports / glue / macros / lossy-language reads have **no `symbols` equivalent**. A blanket deny would block the legitimate majority.
@@ -24,6 +24,6 @@ archived: 2026-11-28
 
 **Promote-when:** do NOT promote. Revisit only if `usage.db` shows a *recurring, costly* full-no-range large-source read pattern the tool's own redirect fails to curb.
 
-**Status:** **deferred — rejected by design (tool self-governs).** Contrast [[pika-pika:H-2]]: the `.md` deny is correct because `read_markdown` *fully supersedes* `read_file` for markdown. No analogous superseding tool exists for source — `symbols` is a lossy projection, not a replacement.
+**Status:** **deferred — rejected by design (tool self-governs).** Contrast [[codescout-pika:H-2]]: the `.md` deny is correct because `read_markdown` *fully supersedes* `read_file` for markdown. No analogous superseding tool exists for source — `symbols` is a lossy projection, not a replacement.
 
 **Adjacent (sibling F-22):** `pika_observations` keys on errors, not silent-`success`, so silent-success misuse is invisible to a Pika scan (F-22 filed a follow-up). Relevant here: a future warn-hook would be the *only* way to observe the full-no-range pattern, since the DB scan structurally cannot.

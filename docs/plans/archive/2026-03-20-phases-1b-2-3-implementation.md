@@ -20,9 +20,9 @@ status: archived
 | File | Phase | Action | Responsibility |
 |------|-------|--------|---------------|
 | `src/lsp/transport.rs` | 1B | Modify | Cap Content-Length (C-3) |
-| `src/tools/github.rs` | 1B | Modify | Validate owner/repo + null bytes ([[pika-pika:H-3]], [[pika-pika:H-4]]) |
+| `src/tools/github.rs` | 1B | Modify | Validate owner/repo + null bytes ([[codescout-pika:H-3]], [[codescout-pika:H-4]]) |
 | `src/dashboard/routes.rs` | 1B | Modify | Add CORS layer (M-12) |
-| `src/embed/remote.rs` | 1B | Modify | Reject http:// with API key ([[pika-pika:H-16]]) |
+| `src/embed/remote.rs` | 1B | Modify | Reject http:// with API key ([[codescout-pika:H-16]]) |
 | `src/platform/mod.rs` | 2 | Create | Platform trait + re-exports |
 | `src/platform/unix.rs` | 2 | Create | Unix implementations |
 | `src/platform/windows.rs` | 2 | Create | Windows implementations |
@@ -32,9 +32,9 @@ status: archived
 | `src/tools/workflow.rs` | 2,3 | Modify | Use platform::shell_command, fix UTF-8 boundary |
 | `src/tools/output_buffer.rs` | 2 | Modify | Use platform::shell_tokenize |
 | `src/tools/config.rs` | 2 | Modify | Use platform::home_dir for cargo deps |
-| `src/git/mod.rs` | 3 | Modify | Fix unwrap on git path ([[pika-pika:H-8]]) |
-| `src/lsp/manager.rs` | 3 | Modify | Fix LRU eviction TOCTOU ([[pika-pika:H-10]]) |
-| `src/embed/index.rs` | 3 | Modify | SourceFilter enum ([[pika-pika:H-7]]), bytes_to_f32 validation (M-9) |
+| `src/git/mod.rs` | 3 | Modify | Fix unwrap on git path ([[codescout-pika:H-8]]) |
+| `src/lsp/manager.rs` | 3 | Modify | Fix LRU eviction TOCTOU ([[codescout-pika:H-10]]) |
+| `src/embed/index.rs` | 3 | Modify | SourceFilter enum ([[codescout-pika:H-7]]), bytes_to_f32 validation (M-9) |
 | `src/util/text.rs` | 3 | Modify | Fix count_lines empty string (M-2) |
 
 ---
@@ -1195,11 +1195,11 @@ git commit -m "fix(lsp): skip didOpen for files > 10 MiB to prevent OOM (H-5)"
 ### Task 18: Fix remaining HIGH items (H-6, H-7, H-9)
 
 **Files:**
-- Modify: `src/tools/workflow.rs` ([[pika-pika:H-6]]: debug_assert → runtime check)
-- Modify: `src/embed/index.rs` ([[pika-pika:H-7]]: SourceFilter enum)
-- Modify: `src/lsp/client.rs` ([[pika-pika:H-9]]: poisoned mutex recovery)
+- Modify: `src/tools/workflow.rs` ([[codescout-pika:H-6]]: debug_assert → runtime check)
+- Modify: `src/embed/index.rs` ([[codescout-pika:H-7]]: SourceFilter enum)
+- Modify: `src/lsp/client.rs` ([[codescout-pika:H-9]]: poisoned mutex recovery)
 
-- [ ] **Step 1: [[pika-pika:H-6]] — Replace debug_assert with runtime check**
+- [ ] **Step 1: [[codescout-pika:H-6]] — Replace debug_assert with runtime check**
 
 Find the `debug_assert!` for tmpfile path safety and replace with:
 
@@ -1213,7 +1213,7 @@ if !resolved.starts_with(&expected_dir) {
 }
 ```
 
-- [ ] **Step 2: [[pika-pika:H-7]] — Add SourceFilter enum**
+- [ ] **Step 2: [[codescout-pika:H-7]] — Add SourceFilter enum**
 
 In `src/embed/index.rs`, add:
 
@@ -1232,7 +1232,7 @@ pub enum SourceFilter {
 
 Replace `Option<&str>` parameters with `SourceFilter`.
 
-- [ ] **Step 3: [[pika-pika:H-9]] — Fix poisoned mutex in LspClient::Drop**
+- [ ] **Step 3: [[codescout-pika:H-9]] — Fix poisoned mutex in LspClient::Drop**
 
 Replace:
 ```rust

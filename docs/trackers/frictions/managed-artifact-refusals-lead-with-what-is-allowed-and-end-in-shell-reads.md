@@ -35,7 +35,7 @@ The refusal hint does name the read route (`doc(action="get", id=…)`). This se
 
 ## Related
 
-- `docs/trackers/codescout-usage-frictions.md` [[pika-pika:U-50]] (agent habit).
+- `docs/trackers/codescout-usage-frictions.md` [[codescout-pika:U-50]] (agent habit).
 - `docs/issues/archive/2026-10-26-librarian-guard-refusals-print-a-placeholder-id-and-a-ledger-read-has-no-read-route.md` (fixed).
 
 ## Idea (hypothesis, not tested)

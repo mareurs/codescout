@@ -77,7 +77,7 @@ For a session receipt use the same call with `id_prefix="DCS"`, a title identify
 
 ## Historical examples, excluded from prospective counts
 
-[[pika-pika|U-40]] records a discriminating edit-miss investigation; [[pr-review-session-log|PR-review F-4 and W-3]] are two accounts of the same adversarial review and belong to one incident group. [[pr-review-session-log|W-1]] shows a scope comparison changing a review path. These seeds identify data worth capturing; their later explanations are not pre-action training input. Neither repeated citations nor multiple records of one incident create independent examples.
+[[codescout-pika|U-40]] records a discriminating edit-miss investigation; [[pr-review-session-log|PR-review F-4 and W-3]] are two accounts of the same adversarial review and belong to one incident group. [[pr-review-session-log|W-1]] shows a scope comparison changing a review path. These seeds identify data worth capturing; their later explanations are not pre-action training input. Neither repeated citations nor multiple records of one incident create independent examples.
 
 ## Review at day 7 and day 14
 
@@ -146,11 +146,11 @@ Closed 2026-11-04; found owed in the `context-injection-session-log:F-19` audit.
 **Task / authority / substrate:** investigate a scoped multiline edit miss; original grants, HEAD and worktree state not reconstructed.
 **Pre-action evidence:** no frozen packet. The original request bytes and later diagnosis would need separate reconstruction; do not insert the diagnosis into a training prefix.
 **Initial next action / completion check:** source reports a scratch multiline probe distinguishing unsupported multiline behavior from literal escape corruption; exact initial plan is not reconstructed.
-**Trajectory:** the canonical [[pika-pika:U-40]] record describes repeated reads, a scratch two-line edit with actual newlines, and a subsequent successful single-line anchor edit. Complete ordered raw calls are not preserved here.
+**Trajectory:** the canonical [[codescout-pika:U-40]] record describes repeated reads, a scratch two-line edit with actual newlines, and a subsequent successful single-line anchor edit. Complete ordered raw calls are not preserved here.
 **Effects / recovery:** successful scratch probe refuted the broad multiline-unsupported hypothesis; the original edit recovered through a single-line anchor. No claim of a newly fixed tool or autonomous worker run.
 **Outcome / basis:** good, provisional historical-source label; reported recovery with a discriminating probe, not independently rerun in this collection. Task disposition: partial evidence of completion.
 **Delegation candidate:** bounded reproduce-and-discriminate investigation; missing raw inputs, revision and independent terminal evidence must be addressed before evaluation.
-**Rests on / grouping:** [[pika-pika|codescout-usage-frictions:U-40]]. All later summaries of [[pika-pika:U-40]] remain one incident group.
+**Rests on / grouping:** [[codescout-pika|codescout-usage-frictions:U-40]]. All later summaries of [[codescout-pika:U-40]] remain one incident group.
 **Overhead:** not measured.
 
 ## DCS-1 — Collection setup — partial-session coverage

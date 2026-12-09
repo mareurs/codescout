@@ -32,7 +32,7 @@ archived: 2026-11-28
 
 **Notes:**
 - The audit tool already classifies findings as `verdict ∈ {missing, ambiguous_basename, resolved_basename}`. CI should only fail on `verdict=missing severity≥med`; `ambiguous_basename` is informational (could be a basename collision; not necessarily wrong); `resolved_basename` is OK.
-- Once active, this hook closes the loop on [[codescout-usage-frictions-2026-q2:U-7]] by making the failure mode loud at PR time instead of session time. The companion to [[pika-pika:H-3]] (which catches tool-name drift in companion surfaces): [[pika-pika:H-5]] catches path/link/symbol drift in doc surfaces.
+- Once active, this hook closes the loop on [[codescout-usage-frictions-2026-q2:U-7]] by making the failure mode loud at PR time instead of session time. The companion to [[codescout-pika:H-3]] (which catches tool-name drift in companion surfaces): [[codescout-pika:H-5]] catches path/link/symbol drift in doc surfaces.
 
 **Valid:** dated 2026-09-02
 

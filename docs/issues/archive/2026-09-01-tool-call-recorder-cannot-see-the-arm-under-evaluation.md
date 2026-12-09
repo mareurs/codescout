@@ -207,7 +207,7 @@ Tests added (names read from the commit diff): `report_names_the_recorder_scope_
 
 What is NOT covered:
 
-- **Tier 2 (the [[pika-pika:H-8]] recorder).** The write path (CLI subcommand, direct sqlite write or server endpoint) and what of the command to store are human decisions and remain open. Native `Read`, `Grep`, `Glob`, `Agent` and `WebFetch` calls are still unrecorded; Tier 1 only labels the gap.
+- **Tier 2 (the [[codescout-pika:H-8]] recorder).** The write path (CLI subcommand, direct sqlite write or server endpoint) and what of the command to store are human decisions and remain open. Native `Read`, `Grep`, `Glob`, `Agent` and `WebFetch` calls are still unrecorded; Tier 1 only labels the gap.
 - `.claude/skills/analyze-usage/SKILL.md` (~255 and ~387) keeps its own scope notes and was not touched.
 - This file's Tier 1 text also lists "the `usage` tool" among readers of `tool_calls`. The commit changes `doctor://tool-usage` and the dashboard `/api/usage` only; a grep of `usage_stats_response` / `query_stats` callers found no other reader, but this pass did not exhaustively audit for one.
 - The file's slug and title are stale; the file says it is deliberately not renamed (a move would re-key the artifact id).
@@ -218,7 +218,7 @@ Status stays `open` and the frontmatter `unverified:` caveat is kept: it concern
 
 - Tier 1 re-run at the bytes with `--features dashboard` (a plain `cargo test --lib` filters `src/dashboard` out): `report_names_the_recorder_scope_beside_the_counts`, `non_usage_resource_does_not_carry_the_recorder_scope`, `usage_response_names_the_recorder_scope_beside_the_counts` and `unavailable_usage_response_carries_no_scope` all pass (4 passed, 0 failed, `scripts/with-slot.sh cargo test --lib --features dashboard -- <the four names>`).
 - `.claude/skills/analyze-usage/SKILL.md` lines ~255 and ~386 now use the `usage::RECORDER_SCOPE` wording ("codescout MCP calls only; native harness tools (Read, Grep, Glob, Bash, Agent, WebFetch) are not recorded"), so there is one wording across the doctor report, the dashboard and the skill (commit `6c53c7f3`). That closes the "reconcile SKILL.md" follow-up.
-- Still open, and not a code question: Tier 2 (the [[pika-pika:H-8]] recorder: write path via CLI subcommand vs direct sqlite vs server endpoint, and what of a command to store). The user has not chosen; with `permissions.deny` blocking native `Bash`/`Write`/`Edit` in all three profiles the `Bash` demand argument is gone, leaving `Read`/`Grep`/`Glob`/`Agent`/`WebFetch` unrecorded. Status stays `open` and the `unverified:` caveat stays.
+- Still open, and not a code question: Tier 2 (the [[codescout-pika:H-8]] recorder: write path via CLI subcommand vs direct sqlite vs server endpoint, and what of a command to store). The user has not chosen; with `permissions.deny` blocking native `Bash`/`Write`/`Edit` in all three profiles the `Bash` demand argument is gone, leaving `Read`/`Grep`/`Glob`/`Agent`/`WebFetch` unrecorded. Status stays `open` and the `unverified:` caveat stays.
 
 ## Resume
 

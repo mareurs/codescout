@@ -30,7 +30,7 @@ Rust-kernel refactor (I1) can land cleanly.
 
 ## D1 — Empty `task_list` child → `Pending`, not `Done`
 
-**Context:** Hamsa finding [[pika-pika:H-4]]. The original prompt's rule 1 maps
+**Context:** Hamsa finding [[codescout-pika:H-4]]. The original prompt's rule 1 maps
 `task_list child → "done" if all tasks done, "in-progress" otherwise`. Empty
 `tasks` array trivially satisfies "all tasks done" (vacuous truth in any
 language with `.all()` semantics). A child created but not yet populated
@@ -113,7 +113,7 @@ with a `notes` line explaining the noise tolerance.
 
 **Context:** The original spec's rule 1 lists six archetypes
 (`failure_table`, `task_list`, `metric_baseline`, `audit_issues`, `reflective`,
-nested `goal`) and **omits** `deployment_state` (Hamsa [[pika-pika:H-1]], Lion confirmed).
+nested `goal`) and **omits** `deployment_state` (Hamsa [[codescout-pika:H-1]], Lion confirmed).
 A `deployment_state` child today maps to `ChildStatus::Unknown` by default —
 the goal cannot auto-close even if the rollout is complete.
 
@@ -567,16 +567,16 @@ filterable by `payload.tag == "gate_check"` for the audit trail.
 
 | ID | Decision | Implements which finding | Blocks I1 step |
 |---|---|---|---|
-| D1 | Empty `task_list` → `Pending` | Hamsa [[pika-pika:H-4]] | 2 |
+| D1 | Empty `task_list` → `Pending` | Hamsa [[codescout-pika:H-4]] | 2 |
 | D2 | `wontfix` passes, `flaky` blocks | (refactor-time decision) | 2 |
-| D3 | `deployment_state` done iff all envs enabled | Hamsa [[pika-pika:H-1]] | 2 |
+| D3 | `deployment_state` done iff all envs enabled | Hamsa [[codescout-pika:H-1]] | 2 |
 | D4 | Structured `acceptance_signals` with `kind` | Yak S2 | 6, 7 |
 | D5 | `refresh_meta` (Rust) + `progress_log[].note` (LLM) | Lion F-A, Hamsa S-1 | 3 |
 | D6 | NEVER list → Rust guarantees | Lion F-B | 10 (post-I1) |
 | D7 | `audit_issues` schema widened | Lion F-D | independent |
 | D8 | `metric_baseline` aggregates via signals, not status | Yak S2 | 7 |
-| D9 | `goal` requires 2+ children for closure | Hamsa [[pika-pika:H-3]] | independent |
-| D10 | Scope growth capped at 1 new child/refresh | Hamsa [[pika-pika:H-6]] | independent |
+| D9 | `goal` requires 2+ children for closure | Hamsa [[codescout-pika:H-3]] | independent |
+| D10 | Scope growth capped at 1 new child/refresh | Hamsa [[codescout-pika:H-6]] | independent |
 | D11 | Gate-check via `note` event, not `verdict` | Lion [[2026-11-25-a-3-tracker-augmentation-prompt-is-authored-writer-first-but:A-3]] | independent |
 
 ## What is NOT decided here (deferred to plan or future spec)

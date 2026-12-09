@@ -52,7 +52,7 @@ Second pass: 2026-11-02, 31 entries, closed or verified fixed on `experiments` (
 2. Companion compression-reminder (SessionStart hook) — post-`/compact` safety net; refires on session resume.
 3. Buddy `gates.md` — per-specialist defense-in-depth (U-11 reduced this from full-prose to a pointer + at-a-glance cheat sheet, which is what the layer actually needs).
 
-The triplication is correctly layered; the failure mode I worried about (drift between copies) is now substrate-prevented by **[[pika-pika:H-3]]** (companion-surface lint, shipped 2026-05-23). The buddy copy was simplified by **U-11** (gates.md rewrite). The remaining cost is bloat, not contradiction, and the bloat is paid in exchange for compaction-survival.
+The triplication is correctly layered; the failure mode I worried about (drift between copies) is now substrate-prevented by **[[codescout-pika:H-3]]** (companion-surface lint, shipped 2026-05-23). The buddy copy was simplified by **U-11** (gates.md rewrite). The remaining cost is bloat, not contradiction, and the bloat is paid in exchange for compaction-survival.
 
 **Archived:** 2026-05-24 (Q2 pilot pass). Category: by-design (no SHA dependency).
 
@@ -100,11 +100,11 @@ The triplication is correctly layered; the failure mode I worried about (drift b
 
 **Status:** substrate-caught — no code fix required. The IL3 gate (companion `pre-tool-guard.sh` + codescout server-side check) worked as designed.
 
-**Lesson / counterfactual (W-N material):** the IL3 substrate is now demonstrably robust against the actor that should know it best. This is evidence that gate-by-substrate beats gate-by-discipline — the rule "always whistle on IL3 violations" doesn't prevent the watcher from violating IL3; the substrate does. Reinforces the rationale for [[pika-pika:H-3]] (companion-surface lint) and the worktree-write-guard test pattern: durable behavior comes from gates, not prompts.
+**Lesson / counterfactual (W-N material):** the IL3 substrate is now demonstrably robust against the actor that should know it best. This is evidence that gate-by-substrate beats gate-by-discipline — the rule "always whistle on IL3 violations" doesn't prevent the watcher from violating IL3; the substrate does. Reinforces the rationale for [[codescout-pika:H-3]] (companion-surface lint) and the worktree-write-guard test pattern: durable behavior comes from gates, not prompts.
 
 **Note on observability:** the slip would have been invisible to the user without the BLOCKED error message in the tool result. There is no separate "Iron Law violation log" surface — the gate's deny path doubles as the observability mechanism. If the deny message were silent (e.g. swallowed by an auto-retry), this U-16 entry would not exist.
 
-**Archived:** 2026-05-24 (Q2 pilot pass). Category: substrate-caught (no code fix required, [[pika-pika:U-18]] carries the unresolved reflex thread forward).
+**Archived:** 2026-05-24 (Q2 pilot pass). Category: substrate-caught (no code fix required, [[codescout-pika:U-18]] carries the unresolved reflex thread forward).
 
 ---
 
@@ -131,7 +131,7 @@ observed; 5 self-matches retroactively removed 2026-05-17 — see
 
 **Severity:** low (all rows are observational; none blocked progress).
 
-**Status:** closed via [[pika-pika:H-1]] (deny hook shipped 2026-05-18). The 45-row evidence here was the baseline that drove [[pika-pika:H-1]] from `proposed` → `warn` → `deny`. Substrate enforcement now blocks the predicate at PreToolUse; subsequent same-shape slips (e.g. U-16 in this session) hit the deny path and never reach the tool. See [[pika-pika:H-1]] in `docs/trackers/codescout-usage-hookify.md` for the live hook + promotion evidence.
+**Status:** closed via [[codescout-pika:H-1]] (deny hook shipped 2026-05-18). The 45-row evidence here was the baseline that drove [[codescout-pika:H-1]] from `proposed` → `warn` → `deny`. Substrate enforcement now blocks the predicate at PreToolUse; subsequent same-shape slips (e.g. U-16 in this session) hit the deny path and never reach the tool. See [[codescout-pika:H-1]] in `docs/trackers/codescout-usage-hookify.md` for the live hook + promotion evidence.
 
 **Backing rows:** `pika_observations.id ∈ {1..50} \ {35, 36, 48, 49, 50}`,
 `tool_call_id ∈ [20255, 20823]`, `subkind='iron_law_3'`, `verdict='slip'`,
@@ -197,7 +197,7 @@ Operating Principle 4).
 **Severity:** high (same-turn frequency = the in-server error
 message did not land; three round-trips wasted before correction).
 
-**Status:** closed via [[pika-pika:H-2]] (deny hook shipped 2026-05-24, claude-plugins:4587283d). The same-turn 3-slip recurrence here was the decisive signal that pushed [[pika-pika:H-2]] from `proposed` to `shipped (deny direct, no warn stage)`. Substrate now hard-blocks `read_file(*.md)` at PreToolUse — the in-server gate stays in place as defense-in-depth.
+**Status:** closed via [[codescout-pika:H-2]] (deny hook shipped 2026-05-24, claude-plugins:4587283d). The same-turn 3-slip recurrence here was the decisive signal that pushed [[codescout-pika:H-2]] from `proposed` to `shipped (deny direct, no warn stage)`. Substrate now hard-blocks `read_file(*.md)` at PreToolUse — the in-server gate stays in place as defense-in-depth.
 
 **Backing rows:** `pika_observations.id ∈ {2,3,4}`, `tool_call_id ∈
 {21631, 21633, 21634}`, `subkind='read_file_markdown'`,
@@ -239,7 +239,7 @@ librarian-misclassification fix + IL3-hook scout (this same session):
 6. `cargo test --release classify 2>&1 | tail -20` (test output bound)
 7. `grep -A2 serde_json Cargo.lock | head -30` (Cargo.lock probe)
 
-Plus two more during the [[pika-pika:H-1]] promotion scout itself:
+Plus two more during the [[codescout-pika:H-1]] promotion scout itself:
 8. `grep -rn "iron.law.3..." | head -40` (settings sweep)
 9. `grep -rln "run_command\|iron.law" ... | head -20` (hooks sweep)
 
@@ -249,7 +249,7 @@ Cumulative: 9 strikes this session.
 my context vs. the bounded buffer-query path. Cumulative drift over a
 long session is the real cost; individual strikes look free.
 
-**Status:** closed via [[pika-pika:H-1]] (deny hook shipped 2026-05-18). U-3's 9 strikes in one session despite explicit Pika warnings WAS the [[pika-pika:H-1]] warn→deny promotion evidence ("warn-mode failed to change behavior within a single long session — the buffer-query habit did not stick" — [[pika-pika:H-1]] Promotion evidence). Substrate now hard-blocks the predicate at PreToolUse.
+**Status:** closed via [[codescout-pika:H-1]] (deny hook shipped 2026-05-18). U-3's 9 strikes in one session despite explicit Pika warnings WAS the [[codescout-pika:H-1]] warn→deny promotion evidence ("warn-mode failed to change behavior within a single long session — the buffer-query habit did not stick" — [[codescout-pika:H-1]] Promotion evidence). Substrate now hard-blocks the predicate at PreToolUse.
 
 **Diagnosis (introspection):** the four strikes break down as:
 - 2× reaching for `| head` / `| tail` to bound output size before
@@ -262,8 +262,8 @@ long session is the real cost; individual strikes look free.
 - 1× `&&`-chained two commands — saving a round-trip by bundling
   two reads into one call. Same root cause: round-trip aversion.
 
-**Pointer:** Promotes [[pika-pika:H-1]]'s warn→deny criterion. With ×4 in one session,
-[[pika-pika:H-1]] has 2 sessions of evidence (the U-1 baseline + this U-3 follow-up)
+**Pointer:** Promotes [[codescout-pika:H-1]]'s warn→deny criterion. With ×4 in one session,
+[[codescout-pika:H-1]] has 2 sessions of evidence (the U-1 baseline + this U-3 follow-up)
 — close to deny-threshold.
 
 ---
@@ -309,7 +309,7 @@ The companion compression-reminder dropped the bolded clause. Post-compaction th
 
 **Severity:** **high** — the model will attempt to call non-existent tools. Each call hits "unknown tool", forcing recovery and round-trip waste. Worst-failure variety of prompt drift; exactly what the project's lint exists to prevent — except the lint does not cover companion-plugin hooks (companion lives in a sibling repo).
 
-**Status:** fixed-shipped (claude-plugins:bd20a8a, 2026-05-23). Stale handles replaced with `edit_code` in both `hooks/session-start.sh` and `hooks/subagent-guidance.sh`. The matching lint extension ([[pika-pika:H-3]]) remains open — see U-14 for the runtime-impact follow-up discovered during fix-time grep (worktree-write-guard matcher cites same nonexistent handles).
+**Status:** fixed-shipped (claude-plugins:bd20a8a, 2026-05-23). Stale handles replaced with `edit_code` in both `hooks/session-start.sh` and `hooks/subagent-guidance.sh`. The matching lint extension ([[codescout-pika:H-3]]) remains open — see U-14 for the runtime-impact follow-up discovered during fix-time grep (worktree-write-guard matcher cites same nonexistent handles).
 
 ---
 
@@ -334,7 +334,7 @@ Old paths return "file not found" via both `read_file` and `read_markdown`.
 
 **Severity:** med — contributors (human or LLM) following the stale CLAUDE.md guidance look for files that don't exist; the surface that's supposed to *prevent* prompt-surface drift has itself drifted. Self-referential.
 
-**Status:** fixed-shipped to experiments (`experiments:70b25e2f`, 2026-05-23; not-yet-on-master — awaiting cherry-pick). All 11 stale references updated to cite `src/prompts/source.md` plus surface names (`server_instructions`, `onboarding_prompt`). `audit_doc_refs` re-run on CLAUDE.md confirms zero matches for the old filenames. Same commit also retired the pre-archive `docs/TODO-tool-misbehaviors.md` reference in the Bug Tracking trigger rules. Audit also surfaced 20 false-positive findings (globs, template placeholders, home-paths, comma-trailing snippets) — noted as input to [[pika-pika:H-5]]'s promotion plan (CI needs extractor FP filters before `--fail-on med`).
+**Status:** fixed-shipped to experiments (`experiments:70b25e2f`, 2026-05-23; not-yet-on-master — awaiting cherry-pick). All 11 stale references updated to cite `src/prompts/source.md` plus surface names (`server_instructions`, `onboarding_prompt`). `audit_doc_refs` re-run on CLAUDE.md confirms zero matches for the old filenames. Same commit also retired the pre-archive `docs/TODO-tool-misbehaviors.md` reference in the Bug Tracking trigger rules. Audit also surfaced 20 false-positive findings (globs, template placeholders, home-paths, comma-trailing snippets) — noted as input to [[codescout-pika:H-5]]'s promotion plan (CI needs extractor FP filters before `--fail-on med`).
 
 *Citation history:* original orphaned SHA `c37bcea7` (rebased away 2026-05-24); re-assigned to `70b25e2f` on the current experiments branch. T11 reconciliation (2026-05-24).
 
@@ -451,9 +451,9 @@ Design note: the old matcher used a wildcard `mcp__.*__` across MCP servers; nar
 
 ### U-15 — audit_doc_refs mis-parses Rust `::` separator + classifies git refs as paths
 
-**When:** 2026-05-23, post-/mcp-reconnect verification of the [[pika-pika:H-5]] FP-filter precursor (`0425b8ef`). Re-running `librarian audit_doc_refs` on CLAUDE.md showed FP count had dropped 21 → 4 hi-sev, but the 4 remaining included one real audit bug and two new FP classes.
+**When:** 2026-05-23, post-/mcp-reconnect verification of the [[codescout-pika:H-5]] FP-filter precursor (`0425b8ef`). Re-running `librarian audit_doc_refs` on CLAUDE.md showed FP count had dropped 21 → 4 hi-sev, but the 4 remaining included one real audit bug and two new FP classes.
 
-**Iron Law / pattern:** audit-tool correctness — [[pika-pika:H-5]] (audit_doc_refs CI gate) requires zero FP-shaped hi-sev findings before deny-stage promotion.
+**Iron Law / pattern:** audit-tool correctness — [[codescout-pika:H-5]] (audit_doc_refs CI gate) requires zero FP-shaped hi-sev findings before deny-stage promotion.
 
 **Tool called (surface):**
 1. `src/librarian/tools/audit_doc_refs/resolver.rs::resolve_file_symbol` — `rsplit_once(':')` on a Rust `path::symbol` ref leaves a trailing colon on the path part. The resolver then looks for `src/prompts/source.rs:` (with trailing colon) and reports `file_missing` even though the real `src/prompts/source.rs` file exists.
@@ -467,7 +467,7 @@ Design note: the old matcher used a wildcard `mcp__.*__` across MCP servers; nar
 
 **Recurrence:** 1st observed.
 
-**Severity:** med — was producing 3-of-4 hi-sev FPs blocking [[pika-pika:H-5]]'s deny-stage promotion. After fix: 1 hi-sev remains (`claude-plugins/` cross-repo dir ref, a legitimate sibling-repo reference the local audit can't resolve — structural limitation, not drift).
+**Severity:** med — was producing 3-of-4 hi-sev FPs blocking [[codescout-pika:H-5]]'s deny-stage promotion. After fix: 1 hi-sev remains (`claude-plugins/` cross-repo dir ref, a legitimate sibling-repo reference the local audit can't resolve — structural limitation, not drift).
 
 **Status:** fixed-shipped to experiments (`experiments:f17c063d`, 2026-05-23; not-yet-on-master — awaiting cherry-pick). Two new tests added (`parser_rejects_git_refs`, `parser_handles_rust_double_colon_symbol_separator`).
 
@@ -490,7 +490,7 @@ The 1 remaining hi-sev finding is a cross-repo reference to the sibling `claude-
 
 **When:** 2026-05-23, same exploratory pass that produced U-16. Ran `librarian audit_doc_refs` across the full doc tree (551 files); hi-sev count was 40 — but breakdown showed 39 of them concentrated in two files: `docs/agents/copilot.md` (25) and `docs/agents/claude-code.md` (14). Only 1 was in a historical ADR.
 
-**Iron Law / pattern:** audit-tool correctness — same family as U-15, but a new false-positive class. [[pika-pika:H-5]] (audit_doc_refs CI gate) cannot promote past warn-stage while these FPs dominate the hi-sev signal.
+**Iron Law / pattern:** audit-tool correctness — same family as U-15, but a new false-positive class. [[codescout-pika:H-5]] (audit_doc_refs CI gate) cannot promote past warn-stage while these FPs dominate the hi-sev signal.
 
 **Tool called (surface):** `src/librarian/tools/audit_doc_refs/parser.rs::looks_like_path` + `classify`. They match strings like `path/to/copilot-codescout`, `.github/skills/`, `.github/agents/`, `.vscode/mcp.json` as `file_path` then resolve against `git_root` → `missing` → hi-sev.
 
@@ -505,12 +505,12 @@ The 1 remaining hi-sev finding is a cross-repo reference to the sibling `claude-
 
 **Recurrence:** 2nd FP class in audit (after U-15's two classes). Suggests the audit's classifier needs an extensible reject-list mechanism rather than per-FP-class one-off filters.
 
-**Severity:** med — was about to mis-report 39 hi-sev findings as drift in a Pika exploration pass (Conclude-Last caught the misread). For real CI use, [[pika-pika:H-5]] deny-stage promotion would falsely fail the build on every change. The bug is in the audit, not in the docs.
+**Severity:** med — was about to mis-report 39 hi-sev findings as drift in a Pika exploration pass (Conclude-Last caught the misread). For real CI use, [[codescout-pika:H-5]] deny-stage promotion would falsely fail the build on every change. The bug is in the audit, not in the docs.
 
 **Status:** **closed — fully shipped 2026-05-24.** Three patches landed. *Patch-ids recorded 2026-10-01 (`git patch-id --stable`): `956c080f` `c14c856b0fd2d3eee857c401761f7821b6b8fbc0`, `7a1f2a11` `33ec534851ba05308d340e97e5e8c622585d3558`, `0ad00251` `d33041ca1e82be762683524a7fcd7674a8562a01`, `5c51f01d` `17b23c7f55e37ab950fc266ed7401ecfbc1a9be3`. The fixes are in place: `looks_like_path` rejects a `path/to/` prefix (`parser.rs:962`) and `DEFAULT_AUDIT_EXCLUDES` names `docs/agents/**` (`audit_doc_refs/mod.rs:484`). The measurement tables below cite `01ec2890` and `9fa04f0b`, which resolve to no commit in this repository today (rebased away); the four SHAs above are the surviving ones, and the 40 → 1 figures are a 2026-05-24 measurement that was not re-run.*
 - `experiments:956c080f` — `path/to/` placeholder filter (caught Class C of the FP breakdown, ~6 refs).
 - `experiments:7a1f2a11` — Class B resolver fix: `../`-relative links now anchor at `md_file.parent()` instead of `repo_root` (8 cross-doc refs in agent docs flipped from `missing/high` to `resolved/low`).
-- `experiments:0ad00251` — [[pika-pika:H-6]] (C) shipped: `docs/agents/**` excluded from `DEFAULT_AUDIT_EXCLUDES` (handles Class A reader-side paths + Class D tool-method-name-mis-classification, ~30 refs).
+- `experiments:0ad00251` — [[codescout-pika:H-6]] (C) shipped: `docs/agents/**` excluded from `DEFAULT_AUDIT_EXCLUDES` (handles Class A reader-side paths + Class D tool-method-name-mis-classification, ~30 refs).
 - `experiments:5c51f01d` — docs/agents/*.md content refresh: stale `list_symbols` / `find_symbol` / `search_pattern` / `find_file` tool names replaced; multi-project example updated to use `workspace(activate, ...)` + `symbols(name=...)`. (Real drift surfaced once the audit was cleared of FPs.)
 
 **Measurement** (audit on docs/**/*.md, hi-sev counts):
@@ -533,7 +533,7 @@ The 1 remaining hi-sev finding is a cross-repo reference to the sibling `claude-
 
 The cursor.md delta is run-state, not code-state: pre-fix audit ran with `emit_tracker=true` (merger applies lifecycle dedup), post-fix audit ran with `emit_tracker=false` (raw findings). The 3 cursor.md refs were likely suppressed by merger logic in the first run and surfaced in the second.
 
-**Hookify candidate:** see H-N tracker — propose [[pika-pika:H-6]] (placeholder-prefix + reader-side classifier extensions).
+**Hookify candidate:** see H-N tracker — propose [[codescout-pika:H-6]] (placeholder-prefix + reader-side classifier extensions).
 
 ---
 
@@ -1113,7 +1113,7 @@ post_process surface). Bug file:
 **Whistle delivered:** yes — and partly wrong; withdrawn for the import case.
 **Recurrence:** 1st (criterion correction, not a repeat slip).
 **Severity:** med — a false-positive whistle *criterion* erodes Pika signal; unchecked it would whistle ~85% of legitimate source reads.
-**Status:** fixed-verified 2026-11-02 — Iron Law 1 was reworded in `src/prompts/source.md` (lines 7-9) and the wording is pinned by `redesign_invariants` and `il1_does_not_carry_the_refuted_overlap_clause` in `src/prompts/mod.rs`. Not checked: the Pika skill's whistle criterion, which is discipline only. Earlier status: open — narrowed criterion recorded here; the durable fix is the prompt-surface rewording of Iron Law 1 (drafted this session, not yet shipped). See [[pika-pika:H-7]].
+**Status:** fixed-verified 2026-11-02 — Iron Law 1 was reworded in `src/prompts/source.md` (lines 7-9) and the wording is pinned by `redesign_invariants` and `il1_does_not_carry_the_refuted_overlap_clause` in `src/prompts/mod.rs`. Not checked: the Pika skill's whistle criterion, which is discipline only. Earlier status: open — narrowed criterion recorded here; the durable fix is the prompt-surface rewording of Iron Law 1 (drafted this session, not yet shipped). See [[codescout-pika:H-7]].
 
 **Refined whistle criterion:** whistle `read_file`-on-source ONLY when it is a **full, no-range read of a large indexed source file** (low severity — tool auto-redirects). NEVER whistle: sliced reads, import/glue/header reads, or reads in languages with known extractor gaps.
 
@@ -1144,7 +1144,7 @@ bare and query `@cmd_*`. Cases 2 and 3 are the interesting ones — a compound c
 whose first clause is bounded reads as compliant, and the unbounded pipe hides in a
 later clause.
 
-**Resolves the ⚠️ flag on [[pika-pika:H-1]]** (open since the 2026-06-11 pika audit, which asked
+**Resolves the ⚠️ flag on [[codescout-pika:H-1]]** (open since the 2026-06-11 pika audit, which asked
 whether the deny hook was reverted or never registered). Verified at the source
 2026-08-06:
 
@@ -1157,7 +1157,7 @@ whether the deny hook was reverted or never registered). Verified at the source
 So the answer is neither reverted nor never-registered: **the deny hook was orphaned
 by the shell→mjs migration.** The warn variant was ported forward, the deny variant
 was left behind in the old language. Companion IL3 has been warn-only since that
-port, while [[pika-pika:H-1]] recorded `shipped (deny)`.
+port, while [[codescout-pika:H-1]] recorded `shipped (deny)`.
 
 **Cost:** 4 wasted round-trips. Also, because the companion warns rather than denies,
 the warning arrives as *context on an allowed call* — the model reads it after having
@@ -1165,9 +1165,9 @@ already committed to the shape, which is precisely the position where a warning
 changes least.
 
 **Status:** fixed-verified 2026-11-02 — the companion's warn hook was deleted in plugin commit `a989d73` (2026-08-17) and `hooks/hooks.json` has no IL3 entry, so enforcement is server-side only (`2c3badfc6`); the server refused a trailing pipe during this check. Earlier status: open — the recurrence is behavioral; the wiring finding is actionable and
-recorded on [[pika-pika:H-1]].
+recorded on [[codescout-pika:H-1]].
 
-**Promotes to:** [[pika-pika:H-1]] (evidence added; the fix is to register a deny hook in `.mjs`,
+**Promotes to:** [[codescout-pika:H-1]] (evidence added; the fix is to register a deny hook in `.mjs`,
 or to delete `il3-deny-hook.sh` and stop claiming deny).
 
 ---
@@ -1236,13 +1236,13 @@ Case 3 is the most instructive: the pipe sat on `git push`, whose output is two 
 regardless. The trimmer bought nothing at all; it was reflex, not intent.
 
 **Cost:** 3 more wasted round-trips (7 total this session). Each is a full
-re-transmission of a long compound command — see [[pika-pika:U-29]] for that family.
+re-transmission of a long compound command — see [[codescout-pika:U-29]] for that family.
 
 **Status:** fixed-verified 2026-11-02 for the reported shape — a foreground pipe that ends in a terminal filter now runs and keeps the left side's output as `unfiltered_output` (`2c3badfc6`; later refinements not traced). `echo hi | tail -1` and a `git log | tail -3` succeeded. A pipe followed by `;`, `&&`, `||` or a newline, and `run_in_background`, are still refused. Earlier status: open. Escalates U-30's priority rather than duplicating it: the recurrence
 now spans a within-session write-up, so "the operator will remember" is falsified as a
 mitigation.
 
-**Promotes to:** [[pika-pika:H-1]]. The evidence now supports the stronger reading — a **deny** hook
+**Promotes to:** [[codescout-pika:H-1]]. The evidence now supports the stronger reading — a **deny** hook
 is the only intervention that has ever changed this behaviour, and the companion's is
 warn-only because its deny twin was orphaned by the `.sh`→`.mjs` port (U-30). A cheap
 partial fix worth considering: deny only the *predicate-free* trimmers (`head`/`tail`
@@ -1600,7 +1600,7 @@ One flat alternation, no limiter check and no bounded set. It lists `ls`, `cat`,
 
 So the false-positive surface is not one command — it is every bounded-LHS pipe the Iron Law deliberately carves out. Measured this session: 3 warnings on 3 legal pipes, 0 true positives.
 
-**Why it matters more than noise.** It is the same failure [[pika-pika:U-41]] names for `snapshot_stale`: an advisory that fires on correct behavior trains the reader to skip it, and IL3's true positives (a piped `cargo test`) are the ones worth catching. It is also the shape of U-22 — an IL3 detector false positive — recurring in the sibling implementation rather than the same one, which is the tell that the rule is duplicated rather than shared: the server has the predicate with its carve-outs, the hook has a hand-copied approximation, and only one of them was updated.
+**Why it matters more than noise.** It is the same failure [[codescout-pika:U-41]] names for `snapshot_stale`: an advisory that fires on correct behavior trains the reader to skip it, and IL3's true positives (a piped `cargo test`) are the ones worth catching. It is also the shape of U-22 — an IL3 detector false positive — recurring in the sibling implementation rather than the same one, which is the tell that the rule is duplicated rather than shared: the server has the predicate with its carve-outs, the hook has a hand-copied approximation, and only one of them was updated.
 
 **Cost:** noise on every legal bounded pipe, plus the second-order cost of a self-contradicting message — a reader who trusts the warning over the adjacent text will rewrite working commands into two-call buffer round-trips for no reason.
 

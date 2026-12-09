@@ -292,9 +292,9 @@ buffer is still created) AND a warn/deny that goes in the transcript. The
 buffer-query workflow is genuinely faster than re-piping; the slip is pure
 muscle memory.
 
-**Status:** mitigated (pika audit 2026-06-11) — codescout's server-side `run_command` gate now hard-denies the high-value piped-LHS patterns (cargo/git/etc.), stronger than at write-time when only 1 of 6 slips blocked; re-confirmed this session (two IL3 pipes denied server-side). NOTE: enforcement is the **server-side gate**, NOT the proposed companion deny-hook [[pika-pika:H-1]] — `il3-deny-hook.sh` is on disk but unregistered (`hooks.json` wires only the warn variant). The pipe-reach habit persists but is caught. An earlier session-sweep claim of "fixed via deny-hook" was a wrong mechanism attribution (see `codescout-usage-hookify.md` [[pika-pika:H-1]] correction).
+**Status:** mitigated (pika audit 2026-06-11) — codescout's server-side `run_command` gate now hard-denies the high-value piped-LHS patterns (cargo/git/etc.), stronger than at write-time when only 1 of 6 slips blocked; re-confirmed this session (two IL3 pipes denied server-side). NOTE: enforcement is the **server-side gate**, NOT the proposed companion deny-hook [[codescout-pika:H-1]] — `il3-deny-hook.sh` is on disk but unregistered (`hooks.json` wires only the warn variant). The pipe-reach habit persists but is caught. An earlier session-sweep claim of "fixed via deny-hook" was a wrong mechanism attribution (see `codescout-usage-hookify.md` [[codescout-pika:H-1]] correction).
 
-**Fix idea / Pointer (Hookify proposal [[pika-pika:H-1]], candidate for codescout-companion):**
+**Fix idea / Pointer (Hookify proposal [[codescout-pika:H-1]], candidate for codescout-companion):**
 
 > **Predicate:** Bash tool call where command matches
 >   `(cargo|npm|yarn|pytest|pnpm|go|cmake|make|git|rg|fd) [^|]* \| (head|tail|wc|sort|uniq|grep -[clm])`

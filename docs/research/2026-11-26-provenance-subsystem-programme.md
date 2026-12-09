@@ -106,7 +106,7 @@ rebuilding, not for reading results.
 
 **Sibling trackers.** `docs/trackers/archive/provenance-probe-session-log.md`
 (F-1..14 / W-1..10); `docs/trackers/reconnaissance-patterns.md` [[reconnaissance-patterns:R-51]], [[reconnaissance-patterns:R-52]], [[reconnaissance-patterns:R-53]];
-`docs/trackers/codescout-usage-frictions.md` [[pika-pika:U-29]].
+`docs/trackers/codescout-usage-frictions.md` [[codescout-pika:U-29]].
 
 **Cross-session context.** The design counterpart lives in a claude.ai project
 ("AI thoughts") that cannot read this repo. `HANDOFF.md` in the artifact

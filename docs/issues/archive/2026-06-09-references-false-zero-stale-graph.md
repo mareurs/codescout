@@ -110,6 +110,6 @@ immediately querying a symbol whose callers were in that subset.
 
 ## References
 - Discovered in `eduplanner-ui` while wiring `getStudentGroupLabel` usages.
-- Mitigation/guard logged FE-side: `eduplanner-ui/docs/trackers/codescout-usage-frictions.md` ([[codescout-usage-frictions-2026-q2:U-1]], [[pika-pika:H-1]]).
+- Mitigation/guard logged FE-side: `eduplanner-ui/docs/trackers/codescout-usage-frictions.md` ([[codescout-usage-frictions-2026-q2:U-1]], [[codescout-pika:H-1]]).
 - Related (archived): `docs/issues/archive/2026-04-24-find-symbol-cold-start-hang.md`,
   `docs/issues/archive/2026-05-18-lsp-content-modified-not-retried.md`.

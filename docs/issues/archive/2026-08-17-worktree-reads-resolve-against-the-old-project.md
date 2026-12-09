@@ -214,7 +214,7 @@ more durable outcome; the two are complementary rather than alternatives.
 - `docs/issues/archive/2026-08-15-worktree-guard-covers-writes-but-not-reads.md` — the same
   read/write asymmetry, closed on the write half; this is the read half with a second
   measured instance.
-- `docs/trackers/codescout-usage-frictions.md` — [[pika-pika:U-47]] (this friction, caller's side), [[codescout-usage-frictions-2026-q2:U-14]]
+- `docs/trackers/codescout-usage-frictions.md` — [[codescout-pika:U-47]] (this friction, caller's side), [[codescout-usage-frictions-2026-q2:U-14]]
   (a companion-plugin worktree matcher citing tools that do not exist).
 - `get_guide("workspace-state")` § *The home/foreign distinction* — why `read_only=false` is
   required on the activation.

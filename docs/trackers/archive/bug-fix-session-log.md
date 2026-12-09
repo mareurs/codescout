@@ -1425,7 +1425,7 @@ The bug was invisible until a tool returned `type: <a value not in {source, mark
 ## F-9 — `audit_doc_refs` `fail_on` arg silently ignores `med` and `low` despite docs advertising them
 
 **Observed:** 2026-05-24, pre-implementation reconnaissance for the
-`codescout audit-doc-refs` CLI subcommand ([[pika-pika:H-5]] + [[reconnaissance-patterns:R-1]] shipping).
+`codescout audit-doc-refs` CLI subcommand ([[codescout-pika:H-5]] + [[reconnaissance-patterns:R-1]] shipping).
 
 **When:** About to write the CLI arg parser with `--fail-on` accepting
 `high | med | low | never`, per `CLAUDE.md` § Standard Ship Sequence step 5
@@ -1511,7 +1511,7 @@ direction decision (task #17), not here.
 ## F-10 — RELEASE-TODO advertises "CI pipeline" as unchecked; workflow already exists, push trigger points at nonexistent branch
 
 **Observed:** 2026-05-24, scouting `.github/` directory before writing the CI
-workflow for [[pika-pika:H-5]] + [[reconnaissance-patterns:R-1]].
+workflow for [[codescout-pika:H-5]] + [[reconnaissance-patterns:R-1]].
 
 **When:** About to `create_file(.github/workflows/ci.yml, ...)` based on
 RELEASE-TODO High Priority item *"CI pipeline — GitHub Actions workflow
@@ -1552,7 +1552,7 @@ RELEASE-TODO, so a from-scratch write was a real risk.
 
 ## F-11 — CI runner missing mold linker required by `.cargo/config.toml`
 
-**Observed:** 2026-05-24, CI smoke test for [[pika-pika:H-5]] + [[reconnaissance-patterns:R-1]] after sccache fix
+**Observed:** 2026-05-24, CI smoke test for [[codescout-pika:H-5]] + [[reconnaissance-patterns:R-1]] after sccache fix
 shipped. Audit Doc Refs / Clippy / MSRV jobs fail with
 `collect2: fatal error: cannot find 'ld'` despite sccache now installing
 correctly.
@@ -18076,11 +18076,11 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 **Valid:** dated 2026-11-02
 
-**Observed:** On 2026-11-02 the 20 entries of `docs/trackers/codescout-usage-frictions.md` that carry `**Status:** open` were checked against current code and git by four read-only verifiers. Five were fixed with no status flip: [[codescout-usage-frictions-2026-q2:U-27]] (Iron Law 1 reworded, `src/prompts/source.md`), [[codescout-usage-frictions-2026-q2:U-30]] (the warn hook was deleted in plugin commit `a989d73`), [[codescout-usage-frictions-2026-q2:U-31]] (grep exempted in `439cd82f6`), [[codescout-usage-frictions-2026-q2:U-33]] (pipe capture, `2c3badfc6`) and [[codescout-usage-frictions-2026-q2:U-35]] (`doc(find, filter={rel_path:{eq}})` returns the row). Three more were fixed in part with a narrower remainder ([[pika-pika:U-28]], [[pika-pika:U-34]], [[pika-pika:U-41]]). The ledger's own prompt says "a friction fixed silently reads as still-open to the next sweep"; no sweep had checked.
+**Observed:** On 2026-11-02 the 20 entries of `docs/trackers/codescout-usage-frictions.md` that carry `**Status:** open` were checked against current code and git by four read-only verifiers. Five were fixed with no status flip: [[codescout-usage-frictions-2026-q2:U-27]] (Iron Law 1 reworded, `src/prompts/source.md`), [[codescout-usage-frictions-2026-q2:U-30]] (the warn hook was deleted in plugin commit `a989d73`), [[codescout-usage-frictions-2026-q2:U-31]] (grep exempted in `439cd82f6`), [[codescout-usage-frictions-2026-q2:U-33]] (pipe capture, `2c3badfc6`) and [[codescout-usage-frictions-2026-q2:U-35]] (`doc(find, filter={rel_path:{eq}})` returns the row). Three more were fixed in part with a narrower remainder ([[codescout-pika:U-28]], [[codescout-pika:U-34]], [[codescout-pika:U-41]]). The ledger's own prompt says "a friction fixed silently reads as still-open to the next sweep"; no sweep had checked.
 
 **Cost:** a reader choosing what to work on from the ledger would have picked five finished items. Finding them took four verifier runs of about 60 to 90 s each, and each report is model output that I spot-checked only for the cited commits (seven codescout SHAs and two plugin SHAs exist, with the cited subjects).
 
-**Not established:** [[pika-pika:U-28]]'s live `read_file` error tags (not queried), [[pika-pika:U-32]]'s newer buddy source (not found), [[pika-pika:U-47]]'s `read_only=false` default.
+**Not established:** [[codescout-pika:U-28]]'s live `read_file` error tags (not queried), [[codescout-pika:U-32]]'s newer buddy source (not found), [[codescout-pika:U-47]]'s `read_only=false` default.
 
 **Status:** fixed-verified 2026-11-02. The five entries were flipped to fixed-verified with their evidence and archived with 26 closed ones (31 in all) into `docs/trackers/archive/codescout-usage-frictions-2026-q2.md`, headings kept. The move broke two qualified citations, `codescout-usage-frictions:U-44` and `:U-36`, because the stem names the live file; both were repointed to `codescout-usage-frictions-2026-q2:` and a second `link_scan(write=true)` reached `edges_missing[0]`, `edges_stale[0]`.
 

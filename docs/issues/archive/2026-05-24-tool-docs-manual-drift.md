@@ -195,5 +195,5 @@ unaffected.
 - `docs/manual/src/tools/` — the manual subtree.
 - F-11 in `docs/trackers/bug-fix-session-log.md` — sibling pre-existing
   CI rot (mold linker).
-- [[pika-pika:H-5]] in `docs/trackers/codescout-usage-hookify.md` — sister
+- [[codescout-pika:H-5]] in `docs/trackers/codescout-usage-hookify.md` — sister
   `audit-doc-refs` informational gate, same pattern.

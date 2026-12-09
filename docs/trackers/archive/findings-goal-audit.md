@@ -38,11 +38,11 @@ for audit trail.
 
 ### Open findings (need code/spec/style work)
 
-- **#2 — [[pika-pika:H-9]]** *(open, med)*: `date: today` has no resolution mechanism.
+- **#2 — [[codescout-pika:H-9]]** *(open, med)*: `date: today` has no resolution mechanism.
   Prompt mentions `today` but no placeholder syntax; model guesses.
   Fix candidate: surface today's date as a templated gather param.
 
-- **#3 — [[pika-pika:H-10]]** *(open, low)*: History append format unstructured.
+- **#3 — [[codescout-pika:H-10]]** *(open, low)*: History append format unstructured.
   Body skeleton shows `_### YYYY-MM-DD — <event>_` but prompt doesn't repeat
   the format. Model may append inconsistently.
 
@@ -78,16 +78,16 @@ for audit trail.
 
 ### Closed by amendment + plan
 
-- **#1 — [[pika-pika:H-8]]** *(fixed)*: `evidence_commits` since-last-refresh anchoring fully landed. T9 (commit `20b5ba1a`) added `refresh_meta.last_refresh_at` + `refresh_meta.commit_count_since_last` to the deterministic gather context; this session (commit `44632d3e`) updated rule 3 of the goal-tracker `prompt_template` to explicitly instruct the LLM to select `evidence_commits` from `context.git_log` restricted by `refresh_meta.last_refresh_at`, and `evidence_artifacts` from `refresh_meta.children_status_delta`. Regression test `goal_prompt_rule_3_anchors_evidence_fields_to_gather_context` asserts all three required anchors. L1 dogfood `d2cd00fc837e53f2` re-augmented with the new prompt.
+- **#1 — [[codescout-pika:H-8]]** *(fixed)*: `evidence_commits` since-last-refresh anchoring fully landed. T9 (commit `20b5ba1a`) added `refresh_meta.last_refresh_at` + `refresh_meta.commit_count_since_last` to the deterministic gather context; this session (commit `44632d3e`) updated rule 3 of the goal-tracker `prompt_template` to explicitly instruct the LLM to select `evidence_commits` from `context.git_log` restricted by `refresh_meta.last_refresh_at`, and `evidence_artifacts` from `refresh_meta.children_status_delta`. Regression test `goal_prompt_rule_3_anchors_evidence_fields_to_gather_context` asserts all three required anchors. L1 dogfood `d2cd00fc837e53f2` re-augmented with the new prompt.
 - **#5 — S-4** *(fixed)*: Done-branch reason now carries gate evidence. The companion repo's `goal-stop-hook.sh` queries `codescout artifact-event list --kinds note` for the goal, filters for `payload.tag == "gate_check" AND payload.gate_passed == true`, takes the newest, and appends `payload.text` (e.g. "auto-close gate passed: 3/3 children done, 4/4 signals met") to the reason — fail-soft fallback to the legacy form if no event found. Matrix test extended 8 → 9 branches; live probe verified CLI shape matches the jq filter end-to-end against L1 dogfood event. Shipped companion-repo commit `ab0364c`.
-- **#12 — [[pika-pika:H-1]]** *(fixed)*: `deployment_state` missing from prompt rule 1 → resolved by **D3** + plan **T1** (constants) + **T2** (predicate).
-- **#13 — [[pika-pika:H-2]]** *(fixed)*: "Re-evaluate" verb contradicts "do not recompute" framing → resolved by **T4** prompt edit.
-- **#14 — [[pika-pika:H-3]]** *(fixed)*: Children-free goal gate-locked forever → resolved by **D9** (`len(children) >= 2`) + **T4** prompt edit.
-- **#15 — [[pika-pika:H-4]]** *(fixed)*: Empty `task_list` vacuously done → resolved by **D1** (`Pending`) + **T2** predicate.
-- **#16 — [[pika-pika:H-5]]** *(fixed)*: No clause for archetype not in rule 1 table → resolved by **T2** default case → `Unknown`.
-- **#17 — [[pika-pika:H-6]]** *(fixed)*: Scope-growth uncapped → resolved by **D10** (1/refresh) + **T11** validator.
-- **#18 — [[pika-pika:H-7]]** *(fixed)*: Rule 6 mostly negations of positive rules → resolved by **D6** + **T10** (NEVER list collapses to Rust guarantees).
-- **#19 — [[pika-pika:H-11]]** *(fixed)*: Same-model self-critique trap (4c mitigation lives in spec, not prompt) → resolved by **D11** + **T12** (`note` event with `gate_check` tag).
+- **#12 — [[codescout-pika:H-1]]** *(fixed)*: `deployment_state` missing from prompt rule 1 → resolved by **D3** + plan **T1** (constants) + **T2** (predicate).
+- **#13 — [[codescout-pika:H-2]]** *(fixed)*: "Re-evaluate" verb contradicts "do not recompute" framing → resolved by **T4** prompt edit.
+- **#14 — [[codescout-pika:H-3]]** *(fixed)*: Children-free goal gate-locked forever → resolved by **D9** (`len(children) >= 2`) + **T4** prompt edit.
+- **#15 — [[codescout-pika:H-4]]** *(fixed)*: Empty `task_list` vacuously done → resolved by **D1** (`Pending`) + **T2** predicate.
+- **#16 — [[codescout-pika:H-5]]** *(fixed)*: No clause for archetype not in rule 1 table → resolved by **T2** default case → `Unknown`.
+- **#17 — [[codescout-pika:H-6]]** *(fixed)*: Scope-growth uncapped → resolved by **D10** (1/refresh) + **T11** validator.
+- **#18 — [[codescout-pika:H-7]]** *(fixed)*: Rule 6 mostly negations of positive rules → resolved by **D6** + **T10** (NEVER list collapses to Rust guarantees).
+- **#19 — [[codescout-pika:H-11]]** *(fixed)*: Same-model self-critique trap (4c mitigation lives in spec, not prompt) → resolved by **D11** + **T12** (`note` event with `gate_check` tag).
 - **#20 — D-1** *(fixed)*: At-most-one-active-goal soft norm with no enforcement → resolved by **T4** discovery paragraph adds consequence sentence.
 - **#21 — D-2** *(fixed)*: Discovery paragraph no "not for" guidance → resolved by **T4**.
 - **#22 — D-3** *(fixed)*: Discovery omits nested goal as legal child → resolved by **T4**.
@@ -113,14 +113,14 @@ for audit trail.
 ### 2026-05-17 — Audit opened + closed in single session
 
 All 38 findings logged. 27 closed by amendment doc (D1–D11) + plan doc
-(T1–T14). 11 remain open: 4 medium ([[pika-pika:H-8]], [[pika-pika:H-9]], S-4, [[2026-11-25-a-2-codescout-claude-md-dead-tool-names-a-cross-surface:A-2]]) need targeted
-follow-ups; 4 low ([[pika-pika:H-10]], S-3, W-2, [[2026-11-25-a-4-persona-as-authority-for-codescout-adherence-untestable:A-4]], [[2026-11-25-a-5-data-vs-directive-rule-fixes-the-blanket-distrust:A-5]]) are cosmetic / can wait;
+(T1–T14). 11 remain open: 4 medium ([[codescout-pika:H-8]], [[codescout-pika:H-9]], S-4, [[2026-11-25-a-2-codescout-claude-md-dead-tool-names-a-cross-surface:A-2]]) need targeted
+follow-ups; 4 low ([[codescout-pika:H-10]], S-3, W-2, [[2026-11-25-a-4-persona-as-authority-for-codescout-adherence-untestable:A-4]], [[2026-11-25-a-5-data-vs-directive-rule-fixes-the-blanket-distrust:A-5]]) are cosmetic / can wait;
 3 high (C-4 eval gate, [[2026-11-25-a-2-codescout-claude-md-dead-tool-names-a-cross-surface:A-2]] contract test, Q4 Stop-hook-as-CLI) are
 separate efforts tracked outside this audit.
 
 ### 2026-05-17 — H-8 closed via goal-tracker prompt edit
 
-[[pika-pika:H-8]] (`evidence_commits` anchoring undefined) flipped from
+[[codescout-pika:H-8]] (`evidence_commits` anchoring undefined) flipped from
 *(open, med, partial-mitigation)* to *(fixed)*. Rule 3 of the
 goal-tracker `prompt_template` now explicitly tells the LLM to populate
 the four progress_log fields from the Rust-supplied gather context:

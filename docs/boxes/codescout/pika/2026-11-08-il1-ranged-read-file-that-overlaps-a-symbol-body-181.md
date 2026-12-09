@@ -27,4 +27,4 @@ status_since: 2026-11-25
 
 **Severity:** medium.
 
-**Status:** open. No new hook: the gate exists; the open question is whether the refusal teaches the predicate (see [[2026-11-25-a-24-iron-law-refusals-teach-the-call-not-the-predicate-96:A-24]], [[pika-pika:U-48]]).
+**Status:** open. No new hook: the gate exists; the open question is whether the refusal teaches the predicate (see [[2026-11-25-a-24-iron-law-refusals-teach-the-call-not-the-predicate-96:A-24]], [[codescout-pika:U-48]]).

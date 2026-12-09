@@ -25,4 +25,4 @@ status_since: 2026-11-08
 
 **Severity:** high by volume, low per instance.
 
-**Status:** open. Grouped with [[pika-pika:U-53]] (pipe-to-trimmer) under [[pika-pika:H-15]] (warn hint).
+**Status:** open. Grouped with [[codescout-pika:U-53]] (pipe-to-trimmer) under [[codescout-pika:H-15]] (warn hint).

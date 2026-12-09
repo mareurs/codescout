@@ -559,7 +559,7 @@ callouts **stay** (they come off at release, not at promotion), and archived bug
 6. **Do not trust `cargo test` green as evidence about the live MCP surface.** The binary is a
    separate artifact; a source fix is inert until `cargo rb` + reconnect.
 7. **Do not assume a surviving mutation means a weak test** — verify the mutation landed first
-   (F-10, [[pika-pika:U-38]]).
+   (F-10, [[codescout-pika:U-38]]).
 8. **Do not re-run the doc-drift sweep**; `audit_doc_refs` is 0 high on 883 files, fresh-clone
    verified.
 
@@ -703,7 +703,7 @@ Everything in round 4's list still holds, plus:
 
 - **Do not trust `find(kind="bug", status="open")`** — it hides `investigating`.
 - **Do not build the symbols-flake harness around LSP readiness** — refuted, W-8.
-- **Do not `replace_all` a line right after inserting a helper containing it** — [[pika-pika:U-37]]: it
+- **Do not `replace_all` a line right after inserting a helper containing it** — [[codescout-pika:U-37]]: it
   rewrote the helper's own body into a self-call, compiled clean, and surfaced only as a
   stack-overflow SIGABRT in one test.
 - **Do not gate on `scan_meta.degraded` without checking what it contains** — that mistake
@@ -1210,8 +1210,8 @@ Ranked by what to do first.
 | `docs/RELEASE.md` | Large-Cohort Promotion procedure; Release Cycle step 1b |
 | `docs/ROADMAP.md` standing backlog | The local five-step gate alias proposal |
 | `docs/trackers/reconnaissance-patterns.md` | [[reconnaissance-patterns-archived-entries:R-55]] (`miss → proposal`): query the ledger by file identity, not task category |
-| `docs/trackers/codescout-usage-frictions.md` | [[codescout-usage-frictions-2026-q2:U-30]] (IL3 ×4 + the orphaned deny hook), [[codescout-usage-frictions-2026-q2:U-31]] (shell-on-source blocks CI-gate repro), [[pika-pika:U-32]] (`.buddy` write asymmetry) |
-| `docs/trackers/codescout-usage-hookify.md` | [[pika-pika:H-1]] stale flag **resolved** — deny hook orphaned by the `.sh` → `.mjs` port |
+| `docs/trackers/codescout-usage-frictions.md` | [[codescout-usage-frictions-2026-q2:U-30]] (IL3 ×4 + the orphaned deny hook), [[codescout-usage-frictions-2026-q2:U-31]] (shell-on-source blocks CI-gate repro), [[codescout-pika:U-32]] (`.buddy` write asymmetry) |
+| `docs/trackers/codescout-usage-hookify.md` | [[codescout-pika:H-1]] stale flag **resolved** — deny hook orphaned by the `.sh` → `.mjs` port |
 | `docs/trackers/tool-usage-patterns.md` | T-14/15/16, plus [[2026-11-25-t-013-cargo-test-2-1-tail-25-then-grepping-that-25-line:T-013]] params row backfilled |
 | `docs/trackers/windows-platform-support.md` | WIN-28, WIN-29 |
 | `docs/RELEASE-TODO.md` | CI-gate record corrected (`audit-doc-refs` is a hard gate, and it is red) |
@@ -2011,7 +2011,7 @@ occurrences, because the two `Err` arms sit at different indentation depths (the
 is nested inside `if matches.is_empty()`), and my `old_string` carried one indentation. The
 surviving counter kept the warning present and the test green.
 
-**Probable cause:** two compounding things. `replace_all` reports no match count (see [[pika-pika:U-38]]), so
+**Probable cause:** two compounding things. `replace_all` reports no match count (see [[codescout-pika:U-38]]), so
 a partial application is silent; and "mutation survived" has two explanations — weak test, or
 incomplete mutation — of which only the first is the one people reach for.
 

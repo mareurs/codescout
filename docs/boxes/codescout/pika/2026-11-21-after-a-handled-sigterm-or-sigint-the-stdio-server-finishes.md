@@ -13,7 +13,7 @@ archived: 2026-11-28
 
 **Valid:** dated 2026-11-21
 
-**When:** 2026-11-21, session `22ef6ed8`, found while testing [[pika-pika:U-62]].
+**When:** 2026-11-21, session `22ef6ed8`, found while testing [[codescout-pika:U-62]].
 
 **Observed**, with a probe script against a real server whose stdin was a pipe held open (`u62_sigterm_probe_20261121.py`, session scratchpad): SIGTERM at +1 s. The server's `--diagnostic` log reads `service_exit reason="SIGTERM"`, `Shutting down LSP servers...`, `All LSP servers shut down`, all inside 1 ms. The process was still running 5 s later (and 40 s later in the end-to-end test). Two threads were left: one in `futex_wait`, one in `anon_pipe_read`. Before the signal there were about a dozen runtime threads, and `SigCgt` showed SIGHUP, SIGINT and SIGTERM caught. Closing stdin ends the process at once (exit 0 in 0.1 s).
 
@@ -21,7 +21,7 @@ archived: 2026-11-28
 
 **Link to the client log:** every connection log of Claude Code ends with `Sending SIGINT`, then `SIGINT failed, sending SIGTERM` about 0.1 s later, then `SIGTERM failed, sending SIGKILL` about 0.4 s later, including ordinary `/mcp` reconnects. That fits a server that does not exit on a signal while stdin is open. It is also what a slow but legitimate shutdown would look like at those short waits; which of the two holds is not shown.
 
-**Cost:** a client that waits for a graceful exit (a service manager with a 90 s stop timeout, a harness with no SIGKILL escalation) waits the whole time. For Claude Code the server never ends by itself and is killed. The LSP shutdown runs before the hang, so language servers are not left behind by this path; that rests on the log line, not on a process listing. The [[pika-pika:U-62]] end-to-end test waits for the marker in the slot, not for the exit, for this reason.
+**Cost:** a client that waits for a graceful exit (a service manager with a 90 s stop timeout, a harness with no SIGKILL escalation) waits the whole time. For Claude Code the server never ends by itself and is killed. The LSP shutdown runs before the hang, so language servers are not left behind by this path; that rests on the log line, not on a process listing. The [[codescout-pika:U-62]] end-to-end test waits for the marker in the slot, not for the exit, for this reason.
 
 **Severity:** low for Claude Code, med for other clients.
 

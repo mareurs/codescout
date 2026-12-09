@@ -379,7 +379,7 @@ His own line is the exact summary: *the instruction telling the model not to tru
 truncated output was itself truncated before it arrived.*
 ## B-11 — the IL3 hook predicate is ~75% false-positive
 
-**Reported:** 2026-08-10, logged on his side as [[pika-pika:U-34]] and explicitly claimed as his own
+**Reported:** 2026-08-10, logged on his side as [[codescout-pika:U-34]] and explicitly claimed as his own
 rather than codescout's. The IL3 advisory (unbounded-pipe warning) fires on commands
 that are in fact bounded. **Status: unverified here.** Note this session tripped the
 same advisory on `ls … | head -40`, which is bounded-LHS and permitted — one datapoint

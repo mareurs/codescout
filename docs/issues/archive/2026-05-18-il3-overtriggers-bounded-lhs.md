@@ -237,5 +237,5 @@ edit.
   mirror
 - `docs/issues/archive/2026-05-18-il3-pipe-violation-subagent.md` —
   predecessor bug (fixed by `2c3badfc`)
-- `docs/trackers/codescout-usage-hookify.md` ([[pika-pika:H-1]] entry, to be
+- `docs/trackers/codescout-usage-hookify.md` ([[codescout-pika:H-1]] entry, to be
   authored) — Pika promotion candidate for this rule refinement

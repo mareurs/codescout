@@ -84,4 +84,4 @@ Nothing left to do for `doc`. The same shape may exist for `librarian(action=...
 
 ## References
 - `src/librarian/adapter.rs:436-448`
-- `docs/trackers/codescout-usage-frictions.md` ([[pika-pika:U-53]] to [[pika-pika:U-57]] came from the same 2026-10-25..2026-11-08 usage scan)
+- `docs/trackers/codescout-usage-frictions.md` ([[codescout-pika:U-53]] to [[codescout-pika:U-57]] came from the same 2026-10-25..2026-11-08 usage scan)

@@ -19,7 +19,7 @@ unverified: 'The merge (non-abandon) path selects the sibling rows too, but I co
 (`descendant_path_like`). The escape makes `_` and `%` literal but SQLite's `LIKE` still ignores ASCII case, so a registration
 for `/…/.worktrees/feat_1` also selected the rows of `/…/.worktrees/FEAT_1`. With `abandon=true` those rows were DELETED (with
 their augmentation, events and links, which exist nowhere else), and the dry run counted them, so it could not warn. Same class as the
-doctor prune (round 4, [[pika-pika:H-2]]).
+doctor prune (round 4, [[codescout-pika:H-2]]).
 
 ## Class fit
 

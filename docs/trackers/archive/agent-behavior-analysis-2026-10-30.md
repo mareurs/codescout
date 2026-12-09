@@ -252,7 +252,7 @@ rigorous (here: looking efficient) over being useful.
   survived three months of explicit "always verify" instructions.
 - **Promises.** "A promise from me to 'do better' won't reliably fix it" — and it
   recurred after the promise, as predicted.
-- **Post-hoc detectors as gates.** [[pika-pika:H-8]] died to the 47% ceiling (fact 4). Advisory at
+- **Post-hoc detectors as gates.** [[codescout-pika:H-8]] died to the 47% ceiling (fact 4). Advisory at
   best.
 - **Suspicion-triggered tools** (recon included). "It audits the seam you nominate. A
   wrong belief you don't know is wrong never gets nominated. Recon is a lens, not a

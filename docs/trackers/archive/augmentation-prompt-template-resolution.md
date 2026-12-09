@@ -36,7 +36,7 @@ goal-trackers without requiring N manual
 ### Option 1 — Manual re-augment per tracker (workaround, shipped)
 
 **Decision:** documented in F-9 as the post-Phase-1 patch; executed for
-the L1 dogfood goal-tracker (`d2cd00fc837e53f2`) during the [[pika-pika:H-8]] close
+the L1 dogfood goal-tracker (`d2cd00fc837e53f2`) during the [[codescout-pika:H-8]] close
 (see W-10 in the I1 friction log for the scouting evidence).
 
 **Cost:** linear in the number of existing trackers per prompt edit.

@@ -48,7 +48,7 @@ first is better and costs one parameter; the second costs nothing and is honest 
 
 **Not filed as a bug** deliberately: nothing is wrong, corrupt, or lost, and the advisory
 is load-bearing in its true case. This is friction with the wording of a correct-but-broad
-check. Same reasoning that kept [[pika-pika:U-40]] out of `docs/issues/` once the probe showed the tool
+check. Same reasoning that kept [[codescout-pika:U-40]] out of `docs/issues/` once the probe showed the tool
 had behaved correctly.
 
 **Status:** open, wording fixed (checked 2026-11-02 by reading the code, not run) — `snapshot_stale_note` (`src/librarian/catalog/augmentation.rs`) now says "this check reads IDS ONLY ... UNVERIFIED" and points to declaring `snapshot_anchor` (`e9995df34`, 2026-09-14). Still open: passing `changed_fields` through, so the note stops firing when no changed field is rendered.

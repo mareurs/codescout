@@ -15,7 +15,7 @@ Bound: continued from compacted cs-hint tracker session earlier the same day.
 **Iron Law / pattern:** Mixed — Iron Law 1 (grep on source files) and Iron Law 3
 (piped unbounded `run_command` output). Both caught by codescout-companion
 PreToolUse hook in **deny mode**. Earlier [[codescout-usage-frictions-2026-q2:U-3]] (2026-05-18) was the warn-mode
-baseline that promoted [[pika-pika:H-1]] to deny; this is the first multi-strike post-deny
+baseline that promoted [[codescout-pika:H-1]] to deny; this is the first multi-strike post-deny
 data point.
 
 **Confirming data:** four strikes in a single session, all hook-blocked

@@ -21,13 +21,13 @@ a row in `tool_calls`. Hookify catches it pre-call.
   the in-server gate. Backing rows:
   `pika_observations.subkind='read_file_markdown'` (3 rows).
 - **Cross-session shape confirmation (deferred):** no second-session
-  data yet. [[pika-pika:H-2]] stays `proposed` until a second session writes ≥1
+  data yet. [[codescout-pika:H-2]] stays `proposed` until a second session writes ≥1
   more `read_file_markdown` slip.
 
 **Proposed hookify rule:**
 
 - **Predicate:** tool name `read_file`, `path` matches regex `\.md$`.
-- **Decision:** `deny` straight off (skip the `warn` stage that [[pika-pika:H-1]]
+- **Decision:** `deny` straight off (skip the `warn` stage that [[codescout-pika:H-1]]
   used). Justification: the in-server tool gate *already* hard-rejects
   this — there is no legitimate `read_file(*.md)` call. `warn` is
   redundant; `deny` saves the round-trip.
@@ -39,14 +39,14 @@ a row in `tool_calls`. Hookify catches it pre-call.
 **Promote-when:**
 - A second user-asked scan (different `cc_session_id`) writes ≥1 more
   `read_file_markdown` slip row, confirming the pattern is not
-  session-local quirk. (Lower bar than [[pika-pika:H-1]]'s ≥10 because the in-server
+  session-local quirk. (Lower bar than [[codescout-pika:H-1]]'s ≥10 because the in-server
   gate already certifies the predicate is universally invalid.)
 
 **Status:** **shipped (deny) — 2026-05-24 (claude-plugins:4587283d).**
 
 **Promotion evidence:**
 - [[codescout-usage-frictions-2026-q2:U-2]]: 3 same-turn slips in session `42874b1a`, all blocked by the in-server gate's "Use read_markdown for markdown files" rejection. Same-turn recurrence (3 slips before the in-server rejection changed behavior) was the decisive signal — substrate-route required.
-- The original Promote-when bar required "a second user-asked scan (different cc_session_id) writes ≥1 more read_file_markdown slip row". That bar was inherited from [[pika-pika:H-1]]'s shape but doesn't actually apply here: the in-server gate already certifies the predicate is universally invalid, so the "session-local quirk" concern is N/A. Shipping ahead of the literal bar with this rationale; revising the [[pika-pika:H-2]] Promote-when to "in-server gate confirms predicate universally invalid + ≥1 same-turn recurrence" would have been the methodologically clean alternative but yields the same outcome.
+- The original Promote-when bar required "a second user-asked scan (different cc_session_id) writes ≥1 more read_file_markdown slip row". That bar was inherited from [[codescout-pika:H-1]]'s shape but doesn't actually apply here: the in-server gate already certifies the predicate is universally invalid, so the "session-local quirk" concern is N/A. Shipping ahead of the literal bar with this rationale; revising the [[codescout-pika:H-2]] Promote-when to "in-server gate confirms predicate universally invalid + ≥1 same-turn recurrence" would have been the methodologically clean alternative but yields the same outcome.
 
 **Hook details:**
 - File: `claude-plugins/codescout-companion/hooks/il4-deny-hook.sh` (50 lines, mirrors `il3-deny-hook.sh` shape).
@@ -56,8 +56,8 @@ a row in `tool_calls`. Hookify catches it pre-call.
 - `hooks.json` PreToolUse matcher `mcp__.*__read_file` now points at `il4-deny-hook.sh`. Placed immediately after the IL3 entry for symmetry.
 
 **Notes:**
-- Asymmetry with [[pika-pika:H-1]]: [[pika-pika:H-1]] started `warn` because pipes are legitimate
-  inside `bash -c "…|…"` script bodies. [[pika-pika:H-2]] has no analogous
+- Asymmetry with [[codescout-pika:H-1]]: [[codescout-pika:H-1]] started `warn` because pipes are legitimate
+  inside `bash -c "…|…"` script bodies. [[codescout-pika:H-2]] has no analogous
   false-positive — `.md` is `.md`. Direct-deny is correct first ship.
 - Same-turn recurrence (3 slips in one turn) is the dominant signal,
   not cross-session count. The model did not learn from the first

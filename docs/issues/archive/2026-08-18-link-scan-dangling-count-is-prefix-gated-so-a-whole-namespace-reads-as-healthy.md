@@ -110,7 +110,7 @@ first run.
    **Test:** reasoned against the corpus — prose is full of uppercase-hyphen-number tokens
    (`CI-2`, `PR-10`, `WIN-`-shaped release names, `os error 5`-adjacent forms).
    **Verdict:** rejected. Removing it trades a quiet false negative for a loud false-positive flood,
-   which is how advisories get ignored (the [[pika-pika:U-41]] / [[codescout-usage-frictions-2026-q2:U-44]] pattern). The gate needs a better
+   which is how advisories get ignored (the [[codescout-pika:U-41]] / [[codescout-usage-frictions-2026-q2:U-44]] pattern). The gate needs a better
    discriminator, not deletion.
 
 2. **Hypothesis:** `doctor`'s `ledger_defines_nothing` already covers it, so this is not worth

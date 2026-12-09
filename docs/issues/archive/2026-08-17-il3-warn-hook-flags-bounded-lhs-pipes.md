@@ -304,7 +304,7 @@ deleted hook.** Deleting a hook does not delete its call sites:
 ## References
 
 - `docs/trackers/codescout-usage-frictions.md` — [[codescout-usage-frictions-2026-q2:U-44]] (this friction), [[codescout-usage-frictions-2026-q2:U-22]] (the same
-  detector, different false positive), [[pika-pika:U-41]] (why a crying-wolf advisory is a real cost),
+  detector, different false positive), [[codescout-pika:U-41]] (why a crying-wolf advisory is a real cost),
   [[codescout-usage-frictions-2026-q2:U-14]] (a companion-plugin matcher citing tools that do not exist).
 - `claude-plugins/codescout-companion/hooks/il3-warn-hook.mjs:23` — the regex.
 - `claude-plugins/codescout-companion/hooks/il3-deny-hook.sh`,

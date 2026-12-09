@@ -188,53 +188,53 @@ implementation status tracking.
 
 ### HIGH — Fix before Windows release
 
-- [ ] **[[pika-pika:H-1]]: `list_git_worktrees` trusts unvalidated file content as write roots** —
+- [ ] **[[codescout-pika:H-1]]: `list_git_worktrees` trusts unvalidated file content as write roots** —
   `path_security.rs:308`. Fix: validate absolute, no null bytes, log if escapes
   project ancestor.
 
-- [ ] **[[pika-pika:H-2]]: `best_effort_canonicalize` swallows non-NotFound errors** —
+- [ ] **[[codescout-pika:H-2]]: `best_effort_canonicalize` swallows non-NotFound errors** —
   `path_security.rs:168`. Fix: only fall back for `ErrorKind::NotFound`.
 
-- [ ] **[[pika-pika:H-3]]: `gh` API params not validated for special chars** — `tools/github.rs:114`.
+- [ ] **[[codescout-pika:H-3]]: `gh` API params not validated for special chars** — `tools/github.rs:114`.
   Fix: validate `owner`/`repo` against `[A-Za-z0-9._-]`.
 
-- [ ] **[[pika-pika:H-4]]: No null-byte rejection on `gh` CLI args** — `tools/github.rs` (multiple).
+- [ ] **[[codescout-pika:H-4]]: No null-byte rejection on `gh` CLI args** — `tools/github.rs` (multiple).
   Fix: add `reject_null_bytes()` guard.
 
-- [ ] **[[pika-pika:H-5]]: `did_open` reads entire file with no size limit** — `lsp/client.rs:551`.
+- [ ] **[[codescout-pika:H-5]]: `did_open` reads entire file with no size limit** — `lsp/client.rs:551`.
   Fix: skip `didOpen` for files > 10 MiB.
 
-- [ ] **[[pika-pika:H-6]]: `debug_assert!` for tmpfile path safety is no-op in release** —
+- [ ] **[[codescout-pika:H-6]]: `debug_assert!` for tmpfile path safety is no-op in release** —
   `tools/workflow.rs:~2190`. Fix: runtime check returning `RecoverableError`.
 
-- [ ] **[[pika-pika:H-7]]: Stringly-typed `source_filter` in embedding search** —
+- [ ] **[[codescout-pika:H-7]]: Stringly-typed `source_filter` in embedding search** —
   `embed/index.rs:993`. Fix: replace `Option<&str>` with `SourceFilter` enum.
 
-- [ ] **[[pika-pika:H-8]]: `diff_tree_to_tree` unwrap on git path** — `git/mod.rs:58,66`. Panics on
+- [ ] **[[codescout-pika:H-8]]: `diff_tree_to_tree` unwrap on git path** — `git/mod.rs:58,66`. Panics on
   binary files or non-UTF-8 paths. Fix: propagate error with `?`.
 
-- [ ] **[[pika-pika:H-9]]: `LspClient::Drop` swallows poisoned mutex** — `lsp/client.rs:872`. Fix:
+- [ ] **[[codescout-pika:H-9]]: `LspClient::Drop` swallows poisoned mutex** — `lsp/client.rs:872`. Fix:
   recover via `into_inner()` like rest of codebase.
 
-- [ ] **[[pika-pika:H-10]]: LRU eviction TOCTOU in `LspManager`** — `lsp/manager.rs:187-230`. Fix:
+- [ ] **[[codescout-pika:H-10]]: LRU eviction TOCTOU in `LspManager`** — `lsp/manager.rs:187-230`. Fix:
   perform removal inside same lock acquisition.
 
-- [ ] **[[pika-pika:H-11]]: `shell_words` treats `\` as escape — corrupts Windows paths** —
+- [ ] **[[codescout-pika:H-11]]: `shell_words` treats `\` as escape — corrupts Windows paths** —
   `output_buffer.rs:554`. Fix: use `platform::shell_tokenize()`.
 
-- [ ] **[[pika-pika:H-12]]: `$HOME` in `auto_register_cargo_deps`** — `tools/config.rs:401`. Fix:
+- [ ] **[[codescout-pika:H-12]]: `$HOME` in `auto_register_cargo_deps`** — `tools/config.rs:401`. Fix:
   use `platform::home_dir()`.
 
-- [ ] **[[pika-pika:H-13]]: `topic_path` doesn't handle Windows reserved names** —
+- [ ] **[[codescout-pika:H-13]]: `topic_path` doesn't handle Windows reserved names** —
   `memory/mod.rs:120`. Fix: use `Path::components()` filtering + reserved name check.
 
-- [ ] **[[pika-pika:H-14]]: Logging uses `current_dir()` before CLI parsing** — `logging.rs:88`.
+- [ ] **[[codescout-pika:H-14]]: Logging uses `current_dir()` before CLI parsing** — `logging.rs:88`.
   Fix: defer or pass project root.
 
-- [ ] **[[pika-pika:H-15]]: Deny-list `~/` prefix broken on Windows** — `path_security.rs:40-50`.
+- [ ] **[[codescout-pika:H-15]]: Deny-list `~/` prefix broken on Windows** — `path_security.rs:40-50`.
   Fix: use `platform::denied_read_prefixes()`.
 
-- [ ] **[[pika-pika:H-16]]: HTTP embedding endpoint allows plaintext with API key** —
+- [ ] **[[codescout-pika:H-16]]: HTTP embedding endpoint allows plaintext with API key** —
   `embed/remote.rs:68`. Fix: reject `http://` when API key is set.
 
 ---
@@ -330,9 +330,9 @@ implementation status tracking.
 3. Remove `shell_allow_always` and `denied_read_patterns`
 4. Fix anchor path traversal (C-2, C-10)
 5. Cap LSP `Content-Length` (C-3)
-6. Fix `gh` parameter validation ([[pika-pika:H-3]], [[pika-pika:H-4]])
+6. Fix `gh` parameter validation ([[codescout-pika:H-3]], [[codescout-pika:H-4]])
 7. Add CORS to dashboard (M-12)
-8. Enforce HTTPS with API key ([[pika-pika:H-16]])
+8. Enforce HTTPS with API key ([[codescout-pika:H-16]])
 
 ### Phase 2 — Platform Abstraction Layer
 1. Create `src/platform/{mod,unix,windows}.rs`
@@ -344,8 +344,8 @@ implementation status tracking.
 5. Fix all hardcoded `/tmp`, `HOME`, `libc::kill`, `sh -c`
 
 ### Phase 3 — Quality + Robustness
-1. Fix panics: git path unwrap ([[pika-pika:H-8]]), UTF-8 boundary (M-3)
+1. Fix panics: git path unwrap ([[codescout-pika:H-8]]), UTF-8 boundary (M-3)
 2. Cache regexes with `LazyLock` (M-1, L-8)
-3. Fix LRU eviction TOCTOU ([[pika-pika:H-10]])
-4. Typed errors: `LspError` (M-11), `SourceFilter` enum ([[pika-pika:H-7]])
+3. Fix LRU eviction TOCTOU ([[codescout-pika:H-10]])
+4. Typed errors: `LspError` (M-11), `SourceFilter` enum ([[codescout-pika:H-7]])
 5. Remaining medium + low fixes

@@ -31,7 +31,7 @@ archived: 2026-11-28
 - **(A) → shipped** when the parser test `parser_rejects_path_to_placeholder` lands on `master`.
 - **(B) or (C) → shipped** when one of:
   - A third reader-side / placeholder FP class lands in U-N (suggests the reject-prefix list approach won't scale).
-  - The hi-sev count from agent docs blocks [[pika-pika:H-5]]'s deny-stage promotion in practice (i.e. clean CI is otherwise within reach but agent-doc FPs are the residual).
+  - The hi-sev count from agent docs blocks [[codescout-pika:H-5]]'s deny-stage promotion in practice (i.e. clean CI is otherwise within reach but agent-doc FPs are the residual).
 
 **Status:** **shipped — 2026-05-24.**
 
@@ -40,7 +40,7 @@ archived: 2026-11-28
 - **(B) Per-doc frontmatter opt-out** — **not shipped, deferred indefinitely.** Cleaner per-doc design but (C) was sufficient: with `docs/agents/**` excluded by default, the only place the reader-side FP class would resurface is a new sibling directory of agent docs (e.g. `docs/integrations/`). At that point either extend the exclude constant or reconsider (B).
 
 **Adjacent discoveries during the [[codescout-usage-frictions-2026-q2:U-17]] triage that landed in their own commits:**
-- **Class B resolver fix** (codescout:68840b4b) — was NOT in the original [[pika-pika:H-6]] scope. Surfaced during the docs/agents FP categorization: 8 of the 40 hi-sev refs were `../manual/...` cross-doc links that the resolver was joining to repo_root instead of `md_file.parent()`. Real audit bug; benefits the whole project. Tests: `resolver_link_with_dot_dot_resolves_relative_to_md_file_parent` + 2 siblings.
+- **Class B resolver fix** (codescout:68840b4b) — was NOT in the original [[codescout-pika:H-6]] scope. Surfaced during the docs/agents FP categorization: 8 of the 40 hi-sev refs were `../manual/...` cross-doc links that the resolver was joining to repo_root instead of `md_file.parent()`. Real audit bug; benefits the whole project. Tests: `resolver_link_with_dot_dot_resolves_relative_to_md_file_parent` + 2 siblings.
 - **docs/agents/*.md content refresh** (codescout:01ec2890) — stale tool-name references (`list_symbols` × 5, `find_symbol` × 3, `search_pattern`, `find_file`) and an incorrect multi-project workspace.toml example. These would have been silent drift if the audit FPs had stayed in the way.
 
 **Notes:**

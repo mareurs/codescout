@@ -384,7 +384,7 @@ cleanly.
 
 ## W-10 — F-15 muscle-memory drove scouting `augmentation::upsert` before re-augmenting L1 with new prompt
 
-**When:** [[pika-pika:H-8]] close. After editing `archetype_goal().prompt_template` in source, the existing L1 dogfood goal `d2cd00fc837e53f2` carried the OLD frozen prompt in its augmentation row. Closing [[pika-pika:H-8]] fully required a `merge=false` re-augment of L1 — the exact tool call F-15 had previously weaponized to wipe live data.
+**When:** [[codescout-pika:H-8]] close. After editing `archetype_goal().prompt_template` in source, the existing L1 dogfood goal `d2cd00fc837e53f2` carried the OLD frozen prompt in its augmentation row. Closing [[codescout-pika:H-8]] fully required a `merge=false` re-augment of L1 — the exact tool call F-15 had previously weaponized to wipe live data.
 
 **Pattern:** Before issuing the merge=false call, read `augmentation::upsert` directly (`symbols(name="upsert", include_body=true)` on `src/librarian/catalog/augmentation.rs`). The body revealed two coexisting truths in the same SQL statement:
 
@@ -408,14 +408,14 @@ ON CONFLICT(artifact_id) DO UPDATE SET
 
 For L1 specifically those four fields were already null/false, so the call was safe. But the discovery itself is the win: scout caught a future F-15 footprint that the post-F-15 schema description doesn't surface.
 
-**Counterfactual:** Without scouting the upsert, I'd have either (a) skipped re-augmenting L1 entirely ("closing [[pika-pika:H-8]] for new instances is enough") — leaving the dogfood goal carrying the broken old prompt and [[pika-pika:H-8]] still effectively unresolved for the instance the audit had named, or (b) blind-fired the merge=false call and gambled. Path (a) accepts partial close; path (b) is F-15 redux on a goal with refresh_count > 0.
+**Counterfactual:** Without scouting the upsert, I'd have either (a) skipped re-augmenting L1 entirely ("closing [[codescout-pika:H-8]] for new instances is enough") — leaving the dogfood goal carrying the broken old prompt and [[codescout-pika:H-8]] still effectively unresolved for the instance the audit had named, or (b) blind-fired the merge=false call and gambled. Path (a) accepts partial close; path (b) is F-15 redux on a goal with refresh_count > 0.
 
 **Confirming data points:**
 1. The upsert SQL was readable in one `symbols(...)` call and explained the semantic in 30 lines — the same body the `upsert_preserves_refresh_count_on_update` test pins.
 2. F-16 came from the same scout pass — one read produced both a win and a finding.
 3. Verification after the call: `artifact(get, id=d2cd00fc837e53f2, full=true)` showed the new prompt landed AND all 4 acceptance_signals + 3 children + 2 progress_log entries intact.
 
-**Impact:** high — if [[pika-pika:H-8]]'s close had skipped L1 re-augment, the dogfood would have invisibly continued producing the broken behavior the audit had logged, and the "fixed" status on [[pika-pika:H-8]] would have been a lie for the instance that mattered.
+**Impact:** high — if [[codescout-pika:H-8]]'s close had skipped L1 re-augment, the dogfood would have invisibly continued producing the broken behavior the audit had logged, and the "fixed" status on [[codescout-pika:H-8]] would have been a lie for the instance that mattered.
 
 **Promote-when:** never a single rule — the lesson is meta: **`merge=false` augment is partly surgical, partly destructive; read the upsert before each new call shape, not just the schema doc.** Belongs in the same future doc that captures F-15's lesson about reading the schema before calling.
 ## W-11 — Matrix test + live probe together verified S-4 close before commit
@@ -740,7 +740,7 @@ prompt=<new from tracker_design output>)`). Without that step:
 post-Phase-1 for the L1 goal-tracker; defer option 2/3 to a later
 architectural pass.
 
-**Status:** mitigated 2026-05-17 second session — Option 1 (manual re-augment) shipped for L1 dogfood (`d2cd00fc837e53f2`) during the [[pika-pika:H-8]] close in the prior session; see W-10 for scouting evidence. The architectural concern (Options 2 and 3) is promoted out of this friction log into `docs/trackers/augmentation-prompt-template-resolution.md` (status `scoping`), with explicit Promote-when criteria for when it should graduate to an ADR + plan.
+**Status:** mitigated 2026-05-17 second session — Option 1 (manual re-augment) shipped for L1 dogfood (`d2cd00fc837e53f2`) during the [[codescout-pika:H-8]] close in the prior session; see W-10 for scouting evidence. The architectural concern (Options 2 and 3) is promoted out of this friction log into `docs/trackers/augmentation-prompt-template-resolution.md` (status `scoping`), with explicit Promote-when criteria for when it should graduate to an ADR + plan.
 
 ---
 
@@ -978,7 +978,7 @@ Recovered by `git reset --soft d8b38f26` — quoting the explicit SHA, not a rel
 
 ## F-16 — `artifact_augment(merge=false)` also wipes `render_template` / `params_schema` / `append_mode` / `history_cap`
 
-**When:** [[pika-pika:H-8]] close. Re-augmenting L1 dogfood `d2cd00fc837e53f2` with a new prompt. Post-F-15 the schema description warns that `params` is data and full-replaces on merge=false; it doesn't warn that the sibling fields (`render_template`, `params_schema`, `append_mode`, `history_cap`) ALSO get clobbered.
+**When:** [[codescout-pika:H-8]] close. Re-augmenting L1 dogfood `d2cd00fc837e53f2` with a new prompt. Post-F-15 the schema description warns that `params` is data and full-replaces on merge=false; it doesn't warn that the sibling fields (`render_template`, `params_schema`, `append_mode`, `history_cap`) ALSO get clobbered.
 
 **Expected:** After F-15's schema description fix landed (commit `2005d9fa`), `merge=false` would only put `params` at risk; sibling fields would be preserved across re-augments.
 

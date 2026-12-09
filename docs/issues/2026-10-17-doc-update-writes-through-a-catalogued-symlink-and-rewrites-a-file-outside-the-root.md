@@ -227,7 +227,7 @@ failed before the fix, e.g. `removed=…`, `updated: true` through a link, a ref
 
 **Decisions of round 2 that changed:** (1) the write door's root is the managed root, not the spelled `.git` ancestor. **(Round 3 claimed here
 that the round-2 limit "a repository root reached through a link is not covered" was gone. That was false for a project
-registered under its canonical path and reached through a link, which the door did not check at all; round 4 [[pika-pika:H-1]] fixes it, and
+registered under its canonical path and reached through a link, which the door did not check at all; round 4 [[codescout-pika:H-1]] fixes it, and
 the statement is withdrawn.)** Projects without `.git` are covered;
 (2) reclamation judged against the walk root and exempted leaf links: now git root and parent chain; (3) reclamation deleted every
 escaping row: it now keeps and reports the ones with history; (4) "a relative outward leaf link moves fine": it does not, now
@@ -254,7 +254,7 @@ fix). The others are pins that were green from the start, said plainly: the P1 c
 (P7), the events-only-history keep (M-A), the vanished-row-below-an-escaping-parent case, and the tool-level reindex response test (M-B,
 the keys existed; nothing pinned them).
 
-- **[[pika-pika:H-1]] and M-1, the write door (measured by the reviewer's probes P1-P3, reproduced here):** two inputs were answered wrongly.
+- **[[codescout-pika:H-1]] and M-1, the write door (measured by the reviewer's probes P1-P3, reproduced here):** two inputs were answered wrongly.
   *P3:* a project registered under its canonical path (`data/proj`), rows spelled through a link (`home/proj/...`), no `.git` above the
   link, and a link INSIDE the project to an outside directory: no managed root contains the spelling, the resolution shortcut could
   only admit, and the spelled walk skips both links and finds no `.git`, so nothing was checked and the write landed outside every
@@ -268,7 +268,7 @@ the keys existed; nothing pinned them).
   managed root, so accept" shortcut is gone. Controls: a link that stays inside its own repository, and the owning project active, still
   work. Not covered: a path with neither candidate (no managed root contains it, no `.git` above it, no ancestor resolves to a managed
   root); only the leaf rule applies there, as before.
-- **[[pika-pika:H-2]], a second LIKE site (own issue: `docs/issues/2026-10-18-doctor-prune-missing-matches-rows-with-like-and-deletes-the-rows-of-live-sibling-repositories.md`):**
+- **[[codescout-pika:H-2]], a second LIKE site (own issue: `docs/issues/2026-10-18-doctor-prune-missing-matches-rows-with-like-and-deletes-the-rows-of-live-sibling-repositories.md`):**
   `prune_dead_root` and `count_dead_root` deleted and counted with unescaped, case-insensitive `LIKE`. Now exact. The same class
   remains at call sites this round did not touch (listed in that issue's caveat).
 - **M-2 and L-5, one exact predicate for every prefix match here:** `util::path_at_or_under_sql` is `(col = ?root OR substr(col, 1, length(?prefix)) = ?prefix)`,
@@ -278,7 +278,7 @@ the keys existed; nothing pinned them).
 - **L-1, arming outlived the call:** `Catalog::write_roots` was set by a tool and never cleared, so a catalog-level writer reached without
   arming inherited the previous call's roots, against the field's own doc. `arm_write_roots` now returns a guard (`#[must_use]`) that
   clears on drop; each tool binds it for the call. **This corrects round 3's survivor note:** the second arm in `sidecar_write_through`
-  was not redundant, it was masked by this defect; removing it is now killed. (The first test of this item also went vacuous once [[pika-pika:H-1]]
+  was not redundant, it was masked by this defect; removing it is now killed. (The first test of this item also went vacuous once [[codescout-pika:H-1]]
   was fixed, and a mutant that never cleared survived; its fixture was rebuilt on an input whose verdict differs between armed and unarmed.)
 - **L-3:** the reindex `escaping_note` names `doc(action="graft")` and says that removing the link deletes a kept row with its history
   unless that history is first folded into the row of the file's real location. A vanished row below an escaping parent is pinned as an ordinary
@@ -334,7 +334,7 @@ when no such inner root exists the confinement root itself is used.*
 
 **What each finding became.**
 
-- **[[pika-pika:H-1]]:** rows A2, A3, A4, B1, B2, G3 and C4 are REFUSE again (the reviewer measured them ADMIT at `e51d2d99`); `B2` (`P/rootlink -> /`)
+- **[[codescout-pika:H-1]]:** rows A2, A3, A4, B1, B2, G3 and C4 are REFUSE again (the reviewer measured them ADMIT at `e51d2d99`); `B2` (`P/rootlink -> /`)
   no longer admits a write into any checkout on the machine. Test `a_link_to_the_parent_cannot_reach_a_sibling_repository_through_any_verb`
   runs B1 through update, delete and move.
 - **M-1:** `doc(move)` into a nested repository's link back to the superproject now refuses up front, with nothing moved; the message after

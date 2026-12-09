@@ -574,7 +574,7 @@ mis-predicts V2/session-state behavior. Currently 1/2.
 **Pattern that failed:** Retrofitting `codescout-usage-frictions` to be
 `entry_filter`-searchable required parsing the tracker's body into a structured
 array. `artifact(get, full=true)` returned a 36 KB `@tool_*` buffer whose `body`
-field was truncated at [[pika-pika:U-18]] by the progressive-disclosure inline budget; the
+field was truncated at [[codescout-pika:U-18]] by the progressive-disclosure inline budget; the
 parse silently produced 15 of 22 entries (U-19..U-25 dropped). No Phase-1 scout
 verified that the parsed body was *complete* before it became the input to a
 write (`artifact_augment`). The drift was caught only at post-augment

@@ -225,7 +225,7 @@ Codified so the Index column means the same thing across sessions.
 
 **Expected:** `artifact(action="get", id=…, full=true)` returns the complete 1065-line body; a regex parse over `d['body']` yields all active U-N entries.
 
-**Got:** The get response stored a 36 387-byte `@tool_*` buffer whose `body` field ended at [[pika-pika:U-18]]. Parsing yielded 15 entries. The tracker actually runs U-1..U-25 (22 active after archived U-4/U-9/U-16). U-19..U-25 were silently absent — the parsed `body` field carried no truncation marker; only the response's `preview.headings` (server-generated from the full file) listed U-19..U-22 at lines 549–791.
+**Got:** The get response stored a 36 387-byte `@tool_*` buffer whose `body` field ended at [[codescout-pika:U-18]]. Parsing yielded 15 entries. The tracker actually runs U-1..U-25 (22 active after archived U-4/U-9/U-16). U-19..U-25 were silently absent — the parsed `body` field carried no truncation marker; only the response's `preview.headings` (server-generated from the full file) listed U-19..U-22 at lines 549–791.
 
 **Probable cause:** Progressive-disclosure overflow — the full body exceeded the inline budget, so the buffered `body` field I parsed was a truncated slice; the tail needed a separate line-range read.
 
@@ -247,7 +247,7 @@ Codified so the Index column means the same thing across sessions.
 **Counterfactual:** The first augment wrote only 15 of 22 U-N entries (F-4). Without the cross-check, that incomplete index would have stood: `entry_filter` queries the retrofit exists to enable would have returned authoritative-looking subsets missing U-19..U-25, with no error and no git diff (catalog-only write) to expose it. The gap would have persisted until a human manually noticed absent rows. The risk was invisible on the other three trackers retrofitted this session (176/178/262-line bodies, all fit inline and parsed complete) — only the one >36 KB body truncated, so a "it worked three times" heuristic would have shipped the bug.
 
 **Confirming data points:**
-1. F-4 (this session) — the verification get's `preview.headings` showed U-19..U-22 while the parsed `body` stopped at [[pika-pika:U-18]]; that discrepancy was the only signal.
+1. F-4 (this session) — the verification get's `preview.headings` showed U-19..U-22 while the parsed `body` stopped at [[codescout-pika:U-18]]; that discrepancy was the only signal.
 2. Post-reconnect re-verification (`entry_total=22`; `status=open`→2 rows; `status` prefix `fixed`→15 rows) confirmed completeness only because the count was reconciled first.
 
 **Impact:** high — prevented shipping a silently-incomplete searchable index whose under-reporting would be durable and undetectable by normal use.
