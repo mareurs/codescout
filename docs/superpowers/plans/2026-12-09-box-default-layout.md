@@ -11,7 +11,7 @@ anchors:
 
 **Goal:** Make five fixed boxes (`codescout`, `quality`, `knowledge`, `runtime`, `knowledge-log`) the default of `codescout box new`, report layout drift as notes, and move this repository's collections into them.
 
-**Architecture:** A built-in template names a default box and collection (`box:`, `collection:` keys of its readme). `box new` resolves a target against them, and writes the filing rule of one of the five boxes as the lead line of a box readme it makes. `box check` at the root adds three notes (never findings). The migration of this repository is `codescout box mv`, one collection per commit; no new verb.
+**Architecture:** A built-in template names a default box and collection (`box:`, `collection:` keys of its readme). `box new` resolves a target against them, and writes the filing rule of one of the five boxes as the `summary:` of a box readme it makes (the root view prints a box's `summary:` beside each box of several collections). `box check` at the root adds three notes (never findings). The migration of this repository is `codescout box mv`, one collection per commit; no new verb.
 
 **Tech Stack:** Rust (`src/cli/boxes/`), Markdown templates, `codescout box mv`.
 
@@ -25,7 +25,7 @@ anchors:
 - Agent-facing text (usage text, notes, box readmes, prompts) states the present situation only, with no history, and is short (Iron Law 4). A refusal names the exact command that fixes it.
 - A write that understood something other than the literal words says so in one line (Iron Law 6).
 - Fixed addresses that must not move: `runtime/runtime` (root ledger), `constitution/constitution` (`src/librarian/tools/constitution_check.rs:64`).
-- The five filing rules, verbatim (the lead line of each box readme):
+- The five filing rules, verbatim (the `summary:` frontmatter key of each box readme; one line):
   - `codescout`: `A codescout skill, hook or tool writes it, or it measures codescout tool use.`
   - `quality`: `A defect or a gap that someone found: something is wrong or missing.`
   - `knowledge`: `Read to learn what is true or what was decided.`
@@ -39,7 +39,7 @@ anchors:
 2. A template folder of the repository (`.codescout/box/templates/adr/`) that replaces a built-in one and has no `box:` line keeps today's grammar: a bare name makes `<name>/<name>`. (Tasks 2, 3)
 3. A second `box new issues` when `quality/bugs` exists is refused and writes nothing. (Task 3)
 4. The layout notes never change the exit code, and never name `runtime/runtime` or `constitution/constitution` as a repeated name. (Task 4)
-5. A box readme gets a filing rule only when `box new` makes the box and its key is one of the five; a project's own box (`notes`) gets today's title-only readme. (Task 1)
+5. A box readme gets a `summary:` (the filing rule) only when `box new` makes the box and its key is one of the five; a project's own box (`notes`) gets today's readme, with no `summary:`. (Task 1)
 
 ---
 
@@ -56,10 +56,12 @@ anchors:
 
 - [ ] **Step 1: Write the failing tests**
   - `layout::tests::the_five_boxes_have_one_rule_each`: `DEFAULT_BOXES.len() == 5`; `filing_rule("quality") == Some("A defect or a gap that someone found: something is wrong or missing.")`; `filing_rule("notes") == None`.
-  - `new::tests::a_new_box_named_knowledge_gets_its_rule_as_the_lead_line`: make `knowledge/adr` from the built-in `adr` in a temp repository; the readme `docs/boxes/knowledge/readme.md` holds `# Knowledge`, a blank line, then the rule line.
-  - `new::tests::a_new_box_named_notes_gets_the_title_only_readme`: make `notes/log`; the readme of `notes` has no line after the heading.
+  - `new::tests::a_new_box_named_knowledge_gets_its_rule_as_the_summary`: make `knowledge/adr` from the built-in `adr` in a temp repository; `parse_box_readme` of `docs/boxes/knowledge/readme.md` gives `summary == Some(<the knowledge rule>)`, and the body is `# Knowledge\n`.
+  - `new::tests::a_new_box_named_notes_gets_no_summary`: make `notes/log`; the box readme of `notes` has `summary == None` and the body `# Notes\n`.
+  - `new::tests::the_door_input_of_a_box_with_a_rule_carries_it_as_extra_summary`: `box_door_input("quality")` has `extra.summary` equal to the quality rule; `box_door_input("work")` has no `extra.summary`.
+  - `layout::tests::every_rule_text_is_pinned`: all five `filing_rule(..)` values equal the texts of Global Constraints.
 - [ ] **Step 2: Run them; expect FAIL** (`scripts/with-slot.sh cargo test --lib layout::tests new::tests::a_new_box`).
-- [ ] **Step 3: Implement** `layout.rs` and the change of `box_door_input`: the body is the heading, and, when `filing_rule(box_key)` is `Some`, a blank line and the rule.
+- [ ] **Step 3: Implement** `layout.rs` and the change of `box_door_input`: when `filing_rule(box_key)` is `Some`, the door input carries `"summary": <rule>` in `extra` (the door accepts that one key for a box readme and refuses a value that is not one line); the body stays the heading only.
 - [ ] **Step 4: Run them; expect PASS.**
 - [ ] **Step 5: Commit** `feat(box): the five default boxes and their filing rules`.
 
@@ -157,7 +159,7 @@ anchors:
 **Interfaces:** `codescout box mv <from> <to> [--apply]` (dry run by default; `--apply` writes and prints the commit line; it refuses an existing destination and a dirty path it writes).
 
 - [ ] **Step 1: Tell the peers.** Post a notice (`session-bridge:coordinating-sessions`) that addresses of five collections change, and ask `codescout-c4` whether its moves are finished. Do not start before it answers or the checkout is quiet.
-- [ ] **Step 2: Write the five rule lines** as the lead line of the five existing box readmes (the texts of Global Constraints). Commit.
+- [ ] **Step 2: Write the five rules** as the `summary:` key of the frontmatter of the five existing box readmes (the texts of Global Constraints; one line each). Commit. Then `codescout box` shows each rule beside its box.
 - [ ] **Step 3: Batch 1, no gate.** For each of these, dry run, read the list, `--apply`, run the printed commit line, then `codescout box check` (no finding): `quality/tool-usage-patterns` → `codescout/tool-usage-patterns`; `copilot-frictions/copilot` → `quality/copilot`; `opencode/opencode` → `quality/opencode`.
 - [ ] **Step 4: Gate on the operator.** Show the operator the five border placements (`provenance-subsystem`, `horizon`, `carbon-migration`, `albert-feedback`, `harnesses`) and wait for the word.
 - [ ] **Step 5: Batch 2, after the word.** `harnesses/harnesses` → `knowledge/harnesses`; `carbon-migration/carbon-migration` → `runtime/carbon-migration`; same routine as Step 3.
