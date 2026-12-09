@@ -36,4 +36,10 @@ status_since: 2026-12-08
 
 **Gate 1 deferred, 2026-12-08 (operator ruling):** the screen found 4 band tasks, and the arms on them are not run. Gate 1 waits for two things: code-intel stable after the deep-optimization phase, and a task set with more complex tasks, where codescout could benefit; the present set does not measure them. The verdicts of the first set stay in force meanwhile: code-intel inconclusive, `full` kill. Ruling and simulation: [[2026-12-08-stage-4b-second-band-set-15-unscreened-python-and-rust-tasks]].
 
+**Gate 2, ruling read 2026-12-09 08:00 UTC (window 7.0 days; rule in [[2026-12-07-gate-2-on-mrv-poc-the-rule-is-fixed-before-its-data-is-read]], unchanged):** gate 2 does not pass, and part of it has no ruling.
+- G2-S2: (a) 4 of 4 combinations delivered before the edit, under the 20 that a ruling on (a) needs, so no ruling. (b) average 82 B per pair over 285 pairs (868 B over the pairs that got one; p99 1901 B, max 2990 B), within 2 KB: pass. (c) reach 27 of 285 pairs (9.5%). (d) use 2 of 27 (7.4%), a floor. (e) no ruling, window under 14 days.
+- G2-use: 15 distinct session ids author a `log:` line dated 2026-12-02 or later (20 since the boxes began); the rule needs 20. The date filter is by day, so it also counts lines of 2026-12-02 before 07:44. I rebuilt the count with a script of my own (frontmatter `log:` lines with a `codescout:<uuid>`, 14 of 540 lines carry no uuid and are not counted), because the first two reads did not keep their command; it is not the same code as those reads.
+- Not explained: the script left out 10336 rows (another or gone project root) and 74 of 359 pairs have no row left, and the figures fell against the read of 2026-12-08 20:34 (pairs 301 to 285, combinations in (a) 10 to 4). I did not check the cause. Read (a) and (c) of this run with that in mind.
+- The rule has no end date, so the gate stays open: it passes only when G2-use reaches 20 and (a) reaches 20 combinations.
+
 **Promoted from:** [[2026-12-04-validation-backlog-stage-4b-hard-task-eval-non-codescout-box]]
