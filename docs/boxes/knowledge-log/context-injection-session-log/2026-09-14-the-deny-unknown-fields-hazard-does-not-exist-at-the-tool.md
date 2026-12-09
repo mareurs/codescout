@@ -11,18 +11,18 @@ archived: 2026-12-01
 
 ## F-5 — The deny_unknown_fields hazard does not exist at the tool surface — 42 occurrences read as 42 gates
 
-**Observed:** 2026-09-14, writing the test [[knowledge-context-injection-session-log:F-4]] said would settle its one
+**Observed:** 2026-09-14, writing the test [[knowledge-log-context-injection-session-log:F-4]] said would settle its one
 inferred-not-measured link. The test's **control** failed, which is the finding: the
 premise was false, and three documents asserted it.
 
-**When:** Immediately after `b43e3702`. [[knowledge-context-injection-session-log:F-4]] had named the weak link honestly — *"read
+**When:** Immediately after `b43e3702`. [[knowledge-log-context-injection-session-log:F-4]] had named the weak link honestly — *"read
 from the derive sites, not executed"* — and the first attempt to execute it inverted it.
 
 **Expected:** that an injected top-level key reaching a librarian tool would be REFUSED,
 because `deny_unknown_fields` appears at 42 sites concentrated there. That claim is in
 `PRINCIPAL_ARG_KEY`'s doc comment, in `call_tool_inner`'s comment, in
 `docs/boxes/knowledge/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md (deleted; git log --all -- docs/boxes/knowledge/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md finds it)` (*"the strip point is forced"*), and
-is [[knowledge-context-injection-session-log:F-4]]'s whole hazard.
+is [[knowledge-log-context-injection-session-log:F-4]]'s whole hazard.
 
 **Got:** it is silently ignored. Two measurements through `call_tool_inner`:
 
@@ -63,9 +63,9 @@ number and not the unit, and the number was doing load-bearing work in an ADR.
 
 **Severity:** high — nothing broke, and that is the point. A false premise had reached an
 ADR, two code comments and a tracker entry, and it would have been quoted forward by
-every reader of any of them. [[knowledge-context-injection-session-log:F-4]]'s hazard is materially smaller than filed.
+every reader of any of them. [[knowledge-log-context-injection-session-log:F-4]]'s hazard is materially smaller than filed.
 
-**Status:** fixed-verified (2026-11-04) — the ADR's strip-point bullet now carries the corrected form ("**Corrected 2026-09-14** — this bullet originally read …", `docs/boxes/knowledge/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md (deleted; git log --all -- docs/boxes/knowledge/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md finds it)`, line 153) and [[knowledge-context-injection-session-log:F-4]] is `superseded` by this entry. Re-checked during the `F-19` audit. Was: open — [[knowledge-context-injection-session-log:F-4]] and the ADR still carry the overstated form; corrected in code
+**Status:** fixed-verified (2026-11-04) — the ADR's strip-point bullet now carries the corrected form ("**Corrected 2026-09-14** — this bullet originally read …", `docs/boxes/knowledge/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md (deleted; git log --all -- docs/boxes/knowledge/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md finds it)`, line 153) and [[knowledge-log-context-injection-session-log:F-4]] is `superseded` by this entry. Re-checked during the `F-19` audit. Was: open — [[knowledge-log-context-injection-session-log:F-4]] and the ADR still carry the overstated form; corrected in code
 only so far.
 
 **Valid:** dated 2026-09-14
@@ -75,7 +75,7 @@ only so far.
 NO tool anywhere rejects an unknown top-level key — only that the two `doc` actions
 tested do not, and that `doc`'s dispatcher structurally cannot.
 
-**Fix idea / Pointer:** correct [[knowledge-context-injection-session-log:F-4]]'s severity and the ADR's *"the strip point is
+**Fix idea / Pointer:** correct [[knowledge-log-context-injection-session-log:F-4]]'s severity and the ADR's *"the strip point is
 forced"* paragraph. The strip point is still right — `call_tool_inner` is the only site
 that sees every call — but it is forced by *"one site, every call"*, not by a refusal
 that does not happen.

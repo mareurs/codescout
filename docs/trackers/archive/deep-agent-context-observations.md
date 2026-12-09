@@ -73,7 +73,7 @@ doc(action="append_entry", id="0cc578bbc332d699", id_prefix="DCX",
 
 ## Historical examples, excluded from prospective counts
 
-[[knowledge-context-injection-session-log|Context-injection W-3]] motivates recipient-specific delivery; the historical experiment measured parent redelivery and a positive control, not comprehension. [[2026-08-15-tool-usage-investigation|TU-7]] is the healthy-guard counterexample: a frequent error may already supply an effective remedy. These are dated leads for sampling and adjudication; later diagnoses cannot be inserted into prospective inputs. The baseline report records the bounded seed review and its overlap.
+[[knowledge-log-context-injection-session-log|Context-injection W-3]] motivates recipient-specific delivery; the historical experiment measured parent redelivery and a positive control, not comprehension. [[2026-08-15-tool-usage-investigation|TU-7]] is the healthy-guard counterexample: a frequent error may already supply an effective remedy. These are dated leads for sampling and adjudication; later diagnoses cannot be inserted into prospective inputs. The baseline report records the bounded seed review and its overlap.
 
 ## Review at day 7 and day 14
 
@@ -110,7 +110,7 @@ Closed 2026-11-04 without the planned day-7/day-14 reviews; this is the retrospe
 **Context decision / observed sequence:** source records parent calls before/after stamped subagent dispatch and a fresh-guide positive control. See the canonical record for experiment configuration and its historical comparison limits.
 **Outcome / basis:** good, provisional historical-source label. Source W-3 records parent redeliveries 2 to 0 while child delivery and a fresh parent guide remained available. This measures delivery precision, not comprehension or task improvement. Delivery timing for a substantive task: unknown.
 **Counterfactual / missingness:** this collection did not rerun the experiment; exact pre-decision context, actor attribution and downstream task outcome are missing.
-**Rests on:** [[knowledge-context-injection-session-log|context-injection-session-log:W-3]]. Group all records of that experiment together.
+**Rests on:** [[knowledge-log-context-injection-session-log|context-injection-session-log:W-3]]. Group all records of that experiment together.
 
 ## DCX-2 — Verifier brief for the 34-bug open-issue sweep: doctor citations, the two-mode lesson, and read-only limits
 

@@ -81,7 +81,7 @@ So the class has two axes and the first instance only showed one:
 
 | axis | the query said | the corpus said |
 |---|---|---|
-| **form** ([[knowledge-context-injection-session-log:F-8]] above) | full filename | bare slug |
+| **form** ([[knowledge-log-context-injection-session-log:F-8]] above) | full filename | bare slug |
 | **location** (this one) | `hooks/*.test.sh` | also `tests/test-*.sh` |
 
 **And the stated mitigation did not cover this one.** *"Prefer a tool that enumerates"*
@@ -96,7 +96,7 @@ That it recurred within the hour, to the session that had just written the entry
 `CLAUDE.md` § *Observer Blindness* holding exactly as stated: *knowing the class prevented
 none of the four*. Recorded as a denominator, not as a second catch.
 
-**THIRD AXIS, same day: LINE WRAPPING.** Checking whether `CLAUDE.md` had absorbed [[knowledge-context-injection-session-log:F-7]]'s
+**THIRD AXIS, same day: LINE WRAPPING.** Checking whether `CLAUDE.md` had absorbed [[knowledge-log-context-injection-session-log:F-7]]'s
 claim, I grepped the phrase as the served copy renders it:
 
 ```

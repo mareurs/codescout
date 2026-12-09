@@ -12,7 +12,7 @@ archived: 2026-12-01
 ## W-3 — Measuring the property the incumbent cannot have: parent over-delivery 2 to 0, subagent delivery intact
 
 **Observed:** 2026-09-14, the replacement experiment `context-injection-session-log:F-6`
-called for. [[knowledge-context-injection-session-log:F-6]] established that subagent *delivery* is already handled by the shipped
+called for. [[knowledge-log-context-injection-session-log:F-6]] established that subagent *delivery* is already handled by the shipped
 `guide_rearm` path and that this feature's remaining value was **precision**, unmeasured.
 This measures it.
 
@@ -64,7 +64,7 @@ cannot avoid it: it has no identity to scope the reset to.
    `librarian § doc — Event Log` arrived fresh. The parent's ledger was demonstrably still
    *capable* of delivering while declining to re-deliver.
 
-   **What the subagent side does NOT show, and the distinction is [[knowledge-context-injection-session-log:F-6]]'s whole lesson.**
+   **What the subagent side does NOT show, and the distinction is [[knowledge-log-context-injection-session-log:F-6]]'s whole lesson.**
    Both probes receiving their own guides is equally what `guide_rearm` produces — it
    re-arms per `(pid, agent_id)` on SubagentStart, so two subagents get two fresh ledgers
    with or without this feature. That observable is a consistency check, not evidence.
@@ -72,7 +72,7 @@ cannot avoid it: it has no identity to scope the reset to.
    own prior state is the thing a broadcast reset cannot do by construction.
 
 **Impact:** high — it converts the ADR's justification from an argument into a
-measurement, after [[knowledge-context-injection-session-log:F-6]] had correctly demoted the previous one.
+measurement, after [[knowledge-log-context-injection-session-log:F-6]] had correctly demoted the previous one.
 
 3. **Re-derived after a rebuild, and it CONFIRMED** — published because a confirmation is
    a denominator (`CLAUDE.md` § *Testing Discipline*: instrument the doubt, and when a

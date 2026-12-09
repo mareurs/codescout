@@ -50,7 +50,7 @@ exists** (committed 12:17, made reachable from `CLAUDE.md` at 12:30 by `82df49ca
 outright. Reach for the script.
 
 It answers this entry by construction — `scripts/mutation-probe.sh:147` refuses unless the
-pattern occurs **exactly once**, and its own comment at `:187` states [[knowledge-context-injection-session-log:F-7]]'s claim verbatim.
+pattern occurs **exactly once**, and its own comment at `:187` states [[knowledge-log-context-injection-session-log:F-7]]'s claim verbatim.
 So the check is no longer a thing to remember between the edit and the run; it is a
 precondition of the run happening.
 
@@ -74,7 +74,7 @@ find-and-replace mutation tool has the same property.
 this entry and arrived at independently. That record publishes two readings of "no test
 killed it": **untested** (write the test) and **unreachable by any test that could be
 written** (change production code for a seam — no amount of test-writing fixes it). Both
-presuppose the mutant EXISTED. [[knowledge-context-injection-session-log:F-7]] is the third: **the mutation never applied**, so the
+presuppose the mutant EXISTED. [[knowledge-log-context-injection-session-log:F-7]] is the third: **the mutation never applied**, so the
 green came from a world containing no mutant at all.
 
 The three take three different repairs, which is why collapsing them is expensive:

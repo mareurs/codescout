@@ -161,7 +161,7 @@ The denominator is exactly the eight entry sections deep-read for this brief, ac
 There is no manufactured ordinary-success row beyond S3. W-1/W-3 are successful interventions; S3 is the only deep-read real “guard fired and routine recovery made new action unnecessary” example. The capture rule must sample no-intervention decisions and verified normal completions, otherwise the new ledgers will recreate the old report-only selection bias.
 
 
-S6 and S7 describe the same incident and must remain grouped. Eight source sections are not eight independent episodes. This purposive sample supplies candidate patterns, not population rates or training labels. Canonical sources: [[knowledge-context-injection-session-log|context delivery]], [[2026-08-15-tool-usage-investigation|tool usage investigation]], [[codescout-pika|usage frictions]], and [[pr-review-session-log|PR review]].
+S6 and S7 describe the same incident and must remain grouped. Eight source sections are not eight independent episodes. This purposive sample supplies candidate patterns, not population rates or training labels. Canonical sources: [[knowledge-log-context-injection-session-log|context delivery]], [[2026-08-15-tool-usage-investigation|tool usage investigation]], [[codescout-pika|usage frictions]], and [[pr-review-session-log|PR review]].
 
 ## Collection before implementation
 

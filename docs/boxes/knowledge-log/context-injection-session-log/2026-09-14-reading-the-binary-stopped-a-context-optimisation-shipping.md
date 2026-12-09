@@ -15,7 +15,7 @@ archived: 2026-12-01
 
 **Status:** validated
 
-**Observed:** The disposable prototype that produced the [[knowledge-context-injection-session-log:W-3]] precision
+**Observed:** The disposable prototype that produced the [[knowledge-log-context-injection-session-log:W-3]] precision
 measurement emitted `permissionDecision: 'allow'` alongside `updatedInput`. The
 permanent hook was about to inherit it by copying, and a sibling hook
 (`explore-inject.mjs`) sets the same pair — so both precedent and working
@@ -58,7 +58,7 @@ Nothing in the test suite as first drafted would have caught it either: the stam
 lands correctly in both worlds, so every predicate assertion stays green. Only
 asserting the **absence** discriminates, which is why
 `no-permission-decision` / `no-permission-reason` exist and are mutation-verified
-([[knowledge-context-injection-session-log:F-7]] records how that verification nearly lied).
+([[knowledge-log-context-injection-session-log:F-7]] records how that verification nearly lied).
 
 **Rests on:** Claude Code 2.1.270's hook dispatcher. The field is undocumented in
 this respect, so a future version could couple them; the test reds if the

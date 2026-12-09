@@ -61,7 +61,7 @@ So there is **no cross-session outage**, and the severity below is wrong. What s
 is the much smaller true claim: the two halves still deploy at different latencies, so a
 hook shipped before the rebuild would stamp a key that unreconnected servers ignore —
 wasted bytes and a silently inert feature until each session reconnects, not broken
-calls. Left standing rather than rewritten because the entry is the evidence for [[knowledge-context-injection-session-log:F-5]],
+calls. Left standing rather than rewritten because the entry is the evidence for [[knowledge-log-context-injection-session-log:F-5]],
 and an entry quietly corrected to look right teaches nothing.
 
 **Valid:** conditional — closes when every live session runs a server carrying
@@ -74,7 +74,7 @@ and it is cheap to settle: one stamped call before the rebuild.
 
 **Fix idea / Pointer:** this is `context-injection-session-log:F-3`'s shape a second
 time — two pieces of work that look independent, where the build order is the hazard.
-[[knowledge-context-injection-session-log:F-3]]'s constraint was internal to one repo and a test now guards it. This one crosses a
+[[knowledge-log-context-injection-session-log:F-3]]'s constraint was internal to one repo and a test now guards it. This one crosses a
 repo boundary and no test can reach it, which is what makes it worth writing down rather
 than remembering.
 
