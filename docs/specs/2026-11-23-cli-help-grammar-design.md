@@ -57,7 +57,7 @@ Agents learn the `codescout` CLI by asking it. The help forms that work are used
 
 ## Left to the builder
 
-- Required parameters are not marked. The only per-action table, `artifact::tests::probe_required`, is test-only and holds probe values, not a declaration (session log F-1, [[knowledge-cli-help-grammar-session-log]]). The per-action help says so in one line.
+- Required parameters are not marked. The only per-action table, `artifact::tests::probe_required`, is test-only and holds probe values, not a declaration (session log F-1, [[knowledge-log-cli-help-grammar-session-log]]). The per-action help says so in one line.
 - The exact line layout of the help text, kept close to `box help` output.
 - The prompt surfaces: the `call` usage line in `.codescout/system-prompt.md` and the `onboarding` slice. Bump `ONBOARDING_VERSION` only if an `onboarding_prompt` slice changes.
 
