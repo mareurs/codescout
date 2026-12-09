@@ -495,18 +495,18 @@ fn box_title(box_key: &str) -> String {
 fn box_door_input(box_key: &str) -> (String, String, Value) {
     let rel_path = box_readme_rel(box_key);
     let title = box_title(box_key);
-    // A default box carries its filing rule right under the heading.
-    let body = match super::layout::filing_rule(box_key) {
-        Some(rule) => format!("# {title}\n\n{rule}\n"),
-        None => format!("# {title}\n"),
-    };
-    let input = json!({
+    let mut input = json!({
         "action": "create",
         "kind": "box",
         "rel_path": rel_path,
         "title": title,
-        "body": body,
+        "body": format!("# {title}\n"),
     });
+    // A default box carries its filing rule as the summary of its readme: the root view reads it
+    // from the frontmatter.
+    if let Some(rule) = super::layout::filing_rule(box_key) {
+        input["extra"] = json!({ "summary": rule });
+    }
     (rel_path, title, input)
 }
 
@@ -2175,22 +2175,45 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_new_box_named_knowledge_gets_its_rule_as_the_lead_line() {
+    async fn a_new_box_named_knowledge_gets_its_rule_as_the_summary() {
         let (_tmp, root) = make_in_a_fresh_checkout("adr", "knowledge/adr").await;
         let readme = std::fs::read_to_string(root.join("docs/boxes/knowledge/readme.md")).unwrap();
-        // The door writes the frontmatter first; the body is the heading, a blank line, the rule.
-        assert!(
-            readme.ends_with("# Knowledge\n\nRead to learn what is true or what was decided.\n"),
-            "{readme:?}"
+        let parsed = crate::librarian::lifecycle::box_folder::parse_box_readme(
+            crate::librarian::lifecycle::testkit::k("knowledge"),
+            &readme,
+        )
+        .unwrap();
+        assert_eq!(
+            parsed.summary.as_deref(),
+            Some("Read to learn what is true or what was decided.")
         );
+        // The body is the heading only: the rule lives in the frontmatter.
+        assert!(readme.ends_with("---\n\n# Knowledge\n"), "{readme:?}");
     }
 
     #[tokio::test]
-    async fn a_new_box_named_notes_gets_the_title_only_readme() {
+    async fn a_new_box_named_notes_gets_no_summary() {
         let (_tmp, root) = make_in_a_fresh_checkout("adr", "notes/log").await;
         let readme = std::fs::read_to_string(root.join("docs/boxes/notes/readme.md")).unwrap();
-        // The heading is the last line: no rule line follows it.
-        assert!(readme.ends_with("# Notes\n"), "{readme:?}");
+        let parsed = crate::librarian::lifecycle::box_folder::parse_box_readme(
+            crate::librarian::lifecycle::testkit::k("notes"),
+            &readme,
+        )
+        .unwrap();
+        assert_eq!(parsed.summary, None);
+        assert!(readme.ends_with("---\n\n# Notes\n"), "{readme:?}");
+    }
+
+    #[test]
+    fn the_door_input_of_a_box_with_a_rule_carries_it_as_extra_summary() {
+        let (_, _, v) = box_door_input("quality");
+        assert_eq!(
+            v["extra"]["summary"],
+            "A defect or a gap that someone found: something is wrong or missing."
+        );
+        assert_eq!(v["body"], "# Quality\n");
+        let (_, _, v) = box_door_input("work");
+        assert!(v.get("extra").is_none(), "{v}");
     }
 
     /// What fails after the box readme was written is exit 1 and names the file, with one remedy.

@@ -61,4 +61,32 @@ mod tests {
         );
         assert_eq!(filing_rule("notes"), None);
     }
+
+    #[test]
+    fn every_rule_text_is_pinned() {
+        for (key, rule) in [
+            (
+                "codescout",
+                "A codescout skill, hook or tool writes it, or it measures codescout tool use.",
+            ),
+            (
+                "quality",
+                "A defect or a gap that someone found: something is wrong or missing.",
+            ),
+            (
+                "knowledge",
+                "Read to learn what is true or what was decided.",
+            ),
+            (
+                "runtime",
+                "Read to decide what to do next; the root ledger lives here.",
+            ),
+            (
+                "knowledge-log",
+                "The log of one work stream, kept as history.",
+            ),
+        ] {
+            assert_eq!(filing_rule(key), Some(rule), "{key}");
+        }
+    }
 }
