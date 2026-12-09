@@ -55,7 +55,7 @@ bytes; it is what makes the state observable at all.
 
 **Confirming data points:**
 
-1. 2026-08-19, first verification — one hop, slot `2759601`, recorded with [[knowledge-prompt-surface-compaction-session-log:W-7]]'s
+1. 2026-08-19, first verification — one hop, slot `2759601`, recorded with [[knowledge-log-prompt-surface-compaction-session-log:W-7]]'s
    pre-written recipe.
 2. This entry — second reconnect, after a rebuild. Transitivity established, and the
    one-of-five signature was read off tool responses before any file was opened.

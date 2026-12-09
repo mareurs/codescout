@@ -68,7 +68,7 @@ entry, before any code was written.
 
 **Fix idea / Pointer:** [[capability-proposals:CAP-7]] in `docs/trackers/capability-proposals.md`;
 `docs/issues/archive/2026-08-08-workspace-toml-mis-rooted-declared-sibling-repos-as-projects.md`
-§ Resume. The general lesson is [[knowledge-prompt-surface-compaction-session-log:W-4]]'s, one level up: *a name is not a calibration*. [[capability-proposals:CAP-8]]'s
+§ Resume. The general lesson is [[knowledge-log-prompt-surface-compaction-session-log:W-4]]'s, one level up: *a name is not a calibration*. [[capability-proposals:CAP-8]]'s
 method note asks the next author to query the catalog for prior art before proposing; this
 asks them to open the **context type** before declaring a check needs no design.
 

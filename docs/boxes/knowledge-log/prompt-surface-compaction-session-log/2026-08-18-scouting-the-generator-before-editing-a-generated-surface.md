@@ -22,8 +22,8 @@ archived: 2026-12-01
 3. **A better lever stayed hidden.** Reading `src/server.rs:1024` surfaced `t.pinnable()` as the actual gate. Auditing which tools genuinely need a workspace pin removes whole 259-byte blocks rather than trimming one shared sentence — strictly better, and invisible from the wire dump.
 
 **Confirming data points:**
-1. [[knowledge-prompt-surface-compaction-session-log:F-2]] (this session) — wire-vs-source misread on `workspace`, caught pre-edit.
-2. [[knowledge-prompt-surface-compaction-session-log:F-1]] (this session) — the same scout pass, run against `append_entry`'s runtime hint rather than its schema, found `anchor_heading` implemented at `append_entry.rs:34` and absent from the advertised schema. Reading only the advertised surface would have concluded the hint was advertising a nonexistent param; reading only the source would have missed that it is unadvertised. **Both surfaces were needed to state the defect correctly** — which is the same lesson from the other direction.
+1. [[knowledge-log-prompt-surface-compaction-session-log:F-2]] (this session) — wire-vs-source misread on `workspace`, caught pre-edit.
+2. [[knowledge-log-prompt-surface-compaction-session-log:F-1]] (this session) — the same scout pass, run against `append_entry`'s runtime hint rather than its schema, found `anchor_heading` implemented at `append_entry.rs:34` and absent from the advertised schema. Reading only the advertised surface would have concluded the hint was advertising a nonexistent param; reading only the source would have missed that it is unadvertised. **Both surfaces were needed to state the defect correctly** — which is the same lesson from the other direction.
 3. Also this session: two auto-injected guides (`tracker-conventions` 23.2 KB, `librarian` 20.5 KB) were observed firing first-hand rather than inferred from `relevant_guide_topic()` source, confirming the 43.8 KB per tracker-touching session that the baseline predicted.
 
 **Impact:** med — prevented one unimplementable recommendation and one mis-stated risk profile; surfaced a strictly better lever.

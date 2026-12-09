@@ -70,7 +70,7 @@ this findable four hours later.
 **Confirming data points:**
 
 1. This session — three deltas, one live write-path defect, one falsified tracker claim.
-2. [[knowledge-prompt-surface-compaction-session-log:W-3]] (same log) — the substrate question, one level down: *which tree produced this
+2. [[knowledge-log-prompt-surface-compaction-session-log:W-3]] (same log) — the substrate question, one level down: *which tree produced this
    number*. This is the sequel: *what did the same tree say last time*.
 
 **Impact:** high — a fix that writes into a concurrent session's working tree, found by a

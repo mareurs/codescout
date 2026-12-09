@@ -51,9 +51,9 @@ looks intentional, and the commit message describes one of its files.
 **Status:** mitigated — behaviour corrected for the remainder of the session, zero harm
 confirmed by audit. The general gap is untouched.
 
-**Relation to [[F-7]] — this is its sharper half, and it inverts the diagnosis.** [[knowledge-prompt-surface-compaction-session-log:F-7]] says
+**Relation to [[F-7]] — this is its sharper half, and it inverts the diagnosis.** [[knowledge-log-prompt-surface-compaction-session-log:F-7]] says
 capture works and *installation* doesn't: lessons get written beautifully and never reach a
-permanent surface. [[knowledge-prompt-surface-compaction-session-log:F-8]] is the opposite case and the worse one — the lesson **was** on a
+permanent surface. [[knowledge-log-prompt-surface-compaction-session-log:F-8]] is the opposite case and the worse one — the lesson **was** on a
 permanent surface, precise, measured, carrying a worked example with SHAs, and it still did
 not reach the point of use. So promotion is necessary and **not sufficient**. What is missing
 is not a place to write the rule but a **trigger at the moment of the act**, which is what a

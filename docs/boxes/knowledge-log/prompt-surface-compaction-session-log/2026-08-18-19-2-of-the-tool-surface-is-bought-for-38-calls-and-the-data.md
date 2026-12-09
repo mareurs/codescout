@@ -36,7 +36,7 @@ what this two-week field study would have spent a fortnight failing to detect.
 
 The routing intervention was reverted in `89d32048`. Two consequences for this entry:
 
-**The hypothesis this entry pre-registered was the wrong one.** [[knowledge-prompt-surface-compaction-session-log:F-3]] named three readings
+**The hypothesis this entry pre-registered was the wrong one.** [[knowledge-log-prompt-surface-compaction-session-log:F-3]] named three readings
 of a null — unrouted, never-tempted, **substituted** — and tested only the first. The
 arms point at the third: on a question where one hop is provably insufficient, twenty of
 twenty runs reached for `references`, byte-identically, with and without the routing

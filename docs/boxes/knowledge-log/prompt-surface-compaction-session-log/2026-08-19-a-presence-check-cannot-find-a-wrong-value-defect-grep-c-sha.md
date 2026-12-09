@@ -46,13 +46,13 @@ ship away from that fallback.
 
 **Confirming data points:**
 
-1. [[knowledge-prompt-surface-compaction-session-log:W-5]] (this log) — three bug files shared a defect; the repair belonged to the instruction
+1. [[knowledge-log-prompt-surface-compaction-session-log:W-5]] (this log) — three bug files shared a defect; the repair belonged to the instruction
    surface, found only by sweeping.
-2. [[knowledge-prompt-surface-compaction-session-log:W-9]] (this log) — retiring a rule orphaned three records; found by sweeping for text that
+2. [[knowledge-log-prompt-surface-compaction-session-log:W-9]] (this log) — retiring a rule orphaned three records; found by sweeping for text that
    forward-referenced the retired step.
 3. This entry — one instance repaired, seven more found, and **the three worst were the ones
    a presence check would have marked healthy**. That third clause is what this entry adds:
-   [[knowledge-prompt-surface-compaction-session-log:W-5]] and [[knowledge-prompt-surface-compaction-session-log:W-9]] are about remembering to sweep; this is about the sweep being able to see
+   [[knowledge-log-prompt-surface-compaction-session-log:W-5]] and [[knowledge-log-prompt-surface-compaction-session-log:W-9]] are about remembering to sweep; this is about the sweep being able to see
    the defect at all.
 
 **Impact:** med — no runtime effect. It decides whether a fix can be found later, which is

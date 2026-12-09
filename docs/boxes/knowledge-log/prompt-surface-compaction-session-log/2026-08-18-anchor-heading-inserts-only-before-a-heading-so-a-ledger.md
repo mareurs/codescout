@@ -11,7 +11,7 @@ status_since: 2026-08-18
 
 **Observed:** 2026-08-18, pre-registering [[2026-11-25-a-27-artifact-augment-states-one-rule-seven-times-and-the:A-27]] into
 `docs/trackers/prompt-hamsa-audit-log.md` — the same ledger [[2026-11-25-a-26-quickref-routing-for-call-graph-tree-shipped-with-no:A-26]] went into, using the
-`title` + `body` + `anchor_heading` path shipped in `01194e21` (the [[knowledge-prompt-surface-compaction-session-log:F-1]] fix).
+`title` + `body` + `anchor_heading` path shipped in `01194e21` (the [[knowledge-log-prompt-surface-compaction-session-log:F-1]] fix).
 
 **Expected:** the server writes the `## A-27 — <title>` section itself, which is the
 whole point of that path — a hand-written heading missing its dash-and-title defines
@@ -33,12 +33,12 @@ then makes the path all-or-nothing rather than degrading.
 id + high-water mark), then `artifact(action="update", patch={body_edits: [{heading:
 "## A-26 — …", action: "insert_after", content: "## A-27 — …"}]})`. This is what [[2026-11-25-a-26-quickref-routing-for-call-graph-tree-shipped-with-no:A-26]]
 itself used, and what [[2026-11-25-a-27-artifact-augment-states-one-rule-seven-times-and-the:A-27]] used. It works, but it hand-writes the heading, which is
-exactly the failure mode [[knowledge-prompt-surface-compaction-session-log:F-1]]'s fix existed to remove.
+exactly the failure mode [[knowledge-log-prompt-surface-compaction-session-log:F-1]]'s fix existed to remove.
 
 **Severity:** med — the safe path is unavailable on precisely the ledger shape that
 needs it most (append-only, no trailing template). `prompt-hamsa-audit-log.md` has 26
 entries and no trailing section; `prompt-surface-compaction-session-log.md` has
-`## Template for new entries` and is therefore fine, which is why [[knowledge-prompt-surface-compaction-session-log:F-1]]'s fix verified
+`## Template for new entries` and is therefore fine, which is why [[knowledge-log-prompt-surface-compaction-session-log:F-1]]'s fix verified
 green against one ledger and not the other.
 
 **Status:** open

@@ -29,6 +29,6 @@ archived: 2026-12-01
 
 **Status:** fixed-verified — corrected before any edit; the generator is read and cited above.
 
-**Fix idea / Pointer:** Cross-cutting lesson filed as [[reconnaissance-patterns:R-106]] in `docs/trackers/reconnaissance-patterns.md`. Counterfactual recorded as [[knowledge-prompt-surface-compaction-session-log:W-1]].
+**Fix idea / Pointer:** Cross-cutting lesson filed as [[reconnaissance-patterns:R-106]] in `docs/trackers/reconnaissance-patterns.md`. Counterfactual recorded as [[knowledge-log-prompt-surface-compaction-session-log:W-1]].
 
 **Index row:** | F-2 | 2026-08-18 | med | self-friction | fixed-verified | Read wire duplication as source duplication — the `workspace` param is injected once, not authored 24× |

@@ -80,9 +80,9 @@ that one is about *which world* was measured, this one about *whether the ruler 
 
 **Fourth datapoint (2026-08-19, evening).** Same failure, sharpest instance yet: spot-checked
 **8** of 42 undefined `PV-N` tokens, found 5 with occurrences, and wrote "at least five
-undefined entries are cited" into [[knowledge-prompt-surface-compaction-session-log:W-11]]. Five is the *sample's* count. The shipped check,
+undefined entries are cited" into [[knowledge-log-prompt-surface-compaction-session-log:W-11]]. Five is the *sample's* count. The shipped check,
 reading the whole corpus, returned **33**. The instance matters because of where it
-happened — inside a correction to [[knowledge-prompt-surface-compaction-session-log:W-11]], in an entry that already documents the same trap
+happened — inside a correction to [[knowledge-log-prompt-surface-compaction-session-log:W-11]], in an entry that already documents the same trap
 twice, written by an agent who had just quoted the rule. Holding the rule in mind is
 demonstrably not the control; the control is refusing to state a count that a `head`, a
 `limit`, or a hand-picked sample produced. Three hand-measurements of one question gave

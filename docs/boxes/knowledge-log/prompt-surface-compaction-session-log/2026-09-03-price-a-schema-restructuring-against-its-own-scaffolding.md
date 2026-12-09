@@ -69,16 +69,16 @@ a verdict on the change.
 `prompt-surface-compaction-session-log:W-2` establishes that bytes are close to free here
 (100% cache_read; ~$0.0043/request for the whole surface). Whether per-action branches
 improve *parameter selection* is a legibility claim, unmeasured, and would need an arm
-under [[knowledge-prompt-surface-compaction-session-log:W-2]]'s frame. This entry refutes `oneOf` on the axis it was proposed for; it says
-nothing about the axis [[knowledge-prompt-surface-compaction-session-log:W-2]] argues actually matters. It does **not** fire [[knowledge-prompt-surface-compaction-session-log:W-2]]'s
-`Promote-when` either — this decision was scoped by byte count, which is the thing [[knowledge-prompt-surface-compaction-session-log:W-2]]
+under [[knowledge-log-prompt-surface-compaction-session-log:W-2]]'s frame. This entry refutes `oneOf` on the axis it was proposed for; it says
+nothing about the axis [[knowledge-log-prompt-surface-compaction-session-log:W-2]] argues actually matters. It does **not** fire [[knowledge-log-prompt-surface-compaction-session-log:W-2]]'s
+`Promote-when` either — this decision was scoped by byte count, which is the thing [[knowledge-log-prompt-surface-compaction-session-log:W-2]]
 says to stop doing.
 
 **Where the bytes actually are**, for whoever picks this up: 264 params carry 27,001 chars
 of description prose (48.7% of the whole surface) against 6,899 for all 21 tool
 descriptions (12.4%). `doc` + `librarian` alone are 50.2%. A 250-char cap on those two
 frees 3,620 chars — more than the five-tool collapse achieved — but those descriptions
-carry deliberate caveats, so that is an editorial call under [[knowledge-prompt-surface-compaction-session-log:W-2]]'s frame, not a mechanical
+carry deliberate caveats, so that is an editorial call under [[knowledge-log-prompt-surface-compaction-session-log:W-2]]'s frame, not a mechanical
 one.
 
 **Impact:** med — closes a plausible, recurring proposal with an arithmetic bound rather

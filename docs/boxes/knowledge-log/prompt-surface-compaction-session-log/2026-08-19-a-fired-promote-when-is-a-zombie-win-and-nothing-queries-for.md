@@ -20,7 +20,7 @@ changes behaviour.
 
 **Got — two gaps, both measured at the moment of the question:**
 
-1. **[[knowledge-prompt-surface-compaction-session-log:W-4]]'s criterion fired and was never harvested.** It reads *"at 3, promote to
+1. **[[knowledge-log-prompt-surface-compaction-session-log:W-4]]'s criterion fired and was never harvested.** It reads *"at 3, promote to
    `CLAUDE.md`"*; it had 4 datapoints and `Status: validated`. Probe across all three
    profiles: `grep -ci 'calibrat|instrument|measurement|sampl'` returned **0, 0, 0**. It had
    reached nothing, while the failure recurred three more times that evening.
@@ -45,10 +45,10 @@ signal. `Status:` is the only field that would make it harvestable, and nothing 
 this purpose.
 
 **Severity:** high — this is the mechanism by which every *other* lesson silently fails to
-take effect, including the ones that would have caught the seven instances in [[knowledge-prompt-surface-compaction-session-log:W-4]]. A capture
+take effect, including the ones that would have caught the seven instances in [[knowledge-log-prompt-surface-compaction-session-log:W-4]]. A capture
 system with no installation step converts effort into archaeology.
 
-**Status:** mitigated — [[knowledge-prompt-surface-compaction-session-log:W-4]] promoted to all three profiles as *"Measurement — Never State a
+**Status:** mitigated — [[knowledge-log-prompt-surface-compaction-session-log:W-4]] promoted to all three profiles as *"Measurement — Never State a
 Count Your Instrument Did Not Measure"*, the Mutation-apply block synced to the two that
 lacked it, and all three files are now byte-identical (`md5 08f0ef6cb534`, 157 lines). The
 general gap is unfixed: nothing stops the next fired criterion going the same way.

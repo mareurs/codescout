@@ -67,7 +67,7 @@ Those are **real** navigational breaks, not policy.
 
 **Second correction, same day: "at least five" was 33.** The table above is a sample of
 eight tokens; five of them had occurrences, and that five was written down as though it
-were the population. It is not — it is the sample's count, which is **[[knowledge-prompt-surface-compaction-session-log:W-4]]'s exact failure,
+were the population. It is not — it is the sample's count, which is **[[knowledge-log-prompt-surface-compaction-session-log:W-4]]'s exact failure,
 on the third pass over this one question**, in an entry whose own text already warns about
 a truncated sample twice. Measured by the shipped check across the whole corpus:
 
@@ -94,7 +94,7 @@ Nothing downstream would ever have flagged it.
 **Second-order, and the more valuable half:** the same unsupported leap lived on the
 **write path** — `undefined_in_body_note` told an author *"so this one is an omission"* on
 every `append_entry` to any such ledger. Found only by sweeping for the phrase rather than
-repairing the surface that happened to report the problem (this is [[knowledge-prompt-surface-compaction-session-log:W-5]]'s rule, applied to a
+repairing the surface that happened to report the problem (this is [[knowledge-log-prompt-surface-compaction-session-log:W-5]]'s rule, applied to a
 message rather than to records). Fixing the reporter alone would have left the generator
 teaching the same thing to every future author.
 
