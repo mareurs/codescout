@@ -22,3 +22,9 @@ tool: box
 Expected (Iron Law 6, lenient): the first box write in a fresh checkout adds the derived-index line and the lock-file lines to `.gitignore`, as it already does for `.hidden/`, and says so in one line.
 
 Also: `codescout box frictions note` refuses `--text body -`, which every other box verb takes; the help card shows `--body` or JSON on stdin.
+
+## Now
+
+The secondary `frictions note` report, also filed as [[2026-12-01-frictions-note-refuses-text-body-the-body-flag-that-every]], is addressed by `0166195f0` (patch-id `4dc8bdb55df73d5d501a61ae148fdc2ee5ec6b34`). With `--title` and `--tool`, use `--text body -` for standard input or give a UTF-8 file as the source. The existing inline and JSON forms are covered by the same test suite.
+
+In a temporary checkout the verb filed the expected multiline body from each source, including a relative filename with spaces. The collection tests and `scripts/gate.sh --check` passed. The first-collection opt-in and lock-file ignore report is still open.
