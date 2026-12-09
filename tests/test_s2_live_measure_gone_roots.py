@@ -90,6 +90,15 @@ class SnapshotTests(unittest.TestCase):
             (root / m.SNAP_DIR).write_text("a file where the folder should be")
             self.assertIs(m.save_snapshot(root, root, "2026-12-09"), False)
 
+    def test_the_snapshot_folder_ignores_itself(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = make_root(Path(t))
+            git(root, "init", "-q")
+            self.assertIs(m.save_snapshot(root, root, "2026-12-09"), True)
+            snap = root / m.SNAP_DIR / f"{m.root_key(root)}.json"
+            check = subprocess.run(["git", "-C", str(root), "check-ignore", "-q", str(snap)])
+            self.assertEqual(check.returncode, 0)
+
 
 class CountDeliveriesTests(unittest.TestCase):
     def test_count_deliveries(self):
@@ -207,6 +216,30 @@ class WholeScriptTests(unittest.TestCase):
         out = run_measure(self.repo)
         self.assertIn("snapshots: not saved (", out)
         self.assertIn("(a) (pair, entry) at an edit: 1", out)
+
+    def test_a_badly_encoded_entry_file_in_a_worktree_does_not_stop_the_reading(self):
+        (self.wt / "docs/boxes/b/c/bad.md").write_bytes(b"---\nstatus: open\n\xff\xfe\n---\n")
+        write_db(self.repo, [(self.repo, "deliver", "src/a.py"), (self.repo, "edit", "src/a.py")])
+        out = run_measure(self.repo)
+        self.assertIn("(a) (pair, entry) at an edit: 1", out)
+        self.assertIn("snapshots: not saved (", out)
+
+    def test_a_live_root_with_a_saved_snapshot_stays_live(self):
+        write_db(self.repo, [(self.repo, "deliver", "src/a.py"), (self.repo, "edit", "src/a.py")])
+        run_measure(self.repo)  # saves a snapshot of the checkout
+        out = run_measure(self.repo)
+        self.assertIn(roots_expect(live="2 rows, 1 pairs, 1 deliveries"), out)
+        self.assertNotIn("snapshot used:", out)
+
+    def test_an_entry_created_after_the_read_is_left_out_of_a_prime_for_a_gone_root(self):
+        (self.wt / "docs/boxes/b/c/e.md").write_text(
+            "---\nstatus: open\ncreated: 2026-12-05\nanchors:\n- src/w.py\n---\nbody\n")
+        write_db(self.repo, [(self.wt, "deliver", "src/w.py"), (self.wt, "edit", "src/w.py")])
+        run_measure(self.repo)
+        git(self.repo, "worktree", "remove", "--force", str(self.wt))
+        out = run_measure(self.repo)
+        self.assertIn("(a) (pair, entry) at an edit: 1", out)
+        self.assertIn("(a') the same without 1 combinations", out)
 
 
 if __name__ == "__main__":

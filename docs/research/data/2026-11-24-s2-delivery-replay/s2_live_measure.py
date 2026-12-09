@@ -23,7 +23,8 @@ judged against the entry files of that worktree (its branch's entries), as the e
 root that is gone is classed by `root_class`: `snapshot` (the script saved a snapshot of it at an
 earlier run, in `<root>/.codescout/s2-roots/`, and judges it from that), `unjudged` (gone, under this
 repository's path, no snapshot: counted and left out) or `other` (another project, or a gone root
-that cannot be shown to be this repository's: left out). Each run saves a snapshot of every live
+that cannot be shown to be this repository's: left out; a gone worktree of this repository outside its
+path, such as `../<repo>-wt/x`, falls here). Each run saves a snapshot of every live
 root. The line `roots (counted binaries): ...` gives the rows, pairs and delivery records of each
 class, and `snapshots: ...` says what was saved. Design:
 docs/superpowers/specs/2026-12-09-s2-measure-keeps-the-rows-of-gone-worktrees-design.md.
@@ -201,7 +202,9 @@ def root_key(home):
 
 def save_snapshot(root, home, today):
     """Writes what the script knows of the entries of `home` to `<root>/SNAP_DIR/<key>.json`: the
-    anchor map and each entry's creation day. False when the folder cannot be written."""
+    anchor map and each entry's creation day. The folder holds a `.gitignore` of `*`, so a snapshot
+    is never committed by a broad `git add`. False when the folder cannot be written or an entry
+    file cannot be read (an `OSError`, or a `ValueError` such as a bad encoding)."""
     try:
         anchors = collections.defaultdict(list)
         created = {}
@@ -211,11 +214,12 @@ def save_snapshot(root, home, today):
                 anchors[p].append([box, key])
         folder = root / SNAP_DIR
         folder.mkdir(parents=True, exist_ok=True)
+        (folder / ".gitignore").write_text("*\n")
         data = {"home": str(home), "taken": today,
                 "anchors": {p: sorted(v) for p, v in anchors.items()}, "created": created}
         (folder / f"{root_key(home)}.json").write_text(json.dumps(data, sort_keys=True))
         return True
-    except OSError:
+    except (OSError, ValueError):
         return False
 
 
