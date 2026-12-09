@@ -1196,6 +1196,7 @@ pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal
     if appended {
         also_commit.push(".gitignore".to_string());
     }
+    notes.extend(super::files::untracked_write_locks_note(&root));
     Ok(Made {
         root,
         rel_path,
@@ -2347,6 +2348,49 @@ mod tests {
         assert!(
             !root.join(".codescout").exists(),
             "refused box new must not create .codescout/ or write.lock"
+        );
+    }
+
+    #[tokio::test]
+    async fn box_new_names_untracked_locks_without_changing_their_ignore_rules() {
+        use crate::librarian::derived::testkit::{git, opted_in};
+        use crate::memory::LOCK_IGNORES;
+
+        let (_dir, root) = opted_in(&[]);
+        let excludes = root.join(".git/info/exclude");
+        let before = std::fs::read(&excludes).ok();
+        let args = new_args("adr", &root, &["knowledge/adr"]);
+        let out = create(&args, &root).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        let status = git(&root, &["status", "--short", "--untracked-files=all"]);
+        let gitignore_path = root.join(".gitignore");
+        let gitignore = std::fs::read_to_string(&gitignore_path).unwrap();
+        let note = out
+            .stdout
+            .lines()
+            .find(|line| {
+                line.starts_with("note: Git lists local CodeScout lock files as untracked:")
+            })
+            .unwrap_or_else(|| panic!("{}", out.stdout));
+        for lock in LOCK_IGNORES {
+            assert!(status.contains(lock), "{status}");
+            assert!(note.contains(lock), "{note}");
+            assert!(!gitignore.contains(lock), "{gitignore}");
+        }
+        assert_eq!(std::fs::read(excludes).ok(), before);
+
+        std::fs::write(
+            &gitignore_path,
+            format!("{gitignore}\n{}\n", LOCK_IGNORES.join("\n")),
+        )
+        .unwrap();
+        let args = new_args("adr", &root, &["knowledge/team-adr"]);
+        let out = create(&args, &root).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(
+            !out.stdout.contains("lock files as untracked"),
+            "{}",
+            out.stdout
         );
     }
 

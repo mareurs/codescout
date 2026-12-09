@@ -5820,11 +5820,15 @@ fn opt_in_with(fx: &Fixture, gitignore: &str) {
         git(&fx.root, &["init", "-q"]);
     }
     std::fs::write(fx.root.join(".gitignore"), gitignore).unwrap();
-    // The checkout write lock's files are the lock's own (a repository ignores them in its
-    // `.gitignore`); here they stay out of `git status` without touching the committed file.
+    // Model a checkout whose CodeScout activation already excluded the local locks.
+    // Keep those rules separate from the committed opt-in line.
     let exclude = fx.root.join(".git/info/exclude");
     std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
-    std::fs::write(&exclude, "/.codescout/checkout.lock*\n").unwrap();
+    std::fs::write(
+        &exclude,
+        "/.codescout/checkout.lock*\n/.codescout/write.lock*\n",
+    )
+    .unwrap();
     git(&fx.root, &["add", ".gitignore"]);
     git(
         &fx.root,

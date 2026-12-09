@@ -822,6 +822,24 @@ pub(super) fn ignore_hidden(root: &Path, collection_dir: &str) -> (bool, Option<
     }
 }
 
+/// Name the local write locks Git would stage through a broad add. Activation owns the ignore rules.
+pub(super) fn untracked_write_locks_note(root: &Path) -> Option<String> {
+    let output = git(root)
+        .args(["ls-files", "-z", "--others", "--exclude-standard", "--"])
+        .args(crate::memory::LOCK_IGNORES)
+        .output()
+        .ok()?;
+    if !output.status.success() || output.stdout.is_empty() {
+        return None;
+    }
+    let paths = String::from_utf8_lossy(&output.stdout)
+        .trim_end_matches('\0')
+        .replace('\0', ", ");
+    Some(format!(
+        "Git lists local CodeScout lock files as untracked: {paths}. Stage the collection paths explicitly so the locks stay local."
+    ))
+}
+
 /// Whether `<root>/.gitignore` is a link, which git does not read.
 fn gitignore_is_link(root: &Path) -> bool {
     std::fs::symlink_metadata(root.join(".gitignore")).is_ok_and(|m| m.file_type().is_symlink())
