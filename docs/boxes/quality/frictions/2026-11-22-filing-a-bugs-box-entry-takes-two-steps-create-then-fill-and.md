@@ -36,3 +36,11 @@ Three calls after the create, and one more to confirm the file. Earlier in the s
 - row 407052 · call:doc · - · 2026-11-22 12:00:59.552 · body_edits[0]: no headings found in file — hint: The file contains no Markdown headings to navigate — hint: Check heading name and action.
 - row 406487 · call:doc · unknown_enum_value · 2026-11-22 11:26:14.972 · doc(action="update"): unknown field `frontmatter`, expected one of `status`, `title`, `owners`, `tags`, `topic`, `time_scope`, `extra`, `body`, `body_edits`, `params` — hint: this object declares addi
 - row 406322 · read_file · il1_read_overlaps_symbol · 2026-11-22 11:18:26.973 · source range overlaps named symbol(s): 'Builder<'a, 'b>/permissions' — hint: Use symbols(name='Builder<'a, 'b>/permissions', include_body=true) to read the body directly. Pass force=true to read the r
+
+## Now
+
+The bugs collection readme and the built-in `issues` template now show how to file the report in one call. Give `--text body -` for standard input or `--text body bug-report.md` for the file form. Both forms take the title, severity, and report in the same add.
+
+In temporary Git checkouts, the exact file example from the collection readme stored the body, severity, and anchor in one commit. The stdin example displayed by a collection made with `box new issues` stored the supplied report in one commit as well. The built-in template passed its 2,000-byte body limit, and `scripts/gate.sh --check` passed.
+
+Guidance update `ee99eed7d` (patch-id `8452aad0c8bdc0f3d1278aeb4c3baa5309dd5f88`). The friction status awaits a re-measurement under the box rules.
