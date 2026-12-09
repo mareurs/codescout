@@ -100,8 +100,8 @@ docs/boxes/codescout/tool-usage-patterns/2026-11-25-t-14-the-ledger-query-that-w
 docs/boxes/codescout/tool-usage-patterns/2026-11-25-t-15-a-throwaway-printing-test-beat-reading-the-source-for.md	src/mystore.rs
 docs/boxes/codescout/tool-usage-patterns/2026-11-25-t-16-reporting-a-three-command-local-subset-as-the-gate.md	tests/link_scan.rs
 docs/boxes/codescout/tool-usage-patterns/2026-11-25-t-22-a-gate-that-approves-the-tool-name-is-not-a-gate-on-the.md	docs/issues/2026-08-16-librarian-guard-misses-quoted-frontmatter-ids.md
-docs/boxes/harnesses/harnesses/2026-12-05-codescout-costs-about-4-9k-tokens-per-claude-code-request.md	scripts/capture_tool_schemas.py
-docs/boxes/harnesses/harnesses/2026-12-05-codescout-costs-about-4-9k-tokens-per-claude-code-request.md	tools/list
+docs/boxes/knowledge/harnesses/2026-12-05-codescout-costs-about-4-9k-tokens-per-claude-code-request.md	scripts/capture_tool_schemas.py
+docs/boxes/knowledge/harnesses/2026-12-05-codescout-costs-about-4-9k-tokens-per-claude-code-request.md	tools/list
 docs/boxes/knowledge-log/architecture-boundary-session-log/2026-09-21-the-census-i-built-to-validate-the-adr-cannot-see-the.md	docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md
 docs/boxes/knowledge-log/architecture-boundary-session-log/2026-09-21-the-census-i-built-to-validate-the-adr-cannot-see-the.md	scripts/probe-ledger-entry-loss.py
 docs/boxes/knowledge-log/architecture-boundary-session-log/2026-09-21-two-allocators-behind-one-tool-the-adr-cited-the-prose.md	docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md
