@@ -19,6 +19,6 @@ archived: 2026-12-01
 
 **Counterfactual:** The cap would have hidden the stale entries it exists to surface; the order, cap and stale tests would have gone green against a sort by `created`; a readme with a huge `stale_after` would have crashed the session-start command; the hook would have met exit 2 with empty stdout under version skew with a doc that promised a reason. The whole-branch review later found the last one anyway (the doc was still false), which shows the plan review did not replace it.
 
-**Rests on:** the review report of 2026-11-15 (read against `fddfe01f2`); the plan's § Self-review notes and § Outcome; the later whole-branch review (second occurrence of the pattern of [[knowledge-tracker-organization-session-log:W-5]]).
+**Rests on:** the review report of 2026-11-15 (read against `fddfe01f2`); the plan's § Self-review notes and § Outcome; the later whole-branch review (second occurrence of the pattern of [[knowledge-log-tracker-organization-session-log:W-5]]).
 
 **Index row:** | W-6 | 2026-11-15 | high | an Opus plan review with the code open before the first dispatch, and ranking fixtures whose two dates are set independently | the cap would have hidden the stale entries, three tests would have passed against a sort by `created`, and a huge `stale_after` would have panicked the hook's command | validated |

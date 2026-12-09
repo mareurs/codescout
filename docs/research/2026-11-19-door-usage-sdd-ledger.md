@@ -21,7 +21,7 @@ Spec: decision entry [[2026-11-18-project-2-goes-in-steps-and-the-door-records-u
 - Ruling: T2 warn text must contain the word `usage` — plan test asserts stderr names it — cost if wrong: one test fails, fixed in review.
 - Ruling: T3 Steps 1-4 are parked until peer 305b2f32 releases measure-usage.py; T3 Steps 5-6 (audit, PROBES.md) run now, as the plan says they do not touch that file — cost if wrong: the door section of the verb lands later.
 - Ruling: T4 Step 4 (landing) and Step 5 (live check) wait for the operator's word; no push ever.
-- Ruling: the committed plan cites [[knowledge-tracker-organization-session-log:F-11]], which is uncommitted in the main checkout (foreign-index guard); implementers do not touch that file.
+- Ruling: the committed plan cites [[knowledge-log-tracker-organization-session-log:F-11]], which is uncommitted in the main checkout (foreign-index guard); implementers do not touch that file.
 
 ## Tasks
 Task 1: dispatched (BASE 30c794055, implementer a9e2599baa8a97db4, sonnet)

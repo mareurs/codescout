@@ -13,7 +13,7 @@ archived: 2026-12-01
 
 **Valid:** dated 2026-11-12
 
-**Observed:** Before dispatching the five-task lifecycle-cleanup plan, an Opus reviewer read the spec, the plan and the code it touches, and checked each claim of the plan against the code. It reported 1 critical, 5 important and 7 minor findings. I verified the critical one and two of the important ones by running the code or the command ([[knowledge-tracker-organization-session-log:F-2]] lists them). The plan was rewritten before any implementer started.
+**Observed:** Before dispatching the five-task lifecycle-cleanup plan, an Opus reviewer read the spec, the plan and the code it touches, and checked each claim of the plan against the code. It reported 1 critical, 5 important and 7 minor findings. I verified the critical one and two of the important ones by running the code or the command ([[knowledge-log-tracker-organization-session-log:F-2]] lists them). The plan was rewritten before any implementer started.
 
 **Counterfactual:** the first implementer would have met a plan test that a correct implementation fails (`LedgerQuiet` is also emitted), and would have had to retry or bend the test. The spec's false "as it does today" would have shipped a changed behaviour of an existing check with no mention to the operator. The locale test would have been pinned by a probe that falls back to C and prints English, which suggests git is unaffected when it is not.
 

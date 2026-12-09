@@ -13,7 +13,7 @@ status_since: 2026-11-15
 
 **Observed:** The collection hot view branch (plan `docs/superpowers/plans/2026-11-15-collection-hot-view.md`) ran six independent Opus task reviews, all green. The first full gate (`./scripts/gate.sh`) on head `8d9b3402b` was red in both Rust lanes: `tests/result_caps.rs every_cap_constant_is_classified` — `src/librarian/lifecycle/schema.rs:159 KEY_HOT_CAP — no cap-class annotation`. A scanner over every constant in the repository wants a `// cap-class: RESULT_CAP …` or `// cap-class: NOT_A_CAP — <reason>` line on a constant whose name looks like a cap. `KEY_HOT_CAP` is the name of a readme key, not a bound. Python (1836), fmt and clippy were green.
 
-**Cost:** One red gate run (7 minutes) and a place in the single fix wave. No wrong code shipped: the gate caught it before the landing. Same class as [[knowledge-tracker-organization-session-log:F-4]] (the read-door scanner): a check that only the full gate runs, which no per-task review or per-task test command exercises.
+**Cost:** One red gate run (7 minutes) and a place in the single fix wave. No wrong code shipped: the gate caught it before the landing. Same class as [[knowledge-log-tracker-organization-session-log:F-4]] (the read-door scanner): a check that only the full gate runs, which no per-task review or per-task test command exercises.
 
 **Fix:** One annotation line (fix wave, `356803a85`). The structural gap stays: per-task reviews run no suite. A task that adds a constant, a file read or an `OpenOptions` should run `scripts/with-slot.sh cargo test --test result_caps` and the read-door test before its review.
 
