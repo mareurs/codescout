@@ -180,19 +180,14 @@ pub fn run_verb_with(
                 natural::usage(&address.to_string(), verb, &status, class)
             )));
         }
-        let listed = |names: Vec<String>| {
-            if names.is_empty() {
-                "none".to_string()
-            } else {
-                names.join(", ")
-            }
-        };
-        let own = verbs(root, Some(address));
+        let own: Vec<String> = verbs(root, Some(address))
+            .into_iter()
+            .map(|v| v.name)
+            .collect();
+        let typed: Vec<String> = typed.into_keys().collect();
         return Err(refuse(format!(
-            "box {address} has no verb {verb:?}; its verbs: {}; verbs of its type: {}; core verbs: {}",
-            listed(own.into_iter().map(|v| v.name).collect()),
-            listed(typed.into_keys().collect()),
-            listed(core::CORE.iter().map(|v| v.name.to_string()).collect()),
+            "box {address} has no verb {verb:?}; {}",
+            core::verb_lists(&own, &typed)
         )));
     };
 
@@ -791,9 +786,11 @@ mod tests {
         assert!(reason.contains("\"nope\""), "{reason}");
         // The own verbs: `check.py` runs under the core `check`, so it is no verb of its own.
         assert!(
-            reason.contains("its verbs: file; verbs of its type: none; core verbs: add"),
+            reason.contains("its verbs: file; core verbs: add"),
             "{reason}"
         );
+        // A collection that names no type has no verbs of a type to list.
+        assert!(!reason.contains("verbs of its type"), "{reason}");
         assert!(
             !r.path().join(".codescout/box/state").exists(),
             "nothing ran"
@@ -837,6 +834,17 @@ mod tests {
              mitigate, take, wontfix; core verbs: add, check, close, decisions, edit, end, find, \
              help, list, now, promote, reaffirm, show, supersede, timeline"
         );
+    }
+
+    // mutation: the refusal and the help build their lists apart, so one of them drops a part.
+    #[test]
+    fn the_refusal_and_the_help_of_an_unknown_verb_end_with_the_same_lists() {
+        let r = typed_bugs_repo();
+        let exe = stub(r.path(), 0);
+        let reason = not_done(run_verb(&exe, r.path(), "bugs/bugs", "lessons", &[]));
+        let help = super::core::help_text(r.path(), Some("bugs/bugs"), Some("lessons")).unwrap();
+        let lists = |text: &str| text.split_once("; ").unwrap().1.trim_end().to_string();
+        assert_eq!(lists(&reason), lists(&help), "{reason} / {help}");
     }
 
     // mutation: a natural verb with no entry falls to the unknown-verb refusal, or its script runs.

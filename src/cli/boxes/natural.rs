@@ -18,13 +18,22 @@ use super::{core, BoxArgs};
 use crate::librarian::lifecycle::collection::resolve;
 use crate::librarian::lifecycle::schema::StatusClass;
 
-/// `args` with a natural verb of its collection replaced by the core verb, and the line that says
-/// what it was read as. A call is returned as it came, with no line, when it is the key-less form,
+/// What a rewritten natural verb says about itself: the line that says what it was read as, and
+/// the usage of the verb when its target status needs a `revisit_by`, which a refusal of the
+/// rewritten call shows ([`super::with_reading`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Reading {
+    pub note: String,
+    pub usage: Option<String>,
+}
+
+/// `args` with a natural verb of its collection replaced by the core verb, and what it says about
+/// it ([`Reading`]). A call is returned as it came, with no line, when it is the key-less form,
 /// its verb is a core verb, its key is not one collection, that collection's types do not have the
 /// verb, or no entry is where the entry belongs: the first argument, `--json` aside. A flag or a
 /// JSON object in that place is no entry, and a status put after it would be read as the flag's
 /// value or as the entry.
-pub(super) fn apply(mut args: BoxArgs, root: &Path) -> (BoxArgs, Option<String>) {
+pub(super) fn apply(mut args: BoxArgs, root: &Path) -> (BoxArgs, Option<Reading>) {
     if args.root_form {
         return (args, None);
     }
@@ -40,7 +49,7 @@ pub(super) fn apply(mut args: BoxArgs, root: &Path) -> (BoxArgs, Option<String>)
     else {
         return (args, None);
     };
-    let Some((status, class)) = target(root, key, verb) else {
+    let Some((address, status, class)) = target(root, key, verb) else {
         return (args, None);
     };
     let (core_verb, added) = core_call(&status, class);
@@ -48,10 +57,13 @@ pub(super) fn apply(mut args: BoxArgs, root: &Path) -> (BoxArgs, Option<String>)
     if named.contains(char::is_whitespace) {
         named = format!("{named:?}");
     }
-    let read_as = format!("read `{verb}` as `{core_verb} {named} {}`", added.join(" "));
+    let note = format!("read `{verb}` as `{core_verb} {named} {}`", added.join(" "));
+    let usage = class
+        .needs_revisit()
+        .then(|| usage(&address, verb, &status, class));
     args.verb = Some(core_verb.to_string());
     args.args.splice(at + 1..at + 1, added);
-    (args, Some(read_as))
+    (args, Some(Reading { note, usage }))
 }
 
 /// The core verb that moves an entry to `status`, and the arguments it takes after the entry.
@@ -79,15 +91,16 @@ pub(super) fn usage(address: &str, verb: &str, status: &str, class: StatusClass)
     )
 }
 
-/// The status the natural verb `verb` moves an entry to in the collection `key` names, with the
-/// class of that status. `None` when `key` is not one collection, or its types do not have the
-/// verb. Only the readme is read.
-fn target(root: &Path, key: &str, verb: &str) -> Option<(String, StatusClass)> {
+/// The address of the collection `key` names, the status the natural verb `verb` moves an entry to
+/// there, and the class of that status. `None` when `key` is not one collection, or its types do
+/// not have the verb. Only the readme is read.
+fn target(root: &Path, key: &str, verb: &str) -> Option<(String, String, StatusClass)> {
     let Aim::Collection(collection) = names::aim(root, key) else {
         return None;
     };
     let address = resolve(root, &collection).ok()?;
-    names::natural_verbs(root, &address).remove(verb)
+    let (status, class) = names::natural_verbs(root, &address).remove(verb)?;
+    Some((address.to_string(), status, class))
 }
 
 #[cfg(test)]
@@ -278,8 +291,8 @@ mod tests {
                 "read `fix` as `close \"two words\" fixed`",
             ),
         ] {
-            let (_, note) = apply(call("bugs/bugs", verb, rest), r.path());
-            assert_eq!(note.as_deref(), Some(said));
+            let (_, reading) = apply(call("bugs/bugs", verb, rest), r.path());
+            assert_eq!(reading.map(|r| r.note).as_deref(), Some(said));
         }
     }
 

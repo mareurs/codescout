@@ -129,11 +129,20 @@ fn entry_args<'a>(collection: &'a str, a: &'a Args) -> Result<EntryArgs<'a>> {
 
 /// The problems a write function found, as the problem half of one `<problem>; <remedy>` text:
 /// each problem's own `; ` is written `, `, and several join with ` | `. `update` on an entry
-/// words its refusal with it too.
+/// words its refusal with it too. An `Invalid` is the problems it holds: its own text ends in the
+/// remedy this text is given, so the refusal that holds both says it once.
 pub(super) fn problems_text(problems: &[WriteProblem]) -> String {
     problems
         .iter()
-        .map(|p| p.to_string().replace("; ", ", "))
+        .map(|p| match p {
+            WriteProblem::Invalid(held) => held
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(" | "),
+            other => other.to_string(),
+        })
+        .map(|text| text.replace("; ", ", "))
         .collect::<Vec<_>>()
         .join(" | ")
 }

@@ -836,17 +836,23 @@ pub fn evaluate_in(
     exe: Result<&Path, &str>,
     session: &Session,
 ) -> Outcome {
-    let (args, read_as) = moved(args.clone(), cwd);
+    let (args, reading) = moved(args.clone(), cwd);
     let out = evaluate_run(&args, cwd, today, exe, session).outcome;
-    with_reading(out, read_as, wants_json(&args))
+    with_reading(out, reading, wants_json(&args))
 }
 
-/// `out` with the note of the rewrite [`moved`] made, when it read a natural verb.
-fn with_reading(out: Outcome, read_as: Option<String>, json: bool) -> Outcome {
-    match read_as {
-        Some(note) => read::with_notes(out, &[note], json),
-        None => out,
+/// `out` with the note of the rewrite [`moved`] made, when it read a natural verb. A refusal that
+/// names the `revisit_by` date of a verb that needs one also shows the usage of the verb, which has
+/// the form that gives it.
+fn with_reading(out: Outcome, reading: Option<natural::Reading>, json: bool) -> Outcome {
+    let Some(natural::Reading { note, usage }) = reading else {
+        return out;
+    };
+    let mut notes = vec![note];
+    if let Some(usage) = usage.filter(|_| out.code != 0 && out.stdout.contains("revisit_by")) {
+        notes.push(usage);
     }
+    read::with_notes(out, &notes, json)
 }
 
 /// `args` as the dispatch reads it, rewritten once per call before any part of the dispatch reads
@@ -858,8 +864,8 @@ fn with_reading(out: Outcome, read_as: Option<String>, json: bool) -> Outcome {
 /// other word that names a runnable root script `docs/boxes/scripts/<word>.py` becomes a root verb
 /// with no key through [`as_root_verb`], which needs no ledger. A live box key wins over a root
 /// script of its name. A call whose root does not resolve stays as typed, and the path it takes
-/// reports why. The second value is the line that says what a natural verb was read as.
-fn moved(args: BoxArgs, cwd: &Path) -> (BoxArgs, Option<String>) {
+/// reports why. The second value is what a natural verb says about its reading ([`natural::Reading`]).
+fn moved(args: BoxArgs, cwd: &Path) -> (BoxArgs, Option<natural::Reading>) {
     let args = lift_project(args, cwd);
     let Ok(root) = project_root(&args, cwd) else {
         return (args, None);
@@ -869,8 +875,8 @@ fn moved(args: BoxArgs, cwd: &Path) -> (BoxArgs, Option<String>) {
     if args.root_form {
         return (args, None);
     }
-    let (args, read_as) = natural::apply(args, &root);
-    (as_root_verb(&args, &root).unwrap_or(args), read_as)
+    let (args, reading) = natural::apply(args, &root);
+    (as_root_verb(&args, &root).unwrap_or(args), reading)
 }
 
 /// `--project <dir>` or `--project=<dir>` among the arguments after the key, where `<dir>` is a
@@ -1414,7 +1420,7 @@ pub async fn run(args: BoxArgs) -> Result<()> {
 
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let typed_runs_on_it = runs_on_the_old_layout(&args);
-    let (args, read_as) = moved(args, &cwd);
+    let (args, reading) = moved(args, &cwd);
     if let Some(out) = old_layout_refusal(&args, &cwd, typed_runs_on_it) {
         let mut stdout = std::io::stdout();
         let _ = stdout.write_all(out.stdout.as_bytes());
@@ -1458,7 +1464,7 @@ pub async fn run(args: BoxArgs) -> Result<()> {
             &session,
         )
     };
-    done.outcome = with_reading(done.outcome, read_as, wants_json(&args));
+    done.outcome = with_reading(done.outcome, reading, wants_json(&args));
     pending::attach(&args, &mut done.outcome, &sweep_lines);
     pending::attach_lines(&args, &mut done.outcome, "skeleton", &skeleton_lines);
     record_box_run(

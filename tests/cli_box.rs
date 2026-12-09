@@ -11261,7 +11261,7 @@ fn root_check_without_a_ledger_still_names_an_old_folder() {
 fn a_refusal_of_a_verb_or_a_template_points_at_the_old_folder() {
     let fx = fixture();
     box_with_verb(&fx, "file", "print('RAN file')\n");
-    let no_verb = "NOT DONE — box l/l has no verb \"nope\"; its verbs: file; verbs of its type: none; core verbs: add, check, close, decisions, edit, end, find, help, list, now, promote, reaffirm, show, supersede, timeline\n";
+    let no_verb = "NOT DONE — box l/l has no verb \"nope\"; its verbs: file; core verbs: add, check, close, decisions, edit, end, find, help, list, now, promote, reaffirm, show, supersede, timeline\n";
     let no_template =
         "NOT DONE — no template named \"nope\"; the templates are: adr, constitution, issues, laws, residuals, runtime, scratch, worklog\n";
     let verb = |fx: &Fixture| text(&boxed(fx, &["l", "nope"]).stdout);
@@ -14894,6 +14894,74 @@ fn block_needs_the_revisit_date_and_takes_it_as_json() {
         "{}",
         item_text(&fx, &key)
     );
+}
+
+const TYPED_LAWS: &str = "---\ntitle: Laws\nlifetime: ledger\ntype: law\n---\nBody.\n";
+
+// mutation: `with_reading` adds nothing to a refused natural verb, so the first call of `block` and
+// `enforce` shows no form for the date.
+#[test]
+fn a_natural_verb_refused_for_a_missing_date_shows_the_form_that_gives_it() {
+    for (readme, kind, verb, status) in [
+        (TYPED_TASKS, "task", "block", "blocked"),
+        (TYPED_LAWS, "gotcha", "enforce", "in-force"),
+    ] {
+        let fx = typed_ledger(readme);
+        let key = file_item(&fx, kind, "Waits", "Later.\n", &[]);
+        let form = format!(
+            "codescout box work/items {verb} <entry> '{{\"fields\":{{\"revisit_by\":\"YYYY-MM-DD\"}}}}' \
+             (read as `edit <entry> --status {status}`)"
+        );
+
+        let stdout = refused_unchanged(&fx, &key, &[verb, &key]);
+        assert!(stdout.contains("revisit_by"), "{verb}: {stdout}");
+        assert!(
+            stdout.contains(&format!("note: {form}\n")),
+            "{verb}: {stdout}"
+        );
+        assert!(
+            stdout.contains(&format!(
+                "note: read `{verb}` as `edit {key} --status {status}`\n"
+            )),
+            "{verb}: {stdout}"
+        );
+
+        let out = boxed(&fx, &["work/items", verb, &key, "--json"]);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{verb}: {stdout}");
+        let value: serde_json::Value = serde_json::from_str(&stdout)
+            .unwrap_or_else(|e| panic!("one JSON object: {e}: {stdout}"));
+        let notes = value["notes"].as_array().unwrap();
+        assert!(notes.iter().any(|n| n == form.as_str()), "{verb}: {stdout}");
+    }
+}
+
+// mutation: the usage note is added to every refused natural verb, not only one that lacks a date.
+#[test]
+fn a_natural_verb_refused_for_another_reason_adds_no_usage() {
+    let fx = typed_ledger(BUGS_AND_TASKS);
+    let bug = file_item(&fx, "bug", "A bug", "Broken.\n", &["--severity", "low"]);
+    let stdout = refused_unchanged(&fx, &bug, &["block", &bug]);
+    assert!(
+        stdout.contains("is not a status of kind \"bug\""),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("YYYY-MM-DD"), "{stdout}");
+}
+
+// mutation: a refusal joins its remedy sentence a second time.
+#[test]
+fn a_refusal_of_an_entry_update_says_its_remedy_once() {
+    let fx = typed_ledger(TYPED_TASKS);
+    let key = file_item(&fx, "task", "Waits", "Later.\n", &[]);
+    for args in [&["edit", &key, "--status", "blocked"][..], &["block", &key]] {
+        let stdout = refused_unchanged(&fx, &key, args);
+        assert_eq!(
+            stdout.matches("fix each problem named").count(),
+            1,
+            "{args:?}: {stdout}"
+        );
+    }
 }
 
 #[test]

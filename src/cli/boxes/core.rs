@@ -181,6 +181,31 @@ fn core_names() -> String {
     CORE.iter().map(|v| v.name).collect::<Vec<_>>().join(" ")
 }
 
+/// The lists an unknown verb is answered with, one construction for the refusal of a verb
+/// ([`super::run_verb::run_verb`]) and the help of one ([`help_text`]): `its verbs: <own>; verbs of
+/// its type: <typed>; core verbs: <core>`, each list comma-joined and `none` when empty. The part of
+/// the type is left out when `typed` is empty, which is a collection that names no type.
+pub(super) fn verb_lists(own: &[String], typed: &[String]) -> String {
+    let listed = |names: &[String]| {
+        if names.is_empty() {
+            "none".to_string()
+        } else {
+            names.join(", ")
+        }
+    };
+    let typed = if typed.is_empty() {
+        String::new()
+    } else {
+        format!("; verbs of its type: {}", listed(typed))
+    };
+    let core: Vec<String> = CORE.iter().map(|v| v.name.to_string()).collect();
+    format!(
+        "its verbs: {}{typed}; core verbs: {}",
+        listed(own),
+        listed(&core)
+    )
+}
+
 /// The one line that stands in for the card once a session has seen it.
 pub fn core_line() -> String {
     format!("core: {} (codescout box help)\n", core_names())
@@ -351,20 +376,16 @@ pub fn help_text(root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<S
         return script_help(script);
     }
     let scope = key.map_or("the root box".to_string(), |k| format!("box {k:?}"));
-    let own = if scripts.is_empty() {
-        "none".to_string()
-    } else {
-        scripts
-            .iter()
-            .map(|v| v.name.as_str())
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
+    let own: Vec<String> = scripts.iter().map(|v| v.name.clone()).collect();
+    let typed: Vec<String> = address
+        .as_ref()
+        .map(|a| names::natural_verbs(root, a).into_keys().collect())
+        .unwrap_or_default();
     // A help for a verb that does not exist is a read that finds nothing: it answers with what
     // the box has, as an answer and not a refusal.
     Ok(format!(
-        "no verb {verb:?} in {scope}; core verbs: {}; verbs of the box: {own}\n",
-        core_names()
+        "no verb {verb:?} in {scope}; {}\n",
+        verb_lists(&own, &typed)
     ))
 }
 
@@ -787,6 +808,34 @@ mod tests {
         let text = help_text(dir.path(), Some("k"), Some("nope")).unwrap();
         assert!(text.contains("list") && text.contains("note"), "{text}");
         assert!(text.starts_with("no verb \"nope\" in box \"k\""), "{text}");
+    }
+
+    // mutation: the help of an unknown verb lists the verbs of the box and leaves out those of its type.
+    #[test]
+    fn help_of_an_unknown_verb_lists_the_verbs_of_the_type_when_the_box_has_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let collection = dir.path().join("docs/boxes/bugs/bugs");
+        std::fs::create_dir_all(&collection).unwrap();
+        std::fs::write(
+            collection.join("readme.md"),
+            "---\ntitle: Bugs\nlifetime: ledger\ntype: bug\n---\n",
+        )
+        .unwrap();
+        let text = help_text(dir.path(), Some("bugs/bugs"), Some("nope")).unwrap();
+        assert!(
+            text.starts_with(
+                "no verb \"nope\" in box \"bugs/bugs\"; its verbs: none; verbs of its type: fix, \
+                 mitigate, take, wontfix; core verbs: add, check, close, "
+            ),
+            "{text}"
+        );
+        // A box that names no type has no such part.
+        let dir = repo_with_script("k", "note", "\"\"\"N.\"\"\"\n");
+        let text = help_text(dir.path(), Some("k"), Some("nope")).unwrap();
+        assert!(
+            text.starts_with("no verb \"nope\" in box \"k\"; its verbs: note; core verbs: add, "),
+            "{text}"
+        );
     }
 
     #[test]
