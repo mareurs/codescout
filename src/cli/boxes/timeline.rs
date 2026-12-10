@@ -442,8 +442,8 @@ fn decisions_text(boxes: &[BoxReport]) -> String {
         // The order is the one `reaffirm` enforces: it hashes the committed file, so the change
         // is committed first.
         out.push_str(
-            "next, for a changed anchor: commit the file, then codescout box <box> reaffirm \
-             <entry> --anchor <file>\n",
+            "next, for a changed anchor: commit the file, then refresh existing anchors with \
+             codescout box <box> reaffirm <entry>\n",
         );
     }
     out
@@ -1318,7 +1318,7 @@ mod tests {
             "decisions: l (docs/boxes/l/l): 1 in force, 1 suspect, 0 hidden (superseded, dropped or promoted)\n\
              - [[2026-11-01-keep]] (law) in-force since 2026-11-01, suspect: Keep it\n\
              \x20   anchor src/a.rs changed\n\
-             next, for a changed anchor: commit the file, then codescout box <box> reaffirm <entry> --anchor <file>\n"
+             next, for a changed anchor: commit the file, then refresh existing anchors with codescout box <box> reaffirm <entry>\n"
         );
     }
 
@@ -1366,7 +1366,7 @@ mod tests {
             "two suspect entries, one line: {changed}"
         );
         assert!(
-            changed.ends_with("--anchor <file>\n"),
+            changed.ends_with("codescout box <box> reaffirm <entry>\n"),
             "the line closes the text: {changed}"
         );
         let held = decisions_text(&reports(&docs, &views, &|_| hash_of('1')));
@@ -1507,7 +1507,7 @@ mod tests {
              - [[2026-11-02-moved]] done since 2026-11-02, suspect: Moved one\n\
              \x20   anchor src/b.rs#g changed\n\
              - [[2026-11-01-fresh]] open since 2026-11-01, fresh: Fresh one\n\
-             next, for a changed anchor: commit the file, then codescout box <box> reaffirm <entry> --anchor <file>\n"
+             next, for a changed anchor: commit the file, then refresh existing anchors with codescout box <box> reaffirm <entry>\n"
         );
     }
 

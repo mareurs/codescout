@@ -41,7 +41,7 @@ A decision not to build, or that no code implements, has `**Unanchored:** <why>`
 ## Premises and amendments
 
 - A premise that is an entry is a `**Rests on:** [[key]]` line.
-- A change that keeps the decision in force is a dated paragraph under `## Amendments`, with the reason. Add the heading with `edit`, then `reaffirm --anchor`. `reaffirm --text` records a check, not an amendment.
+- Use `edit` to record a change that keeps the decision in force as a dated paragraph under `## Amendments`, with the reason. Commit changed anchor files, then run `reaffirm <entry>`. To replace targets, pass each target to keep with `--anchor <target>`. `reaffirm --text reason -` records a check.
 - A change that replaces the decision is a `supersede`.
 
 ## Self-healing

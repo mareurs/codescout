@@ -6203,7 +6203,7 @@ fn decisions_lists_the_decisions_in_force_with_their_state() {
          - [[2026-11-02-moved]] open since 2026-11-02, suspect: Moved one\n\
          \x20   anchor src/lib.rs#beta changed\n\
          - [[2026-11-01-fresh]] open since 2026-11-01, fresh: Fresh one\n\
-         next, for a changed anchor: commit the file, then codescout box <box> reaffirm <entry> --anchor <file>\n"
+         next, for a changed anchor: commit the file, then refresh existing anchors with codescout box <box> reaffirm <entry>\n"
     );
     // `--json` carries the same facts.
     let out = boxed(&fx, &["l", "decisions", "--json"]);
@@ -8746,7 +8746,17 @@ fn core_supersede_refuses_with_nothing_written_and_exits_2() {
 #[test]
 fn core_reaffirm_rehashes_and_a_second_run_on_the_same_day_succeeds() {
     let fx = decision_repo();
-    let key = add_a_decision(&fx, "a", "Rely on alpha", &["--anchor", "src/lib.rs#alpha"]);
+    let key = add_a_decision(
+        &fx,
+        "a",
+        "Rely on alpha and beta",
+        &[
+            "--anchor",
+            "src/lib.rs#alpha",
+            "--anchor",
+            "src/lib.rs#beta",
+        ],
+    );
     commit_all(&fx);
     // `alpha` changes and is committed: the decision is suspect.
     put(&fx, "src/lib.rs", &LIB_RS.replace("    1\n", "    100\n"));
@@ -8782,6 +8792,8 @@ fn core_reaffirm_rehashes_and_a_second_run_on_the_same_day_succeeds() {
     assert!(entry.contains("open confirmed"), "{entry}");
     assert!(entry.contains("## Reaffirmed\n\n"), "{entry}");
     assert!(entry.contains("alpha still returns a number."), "{entry}");
+    assert!(entry.contains("src/lib.rs#alpha"), "{entry}");
+    assert!(entry.contains("src/lib.rs#beta"), "{entry}");
     assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
     let after = text(&boxed(&fx, &["a", "decisions"]).stdout);
     // The decision is made today, so `open since <today>` cannot show that reaffirm moved
