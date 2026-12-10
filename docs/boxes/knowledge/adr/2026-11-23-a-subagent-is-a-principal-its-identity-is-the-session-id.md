@@ -39,7 +39,7 @@ status_since: 2026-11-23
 **Revisit-when:** A client populates a conversation-scoped key in `params._meta` (then the plugin dependency can go). Nested dispatch becomes common enough that `agent_id` may not be unique per session. `agent_type` gains a value whose context inheritance is not `fork`-like. Auto mode stops voiding its review for a rewritten input.
 
 **Evidence:** As of 2026-11-23:
-- `src/tools/session_key.rs:177`: `PRINCIPAL_ARG_KEY = "dev.codescout.mcp/agentId"`; `:205-209` (`principal_from_arguments`): removes the key whenever present and returns `None` for a non-string or blank value; `:518-524` (`the_principal_key_is_the_literal_the_companion_hook_stamps`) pins the literal.
+- `src/session_key.rs:207`: `PRINCIPAL_ARG_KEY = "dev.codescout.mcp/agentId"`; `:235` (`principal_from_arguments`): removes the key whenever present and returns `None` for a non-string or blank value; `:597` (`the_principal_key_is_the_literal_the_companion_hook_stamps`) pins the literal.
 - `src/server.rs:1866` (`dispatch_tool_call`): `principal_from_arguments(&mut input)` before anything else reads `input`; `call_tool_inner` calls `dispatch_tool_call` at `:1752`.
 - `src/server.rs:1540-1554` (`poll_guide_rearm`): a fork's re-arm request seeds its ledger through `seed_inherited`; `src/tools/guide_ledger.rs:483-495` (`GuideLedger::seed_inherited`) seeds only an empty ledger.
 - `claude-plugins:codescout-companion/hooks/principal-stamp.mjs` at `d32c1f6`: `KEY` at `:44`; only the server named `codescout` (or `CS_PRINCIPAL_STAMP_SERVER`) is stamped (`:62`); no `agent_id` means no stamp (`:70`); auto mode stamps nothing (`:86`); the stamp is `<session_id>/<agent_id>` (`:93`); `agent_type` is never read.

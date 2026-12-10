@@ -1,7 +1,7 @@
 # project-activation-bootstrap — the wording the guide no longer carries
 
 `src/prompts/guides/project-activation-bootstrap.md` is injected, unchanged, into every repo on
-activation (`emit_session_opener` in `src/tools/core/emitters.rs` ships the file with no
+activation (`emit_session_opener` in `src/engines/emitters.rs` ships the file with no
 per-repo substitution). A line that assumes this repo's layout is therefore wrong everywhere
 else. The removed text is verbatim from commit `dd13ee219`
 (`git show dd13ee219:src/prompts/guides/project-activation-bootstrap.md`).
