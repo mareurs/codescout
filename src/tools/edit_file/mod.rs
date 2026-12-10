@@ -567,7 +567,7 @@ impl Tool for EditFile {
 
     async fn call(&self, input: Value, ctx: &ToolContext) -> Result<Value> {
         let mut input = super::maybe_replay_ack(ctx, input, "edit_file").await?;
-        repair_collapsed_edit_separators(&mut input);
+        let repaired_line_feeds = repair_collapsed_edit_separators(&mut input);
         let path = super::require_str_param_or_hint(
             &input,
             "path",
@@ -762,13 +762,18 @@ impl Tool for EditFile {
                 // A replace_all edit reports how many sites it replaced, so a caller who
                 // meant two sites can see three (docs/issues/2026-11-02-edit-file-replace-all-…).
                 json!({ "status": "ok", "replaced": replaced_counts })
-            } else if broke_syntax {
+            } else if broke_syntax || repaired_line_feeds {
                 json!({ "status": "ok" })
             } else {
                 json!("ok")
             };
             if broke_syntax {
                 answer["warning"] = json!(SYNTAX_WARNING);
+            }
+            if repaired_line_feeds {
+                answer["corrections"] = json!({
+                    "edits": "Repaired collapsed separators and preserved literal line breaks in the edit text."
+                });
             }
             return Ok(answer);
         }
@@ -901,32 +906,80 @@ fn read_edit_target(resolved: &std::path::Path, display_path: &str) -> anyhow::R
     Ok(content)
 }
 
+/// Encode literal line feeds inside JSON strings while preserving existing escapes.
+fn escape_edit_line_feeds(input: &str) -> String {
+    let mut output = String::with_capacity(input.len());
+    let mut in_string = false;
+    let mut escaped = false;
+    for ch in input.chars() {
+        if in_string && !escaped && ch == '\n' {
+            output.push_str("\\n");
+            continue;
+        }
+        output.push(ch);
+        if escaped {
+            escaped = false;
+        } else if ch == '"' {
+            in_string = !in_string;
+        } else if in_string && ch == '\\' {
+            escaped = true;
+        }
+    }
+    output
+}
+
 /// Read an `edits` string whose key separators collapsed: every `": "` after `old_string` or
 /// `new_string` arrived as `>`, as in `[{"new_string">text", "old_string">x"}]`.
 ///
 /// 23 of the 37 field refusals of `edits` (2026-11-09 to 2026-11-28, 26 sessions) had exactly this
 /// damage and nothing else. The values are intact, so the string has one correct reading, and the
 /// call runs, as for `limit` and `offset` (ADR "A tool repairs an input with one correct reading").
-/// Only a string that does not parse is touched, and only a result that parses to an array of
-/// objects replaces it; any other damage stays refused by [`unreadable_edits`]. The repair is
-/// silent for now: the correction notes of `edit_file` are keyed by parameter name.
+/// For a batch of complete text replacements, also encode literal line feeds in the JSON string
+/// without changing the decoded edit text. Returns true when that additional repair succeeded so the
+/// caller can report it. A result that remains unreadable is refused by [`unreadable_edits`].
 /// docs/boxes/quality/frictions/2026-11-28-edit-file-edits-arrives-as-a-string-whose-first-key-lost-its.md
-fn repair_collapsed_edit_separators(input: &mut Value) {
+fn repair_collapsed_edit_separators(input: &mut Value) -> bool {
     let Some(given) = input.get("edits").and_then(Value::as_str) else {
-        return;
+        return false;
     };
     if serde_json::from_str::<Value>(given).is_ok() {
-        return;
+        return false;
     }
     let mut fixed = given.to_string();
     for key in ["old_string", "new_string"] {
         fixed = fixed.replace(&format!("\"{key}\">"), &format!("\"{key}\": \""));
     }
+    if fixed == given {
+        return false;
+    }
     if let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&fixed) {
         if !items.is_empty() && items.iter().all(Value::is_object) {
             input["edits"] = Value::Array(items);
         }
+        return false;
     }
+
+    // The multiline repair is limited to complete text edits. The object check excludes
+    // positional arrays; the typed parse refuses duplicate, missing, and unknown keys.
+    #[derive(serde::Deserialize, serde::Serialize)]
+    #[serde(deny_unknown_fields)]
+    struct TextReplacement {
+        old_string: String,
+        new_string: String,
+    }
+
+    let escaped = escape_edit_line_feeds(&fixed);
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&escaped) else {
+        return false;
+    };
+    if items.is_empty() || !items.iter().all(Value::is_object) {
+        return false;
+    }
+    let Ok(edits) = serde_json::from_str::<Vec<TextReplacement>>(&escaped) else {
+        return false;
+    };
+    input["edits"] = json!(edits);
+    true
 }
 
 /// The refusal for an `edits` value that was sent but cannot be read as an array.

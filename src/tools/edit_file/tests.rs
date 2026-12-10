@@ -6246,6 +6246,51 @@ async fn an_edits_string_whose_keys_lost_their_colon_is_read_and_applied() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "ALPHA\nBETA\n");
 }
 
+#[tokio::test]
+async fn an_edits_string_with_collapsed_separators_and_line_feeds_preserves_the_text() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("c.txt");
+    std::fs::write(&path, "alpha\n\"quote\" and \\n literal\nomega\n").unwrap();
+
+    let damaged = r#"[
+        {"new_string">ALPHA
+\"quote\" and \\n literal", "old_string">alpha
+\"quote\" and \\n literal"},
+        {"old_string">omega", "new_string">OMEGA"}
+    ]"#;
+    let answer = EditFile
+        .call(
+            json!({"path": path.to_str().unwrap(), "edits": damaged}),
+            &ctx,
+        )
+        .await
+        .expect("line-feed escaping preserves the intended edit");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "ALPHA\n\"quote\" and \\n literal\nOMEGA\n"
+    );
+    assert!(answer["corrections"]["edits"].is_string(), "{answer}");
+}
+
+#[tokio::test]
+async fn a_damaged_edits_string_with_duplicate_keys_writes_nothing() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("c.txt");
+    std::fs::write(&path, "keep\n").unwrap();
+
+    let damaged = r#"[{"old_string">other", "old_string">keep", "new_string">first
+second"}]"#;
+    let error = EditFile
+        .call(
+            json!({"path": path.to_str().unwrap(), "edits": damaged}),
+            &ctx,
+        )
+        .await
+        .expect_err("duplicate edit keys do not have one reading");
+    assert!(format!("{error:#}").contains("edits could not be read"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "keep\n");
+}
+
 /// The repair is a fallback for a string that does not parse. A valid string, and a native
 /// array, that contain the damaged-looking text as CONTENT must reach the file untouched.
 #[tokio::test]
