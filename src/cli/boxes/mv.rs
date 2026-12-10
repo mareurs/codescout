@@ -4,8 +4,8 @@
 //! A collection is the folder `docs/boxes/<box>/<collection>`, and its key is `<box>-<collection>`.
 //! A move to another box changes both, so every citation of the old place stops resolving. The
 //! command moves the folder (and its state folder), makes the destination box when it is new,
-//! removes the readme of a source box that holds nothing else, and rewrites in the tracked
-//! markdown files and in `roles.toml`: the path, the address `<box>/<collection>` and the
+//! removes a generated readme stub from a source box that holds nothing else, and rewrites in
+//! the tracked markdown files and in `roles.toml`: the path, the address `<box>/<collection>` and the
 //! citation `[[<box>-<collection>]]` (with `:TOKEN`). A frontmatter is never rewritten
 //! (the rule of `migrate`): a line of one that names the old place, and a file that is not
 //! markdown and names it, are listed `by hand`.
@@ -41,8 +41,9 @@ pub const MV_USAGE: &str = concat!(
     "  <to>    <box>/<collection> (the collection is renamed), or a box (it keeps its name).\n",
     "  A dry run (the default) lists what would change and writes nothing. --apply writes,\n",
     "  commits nothing, and prints the commit line.\n",
-    "It moves the folder and its state folder, makes the box when it is new, and removes the readme\n",
-    "of a source box left with no other file. In the tracked markdown files (not under\n",
+    "It moves the folder and its state folder and makes the destination box when it is new.\n",
+    "A source box left with only a generated readme stub loses that stub. Other readmes are kept.\n",
+    "In the tracked markdown files (not under\n",
     "  .codescout/audit/ or docs/research/data/) and in .codescout/box/roles.toml it rewrites the\n",
     "path docs/boxes/<box>/<collection>, the address <box>/<collection> and the citation\n",
     "[[<box>-<collection>]] (with :TOKEN). A frontmatter is never rewritten: a line of one that\n",
@@ -145,8 +146,10 @@ struct Plan {
     to: Address,
     /// The readme of the destination box, when the box is new.
     box_made: Option<String>,
-    /// The readme of the source box, when nothing else is left in it.
+    /// The generated readme stub of the source box, when nothing else is left in it.
     box_removed: Option<String>,
+    /// The readme kept because it does not match a generated stub.
+    box_kept: Option<String>,
     /// The state folder, from and to, when the source has one.
     state: Option<(String, String)>,
     edits: Vec<Edit>,
@@ -177,6 +180,18 @@ fn box_readme(box_key: &str) -> String {
     format!("---\nkind: box\ntitle: {title}\n---\n\n# {title}\n")
 }
 
+/// A readme is disposable only if it matches a plain generated box, with no prose
+/// or additional frontmatter. Preserve unreadable files and symlinks.
+fn is_generated_box_readme(path: &Path, box_key: &str) -> bool {
+    let move_stub = box_readme(box_key);
+    let default_stub = crate::librarian::lifecycle::relayout::box_readme(box_key, None);
+    std::fs::symlink_metadata(path).is_ok_and(|metadata| {
+        metadata.is_file()
+            && (metadata.len() == move_stub.len() as u64
+                || metadata.len() == default_stub.len() as u64)
+    }) && std::fs::read_to_string(path).is_ok_and(|text| text == move_stub || text == default_stub)
+}
+
 /// Read the call and the checkout into a plan, or the one-line reason it cannot be one.
 fn plan(root: &Path, from_arg: &str, to_arg: &str) -> Result<Plan, String> {
     let from = resolve(root, from_arg).map_err(|e| format!("{from_arg}: {e}"))?;
@@ -205,20 +220,26 @@ fn plan(root: &Path, from_arg: &str, to_arg: &str) -> Result<Plan, String> {
     let readme = |b: &Address| format!("{}/readme.md", box_dir(b));
     let same_box = from.box_key == to.box_key;
     let box_made = (!same_box && !root.join(readme(&to)).is_file()).then(|| readme(&to));
-    let box_removed = (!same_box && root.join(readme(&from)).is_file() && {
-        let left: Vec<String> = std::fs::read_dir(root.join(box_dir(&from)))
-            .map(|d| {
-                d.flatten()
-                    .filter_map(|e| e.file_name().to_str().map(str::to_string))
-                    .filter(|n| {
-                        n != "readme.md" && n != "__pycache__" && n != from.collection.as_str()
-                    })
-                    .collect()
+    let source_readme = readme(&from);
+    let source_path = root.join(&source_readme);
+    let source_is_empty_after_move = !same_box
+        && source_path.is_file()
+        && std::fs::read_dir(root.join(box_dir(&from))).is_ok_and(|mut entries| {
+            entries.all(|entry| {
+                entry.is_ok_and(|entry| {
+                    let name = entry.file_name();
+                    name == "readme.md" || name == "__pycache__" || name == from.collection.as_str()
+                })
             })
-            .unwrap_or_default();
-        left.is_empty()
-    })
-    .then(|| readme(&from));
+        });
+    let (mut box_removed, mut box_kept) = (None, None);
+    if source_is_empty_after_move {
+        if is_generated_box_readme(&source_path, from.box_key.as_str()) {
+            box_removed = Some(source_readme);
+        } else {
+            box_kept = Some(source_readme);
+        }
+    }
     let state_from = format!("{STATE_DIR}/{}/{}", from.box_key, from.collection);
     let state_to = format!("{STATE_DIR}/{}/{}", to.box_key, to.collection);
     let state = root
@@ -289,6 +310,7 @@ fn plan(root: &Path, from_arg: &str, to_arg: &str) -> Result<Plan, String> {
         to,
         box_made,
         box_removed,
+        box_kept,
         state,
         edits,
         by_hand,
@@ -447,6 +469,7 @@ fn render(
             "state": plan.state.as_ref().map(|(f, t)| json!({"from": f, "to": t})),
             "box_made": plan.box_made,
             "box_removed": plan.box_removed,
+            "box_kept": plan.box_kept,
             "rewrites": plan.edits.iter().map(|e| json!({"path": e.rel, "citations": e.count})).collect::<Vec<_>>(),
             "by_hand": plan.by_hand.iter().map(|(p, r)| json!({"path": p, "reason": r})).collect::<Vec<_>>(),
             "summary": summary,
@@ -467,9 +490,10 @@ fn render(
         out.push_str(&format!("box {readme}: made\n"));
     }
     if let Some(readme) = &plan.box_removed {
-        out.push_str(&format!(
-            "box {readme}: removed, the box holds nothing else\n"
-        ));
+        out.push_str(&format!("box {readme}: generated stub removed\n"));
+    }
+    if let Some(readme) = &plan.box_kept {
+        out.push_str(&format!("box {readme}: kept\n"));
     }
     for edit in plan.edits.iter().take(SHOWN) {
         out.push_str(&format!(
@@ -751,6 +775,72 @@ mod tests {
         assert!(r.join("docs/boxes/runtime/probes/readme.md").is_file());
         assert!(r.join("docs/boxes/codescout/log/e1.md").is_file());
         assert!(read(r, "docs/boxes/quality/bugs/b1.md").contains("[[codescout-log:R-1]]"));
+    }
+
+    #[tokio::test]
+    async fn moving_the_last_collection_keeps_a_custom_box_readme() {
+        const SOURCE: &str = "docs/boxes/runtime/readme.md";
+        for (label, text) in [
+            (
+                "prose",
+                format!(
+                    "{}\nOnly reviewed incidents go here.\n",
+                    box_readme("runtime")
+                ),
+            ),
+            (
+                "summary",
+                box_readme("runtime").replace(
+                    "title: Runtime\n",
+                    "title: Runtime\nsummary: Keep this guidance.\n",
+                ),
+            ),
+            (
+                "custom title",
+                box_readme("runtime").replace("Runtime", "Incident history"),
+            ),
+        ] {
+            let dir = fixture(false);
+            let r = dir.path();
+            put(r, SOURCE, &text);
+            sh(r, &["add", "--", SOURCE]);
+            sh(r, &["commit", "-qm", "describe the source box"]);
+
+            let dry = run(r, &["runtime/recon", "codescout", "--json"]).await;
+            assert_eq!(dry.code, 0, "{label}: {}", dry.stdout);
+            assert_eq!(read(r, SOURCE), text, "{label}: dry run changed the readme");
+            let preview = run(r, &["runtime/recon", "codescout"]).await;
+            assert_eq!(preview.code, 0, "{label}: {}", preview.stdout);
+            assert!(
+                preview.stdout.contains(&format!("box {SOURCE}: kept")),
+                "{label}: {}",
+                preview.stdout
+            );
+
+            let applied = run(r, &["runtime/recon", "codescout", "--apply", "--json"]).await;
+            assert_eq!(applied.code, 0, "{label}: {}", applied.stdout);
+            assert!(
+                r.join(SOURCE).is_file(),
+                "{label}: source readme was removed"
+            );
+            assert_eq!(read(r, SOURCE), text, "{label}: source readme changed");
+            assert!(
+                r.join("docs/boxes/codescout/recon/e1.md").is_file(),
+                "{label}"
+            );
+            assert!(!r.join("docs/boxes/runtime/recon").exists(), "{label}");
+
+            for out in [&dry, &applied] {
+                let value: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+                assert!(value["box_removed"].is_null(), "{label}: {value}");
+                assert_eq!(value["box_kept"], SOURCE, "{label}: {value}");
+            }
+            let value: serde_json::Value = serde_json::from_str(&applied.stdout).unwrap();
+            assert!(
+                !value["commit"].as_str().unwrap().contains(SOURCE),
+                "{label}: {value}"
+            );
+        }
     }
 
     // mutation: the plan is not idempotent, so a rerun after a stop rewrites again or fails.
