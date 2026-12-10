@@ -157,7 +157,7 @@ main() {
 refuse_not_mine() {
     echo "fmt-mine: REFUSED — these need formatting and are not this session's to write:" >&2
     # The one actionable line comes first: the coverage rows below can run to dozens of lines.
-    printf '  Narrow form for the listed paths, once ownership is settled:\n    rustfmt --edition 2021' >&2
+    printf '  Once ownership is settled, format only the listed paths.\n    rustfmt --edition 2021 --config skip_children=true --' >&2
     printf ' %q' "${REFUSED[@]}" >&2
     printf '\n\n' >&2
     printf '%s\n' "$NOT_MINE_ROWS" >&2

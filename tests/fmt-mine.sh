@@ -199,6 +199,8 @@ has "PEER remedy does not overclaim the peer can perform it" "$OUT" "does not gu
 
 echo "== 5. UNKNOWN is 'cannot tell', never 'nobody owns it' =="
 P=$(newproj); deformed "$P"
+printf '\nmod peer;\n' >> "$P/src/lib.rs"
+printf 'pub fn sibling() -> u32 {\n    2\n}\n' > "$P/src/peer.rs"
 run "$P" "$UNKNOWN_STUB"
 eq "UNKNOWN exits 1" "$RC" "1"
 eq "UNKNOWN left the file unwritten" "$(grep -c 'pub fn f(  )' "$P/src/lib.rs")" "1"
@@ -210,6 +212,16 @@ CMD_LN=$(printf '%s\n' "$OUT" | grep -nF -- "rustfmt --edition 2021" | head -1 |
 ROW_LN=$(printf '%s\n' "$OUT" | grep -nF -- "no record of any session" | head -1 | cut -d: -f1)
 [ -n "$CMD_LN" ] && [ -n "$ROW_LN" ] && [ "$CMD_LN" -lt "$ROW_LN" ] && ORDER=before || ORDER="after (cmd=$CMD_LN row=$ROW_LN)"
 eq "UNKNOWN prints the narrow rustfmt command before the coverage rows" "$ORDER" "before"
+# Follow the exact command from this isolated checkout, with a peer edit made after the refusal.
+# Only lib.rs was named by the scan. A recursive remedy would silently rewrite peer.rs too.
+REMEDY=$(printf '%s\n' "$OUT" | sed -n 's/^    \(rustfmt --edition 2021 .*\)$/\1/p')
+printf 'pub fn sibling(  ) -> u32     {\n    2\n}\n' > "$WORK/peer-before.rs"
+cp "$WORK/peer-before.rs" "$P/src/peer.rs"
+(cd "$P" && bash -c "$REMEDY")
+eq "UNKNOWN printed command exits 0" "$?" "0"
+eq "UNKNOWN printed command formats the named file" "$(grep -c 'pub fn f() -> u32 {' "$P/src/lib.rs")" "1"
+cmp -s "$WORK/peer-before.rs" "$P/src/peer.rs"
+eq "UNKNOWN printed command leaves the unlisted module unchanged" "$?" "0"
 # The real tool exits 1 on an all-UNKNOWN scan. Reading that as a failed scan is a
 # DIFFERENT refusal with a different diagnosis, and it sends the reader to debug a scan
 # that worked. Both refuse and both fail closed, so only the message separates them.
