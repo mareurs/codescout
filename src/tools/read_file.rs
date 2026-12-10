@@ -42,7 +42,7 @@ impl Tool for ReadFile {
                 "path": { "type": "string", "description": "File path relative to project root" },
                 "start_line": { "type": "integer", "description": "First line (1-indexed). Without end_line: a 50-line window." },
                 "end_line": { "type": "integer", "description": "Last line (1-indexed, inclusive). Alone: lines 1..end_line." },
-                "offset": { "type": "integer", "description": "Native-Read-style alias: 1-indexed start line (= start_line). Ignored when start_line/end_line are set." },
+                "offset": { "type": "integer", "description": "Native-Read-style alias for the first line (1-indexed). A 50-line window when used alone." },
                 "limit": { "type": "integer", "description": "Native-Read-style alias: line count from offset (end_line = offset + limit - 1). offset defaults to line 1 if omitted." },
                 "heading": { "type": "string", "description": "Markdown only: return one section by heading (e.g. \"## Auth\")." },
                 "headings": { "type": "array", "items": { "type": "string" }, "description": "Markdown only: return several sections. Mutually exclusive with heading." },
@@ -164,7 +164,7 @@ impl Tool for ReadFile {
         // start_line alone defaults end_line to a 50-line window (read_with_line_range
         // clamps past-EOF cases, so saturating_add is safe).
         let end_line = match (start_line, end_line) {
-            (Some(s), None) => Some(s.saturating_add(49)),
+            (Some(s), None) => Some(default_range_end(s)),
             (_, e) => e,
         };
 
@@ -844,6 +844,11 @@ impl<'a> ValueContinuation<'a> {
     }
 }
 
+/// Inclusive end of the default 50-line window from a 1-indexed start.
+pub(super) fn default_range_end(start: u64) -> u64 {
+    start.saturating_add(49)
+}
+
 /// The line range a read of a buffer ref or of a `json_path`/`toml_key` value asked for, by the
 /// real-file rules: `end_line` beside a `start_line` that reads as absent is refused with the
 /// words `validate_read_nav_params` uses (not answered with the whole text as if it had not been
@@ -862,7 +867,7 @@ fn requested_line_range(start: Option<u64>, end: Option<u64>) -> Result<Option<(
         .into());
     }
     let end = match (start, end) {
-        (Some(s), None) => Some(s.saturating_add(49)),
+        (Some(s), None) => Some(default_range_end(s)),
         (_, e) => e,
     };
     match (start, end) {
@@ -5407,6 +5412,22 @@ line b10
             out.get("headings").is_none(),
             "a line range must not return the heading map"
         );
+    }
+
+    #[tokio::test]
+    async fn read_file_on_markdown_defaults_a_start_or_offset_to_fifty_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let lines: Vec<_> = (1..=60).map(|n| format!("Line {n}")).collect();
+        let ctx = ctx_with_file(dir.path(), "notes.md", &lines.join("\n")).await;
+        let expected = lines[3..53].join("\n");
+        for input in [
+            json!({"path": "notes.md", "start_line": 4}),
+            json!({"path": "notes.md", "offset": 4}),
+        ] {
+            let out = ReadFile.call(input.clone(), &ctx).await.unwrap();
+            assert_eq!(out["format"], "markdown", "{input}: {out}");
+            assert_eq!(out["content"], expected.as_str(), "{input}: {out}");
+        }
     }
 
     #[tokio::test]

@@ -895,7 +895,11 @@ pub(crate) async fn read(input: Value, ctx: &ToolContext) -> Result<Value> {
     let heading = input["heading"].as_str();
     let headings_param = crate::tools::optional_array_param(&input, "headings");
     let start_line = optional_u64_param(&input, "start_line");
-    let end_line = optional_u64_param(&input, "end_line");
+    let end_line = if input.get("end_line").is_none_or(Value::is_null) {
+        start_line.map(crate::tools::read_file::default_range_end)
+    } else {
+        optional_u64_param(&input, "end_line")
+    };
 
     // Mutual exclusivity checks
     if heading.is_some() && headings_param.is_some() {

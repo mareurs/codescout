@@ -267,9 +267,8 @@ pub fn refuse_zero_bound(input: &serde_json::Value, name: &str) -> anyhow::Resul
 ///
 /// That second caller is now gone: Task 7 folded `read_markdown` into `read_file`, so
 /// `ReadFile::call` is the ONLY caller and normalises once, ahead of the markdown dispatch.
-/// That ordering is what puts `start_line`/`end_line` in front of `markdown::read` -- a
-/// function that reads neither alias and requires BOTH bounds, so an un-normalised
-/// `offset`/`limit` reaches it as neither and falls through to the default heading map.
+/// That ordering puts the canonical bounds in front of `markdown::read`. It reads neither
+/// alias, so an un-normalised `offset`/`limit` would fall through to the default heading map.
 /// docs/issues/archive/2026-09-02-read-markdown-silently-ignores-offset-and-limit.md
 pub fn normalize_line_nav_aliases(input: &mut serde_json::Value) {
     let start_key_unset = input

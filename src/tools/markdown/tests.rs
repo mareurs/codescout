@@ -2693,10 +2693,9 @@ async fn read_file_on_markdown_offset_slice_excludes_its_neighbours() {
     //
     // Task 7 folded `read_markdown` into `read_file`, so the surface this guards is now
     // `ReadFile::call` -- which normalises BEFORE dispatching to `markdown::read`. That
-    // ordering is load-bearing: `markdown::read` reads only start_line/end_line and
-    // requires BOTH, so an un-normalised offset/limit reaches it as neither and falls
-    // through to the default heading map. Keep this call on the public tool -- pointing it
-    // at `markdown::read` directly skips the very normalisation the bug was about.
+    // ordering is load-bearing: `markdown::read` reads only the canonical bounds.
+    // Un-normalised offset/limit falls through to the default heading map. Keep this call
+    // on the public tool so the test exercises the normalisation that fixes the bug.
     //
     // NOT redundant with `read_file_on_markdown_honours_offset_and_limit` (read_file.rs),
     // which asserts `content.lines().count() == 3`. A cardinality assertion is monotone
