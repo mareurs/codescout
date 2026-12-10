@@ -4,6 +4,8 @@
 /// `PREFIX-N` id namespace whose counter only the server may advance. Agents use
 /// `doc(action="append_entry")` for an entry and `doc(action="update")` for anything else,
 /// so a heading never gets hand-written past the allocator.
+use std::path::{Component, Path};
+
 use crate::error::RecoverableError;
 
 /// What the caller is about to do. The ledger refusal covers every access, and a refused
@@ -32,43 +34,50 @@ pub fn guard_not_librarian_managed(
         return Ok(());
     }
 
-    // The id the hint tells the caller to type. The file's own frontmatter carries it when it
-    // has one; a ledger routinely carries none, and then the hint must say how to FIND it by
-    // the path the refused call named, because a literal `<id>` reads as the value to type.
-    // `find`'s `rel_path` is repo-relative and matched by substring, so an absolute path would
-    // never match it: the file name does, and is distinctive.
-    // docs/issues/archive/2026-10-26-librarian-guard-refusals-print-a-placeholder-id-and-a-ledger-read-has-no-read-route.md
-    let (id_arg, find_step) = match frontmatter_id(text) {
-        Some(id) => (format!("id=\"{id}\""), String::new()),
-        None => {
-            let key = if path.starts_with('/') {
-                path.rsplit('/').next().unwrap_or(path)
-            } else {
-                path
-            };
-            (
-                "id=\"<id from the find above>\"".to_string(),
-                format!("• Find the id:  doc(action=\"find\", rel_path=\"{key}\")\n"),
-            )
-        }
-    };
-    // A ledger's file is where its state lives, so its refusal routes two different intents:
-    // an entry goes through the allocator; anything else (prose, a typo, a heading) is an
-    // ordinary edit that `body_edits` performs section-scoped. A READ is refused too, and the
-    // write routes do not show the body, so it also gets the read route.
-    let read_step = if access == Access::Read {
-        format!("• Read it:  doc(action=\"get\", {id_arg})\n")
+    // The catalog owns document keys. A ledger's stamped id and its filename can both
+    // differ from the key that doc actions accept.
+    let lookup = Path::new(path);
+    let rel_path = if lookup.is_absolute() || lookup.components().any(|c| c == Component::ParentDir)
+    {
+        let name = lookup.file_name().unwrap_or(lookup.as_os_str());
+        serde_json::json!({"contains": name.to_string_lossy()})
     } else {
-        String::new()
+        let relative = lookup
+            .components()
+            .filter_map(|component| match component {
+                Component::Normal(part) => part.to_str(),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("/");
+        serde_json::json!({"eq": relative})
     };
+    let find = serde_json::json!({
+        "action": "find",
+        "filter": {"rel_path": rel_path},
+        "include_archived": true,
+    });
+    let find_arg = crate::util::text::shell_quote(&find.to_string())
+        .expect("compact JSON escapes line breaks and control characters");
+    let read_step = if access == Access::Read {
+        concat!(
+            "• Read it: ",
+            r#"codescout call doc '{"action":"get","id":"<key>"}'"#,
+            "\n"
+        )
+    } else {
+        ""
+    };
+    let write_steps = concat!(
+        r#"• Add an entry: codescout call doc '{"action":"append_entry","id":"<key>","id_prefix":"<PREFIX>"}'"#,
+        "\n  then write the section with the id it returns.\n",
+        "• Edit prose with a section-scoped update:\n  ",
+        r###"codescout call doc '{"action":"update","id":"<key>","patch":{"body_edits":[{"heading":"## X","action":"edit","old_string":"...","new_string":"..."}]}}'"###,
+    );
     let hint = format!(
-        "This file is a ledger — it owns a PREFIX-N id namespace.\n\
-         {find_step}{read_step}\
-         • Add an entry:  doc(action=\"append_entry\", {id_arg}, id_prefix=\"<PREFIX>\")\n\
-         \x20 then write the section yourself with the id it returns.\n\
-         • Edit anything else (prose, a heading, a typo):\n\
-         \x20 doc(action=\"update\", {id_arg}, patch={{body_edits: [{{heading: \"## X\", \
-         action: \"edit\", old_string: \"...\", new_string: \"...\"}}]}})"
+        "• Find its document key: codescout call doc {find_arg}\n\
+         \x20 Use the matching result's key as <key> below.\n\
+         {read_step}{write_steps}"
     );
     Err(RecoverableError::with_hint(
         format!(
@@ -78,23 +87,6 @@ pub fn guard_not_librarian_managed(
         hint,
     )
     .into())
-}
-
-/// The librarian id the file's frontmatter carries, unquoted, or `None` when it carries none
-/// (a ledger routinely has no `id:`). Hand-parsed for the reason
-/// [`declared_entry_prefixes`] gives. The first `id:` line decides, as it always has.
-fn frontmatter_id(text: &str) -> Option<&str> {
-    let rest = text.strip_prefix("---\n")?;
-    for line in rest.lines() {
-        if line == "---" {
-            break;
-        }
-        if let Some(val) = line.strip_prefix("id:") {
-            let val = val.trim();
-            return is_librarian_id(val).then(|| strip_matching_quotes(val));
-        }
-    }
-    None
 }
 
 /// The id namespaces a file's frontmatter declares via `entry_prefix`, or empty
@@ -111,7 +103,6 @@ fn frontmatter_id(text: &str) -> Option<&str> {
 /// import from `src/librarian/`, so it cannot call `crate::markdown::frontmatter`. The librarian
 /// is compiled into every build, `--no-default-features` included; the split is a layering choice
 /// that no lane enforces.
-/// That is also why [`frontmatter_id`] hand-parses `id:`.
 ///
 /// Accepts all three YAML forms the allocator honours
 /// (`raw_declared_prefixes` in `src/librarian/text/entry_section.rs`) — scalar, inline flow, and block
@@ -189,27 +180,8 @@ pub(crate) fn is_citable_entry_prefix(p: &str) -> bool {
     !p.is_empty() && p.len() <= 3 && p.bytes().all(|b| b.is_ascii_uppercase())
 }
 
-/// `true` for a librarian id — exactly 16 lowercase hex characters — accepting
-/// whatever quoting the frontmatter happened to be serialised with.
-///
-/// Quoting is not a property of the artifact. The same id round-trips as
-/// `id: abc…` or `id: 'abc…'` depending only on which writer last emitted the
-/// file, so testing the raw token's length made *protection* depend on that
-/// accident: a quoted id is 18 characters, failed the length test, and the file
-/// read as unmanaged. Measured 2026-08-16, `docs/trackers/` alone had 12 files
-/// guarded and 15 unguarded on that basis — including the active work queue.
-/// BL-33 / `docs/issues/archive/2026-08-16-librarian-guard-misses-quoted-frontmatter-ids.md`.
-///
-/// It validates *shape*, never *value*, and it does not decide the guard: a stamped `id:` is
-/// read only to name the file in a ledger's refusal hint.
-pub(crate) fn is_librarian_id(val: &str) -> bool {
-    let val = strip_matching_quotes(val);
-    val.len() == 16 && val.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
 /// Strip one layer of matching `'` or `"`. An unbalanced or mismatched pair is
-/// left alone, so a malformed value fails the hex test rather than being coerced
-/// through it.
+/// left alone, so a malformed prefix is rejected.
 fn strip_matching_quotes(val: &str) -> &str {
     for q in ['\'', '"'] {
         if let Some(inner) = val.strip_circumfix(q, q) {
@@ -253,11 +225,6 @@ mod tests {
     #[test]
     fn a_document_with_a_hex_id_and_no_entry_prefix_is_writable() {
         let text = "---\nid: '23421bbc5b226368'\nkind: doc\nstatus: draft\n---\n\n## A\n\nprose\n";
-        assert_eq!(
-            frontmatter_id(text),
-            Some("23421bbc5b226368"),
-            "precondition"
-        );
         assert!(declared_entry_prefixes(text).is_empty(), "precondition");
         for access in ALL_ACCESS {
             guard_not_librarian_managed("docs/g.md", text, access)
@@ -294,48 +261,6 @@ mod tests {
                 msg.contains("do not read or edit it directly"),
                 "{access:?}: {msg}"
             );
-        }
-    }
-
-    /// Proposition: `frontmatter_id` reads the id whatever YAML quoting wrote it, and a
-    /// refusal names that id. Fails if the quote-stripping is dropped.
-    #[test]
-    fn an_id_is_read_whatever_yaml_quoting_it_was_serialised_with() {
-        for (label, line) in [
-            ("bare", "id: 9a892c2a5976e296"),
-            ("single-quoted", "id: '9a892c2a5976e296'"),
-            ("double-quoted", "id: \"9a892c2a5976e296\""),
-            ("extra spacing", "id:   9a892c2a5976e296"),
-            ("no space", "id:9a892c2a5976e296"),
-        ] {
-            let text = format!("---\n{line}\nkind: tracker\n---\n\n# Body\n");
-            assert_eq!(frontmatter_id(&text), Some("9a892c2a5976e296"), "{label}");
-        }
-    }
-
-    /// Proposition: accepting quotes does not loosen the id rule, and a file with no
-    /// frontmatter has no id.
-    #[test]
-    fn a_malformed_id_or_no_frontmatter_has_no_id() {
-        for (label, text) in [
-            ("no frontmatter", "# Just a heading\n".to_string()),
-            ("too short", "---\nid: 'abc123'\n---\n".to_string()),
-            (
-                "uppercase",
-                "---\nid: '9A892C2A5976E296'\n---\n".to_string(),
-            ),
-            ("non-hex", "---\nid: 'zzzzzzzzzzzzzzzz'\n---\n".to_string()),
-            (
-                "mismatched quotes",
-                "---\nid: '9a892c2a5976e296\"\n---\n".to_string(),
-            ),
-            (
-                "unterminated",
-                "---\nid: '9a892c2a5976e296\n---\n".to_string(),
-            ),
-            ("empty quotes", "---\nid: ''\n---\n".to_string()),
-        ] {
-            assert_eq!(frontmatter_id(&text), None, "{label}");
         }
     }
 
@@ -443,14 +368,14 @@ mod tests {
         assert!(hint.contains("body_edits"), "the prose route: {hint}");
     }
 
-    /// A refused READ of a ledger is told how to read: `doc(action="get")` shows its body.
+    /// A refused read gets the command for reading the ledger by its document key.
     /// `docs/issues/archive/2026-10-26-librarian-guard-refusals-print-a-placeholder-id-and-a-ledger-read-has-no-read-route.md`
     #[test]
     fn a_ledger_read_refusal_names_the_read_route() {
         let text = "---\nkind: template\nentry_prefix: F\n---\n\n## Prose\n";
         let (_, hint) = refusal("docs/templates/session-log.md", text, Access::Read);
         assert!(
-            hint.contains("doc(action=\"get\""),
+            hint.contains(r#"codescout call doc '{"action":"get","id":"<key>"}'"#),
             "a refused read must be told how to read: {hint}"
         );
     }
@@ -460,47 +385,43 @@ mod tests {
     fn a_ledger_write_refusal_does_not_grow_a_read_route() {
         let text = "---\nkind: template\nentry_prefix: F\n---\n\n## Prose\n";
         let (_, hint) = refusal("docs/templates/session-log.md", text, Access::Write);
-        assert!(!hint.contains("doc(action=\"get\""), "got: {hint}");
+        assert!(
+            !hint.contains(r#"codescout call doc '{"action":"get","id":"<key>"}'"#),
+            "got: {hint}"
+        );
     }
 
-    /// The hint printed the literal `id="<id>"` although the file's own frontmatter carries the
-    /// id. When the guard can read it, it must name it.
+    /// A stamped id does not address the ledger in doc commands.
     #[test]
-    fn a_ledger_refusal_names_the_files_own_id_not_a_placeholder() {
+    fn a_ledger_refusal_looks_up_the_key_even_when_the_file_has_a_stamped_id() {
         let text = "---\nid: 'abc513d3ee0f0b50'\nkind: bug\nentry_prefix: B\n---\n\n## Summary\n";
         let (_, hint) = refusal("docs/issues/b.md", text, Access::Write);
-        assert!(hint.contains("id=\"abc513d3ee0f0b50\""), "got: {hint}");
-        assert!(
-            !hint.contains("<id>"),
-            "no placeholder when the id is known: {hint}"
-        );
+        assert!(hint.contains("codescout call doc"), "{hint}");
+        assert!(hint.contains(r#""eq":"docs/issues/b.md""#), "{hint}");
+        assert!(hint.contains(r#""id":"<key>""#), "{hint}");
+        assert!(!hint.contains("abc513d3ee0f0b50"), "{hint}");
     }
 
-    /// A ledger may carry no `id:`. The guard cannot name an id it does not have, so it must
-    /// say how to find it, by the path the refused call named, and must not leave the bare
-    /// `<id>` placeholder as if it were the value to type.
+    /// A key lookup uses the repo-relative path and includes archived ledgers.
     #[test]
-    fn a_refusal_with_no_id_in_the_file_says_how_to_find_it() {
+    fn a_refusal_with_no_id_looks_up_the_key_by_relative_path() {
         let text = "---\nkind: template\nentry_prefix: F\n---\n\n## Prose\n";
-        let (_, hint) = refusal("docs/templates/session-log.md", text, Access::Write);
+        let (_, hint) = refusal("./docs/templates//session-log.md", text, Access::Write);
         assert!(
-            hint.contains("doc(action=\"find\", rel_path=\"docs/templates/session-log.md\")"),
+            hint.contains(r#""rel_path":{"eq":"docs/templates/session-log.md"}"#),
             "must name the lookup by the path the call used: {hint}"
         );
-        assert!(
-            !hint.contains("id=\"<id>\""),
-            "the bare placeholder reads as a value to type: {hint}"
-        );
+        assert!(hint.contains(r#""include_archived":true"#), "{hint}");
     }
 
-    /// `find`'s `rel_path` is repo-relative and matched by substring, so an ABSOLUTE path the
-    /// caller typed would never match it. The lookup must use the file name then.
+    /// An absolute path cannot match a repo-relative path. Look up by basename and let the
+    /// reader pick the matching path.
     #[test]
     fn the_find_lookup_for_an_absolute_path_uses_the_file_name() {
         let text = "---\nkind: template\nentry_prefix: F\n---\n";
         let (_, hint) = refusal("/repo/docs/templates/session-log.md", text, Access::Read);
         assert!(
-            hint.contains("rel_path=\"session-log.md\""),
+            hint.contains(r#""rel_path":{"contains":"session-log.md"}"#),
             "an absolute path cannot match a repo-relative rel_path: {hint}"
         );
     }

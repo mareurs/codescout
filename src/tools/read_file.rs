@@ -5473,7 +5473,11 @@ line b10
             .call(json!({"path": "docs/trackers/x.md"}), &ctx)
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("doc(action=\"get\""), "{err}");
+        assert!(
+            err.to_string()
+                .contains(r#"codescout call doc '{"action":"get""#),
+            "{err}"
+        );
     }
 
     // F1: `force=true` used to route around the markdown dispatch above — and with it,
@@ -5499,7 +5503,11 @@ line b10
             )
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("doc(action=\"get\""), "{err}");
+        assert!(
+            err.to_string()
+                .contains(r#"codescout call doc '{"action":"get""#),
+            "{err}"
+        );
     }
 
     // F2: `is_markdown_target` lowercases before comparing the extension, but
