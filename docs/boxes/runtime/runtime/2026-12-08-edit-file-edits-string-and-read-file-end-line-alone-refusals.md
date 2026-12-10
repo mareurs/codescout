@@ -18,3 +18,7 @@ Measured 2026-12-08 with sqlite3 -readonly on .codescout/usage.db (this project 
 **read_file** (fix e5ca4843d): 10888 calls after day 0, 0 refusals "end_line provided without start_line". Target met. One refusal of another shape: 2026-11-28 15:29:04, build 93b7b316b (contains e5ca4843d), input {"path": ".../task-2-report.md", "offset": 1}, message "both start_line and end_line are required". That is a markdown path with offset and no limit or end_line.
 
 What this cannot see: a model that now succeeds leaves no row, so a low count does not prove the fix was needed.
+
+## Now
+
+The Markdown offset-only refusal is fixed in `e0b43e4ef` (patch-id `1c5745b286f198369d5526856b196e44dc1c30b7`). `offset` and `start_line` now select the same 50-line default window when the end is omitted. The regression test and a live MCP probe each verified lines 4 through 53 for both forms. See [[2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line]] for the reproduction. The December 8 measurements describe the pre-fix window.
