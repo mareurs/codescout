@@ -26,3 +26,11 @@ Librarian-managed refusals cost 200 rows: `edit_file` 90 (40 sessions) and `read
 **Detail:** [[managed-artifact-refusals-lead-with-what-is-allowed-and-end-in-shell-reads]]
 
 **Index row:** | FR-8 | 2026-11-11 | med | wrong-guidance | edit_file, read_file | open | **Managed-artifact refusals lead with what is allowed and end in shell reads** — 200 rows |
+
+## Now
+
+Verified on 2026-12-10. The refusal for `docs/trackers/operator-rules.md` still proposed the former 16-hex ID even though `doc get` now requires a document key. I reproduced the refusal, the rejection of the old ID and the successful read with the key returned by `find`. See [[2026-12-10-managed-ledger-refusal-suggests-legacy-ids-rejected-by-doc]].
+
+The refusal now gives a quoted `codescout call doc` path query and uses the returned key in the applicable commands. A smoke test followed the emitted `find` and `get` for an archived ledger in a path containing an apostrophe via both Markdown and raw reads. The emitted allocation and prose edit commands worked on a temporary active ledger.
+
+Commit `d6100d5fa8bfe7061564852906a12b0ad6ee3a63`, stable patch-id `e9b4ea851409d8e084d66fb02e3bd70a89fc4bde`. `./scripts/gate.sh --check` passed. This is a local verification of the recovery route.
