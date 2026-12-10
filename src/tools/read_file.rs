@@ -1543,24 +1543,23 @@ fn read_with_line_range(
 /// pins that half.
 ///
 /// Pure, so the wording is testable without a ToolContext or a >10 KB fixture on disk.
-fn outline_hint(file_id: &str, is_source: bool, forced: bool) -> String {
+fn outline_hint(file_id: &str, total_lines: usize, is_source: bool, forced: bool) -> String {
     let mut hint = if is_source {
         format!(
             "Outline only — no file content included. For source, prefer \
              symbols(path) then symbols(name='...', include_body=true). To read \
-             lines: read_file(path=\"{file_id}\", start_line=N, end_line=M)."
+             lines: read_file(path=\"{file_id}\", start_line=1, end_line={total_lines})."
         )
     } else {
         format!(
             "Outline only — no file content included. Read ranges from the buffer: \
-             read_file(path=\"{file_id}\", start_line=N, end_line=M)."
+             read_file(path=\"{file_id}\", start_line=1, end_line={total_lines})."
         )
     };
     if forced {
         hint.push_str(
             " force=true had no effect on this read: it selects a markdown file's \
-             raw line range, not the size budget, so the file was still \
-             summarised. Pass start_line/end_line to read a range inline.",
+             raw line range, not the size budget, so the file was still summarised.",
         );
     }
     hint
@@ -1656,7 +1655,7 @@ fn read_full_file(
                 shown: 0,
                 total: summarised_lines,
                 hint: {
-                    let mut hint = outline_hint(&file_id, is_source, force);
+                    let mut hint = outline_hint(&file_id, summarised_lines, is_source, force);
                     // Where each cut array's middle can be read, as a ready-to-run call.
                     for note in cut_notes {
                         hint.push(' ');
@@ -3102,14 +3101,14 @@ mod tests {
     /// `docs/issues/archive/2026-08-15-read-file-force-ignored-on-full-reads.md`.
     #[test]
     fn outline_hint_says_force_did_not_apply_when_forced() {
-        let hint = super::outline_hint("@file_abc", true, true);
+        let hint = super::outline_hint("@file_abc", 150, false, true);
         assert!(
             hint.contains("force=true"),
             "a discarded force=true must be named in the hint; got: {hint}"
         );
         assert!(
-            hint.contains("start_line"),
-            "naming the drop is only half — the hint must say what DOES work; got: {hint}"
+            hint.contains(r#"read_file(path="@file_abc", start_line=1, end_line=150)"#),
+            "the hint must give an executable first request; got: {hint}"
         );
     }
 
@@ -3119,7 +3118,7 @@ mod tests {
     #[test]
     fn outline_hint_stays_silent_about_force_when_not_forced() {
         for is_source in [true, false] {
-            let hint = super::outline_hint("@file_abc", is_source, false);
+            let hint = super::outline_hint("@file_abc", 200, is_source, false);
             assert!(
                 !hint.contains("force"),
                 "unforced read mentions force (is_source={is_source}); got: {hint}"
@@ -3373,8 +3372,8 @@ mod tests {
     /// CONTROL AT THE EDGE of the contract: a file whose summary USED TO FIT must come back
     /// exactly as it did before any bound existed. The golden is what `fac7abce` (before
     /// `bound_summary`) returned for this fixture, captured by running that commit's code, with
-    /// the buffer handle replaced by `@file_X`: a 17,200 B source file whose summary is 8,938 B
-    /// and whose whole envelope is 9,224 B, under the 10,003 B inline limit. A bound sized for
+    /// the buffer handle replaced by `@file_X` and the range hint updated to the concrete bounds.
+    /// The 17,200 B source file has an 8,938 B summary that fits the 10,003 B inline limit. A bound sized for
     /// the worst case (6,000 B) cut it and added `<key>_truncated`, `total_<key>`,
     /// `<key>_omitted`, a note in the hint and a gap line: a contract change for ordinary files.
     #[tokio::test]
@@ -4123,20 +4122,23 @@ mod tests {
             "{gap}"
         );
         let hint = value["overflow"]["hint"].as_str().unwrap();
-        assert!(
-            numeric_routes(hint).is_empty(),
-            "a made-up line range in: {hint}"
+        let routes = numeric_routes(hint);
+        assert_eq!(
+            routes.as_slice(),
+            &[(1, 20)],
+            "the whole-file range must be the only concrete route: {hint}"
         );
         assert!(
             hint.contains("keys:") && hint.contains("entries omitted"),
             "{hint}"
         );
 
-        // Follow the route the hint DOES name: read the file in ranges from its handle.
+        // Follow the whole-file route to get the first page from the handle.
         let file_id = value["file_id"].as_str().unwrap();
+        let (start, end) = routes[0];
         let followed = ReadFile
             .call(
-                json!({ "path": file_id, "start_line": 1, "end_line": 2 }),
+                json!({ "path": file_id, "start_line": start, "end_line": end }),
                 &ctx,
             )
             .await
@@ -4164,8 +4166,11 @@ mod tests {
         let after = value["keys_omitted"]["after"].as_u64().unwrap() as usize;
         let hint = value["overflow"]["hint"].as_str().unwrap();
         let routes = numeric_routes(hint);
-        assert_eq!(routes.len(), 1, "{hint}");
-        let (start, end) = routes[0];
+        let [whole_file, gap] = routes.as_slice() else {
+            panic!("expected the whole-file route and the gap route: {hint}");
+        };
+        assert_eq!(*whole_file, (1, 20), "{hint}");
+        let (start, end) = *gap;
         assert!(
             start <= end,
             "an impossible range was offered: {start}-{end}"

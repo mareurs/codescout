@@ -1008,6 +1008,6 @@
   "overflow": {
     "shown": 0,
     "total": 200,
-    "hint": "Outline only — no file content included. For source, prefer symbols(path) then symbols(name='...', include_body=true). To read lines: read_file(path=\"@file_X\", start_line=N, end_line=M)."
+    "hint": "Outline only — no file content included. For source, prefer symbols(path) then symbols(name='...', include_body=true). To read lines: read_file(path=\"@file_X\", start_line=1, end_line=200)."
   }
 }
