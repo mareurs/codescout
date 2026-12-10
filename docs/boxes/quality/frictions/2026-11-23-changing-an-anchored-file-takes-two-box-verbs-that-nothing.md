@@ -38,3 +38,11 @@ Still open: `reaffirm --anchor` clears the flag with no `## Amendments` paragrap
 ## Evidence (auto)
 
 - row 424593 · call:box adr/edit · - · 2026-11-23 08:58:14.022 · exit code 2: in entry `<project>/docs/boxes/knowledge/adr/2026-11-23-the-gate-may-run-at-one-constant-path-in-nested-namespaces.md` of box `adr` (line 1 of its body is line 1
+
+## Now
+
+Replayed on 2026-12-10 in a temporary Git repository. The next-step line from the partial fix sent `--anchor <file>` after one target changed. Following it removed the other stored anchor, because `--anchor` replaces the whole list. See [[2026-12-10-box-decisions-suggests-replacing-all-anchors-to-refresh-one]].
+
+The changed-anchor hint and the inherited ADR guide now send plain `reaffirm <entry>` after the anchor change is committed. In the rebuilt CLI the advertised call preserved both targets, and a later change to the second target was detected. The full gate passed. Commit `d1709f159f49b9f211934c0532c668d9e99c8271`, stable patch-id `aa85ec7a6147fa62db984a35884f2e3ce9e5bcc9`.
+
+The amendment and append workflow from the original report is a separate issue. The guidance fix was verified locally.
