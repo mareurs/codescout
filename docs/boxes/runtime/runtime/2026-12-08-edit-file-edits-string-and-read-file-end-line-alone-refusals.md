@@ -21,4 +21,8 @@ What this cannot see: a model that now succeeds leaves no row, so a low count do
 
 ## Now
 
-The Markdown offset-only refusal is fixed in `e0b43e4ef` (patch-id `1c5745b286f198369d5526856b196e44dc1c30b7`). `offset` and `start_line` now select the same 50-line default window when the end is omitted. The regression test and a live MCP probe each verified lines 4 through 53 for both forms. See [[2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line]] for the reproduction. The December 8 measurements describe the pre-fix window.
+The Markdown offset-only refusal is fixed in `e0b43e4ef` (patch-id `1c5745b286f198369d5526856b196e44dc1c30b7`). `offset` and `start_line` now select the same 50-line default window when the end is omitted. The regression test and a live MCP probe each verified lines 4 through 53 for both forms. See [[2026-12-10-read-file-refuses-a-markdown-range-with-only-its-start-line]] for the reproduction.
+
+On December 10, a read-only SQLite query selected this checkout's `tool_calls` rows where `tool_name = 'edit_file'` and `error_msg LIKE 'edits could not be read as an array of edit objects%'` from 2026-11-28 10:45:00 through 2026-12-10 00:00:00 UTC, end exclusive. It returned the six refusals already seen by December 8. Replaying separator repair, literal line-feed escaping, and a duplicate-key check on the extracted `edits` strings yielded three complete text batches and three still-invalid JSON strings. This replay measures parsing.
+
+Fix `5cd889eaa` (patch-id `3c71c4979f354e3bde65ed3d0ed9151eb53aaef5`) handles the three multiline shapes. See [[2026-11-28-edit-file-edits-arrives-as-a-string-whose-first-key-lost-its]] for the fix and verification.

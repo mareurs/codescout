@@ -20,3 +20,9 @@ tool: edit_file
 **Repro:** `edit_file` with `edits` sent as a string `[{"new_string">text", "old_string": "x"}]`. Each hit costs one retry. The hint tells the agent to send an array, but the agent already did: the damage is inside the string.
 
 **Evidence:** `sqlite3 .codescout/usage.db "SELECT substr(json_extract(input_json,'$.edits'),1,16), count(*) FROM tool_calls WHERE tool_name='edit_file' AND error_msg LIKE 'edits could not be read%' GROUP BY 1"`. A repair with one correct reading fits the ADR "A tool repairs an input with one correct reading, runs it, and notes the correction": turn the first `">` after `new_string` or `old_string` into `": "`, accept only a result that parses to an array of edit objects, say so in one line. Not done. Where the damage starts (the client's parameter encoding, not codescout) is not verified.
+
+## Now
+
+The separator repair from `9f912bdd9` now also preserves literal line feeds in complete `old_string`/`new_string` replacements. The success response reports the repair. The multiline parser requires an array of objects with both string fields and rejects duplicate or unknown keys.
+
+Replaying the input shapes from [[2026-12-08-edit-file-edits-string-and-read-file-end-line-alone-refusals]] yielded three recoverable batches and three still-invalid strings. The MCP probe verified the exact output text and that a duplicate-key batch wrote nothing. `scripts/gate.sh --check` passed. Fix `5cd889eaa` (patch-id `3c71c4979f354e3bde65ed3d0ed9151eb53aaef5`).
