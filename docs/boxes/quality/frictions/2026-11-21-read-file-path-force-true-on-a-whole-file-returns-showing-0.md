@@ -35,3 +35,11 @@ So a 150-line plan cost 4 calls, and the first one returned no content.
 **Wanted, one of:** (a) `force=true` with no range on a file under some size (a plan, a brief, a diff of a few hundred lines) returns the first page of content with the `Next:` line, in place of an outline; (b) the redirect of the native `Read` gate shows the range form for a file it can measure (`read_file(path, start_line=1, end_line=…)`), so the first call already reads.
 
 **Not measured:** how many of the 26 are markdown and how many are `.diff` files; one miner reports diffs of 238 to 675 lines with an outline and a 173-line diff with content (F-02, its estimate).
+
+## Now
+
+Verified on 2026-12-10 against the same 150-line Markdown plan from the report. The installed binary still advertised `start_line=N, end_line=M`. The build from this checkout advertises `read_file(path="@file_…", start_line=1, end_line=150)` while preserving the outline, the buffer handle and the `force=true` explanation.
+
+Following that call and each emitted `Next` over MCP returned lines 1–47, 48–86, 87–140 and 141–150. Their contents matched the original in order. A one-line overflow advertised `start_line=1, end_line=1`. The regression tests cover source outlines and distinguish the whole-file route from TOML omitted-key ranges.
+
+The fix is commit `259ae9be0206f7d2f27fb228077b0d39bde5a464` with stable patch-id `3b861a8c4adf1d1365f77a3f359b43e53f4fc8db`. `./scripts/gate.sh --check` passed. This is a local replay of the hint and pagination. Post-release frequency has yet to be measured.
