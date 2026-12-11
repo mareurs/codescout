@@ -943,6 +943,28 @@ mod tests {
         }
     }
 
+    /// The help of `box` spells the repository's template folder as a literal in a doc comment.
+    /// This test ties that literal to `TEMPLATES_DIR`, so a change of the folder fails here.
+    // mutation: change a character of the literal `.codescout/box/templates/<name>/` in the `Box` doc comment.
+    #[test]
+    fn the_box_help_names_the_template_folder() {
+        use clap::CommandFactory;
+        let mut cmd = super::Cli::command();
+        let help = cmd
+            .find_subcommand_mut("box")
+            .expect("box is a subcommand")
+            .render_long_help()
+            .to_string();
+        let folder = format!(
+            "{}/<name>/",
+            codescout::cli::boxes::templates::TEMPLATES_DIR
+        );
+        assert!(
+            help.contains(&folder),
+            "codescout box --help does not name {folder}:\n{help}"
+        );
+    }
+
     /// `doctor` only reads, so neither its own help nor the command list offers a repair:
     /// `--fix` and `--confirm` are no flags and the text says nothing of repairing.
     // mutation: restore the old `Doctor` doc comment ("--fix=<repair>", "--confirm").

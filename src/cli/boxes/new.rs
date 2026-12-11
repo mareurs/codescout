@@ -1586,6 +1586,27 @@ mod tests {
         assert!(NEW_USAGE.contains("--project <dir> goes before the template name"));
     }
 
+    /// The usage and the remedy spell the template folder as a literal. This test ties each
+    /// literal to [`TEMPLATES_DIR`], so a change of the folder fails here and not in an agent's turn.
+    // mutation: change a character of the literal `.codescout/box/templates` in `NEW_USAGE`.
+    #[test]
+    fn the_texts_that_name_the_template_folder_name_templates_dir() {
+        assert!(
+            NEW_USAGE.contains(&format!(
+                "a folder {TEMPLATES_DIR}/<name>/ of the repository"
+            )),
+            "NEW_USAGE does not name {TEMPLATES_DIR}/<name>/"
+        );
+        assert!(
+            NEW_USAGE.contains(&format!("needs {TEMPLATES_DIR} under exclude")),
+            "NEW_USAGE does not name {TEMPLATES_DIR} in its singleton line"
+        );
+        assert!(
+            KEY_SPACE_HINT.contains(&format!("list {TEMPLATES_DIR} under exclude")),
+            "KEY_SPACE_HINT does not name {TEMPLATES_DIR}"
+        );
+    }
+
     #[test]
     fn project_with_an_equals_sign_in_the_arguments_says_where_it_goes_too() {
         for bad in [

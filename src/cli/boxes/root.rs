@@ -538,6 +538,64 @@ mod tests {
         }
     }
 
+    /// Only `OLD_STATE_DIR` and `OLD_FOLDERS` may name an old folder of the box system. A later
+    /// change that read `.codescout/scripts`, `.codescout/templates` or `.codescout/state` again
+    /// would add a second reader of a place that no longer holds anything.
+    ///
+    /// The scan reads every `.rs` file of `src/`, cuts each at its first `#[cfg(test)]`, and skips
+    /// `tests.rs` files and comment lines. It expects the three constants in this file and no
+    /// other hit. The count of three in this file is the witness: a needle that matches nothing
+    /// would pass the second check alone.
+    // mutation: write `".codescout/state"` into a string of another module outside its test code.
+    #[test]
+    fn only_the_old_folder_constants_name_an_old_folder() {
+        fn rs_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    rs_files(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs")
+                    && path.file_name().is_some_and(|n| n != "tests.rs")
+                {
+                    out.push(path);
+                }
+            }
+        }
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let own = src.join("cli/boxes/root.rs");
+        let mut files = Vec::new();
+        rs_files(&src, &mut files);
+        assert!(
+            files.len() >= 50,
+            "the scan found only {} files",
+            files.len()
+        );
+        let (mut in_own, mut elsewhere) = (0, Vec::new());
+        for file in &files {
+            let text = std::fs::read_to_string(file).unwrap();
+            let production = text.split("#[cfg(test)]").next().unwrap();
+            for (n, line) in production.lines().enumerate() {
+                if line.trim_start().starts_with("//") {
+                    continue;
+                }
+                for (old, _, _) in OLD_FOLDERS {
+                    if line.contains(old) {
+                        if *file == own {
+                            in_own += 1;
+                        } else {
+                            elsewhere.push(format!("{}:{}", file.display(), n + 1));
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(in_own, 3, "root.rs must hold the three constants once each");
+        assert!(
+            elsewhere.is_empty(),
+            "an old folder of the box system is named outside `OLD_FOLDERS`: {elsewhere:?}"
+        );
+    }
+
     #[test]
     fn the_three_old_folders_are_three_findings() {
         let repo = repo_with(&[
