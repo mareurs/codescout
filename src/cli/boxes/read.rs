@@ -20,9 +20,7 @@ use super::topics::{declares_topics, topic_counts};
 use crate::cli::hot_view::{one_line, Outcome};
 use crate::error::RecoverableError;
 use crate::librarian::lifecycle::address::Address;
-use crate::librarian::lifecycle::collection::{
-    load_collection_lenient, CollectionLoadError, LoadedCollection, Unread,
-};
+use crate::librarian::lifecycle::collection::{load_collection_lenient, LoadedCollection, Unread};
 use crate::librarian::lifecycle::entry::{class_of, revisit_due};
 pub(crate) use crate::librarian::lifecycle::listing::{rows, unparsed_only, unread_json, Row};
 use crate::librarian::lifecycle::log::LogEvent;
@@ -1500,7 +1498,7 @@ fn find_over(
     for (key, address) in targets {
         let loaded = match load_collection_lenient(root, &address.to_string()) {
             Ok(loaded) => loaded,
-            Err(CollectionLoadError::NotFound(_) | CollectionLoadError::BadKey(_)) => continue,
+            Err(e) if e.is_missing() => continue,
             Err(e) => {
                 not_searched.push((key, clipped_to(&one_line(&anyhow!(e)), REASON_CLIP)));
                 continue;

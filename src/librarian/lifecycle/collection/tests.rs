@@ -1027,3 +1027,19 @@ fn a_collection_readme_keeps_the_files_contract() {
     let schema = parse_schema(&fm.unwrap()).unwrap();
     assert_eq!(schema.files["case"].required, ["expected.json"], "{text}");
 }
+
+/// A load that fails because the collection is not there is `missing`: no folder answers, or the
+/// target is no key. Every other failure is a collection that exists and cannot be read.
+// mutation: make `is_missing` true for `Unreadable`.
+#[test]
+fn only_a_collection_that_is_not_there_is_missing() {
+    assert!(CollectionLoadError::NotFound("a/b".into()).is_missing());
+    assert!(CollectionLoadError::BadKey("A".into()).is_missing());
+    assert!(!CollectionLoadError::Unreadable("a/b/readme.md: denied".into()).is_missing());
+    assert!(!CollectionLoadError::NotACollectionDir("docs".into()).is_missing());
+    assert!(!CollectionLoadError::Ambiguous {
+        key: "bugs".into(),
+        addresses: Vec::new(),
+    }
+    .is_missing());
+}

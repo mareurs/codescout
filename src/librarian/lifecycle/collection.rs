@@ -115,6 +115,14 @@ pub enum CollectionLoadError {
     OldLayout,
 }
 
+impl CollectionLoadError {
+    /// Whether the failure says that the collection is not there: no folder answers to the target,
+    /// or the target is no key. Any other failure is a collection that exists and cannot be read.
+    pub fn is_missing(&self) -> bool {
+        matches!(self, Self::NotFound(_) | Self::BadKey(_))
+    }
+}
+
 /// The box whose collections are the default: a bare name that it holds goes to it, even when
 /// another box holds the same name. It is the root box, where `codescout box add` files what no
 /// other box takes.

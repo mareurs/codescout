@@ -773,7 +773,7 @@ fn collection_line(
             address,
             problem: None,
         }),
-        Err(CollectionLoadError::NotFound(_) | CollectionLoadError::BadKey(_)) => None,
+        Err(e) if e.is_missing() => None,
         Err(e) => Some(CollectionLine {
             lifecycle: "unknown",
             hot: None,
@@ -938,7 +938,7 @@ fn runtime(root: &Path, today: NaiveDate) -> Runtime {
             },
             Err(ended) => Runtime::Broken(ended.to_string()),
         },
-        Err(CollectionLoadError::NotFound(_) | CollectionLoadError::BadKey(_)) => Runtime::Missing,
+        Err(e) if e.is_missing() => Runtime::Missing,
         Err(e) => Runtime::Broken(hot_view::one_line(&anyhow!(e))),
     }
 }
@@ -946,10 +946,7 @@ fn runtime(root: &Path, today: NaiveDate) -> Runtime {
 /// Whether the root ledger is missing: the view would say `runtime: none`. A ledger that exists but
 /// cannot be loaded is not missing. It reads the collection and does not build the hot view.
 pub(super) fn root_ledger_is_missing(root: &Path) -> bool {
-    matches!(
-        load_collection_lenient(root, ROOT_LEDGER),
-        Err(CollectionLoadError::NotFound(_) | CollectionLoadError::BadKey(_))
-    )
+    load_collection_lenient(root, ROOT_LEDGER).is_err_and(|e| e.is_missing())
 }
 
 /// The `candidates:` line of the root view; `None` when there is no root ledger to read them from.

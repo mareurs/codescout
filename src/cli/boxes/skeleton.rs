@@ -6,7 +6,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use super::new::{
-    commit_commands, is_at_root, make_box, on_one_line, quoted_root, Made, Refusal,
+    commit_commands, is_at_root, make_box, on_one_line, quoted_root, Made, Refusal, KEY_SPACE_HINT,
     ROOT_LEDGER_NAME,
 };
 use super::open::{git, root_ledger_is_missing, ROOT_INDEX};
@@ -183,10 +183,18 @@ where
             // Two calls at once: the other one made it, and the view shows it. What this make wrote
             // before its refusal (the box readme, when it won that one) is this call's to commit.
             Err(refusal) if !root_ledger_is_missing(&root) => made.extend(refusal.wrote),
-            Err(refusal) => lines.push(format!(
-                "skeleton: the root ledger was not made: {}",
-                on_one_line(&refusal.reason)
-            )),
+            Err(refusal) => {
+                let mut line = format!(
+                    "skeleton: the root ledger was not made: {}",
+                    on_one_line(&refusal.reason)
+                );
+                // The remedy that `box new` prints under its refusal.
+                if refusal.key_space_hint {
+                    line.push_str("; ");
+                    line.push_str(KEY_SPACE_HINT);
+                }
+                lines.push(line);
+            }
         }
     }
     if !made.is_empty() {
@@ -435,6 +443,31 @@ mod tests {
             "skeleton: the root ledger was not made: the folder holds a file"
         );
         assert!(root_ledger_is_missing(&cwd));
+    }
+
+    /// A refusal that carries the key-space remedy says it too, as `box new` does: the agent that
+    /// reads only the lines of the view gets the same sentence.
+    // mutation: leave `refusal.key_space_hint` out of the line.
+    #[tokio::test]
+    async fn ensure_says_the_key_space_remedy_when_the_refusal_carries_it() {
+        let t = repo_with_readme("---\ntitle: L\n---\n");
+        let cwd = std::fs::canonicalize(t.repo.path()).unwrap();
+        let lines = ensure_with(&args(None, None, false), &cwd, |_, _| async {
+            Err(Refusal {
+                reason: "the key of .codescout/box/templates/runtime/readme.md is taken".into(),
+                key_space_hint: true,
+                wrote: Vec::new(),
+            })
+        })
+        .await;
+        let line = lines.last().expect("a line");
+        assert_eq!(
+            line,
+            &format!(
+                "skeleton: the root ledger was not made: the key of .codescout/box/templates/runtime/readme.md is taken; {}",
+                super::super::new::KEY_SPACE_HINT
+            )
+        );
     }
 
     /// Two calls at once: the other call made the ledger while this make was refused. No line.

@@ -624,7 +624,7 @@ impl From<&str> for Refusal {
 
 /// The remedy of a key that a template file already holds. The key gate reads the key-space file
 /// from the index and `HEAD`, so the file goes into the same commit as the box.
-const KEY_SPACE_HINT: &str = "list .codescout/box/templates under exclude in .codescout/key-space.toml: a template file is not a document, and commit that file together with the new box";
+pub(super) const KEY_SPACE_HINT: &str = "list .codescout/box/templates under exclude in .codescout/key-space.toml: a template file is not a document, and commit that file together with the new box";
 
 /// Whether `reason` names a file of the repository's template folder: a word of it that STARTS
 /// with `.codescout/box/templates/` (a word ends at a space, a quote, a comma or a bracket), so
