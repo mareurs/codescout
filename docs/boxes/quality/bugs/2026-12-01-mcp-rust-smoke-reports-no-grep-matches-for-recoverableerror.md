@@ -1,14 +1,17 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: MCP Rust smoke reports no grep matches for RecoverableError
+closed: 2026-12-11
 created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 open created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
 - '2026-12-08 edited:severity codescout:7e1e8036-5985-4b9b-8ddd-1812f9cf971c'
+- '2026-12-11 open -> landed codescout:anonymous'
+- '2026-12-11 landed -> fixed codescout:anonymous'
 severity: med
-status_since: 2026-12-01
+status_since: 2026-12-11
 ---
 
 ## Summary
@@ -82,3 +85,22 @@ Re-run `./tests/mcp-smoke-rust.sh`, inspect the exact `mcp call grep` stdout/std
 - `src/server.rs`
 - `src/tools/file.rs`
 - `tests/mcp_smoke_scripts_reference_real_tools.rs`
+
+## Now
+
+Reproduced over MCP stdio on 2026-12-11. The repository-wide `grep` call succeeded, but its buffered preview contained no visible `RecoverableError` source line. Long generated documents were among the hits, so the smoke assertion failed on the preview.
+
+The smoke script now pins `grep` to `src/server.rs` and checks for a numbered source hit. The full replay also caught an independent overview assertion with the same mechanism. It now checks inline declarations in the smaller `src/error.rs` module, and the separate `route_tool_error` name lookup still runs.
+
+All 23 checks passed in 26 steps in a disposable copy using the existing release executable and direct stdio calls via `mcp`. The verification used isolated command aliases and omitted a redundant release rebuild.
+
+The full gate passed in an isolated worktree on committed base `c5f1a9c74`. The separate documentation test passed on current `experiments` after its correction.
+
+## Fix provenance
+
+- **SHA:** `4c52047c32d5272f8b469177f400561298132477` (`experiments`)
+- **patch-id:** `0d8c8663b80d13ef8ac323c1c6fa48bb89718b63`
+
+## Closed
+
+All 23 Rust MCP smoke checks passed against the release executable in a disposable checkout. The full development gate passed in an isolated worktree containing the same smoke patch.
