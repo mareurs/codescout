@@ -1257,12 +1257,12 @@ fn symbol_name_matches_suffix_at_word_boundary() {
     let s = make_sym("call", "impl Tool for SemanticSearch/call");
     assert!(!symbol_name_matches(&s, "ch/call")); // 'r' is not a boundary
 
-    // Rust inherent generic impl: generics break suffix — must NOT match
+    // Rust generic impl: `Type/method` reaches it, the arguments are not part of the name
     let s = make_sym("add", "impl Catalog<T>/add");
-    assert!(!symbol_name_matches(&s, "Catalog/add")); // <T> in between, no clean suffix
+    assert!(symbol_name_matches(&s, "Catalog/add"));
     assert!(symbol_name_matches(&s, "add")); // bare name still works
 
-    // Java generic class: same — must NOT match partial
+    // Java generic class: only `impl` headers drop their arguments — must NOT match
     let s = make_sym("add", "Catalog<T extends Searchable>/add");
     assert!(!symbol_name_matches(&s, "Catalog/add"));
     assert!(symbol_name_matches(&s, "add")); // bare name works
@@ -1322,10 +1322,107 @@ fn symbol_name_matches_qualifier_elided_in_a_middle_segment() {
     let s5 = make_sym("add", "a/b/impl T for C/add");
     assert!(!symbol_name_matches(&s5, "b/C/add"));
 
-    // Generics still break it, exactly as `symbol_name_matches_suffix_at_word_boundary`
-    // already asserts for the un-prefixed form: the candidate ends in '>', not the query.
+    // A generic impl behind a prefix, exactly as the un-prefixed form.
     let s6 = make_sym("add", "tests/impl Catalog<T>/add");
-    assert!(!symbol_name_matches(&s6, "tests/Catalog/add"));
+    assert!(symbol_name_matches(&s6, "tests/Catalog/add"));
+}
+
+#[test]
+fn symbol_name_matches_a_type_method_query_against_a_generic_impl() {
+    let make_sym = |name_path: &str| SymbolInfo {
+        name: name_path.rsplit('/').next().unwrap().to_string(),
+        name_path: name_path.to_string(),
+        kind: crate::symbol_model::SymbolKind::Method,
+        file: std::env::temp_dir().join("test.rs"),
+        start_line: 0,
+        end_line: 10,
+        start_col: 0,
+        children: vec![],
+        range_start_line: None,
+        detail: None,
+    };
+
+    for (candidate, query) in [
+        // lifetimes, as rust-analyzer prints them
+        (
+            "impl BuildProvenance<'static>/current",
+            "BuildProvenance/current",
+        ),
+        ("impl Scratch<'_>/promote", "Scratch/promote"),
+        // parameters on the `impl` itself and on the type
+        ("impl<T> Catalog<T>/add", "Catalog/add"),
+        // trait impl with arguments on both sides
+        (
+            "impl From<&'a str> for BuildProvenance<'a>/from",
+            "BuildProvenance/from",
+        ),
+        // nested arguments, behind a module prefix
+        ("tests/impl Catalog<Vec<u8>>/add", "tests/Catalog/add"),
+        // the `>` of `->` does not close an argument list
+        ("impl Holder<fn() -> u8>/get", "Holder/get"),
+    ] {
+        assert!(
+            symbol_name_matches(&make_sym(candidate), query),
+            "{query} should reach {candidate}"
+        );
+    }
+
+    for (candidate, query) in [
+        // a query that spells arguments means those arguments
+        ("impl Catalog<u8>/add", "Catalog<u16>/add"),
+        // an argument is not the type
+        ("impl Catalog<u8>/add", "u8/add"),
+        // boundary still holds
+        ("impl FooCatalog<T>/add", "Catalog/add"),
+        // another method of the same type
+        ("impl Catalog<T>/remove", "Catalog/add"),
+    ] {
+        assert!(
+            !symbol_name_matches(&make_sym(candidate), query),
+            "{query} must not reach {candidate}"
+        );
+    }
+
+    // A bare type name does not start to name the impl block: `edit_code` would then
+    // have two answers for `Catalog`, the struct and its impl.
+    let imp = make_sym("impl Catalog<T>");
+    assert!(!symbol_name_matches(&imp, "Catalog"));
+}
+
+#[test]
+fn find_unique_reports_ambiguity_when_two_generic_impls_hold_the_method() {
+    let file = std::env::temp_dir().join("test.rs");
+    let make_impl = |header: &str, line: u32| SymbolInfo {
+        name: header.to_string(),
+        name_path: header.to_string(),
+        kind: crate::symbol_model::SymbolKind::Object,
+        file: file.clone(),
+        start_line: line,
+        end_line: line + 4,
+        start_col: 0,
+        children: vec![SymbolInfo {
+            name: "new".to_string(),
+            name_path: format!("{header}/new"),
+            kind: crate::symbol_model::SymbolKind::Function,
+            file: file.clone(),
+            start_line: line + 1,
+            end_line: line + 3,
+            start_col: 0,
+            children: vec![],
+            range_start_line: None,
+            detail: None,
+        }],
+        range_start_line: None,
+        detail: None,
+    };
+    let symbols = vec![make_impl("impl Foo<u8>", 0), make_impl("impl Foo<u16>", 10)];
+
+    let err = find_unique_symbol_by_name_path(&symbols, "Foo/new")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("ambiguous"), "got: {err}");
+    assert!(err.contains("impl Foo<u8>/new"), "got: {err}");
+    assert!(err.contains("impl Foo<u16>/new"), "got: {err}");
 }
 
 #[test]
@@ -1550,9 +1647,9 @@ fn find_unique_symbol_by_name_path_suggests_leaf_matches() {
         detail: None,
     }];
 
-    // "Catalog/add" doesn't suffix-match "impl Catalog<T>/add" (generics break it)
-    // but the leaf "add" does match, so the error hint should suggest the real name_path.
-    let result = find_unique_symbol_by_name_path(&symbols, "Catalog/add");
+    // "Shelf/add" names the wrong type, but the leaf "add" matches, so the error
+    // hint should suggest the real name_path.
+    let result = find_unique_symbol_by_name_path(&symbols, "Shelf/add");
     assert!(result.is_err());
     let err_str = result.unwrap_err().to_string();
     assert!(

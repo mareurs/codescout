@@ -669,6 +669,10 @@ pub fn symbol_name_matches(sym: &SymbolInfo, query: &str) -> bool {
     if segments_match_eliding_qualifiers(&sym.name_path, query) {
         return true;
     }
+    // `Type/method` against `impl Type<…>/method`.
+    if matches_without_impl_generics(&sym.name_path, query) {
+        return true;
+    }
     // Kotlin backtick normalization: strip backtick delimiters and retry exact
     // match. Only pays the allocation cost when backticks are actually present.
     if query.contains('`') || sym.name.contains('`') || sym.name_path.contains('`') {
@@ -704,14 +708,14 @@ pub fn symbol_name_matches(sym: &SymbolInfo, query: &str) -> bool {
 /// `documentSymbol` nests methods under an `impl Trait for Type` node. Neither is
 /// wrong; this is where they are reconciled.
 ///
-/// Deliberately strict in three ways, each pinned by a test:
+/// Deliberately strict in two ways, each pinned by a test:
 /// * **Same arity.** `A/b` must not match `X/A/b` — that is the suffix rule's job,
 ///   and letting arity float here would make `b` match anything ending in `b`.
 /// * **Boundary-anchored.** The elided part must end at a space or `:`, so
 ///   `SemanticSearch` matches `impl Tool for SemanticSearch` but not
 ///   `FooSemanticSearch`.
-/// * **No generic tolerance.** `Catalog` does not match `impl Catalog<T>` — the
-///   candidate ends in `>`, not the query. That is existing, asserted behaviour.
+///
+/// Generic arguments are not handled here: see `matches_without_impl_generics`.
 fn segments_match_eliding_qualifiers(candidate: &str, query: &str) -> bool {
     // Single-segment cases are already covered above; requiring a '/' on both
     // sides also keeps this from re-deciding bare-name matching.
@@ -743,6 +747,51 @@ fn segment_matches_eliding_qualifier(candidate: &str, query: &str) -> bool {
             candidate.as_bytes()[candidate.len() - query.len() - 1],
             b' ' | b':'
         )
+}
+
+/// Whether a `/`-query that spells no generic arguments names a symbol inside an
+/// `impl` header that has them: `BuildProvenance/current` for
+/// `impl BuildProvenance<'static>/current`.
+///
+/// Only `impl` segments drop their arguments, and only for a query with a `/`: a
+/// bare `Catalog` must not start to name `impl Catalog<T>` beside the type itself.
+/// A query that writes `<…>` means those arguments, so the stricter rules decide
+/// it. Two impls that now both match are an ordinary ambiguity for the caller.
+fn matches_without_impl_generics(candidate: &str, query: &str) -> bool {
+    if !query.contains('/') || query.contains('<') || !candidate.contains('<') {
+        return false;
+    }
+    let bare = candidate
+        .split('/')
+        .map(without_impl_generics)
+        .collect::<Vec<_>>()
+        .join("/");
+    bare == query
+        || bare
+            .strip_suffix(query)
+            .is_some_and(|head| head.ends_with([' ', '/', ':']))
+        || segments_match_eliding_qualifiers(&bare, query)
+}
+
+/// `segment` without its `<…>` groups when it is an `impl` header, else unchanged.
+fn without_impl_generics(segment: &str) -> String {
+    if !(segment.starts_with("impl ") || segment.starts_with("impl<")) {
+        return segment.to_string();
+    }
+    let mut out = String::with_capacity(segment.len());
+    let mut depth = 0usize;
+    let mut previous = ' ';
+    for c in segment.chars() {
+        match c {
+            '<' => depth += 1,
+            // The `>` of `->` in `fn() -> T` closes nothing.
+            '>' if previous != '-' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => out.push(c),
+            _ => {}
+        }
+        previous = c;
+    }
+    out
 }
 
 #[cfg(test)]
@@ -841,9 +890,9 @@ pub fn find_unique_symbol_by_name_path_at<'a>(
     match matches.len() {
         0 => {
             // Progressive disclosure: when the query contains '/', search by
-            // the leaf segment alone to surface candidates whose parent has
-            // generics or a long impl prefix the caller elided.
-            // e.g. "Catalog/add" → leaf "add" → finds "impl Catalog<T>/add".
+            // the leaf segment alone to surface candidates under a parent the
+            // caller named differently.
+            // e.g. "Shelf/add" → leaf "add" → finds "impl Catalog<T>/add".
             // Suggestions go in the message (Display only emits message, not hint).
             let leaf = name_path.rsplit('/').next().unwrap_or(name_path);
             let message = if leaf != name_path {
