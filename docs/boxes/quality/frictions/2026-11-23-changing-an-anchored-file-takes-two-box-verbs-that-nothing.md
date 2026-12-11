@@ -46,3 +46,5 @@ Replayed on 2026-12-10 in a temporary Git repository. The next-step line from th
 The changed-anchor hint and the inherited ADR guide now send plain `reaffirm <entry>` after the anchor change is committed. In the rebuilt CLI the advertised call preserved both targets, and a later change to the second target was detected. The full gate passed. Commit `d1709f159f49b9f211934c0532c668d9e99c8271`, stable patch-id `aa85ec7a6147fa62db984a35884f2e3ce9e5bcc9`.
 
 The amendment and append workflow from the original report is a separate issue. The guidance fix was verified locally.
+
+On 2026-12-11, a moved-anchor replay in a repository with `one/adr` and `two/adr` exposed another guidance failure. The former `heal --dry-run` command used the ambiguous name `adr`. `check` now points to the repair preview for the exact collection and `heal` prints its full address with every target to keep. The emitted command moved one anchor and preserved the other. The full gate passed. See [[2026-12-11-adr-heal-prints-an-ambiguous-collection-name-in-the-anchor]]. Commit `f06a1dfe77be2007248f7279765d41a0f6b0fad8`, stable patch-id `696d6ba8bf04bb7f7589bcb69c0c70764e99bdb8`.
