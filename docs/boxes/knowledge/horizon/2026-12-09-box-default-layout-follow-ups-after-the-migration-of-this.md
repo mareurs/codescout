@@ -9,11 +9,13 @@ log:
 status_since: 2026-12-09
 ---
 
-The default layout (five boxes: codescout, quality, knowledge, runtime, knowledge-log) is built and this repository is migrated. What is left:
+The default layout (five boxes: codescout, quality, knowledge, runtime, knowledge-log) is built and this repository is migrated. What is left (state 2026-12-11):
 
-- Run `./scripts/rb.sh`, then `/mcp`. Only the new binary prints `layout notes` in `box check`. After that, add `box: knowledge` and `collection: adr` to `.codescout/box/templates/adr/readme.md` and `box: knowledge-log` to `.codescout/box/templates/sprint/readme.md`. The old binary refuses the key `box:` as an unknown key.
-- Give the three groups of identical summaries (`knowledge/probes` and `runtime/probes`; `copilot`, `opencode`, `codex`; the `*-session-log` collections of `knowledge-log`) a summary of their own, or accept the notes.
-- Layout plans for claude-plugins, MRV-poc and overseer. Overseer hard-codes `runtime/work-streams` and `overseer/rulings`.
-- `claude-plugins/tests/acceptance/scribe-fork/run.sh:52,55`: `box new issues bugs` now makes `quality/bugs`. Skill bundles that add `box: codescout` need the new binary first.
-- A fresh project never sees the filing rule of a box that holds one collection, because the root view prints a box summary only for a box of several collections. Goal 1 of the layout spec has this gap.
-- Folds, and minors that were deferred: a singleton `box:` is silently ignored; the template-list header, `typed_help`, `scratch.rs` and `skeleton/root-index.md` teach only `<box>/<collection>`; ended collections still draw notes.
+- Done: the new binary is live; `box:` and `collection:` are in the local `adr` and `sprint` templates (`a72fc52f8`). Still open: the skill templates `recon-box`, `pika-box` and `prompt-hamsa` in claude-plugins need their own `box:` and `collection:` keys.
+- Done: the three groups of identical summaries have their own first sentence (`87bd69305`).
+- Done: layout moves in claude-plugins (11 collections) and MRV-poc (28, merged into local `dev` at `1500664e`). Overseer: `recon/recon` moved to `codescout/recon` and the shared summaries are made unique (overseer `main` `817c8ad`). The full move of the other 22 overseer collections is a separate idea: [[2026-12-11-overseer-move-its-22-collections-into-the-five-default-boxes]].
+- Done: `claude-plugins/tests/acceptance/scribe-fork/run.sh` names `quality/bugs`.
+- Done: `box mv` keeps a box readme that holds text (`70dc0bc50`, verified 2026-12-11).
+- Open: a fresh project never sees the filing rule of a box that holds one collection, because the root view prints a box summary only for a box of several collections. Goal 1 of the layout spec has this gap.
+- Open: folds and deferred minors: a singleton `box:` is silently ignored; the template-list header, `typed_help`, `scratch.rs` and `skeleton/root-index.md` teach only `<box>/<collection>`; ended collections still draw notes.
+- Open: nothing of the layout work is pushed (codescout `experiments`, claude-plugins `main`, overseer `main`, MRV-poc `dev`).
