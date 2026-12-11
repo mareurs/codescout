@@ -398,6 +398,28 @@ fn hidden_directory_in_glob_prefix(pattern: &str) -> Option<&str> {
     None
 }
 
+/// An explicit glob into a registered hidden worktree starts its walk there.
+/// The matcher still sees paths relative to the original project.
+fn named_hidden_worktree(root: &Path, pattern: &str) -> Option<PathBuf> {
+    hidden_directory_in_glob_prefix(pattern)?;
+    let (dir, _) = pattern
+        .split(['*', '?', '[', '{', '\\'])
+        .next()?
+        .rsplit_once('/')?;
+    let prefix = root.join(dir);
+    crate::util::path_security::list_git_worktrees(root)
+        .into_iter()
+        .filter(|worktree| {
+            worktree != root && worktree.starts_with(root) && prefix.starts_with(worktree)
+        })
+        .filter(|worktree| {
+            worktree
+                .canonicalize()
+                .is_ok_and(|real| real != root && real.starts_with(root))
+        })
+        .max_by_key(|worktree| worktree.components().count())
+}
+
 /// Override-aware twin of [`resolve_glob`]: expands against the workspace named
 /// by `workspace_override` (resident-on-demand) rather than the session default.
 pub(crate) async fn resolve_glob_for(
@@ -424,8 +446,9 @@ pub(crate) async fn resolve_glob_for(
         })?;
     let matcher = glob.compile_matcher();
 
+    let worktree = named_hidden_worktree(&root, path_or_glob);
     let mut matches = vec![];
-    let walker = ignore::WalkBuilder::new(&root)
+    let walker = ignore::WalkBuilder::new(worktree.as_deref().unwrap_or(&root))
         .hidden(true)
         .git_ignore(true)
         .build();
@@ -441,11 +464,18 @@ pub(crate) async fn resolve_glob_for(
     }
 
     if matches.is_empty() {
-        let hint = match hidden_directory_in_glob_prefix(path_or_glob) {
-            Some(dir) => format!(
-                "The glob walk skips hidden (dot) directories and git-ignored entries, and `{dir}` is hidden: its files read by their own path, or list them with tree."
-            ),
-            None => "Try a broader pattern or use tree to verify the path exists.".to_string(),
+        let hint = if let Some(worktree) = worktree {
+            format!(
+                "The glob searched the worktree `{}` and skips hidden directories and git-ignored entries. Use an exact file path or list the worktree with tree.",
+                display_path(worktree.strip_prefix(&root).unwrap_or(&worktree))
+            )
+        } else {
+            match hidden_directory_in_glob_prefix(path_or_glob) {
+                Some(dir) => format!(
+                    "The glob walk skips hidden (dot) directories and git-ignored entries, and `{dir}` is hidden: its files read by their own path, or list them with tree."
+                ),
+                None => "Try a broader pattern or use tree to verify the path exists.".to_string(),
+            }
         };
         return Err(RecoverableError::with_hint(
             format!("no files matched glob pattern: {}", path_or_glob),

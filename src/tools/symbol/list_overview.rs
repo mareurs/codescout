@@ -251,6 +251,7 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
             .await?;
         let include_body_explicit = optional_bool_param(&input, "include_body");
         let include_body = include_body_explicit.unwrap_or_else(|| guard.should_include_body());
+        let worktrees = crate::util::path_security::list_git_worktrees(&root);
         let mut result = vec![];
         for file_path in &files {
             let Some(lang) = ast::detect_language(file_path) else {
@@ -261,10 +262,12 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
                 .agent
                 .lsp_mux_override(ctx.workspace_override.as_deref(), lang)
                 .await;
+            let file_root =
+                crate::util::path_security::lsp_root_for_path(&root, file_path, &worktrees);
             let budget_client = crate::lsp::client_within_budget(
                 ctx.lsp.clone(),
                 lang,
-                &root,
+                &file_root,
                 mux_override,
                 crate::lsp::LSP_FIRST_CALL_BUDGET,
             )
@@ -277,7 +280,7 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
                     let timer = LspTimer::start();
                     match client.document_symbols(file_path, language_id).await {
                         Ok(symbols) => {
-                            timer.record(&*ctx.lsp, lang, &root).await;
+                            timer.record(&*ctx.lsp, lang, &file_root).await;
                             Some(symbols)
                         }
                         Err(e) => {

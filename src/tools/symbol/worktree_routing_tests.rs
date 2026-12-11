@@ -123,6 +123,71 @@ async fn an_overview_of_a_file_of_a_linked_worktree_asks_for_the_worktree_root()
 }
 
 #[tokio::test]
+async fn a_glob_that_names_a_linked_worktree_uses_its_files_and_language_server() {
+    let fx = fixture().await;
+    std::fs::write(fx.repo.join(".gitignore"), ".worktrees/\n").unwrap();
+    let gitdir = fx.repo.join(".git/worktrees/feat");
+    std::fs::write(
+        fx.wt.join(".git"),
+        format!("gitdir: {}\n", gitdir.display()),
+    )
+    .unwrap();
+    std::fs::write(fx.wt.join(".gitignore"), "src/ignored.rs\n").unwrap();
+    std::fs::write(fx.wt.join("src/ignored.rs"), "pub fn ignored() {}\n").unwrap();
+
+    let pattern = ".worktrees/feat/src/*.rs";
+    let overview = Symbols
+        .call(json!({"path": pattern}), &fx.ctx)
+        .await
+        .unwrap();
+    let files = overview["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1, "{overview}");
+    assert_eq!(files[0]["file"], WT_REL, "{overview}");
+    assert_eq!(files[0]["symbols"][0]["name"], "f", "{overview}");
+    assert_eq!(fx.asked_roots(), vec![fx.wt.clone()]);
+
+    let requests_before_search = fx.recorder.roots().len();
+    let matches = Symbols
+        .call(json!({"path": pattern, "name": "f"}), &fx.ctx)
+        .await
+        .unwrap();
+    assert_eq!(matches["total"], 1, "{matches}");
+    assert_eq!(
+        &fx.recorder.roots()[requests_before_search..],
+        std::slice::from_ref(&fx.wt)
+    );
+
+    let err = Symbols
+        .call(json!({"path": ".worktrees/feat/src/missing*.rs"}), &fx.ctx)
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("searched the worktree `.worktrees/feat`"),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn a_glob_with_a_wildcard_worktree_name_does_not_enter_hidden_worktrees() {
+    let fx = fixture().await;
+    let err = Symbols
+        .call(json!({"path": ".worktrees/*/src/*.rs"}), &fx.ctx)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("no files matched"), "{err}");
+    assert!(fx.asked_roots().is_empty());
+    let overview = Symbols
+        .call(json!({"path": "**/*.rs"}), &fx.ctx)
+        .await
+        .unwrap();
+    let files = overview["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1, "{overview}");
+    assert_eq!(files[0]["file"], MAIN_REL, "{overview}");
+    assert_eq!(fx.asked_roots(), vec![fx.repo.clone()]);
+}
+
+#[tokio::test]
 async fn an_overview_of_a_file_of_the_project_asks_for_the_project_root() {
     let fx = fixture().await;
     let _ = Symbols.call(json!({"path": MAIN_REL}), &fx.ctx).await;

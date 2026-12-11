@@ -116,6 +116,11 @@ project root (`.`), walks the entire source tree recursively.
 With `depth: 0`, returns only top-level symbol names, which is useful for a
 very high-level map without the per-method detail.
 
+A glob that names a registered worktree under a hidden directory starts its
+search in that worktree. For example, `.worktrees/feature/src/*.rs` uses that
+worktree's files and language server. Broad globs follow the project's hidden
+directory rules.
+
 **Tips:**
 
 - Use this before reading or editing. Two tokens spent on the map saves dozens
