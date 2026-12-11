@@ -1,15 +1,18 @@
 ---
 kind: entry
-status: open
+status: taken
 title: symbols answers a bare 0 matches for Type/method when the impl header has generics or a qualified trait path
+anchors:
+- src/symbol/query.rs sha256:42e564beb423d9945b02bcccdafae8a99a06cd14fdf77a189fbfee39e50d41d1
+claimed_by: 97821387-518c-4fff-b9c7-a07bac4fa3ef
 created: 2026-12-11
 entry_kind: bug
 log:
 - '2026-12-11 open created codescout:97821387-518c-4fff-b9c7-a07bac4fa3ef'
+- '2026-12-11 open -> taken codescout:97821387-518c-4fff-b9c7-a07bac4fa3ef'
+- '2026-12-11 edited:claimed_by codescout:97821387-518c-4fff-b9c7-a07bac4fa3ef'
 severity: med
 status_since: 2026-12-11
-anchors:
-- src/symbol/query.rs sha256:42e564beb423d9945b02bcccdafae8a99a06cd14fdf77a189fbfee39e50d41d1
 ---
 
 **Summary:** `symbols(name="Type/method")`, the form the symbol-navigation guide gives for Rust, answers `0 matches` with no note when the method sits in an `impl` whose header carries generic or lifetime arguments. The agent reads that the method does not exist.
