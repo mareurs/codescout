@@ -68,7 +68,7 @@ impl AutoReindexEnv {
 pub(crate) struct ReindexTarget {
     pub root: PathBuf,
     pub project_id: String,
-    pub ignore_patterns: Vec<String>,
+    pub ignored_paths: crate::config::project::IgnoredPathsSection,
     /// `security.max_index_bytes`: the size above which the auto re-index leaves a root to `codescout index`.
     pub max_index_bytes: u64,
     pub dirty: Arc<Mutex<HashSet<PathBuf>>>,
@@ -146,14 +146,12 @@ fn end_timer(slot: &Mutex<AutoReindexState>, root: &Path) {
 /// refusal: the sync reports that itself.
 async fn scope_needs_confirmation(
     target: &ReindexTarget,
+    ignore_patterns: Vec<String>,
 ) -> Option<crate::embed::preflight::PreflightInfo> {
     use crate::embed::preflight::{check_index_scope, PreflightVerdict};
-    let (root, max, patterns) = (
-        target.root.clone(),
-        target.max_index_bytes,
-        target.ignore_patterns.clone(),
-    );
-    match tokio::task::spawn_blocking(move || check_index_scope(&root, max, &patterns)).await {
+    let (root, max) = (target.root.clone(), target.max_index_bytes);
+    match tokio::task::spawn_blocking(move || check_index_scope(&root, max, &ignore_patterns)).await
+    {
         Ok(Ok(PreflightVerdict::RequiresConfirmation(info))) => Some(info),
         _ => None,
     }
@@ -176,7 +174,7 @@ pub(crate) async fn debounced_reindex<F, Fut>(
     Fut: std::future::Future<Output = anyhow::Result<(crate::retrieval::sync::SyncReport, String)>>,
 {
     let mut busy = 0u32;
-    let mut scope_checked = false;
+    let mut index_ignores = None;
     loop {
         // Wait for the quiet period. Every write moves its end, so this can take many rounds.
         loop {
@@ -203,9 +201,22 @@ pub(crate) async fn debounced_reindex<F, Fut>(
         // The scope is checked once per task, before the first claim of the slot. A scope past
         // the scope guard ends the task and every later timer of this root in this session; the
         // files stay dirty, and `codescout index` builds them.
-        if !scope_checked {
-            scope_checked = true;
-            if let Some(info) = scope_needs_confirmation(&target).await {
+        let ignore_patterns = if let Some(patterns) = &index_ignores {
+            patterns
+        } else {
+            let patterns = match target.ignored_paths.for_index() {
+                Ok(patterns) => patterns,
+                Err(e) => {
+                    tracing::warn!(
+                        root = %target.root.display(),
+                        error = %format!("{e:#}"),
+                        "auto re-index stopped: could not resolve index ignore patterns"
+                    );
+                    end_timer(&slot, &target.root);
+                    return;
+                }
+            };
+            if let Some(info) = scope_needs_confirmation(&target, patterns.clone()).await {
                 tracing::warn!(
                     root = %target.root.display(),
                     file_count = info.file_count,
@@ -219,7 +230,8 @@ pub(crate) async fn debounced_reindex<F, Fut>(
                 st.refused.insert(target.root.clone());
                 return;
             }
-        }
+            index_ignores.insert(patterns)
+        };
 
         // A slot that is busy (a build here, or another process holding the index lock) is not an
         // error: wait one more quiet period, and give up after a while.
@@ -237,7 +249,7 @@ pub(crate) async fn debounced_reindex<F, Fut>(
             root: target.root.clone(),
             project_id: target.project_id.clone(),
             force: false,
-            ignore_patterns: target.ignore_patterns.clone(),
+            ignore_patterns: ignore_patterns.clone(),
             dirty_files: Some(target.dirty.clone()),
         };
         run_project_sync_with(job, agent.indexing.clone(), &sync).await;
@@ -375,7 +387,7 @@ mod tests {
         let target = ReindexTarget {
             root,
             project_id: "auto-reindex-test".into(),
-            ignore_patterns: Vec::new(),
+            ignored_paths: Default::default(),
             max_index_bytes,
             dirty: Arc::new(Mutex::new(dirty.iter().map(PathBuf::from).collect())),
         };

@@ -1582,7 +1582,7 @@ impl Agent {
                 Ok(auto_reindex::ReindexTarget {
                     root: p.root.clone(),
                     project_id: p.project_id().to_string(),
-                    ignore_patterns: p.config.ignored_paths.patterns.clone(),
+                    ignored_paths: p.config.ignored_paths.clone(),
                     max_index_bytes: p.config.security.max_index_bytes,
                     dirty: p.dirty_files.clone(),
                 })

@@ -17,17 +17,19 @@ pub async fn index_project_on(
 ) -> anyhow::Result<String> {
     // Resolve project_id via Agent activation, then drive the retrieval-stack sync directly.
     let agent = crate::agent::Agent::new(Some(root.to_path_buf())).await?;
-    let project_id = agent
-        .with_project(|p| Ok(p.project_id().to_string()))
+    let (project_id, ignore_patterns) = agent
+        .with_project(|p| {
+            Ok((
+                p.project_id().to_string(),
+                p.config.ignored_paths.for_index()?,
+            ))
+        })
         .await?;
     // A member opened by its directory is keyed by the id the workspace above gives it,
     // as the server keys it; `Agent::new` saw only the name on disk.
     let project_id = crate::agent::workspace_member_id(root)
         .await
         .unwrap_or(project_id);
-    let ignore_patterns = crate::config::project::ProjectConfig::load_or_default(root)
-        .map(|c| c.ignored_paths.patterns)
-        .unwrap_or_default();
     // The same sync the server runs: a linked worktree builds its delta index.
     let (report, suffix) = crate::agent::project_sync::sync_once_on(
         root.to_path_buf(),
@@ -68,7 +70,10 @@ pub async fn scope_gate(
         .as_ref()
         .map(|c| c.security.max_index_bytes)
         .unwrap_or_else(|| crate::config::project::SecuritySection::default().max_index_bytes);
-    let patterns = config.map(|c| c.ignored_paths.patterns).unwrap_or_default();
+    let patterns = match config.map(|c| c.ignored_paths.for_index()).transpose() {
+        Ok(patterns) => patterns.unwrap_or_default(),
+        Err(e) => return ScopeGate::Refused(format!("{e:#}")),
+    };
     let walk_root = root.to_path_buf();
     let verdict =
         tokio::task::spawn_blocking(move || check_index_scope(&walk_root, max, &patterns)).await;

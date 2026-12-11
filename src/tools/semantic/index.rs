@@ -492,7 +492,7 @@ impl crate::tools::Tool for IndexVerify {
             .with_project_at(ctx.workspace_override.as_deref(), |p| {
                 Ok((
                     p.project_id().to_string(),
-                    p.config.ignored_paths.patterns.clone(),
+                    p.config.ignored_paths.for_index()?,
                 ))
             })
             .await?;

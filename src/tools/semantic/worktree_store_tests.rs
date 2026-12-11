@@ -394,6 +394,53 @@ fn real_linked_worktree() -> Layout {
     }
 }
 
+#[tokio::test]
+async fn verify_inherits_main_ignores_until_the_worktree_sets_patterns() {
+    assert_sqlite_backend();
+    let layout = real_linked_worktree();
+    let main_toml = layout.main.join(".codescout/project.toml");
+    let worktree_toml = layout.wt.join(".codescout/project.toml");
+    std::fs::write(
+        &main_toml,
+        format!(
+            "{}\n[ignored_paths]\npatterns = [\"b.rs\"]\n",
+            project_toml("proj")
+        ),
+    )
+    .unwrap();
+    let ctx = ctx_for(&layout.wt).await;
+
+    let report = IndexVerify.call(json!({}), &ctx).await.unwrap();
+    assert_eq!(report["missing_sample"], json!(["a.rs"]), "{report}");
+
+    // The same server must use main's changes even when the worktree file stays put.
+    std::fs::write(
+        &main_toml,
+        format!(
+            "{}\n[ignored_paths]\npatterns = [\"a.rs\"]\n",
+            project_toml("proj")
+        ),
+    )
+    .unwrap();
+    let report = IndexVerify.call(json!({}), &ctx).await.unwrap();
+    assert_eq!(report["missing_sample"], json!(["b.rs"]), "{report}");
+
+    std::fs::write(
+        &worktree_toml,
+        format!(
+            "{}\n[ignored_paths]\npatterns = []\n",
+            project_toml("proj-wt")
+        ),
+    )
+    .unwrap();
+    let report = verify(&layout.wt).await;
+    assert_eq!(
+        report["missing_sample"],
+        json!(["a.rs", "b.rs"]),
+        "{report}"
+    );
+}
+
 /// A worktree with no delta index: the search answers from main minus the changed files,
 /// so verify reports exactly the changed file as missing.
 #[tokio::test]

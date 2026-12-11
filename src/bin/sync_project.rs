@@ -90,9 +90,9 @@ async fn main() -> Result<()> {
         languages: None,
         force_reindex: false,
         record_index_state: true,
-        ignore_patterns: codescout::config::project::ProjectConfig::load_or_default(&root)
-            .map(|c| c.ignored_paths.patterns)
-            .unwrap_or_default(),
+        ignore_patterns: codescout::config::project::ProjectConfig::load_or_default(&root)?
+            .ignored_paths
+            .for_index()?,
         // Production: the lock is sited in the per-user runtime dir.
         index_lock_dir: None,
         // Production: the owner records sit in the per-user data dir.

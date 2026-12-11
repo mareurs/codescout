@@ -54,6 +54,11 @@ It reuses main's vectors for byte-identical files and embeds only the files
 The `@` separator keeps the id distinct from `chunk_id`'s own `:`-joined
 format and from library ids (`lib:<name>`).
 
+Indexing and `codescout index --verify` use `[ignored_paths].patterns` from the
+worktree's `.codescout/project.toml` when it is set. Otherwise they use the main
+checkout's list, followed by global configuration and defaults. Set `patterns = []`
+in the worktree to use an empty list.
+
 `{worktree_name}` is **git's own worktree name** — the `<name>` in the
 `gitdir: <main>/.git/worktrees/<name>` pointer that `git worktree add` writes
 into the worktree's `.git` file — not the checkout directory's basename. Git

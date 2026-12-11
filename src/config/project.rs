@@ -197,9 +197,10 @@ pub struct EmbeddingsSection {
 #[serde(from = "IgnoredPathsRaw", into = "IgnoredPathsRaw")]
 pub struct IgnoredPathsSection {
     pub patterns: Vec<String>,
-    /// True when `patterns` was present in the merged TOML this was loaded from. Not a
-    /// config key; see the type's doc for why the write-back needs it.
+    /// True when `patterns` was present in the merged TOML this was loaded from.
     patterns_explicit: bool,
+    /// The main checkout's file when this worktree did not supply `patterns`.
+    main_config: Option<std::path::PathBuf>,
 }
 
 /// The on-disk shape of [`IgnoredPathsSection`]: `patterns` is an `Option` so absent and
@@ -215,6 +216,7 @@ impl From<IgnoredPathsRaw> for IgnoredPathsSection {
         Self {
             patterns_explicit: raw.patterns.is_some(),
             patterns: raw.patterns.unwrap_or_else(default_ignored_patterns),
+            main_config: None,
         }
     }
 }
@@ -233,8 +235,51 @@ impl Default for IgnoredPathsSection {
         Self {
             patterns: default_ignored_patterns(),
             patterns_explicit: false,
+            main_config: None,
         }
     }
+}
+
+impl IgnoredPathsSection {
+    /// Index scope resolves in order from the worktree, the main checkout, then global
+    /// configuration and defaults. Read main when the index runs so edits there take
+    /// effect without a restart or a copy into the worktree's own configuration.
+    pub fn for_index(&self) -> Result<Vec<String>> {
+        let Some(path) = &self.main_config else {
+            return Ok(self.patterns.clone());
+        };
+        let Some(ignored) =
+            read_project_overlay(path)?.and_then(|main| main.get("ignored_paths").cloned())
+        else {
+            return Ok(self.patterns.clone());
+        };
+        let section: IgnoredPathsRaw = ignored.try_into().map_err(|e| {
+            anyhow::anyhow!(
+                "invalid ignored_paths in {}: {}",
+                path.display(),
+                describe_toml_error(None, &e)
+            )
+        })?;
+        let Some(patterns) = section.patterns else {
+            return Ok(self.patterns.clone());
+        };
+        validate_ignored_patterns(&patterns)
+            .with_context(|| format!("invalid configuration for {}", path.display()))?;
+        Ok(patterns)
+    }
+}
+
+fn validate_ignored_patterns(patterns: &[String]) -> Result<()> {
+    // cap-class: NOT_A_CAP — config validation ceiling; a breach is reported, never trimmed
+    const MAX_IGNORED_PATTERNS: usize = 1024;
+    if patterns.len() > MAX_IGNORED_PATTERNS {
+        anyhow::bail!(
+            "ignored_paths.patterns has {} entries, exceeds limit of {}",
+            patterns.len(),
+            MAX_IGNORED_PATTERNS,
+        );
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -499,6 +544,24 @@ impl ProjectConfig {
             Err(_) => None,
         }
     }
+}
+
+fn read_project_overlay(path: &Path) -> Result<Option<toml::Value>> {
+    // Config is repository content. Use a bounded regular-file read and keep its
+    // contents out of the error, including when a link points at another file.
+    let text = match crate::util::fs::read_regular_config_text(path) {
+        Ok(text) => text,
+        Err(e) if e.is_not_found() => return Ok(None),
+        Err(e) => anyhow::bail!("reading {}: {e}", path.display()),
+    };
+    let overlay = toml::from_str(&text).map_err(|e| {
+        anyhow::anyhow!(
+            "parsing {}: {}",
+            path.display(),
+            describe_toml_error(Some(&text), &e)
+        )
+    })?;
+    Ok(Some(overlay))
 }
 
 /// A toml error as message, line and column, **never the source excerpt**.
@@ -878,21 +941,13 @@ impl ProjectConfig {
         crate::config::protected_files::register_project_root(root);
         let config_path = root.join(".codescout").join("project.toml");
 
-        let project_overlay: toml::Value = if config_path.exists() {
-            // Regular files only, bounded by the bytes read: `project.toml` is repository
-            // content, so it can be a link to a FIFO or to `/dev/zero`. The reason is IN the
-            // message, not behind a context layer that `{e}` does not print: callers format
-            // it that way. It names the file and the reason, never what is in it.
-            let text = crate::util::fs::read_regular_config_text(&config_path)
-                .map_err(|e| anyhow::anyhow!("reading {}: {e}", config_path.display()))?;
-            toml::from_str(&text).map_err(|e| {
-                anyhow::anyhow!(
-                    "parsing {}: {}",
-                    config_path.display(),
-                    describe_toml_error(Some(&text), &e)
-                )
-            })?
+        // If .codescout itself is blocked, workspace open reports that filesystem error.
+        let project_overlay = if config_path.exists() {
+            read_project_overlay(&config_path)?
         } else {
+            None
+        };
+        let project_overlay = project_overlay.unwrap_or_else(|| {
             let name = root
                 .file_name()
                 .and_then(|n| n.to_str())
@@ -903,11 +958,15 @@ impl ProjectConfig {
             let mut root_map = toml::map::Map::new();
             root_map.insert("project".to_string(), toml::Value::Table(project_map));
             toml::Value::Table(root_map)
-        };
+        });
+        let local_patterns = project_overlay
+            .get("ignored_paths")
+            .and_then(|ignored| ignored.get("patterns"))
+            .is_some();
 
         let mut merged = merge_toml(global_base, project_overlay);
         super::detected_languages::fill_absent_languages(&mut merged, root);
-        let config: Self = toml::Value::try_into(merged).map_err(|e| {
+        let mut config: Self = toml::Value::try_into(merged).map_err(|e| {
             anyhow::anyhow!(
                 "invalid configuration for {}: {}",
                 config_path.display(),
@@ -922,6 +981,13 @@ impl ProjectConfig {
                 config_path.display()
             )
         })?;
+        if !local_patterns && root.join(".git").is_file() {
+            config.ignored_paths.main_config = root
+                .canonicalize()
+                .ok()
+                .and_then(|root| crate::util::path_security::worktree_main_root(&root))
+                .map(|main| main.join(".codescout/project.toml"));
+        }
         Ok(config)
     }
 
@@ -936,8 +1002,6 @@ impl ProjectConfig {
         const MAX_EXTRA_WRITE_ROOTS: usize = 128;
         // cap-class: NOT_A_CAP — config validation ceiling; a breach bails with an error naming the count, no entry is silently dropped
         const MAX_SHELL_DANGEROUS_PATTERNS: usize = 256;
-        // cap-class: NOT_A_CAP — config validation ceiling; a breach bails with an error naming the count, no entry is silently dropped
-        const MAX_IGNORED_PATTERNS: usize = 1024;
 
         if self.security.extra_write_roots.len() > MAX_EXTRA_WRITE_ROOTS {
             anyhow::bail!(
@@ -976,14 +1040,7 @@ impl ProjectConfig {
                 MAX_SHELL_DANGEROUS_PATTERNS,
             );
         }
-        if self.ignored_paths.patterns.len() > MAX_IGNORED_PATTERNS {
-            anyhow::bail!(
-                "ignored_paths.patterns has {} entries, exceeds limit of {}",
-                self.ignored_paths.patterns.len(),
-                MAX_IGNORED_PATTERNS,
-            );
-        }
-        Ok(())
+        validate_ignored_patterns(&self.ignored_paths.patterns)
     }
 
     pub fn default_for(name: String) -> Self {
