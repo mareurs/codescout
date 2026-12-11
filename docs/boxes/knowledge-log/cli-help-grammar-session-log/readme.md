@@ -7,6 +7,7 @@ entry_kinds:
 - win
 - residual
 exit_when: every entry is terminal
+ended: 2026-12-11
 hot_cap: 12
 initial_status: open
 key_style: dated
