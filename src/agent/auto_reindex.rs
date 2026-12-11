@@ -597,4 +597,112 @@ mod tests {
         );
         assert!(!timer_runs(&f));
     }
+
+    /// Exercise the timer spawned by the write hook with the real sync callback. A child
+    /// test process gives the production backend selection an isolated environment.
+    #[cfg(feature = "remote-embed")]
+    #[tokio::test]
+    async fn a_write_in_a_linked_worktree_automatically_syncs_the_delta() {
+        use crate::agent::{project_sync, IndexingState};
+        use crate::librarian::derived::testkit::linked_worktree;
+        use crate::retrieval::{client::RetrievalClient, index_state, sync::worktree_ids};
+
+        const CHILD: &str = "CODESCOUT_TEST_AUTO_REINDEX_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let home = tempfile::tempdir().unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "agent::auto_reindex::tests::a_write_in_a_linked_worktree_automatically_syncs_the_delta",
+                    "--nocapture",
+                ])
+                .env_clear()
+                .envs(std::env::vars_os().filter(|(key, _)| {
+                    key.eq_ignore_ascii_case("PATH") || key.eq_ignore_ascii_case("SYSTEMROOT")
+                }))
+                .env(CHILD, "1")
+                .env("HOME", home.path())
+                .env("USERPROFILE", home.path())
+                .env("LOCALAPPDATA", home.path())
+                .env("XDG_RUNTIME_DIR", home.path())
+                .env("TMPDIR", home.path())
+                .env("TEMP", home.path())
+                .env("CODESCOUT_VECTOR_BACKEND", "sqlite-vec")
+                .env("CODESCOUT_EMBEDDING_DIM", "3")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "child status: {}\n{stdout}\n{}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+
+        let mut server = mockito::Server::new_async().await;
+        let _embeddings = server
+            .mock("POST", "/v1/embeddings")
+            .with_status(200)
+            .with_body_from_request(|request| {
+                let body: serde_json::Value = serde_json::from_slice(request.body().unwrap()).unwrap();
+                let data: Vec<_> = body["input"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .enumerate()
+                    .map(|(index, _)| serde_json::json!({"embedding": [1.0, 0.0, 0.0], "index": index}))
+                    .collect();
+                serde_json::json!({"data": data}).to_string().into_bytes()
+            })
+            .create_async()
+            .await;
+        let project_toml = format!(
+            "[project]\nname = \"auto-reindex-fixture\"\nlanguages = [\"rust\"]\n\
+             [embeddings]\nmodel = \"fixture-model\"\nurl = \"{}/v1\"\n",
+            server.url(),
+        );
+        let (_dir, main, wt, _) = linked_worktree(&[
+            (".codescout/project.toml", &project_toml),
+            ("src/a.rs", "fn original() {}\n"),
+        ]);
+        let (main_id, delta_id) = worktree_ids(&main, &wt);
+        // The fixture puts the linked checkout under main. Exclude its files from main's index.
+        project_sync::sync_once(main, main_id, false, vec![".worktrees/**".into()])
+            .await
+            .unwrap();
+        index_state::write_index_state(&wt).unwrap();
+
+        let agent = Agent::new(Some(wt.clone())).await.unwrap();
+        let changed = wt.join("src/a.rs");
+        std::fs::write(&changed, "fn edited() {}\n").unwrap();
+        agent.mark_file_dirty_for(None, changed).await;
+
+        tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                let state = locked(&agent.indexing).clone();
+                match state {
+                    IndexingState::Done { .. } => break,
+                    IndexingState::Failed(error) => panic!("automatic sync failed: {error}"),
+                    _ => tokio::time::sleep(Duration::from_millis(20)).await,
+                }
+            }
+        })
+        .await
+        .expect("automatic sync should complete after the debounce");
+
+        let client = RetrievalClient::from_env(Some(&wt)).await.unwrap();
+        let collection = client.config.collection("code_chunks");
+        let (chunks, files) = client
+            .project_index_stats(&collection, &delta_id)
+            .await
+            .unwrap();
+        assert!(
+            chunks > 0 && files == 1,
+            "the automatic sync must write the edited file to the worktree delta: {chunks} chunks, {files} files"
+        );
+        let state = index_state::read_index_state(&wt).unwrap();
+        assert_eq!(state.dirty_paths, ["src/a.rs"]);
+    }
 }
