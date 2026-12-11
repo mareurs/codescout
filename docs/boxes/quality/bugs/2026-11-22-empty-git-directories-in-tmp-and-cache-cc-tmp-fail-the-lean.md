@@ -75,3 +75,12 @@ Ask whoever runs sessions on this machine whether something creates `.git` at th
 - SDD report `task-5-report.md`, concern 4, in the git-ignored workspace `.superpowers/sdd/2026-11-19-memory-intent-core-step-1/`
 - `docs/trackers/issue-clusters/IC-5-repro-env-diverges-from-gate-env.md`
 - Possible duplicate of `docs/issues/archive/2026-11-19-targeted-cargo-test-fails-under-the-ambient-tmpdir-that-the-gate-avoids.md` (a peer's file: the same ambient `TMPDIR`, with a `.git` directory at its root); not merged, since the peer's file says it did not tie every failing test to that directory.
+
+## Now
+
+The test wrappers now check both the path supplied for `TMPDIR` and its resolved physical path. A fixture used a symlink under an empty `.git` that pointed to a clean directory. Before the change, `with-slot.sh` forwarded that spelling and `gate.sh` started the Cargo lanes. The targeted wrapper now moves `TMPDIR` to a clean directory. The gate names the marked ancestor and returns 2 before a Cargo lane runs.
+
+All five assertions for the symlink case failed before the change. Afterwards, `bash tests/gate-slot.sh` passed all 683 checks and `./scripts/gate.sh --check` passed. This covers the path-spelling gap recorded in [[2026-11-19-targeted-cargo-test-fails-under-the-ambient-tmpdir-that-the-gate-avoids]]. The ambient markers still exist and their origin remains unknown. Tests launched without the wrapper can still encounter them.
+
+- **SHA:** `af18e975add28ef98a8faa8cede6d1bc22acb105` (`experiments`)
+- **patch-id:** `464e6a221ab7b04f3d69f78b2ebce53e0c4df911`
