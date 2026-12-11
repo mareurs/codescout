@@ -97,10 +97,10 @@ there at the first scan or appeared before the stop loop's first scan. Stop that
 | code | meaning |
 |---|---|
 | 0 | the worktree is removed and verified gone (also with `-h`/`--help`, which prints the usage and removes nothing) |
-| 2 | refused: usage, unregistered path, main checkout, caller's cwd inside, no `/proc`, or the first scan timed out; nothing changed |
+| 2 | refused: usage, unregistered path, main checkout, caller's cwd inside, no `/proc`, or the first scan failed, with nothing changed |
 | 3 | holders exist and `--stop` was not given |
 | 4 | `--stop`, but a blocker exists; nothing was signalled |
-| 5 | `--stop`, but a holder survived, or a rescan timed out; nothing was removed, but SIGTERM may already have been sent |
+| 5 | `--stop`, but a holder survived, or a rescan failed. Nothing was removed. SIGTERM may already have been sent |
 | 6 | git refused and still lists the worktree (untracked files, a lock); never forced. Git's message and `git status --porcelain -uall` (first 50 lines, then `... and N more`) are printed; ignored files are not listed |
 | 7 | the directory is still there, though git removed the worktree (it may have exited non-zero after deregistering it, the bug itself); its contents are listed, never deleted |
 
@@ -109,8 +109,9 @@ a success: exit 7 if the directory remains, exit 0 only if it is absent.
 
 Knobs: `--wait SECS` (a whole number without leading zeros, default 30) bounds the rescan after
 SIGTERM; the pause after the mux signal (up to about 5 s on a busy `/proc`) is not counted in it.
-`WORKTREE_REMOVE_SCAN_TIMEOUT` (whole seconds, default 10) bounds each scan; a scan that times out
-means the holders are unknown, never none.
+`WORKTREE_REMOVE_SCAN_TIMEOUT` (whole seconds, default 10) bounds each scan. A failed scan leaves
+the worktree in place. The diagnostic names the scan phase, the exit status, the elapsed time in
+milliseconds and the scan limit.
 
 ## What it does not cover
 

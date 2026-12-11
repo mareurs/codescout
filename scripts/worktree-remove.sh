@@ -21,11 +21,11 @@
 #           that is not of kind `other`
 #   exit    0 the worktree is removed and verified gone
 #           2 refused (usage, unregistered path, main checkout, caller's cwd inside, no /proc,
-#             or the first process scan timed out: nothing was changed)
+#             or the first process scan failed: nothing was changed)
 #           3 holders exist and --stop was not given
 #           4 --stop, but a blocker exists, in the scan before the stop or in the first scan
 #             of the stop loop (nothing was signalled)
-#           5 --stop, but a holder survived the stop, or a rescan timed out so the holders
+#           5 --stop, but a holder survived the stop, or a rescan failed so the holders
 #             could not be established (nothing was removed)
 #           6 git refused to remove the worktree and still lists it (untracked files, a lock):
 #             never forced
@@ -447,22 +447,36 @@ set_now_ms() {
 
 # scan_holders PATH: run list_holders in a child under `timeout`, so a scan that blocks (a read of
 # a /proc/<pid>/cmdline waits on the target's mmap lock) cannot hang this script. Sets HOLDERS to
-# the rows and returns 0; on a timeout or any failure sets HOLDERS to "" and returns 1, which
-# means the holders are UNKNOWN, never "none". The child is this script run in its internal scan
-# mode; it is told which pids are this script and its parent so it does not list them.
+# the rows and returns 0. A failure clears HOLDERS, records the elapsed time in SCAN_ELAPSED_MS,
+# and returns the status from timeout. Only a successful scan can establish that there are no
+# holders. The child is told which pids are this script and its parent so it does not list them.
 scan_holders() {
-    local rc
+    local rc start_ms NOW_MS
+    set_now_ms
+    start_ms=$NOW_MS
     HOLDERS=$(WR_SCAN_SELF="$$ $BASHPID" WR_SCAN_PARENT="$PPID" \
         timeout -k 1 "$SCAN_TIMEOUT" bash "$SELF" --internal-scan "$1")
     rc=$?
     [ "$rc" -eq 0 ] && return 0
+    set_now_ms
+    SCAN_ELAPSED_MS=$((NOW_MS - start_ms))
     HOLDERS=""
-    return 1
+    return "$rc"
 }
 
-# scan_failed: the message for a scan that timed out or failed once signals may have been sent.
+# GNU timeout uses 124 for expiry and 137 when the scan child or timeout itself is killed.
+scan_failure_description() {
+    local rc=$1 phase=$2 outcome=failed
+    case $rc in
+        124) outcome="timed out" ;;
+        137) outcome="was killed" ;;
+    esac
+    printf 'the %s process scan %s (exit %s, %sms elapsed, limit %ss)' \
+        "$phase" "$outcome" "$rc" "$SCAN_ELAPSED_MS" "$SCAN_TIMEOUT"
+}
+
 scan_failed() {
-    echo "worktree-remove: the holders could not be established: a process scan timed out or failed (limit ${SCAN_TIMEOUT}s). Nothing was removed; SIGTERM may already have been sent." >&2
+    echo "worktree-remove: the holders could not be established: $(scan_failure_description "$1" "$2"). Nothing was removed. SIGTERM may already have been sent." >&2
 }
 
 # blockers_of ROWS: print one line per blocker among ROWS (`PID<TAB>KIND<TAB>CMDLINE`): a holder
@@ -531,7 +545,7 @@ stop_holders() {
     set_now_ms
     deadline=$((NOW_MS + wait_s * 1000))
     while :; do
-        scan_holders "$wt" || { scan_failed; return 5; }
+        scan_holders "$wt" || { scan_failed "$?" "stop-loop"; return 5; }
         rows=$HOLDERS
         [ -n "$rows" ] || return 0
         if [ "$round" -eq 0 ]; then
@@ -567,7 +581,7 @@ stop_holders() {
                 # 0.4 s, so this can last about 5 s, and it is not counted in the --wait deadline.
                 for i in 1 2 3 4 5 6 7 8 9 10; do
                     sleep 0.1
-                    scan_holders "$wt" || { scan_failed; return 5; }
+                    scan_holders "$wt" || { scan_failed "$?" "mux-exit"; return 5; }
                     rows=$HOLDERS
                     found=0
                     for pid in "${mux_pids[@]}"; do
@@ -597,7 +611,7 @@ stop_holders() {
         sleep 0.5
     done
     # The last scan may predate the last signals: look once more before calling anything a survivor.
-    scan_holders "$wt" || { scan_failed; return 5; }
+    scan_holders "$wt" || { scan_failed "$?" final; return 5; }
     rows=$HOLDERS
     [ -n "$rows" ] || return 0
     {
@@ -724,7 +738,7 @@ main() {
     wt=$(resolve_worktree "$path") || exit 2
     root=$(main_checkout_of "$wt") || die "cannot find the main checkout of $wt"
 
-    scan_holders "$wt" || die "the process scan timed out or failed (limit ${SCAN_TIMEOUT}s); nothing was changed"
+    scan_holders "$wt" || die "$(scan_failure_description "$?" initial), so nothing was changed"
     holders=$HOLDERS
     if [ -z "$holders" ]; then
         echo "no holders under $wt" >&2

@@ -783,7 +783,8 @@ case_a_scan_that_blocks_is_bounded() {
     WORKTREE_REMOVE_SCAN_TIMEOUT=1 RUN_TIMEOUT=20 run "$WT"
     local took=$((SECONDS - t0))
     eq "exit 2: the script's own code, not the outer timeout's 124" 2 "$RC"
-    contains "says the scan timed out" "timed out" "$ERR"
+    contains "names the initial scan's timeout" "initial process scan timed out" "$ERR"
+    contains "the timeout exit status is reported" "exit 124" "$ERR"
     contains "says nothing was changed" "nothing was changed" "$ERR"
     eq "bounded: done within 10 s" yes "$([ "$took" -lt 10 ] && echo yes || echo no)"
     eq "the worktree is untouched" present "$(present "$WT")"
@@ -791,6 +792,48 @@ case_a_scan_that_blocks_is_bounded() {
     WORKTREE_REMOVE_SCAN_TIMEOUT=1 RUN_TIMEOUT=20 run --stop "$WT"
     eq "with --stop too: exit 2, nothing signalled or removed" 2 "$RC"
     eq "the worktree is untouched" present "$(present "$WT")"
+}
+
+case_a_failed_final_scan_names_its_outcome() {
+    echo "a_failed_final_scan_names_its_outcome"
+    local status reason
+    for status in 124 137 42; do
+        new_case "final-scan-$status"
+        fake 5099002 "$WT" cargo check
+        mkdir "$C/shim"
+        # Main and the stop loop both see the fixture holder. With --wait 0 and no mux,
+        # the third scan is the final verification after the attempted signal.
+        cat >"$C/shim/timeout" <<'EOF'
+#!/usr/bin/env bash
+case " $* " in
+    *" --internal-scan "*)
+        n=$(cat "$SHIM_COUNT" 2>/dev/null || echo 0)
+        n=$((n + 1))
+        echo "$n" >"$SHIM_COUNT"
+        if [ "$n" -eq 3 ]; then
+            exit "$SHIM_STATUS"
+        fi
+        ;;
+esac
+exec "$SHIM_REAL_TIMEOUT" "$@"
+EOF
+        chmod +x "$C/shim/timeout"
+        SHIM_COUNT="$C/count" SHIM_STATUS="$status" SHIM_REAL_TIMEOUT="$(command -v timeout)" \
+            PATH="$C/shim:$PATH" run --stop --wait 0 "$WT"
+        case $status in
+            124) reason="timed out" ;;
+            137) reason="was killed" ;;
+            *) reason=failed ;;
+        esac
+        eq "exit 5 after a failed final scan" 5 "$RC"
+        eq "three scans: initial, stop loop, final" 3 "$(cat "$C/count")"
+        contains "the final scan's outcome is named" "final process scan $reason" "$ERR"
+        contains "the scan subprocess's exit status is reported" "exit $status" "$ERR"
+        eq "the scan's elapsed time is reported" yes \
+            "$([[ $ERR =~ [0-9]+ms[[:space:]]elapsed ]] && echo yes || echo no)"
+        eq "the worktree is untouched" present "$(present "$WT")"
+        contains "git still lists it" "$WT" "$(G "$REPO" worktree list --porcelain)"
+    done
 }
 
 case_the_exit_6_listing_is_capped_and_omits_ignored_files() {
@@ -1237,6 +1280,7 @@ EOF
 
 case_a_parent_whose_cwd_is_inside_is_a_holder
 case_a_scan_that_blocks_is_bounded
+case_a_failed_final_scan_names_its_outcome
 case_the_parent_that_is_stoppable_by_kind_is_a_blocker
 case_no_holders_removes_cleanly
 case_a_detached_head_worktree_is_removed
