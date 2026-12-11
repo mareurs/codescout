@@ -714,7 +714,8 @@ fn rename_refusing_occupied(from: &Path, to: &Path) -> std::io::Result<()> {
 /// The bytes are staged the way [`atomic_write`] stages them (an exclusive, uniquely named
 /// sibling, removed on every failure path) and published with [`rename_no_clobber`], so a
 /// failure mid-write never leaves a partial file at `path`, and a creator that wins the race is
-/// never replaced. Missing parent directories are created.
+/// never replaced. Missing parent directories are created. On failure, the writer attempts to
+/// remove the directories it created, deepest first and only while they are empty.
 ///
 /// **`AlreadyExists` means exactly one thing: `path` is occupied** (a file, a directory, a
 /// symlink, even a dangling one). Any other `AlreadyExists` is re-kinded to
@@ -727,7 +728,7 @@ fn rename_refusing_occupied(from: &Path, to: &Path) -> std::io::Result<()> {
 /// a create can never replace, so its "before" is "absent", and `check_write` would otherwise
 /// refuse a racer's `project.toml` that holds a `[security]` table with `PermissionDenied` and
 /// the caller would never learn the path was taken. (2) `config::protected_files::check_write`
-/// (`PermissionDenied`). (3) `create_dir_all(parent)`. (4) stage and publish.
+/// (`PermissionDenied`). (3) create missing parents. (4) stage and publish.
 ///
 /// **Observations** (Linux, as in [`atomic_write`]): steps (1) to (3) record nothing, so a
 /// refusal there reads as `refused`. From step (4) an `Attempted` write is recorded, then
@@ -741,6 +742,49 @@ pub fn write_new_utf8(path: &Path, content: &str) -> std::io::Result<()> {
         &mut |file, bytes| std::io::Write::write_all(file, bytes),
         &mut rename_no_clobber,
     )
+}
+
+/// Parents created by one file publication, recorded shallowest first.
+#[derive(Default)]
+struct CreatedParents<'a>(Vec<&'a Path>);
+
+impl<'a> CreatedParents<'a> {
+    fn create(&mut self, parent: &'a Path) -> std::io::Result<()> {
+        let missing: Vec<_> = parent
+            .ancestors()
+            .take_while(|dir| !dir.as_os_str().is_empty() && !dir.is_dir())
+            .collect();
+        for dir in missing.into_iter().rev() {
+            match std::fs::create_dir(dir) {
+                Ok(()) => self.0.push(dir),
+                // Another writer may have made this directory while we were walking the chain.
+                Err(_) if dir.is_dir() => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+
+    fn keep(mut self) {
+        self.0.clear();
+    }
+}
+
+impl Drop for CreatedParents<'_> {
+    fn drop(&mut self) {
+        for dir in self.0.iter().rev() {
+            if let Err(e) = std::fs::remove_dir(dir) {
+                match e.kind() {
+                    std::io::ErrorKind::NotFound => {}
+                    std::io::ErrorKind::DirectoryNotEmpty => break,
+                    _ => {
+                        tracing::warn!(path = %dir.display(), error = %e, "could not remove a parent created for a failed write");
+                        break;
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// The body of [`write_new_utf8`], parametrised like [`atomic_write_with`]: the staging names
@@ -760,8 +804,9 @@ fn write_new_with(
     }
     crate::config::protected_files::check_write(path, content)
         .map_err(|msg| std::io::Error::new(std::io::ErrorKind::PermissionDenied, msg))?;
+    let mut parents = CreatedParents::default();
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| {
+        parents.create(parent).map_err(|e| {
             not_an_occupied_target(e, &format!("could not create {}", parent.display()))
         })?;
     }
@@ -788,6 +833,9 @@ fn write_new_with(
         )),
         other => other,
     };
+    if result.is_ok() {
+        parents.keep();
+    }
     #[cfg(target_os = "linux")]
     crate::observations::server::observe_write(
         path,
@@ -2822,6 +2870,57 @@ mod no_clobber_tests {
             "the staging file must exist while the write runs: {staged_during_write:?}"
         );
         assert!(names(dir.path()).is_empty(), "{:?}", names(dir.path()));
+    }
+
+    #[test]
+    fn a_failed_write_removes_the_parent_directories_it_created() {
+        let dir = tempdir().unwrap();
+        let existing = dir.path().join("existing");
+        std::fs::create_dir(&existing).unwrap();
+        let fresh = existing.join("fresh");
+        let parent = fresh.join("deep");
+        let path = parent.join("doc.md");
+
+        let err = write_new_with(
+            &path,
+            "NEW CONTENT",
+            &mut || staging_path(&path, &fresh_staging_nonce()),
+            &mut |file, bytes| {
+                assert!(parent.is_dir(), "the writer did create the parent");
+                std::io::Write::write_all(file, &bytes[..3])?;
+                Err(std::io::Error::from_raw_os_error(28))
+            },
+            &mut rename_no_clobber,
+        )
+        .unwrap_err();
+
+        assert_eq!(err.raw_os_error(), Some(28));
+        assert!(!fresh.exists(), "the failed write left a new directory");
+        assert!(existing.is_dir(), "the existing parent must stay");
+    }
+
+    #[test]
+    fn a_failed_write_preserves_a_file_another_writer_published_in_the_new_parent() {
+        let dir = tempdir().unwrap();
+        let parent = dir.path().join("fresh");
+        let path = parent.join("doc.md");
+        let sibling = parent.join("sibling.md");
+
+        let err = write_new_with(
+            &path,
+            "LOSER",
+            &mut || staging_path(&path, &fresh_staging_nonce()),
+            &mut |_, _| {
+                std::fs::write(&sibling, "WINNER")?;
+                Err(std::io::Error::from_raw_os_error(28))
+            },
+            &mut rename_no_clobber,
+        )
+        .unwrap_err();
+
+        assert_eq!(err.raw_os_error(), Some(28));
+        assert_eq!(read(&sibling), "WINNER");
+        assert_eq!(names(&parent), vec!["sibling.md"]);
     }
 }
 
