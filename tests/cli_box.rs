@@ -12435,6 +12435,15 @@ fn the_first_bare_call_makes_the_skeleton_and_the_second_call_says_nothing() {
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
     let lines = skeleton_lines(&shown);
     assert_eq!(lines[0], SKELETON_MADE, "{shown}");
+    // The lines follow the view: they come after its `state:` line and end the output.
+    let all: Vec<&str> = shown.lines().collect();
+    let first = all.iter().position(|l| l.starts_with("skeleton:")).unwrap();
+    let state = all.iter().position(|l| l.starts_with("state:")).unwrap();
+    assert!(state < first, "the skeleton lines follow the view: {shown}");
+    assert!(
+        all[first..].iter().all(|l| l.starts_with("skeleton:")),
+        "nothing but skeleton lines after the first: {shown}"
+    );
     assert!(
         lines[1].starts_with(
             "skeleton: git add .codescout/harness.md docs/boxes/runtime/readme.md docs/boxes/runtime/runtime/readme.md"
@@ -12547,8 +12556,12 @@ fn a_skeleton_in_a_linked_worktree_makes_nothing_and_names_the_main_checkout() {
     let lines = skeleton_lines(&shown);
     assert_eq!(lines.len(), 1, "{shown}");
     let main = fx.root.canonicalize().unwrap();
-    assert!(
-        lines[0].ends_with(&format!("codescout box --project {}", main.display())),
+    assert_eq!(
+        lines[0],
+        format!(
+            "skeleton: this is a linked worktree, where the skeleton step makes nothing; make the missing parts with: codescout box --project {}",
+            main.display()
+        ),
         "the line names the call to make in the main checkout: {shown}"
     );
     assert!(!wt.join(".codescout/harness.md").exists(), "{shown}");
