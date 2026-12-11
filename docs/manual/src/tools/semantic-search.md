@@ -404,7 +404,9 @@ Two details worth knowing before reading the numbers:
   is this tool's primary subject, and an outage in the secondary one must not turn its
   report into an error.
 
-The `hint` inside this block names `memory(action='write')` for missing entries and
-`memory(action='forget')` for orphaned points, and explicitly rules out
-`codescout migrate-memories --in-place` — the repair anyone would reach for first, and
-the one guaranteed to report success while changing nothing.
+For a single checkout, the hint points to `codescout migrate-memories --in-place`
+for missing points and `memory(action='delete', topic=<name>)` for orphaned topics.
+
+In a linked worktree, the report covers both checkouts. Run `codescout index --verify`
+from the main checkout to check its memory index separately. Apply repairs in the
+checkout that owns the affected topics.

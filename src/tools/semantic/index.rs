@@ -596,6 +596,7 @@ impl crate::tools::Tool for IndexVerify {
         // subject, and a memory-store outage must not turn its report into an error.
         let pin = ctx.workspace_override.as_deref();
         let keys = ctx.agent.checkout_keys(pin, None).await?;
+        let linked_memory_view = keys.main.is_some();
         let memories = match ctx.agent.checkout_memory(keys, pin).await {
             Ok(store) => {
                 // SHARED topics only — `cross_embed_memory` runs under `if !private`,
@@ -623,7 +624,7 @@ impl crate::tools::Tool for IndexVerify {
                         "missing_sample": m.missing_sample,
                         "orphan_count": m.orphan_count,
                         "orphan_sample": m.orphan_sample,
-                        "hint": memory_coverage_hint(&m),
+                        "hint": memory_coverage_hint(&m, linked_memory_view),
                     }),
                     Err(e) => json!({"status": "unchecked", "reason": format!("{e:#}")}),
                 }
@@ -727,9 +728,12 @@ fn complete_hint(collection: &str) -> String {
     format!("Index is level with HEAD and covers every eligible file in `{collection}`, plus the shared memory store. NOT covered: the librarian's artifact vectors, which live in a separate per-project store this tool never opens and can be wholly absent while every field above reads clean. Check that lane separately — `doc(action=\"find\", semantic=\"…\")` returning results is the cheapest positive test; `librarian(action=\"reindex\", reembed=true)` builds it.")
 }
 
-/// The one next action for a memory-coverage result.
+/// The next action for a memory-coverage result.
 ///
-/// Names `codescout migrate-memories --in-place`, which reads the missing memories from
+/// A linked worktree's report combines two stores by topic name. Check main separately
+/// before applying a repair that operates on one checkout.
+///
+/// For a single checkout, names `codescout migrate-memories --in-place`, which reads the missing memories from
 /// disk **server-side**. The first cut of this hint said to re-run `memory(action='write')`
 /// with each memory's current content — correct for a human with the file open, wrong for
 /// an agent. That routes the bytes through the caller's context, making the caller a lossy
@@ -741,27 +745,42 @@ fn complete_hint(collection: &str) -> String {
 /// alongside it, because the store-driven pass cannot see a point that was never written.
 /// Both passes now run under that one flag, so the hint names one command rather than
 /// ruling one out.
-fn memory_coverage_hint(m: &crate::memory::MemoryIntegrity) -> String {
+fn memory_coverage_hint(m: &crate::memory::MemoryIntegrity, linked_worktree: bool) -> String {
     if m.missing_count == 0 && m.orphan_count == 0 {
         return "Every memory on disk has a point, and every point has a file.".to_string();
     }
     let mut parts = Vec::new();
     if m.missing_count > 0 {
+        let repair = if linked_worktree {
+            ""
+        } else {
+            " Repair with `codescout migrate-memories --in-place`, which reads them from disk server-side."
+        };
         parts.push(format!(
-            "{} memory/memories are on disk with NO point — invisible to recall. Repair \
-             with `codescout migrate-memories --in-place`, which reads them from disk \
-             server-side: {}.",
+            "{} memory/memories are on disk with NO point — invisible to recall: {}.{repair}",
             m.missing_count,
             m.missing_sample.join(", ")
         ));
     }
     if m.orphan_count > 0 {
+        let repair = if linked_worktree {
+            ""
+        } else {
+            " Drop with `memory(action='delete', topic=<name>)`."
+        };
         parts.push(format!(
-            "{} point(s) have no file on disk — recall can still return them. Drop with \
-             memory(action='delete', topic=<name>): {}.",
+            "{} point(s) have no file on disk — recall can still return them: {}.{repair}",
             m.orphan_count,
             m.orphan_sample.join(", ")
         ));
+    }
+    if linked_worktree {
+        parts.push(
+            "This memory report covers the worktree and its main checkout. Run `codescout index --verify` \
+             from the main checkout to check its memory index separately. Apply repairs in the checkout \
+             that owns the affected topics."
+                .to_string(),
+        );
     }
     parts.join(" ")
 }
@@ -917,7 +936,7 @@ mod integrity_verdict_tests {
     /// as a buffer handle that cannot be re-emitted as a tool argument.
     #[test]
     fn missing_hint_names_the_repair_and_rules_out_the_wrong_one() {
-        let h = super::memory_coverage_hint(&mem_integrity(&["eval-design"], &[]));
+        let h = super::memory_coverage_hint(&mem_integrity(&["eval-design"], &[]), false);
         assert!(h.contains("eval-design"), "must name the memory: {h}");
         assert!(
             h.contains("migrate-memories --in-place"),
@@ -934,7 +953,7 @@ mod integrity_verdict_tests {
     /// disk server-side, the stale points are dropped through the tool.
     #[test]
     fn hint_reports_missing_and_orphans_together() {
-        let h = super::memory_coverage_hint(&mem_integrity(&["lost"], &["stale-point"]));
+        let h = super::memory_coverage_hint(&mem_integrity(&["lost"], &["stale-point"]), false);
         assert!(h.contains("lost") && h.contains("stale-point"), "{h}");
         assert!(
             h.contains("migrate-memories --in-place") && h.contains("memory(action='delete'"),
@@ -955,7 +974,7 @@ mod integrity_verdict_tests {
     /// SEAM rather than the substrings.
     #[test]
     fn hint_clauses_are_separated_sentences() {
-        let h = super::memory_coverage_hint(&mem_integrity(&["lost"], &["stale-point"]));
+        let h = super::memory_coverage_hint(&mem_integrity(&["lost"], &["stale-point"]), false);
         assert!(
             !h.contains("lost 1 point"),
             "clauses ran together — a name flush against a count reads as one token: {h}"
@@ -970,7 +989,7 @@ mod integrity_verdict_tests {
     /// permanently alarming hint is how the whole report gets learned around.
     #[test]
     fn clean_memory_hint_is_not_a_warning() {
-        let h = super::memory_coverage_hint(&mem_integrity(&[], &[]));
+        let h = super::memory_coverage_hint(&mem_integrity(&[], &[]), false);
         assert!(!h.contains("memory(action="), "no repair to name: {h}");
         assert!(!h.to_lowercase().contains("missing"), "{h}");
     }

@@ -120,6 +120,22 @@ async fn seed_chunk(dir: &Path, project_id: &str, file: &str) {
         .unwrap();
 }
 
+async fn seed_memory(root: &Path, project_id: &str, title: &str) {
+    let point = crate::retrieval::memory_payload::SemanticMemory {
+        project_id: project_id.into(),
+        bucket: "structured".into(),
+        title: title.into(),
+        content: "text\n".into(),
+        anchors: Vec::new(),
+        created_at: "0".into(),
+        updated_at: "0".into(),
+    };
+    SqliteVecSemanticMemoryStore::at(root.join(".codescout/embeddings"))
+        .upsert(&point, &[1.0, 0.0, 0.0])
+        .await
+        .unwrap();
+}
+
 async fn ctx_for(root: &Path) -> ToolContext {
     let agent = Agent::new(Some(root.to_path_buf())).await.unwrap();
     ToolContext {
@@ -481,19 +497,7 @@ async fn verify_in_a_linked_worktree_covers_memories_from_both_checkouts() {
         (&layout.main, "proj", "main-only"),
         (&layout.wt, own_key.as_str(), "branch-only"),
     ] {
-        let point = crate::retrieval::memory_payload::SemanticMemory {
-            project_id: key.into(),
-            bucket: "structured".into(),
-            title: title.into(),
-            content: "text\n".into(),
-            anchors: Vec::new(),
-            created_at: "0".into(),
-            updated_at: "0".into(),
-        };
-        SqliteVecSemanticMemoryStore::at(root.join(".codescout/embeddings"))
-            .upsert(&point, &[1.0, 0.0, 0.0])
-            .await
-            .unwrap();
+        seed_memory(root, key, title).await;
     }
 
     let r = verify(&layout.wt).await;
@@ -502,6 +506,55 @@ async fn verify_in_a_linked_worktree_covers_memories_from_both_checkouts() {
     assert_eq!(r["memories"]["in_store"], 3, "{r}");
     assert_eq!(r["memories"]["missing_count"], 0, "{r}");
     assert_eq!(r["memories"]["orphan_count"], 0, "{r}");
+}
+
+#[tokio::test]
+async fn verify_in_a_linked_worktree_scopes_its_orphan_memory_hint() {
+    assert_sqlite_backend();
+    let layout = linked_worktree_layout();
+    let own_key = format!("proj@{WORKTREE_NAME}");
+    for (root, key, title) in [
+        (&layout.main, "proj", "main-orphan"),
+        (&layout.wt, own_key.as_str(), "branch-orphan"),
+    ] {
+        seed_memory(root, key, title).await;
+    }
+
+    let main_memories = layout.main.join(".codescout/memories");
+    std::fs::create_dir_all(&main_memories).unwrap();
+    std::fs::write(main_memories.join("main-missing.md"), "text\n").unwrap();
+
+    let report = verify(&layout.wt).await;
+    let memories = &report["memories"];
+    assert_eq!(
+        memories["missing_sample"],
+        json!(["main-missing"]),
+        "{report}"
+    );
+    assert_eq!(memories["orphan_count"], 2, "{report}");
+    assert_eq!(
+        memories["orphan_sample"],
+        json!(["branch-orphan", "main-orphan"]),
+        "{report}"
+    );
+    let hint = memories["hint"].as_str().unwrap();
+    assert!(
+        hint.contains("codescout index --verify") && hint.contains("main checkout"),
+        "{hint}"
+    );
+    assert!(!hint.contains("memory(action='delete'"), "{hint}");
+    assert!(!hint.contains("migrate-memories --in-place"), "{hint}");
+
+    let main_report = verify(&layout.main).await;
+    let memories = &main_report["memories"];
+    assert_eq!(
+        memories["orphan_sample"],
+        json!(["main-orphan"]),
+        "{main_report}"
+    );
+    let hint = memories["hint"].as_str().unwrap();
+    assert!(hint.contains("memory(action='delete'"), "{hint}");
+    assert!(hint.contains("migrate-memories --in-place"), "{hint}");
 }
 
 /// Delta chunks with no recorded dirty paths: the search warns that main may serve stale
