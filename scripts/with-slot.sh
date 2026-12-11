@@ -21,8 +21,8 @@
 # dir lies below an empty `.git` (or `.jj`) that nobody removed: 13 librarian::tools tests
 # failed that way under the ambient TMPDIR and passed in the gate, whose TMPDIR is a tmpfs
 # directory (bug 171ecb0b8c6ffdf8; the gate's own look is in scripts/gate.sh). So before the
-# command runs, this walks from ${TMPDIR:-/tmp} up to / for a `.git` or `.jj`. If it finds
-# one, TMPDIR becomes /dev/shm/codescout-targeted-tmp-<uid> (created mode 700 by mkdir -m, kept
+# command runs, this checks both the given ${TMPDIR:-/tmp} and its physical path for a `.git`
+# or `.jj` ancestor. If it finds one, TMPDIR becomes /dev/shm/codescout-targeted-tmp-<uid> (created mode 700 by mkdir -m, kept
 # between runs) for this command only, and one line on stderr names the marker directory and
 # both values. It only warns, and leaves TMPDIR alone, when /dev/shm is absent or unwritable,
 # when that directory exists and is a symlink, is not a directory, is not owned by this user or
@@ -36,20 +36,6 @@
 # TMPDIR unchanged, nothing created): it would resolve against the caller's cwd.
 
 set -u
-
-# tmp_marker_above <dir> — print the nearest directory at or above <dir> that holds a `.git` or
-# `.jj` (tested with -e, as the code under test does, so an empty directory counts) and return 0.
-# Return 1 when there is none, 2 when <dir> cannot be resolved.
-tmp_marker_above() {
-    local d
-    d=$(cd "$1" 2>/dev/null && pwd -P) || return 2
-    while [ -n "$d" ]; do
-        if [ -e "$d/.git" ] || [ -e "$d/.jj" ]; then printf '%s\n' "$d"; return 0; fi
-        [ "$d" = / ] && break
-        d=$(dirname -- "$d")
-    done
-    return 1
-}
 
 # relocate_tmp — see the TMPDIR paragraph in the header. Always returns 0.
 relocate_tmp() {
@@ -114,6 +100,7 @@ if [ "$1" = "--slot" ]; then
     [ -z "${CARGO_TARGET_DIR:-}" ] || { echo "with-slot.sh: --slot contradicts the preset CARGO_TARGET_DIR" >&2; exit 2; }
 fi
 
+. "$(dirname "${BASH_SOURCE[0]}")/slot-pool.sh" || exit 2
 [ -n "${CARGO_TARGET_DIR:-}" ] && { relocate_tmp; exec "$@"; }
 
 # manifest_outside_checkout <args...> — the lease is recorded for the checkout of the working directory
@@ -141,7 +128,6 @@ if why=$(manifest_outside_checkout "$@"); then
     exit 2
 fi
 
-. "$(dirname "${BASH_SOURCE[0]}")/slot-pool.sh" || exit 2
 lease_gate_target with-slot.sh "$slot" || exit 2
 echo "with-slot.sh: CARGO_TARGET_DIR=$CARGO_TARGET_DIR (leased until this command exits)" >&2
 relocate_tmp

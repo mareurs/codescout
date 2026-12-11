@@ -270,19 +270,13 @@ fi
 
 # A `.git` or `.jj` at or above the directory the tests make their temp dirs in turns every "no repository
 # above me" test red, and only three grep tests say why, minutes into a lane (bug 3c5fa35d9d2754a7: about 50
-# tests red on 2026-11-16 from an empty `.git` in /tmp). Look before any lane starts, and say it in one line.
+# tests red on 2026-11-16 from an empty `.git` in /tmp). Check the given path and its physical path before
+# any lane starts, and say it in one line.
 # CODESCOUT_GATE_TMP_PREFLIGHT=off skips the look (tests/gate-slot.sh drives this script from a temp dir of
 # its own, which may lie below such a marker on a machine that has the hazard).
 if [ "${CODESCOUT_GATE_TMP_PREFLIGHT:-on}" != off ]; then
     gate_tmp_root="${GATE_TMP:-${TMPDIR:-/tmp}}"
-    gate_marker_dir=""
-    gate_d=$(cd "$gate_tmp_root" 2>/dev/null && pwd -P) || gate_d=""
-    while [ -n "$gate_d" ]; do
-        if [ -e "$gate_d/.git" ] || [ -e "$gate_d/.jj" ]; then gate_marker_dir="$gate_d"; break; fi
-        [ "$gate_d" = / ] && break
-        gate_d=$(dirname -- "$gate_d")
-    done
-    if [ -n "$gate_marker_dir" ]; then
+    if gate_marker_dir=$(tmp_marker_above "$gate_tmp_root"); then
         echo "gate.sh: refusing to start: $gate_marker_dir holds a .git or .jj, and the tests' temp dir ($gate_tmp_root) lies below it, so every test that expects no repository above its temp dir would fail (bug 3c5fa35d9d2754a7). Remove the marker (rmdir refuses a non-empty directory), or set CODESCOUT_GATE_TMPFS_BASE to a tmpfs directory with none above it." >&2
         exit 2
     fi

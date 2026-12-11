@@ -951,3 +951,25 @@ lease_evict_lessee() {
         "$(git rev-parse --show-toplevel 2>/dev/null)" "${CARGO_HOME:-$HOME/.cargo}"
     slot_drop_pins "$1" "$SLOT_DIR"
 }
+
+# Print the nearest .git or .jj ancestor, checking the physical path first and
+# then the input spelling. Some tests walk parents without resolving symlinks.
+# Return 1 when no marker exists, 2 when the directory cannot be resolved.
+tmp_marker_above() {
+    local logical="$1" physical dir
+    physical=$(CDPATH= cd -P -- "$logical" 2>/dev/null && pwd -P) || return 2
+    [[ "$logical" = /* ]] || logical="$PWD/$logical"
+    local -a starts=("$physical")
+    [ "$logical" = "$physical" ] || starts+=("$logical")
+    for dir in "${starts[@]}"; do
+        while :; do
+            if [ -e "$dir/.git" ] || [ -e "$dir/.jj" ]; then
+                printf '%s\n' "$dir"
+                return 0
+            fi
+            [ "$dir" = / ] && break
+            dir=$(dirname -- "$dir")
+        done
+    done
+    return 1
+}

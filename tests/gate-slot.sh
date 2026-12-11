@@ -495,6 +495,21 @@ eq "b) the same on the preset CARGO_TARGET_DIR path" "$(k2_seen k9b)|$(k2_lines 
 k2_run k9c CODESCOUT_GATE_TMP_PREFLIGHT=on TMPDIR="$WORK/no-such-tmp-dir"
 eq "b) a TMPDIR that cannot be resolved is left alone" "$(k2_seen k9c)|$(k2_lines k9c)" "$WORK/no-such-tmp-dir|0"
 
+# The target is clean, but walking up the name passed as TMPDIR reaches the marker.
+mkdir -p "$K2_BASE/symlink-target"
+ln -s -- "$K2_BASE/symlink-target" "$MARKED/link-to-clean"
+k2_run k9link TMPDIR="$MARKED/link-to-clean"
+eq "b) a symlink out of a marked ancestor still moves TMPDIR" "$(k2_seen k9link)" "$TMPK"
+eq "b) the redirect names the ancestor in the input path" \
+    "$(grep -cF "$MARKED_REAL holds a .git or .jj above TMPDIR" "$WORK/out-k9link")" "1"
+
+run_gate pflink sid-pflink CODESCOUT_GATE_TMP_PREFLIGHT=on TMPDIR="$MARKED/link-to-clean"; PF_LINK_RC=$?
+eq "F3. the gate also refuses the marked symlink path" "$PF_LINK_RC" "2"
+eq "F3. it names the ancestor in the input path" \
+    "$(grep -cF "$MARKED_REAL holds a .git or .jj" "$WORK/out-pflink")" "1"
+eq "F3. no cargo lane ran through the marked symlink path" \
+    "$([ -e "$WORK/seen-pflink" ] && echo ran || echo none)" "none"
+
 k2_run k10 CODESCOUT_GATE_TMP_PREFLIGHT=off TMPDIR="$MARKED/tmp"
 eq "c) CODESCOUT_GATE_TMP_PREFLIGHT=off leaves TMPDIR untouched even with a marker" "$(k2_seen k10)" "$MARKED/tmp"
 eq "c) and prints no such line" "$(k2_lines k10)" "0"
@@ -1614,7 +1629,7 @@ w4_run() { # w4_run <tag> [VAR=value ...]
     local tag="$1"; shift
     scrub_ram_env
     ( cd "$FX" && env "${SCRUB[@]}" -u GATE_TIER -u RAM_DEV -u RAM_MMSTAT -u CODESCOUT_CONTEXT_FILE \
-        HOME="$WORK/home" PATH="$WORK/bin:$PATH" CARGO_TARGET_DIR="$WORK/fixture-w4-target" \
+        HOME="$WORK/home" PATH="$WORK/bin:$PATH" CARGO_TARGET_DIR="$WORK/fixture-w4-target" CODESCOUT_GATE_TMP_PREFLIGHT=off \
         GATE_TEST_TAG="$tag" GATE_TEST_WORK="$WORK" "$@" bash scripts/gate.sh --check ) > "$WORK/out-$tag" 2>&1
 }
 w4_run w4; rc=$?
@@ -1974,7 +1989,7 @@ cp "$POOLDIR/../bundled/session_context.py" "$WORK/repo/bundled/fmt-mine.sh" "$Z
 printf 'gate_pool_event() { printf "%%s\\n" "$*" >> "%s"; }\n' "$ZE" > "$ZW/scripts/slot-pool.sh"
 scrub_ram_env
 ( cd "$ZW" && env "${SCRUB[@]}" -u GATE_TIER -u RAM_DEV -u RAM_MMSTAT -u CODESCOUT_CONTEXT_FILE \
-    HOME="$WORK/home" PATH="$WORK/bin:$PATH" CARGO_TARGET_DIR="$WORK/z-target" \
+    HOME="$WORK/home" PATH="$WORK/bin:$PATH" CARGO_TARGET_DIR="$WORK/z-target" CODESCOUT_GATE_TMP_PREFLIGHT=off \
     GATE_TEST_TAG=z5 GATE_TEST_WORK="$WORK" bash scripts/gate.sh --check ) > "$WORK/out-z5" 2>&1; rc=$?
 eq "Z15 the linked fixture with a fake gate_pool_event exits 0" "$rc" "0"
 zf="$(grep -m1 '^result ' "$ZE")"
@@ -1991,7 +2006,7 @@ z_pos() { z_field "$1" base; z_field "$1" behind; z_field "$1" ahead; }
 z_at()  { grep '^result ' "$ZE" | sed -n "${1}p"; }
 z_linked_gate() {
     ( cd "$ZW" && env "${SCRUB[@]}" -u GATE_TIER -u RAM_DEV -u RAM_MMSTAT -u CODESCOUT_CONTEXT_FILE \
-        HOME="$WORK/home" PATH="$WORK/bin:$PATH" CARGO_TARGET_DIR="$WORK/z-target" \
+        HOME="$WORK/home" PATH="$WORK/bin:$PATH" CARGO_TARGET_DIR="$WORK/z-target" CODESCOUT_GATE_TMP_PREFLIGHT=off \
         GATE_TEST_TAG="$1" GATE_TEST_WORK="$WORK" bash scripts/gate.sh --check ) > "$WORK/out-$1" 2>&1
 }
 eq "Z21 a branch level with experiments is behind 0 ahead 0" "$(z_pos "$zf" | tr '\n' ' ')" "experiments 0 0 "
