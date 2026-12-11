@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: blocked
+status: done
 title: 'Review the removal of read-only activation on 2026-12-12: count write refusals, writes into unintended roots, and the 22 ignored tests'
+closed: 2026-12-11
 created: 2026-11-28
 direction: box
 entry_kind: residual
 log:
 - '2026-11-28 blocked created codescout:74b857c4-d809-420d-b1d1-0a30928138a6'
-revisit_by: 2026-12-12
+- '2026-12-11 blocked -> done codescout:22d18c64-6c1b-4f9f-89ef-29efcb9a43bd'
 source: docs/usage-reports/2026-11-28-usage-analysis.md
-status_since: 2026-11-28
+status_since: 2026-12-11
 ---
 
 Commit `bf8c92f64` on branch `fix/no-read-only-20261128` (not yet on `experiments`; the SHA changes if rebased, so cite it by patch-id too) makes `AgentInner::resolve_read_only` (`src/agent/mod.rs`) return `false` for every root and every request. Operator decision 2026-11-28, temporary: "revisit in 2 weeks to see whether it broke anything".
@@ -40,4 +41,12 @@ Commit `bf8c92f64` on branch `fix/no-read-only-20261128` (not yet on `experiment
 
 **Done 2026-12-11 (`edb47d3ca`): items (1) and (2).** The `workspace` response has no `read_only`, the compact and text forms print no `(rw)`/`(ro)`, and the read-only switch hint, the access-mode hint and the repo-name branch are gone. The `workspace` schema no longer lists `read_only`; a call that sends it is accepted and changes nothing (`a_leftover_read_only_argument_is_accepted_and_changes_nothing`). The write refusal names `workspace(action='activate', path=…)` without `read_only=false`. A check with `references` found no reader of the response field outside this repository's tests; the companion hooks, overseer and mirela were searched earlier and read none.
 
-**Still open.** Item (3): a re-activation resets a peer-served project to read-write (`build_workspace` sets `read_only: false`), and the refusal text still offers that re-activation as the way to lift the block. Decide whether `peer-serve --read-only` must resist it. Close this entry when that is decided.
+**Item (3) decided 2026-12-11: `peer-serve --read-only` need not resist re-activation; keep the second layer.** The question assumed a peer caller can re-activate. It cannot. `handle_tool_call_inner` (`src/peer/server.rs`) rejects every tool outside `PEER_EXPOSED_TOOLS` before dispatch, and that list holds only read tools (`symbols`, `symbol_at`, `references`, `call_graph`, `tree`, `grep`, `search_by_description`, `semantic_search`, `read_file`, `get_guide`): no `workspace`, no write tool. So a peer caller reaches neither a re-activation nor the gate's read-only refusal text. The allow-list is the wall; `ActiveProject.read_only` set by `build_server_for_with_env` is the second layer, as the comment on `PeerServe` says. Auto-spawned peers are read-only because the `--read-only` CLI default is `true` (`build_peer_serve_args` omits the flag).
+
+Consequence: in production the read-only branch of `check_tool_access` (the `@ack_*` replay, the pin lift, the displaced-default notice, the refusal text) has no live caller. Only tests reach it, through `test_support::mark_default_read_only`. The operator chose to keep it as defence in depth rather than delete it.
+
+**Revisit when:** `PEER_EXPOSED_TOOLS` gains its first write tool or `workspace`. Then the second layer becomes the wall, and it needs an end-to-end test through the peer protocol (today no test reaches it that way). If the operator instead wants the dead branch removed, that is a new stage with a full gate; `ActiveProject.read_only` would stay as an advertised value in `hello`.
+
+## Closed
+
+Read-only activation removed (d53c6f566, edb47d3ca). Item 3 decided 2026-12-11: the peer allow-list is the wall, re-activation is not reachable by a peer; the read-only branch of the gate stays as a second layer. Revisit when PEER_EXPOSED_TOOLS gains a write tool or workspace.
