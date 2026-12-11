@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: recorded
 title: 'T-36: read_file past a symbol needs force=true, and agents send force up front'
+closed: 2026-12-11
 created: 2026-11-26
 entry_kind: observation
 log:
 - '2026-11-26 open created codescout:056cf764-1d6d-4f1f-96af-91404e71612b'
-status_since: 2026-11-26
+- '2026-12-11 open -> recorded codescout:22d18c64-6c1b-4f9f-89ef-29efcb9a43bd'
+status_since: 2026-12-11
 ---
 
 **Tool:** `read_file(path, start_line, end_line)` over a named symbol, refused by the IL-1 gate (`il1_read_overlaps_symbol`); override `force=true`.
@@ -26,3 +28,7 @@ status_since: 2026-11-26
 **Ideal.** Split the two meanings of `force` in the record, then measure again. If most of the 42,919 are the IL-1 override, the gate is a reflex and loses its purpose; if few are, the refusal works as a redirect and stays.
 
 **Prompt gap.** Unknown until the split is measured.
+
+## Closed
+
+IL-1 serves the range with no refusals (il1_read_overlaps_symbol 0, baseline 874) and no byte regression (highest day 4,607 B). Symbols per call fell about a quarter (7.28 to 5.53 per 100 calls, claude-code); range reads rose. The day-level threshold was a session-mix artefact. Review: runtime/runtime 2026-12-11-review-il-1-did-serving-the-source-range-halve-symbols-calls.

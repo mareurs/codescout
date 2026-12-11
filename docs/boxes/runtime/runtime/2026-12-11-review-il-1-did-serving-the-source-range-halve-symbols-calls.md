@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Review IL-1: did serving the source range halve symbols calls per session, or did sessions get shorter?'
+closed: 2026-12-11
 created: 2026-12-11
 entry_kind: decision
 log:
 - '2026-12-11 open created codescout:22d18c64-6c1b-4f9f-89ef-29efcb9a43bd'
+- '2026-12-11 open -> done codescout:22d18c64-6c1b-4f9f-89ef-29efcb9a43bd'
 status_since: 2026-12-11
 ---
 
@@ -36,3 +38,7 @@ status_since: 2026-12-11
 **Reading.** The threshold "symbols per session fall by half" is crossed by the day-level median but not by the per-call share; the real fall is about a quarter. The direction fits a part of the symbols calls being replaced by a range read, which IL-1 makes cheaper. The data cannot show that IL-1 is the cause: 3.5 weeks separate the windows, and the model, the task mix and other changes moved too. It cannot show whether the agent lost a symbol overview it needed. Limits: the 400-or-more bucket has 40 new sessions; `session_id` is one MCP connection, not one conversation; the "old" regime starts 2026-11-11.
 
 **Proposed closure (the operator decides):** no revert and no further change; close this decision as reviewed, close T-36 `recorded` with the verdict "IL-1 serves the range with no refusals and no byte regression; symbols per call fell about a quarter, range reads rose; the day-level threshold was a session-mix artefact".
+
+## Closed
+
+Reviewed 2026-12-11 (per-session comparison, claude-code only). No revert, no change. The day-level halving of symbols per session was a session-mix artefact (median calls per session 84 to 7) plus the timing client; symbols per 100 calls fell about a quarter (7.28 to 5.53) and range reads rose in sessions of 100+ calls. Figures in this entry and T-36.
