@@ -1322,6 +1322,8 @@ struct RootFacts {
     boxes: Vec<Value>,
     /// The scratch boxes of the other sessions, after the sweep.
     scratch: Vec<ScratchLine>,
+    /// The old folders of the box system that exist ([`super::root::old_folders_present`]).
+    old_folders: Vec<&'static str>,
 }
 
 impl RootFacts {
@@ -1382,6 +1384,7 @@ fn gather_root(
         scratch: sweep.map_or_else(Vec::new, |s| {
             scratch::report_and_expire(s.boxes_dir, s.own, s.liveness, s.now)
         }),
+        old_folders: super::root::old_folders_present(root),
     }
 }
 
@@ -1442,6 +1445,7 @@ fn root_json(f: &RootFacts) -> String {
         "candidates": found,
         "boxes": f.boxes,
         "scratch": f.scratch.iter().map(scratch_json).collect::<Vec<_>>(),
+        "old_folders": f.old_folders,
     });
     f.pend.root_json(&mut value);
     format!("{value}\n")
@@ -1576,12 +1580,11 @@ fn root_tail(f: &RootFacts, root: &Path) -> String {
         );
     }
     tail.push('\n');
-    let old = super::root::old_folders_present(root);
-    if !old.is_empty() {
+    if !f.old_folders.is_empty() {
         let _ = writeln!(
             tail,
             "old folders: {}; codescout box check names the move",
-            old.join(", ")
+            f.old_folders.join(", ")
         );
     }
     let dirty = f.dirty.map_or("unknown".to_string(), |n| n.to_string());

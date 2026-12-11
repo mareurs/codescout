@@ -443,8 +443,9 @@ pub fn check_root(
     let live = collection_addresses(root).len();
     let extra = Addendum {
         scope: format!(
-            "check: {ROOT_LEDGER} ({dir}) and the root box. Scope: the ledger folder {dir}, the scripts in {SCRIPTS_DIR}/, the old folders of the box system and the keys and readmes of {live} live {collections}; a cited target in another folder is not checked.",
+            "check: {ROOT_LEDGER} ({dir}) and the root box. Scope: the ledger folder {dir}, the scripts in {SCRIPTS_DIR}/, the old folders of the box system ({old}) and the keys and readmes of {live} live {collections}; a cited target in another folder is not checked.",
             dir = loaded.dir,
+            old = OLD_FOLDERS.map(|(old, _)| old).join(", "),
             collections = if live == 1 { "collection" } else { "collections" }
         ),
         lists: vec![

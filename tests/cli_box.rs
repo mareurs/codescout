@@ -11378,6 +11378,44 @@ fn the_root_view_names_the_old_folders() {
     );
 }
 
+// The JSON root view names the old folders in `old_folders`, as the text view does: an array that is
+// empty when there is none, like `missing_boxes`.
+// mutation: drop the `old_folders` key from `root_json`.
+#[test]
+fn the_root_json_lists_the_old_folders() {
+    let fx = fixture();
+    let old_folders = |fx: &Fixture| -> serde_json::Value {
+        let out = boxed(fx, &["--json"]);
+        let stdout = text(&out.stdout);
+        let v: serde_json::Value = serde_json::from_str(&stdout).expect(&stdout);
+        v["old_folders"].clone()
+    };
+    assert_eq!(old_folders(&fx), serde_json::json!([]));
+    std::fs::create_dir_all(fx.root.join(".codescout/scripts")).unwrap();
+    std::fs::create_dir_all(fx.root.join(".codescout/state")).unwrap();
+    assert_eq!(
+        old_folders(&fx),
+        serde_json::json!([".codescout/scripts", ".codescout/state"])
+    );
+}
+
+// The scope line of the root `check` names the three old folders it looks for, so a reader who
+// sees no finding knows which paths were examined.
+// mutation: write `the old folders of the box system` without the three paths.
+#[test]
+fn root_check_scope_names_the_old_folders() {
+    let fx = fixture();
+    opt_in(&fx);
+    runtime_box(&fx, &[]);
+    let shown = text(&boxed(&fx, &["check"]).stdout);
+    assert!(
+        shown.contains(
+            "the old folders of the box system (.codescout/scripts, .codescout/templates, .codescout/state)"
+        ),
+        "{shown}"
+    );
+}
+
 // Candidates are a report, not a finding: a ledger whose only news is a candidate checks exit 0.
 #[test]
 fn root_check_with_candidates_only_exits_0() {
