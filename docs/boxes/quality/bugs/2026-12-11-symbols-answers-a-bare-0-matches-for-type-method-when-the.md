@@ -1,18 +1,23 @@
 ---
 kind: entry
-status: taken
+status: fixed
 title: symbols answers a bare 0 matches for Type/method when the impl header has generics or a qualified trait path
 anchors:
 - src/symbol/query.rs sha256:42e564beb423d9945b02bcccdafae8a99a06cd14fdf77a189fbfee39e50d41d1
-claimed_by: 97821387-518c-4fff-b9c7-a07bac4fa3ef
+closed: 2026-12-11
 created: 2026-12-11
 entry_kind: bug
 log:
 - '2026-12-11 open created codescout:97821387-518c-4fff-b9c7-a07bac4fa3ef'
 - '2026-12-11 open -> taken codescout:97821387-518c-4fff-b9c7-a07bac4fa3ef'
 - '2026-12-11 edited:claimed_by codescout:97821387-518c-4fff-b9c7-a07bac4fa3ef'
+- '2026-12-11 taken -> landed codescout:97821387-518c-4fff-b9c7-a07bac4fa3ef'
+- '2026-12-11 edited:claimed_by codescout:97821387-518c-4fff-b9c7-a07bac4fa3ef'
+- '2026-12-11 edited:unverified codescout:97821387-518c-4fff-b9c7-a07bac4fa3ef'
+- '2026-12-11 landed -> fixed codescout:97821387-518c-4fff-b9c7-a07bac4fa3ef'
 severity: med
 status_since: 2026-12-11
+unverified: 'Not fixed here: a query that writes a trait name unqualified (`impl Tool for X/call`) against a header that qualifies it still answers 0 matches.'
 ---
 
 **Summary:** `symbols(name="Type/method")`, the form the symbol-navigation guide gives for Rust, answers `0 matches` with no note when the method sits in an `impl` whose header carries generic or lifetime arguments. The agent reads that the method does not exist.
@@ -39,8 +44,13 @@ status_since: 2026-12-11
 
 ## Now
 
-Fix committed on branch `symbol-generic-impl` (worktree `.worktrees/symbol-generic-impl`), `939d52d2a`, not merged into `experiments`: the operator has not asked for the merge. The operator chose the lenient matcher (2026-12-11).
+Merged into `experiments` as `8b7be7bc8` (fast-forward, 2026-12-11). The running servers hold the old matcher until the binary is rebuilt.
 
-Verified on that branch: `./scripts/gate.sh --check` exit 0 (FMT, CLIPPY, LEAN, DEFAULT); over MCP with the real rust-analyzer, `BuildProvenance/current` and `Scratch/promote` answer `0 matches` on the installed binary and find the method on the built one, and `Shelf/promote` stays `0 matches` on both.
+## Fix provenance
 
-After the merge: `provenance` with the SHA on `experiments`, then close. The third call of the table (an unqualified trait name against `impl crate::tools::Tool for X`) is not fixed.
+- **SHA:** `8b7be7bc8b939d72170be4d1700c2f1db8586e03` (`experiments`)
+- **patch-id:** `30b641077ea4f629eb6b6d388f7f447175150e88`
+
+## Closed
+
+The `Type/method` form reaches a method of a generic `impl`. Verified on the pre-rebase commit: `./scripts/gate.sh --check` exit 0 and live MCP calls with rust-analyzer (the two failing queries of the table now find the method; a wrong type name stays `0 matches`). The rebase added only a documentation commit under it.
