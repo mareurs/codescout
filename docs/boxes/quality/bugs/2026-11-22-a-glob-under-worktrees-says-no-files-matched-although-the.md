@@ -1,14 +1,18 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: a glob under `.worktrees` says no files matched, although the same files read by path, and the error does not say the walk skips hidden and git-ignored entries
+closed: 2026-12-11
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-12-11 open -> landed codescout:anonymous'
+- '2026-12-11 landed -> fixed codescout:anonymous'
+- '2026-12-11 edited:unverified codescout:anonymous'
 severity: low
-status_since: 2026-11-22
-unverified: 'The message change has tests and a gate whose default lane was run in a second run (11975 passed, 1 red that passed alone afterwards; its cause not shown by content); the first run of that lane failed on a full RAM-tier slot. Live check 2026-11-21 (private release build of HEAD 182021468, default features, a plain directory with `.wt/src/a.txt` and `vis/b.txt`, tool `symbols`): the glob `.wt/src/*.txt` answered `no files matched glob pattern: .wt/src/*.txt` with the new hint naming `.wt`, and `vis/*.rs` answered the generic hint. That is the message only: the file in `.wt` exists and the walk still does not list it. NOT shown: which of hidden(true) and git_ignore(true) excludes .worktrees (both apply); the walk still skips the directory; the hint is not given for a hidden directory behind a wildcard or a git-ignored visible one; a live run inside a real `.worktrees` directory.'
+status_since: 2026-12-11
+unverified: RESOLVED — Reproduced through MCP in a registered Git worktree under a hidden and ignored parent. The fixed build passed the explicit overview and name search, broad-glob and scoped-zero cases. The full development gate passed.
 ---
 
 ## Summary
@@ -45,11 +49,11 @@ None beyond the two filters; which of them matters was not tested.
 
 ## Fix
 
-Partly made, in `e0f757e1f` (`experiments`), 2026-11-20: the zero now says why. `hidden_directory_in_glob_prefix` (`src/fs/mod.rs`) finds the first hidden (dot) directory in the literal prefix of the glob, before its first wildcard (`.wt` for `.wt/src/*.rs`), and then the hint of `no files matched glob pattern` reads: "The glob walk skips hidden (dot) directories and git-ignored entries, and `<dir>` is hidden: its files read by their own path, or list them with tree." Any other glob keeps the generic hint. The walk itself is NOT changed: a glob into `.worktrees` still matches nothing.
+Partly made, in `e0f757e1f` (`experiments`), 2026-11-20: the zero now says why. `hidden_directory_in_glob_prefix` (`src/fs/mod.rs`) finds the first hidden (dot) directory in the literal prefix of the glob, before its first wildcard (`.wt` for `.wt/src/*.rs`), and then the hint of `no files matched glob pattern` reads: "The glob walk skips hidden (dot) directories and git-ignored entries, and `<dir>` is hidden: its files read by their own path, or list them with tree." Any other glob keeps the generic hint. That first fix gave a diagnosis for the original walk and its exclusions.
 
-Limits: a hidden directory behind a wildcard (`**/.wt/x.rs`) is not found and keeps the generic hint; an entry that is git-ignored but not hidden is named in the sentence but not detected, so the generic hint stays for it.
+The glob walk now starts in a registered linked worktree under the project when the literal directory prefix names that worktree under a hidden path. Globs still match project-relative paths and respect the worktree's own ignore rules. A wildcard in place of the worktree name follows the main walk's hidden-directory rules. Overview and name search both route matching files to the worktree's language server.
 
-Not done, a decision for the owner: let a glob whose literal prefix names a hidden directory walk that directory. If that is done, the glob branch of `list_overview` must first pick its language server with `lsp_root_for` per file, because it uses the project root today (`client_within_budget(…, &root, …)`), and the routing fix `64105b3e1` left it out.
+Reproduced over MCP on 2026-12-11. The named glob previously failed while the exact file path returned its symbol. In the repaired run, both the overview and name search found a symbol in a file created only in the worktree. The project-wide glob stayed in main, an ignored file stayed excluded, and the zero-result message named the worktree that was searched. All 12 targeted tests and `./scripts/gate.sh --check` passed.
 
 ## Tests added
 
@@ -64,9 +68,20 @@ Pass the file path, or list the directory with `tree` and read each file by path
 
 ## Resume
 
-Decide whether the glob walk should enter a hidden directory named by the glob's own prefix; if so, route the glob branch of `list_overview` through `lsp_root_for` per file first. Until then the zero is explained and the cause stays, so the status stays open.
+Verified with a named linked worktree, a project-wide glob, and a named glob with no hits.
 
 ## References
 
 - `src/fs/mod.rs` `resolve_glob_for`; `src/tools/symbol/list_overview.rs` glob branch (`client_within_budget(…, &root, …)`).
 - `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`; bug `1e05f4a3bb804f98` and the worktree-routing fix `64105b3e1`, which left this branch out.
+
+## Fix provenance
+
+- **SHA:** `e0f757e1fe52503902d032ee0c302175001ee001` (`experiments`)
+- **patch-id:** `ebc87b313ec35321e6fd1f39139a262bd32d7567`
+- **SHA:** `cec3a83aaf58058f3b13945a6bf72902bd4ea7b9` (`experiments`)
+- **patch-id:** `feceac016e98a4444b8d96cff12c9070efedb2d5`
+
+## Closed
+
+A real Git worktree replay confirmed that an explicit glob finds its symbols and that a broad glob stays in the main checkout. The routing regression and full development gate passed.
