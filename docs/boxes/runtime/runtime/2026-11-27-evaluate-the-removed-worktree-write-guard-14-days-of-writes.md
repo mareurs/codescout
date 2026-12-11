@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: blocked
+status: done
 title: 'Evaluate the removed worktree write guard: 14 days of writes after 99c43a10b'
+closed: 2026-12-11
 created: 2026-11-27
 entry_kind: measurement
 log:
 - '2026-11-27 blocked created codescout:056cf764-1d6d-4f1f-96af-91404e71612b'
-revisit_by: 2026-12-11
-status_since: 2026-11-27
+- '2026-12-11 blocked -> done codescout:22d18c64-6c1b-4f9f-89ef-29efcb9a43bd'
+status_since: 2026-12-11
 topics:
 - tool-usage
 - worktree
@@ -24,3 +25,7 @@ topics:
 - Blind spots: `usage.db` cannot show a write that parses and lands in the wrong checkout when the agent meant a worktree ([[todo-tool-misbehaviors:BUG-050]] class); `wrote_to` names the active root even for an absolute path inside a linked worktree (review finding, minor); `input_json` is empty for rows of a server without `--debug`.
 
 **Done when:** the figures are written in T-42, T-42 is closed `recorded` with the verdict, and this entry is closed `done`. If a wrong-checkout write is reported, file a decision here and reopen the guard question.
+
+## Closed
+
+Evaluated 2026-12-11. Adoption 100% (6,238 write calls, all on binaries with 99c43a10b). worktree_activate_required: 0 (baseline 218). Pins after a write refusal since 2026-11-28: none. Not measured: wrong-checkout writes (BUG-050 class). Figures in T-42, closed recorded.
