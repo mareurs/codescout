@@ -198,12 +198,12 @@ fn without_topic(loaded: &LoadedCollection) -> Vec<String> {
 const OLD_STATE_DIR: &str = ".codescout/state";
 
 /// The folders the box system kept directly under `.codescout/` before it had [`BOX_DIR`], each with
-/// the folder that replaces it and whether git tracks it (`state` is never tracked). These are the
-/// old names, not box paths: nothing reads them but the finding of [`legacy_folder_problems`].
-const OLD_FOLDERS: [(&str, &str, bool); 3] = [
-    (".codescout/scripts", OLD_SCRIPTS_DIR, true),
-    (".codescout/templates", TEMPLATES_DIR, true),
-    (OLD_STATE_DIR, STATE_DIR, false),
+/// the folder that replaces it. These are the old names, not box paths: nothing reads them but the
+/// finding of [`legacy_folder_problems`], which asks git at run time whether a folder is tracked.
+const OLD_FOLDERS: [(&str, &str); 3] = [
+    (".codescout/scripts", OLD_SCRIPTS_DIR),
+    (".codescout/templates", TEMPLATES_DIR),
+    (OLD_STATE_DIR, STATE_DIR),
 ];
 
 /// One sentence per old folder of the box system that exists, with the command that moves it. A
@@ -221,13 +221,17 @@ fn legacy_folder_problems(root: &Path) -> Vec<String> {
         });
     OLD_FOLDERS
         .iter()
-        .filter_map(|&(old, new, tracked)| {
+        .filter_map(|&(old, new)| {
             let kind = old_kind(root, old)?;
             if kind == OldKind::Link {
-                return Some(format!("{old} is a link; remove it: rm {old}"));
+                return Some(format!(
+                    "{old} is a link; remove it from the repository root: rm {old}"
+                ));
             }
             if old != OLD_STATE_DIR && holds_only_cache(&root.join(old)) {
-                return Some(format!("{old} holds only cache files; remove it: rm -rf {old}"));
+                return Some(format!(
+                    "{old} holds only cache files; remove it from the repository root: rm -rf {old}"
+                ));
             }
             let (mut sentence, then) = if is_dir(new) {
                 (
@@ -235,10 +239,11 @@ fn legacy_folder_problems(root: &Path) -> Vec<String> {
                     "after merging them",
                 )
             } else {
-                let mv = if tracked { "git mv" } else { "mv" };
+                // `git mv` moves only what git tracks: a folder never committed, or empty, takes `mv`.
+                let mv = if super::tracked_below(root, old) { "git mv" } else { "mv" };
                 (
                     format!(
-                        "{old} is the old place of {new}; move it: mkdir -p {BOX_DIR} && {mv} {old} {new}"
+                        "{old} is the old place of {new}; move it from the repository root: mkdir -p {BOX_DIR} && {mv} {old} {new}"
                     ),
                     "after the move",
                 )
@@ -328,8 +333,8 @@ fn holds_only_cache(dir: &Path) -> bool {
 pub(super) fn old_folders_present(root: &Path) -> Vec<&'static str> {
     OLD_FOLDERS
         .iter()
-        .filter(|&&(old, _, _)| old_kind(root, old).is_some())
-        .map(|&(old, _, _)| old)
+        .filter(|&&(old, _)| old_kind(root, old).is_some())
+        .map(|&(old, _)| old)
         .collect()
 }
 
@@ -338,8 +343,8 @@ pub(super) fn old_folders_present(root: &Path) -> Vec<&'static str> {
 pub(super) fn old_place_pointer(root: &Path, new: &str) -> String {
     OLD_FOLDERS
         .iter()
-        .find(|&&(old, n, _)| n == new && old_kind(root, old).is_some())
-        .map(|&(old, n, _)| format!("; {old} is the old place of {n}: run codescout box check"))
+        .find(|&&(old, n)| n == new && old_kind(root, old).is_some())
+        .map(|&(old, n)| format!("; {old} is the old place of {n}: run codescout box check"))
         .unwrap_or_default()
 }
 
@@ -509,12 +514,12 @@ mod tests {
             (
                 ".codescout/scripts",
                 ".codescout/box/scripts",
-                "git mv .codescout/scripts .codescout/box/scripts",
+                "mv .codescout/scripts .codescout/box/scripts",
             ),
             (
                 ".codescout/templates",
                 ".codescout/box/templates",
-                "git mv .codescout/templates .codescout/box/templates",
+                "mv .codescout/templates .codescout/box/templates",
             ),
             (
                 ".codescout/state",
@@ -531,7 +536,7 @@ mod tests {
             assert_eq!(
                 root_problems(repo.path()),
                 [format!(
-                    "{old} is the old place of {new}; move it: mkdir -p .codescout/box && {mv}{then}"
+                    "{old} is the old place of {new}; move it from the repository root: mkdir -p .codescout/box && {mv}{then}"
                 )],
                 "{old}"
             );
@@ -578,7 +583,7 @@ mod tests {
                 if line.trim_start().starts_with("//") {
                     continue;
                 }
-                for (old, _, _) in OLD_FOLDERS {
+                for (old, _) in OLD_FOLDERS {
                     if line.contains(old) {
                         if *file == own {
                             in_own += 1;
@@ -612,7 +617,7 @@ mod tests {
         assert_eq!(
             root_problems(repo.path()),
             [
-                ".codescout/state is the old place of .codescout/box/state; move it: mkdir -p .codescout/box && mv .codescout/state .codescout/box/state; it holds pending records: run codescout box flush after the move"
+                ".codescout/state is the old place of .codescout/box/state; move it from the repository root: mkdir -p .codescout/box && mv .codescout/state .codescout/box/state; it holds pending records: run codescout box flush after the move"
             ]
         );
         // A `batched` folder with only the `.last` marker of a session holds no record.
@@ -673,7 +678,7 @@ mod tests {
     }
 
     const SCRIPTS_CACHE: &str =
-        ".codescout/scripts holds only cache files; remove it: rm -rf .codescout/scripts";
+        ".codescout/scripts holds only cache files; remove it from the repository root: rm -rf .codescout/scripts";
 
     #[test]
     fn an_old_folder_of_cache_files_is_removed_whole_alone_or_beside_the_new_folder() {
@@ -695,8 +700,68 @@ mod tests {
         let repo = repo_with(&[".codescout/templates/__pycache__/x.pyc"]);
         assert_eq!(
             root_problems(repo.path()),
-            [".codescout/templates holds only cache files; remove it: rm -rf .codescout/templates"]
+            [".codescout/templates holds only cache files; remove it from the repository root: rm -rf .codescout/templates"]
         );
+    }
+
+    /// `git mv` moves only what git tracks, so the sentence names `git mv` for an old folder that
+    /// holds a tracked file and `mv` for one that does not: a folder that was never committed, or
+    /// one that holds nothing at all.
+    // mutation: make `legacy_folder_problems` say `git mv` for the scripts and templates again.
+    #[test]
+    fn git_mv_is_named_only_for_an_old_folder_that_git_tracks() {
+        let repo = repo_with(&[
+            ".codescout/scripts/readme.md",
+            ".codescout/templates/readme.md",
+        ]);
+        let git = |args: &[&str]| {
+            let done = std::process::Command::new("git")
+                .args(args)
+                .current_dir(repo.path())
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .unwrap();
+            assert!(done.success(), "git {args:?}");
+        };
+        let sentence_of = |old: &str| {
+            legacy_folder_problems(repo.path())
+                .into_iter()
+                .find(|s| s.starts_with(&format!("{old} ")))
+                .unwrap_or_else(|| panic!("no sentence for {old}"))
+        };
+        // Outside a repository nothing is tracked.
+        for old in [".codescout/scripts", ".codescout/templates"] {
+            let s = sentence_of(old);
+            assert!(s.contains(&format!("&& mv {old} ")), "{s}");
+            assert!(!s.contains("git mv"), "{s}");
+        }
+        // In a repository, a file that git does not track still leaves `mv`.
+        git(&["init", "-q"]);
+        assert!(!sentence_of(".codescout/scripts").contains("git mv"));
+        // Only the folder with a tracked file gets `git mv`.
+        git(&["add", "--", ".codescout/scripts/readme.md"]);
+        let s = sentence_of(".codescout/scripts");
+        assert!(s.contains("&& git mv .codescout/scripts "), "{s}");
+        let s = sentence_of(".codescout/templates");
+        assert!(s.contains("&& mv .codescout/templates "), "{s}");
+        assert!(!s.contains("git mv"), "{s}");
+    }
+
+    /// The commands of a finding name a path under the repository, so each sentence says where to
+    /// run it: the move and the removal of a folder that holds only cache files.
+    // mutation: drop `from the repository root` from one of the two sentences.
+    #[test]
+    fn a_command_of_a_finding_says_where_to_run_it() {
+        let repo = repo_with(&[
+            ".codescout/scripts/readme.md",
+            ".codescout/templates/frictions/__pycache__/a.pyc",
+        ]);
+        let sentences = legacy_folder_problems(repo.path());
+        assert_eq!(sentences.len(), 2, "{sentences:?}");
+        for s in &sentences {
+            assert!(s.contains(" it from the repository root: "), "{s}");
+        }
     }
 
     /// A folder with no file at all has no cache file to remove: it keeps the sentence of the move.
@@ -707,7 +772,7 @@ mod tests {
         assert_eq!(
             root_problems(repo.path()),
             [
-                ".codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts; then run codescout box migrate"
+                ".codescout/scripts is the old place of .codescout/box/scripts; move it from the repository root: mkdir -p .codescout/box && mv .codescout/scripts .codescout/box/scripts; then run codescout box migrate"
             ]
         );
     }
@@ -723,7 +788,7 @@ mod tests {
             assert_eq!(
                 root_problems(repo.path()),
                 [
-                    ".codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts; then run codescout box migrate"
+                    ".codescout/scripts is the old place of .codescout/box/scripts; move it from the repository root: mkdir -p .codescout/box && mv .codescout/scripts .codescout/box/scripts; then run codescout box migrate"
                 ],
                 "{real}"
             );
@@ -747,7 +812,7 @@ mod tests {
         assert_eq!(
             root_problems(repo.path()),
             [
-                ".codescout/state is the old place of .codescout/box/state; move it: mkdir -p .codescout/box && mv .codescout/state .codescout/box/state"
+                ".codescout/state is the old place of .codescout/box/state; move it from the repository root: mkdir -p .codescout/box && mv .codescout/state .codescout/box/state"
             ]
         );
     }
@@ -764,7 +829,7 @@ mod tests {
         assert_eq!(
             root_problems(repo.path()),
             [
-                ".codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts; then run codescout box migrate"
+                ".codescout/scripts is the old place of .codescout/box/scripts; move it from the repository root: mkdir -p .codescout/box && mv .codescout/scripts .codescout/box/scripts; then run codescout box migrate"
             ]
         );
         std::fs::remove_file(cache.join("f0.pyc")).unwrap();
@@ -793,7 +858,9 @@ mod tests {
                 std::os::unix::fs::symlink(new, repo.path().join(old)).unwrap();
                 assert_eq!(
                     root_problems(repo.path()),
-                    [format!("{old} is a link; remove it: rm {old}")],
+                    [format!(
+                        "{old} is a link; remove it from the repository root: rm {old}"
+                    )],
                     "{old} {target_exists}"
                 );
             }
@@ -835,8 +902,8 @@ mod tests {
             refusal(&asked("check"), repo.path(), false),
             Some(format!(
                 "{reason}\n{}\n{}",
-                ".codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts; then run codescout box migrate",
-                ".codescout/templates holds only cache files; remove it: rm -rf .codescout/templates"
+                ".codescout/scripts is the old place of .codescout/box/scripts; move it from the repository root: mkdir -p .codescout/box && mv .codescout/scripts .codescout/box/scripts; then run codescout box migrate",
+                ".codescout/templates holds only cache files; remove it from the repository root: rm -rf .codescout/templates"
             ))
         );
         assert_eq!(refusal(&asked("list"), repo.path(), false), Some(reason));

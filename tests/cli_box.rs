@@ -11224,9 +11224,9 @@ fn root_check_names_the_move_of_an_old_folder() {
     assert_eq!(
         problems,
         [
-            ".codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts; then run codescout box migrate",
-            ".codescout/templates is the old place of .codescout/box/templates; move it: mkdir -p .codescout/box && git mv .codescout/templates .codescout/box/templates",
-            ".codescout/state is the old place of .codescout/box/state; move it: mkdir -p .codescout/box && mv .codescout/state .codescout/box/state; it holds pending records: run codescout box flush after the move",
+            ".codescout/scripts is the old place of .codescout/box/scripts; move it from the repository root: mkdir -p .codescout/box && mv .codescout/scripts .codescout/box/scripts; then run codescout box migrate",
+            ".codescout/templates is the old place of .codescout/box/templates; move it from the repository root: mkdir -p .codescout/box && mv .codescout/templates .codescout/box/templates",
+            ".codescout/state is the old place of .codescout/box/state; move it from the repository root: mkdir -p .codescout/box && mv .codescout/state .codescout/box/state; it holds pending records: run codescout box flush after the move",
         ]
     );
 
@@ -11271,12 +11271,12 @@ fn root_check_says_to_remove_an_old_folder_of_cache_files_and_a_link() {
     // Alone, and beside a real new folder: the same sentence.
     assert_eq!(
         root_problems(&fx),
-        [".codescout/scripts holds only cache files; remove it: rm -rf .codescout/scripts"]
+        [".codescout/scripts holds only cache files; remove it from the repository root: rm -rf .codescout/scripts"]
     );
     std::fs::create_dir_all(fx.root.join(".codescout/box/scripts/frictions")).unwrap();
     assert_eq!(
         root_problems(&fx),
-        [".codescout/scripts holds only cache files; remove it: rm -rf .codescout/scripts"]
+        [".codescout/scripts holds only cache files; remove it from the repository root: rm -rf .codescout/scripts"]
     );
     // One real file beside the cache keeps the merge by hand.
     std::fs::write(fx.root.join(".codescout/scripts/frictions/old.py"), "x\n").unwrap();
@@ -11292,7 +11292,7 @@ fn root_check_says_to_remove_an_old_folder_of_cache_files_and_a_link() {
     std::os::unix::fs::symlink("box/scripts", fx.root.join(".codescout/scripts")).unwrap();
     assert_eq!(
         root_problems(&fx),
-        [".codescout/scripts is a link; remove it: rm .codescout/scripts"]
+        [".codescout/scripts is a link; remove it from the repository root: rm .codescout/scripts"]
     );
 }
 
@@ -11317,8 +11317,8 @@ fn root_check_without_a_ledger_still_names_an_old_folder() {
     assert_eq!(
         shown,
         "NOT DONE — this repository has no root ledger; make it with: codescout box new runtime --title Runtime\n\
-         .codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts; then run codescout box migrate\n\
-         .codescout/state is the old place of .codescout/box/state; move it: mkdir -p .codescout/box && mv .codescout/state .codescout/box/state\n"
+         .codescout/scripts is the old place of .codescout/box/scripts; move it from the repository root: mkdir -p .codescout/box && mv .codescout/scripts .codescout/box/scripts; then run codescout box migrate\n\
+         .codescout/state is the old place of .codescout/box/state; move it from the repository root: mkdir -p .codescout/box && mv .codescout/state .codescout/box/state\n"
     );
     // Another key-less call keeps its refusal as it was.
     let out = boxed(&fx, &["list"]);
