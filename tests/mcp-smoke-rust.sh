@@ -169,11 +169,12 @@ echo ""
 echo "=== Symbol Navigation ==="
 
 test_symbols_overview() {
-    call symbols '{"path": "src/server.rs", "depth": 0}'
-    if assert_contains "CodeScoutServer" && assert_contains "route_tool_error"; then
-        pass 1 "symbols overview finds symbols in server.rs"
+    call symbols '{"path": "src/error.rs", "depth": 0, "with_uses": false}'
+    if assert_contains '^src/error\.rs .*symbols' &&
+        assert_contains 'Struct.*RecoverableError' && assert_contains 'Enum.*RefusalKind'; then
+        pass 1 "symbols overview finds declarations in src/error.rs"
     else
-        fail 1 "symbols overview finds symbols in server.rs" "missing expected symbols"
+        fail 1 "symbols overview finds declarations in src/error.rs" "expected an inline struct and enum"
     fi
 }
 
@@ -245,11 +246,12 @@ echo ""
 echo "=== Search ==="
 
 test_search_pattern() {
-    call grep '{"pattern": "RecoverableError"}'
-    if assert_contains "RecoverableError"; then
-        pass 1 "grep finds RecoverableError"
+    # Keep a source hit inline even when the checkout also contains long generated reports.
+    call grep '{"pattern": "RecoverableError", "path": "src/server.rs", "limit": 8}'
+    if assert_contains '^src/server\.rs (' && assert_contains '^[[:space:]]*[0-9][0-9]*:.*RecoverableError'; then
+        pass 1 "grep finds RecoverableError in src/server.rs"
     else
-        fail 1 "grep finds RecoverableError" "no matches found"
+        fail 1 "grep finds RecoverableError in src/server.rs" "expected an inline source hit"
     fi
 }
 
