@@ -169,8 +169,8 @@ impl Rendezvous {
     /// clear-on-every-activate behaviour has to stay. Shipping the precise
     /// predicate ungated would remove the accidental mitigation for `/clear`
     /// without supplying the real one. Public — and covered by this module's
-    /// own tests — ahead of that consumer: `CodeScoutServer::poll_rendezvous`
-    /// now copies it onto `GuideLedger::rendezvous_active` on every request.
+    /// own tests. The dispatcher copies it onto the request's adopted guide
+    /// ledger before serving the tool.
     ///
     /// `self.active` alone is write-once and never reset by `poll()` — a
     /// companion that stamped once and then crashed, or a `/mcp` process that

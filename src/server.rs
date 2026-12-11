@@ -1660,14 +1660,14 @@ impl CodeScoutServer {
     /// docs/issues/archive/2026-08-20-telemetry-session-id-frozen-while-the-ledger-re-keys-per-call.md
     fn poll_rendezvous(&self, native_root: Option<&str>) -> Option<String> {
         // Drop the rendezvous guard before taking a ledger lock.
-        let (changed, active, current) = {
+        let (changed, current) = {
             let mut rv = self.rendezvous.lock();
             let changed = if native_root.is_some() {
                 rv.poll_for(native_root)
             } else {
                 rv.poll()
             };
-            (changed, rv.is_active(), rv.current().map(str::to_string))
+            (changed, rv.current().map(str::to_string))
         };
         // A native request adopts its own ledger. A process-wide /clear rekey could
         // otherwise clear a different thread's ledger before that adoption.
@@ -1675,14 +1675,13 @@ impl CodeScoutServer {
             return current.filter(|session| session == root);
         }
 
-        let live = self.live_ledger();
-        let mut led = live.lock();
-        led.set_rendezvous_active(active);
         if let Some(session) = changed {
             tracing::info!(
                 session = %session,
                 "conversation changed via the rendezvous slot; re-arming the guide ledger"
             );
+            let live = self.live_ledger();
+            let mut led = live.lock();
             led.rekey(&session);
             // The box CLI may still run under the server's original session id.
             led.re_arm_box_ledgers(crate::tools::guide_ledger::RearmCause::Rekey);
@@ -2401,11 +2400,10 @@ impl CodeScoutServer {
         let caller = serving_session
             .clone()
             .or_else(|| self.base_ledger_key.clone());
-        // On THIS call's resolved ledger, never the slot: after adoption, so it lands
-        // on the principal being served, and through `ledger`, so a sibling adopting
-        // concurrently cannot redirect it. Two locks in sequence, never held
-        // together. See `GuideLedger::session_start_source`.
-        let (session_start, native_rendezvous_active) = {
+        // Copy the companion state onto the ledger adopted for this request. A parent
+        // returning from a subagent call can restore a ledger with stale liveness.
+        // Using this handle also prevents a concurrent adoption from redirecting the update.
+        let (session_start, rendezvous_active) = {
             let rv = self.rendezvous.lock();
             let matches_root = native_root
                 .as_deref()
@@ -2415,17 +2413,14 @@ impl CodeScoutServer {
             } else {
                 None
             };
-            let active = native_root.as_ref().map(|_| matches_root && rv.is_active());
-            (source.map(str::to_string), active)
+            (source.map(str::to_string), matches_root && rv.is_active())
         };
         {
             let mut caller_ledger = ledger.lock();
             // The companion's agent stamp identifies a subagent. A slash in a session ID does not.
             caller_ledger.set_caller_is_subagent(asserted_agent.is_some());
             caller_ledger.set_session_start_source(session_start);
-            if let Some(active) = native_rendezvous_active {
-                caller_ledger.set_rendezvous_active(active);
-            }
+            caller_ledger.set_rendezvous_active(rendezvous_active);
         }
         self.poll_guide_rearm(asserted_agent.as_deref(), &ledger);
 
@@ -16476,6 +16471,72 @@ mod guide_hint_tests {
             server.live_ledger().lock().contains("librarian"),
             "the last session start was a resume, not a compaction — the ledger must survive"
         );
+    }
+
+    /// The companion stamp must reach the parent's ledger even when a subagent was last served.
+    #[tokio::test]
+    async fn home_activation_after_post_compact_keeps_the_restored_parents_guides() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        let env = ServerEnv {
+            session_id_explicit: Some("conv-A".to_string()),
+            librarian: crate::server::test_support::librarian_env(dir.path()),
+            ..test_env(dir.path())
+        };
+        let agent = crate::agent::Agent::new(Some(dir.path().to_path_buf()))
+            .await
+            .unwrap();
+        let server =
+            CodeScoutServer::from_parts_with_env(agent, LspManager::new_arc(), false, env).await;
+
+        let guide = crate::prompts::SESSION_OPENING_GUIDE;
+        let compact = server
+            .call_tool_by_name("workspace", json!({"post_compact": true}))
+            .await
+            .unwrap();
+        assert!(compact.is_error.is_none_or(|e| !e));
+        assert!(content_carries_guide_body(&compact.content, guide));
+
+        let child = server
+            .call_tool_by_name(
+                "tree",
+                json!({"path": ".", (crate::session_key::PRINCIPAL_ARG_KEY): "conv-A/agent-a"}),
+            )
+            .await
+            .unwrap();
+        assert!(child.is_error.is_none_or(|e| !e));
+        assert_eq!(server.live_ledger().lock().key(), Some("conv-A/agent-a"));
+
+        // The stamp arrives while the parent's ledger is parked.
+        let slot = dir
+            .path()
+            .join("servers")
+            .join(format!("{}.json", std::process::id()));
+        let mut entry: crate::tools::rendezvous::Entry =
+            serde_json::from_str(&std::fs::read_to_string(&slot).unwrap()).unwrap();
+        assert_eq!(entry.session.as_deref(), Some("conv-A"));
+        assert!(entry.hook_at.is_none());
+        entry.hook_at = Some(chrono::Utc::now());
+        entry.hook_source = Some("compact".to_string());
+        entry.hook_source_at = entry.hook_at;
+        std::fs::write(&slot, serde_json::to_string(&entry).unwrap()).unwrap();
+        filetime::set_file_mtime(&slot, filetime::FileTime::from_unix_time(2_000_000_000, 0))
+            .unwrap();
+
+        let activation = server
+            .call_tool_by_name(
+                "workspace",
+                json!({"action": "activate", "path": dir.path()}),
+            )
+            .await
+            .unwrap();
+        assert!(activation.is_error.is_none_or(|e| !e));
+        assert_eq!(server.live_ledger().lock().key(), Some("conv-A"));
+        assert!(
+            !content_carries_guide_body(&activation.content, guide),
+            "same-home activation re-sent the bootstrap guide despite a fresh companion stamp"
+        );
+        assert!(server.live_ledger().lock().rendezvous_active());
     }
 
     #[tokio::test]

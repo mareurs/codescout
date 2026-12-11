@@ -84,16 +84,6 @@ pub struct GuideLedger {
     notices: HashSet<String>,
     /// Anonymous tier only. `None` ⇒ never expire by time.
     idle_ttl: Option<std::time::Duration>,
-    /// Has a companion hook ever stamped this server's rendezvous slot?
-    ///
-    /// Copied in from `Rendezvous::is_active()` by `poll_rendezvous` on every
-    /// request. It lives here rather than on `ToolContext` because the ledger is
-    /// what it gates and is already reachable from every tool, where
-    /// `Rendezvous` is not (126 `ToolContext` construction sites).
-    ///
-    /// Latching: once a hook has reported in, it has reported in. Survives
-    /// `clear` and `rekey`, neither of which says anything about whether a hook
-    /// is installed.
     /// The conversation this ledger is currently keyed to; `None` on the
     /// anonymous tier and before any key is adopted.
     ///
@@ -103,6 +93,8 @@ pub struct GuideLedger {
     /// without this comparison `rekey_if_changed` would clear the ledger on
     /// every call and re-deliver every guide forever.
     key: Option<String>,
+    /// Whether a companion hook is live for this request. The dispatcher copies
+    /// `Rendezvous::is_active()` onto the adopted ledger before calling the tool.
     rendezvous_active: bool,
     /// The `source` of this conversation's most recent `SessionStart`
     /// (`startup` / `resume` / `clear` / `compact`), as the companion stamped it
