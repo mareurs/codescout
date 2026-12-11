@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: concurrent cold `codescout doc` processes on one opted-in checkout each build the whole index, and one that waits past 5 s for the write lock exits 1 with `database is locked`
+closed: 2026-12-11
 created: 2026-12-01
 entry_kind: bug
 log:
 - '2026-12-01 open created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
 - '2026-12-04 open -> landed codescout:5f8d3884-e23f-4ddc-961d-95e530f2e259'
+- '2026-12-11 landed -> fixed codescout:97821387-518c-4fff-b9c7-a07bac4fa3ef'
 severity: med
-status_since: 2026-12-04
+status_since: 2026-12-11
 ---
 
 ## Summary
@@ -90,3 +92,12 @@ Rule on a remedy (build lock around the cold build, retry, or a claim on the wri
 - `src/librarian/derived/build.rs:465-467` (the first write of a full build), `src/librarian/derived/schema.rs:22` and `:308` (the busy timeout), `src/librarian/derived/reader.rs:93` (`open_fresh_body`, which refreshes), `src/librarian/tools/get_derived.rs:179-187` (where the error is turned into the message above).
 - `docs/boxes/quality/probes/files/2026-11-26-how-long-does-one-codescout-doc-process-take-when-the-cli/probe-cli-derived-timing.py`, `docs/PROBES.md` (the instrument row).
 - E4c-1 Task 4 report, `.superpowers/sdd/2026-11-19-artifact-identity-plan-e4c1-expand-keys-and-cli/task-4-report.md` (concern 3).
+
+## Fix provenance
+
+- **SHA:** `c6a1fee382e2c9e0eb1fa7a082bb4491916f5b66` (`experiments`)
+- **patch-id:** `3871fd9bac4b30c911903904af059226a69fc8aa`
+
+## Closed
+
+Verified 2026-12-11 on the release binary built that day. The `concurrent cold` rows of `probe-cli-derived-timing.py`, driven at N=5 and N=8 with 10 runs each on a `/dev/shm` clone: 0 of 50 and 0 of 80 processes failed (the report had 3 of 75 at N=5 and 3 of 8 at N=8). Wall time of the last process: median 9.8 s and 10.0 s. Regression test `concurrent_cold_opens_build_the_index_once` passes at `285903ea5`. Not measured: a dev build.

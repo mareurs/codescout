@@ -97,3 +97,7 @@ One run of `codescout call librarian '{"action":"doctor","scope":"repo"}'` from 
 ## Decision — 2026-12-08
 
 The operator chose option C: leave the file-grain scans unbounded for now, and revisit when a `scope=repo` run leaves less than 10 s under the 60 s tool timeout (40.9 s on 2026-12-08, so 19 s today). Option A (a time budget between the 18 `scan_*` calls of `call` in `src/librarian/tools/doctor.rs`) was scouted and not started. What A needs, so the next session need not scout again: a table from each scan to the checks it emits (not derivable by a script: `Check` comes from a macro and the scans name their checks through helpers); a skipped scan must leave `by_check`, which seeds every check at 0, and be named in `summary.not_run` with scope `all`, because a zero must never mean "did not run"; a test that fails when a scan is missing from the table; the budget can only be tested between scans, so the overshoot is the longest scan (about 6 s). Status stays `landed`: the planning half is fixed, the scans are the open half.
+
+## Now
+
+Measured 2026-12-11, `codescout call librarian '{"action":"doctor","scope":"repo"}'` from the main checkout, 14 members, `not_run` empty: 23.2 s (one index seeded and refreshed), then 11.9 s. The revisit trigger of the 2026-12-08 decision (less than 10 s left under the 60 s tool timeout) is not reached. The planning-half test `a_member_git_has_not_read_by_the_deadline_is_planned_late` passes at `285903ea5`. The 15 file-grain scans are still unbounded, by that decision.

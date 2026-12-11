@@ -41,3 +41,7 @@ Run `box add` end to end with Git for Windows and `commit: new-entries`.
 
 - **SHA:** `1668e3b278cd17ef3191b0e676c012a2b5b305cb` (`bug/copilot-cli-handshake-and-migration-frictions`)
 - **patch-id:** `6bbc666500f316d98ecb86aa482bb9df30d65434`
+
+## Now
+
+Checked 2026-12-11 at `285903ea5`: the fix's test `box_paths_strip_the_windows_verbatim_root_from_write_replies` is in `src/cli/boxes/write.rs`, but it is `#[cfg(windows)]` and was not run on this Linux host. The cited SHA `1668e3b27` is not an ancestor of HEAD, so the change reached HEAD as another commit. Only the end-to-end run on Windows is left.

@@ -39,3 +39,7 @@ error[E0425]: cannot find value `CONNECT_FAILED_MARKER` in crate `codescout_embe
 **Re-checked on HEAD 79e37d6ef (2026-11-26):** `crates/codescout-embed/Cargo.toml:3` and `Cargo.toml:68` both say 0.2.1. `cargo search codescout-embed` still lists 0.2.0, so 0.2.1 is not published. `git rev-list --count v0.15.0..HEAD -- crates/codescout-embed` now prints 39. A grep of `scripts`, `tests` and `docs/RELEASE.md` finds no check that compares the crate version with the last tag. `tests/packaged_includes.rs` covers `include_str!` paths only.
 
 **Resume:** the operator publishes `codescout-embed` 0.2.1 first at the next release (`docs/RELEASE.md:57`); `cargo search codescout-embed` must then list 0.2.1. After that, `close … fixed`.
+
+## Now
+
+Checked 2026-12-11 at `285903ea5`: the crate says 0.2.1, the version guard `tests/embed_crate_version.rs` passes (8 tests), and no `v*` tag after `v0.15.0` exists. The local cargo registry holds only `codescout-embed-0.2.0`; crates.io was not queried. Only the publish at the next release is left.

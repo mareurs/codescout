@@ -29,3 +29,9 @@ Ran paired ephemeral threads in stock Codex CLI 0.172.0 with two CodeScout child
 In the control without explicitly supplied metadata, stock Codex's experimental direct endpoint sent threadId but omitted sessionId. All three re-sends reproduced even on the post-fix server under the same injected stamps. That arm tests the direct endpoint and does not measure metadata on model-initiated tool calls. End-to-end coverage for callers that depend on the rendezvous slot still requires the companion.
 
 The installed Companion 1.23.15 liveness hook refreshed a sibling's stale timestamp in the shared-parent regression (8 passed, 1 failed). Running the same suite from a disposable copy of claude-plugins:8f4e801f2b34ede92e0c85847d049fe7bfc0c051 (patch-id c4b8607bf0c02a976d45e1da471e98cf6dad0b43) passed all nine cases. The installed hook changed hook_at in this test, not the session ID. Keep this entry landed until the updated companion and server have been observed together after reload.
+
+## Now
+
+Measured 2026-12-11, `.codescout/usage.db`, rows of Codex clients whose session-opener delivery has `rearm` = `rekey`: 24 on 2026-11-26, 1 on 2026-11-27, none from 2026-11-28 to 2026-12-11 (about 7,000 Codex calls on 8 days; 9 sessions on 2026-11-28, 1 on each of the last three days). The installed Codex companion is 1.26.13. So the `rekey` half is seen fixed in real use.
+
+The `activate` half is not: 3 re-sends on 2026-12-08, session `01a256ea-f27`, binary `9915ff144`, each on an explicit `workspace(action="activate")` of the home root. No Codex session has called `activate` since 2026-12-08 18:52, so the absence of later rows shows nothing. `105774ce6` (2026-12-11) fixes one path to this cause; whether it was that path is not known. Next: one Codex thread that activates its home root twice on a current server, then read its rows.

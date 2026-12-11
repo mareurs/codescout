@@ -1,16 +1,20 @@
 ---
 kind: entry
-status: landed
+status: fixed
 title: workspace(post_compact=true) followed by activate on the same home root sends the whole bootstrap guide twice
 anchors:
 - src/tools/config/mod.rs sha256:ee1686ea11134d4a76d569b56714de8f4381db5add4e41753a39e3ba7a042891
+closed: 2026-12-11
 created: 2026-12-08
 entry_kind: bug
 log:
 - '2026-12-08 open created codescout:7e1e8036-5985-4b9b-8ddd-1812f9cf971c'
 - '2026-12-11 open -> landed codescout:anonymous'
+- '2026-12-11 edited:unverified codescout:97821387-518c-4fff-b9c7-a07bac4fa3ef'
+- '2026-12-11 landed -> fixed codescout:97821387-518c-4fff-b9c7-a07bac4fa3ef'
 severity: low
 status_since: 2026-12-11
+unverified: 'Not established: that the sequence the regression test reproduces is what produced the 2026-12-08 observation; no live session was run after the fix.'
 ---
 
 ## Symptom
@@ -41,3 +45,7 @@ The new regression failed on the duplicate guide body before the fix and passed 
 
 - **SHA:** `105774ce6be2e5a1fb284ce81ef5493e8d1981af` (`experiments`)
 - **patch-id:** `beb5cf523852a89b64349d6f26a54c59822d05b0`
+
+## Closed
+
+Verified 2026-12-11 at `285903ea5`: `105774ce6` is in HEAD and the regression test `home_activation_after_post_compact_keeps_the_restored_parents_guides` passes.
