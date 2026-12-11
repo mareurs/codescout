@@ -9,7 +9,7 @@
 use anyhow::Result;
 use rusqlite::Connection;
 
-use super::doc_ref::{old_id_for, old_ids, resolve_for_read, OldIds, ReadTarget};
+use super::doc_ref::{old_ids, resolve_for_read, OldIds, ReadTarget};
 use super::get_derived::{read_fresh, refuse_unless_recoverable};
 use super::ToolContext;
 use crate::librarian::derived::build::NAME_COMMITTED;
@@ -79,31 +79,6 @@ pub(crate) fn reference_of(item: &serde_json::Value) -> Option<String> {
         .filter_map(|field| item.get(*field).and_then(serde_json::Value::as_str))
         .find(|text| !text.is_empty())
         .map(str::to_owned)
-}
-
-/// The old id (the 16-hex hash of the document's path) of the document a `find` item or a
-/// `create` result stands for: its `id` when it has one, else the old id the session gives the
-/// document at its `rel_path` ([`old_id_for`], E4c2-R4). `None` when it has neither an `id` nor a
-/// `rel_path`, or the session has no project.
-///
-/// For `audit_doc_refs`, whose tracker handle is that id even when the item names the document by
-/// its key. [`reference_of`] is for a caller that only passes the name on.
-pub(crate) fn old_id_of_item(
-    ctx: &ToolContext,
-    item: &serde_json::Value,
-) -> Result<Option<String>> {
-    let named = |field: &str| {
-        item.get(field)
-            .and_then(serde_json::Value::as_str)
-            .filter(|text| !text.is_empty())
-    };
-    if let Some(id) = named("id") {
-        return Ok(Some(id.to_owned()));
-    }
-    match (named("rel_path"), ctx.current_project.as_deref()) {
-        (Some(rel_path), Some(project)) => Ok(Some(old_id_for(project, rel_path))),
-        _ => Ok(None),
-    }
 }
 
 /// The names a derived read shows for one document: its `key` (`None` when the file name gives

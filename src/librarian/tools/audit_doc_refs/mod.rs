@@ -76,8 +76,8 @@ pub enum Verdict {
     /// the derived index addresses a document by its `key`, so the citation is a form to
     /// migrate and not a defect to gate.
     ///
-    /// `Low`, in the `Resolved` bucket: `--fail-on` never counts it and the tracker merger
-    /// never opens an issue for it. Every 16-hex citation but the document's own id takes it.
+    /// `Low`, in the `Resolved` bucket, so `--fail-on` never counts it. Every 16-hex citation
+    /// other than the document's own id takes it.
     /// `notes` holds the remedy, with the `[[key]]` form when the id names a keyed document of
     /// this checkout.
     LegacyId,
@@ -261,47 +261,6 @@ pub struct Finding {
     pub resolution: Resolution,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct ScanMeta {
-    pub last_scan_at: Option<String>,
-    pub last_scan_commit: Option<String>,
-    pub n_files_scanned: u32,
-    pub n_refs_found: u32,
-    /// LSP coverage was incomplete. Accurate as-is, and deliberately unchanged: a mid-index
-    /// server really does cost resolutions, which is why
-    /// `docs/issues/archive/2026-08-06-audit-doc-refs-gate-is-nondeterministic.md` made
-    /// this true for that case. It covers the LSP ONLY: a truncated basename index is
-    /// reported by [`ScanMeta::basename_index_truncated`], not folded in here.
-    pub degraded: bool,
-    /// Languages whose resolutions were incomplete.
-    ///
-    /// Renamed from `lsp_languages_offline`, which was an honest description of only one
-    /// of the three causes and a false claim about the other two — most sharply about a
-    /// server that answered. The `alias` keeps trackers written under the old name
-    /// loading; nothing needs to migrate, since every scan overwrites the field.
-    ///
-    /// See `docs/issues/archive/2026-08-16-audit-doc-refs-calls-a-warming-lsp-offline.md`.
-    #[serde(default, alias = "lsp_languages_offline")]
-    pub lsp_languages_degraded: Vec<String>,
-    /// Per-language reasons behind `degraded`, deduplicated and sorted.
-    ///
-    /// This is the field that makes the flag actionable. `lsp_behind_index` says the
-    /// server is up and mid-index, so re-running resolves it; `no_server` says no
-    /// re-run will help. The old surface could not express that difference, so a reader
-    /// had to guess — and guessed wrong.
-    #[serde(default)]
-    pub degraded_causes: std::collections::BTreeMap<String, Vec<String>>,
-    /// The basename index stopped at its file cap, so a bare-basename ref that found
-    /// nothing was reported `unknown`, not `missing`.
-    ///
-    /// This must reach the PERSISTED tracker, not only the call response: the merger never
-    /// opens an issue from an `unknown` verdict, so on a truncated scan a newly broken
-    /// bare-basename ref is simply absent from the tracker, and without this flag the
-    /// tracker header would read as a complete scan.
-    #[serde(default)]
-    pub basename_index_truncated: bool,
-}
-
 /// A scan's degradation state: which languages came back incomplete, and why.
 ///
 /// Bundled rather than threaded as two parallel arguments so the language list and the
@@ -329,35 +288,6 @@ impl Degradation {
     }
 }
 
-pub mod merger;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Issue {
-    pub n: u32,
-    pub title: String,
-    pub severity: Severity,
-    pub severity_reason: String,
-    pub status: String, // "open" | "in-progress" | "fixed" | "wontfix"
-    pub owner: String,
-    pub ref_kind: RefKind,
-    pub md_file: String,
-    pub md_line: u32,
-    pub raw_ref: String,
-    pub first_seen_commit: String,
-    pub first_seen_at: String,
-    pub last_verified_at: String,
-    pub notes: String,
-    #[serde(flatten)]
-    pub extra: serde_json::Map<String, serde_json::Value>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct TrackerParams {
-    pub issues: Vec<Issue>,
-    pub scan_meta: ScanMeta,
-    pub parse_warnings: Vec<ParseWarning>,
-}
-
 use crate::librarian::tools::{LibrarianRecoverableError, ToolContext};
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -366,13 +296,6 @@ use serde_json::{json, Value};
 pub struct AuditArgs {
     #[serde(default)]
     pub paths: Option<Vec<String>>,
-    /// Not a parameter: the tracker write it would try is refused (codescout writes no
-    /// augmentation params), so input never sets it. The emission code leaves in E8-3.
-    #[serde(skip)]
-    pub emit_tracker: bool,
-    /// Not a parameter (see `emit_tracker`).
-    #[serde(skip)]
-    pub tracker_id: Option<String>,
     #[serde(default = "default_fail_on")]
     pub fail_on: String,
     #[serde(default)]
@@ -732,44 +655,11 @@ async fn call_with_index_cap(
         }
     };
 
-    // Why the tracker was not written, when it was asked for and the write failed. The scan's
-    // findings are returned either way; a failed write used to be a log line and two `null`s.
-    // (Bug `dc9264faa2ac6fc7` is a different defect: the CLI writes without an audit verb.)
-    let mut tracker_error: Option<String> = None;
-    let (tracker_id, tracker_path) = if args.emit_tracker {
-        let now = chrono::Utc::now();
-        let commit = git_head_commit(&repo_root).unwrap_or_else(|| "unknown".to_string());
-        match upsert_tracker(
-            ctx,
-            &args,
-            all_findings.clone(),
-            all_warnings.clone(),
-            files.len(),
-            now,
-            &commit,
-            degradation.clone(),
-        )
-        .await
-        {
-            Ok((id, path)) => (Some(id), Some(path)),
-            Err(e) => {
-                tracing::warn!("audit_doc_refs: tracker upsert failed: {e:#}");
-                // The outermost message only: an inner one can name an absolute path.
-                tracker_error = Some(format!("the tracker was not written: {e}"));
-                (None, None)
-            }
-        }
-    } else {
-        (None, None)
-    };
-
     let mut response = build_response(
         &all_findings,
         &all_warnings,
         &degradation,
         files.len(),
-        tracker_id.as_deref(),
-        tracker_path.as_deref(),
         &args.fail_on,
     )?;
     // The baseline changes the exit code only: every finding stays in the report.
@@ -805,10 +695,6 @@ async fn call_with_index_cap(
             "audit_doc_refs: --write-baseline needs --baseline <file>".to_string(),
             "pass the file to write with --baseline",
         ));
-    }
-    // Only on a failure: the answer of a run whose write landed keeps its old shape.
-    if let Some(reason) = tracker_error {
-        response["tracker_error"] = json!(reason);
     }
     Ok(response)
 }
@@ -893,14 +779,6 @@ async fn name_legacy_ids(
     }
 }
 
-fn git_head_commit(repo_root: &std::path::Path) -> Option<String> {
-    let repo = git2::Repository::open(repo_root).ok()?;
-    let head = repo.head().ok()?;
-    let commit = head.peel_to_commit().ok()?;
-    let full = commit.id().to_string();
-    Some(full[..8.min(full.len())].to_string())
-}
-
 /// Walk `repo_root` and build a basename → relative-paths index for the
 /// audit resolver's basename-fallback path.
 ///
@@ -977,10 +855,9 @@ fn build_gitignore(repo_root: &std::path::Path) -> Option<ignore::gitignore::Git
 ///
 /// `Repository::open` rather than `discover`, deliberately: the set must be keyed to
 /// the same root the matcher was built for, and `discover` could walk up to an
-/// enclosing repo whose index paths would not line up with `repo_root`. This matches
-/// `git_head_commit` above. Any failure yields an empty set, which restores the prior
-/// matcher-only behaviour rather than failing the audit — the same trade
-/// `build_gitignore` makes.
+/// enclosing repo whose index paths would not line up with `repo_root`.
+/// Any failure yields an empty set and falls back to the matcher alone, as in
+/// `build_gitignore`.
 ///
 /// Keys are `String`, not `PathBuf`: git index paths are always forward-slash, and so
 /// are the doc refs they get compared against, whereas `PathBuf` equality on Windows
@@ -1010,190 +887,6 @@ fn build_tracked_dirs(repo_root: &std::path::Path) -> std::collections::HashSet<
         }
     }
     dirs
-}
-
-async fn ensure_default_tracker(ctx: &ToolContext) -> Result<(String, String)> {
-    let tracker_rel_path = "docs/trackers/doc-ref-audit.md";
-
-    // Look the tracker up by path suffix. A failed find fails the upsert: read as "no tracker",
-    // `create` would refuse the existing file, or a missing row would start the issues' history
-    // from nothing.
-    let find_args = json!({
-        "action": "find",
-        "filter": { "rel_path": { "contains": tracker_rel_path } },
-        "include_archived": true
-    });
-    let v = crate::librarian::tools::find::call(ctx, find_args).await?;
-    if let Some(found) = tracker_of_hit(ctx, &v, tracker_rel_path)? {
-        return Ok(found);
-    }
-
-    // The tracker is created through `create::call`, which refuses the params it carries.
-    let project_root = ctx
-        .current_project
-        .as_ref()
-        .ok_or_else(|| {
-            crate::librarian::tools::LibrarianRecoverableError::new(
-                "audit_doc_refs: no active project",
-            )
-        })?
-        .abs_path
-        .clone();
-    let trackers_dir = project_root.join("docs/trackers");
-
-    let create_args = json!({
-        "action": "create",
-        "kind": "tracker",
-        "title": "Doc Ref Audit",
-        "rel_path": tracker_rel_path,
-        "tags": ["codescout", "doc-ref-audit"],
-        "body": "Auto-managed by `librarian(audit_doc_refs)`.\n",
-        "augment": {
-            "prompt": include_str!("./render_prompt.md"),
-            "params": { "issues": [], "scan_meta": {}, "parse_warnings": [] }
-        }
-    });
-    // The tracker keeps its state as augmentation params, which `create` refuses (E7b-2): the
-    // refusal is the answer and nothing, not even the directory, has been written.
-    let created = crate::librarian::tools::create::call(ctx, create_args).await?;
-    std::fs::create_dir_all(&trackers_dir)?;
-    // The handle the caller passes on: the result's `id`, or the one its `rel_path` gives.
-    let id =
-        crate::librarian::tools::derived_read::old_id_of_item(ctx, &created)?.ok_or_else(|| {
-            anyhow::anyhow!(
-                "artifact create returned neither an id nor a rel_path — got: {created}"
-            )
-        })?;
-
-    Ok((id, tracker_rel_path.to_string()))
-}
-
-/// The tracker the first item of a `find` answer names, as `(old id, rel_path)`, or `None` when
-/// the answer has no item. The old id is the item's `id`, else the one the session gives the
-/// document at the item's `rel_path` (E4c2-R4: the derived path leaves `id` out where a key can
-/// address the document). The id is returned as it stands. The `rel_path` returned is relative to
-/// the project root: the item's `abs_path` made relative to it, else `tracker_rel_path`, which the
-/// `find` matched.
-fn tracker_of_hit(
-    ctx: &ToolContext,
-    found: &Value,
-    tracker_rel_path: &str,
-) -> Result<Option<(String, String)>> {
-    let Some(first) = found
-        .get("items")
-        .and_then(|x| x.as_array())
-        .and_then(|items| items.first())
-    else {
-        return Ok(None);
-    };
-    let Some(id) = crate::librarian::tools::derived_read::old_id_of_item(ctx, first)? else {
-        return Ok(None);
-    };
-    let project_root = ctx
-        .current_project
-        .as_ref()
-        .map(|p| p.abs_path.clone())
-        .unwrap_or_default();
-    let rel = first
-        .get("abs_path")
-        .and_then(|x| x.as_str())
-        .and_then(|abs| std::path::Path::new(abs).strip_prefix(&project_root).ok())
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|| tracker_rel_path.to_string());
-    Ok(Some((id, rel)))
-}
-
-/// The tracker's params, `None` when it has no augmentation or its params do not parse. A failed
-/// `get` is an error, never "no params": the merge would otherwise rebuild the issues' history
-/// from nothing and the write that follows would replace it.
-async fn load_tracker_params(ctx: &ToolContext, tracker_id: &str) -> Result<Option<TrackerParams>> {
-    let get_args = json!({
-        "action": "get",
-        "id": tracker_id,
-    });
-    let v = crate::librarian::tools::get::call(ctx, get_args).await?;
-    let Some(params_value) = v.get("augmentation").and_then(|a| a.get("params")) else {
-        return Ok(None);
-    };
-    Ok(serde_json::from_value::<TrackerParams>(params_value.clone()).ok())
-}
-
-async fn write_tracker_params(
-    ctx: &ToolContext,
-    tracker_id: &str,
-    params: &TrackerParams,
-) -> Result<()> {
-    let params_value = serde_json::to_value(params)?;
-    let augment_args = json!({
-        "id": tracker_id,
-        "merge": true,
-        "params": params_value,
-    });
-    crate::librarian::tools::augment::call(ctx, augment_args).await?;
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn upsert_tracker(
-    ctx: &ToolContext,
-    args: &AuditArgs,
-    findings: Vec<Finding>,
-    warnings: Vec<ParseWarning>,
-    n_files: usize,
-    now: chrono::DateTime<chrono::Utc>,
-    commit: &str,
-    degradation: Degradation,
-) -> Result<(String, String)> {
-    let (tracker_id, tracker_path) = if let Some(id) = &args.tracker_id {
-        let path = find_tracker_path(ctx, id)
-            .await
-            .unwrap_or_else(|| "docs/trackers/doc-ref-audit.md".to_string());
-        (id.clone(), path)
-    } else {
-        ensure_default_tracker(ctx).await?
-    };
-
-    let prior = load_tracker_params(ctx, &tracker_id)
-        .await?
-        .unwrap_or_default();
-    let n_refs_found = findings.len() as u32;
-    let mut new_params = merger::merge_into_tracker(findings, &prior, now, commit);
-    new_params.scan_meta.last_scan_at = Some(now.to_rfc3339());
-    new_params.scan_meta.last_scan_commit = Some(commit.to_string());
-    new_params.scan_meta.n_files_scanned = n_files as u32;
-    new_params.scan_meta.n_refs_found = n_refs_found;
-    new_params.scan_meta.degraded = degradation.is_degraded();
-    new_params.scan_meta.lsp_languages_degraded = degradation.languages;
-    new_params.scan_meta.degraded_causes = degradation.causes;
-    new_params.scan_meta.basename_index_truncated = degradation.basename_index_truncated;
-    new_params.parse_warnings = warnings;
-
-    write_tracker_params(ctx, &tracker_id, &new_params).await?;
-    Ok((tracker_id, tracker_path))
-}
-
-async fn find_tracker_path(ctx: &ToolContext, id: &str) -> Option<String> {
-    let v = crate::librarian::tools::get::call(
-        ctx,
-        json!({
-            "id": id,
-        }),
-    )
-    .await
-    .ok()?;
-    // get returns rel_path in the top-level object
-    v.get("rel_path")
-        .and_then(|p| p.as_str())
-        .map(|s| s.to_string())
-        .or_else(|| {
-            // Fallback: derive from abs_path
-            let abs = v.get("abs_path").and_then(|p| p.as_str())?;
-            let project_root = ctx.current_project.as_ref().map(|p| p.abs_path.clone())?;
-            std::path::Path::new(abs)
-                .strip_prefix(&project_root)
-                .map(|p| p.to_string_lossy().into_owned())
-                .ok()
-        })
 }
 
 /// Refuse a glob that matched more files than the cap allows.
@@ -1470,8 +1163,6 @@ fn build_response(
     warnings: &[ParseWarning],
     degradation: &Degradation,
     n_files: usize,
-    tracker_id: Option<&str>,
-    tracker_path: Option<&str>,
     fail_on: &str,
 ) -> Result<Value> {
     let cap = 50;
@@ -1572,8 +1263,9 @@ fn build_response(
         "n_refs_resolved": n_resolved,
         "n_refs_broken": n_broken,
         "n_refs_unknown": n_unknown,
-        "tracker_id": tracker_id,
-        "tracker_path": tracker_path,
+        // Keep the response fields for callers of the read-only audit.
+        "tracker_id": Value::Null,
+        "tracker_path": Value::Null,
         "findings": shown_findings,
         "severity_legend": severity_legend,
         "overflow": overflow,
@@ -1751,16 +1443,7 @@ mod tests {
             Verdict::Unknown,
         ];
         let findings: Vec<Finding> = all.iter().map(|v| mk_finding(*v, Severity::Low)).collect();
-        let r = build_response(
-            &findings,
-            &[],
-            &Degradation::default(),
-            1,
-            None,
-            None,
-            "never",
-        )
-        .unwrap();
+        let r = build_response(&findings, &[], &Degradation::default(), 1, "never").unwrap();
 
         let found = r["n_refs_found"].as_u64().unwrap();
         let sum = r["n_refs_resolved"].as_u64().unwrap()
@@ -1782,7 +1465,7 @@ mod tests {
     #[test]
     fn resolved_basename_counts_as_resolved_everywhere() {
         let f = [mk_finding(Verdict::ResolvedBasename, Severity::Low)];
-        let r = build_response(&f, &[], &Degradation::default(), 1, None, None, "low").unwrap();
+        let r = build_response(&f, &[], &Degradation::default(), 1, "low").unwrap();
         assert_eq!(
             r["exit_code"], 0,
             "a successful basename resolution must not trip --fail-on low"
@@ -1798,7 +1481,7 @@ mod tests {
     #[test]
     fn ambiguous_basename_still_counts_against_the_gate() {
         let f = [mk_finding(Verdict::AmbiguousBasename, Severity::Med)];
-        let r = build_response(&f, &[], &Degradation::default(), 1, None, None, "med").unwrap();
+        let r = build_response(&f, &[], &Degradation::default(), 1, "med").unwrap();
         assert_eq!(
             r["exit_code"], 1,
             "an ambiguous basename must still trip --fail-on med"
@@ -1819,8 +1502,6 @@ mod tests {
                 &[],
                 &Degradation::default(),
                 1,
-                None,
-                None,
                 v,
             );
             assert!(
@@ -1844,7 +1525,7 @@ mod tests {
         // the original defect was a gate that reported success while gating
         // nothing.
         assert!(
-            build_response(&[], &[], &Degradation::default(), 0, None, None, "medium").is_err(),
+            build_response(&[], &[], &Degradation::default(), 0, "medium").is_err(),
             "an unknown fail_on value must error rather than behave like `never`"
         );
     }
@@ -1868,16 +1549,8 @@ mod tests {
             .collect();
         findings.push(mk_finding(Verdict::Missing, Severity::High));
 
-        let r = build_response(
-            &findings,
-            &[],
-            &Degradation::default(),
-            1,
-            None,
-            None,
-            "high",
-        )
-        .expect("`high` is a valid fail_on value");
+        let r = build_response(&findings, &[], &Degradation::default(), 1, "high")
+            .expect("`high` is a valid fail_on value");
 
         assert_eq!(
             r["exit_code"], 1,
@@ -1913,16 +1586,8 @@ mod tests {
             .collect();
         findings.push(mk_finding(Verdict::Missing, Severity::High));
 
-        let r = build_response(
-            &findings,
-            &[],
-            &Degradation::default(),
-            1,
-            None,
-            None,
-            "high",
-        )
-        .expect("`high` is a valid fail_on value");
+        let r = build_response(&findings, &[], &Degradation::default(), 1, "high")
+            .expect("`high` is a valid fail_on value");
 
         assert_eq!(
             r["exit_code"], 1,
@@ -1946,32 +1611,14 @@ mod tests {
     #[test]
     fn fail_on_never_is_always_zero() {
         let findings = vec![mk_finding(Verdict::Missing, Severity::High)];
-        let result = build_response(
-            &findings,
-            &[],
-            &Degradation::default(),
-            1,
-            None,
-            None,
-            "never",
-        )
-        .unwrap();
+        let result = build_response(&findings, &[], &Degradation::default(), 1, "never").unwrap();
         assert_eq!(result["exit_code"], 0);
     }
 
     #[test]
     fn fail_on_high_ignores_med_severity() {
         let findings = vec![mk_finding(Verdict::Missing, Severity::Med)];
-        let result = build_response(
-            &findings,
-            &[],
-            &Degradation::default(),
-            1,
-            None,
-            None,
-            "high",
-        )
-        .unwrap();
+        let result = build_response(&findings, &[], &Degradation::default(), 1, "high").unwrap();
         assert_eq!(
             result["exit_code"], 0,
             "a Med finding should not trip fail_on=high"
@@ -2028,16 +1675,7 @@ mod tests {
     #[test]
     fn fail_on_high_trips_on_high_severity() {
         let findings = vec![mk_finding(Verdict::Missing, Severity::High)];
-        let result = build_response(
-            &findings,
-            &[],
-            &Degradation::default(),
-            1,
-            None,
-            None,
-            "high",
-        )
-        .unwrap();
+        let result = build_response(&findings, &[], &Degradation::default(), 1, "high").unwrap();
         assert_eq!(result["exit_code"], 1);
     }
 
@@ -2048,8 +1686,6 @@ mod tests {
             &[],
             &Degradation::default(),
             1,
-            None,
-            None,
             "med",
         )
         .unwrap();
@@ -2060,8 +1696,6 @@ mod tests {
             &[],
             &Degradation::default(),
             1,
-            None,
-            None,
             "med",
         )
         .unwrap();
@@ -2075,8 +1709,6 @@ mod tests {
             &[],
             &Degradation::default(),
             1,
-            None,
-            None,
             "med",
         )
         .unwrap();
@@ -2093,8 +1725,6 @@ mod tests {
             &[],
             &Degradation::default(),
             1,
-            None,
-            None,
             "low",
         )
         .unwrap();
@@ -2111,8 +1741,6 @@ mod tests {
             &[],
             &Degradation::default(),
             1,
-            None,
-            None,
             "low",
         )
         .unwrap();
@@ -2129,8 +1757,6 @@ mod tests {
             &[],
             &Degradation::default(),
             1,
-            None,
-            None,
             "any",
         )
         .unwrap();
@@ -2142,8 +1768,7 @@ mod tests {
 
     #[test]
     fn fail_on_unknown_value_is_rejected() {
-        let err = build_response(&[], &[], &Degradation::default(), 1, None, None, "critical")
-            .unwrap_err();
+        let err = build_response(&[], &[], &Degradation::default(), 1, "critical").unwrap_err();
         assert!(
             format!("{err}").contains("critical"),
             "error should name the bad value; got: {err}"
@@ -2168,7 +1793,7 @@ mod tests {
                 .collect(),
             ..Default::default()
         };
-        let r = build_response(&[], &[], &degradation, 1, None, None, "never").unwrap();
+        let r = build_response(&[], &[], &degradation, 1, "never").unwrap();
         let meta = &r["scan_meta"];
 
         // `degraded` stays true — coverage really was incomplete, and the 2026-08-06 fix
@@ -2187,36 +1812,6 @@ mod tests {
         assert!(
             !meta.to_string().contains("offline"),
             "no part of scan_meta may call a server that answered offline: {meta}"
-        );
-    }
-
-    /// The rename must not silently blank an existing tracker's recorded state.
-    ///
-    /// `ScanMeta` is deserialized from a tracker's persisted params, so dropping the
-    /// `serde(alias)` would read every pre-rename tracker as "never degraded" — a
-    /// second false claim, introduced by the fix for the first. Pinned here because
-    /// nothing else would fail if the alias were removed.
-    #[test]
-    fn scan_meta_still_loads_a_tracker_written_under_the_old_field_name() {
-        let old = serde_json::json!({
-            "last_scan_at": "2026-08-06T00:00:00Z",
-            "last_scan_commit": "deadbeef",
-            "n_files_scanned": 276,
-            "n_refs_found": 44,
-            "degraded": true,
-            "lsp_languages_offline": ["rust"],
-        });
-        let meta: ScanMeta = serde_json::from_value(old).expect("old params must still load");
-
-        assert_eq!(
-            meta.lsp_languages_degraded,
-            vec!["rust".to_string()],
-            "the alias must carry the old value across the rename"
-        );
-        assert!(meta.degraded, "the flag itself is unchanged by the rename");
-        assert!(
-            meta.degraded_causes.is_empty(),
-            "a tracker written before causes existed has none — absent, not invented"
         );
     }
 
@@ -2307,8 +1902,7 @@ mod tests {
 
     /// A default call (no `emit_tracker`) is a read: the adapter takes no write lock for it and
     /// the answer carries no `tracker_error`, because no tracker is attempted.
-    // mutation: default `emit_tracker` to `true` again, or let `is_write` treat an absent key as a
-    // write.
+    // mutation: let `is_write` treat the default audit as a write.
     #[tokio::test]
     async fn a_default_audit_takes_no_write_lock_and_attempts_no_tracker() {
         let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[
@@ -2335,8 +1929,7 @@ mod tests {
     /// `emit_tracker` and `tracker_id` are no parameters: through the `librarian` dispatcher a call
     /// that passes them is a read, attempts no tracker (no `tracker_error`, no file), and its
     /// `ignored_params` names both keys.
-    // mutation: let `AuditArgs` read `emit_tracker` again; let `is_write` treat
-    // `emit_tracker: true` as a write.
+    // mutation: let `is_write` treat `emit_tracker: true` as a write.
     #[tokio::test]
     async fn emit_tracker_and_tracker_id_are_ignored_and_no_tracker_is_attempted() {
         use crate::librarian::tools::Tool as _;
@@ -2369,6 +1962,8 @@ mod tests {
             serde_json::json!(["emit_tracker", "tracker_id"]),
             "{result}"
         );
+        assert_eq!(result.get("tracker_id"), Some(&Value::Null), "{result}");
+        assert_eq!(result.get("tracker_path"), Some(&Value::Null), "{result}");
         assert!(!root.join("docs/trackers").exists());
     }
 
@@ -2618,75 +2213,6 @@ mod tests {
         assert_eq!(finding["verdict"], "missing", "{r}");
         assert_eq!(finding["severity"], "high", "{r}");
         assert_eq!(r["exit_code"], 1, "{r}");
-    }
-
-    /// A tracker that the derived index holds is found as it is, on a member of a mixed umbrella
-    /// and on a solo checkout: its id is the item's, and the file is unchanged.
-    // mutation: `tracker_of_hit` refuses a hit of the derived index.
-    #[tokio::test]
-    async fn a_tracker_of_the_derived_index_is_found_unchanged() {
-        use crate::librarian::derived::testkit::opted_in;
-        use crate::librarian::tools::testfixture::{derived_ctx, id_at, mixed_umbrella, plain};
-
-        let rel = "docs/trackers/doc-ref-audit.md";
-        let body = "---\nkind: tracker\ntitle: Doc Ref Audit\n---\nAuto-managed.\n";
-        let (_tmp, root, ctx) = mixed_umbrella(&[(rel, body)]);
-        let (id, _) = ensure_default_tracker(&ctx)
-            .await
-            .unwrap_or_else(|e| panic!("the tracker is found: {e:#}"));
-        assert_eq!(id, id_at(&root, rel));
-        assert_eq!(std::fs::read_to_string(root.join(rel)).unwrap(), body);
-
-        let (_tmp, root) = opted_in(&[(rel, body)]);
-        let solo = derived_ctx(plain(&root));
-        let (id, _) = ensure_default_tracker(&solo).await.unwrap();
-        assert_eq!(id, id_at(&root, rel));
-        assert_eq!(std::fs::read_to_string(root.join(rel)).unwrap(), body);
-    }
-
-    /// In a monorepo subproject (the project below its git root) the `find` hit is
-    /// `sub/docs/trackers/doc-ref-audit.md`: its id is the hit's own, not the root project's
-    /// tracker's.
-    // mutation: `tracker_of_hit` returns the id of `tracker_rel_path` below the git root.
-    #[tokio::test]
-    async fn a_subproject_audit_returns_its_own_trackers_id() {
-        use crate::librarian::current_project::CurrentProject;
-        use crate::librarian::derived::testkit::opted_in;
-        use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
-
-        let rel = "docs/trackers/doc-ref-audit.md";
-        let body = "---\nkind: tracker\ntitle: Doc Ref Audit\n---\nAuto-managed.\n";
-        let sub_rel = format!("sub/{rel}");
-        let (_tmp, root) = opted_in(&[(sub_rel.as_str(), body), (rel, body)]);
-        let project = CurrentProject {
-            abs_path: root.join("sub"),
-            ..plain(&root)
-        };
-        let ctx = derived_ctx(project);
-        let found = crate::librarian::tools::find::call(
-            &ctx,
-            json!({
-                "action": "find",
-                "filter": { "rel_path": { "contains": rel } },
-                "include_archived": true
-            }),
-        )
-        .await
-        .unwrap();
-        let hit = found["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|item| item["rel_path"] == json!(sub_rel))
-            .unwrap_or_else(|| panic!("precondition: the subproject's tracker is a hit: {found}"))
-            .clone();
-        let answer = json!({ "items": [hit] });
-
-        let (id, _) = tracker_of_hit(&ctx, &answer, rel)
-            .unwrap()
-            .expect("the hit names a tracker");
-
-        assert_eq!(id, id_at(&root, &sub_rel), "the hit's own id");
     }
 
     #[tokio::test]
