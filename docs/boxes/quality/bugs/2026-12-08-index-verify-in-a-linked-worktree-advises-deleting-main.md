@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: index --verify in a linked worktree advises deleting main orphan memory points with a delete that only changes the worktree
+closed: 2026-12-11
 created: 2026-12-08
 entry_kind: bug
 log:
 - '2026-12-08 open created codescout:0e605d6d-986a-4cca-a9c9-899cdfc9a34c'
+- '2026-12-11 open -> landed codescout:anonymous'
+- '2026-12-11 landed -> fixed codescout:anonymous'
 severity: low
-status_since: 2026-12-08
+status_since: 2026-12-11
 ---
 
 ## Summary
@@ -23,4 +26,17 @@ Read from code, the delete was not run there: `memory_coverage_hint` in `src/too
 Made visible by a49d61756: before it, a worktree reported `in_store 0` and so no orphans.
 
 ## Fix
-Not made. A likely shape: in a linked worktree the hint says to run the delete in the main checkout.
+The combined worktree report keeps both checkouts' findings and asks the caller to run `codescout index --verify` from the main checkout before repairing a topic. Single-checkout reports name the repair for each kind of finding.
+
+The regression fixture put one orphan point in each checkout and a shared topic on disk in main with no vector point. Before the fix the combined orphan hint proposed one unscoped `memory(action='delete', topic=<name>)` call. The fixed report names the follow-up verification and the main report names both repairs. The related worktree deletion test confirms that worktree deletion leaves main's point in place.
+
+All 18 targeted tests and `./scripts/gate.sh --check` passed.
+
+## Fix provenance
+
+- **SHA:** `979a928534ef32c6d7d665daae3ce81b675d878f` (`experiments`)
+- **patch-id:** `63bb98e85b040e17e32563f77695c97e63939181`
+
+## Closed
+
+The regression test confirms that worktree verification asks for a separate main checkout check, while the single-checkout report names the local repairs. The full development gate passed.
