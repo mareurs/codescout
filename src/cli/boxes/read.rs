@@ -3229,35 +3229,53 @@ mod tests {
         );
     }
 
-    /// A stream keeps an archived entry beside the live ones (`archived:` in its frontmatter), so
-    /// its files stay in the collection's `files/` and `.hidden/`: the paths are repository-relative.
+    /// A stream keeps an archived entry in its collection folder. Here the collection is named
+    /// archive, so stripping that path component would look for the entry's files in the box.
     #[test]
     fn show_of_an_archived_stream_entry_lists_its_files_by_repository_path() {
         let r = Repo::new();
+        const COLLECTION: &str = "docs/boxes/k/archive";
+        const ENTRY: &str = "2026-11-05-new";
         r.write(
-            &format!("{K}/readme.md"),
-            "---\ntitle: S\nlifetime: stream\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\n\
+            "docs/boxes/k/readme.md",
+            "---\nkind: box\ntitle: K\n---\nBox.\n",
+        );
+        r.write(
+            &format!("{COLLECTION}/readme.md"),
+            "---\nkind: collection\ntitle: S\nlifetime: stream\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\n\
              initial_status: open\nexit_when: it ships\n---\nThe readme body.\n",
         );
-        entry_with_body(&r, "2026-11-05-new", "New one", true, "## Now\n\nn\n");
-        r.write(&format!("{K}/files/2026-11-05-new/a.pdf"), "twelve bytes");
-        r.write(&format!("{K}/.hidden/2026-11-05-new/b.pdf"), "abc");
-        let out = show_of(&r, &["new"]);
+        r.write(
+            &format!("{COLLECTION}/{ENTRY}.md"),
+            "---\nkind: entry\nentry_kind: f\ntitle: New one\nstatus: open\nstatus_since: 2026-11-05\n\
+             created: 2026-11-05\narchived: 2026-11-06\n---\n## Now\n\nn\n",
+        );
+        let hidden = format!("{COLLECTION}/.hidden/{ENTRY}/b.pdf");
+        let committed = format!("{COLLECTION}/files/{ENTRY}/a.pdf");
+        r.write(&committed, "twelve bytes");
+        r.write(&hidden, "abc");
+        let out = call(&r, Some("k/archive"), Some("show"), &["new"], false, false);
         assert_eq!(out.code, 0, "{out:?}");
         assert!(out.stdout.contains("  archived\n"), "{out:?}");
         assert!(
-            out.stdout.ends_with(
-                "files:\n  - docs/boxes/k/k/.hidden/2026-11-05-new/b.pdf (3 B, hidden)\n  \
-                 - docs/boxes/k/k/files/2026-11-05-new/a.pdf (12 B, committed)\n"
-            ),
+            out.stdout.ends_with(&format!(
+                "files:\n  - {hidden} (3 B, hidden)\n  - {committed} (12 B, committed)\n"
+            )),
             "{out:?}"
         );
-        let value = parse(&call(&r, Some("k"), Some("show"), &["new"], false, true));
+        let value = parse(&call(
+            &r,
+            Some("k/archive"),
+            Some("show"),
+            &["new"],
+            false,
+            true,
+        ));
         assert_eq!(value["archived"], json!(true));
-        assert_eq!(
-            value["files"][1]["path"],
-            json!("docs/boxes/k/k/files/2026-11-05-new/a.pdf")
-        );
+        let files = value["files"].as_array().unwrap();
+        assert_eq!(files.len(), 2, "{value}");
+        assert_eq!(files[0]["path"], json!(hidden));
+        assert_eq!(files[1]["path"], json!(committed));
     }
 
     #[test]
