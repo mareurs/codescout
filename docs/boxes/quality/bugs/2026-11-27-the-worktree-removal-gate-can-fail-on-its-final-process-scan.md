@@ -36,3 +36,14 @@ The final scan did not return a usable result. The failure message combines time
 ## Resume
 
 Capture the final scan's exit reason and elapsed time on recurrence before changing the fixture, scan budget, or removal behavior.
+
+## Now
+
+On 2026-12-11, controlled tests made the third scan return 124 or 42. The command returned 5 and kept the worktree registered in both cases. The previous diagnostic gave the same message for both and omitted the exit status and elapsed time.
+
+The diagnostic now names the scan phase, the timeout wrapper's exit status, the elapsed milliseconds and the scan limit. The regression test distinguishes timeout (124), a killed scan (137) and another error (42) at the final scan. All three cases keep the directory and registration intact. The blocked FIFO fixture checks the initial timeout.
+
+`bash tests/worktree-remove.sh` passed all 288 checks. `./scripts/gate.sh --check` passed, including the worktree removal suite in both Rust configurations. The intermittent failure did not recur during verification. On recurrence, use the phase, exit status and elapsed time to investigate it.
+
+- **SHA:** `88a14b73bcd9d896a6a627666487b52e77f05d07` (`experiments`)
+- **patch-id:** `1af7192afcdc56d4895752c7ad4fbf35c1401c06`
