@@ -612,10 +612,7 @@ async fn displaced_ctx() -> (tempfile::TempDir, tempfile::TempDir, ToolContext) 
     ctx.agent = crate::agent::Agent::new(Some(home.path().canonicalize().unwrap()))
         .await
         .unwrap();
-    ctx.agent
-        .activate(foreign_root.clone(), Some(false))
-        .await
-        .unwrap();
+    ctx.agent.activate(foreign_root.clone()).await.unwrap();
     ctx.agent
         .note_activation(&foreign_root, Some("sess-1/agent-a"))
         .await;

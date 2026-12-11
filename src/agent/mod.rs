@@ -263,30 +263,6 @@ impl AgentInner {
             .focused_active_mut()?
             .as_active_mut()
     }
-    /// Resolve the effective `read_only` for a root about to be activated.
-    ///
-    /// An explicit request wins at either root: `Some(false)` opens a foreign
-    /// root, `Some(true)` protects the home one. Absent a request, home is
-    /// read-write and a foreign root is protected.
-    ///
-    /// Expressed as `unwrap_or` rather than a `match` deliberately. The earlier
-    /// form placed a `_ if is_home => false` guard arm ABOVE the explicit case,
-    /// so it swallowed `Some(true)` — which made `read_only: true` inert at
-    /// EVERY root, a foreign one already defaulting to protected. In this form an
-    /// explicit value cannot be shadowed by a default, so that class of edit
-    /// cannot recur here. Three copies of the rule existed when this was
-    /// extracted, one of them dead; keep this the only one.
-    ///
-    /// See docs/issues/archive/2026-09-02-read-only-true-is-inert-at-every-root.md
-    fn resolve_read_only(_read_only: Option<bool>, _is_home: bool) -> bool {
-        // TEMPORARY (operator decision 2026-11-28, review 2026-12-12): no activation is
-        // read-only. A foreign root defaulted to read-only, and 127 writes were refused
-        // for it in 20 days (docs/usage-reports/2026-11-28-usage-analysis.md, residual
-        // `2026-11-28-review-the-removal-of-read-only-activation-on-2026-12-12`). To restore the old rule, return
-        // `read_only.unwrap_or(!is_home)` here and revert this commit.
-        false
-    }
-
     /// Assemble a `Workspace` for `root` from pre-loaded `ProjectResources`,
     /// under the caller's write lock. Reuses an already-resident project's
     /// write/file/dirty locks (so re-activation serializes correctly against
@@ -294,12 +270,7 @@ impl AgentInner {
     /// returns an owned `Workspace` and does not mutate the registry; the
     /// caller decides whether to clear+set-default (`activate`) or insert
     /// alongside (`ensure_resident`).
-    fn build_workspace(
-        &self,
-        root: &Path,
-        read_only: Option<bool>,
-        res: ProjectResources,
-    ) -> Workspace {
+    fn build_workspace(&self, root: &Path, res: ProjectResources) -> Workspace {
         let ProjectResources {
             config,
             config_stamp,
@@ -310,13 +281,6 @@ impl AgentInner {
             discovered,
             fresh_file_lock,
         } = res;
-
-        let is_home = self
-            .home_root
-            .as_ref()
-            .map(|h| h.as_path() == root)
-            .unwrap_or(true);
-        let effective_read_only = AgentInner::resolve_read_only(read_only, is_home);
 
         // Re-activating the same root must keep the SAME write_lock, file_lock,
         // and dirty_files — otherwise an in-flight tool holding the old locks
@@ -348,7 +312,7 @@ impl AgentInner {
             private_memory,
             library_registry,
             dirty_files,
-            read_only: effective_read_only,
+            read_only: false,
             head_sha,
             has_git_remote: probe_has_git_remote(root),
             write_lock,
@@ -1231,18 +1195,18 @@ impl Agent {
     /// Activate a project by path, replacing the current workspace as the
     /// per-session default. Pinned workspaces are added via `ensure_resident`
     /// without disturbing the default.
-    pub async fn activate(&self, root: PathBuf, read_only: Option<bool>) -> Result<()> {
+    pub async fn activate(&self, root: PathBuf) -> Result<()> {
         // Canonicalize up-front so every downstream consumer (and the registry
         // key) sees the same absolute path. Without this, activate(".") would
-        // compare unequal to Agent::new's canonicalized home_root, making
-        // is_home false on the first re-activation and flipping to read-only.
+        // compare unequal to Agent::new's canonicalized home_root, so the same
+        // project would be treated as a different one on its first re-activation.
         let root = existing_project_dir(root, "project root")?;
         let res = Self::load_project_resources(&root).await?;
         {
             let mut inner = self.inner.write().await;
-            // build_workspace computes is_home / read_only and reuses an
+            // build_workspace reuses an
             // existing root's locks, all under this write lock (no TOCTOU).
-            let ws = inner.build_workspace(&root, read_only, res);
+            let ws = inner.build_workspace(&root, res);
             if inner.home_root.is_none() {
                 inner.home_root = Some(root.clone());
             }
@@ -1319,7 +1283,7 @@ impl Agent {
         if inner.workspaces.contains_key(&root) {
             return Ok(());
         }
-        let ws = inner.build_workspace(&root, None, res);
+        let ws = inner.build_workspace(&root, res);
         inner.workspaces.insert(root, ws);
         Ok(())
     }
@@ -1999,15 +1963,11 @@ impl Agent {
 
     /// Promote a Dormant workspace project to Activated in-place.
     /// Unlike `activate()`, this preserves the workspace topology.
-    pub async fn activate_within_workspace(
-        &self,
-        project_id: &str,
-        read_only: Option<bool>,
-    ) -> Result<()> {
+    pub async fn activate_within_workspace(&self, project_id: &str) -> Result<()> {
         // --- Phase 1: read-only pass to resolve abs_root and check early-return ---
         // Use a read lock so we don't block other readers while doing the
         // lookup.  We'll re-check under the write lock below.
-        let (abs_root, home_root_snapshot) = {
+        let abs_root = {
             let inner = self.inner.read().await;
             let ws = inner
                 .default_workspace()
@@ -2020,20 +1980,10 @@ impl Agent {
                 .ok_or_else(|| {
                     anyhow::anyhow!("Project '{}' not found in workspace", project_id)
                 })?;
-            (ws.root.join(&relative_root), inner.home_root.clone())
+            ws.root.join(&relative_root)
         };
 
         // --- Phase 2: blocking I/O outside any lock ---
-        // Determine read_only using the snapshot; the write lock below will
-        // re-derive this from the live state, so a race here is harmless.
-        let is_home_snapshot = home_root_snapshot
-            .as_ref()
-            .map(|h| *h == abs_root)
-            .unwrap_or(false);
-        let effective_read_only_snapshot =
-            AgentInner::resolve_read_only(read_only, is_home_snapshot);
-        let _ = effective_read_only_snapshot; // recomputed under write lock below
-
         // A sub-project is discovered from a manifest, so its directory existed at discovery;
         // it may be gone since. `open_lock_file` below `create_dir_all`s, so without this a
         // deleted sub-project would be silently re-created as an empty project.
@@ -2047,10 +1997,6 @@ impl Agent {
 
         // --- Phase 3: write lock to mutate workspace state ---
         let mut inner = self.inner.write().await;
-
-        // Clone home_root before taking a mutable reference into inner.workspace,
-        // since RwLockWriteGuard doesn't support split field borrows.
-        let home_root = inner.home_root.clone();
 
         let ws = inner
             .default_workspace_mut()
@@ -2067,12 +2013,7 @@ impl Agent {
 
         let abs_root = ws.root.join(&relative_root);
 
-        // Determine read_only: an explicit request wins; absent one, home is rw
-        // and a foreign root is ro. Single rule at AgentInner::resolve_read_only.
-        let is_home = home_root.as_ref().map(|h| *h == abs_root).unwrap_or(false);
-        let effective_read_only = AgentInner::resolve_read_only(read_only, is_home);
-
-        // If already activated, just switch focus and optionally update read_only
+        // If already activated, just switch focus.
         let already_activated = ws
             .projects
             .iter()
@@ -2081,11 +2022,6 @@ impl Agent {
             .is_some();
         if already_activated {
             ws.set_focused(project_id)?;
-            if read_only.is_some() {
-                if let Some(active) = ws.focused_active_mut().and_then(|p| p.as_active_mut()) {
-                    active.read_only = AgentInner::resolve_read_only(read_only, is_home);
-                }
-            }
             return Ok(());
         }
 
@@ -2133,7 +2069,7 @@ impl Agent {
             private_memory,
             library_registry,
             dirty_files: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
-            read_only: effective_read_only,
+            read_only: false,
             head_sha,
             has_git_remote: probe_has_git_remote(&abs_root),
             write_lock: Arc::new(tokio::sync::Mutex::new(())),
@@ -3545,10 +3481,7 @@ mod tests {
 
         let dir = tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
-        agent
-            .activate(dir.path().to_path_buf(), None)
-            .await
-            .unwrap();
+        agent.activate(dir.path().to_path_buf()).await.unwrap();
 
         let root = agent.require_project_root().await.unwrap();
         assert_eq!(root, canonical(dir.path()));
@@ -3567,10 +3500,7 @@ mod tests {
             canonical(dir1.path())
         );
 
-        agent
-            .activate(dir2.path().to_path_buf(), None)
-            .await
-            .unwrap();
+        agent.activate(dir2.path().to_path_buf()).await.unwrap();
         assert_eq!(
             agent.require_project_root().await.unwrap(),
             canonical(dir2.path())
@@ -3588,10 +3518,7 @@ mod tests {
         let root = canonical(dir.path());
 
         let agent = Agent::new(None).await.unwrap();
-        agent
-            .activate(dir.path().to_path_buf(), None)
-            .await
-            .unwrap();
+        agent.activate(dir.path().to_path_buf()).await.unwrap();
 
         {
             let inner = agent.inner.read().await;
@@ -3619,10 +3546,7 @@ mod tests {
         assert_eq!(p_root, root);
 
         // Re-activating the same root keeps the single-entry invariant.
-        agent
-            .activate(dir.path().to_path_buf(), None)
-            .await
-            .unwrap();
+        agent.activate(dir.path().to_path_buf()).await.unwrap();
         {
             let inner = agent.inner.read().await;
             assert_eq!(
@@ -3725,7 +3649,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
     async fn a_write_pin_consents_for_the_call_and_records_nothing() {
         // FINDING (docs/issues/archive/2026-07-09-edit-code-write-path-ignores-workspace-pin.md,
         // "Live-verification finding"): a pinned WRITE to a non-home root, which is read-only by
@@ -3744,12 +3667,19 @@ mod tests {
 
         let agent = Agent::new(Some(dir_b.path().to_path_buf())).await.unwrap();
 
-        // First touch (read-oriented default): A becomes resident, read-only.
+        // A becomes resident, then read-only the way `peer-serve --read-only` marks its project.
         agent.ensure_resident(root_a.clone()).await.unwrap();
+        agent
+            .with_project_at_mut(Some(&root_a), |p| -> anyhow::Result<()> {
+                p.read_only = true;
+                Ok(())
+            })
+            .await
+            .unwrap();
         let cfg = agent.security_config_for(Some(&root_a)).await;
         assert!(
             !cfg.file_write_enabled,
-            "control: a fresh pin must default to read-only"
+            "control: a read-only project must refuse writes"
         );
 
         // The pinned WRITE is let through for its own call ...
@@ -3811,18 +3741,23 @@ mod tests {
     /// read-only state binds its callers: the pin is the named, deliberate choice of target,
     /// and an unpinned write has made no choice.
     #[tokio::test]
-    #[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
     async fn no_pin_means_no_write_consent() {
         let dir = tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
         let root = canonical(dir.path());
         let agent = Agent::new(Some(root.clone())).await.unwrap();
-        agent.activate(root, Some(true)).await.unwrap();
+        agent
+            .with_project_at_mut(None, |p| -> anyhow::Result<()> {
+                p.read_only = true;
+                Ok(())
+            })
+            .await
+            .unwrap();
 
         let cfg = agent.security_config_for_write(None).await;
         assert!(
             !cfg.file_write_enabled,
-            "an unpinned write must not be consented to under an explicit read-only activation"
+            "an unpinned write must not be consented to in a read-only project"
         );
     }
 
@@ -4012,7 +3947,7 @@ mod tests {
     }
 
     async fn move_default(agent: &Agent, to: &std::path::Path, by: Option<&str>) {
-        agent.activate(to.to_path_buf(), None).await.unwrap();
+        agent.activate(to.to_path_buf()).await.unwrap();
         agent.note_activation(to, by).await;
     }
 
@@ -4282,7 +4217,7 @@ mod tests {
         );
 
         // Moved with no `note_activation`.
-        agent.activate(r2, None).await.unwrap();
+        agent.activate(r2).await.unwrap();
         assert!(
             told(&agent, Some("sess-1/agent-b")).await.is_none(),
             "the record names {r1:?}, the default is elsewhere: say nothing"
@@ -4589,7 +4524,7 @@ mod tests {
             "precondition: A's write lands under A"
         );
 
-        agent.activate(b.clone(), None).await.unwrap();
+        agent.activate(b.clone()).await.unwrap();
 
         for (label, pin) in [
             ("unpinned", None),
@@ -4780,10 +4715,7 @@ mod tests {
         let agent = Agent::new(None).await.unwrap();
         let agent2 = agent.clone();
 
-        agent
-            .activate(dir.path().to_path_buf(), None)
-            .await
-            .unwrap();
+        agent.activate(dir.path().to_path_buf()).await.unwrap();
         // Clone should see the activation
         let root = agent2.require_project_root().await.unwrap();
         assert_eq!(root, canonical(dir.path()));
@@ -4821,10 +4753,7 @@ mod tests {
         std::fs::write(config_dir.join("system-prompt.md"), "Always use pytest.\n").unwrap();
 
         let agent = Agent::new(None).await.unwrap();
-        agent
-            .activate(dir.path().to_path_buf(), None)
-            .await
-            .unwrap();
+        agent.activate(dir.path().to_path_buf()).await.unwrap();
         let status = agent.project_status().await.unwrap();
         assert_eq!(
             status.system_prompt.as_deref(),
@@ -4845,10 +4774,7 @@ mod tests {
         std::fs::write(config_dir.join("memories").join("gotchas.md"), "x\n").unwrap();
 
         let agent = Agent::new(None).await.unwrap();
-        agent
-            .activate(dir.path().to_path_buf(), None)
-            .await
-            .unwrap();
+        agent.activate(dir.path().to_path_buf()).await.unwrap();
         let status = agent.project_status().await.unwrap();
         let map = status.map.expect("an active project has a map").named;
         assert!(
@@ -4881,7 +4807,7 @@ mod tests {
         )
         .unwrap();
         let agent = Agent::new(Some(root.clone())).await.unwrap();
-        agent.activate_within_workspace("api", None).await.unwrap();
+        agent.activate_within_workspace("api").await.unwrap();
         let mem_dir = {
             let inner = agent.inner.read().await;
             inner
@@ -4919,10 +4845,7 @@ mod tests {
         .unwrap();
 
         let agent = Agent::new(None).await.unwrap();
-        agent
-            .activate(dir.path().to_path_buf(), None)
-            .await
-            .unwrap();
+        agent.activate(dir.path().to_path_buf()).await.unwrap();
         let status = agent.project_status().await.unwrap();
         assert_eq!(status.system_prompt.as_deref(), Some("From TOML"));
     }
@@ -4940,10 +4863,7 @@ mod tests {
         std::fs::write(config_dir.join("system-prompt.md"), "From file\n").unwrap();
 
         let agent = Agent::new(None).await.unwrap();
-        agent
-            .activate(dir.path().to_path_buf(), None)
-            .await
-            .unwrap();
+        agent.activate(dir.path().to_path_buf()).await.unwrap();
         let status = agent.project_status().await.unwrap();
         assert_eq!(status.system_prompt.as_deref(), Some("From file\n"));
     }
@@ -4976,7 +4896,7 @@ mod tests {
             std::os::unix::fs::symlink(&secret, config_dir.join("system-prompt.md")).unwrap();
 
             let agent = Agent::new(None).await.unwrap();
-            agent.activate(root.clone(), None).await.unwrap();
+            agent.activate(root.clone()).await.unwrap();
             let status = agent.project_status().await.unwrap();
 
             assert_eq!(
@@ -4998,10 +4918,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
         let agent = Agent::new(None).await.unwrap();
-        agent
-            .activate(dir.path().to_path_buf(), None)
-            .await
-            .unwrap();
+        agent.activate(dir.path().to_path_buf()).await.unwrap();
         assert!(agent.is_project_explicitly_activated().await);
     }
 
@@ -5032,10 +4949,7 @@ mod tests {
         let dir = tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
         let agent = Agent::new(None).await.unwrap();
-        agent
-            .activate(dir.path().to_path_buf(), None)
-            .await
-            .unwrap();
+        agent.activate(dir.path().to_path_buf()).await.unwrap();
         assert_eq!(agent.home_root().await, Some(canonical(dir.path())));
     }
 
@@ -5046,10 +4960,7 @@ mod tests {
         std::fs::create_dir_all(dir1.path().join(".codescout")).unwrap();
         std::fs::create_dir_all(dir2.path().join(".codescout")).unwrap();
         let agent = Agent::new(Some(dir1.path().to_path_buf())).await.unwrap();
-        agent
-            .activate(dir2.path().to_path_buf(), None)
-            .await
-            .unwrap();
+        agent.activate(dir2.path().to_path_buf()).await.unwrap();
         assert_eq!(agent.home_root().await, Some(canonical(dir1.path())));
     }
 
@@ -5068,10 +4979,7 @@ mod tests {
         std::fs::create_dir_all(dir1.path().join(".codescout")).unwrap();
         std::fs::create_dir_all(dir2.path().join(".codescout")).unwrap();
         let agent = Agent::new(Some(dir1.path().to_path_buf())).await.unwrap();
-        agent
-            .activate(dir2.path().to_path_buf(), None)
-            .await
-            .unwrap();
+        agent.activate(dir2.path().to_path_buf()).await.unwrap();
         assert!(!agent.is_home().await);
     }
 
@@ -5082,15 +4990,9 @@ mod tests {
         std::fs::create_dir_all(dir1.path().join(".codescout")).unwrap();
         std::fs::create_dir_all(dir2.path().join(".codescout")).unwrap();
         let agent = Agent::new(Some(dir1.path().to_path_buf())).await.unwrap();
-        agent
-            .activate(dir2.path().to_path_buf(), None)
-            .await
-            .unwrap();
+        agent.activate(dir2.path().to_path_buf()).await.unwrap();
         assert!(!agent.is_home().await);
-        agent
-            .activate(dir1.path().to_path_buf(), None)
-            .await
-            .unwrap();
+        agent.activate(dir1.path().to_path_buf()).await.unwrap();
         assert!(agent.is_home().await);
     }
 
@@ -5150,7 +5052,7 @@ mod tests {
 
         // is_home should be true when re-activating the same directory
         // (simulates activate_project(".") which canonicalizes).
-        agent.activate(canonical.clone(), None).await.unwrap();
+        agent.activate(canonical.clone()).await.unwrap();
         assert!(
             agent.is_home().await,
             "is_home must be true after re-activating the same directory"
@@ -5361,10 +5263,7 @@ mod tests {
         std::fs::create_dir_all(dir2.path().join(".codescout")).unwrap();
 
         let agent = Agent::new(Some(dir1.path().to_path_buf())).await.unwrap();
-        agent
-            .activate(dir2.path().to_path_buf(), None)
-            .await
-            .unwrap();
+        agent.activate(dir2.path().to_path_buf()).await.unwrap();
 
         let config = agent.security_config().await;
         assert!(
@@ -5475,26 +5374,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn activate_non_home_with_read_only_false_is_writable() {
-        let dir1 = tempdir().unwrap();
-        let dir2 = tempdir().unwrap();
-        std::fs::create_dir_all(dir1.path().join(".codescout")).unwrap();
-        std::fs::create_dir_all(dir2.path().join(".codescout")).unwrap();
-
-        let agent = Agent::new(Some(dir1.path().to_path_buf())).await.unwrap();
-        agent
-            .activate(dir2.path().to_path_buf(), Some(false))
-            .await
-            .unwrap();
-
-        let config = agent.security_config().await;
-        assert!(
-            config.file_write_enabled,
-            "explicit read_only=false should enable writes"
-        );
-    }
-
-    #[tokio::test]
     async fn activate_home_defaults_to_writable() {
         let dir1 = tempdir().unwrap();
         let dir2 = tempdir().unwrap();
@@ -5504,95 +5383,14 @@ mod tests {
         let agent = Agent::new(Some(dir1.path().to_path_buf())).await.unwrap();
 
         // Switch away (also writable: no activation is read-only)
-        agent
-            .activate(dir2.path().to_path_buf(), None)
-            .await
-            .unwrap();
+        agent.activate(dir2.path().to_path_buf()).await.unwrap();
         assert!(agent.security_config().await.file_write_enabled);
 
         // Return home
-        agent
-            .activate(dir1.path().to_path_buf(), None)
-            .await
-            .unwrap();
+        agent.activate(dir1.path().to_path_buf()).await.unwrap();
         assert!(
             agent.security_config().await.file_write_enabled,
             "home project should always be writable"
-        );
-    }
-
-    #[tokio::test]
-    async fn activate_home_with_read_only_true_is_ignored() {
-        let dir = tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
-
-        let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
-
-        // The home root, explicitly asked to be protected. Until 2026-09-02 the
-        // `_ if is_home => false` guard arm sat ABOVE the explicit case and
-        // swallowed this, which made `read_only: true` inert at EVERY root —
-        // home came back writable, and a foreign root was already protected by
-        // default, so no root could observe the flag. See
-        // docs/issues/archive/2026-09-02-read-only-true-is-inert-at-every-root.md
-        agent
-            .activate(dir.path().to_path_buf(), Some(true))
-            .await
-            .unwrap();
-
-        let config = agent.security_config().await;
-        assert!(
-            config.file_write_enabled,
-            "read_only=true is ignored: no activation is read-only"
-        );
-    }
-
-    /// The whole domain of the read-only rule, at its single site.
-    ///
-    /// Six rows, and the discriminating one is `Some(true) + home`: before the
-    /// rule was extracted it returned `false`, agreeing with `None + home`, and
-    /// that agreement is what made the flag inert. A foreign-root-only test is
-    /// monotone under the defect — deleting the explicit case entirely leaves
-    /// both foreign rows correct — so the home rows are the coverage here.
-    #[test]
-    fn resolve_read_only_covers_its_whole_domain() {
-        // No activation is read-only, whatever was asked and at whatever root.
-        for requested in [None, Some(false), Some(true)] {
-            for is_home in [true, false] {
-                assert!(
-                    !AgentInner::resolve_read_only(requested, is_home),
-                    "read_only={requested:?} is_home={is_home} must resolve to read-write"
-                );
-            }
-        }
-    }
-
-    /// Pins the agreement between `activate_within_workspace`'s two branches.
-    ///
-    /// The already-activated branch applies `read_only` directly rather than
-    /// through the shared rule, so it honoured `Some(true)` even while the other
-    /// branch swallowed it. That disagreement is what established the swallow as
-    /// a defect rather than intent — this test exists so the two cannot drift
-    /// apart again. The root project is the case that reaches this branch:
-    /// `Agent::new` activates it, so it is never the not-yet-activated path.
-    #[tokio::test]
-    async fn activate_within_workspace_ignores_read_only_true_on_the_root_project() {
-        let dir = tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
-
-        let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
-        assert!(
-            agent.security_config().await.file_write_enabled,
-            "home starts writable — otherwise this test asserts nothing"
-        );
-
-        agent
-            .activate_within_workspace(crate::workspace::ROOT_PROJECT_ID, Some(true))
-            .await
-            .unwrap();
-
-        assert!(
-            agent.security_config().await.file_write_enabled,
-            "read_only=true on the root project is ignored"
         );
     }
 
@@ -5602,10 +5400,7 @@ mod tests {
         std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
 
         let agent = Agent::new(None).await.unwrap();
-        agent
-            .activate(dir.path().to_path_buf(), None)
-            .await
-            .unwrap();
+        agent.activate(dir.path().to_path_buf()).await.unwrap();
 
         let config = agent.security_config().await;
         assert!(
@@ -5695,7 +5490,7 @@ mod tests {
             .unwrap();
 
         // Now use activate_within_workspace
-        agent.activate_within_workspace("api", None).await.unwrap();
+        agent.activate_within_workspace("api").await.unwrap();
 
         // After: with_project works
         let name = agent
@@ -5722,7 +5517,7 @@ mod tests {
     async fn activate_within_workspace_unknown_id_errors() {
         let dir = tempdir().unwrap();
         let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
-        let result = agent.activate_within_workspace("nonexistent", None).await;
+        let result = agent.activate_within_workspace("nonexistent").await;
         assert!(result.is_err());
     }
 
@@ -5960,10 +5755,7 @@ mod tests {
             "root should be visible before re-activation"
         );
         // Re-activate same project
-        agent
-            .activate(dir.path().to_path_buf(), None)
-            .await
-            .unwrap();
+        agent.activate(dir.path().to_path_buf()).await.unwrap();
         // Snapshot is now empty — re-activation created a fresh ActiveProject
         let roots_after = agent.session_write_roots_snapshot().await;
         assert!(
@@ -6099,10 +5891,7 @@ mod system_prompt_read_tests {
         drop(file);
 
         let agent = Agent::new(None).await.unwrap();
-        agent
-            .activate(dir.path().to_path_buf(), None)
-            .await
-            .unwrap();
+        agent.activate(dir.path().to_path_buf()).await.unwrap();
         let status = agent.project_status().await.unwrap();
         assert_eq!(status.system_prompt.as_deref(), Some("From TOML"));
     }

@@ -43,9 +43,7 @@ async fn main() -> anyhow::Result<()> {
         for (idx, dir) in dirs.iter().enumerate() {
             iter += 1;
             let t = Instant::now();
-            agent
-                .activate(dir.path().to_path_buf(), Some(false))
-                .await?;
+            agent.activate(dir.path().to_path_buf()).await?;
             let elapsed_ms = t.elapsed().as_millis();
             // Sample memory only once per pass to keep output small.
             if idx == 0 || pass == n_passes - 1 {

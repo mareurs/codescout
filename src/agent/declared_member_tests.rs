@@ -95,7 +95,7 @@ async fn a_declared_member_is_keyed_by_its_declared_id_not_its_directory_name() 
     let agent = Agent::new(Some(root)).await.unwrap();
 
     agent
-        .activate_within_workspace("thecrew-module", None)
+        .activate_within_workspace("thecrew-module")
         .await
         .unwrap();
 
@@ -112,7 +112,7 @@ async fn a_reload_keeps_a_declared_member_keyed_by_its_declared_id() {
     let (_host, root) = workspace_declaring_a_manifestless_member();
     let agent = Agent::new(Some(root.clone())).await.unwrap();
     agent
-        .activate_within_workspace("thecrew-module", None)
+        .activate_within_workspace("thecrew-module")
         .await
         .unwrap();
     let member = root.join("remote-fixes/addon");

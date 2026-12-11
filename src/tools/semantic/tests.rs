@@ -1112,10 +1112,7 @@ async fn pinning_the_member_workspace_does_not_double_the_prefix() {
 async fn a_focused_member_does_not_double_the_prefix() {
     let (_host, root) = two_member_workspace();
     let agent = Agent::new(Some(root.clone())).await.unwrap();
-    agent
-        .activate_within_workspace("alpha", None)
-        .await
-        .unwrap();
+    agent.activate_within_workspace("alpha").await.unwrap();
     let ctx = ctx_for(agent, None);
 
     let paths = lifted_paths(&ctx, "alpha").await;
@@ -1134,10 +1131,7 @@ async fn a_focused_member_does_not_double_the_prefix() {
 async fn sibling_member_hits_resolve_against_the_focused_root() {
     let (_host, root) = two_member_workspace();
     let agent = Agent::new(Some(root.clone())).await.unwrap();
-    agent
-        .activate_within_workspace("alpha", None)
-        .await
-        .unwrap();
+    agent.activate_within_workspace("alpha").await.unwrap();
     let ctx = ctx_for(agent, None);
     let focused = ctx.agent.project_root_for(None).await.unwrap();
     assert!(
@@ -1184,10 +1178,7 @@ fn relative_path_between_climbs_out_of_the_first_directory_and_descends_into_the
 async fn page_path_for_a_beta_hit(input: serde_json::Value, is_library: bool) -> String {
     let (_host, root) = two_member_workspace();
     let agent = Agent::new(Some(root.clone())).await.unwrap();
-    agent
-        .activate_within_workspace("alpha", None)
-        .await
-        .unwrap();
+    agent.activate_within_workspace("alpha").await.unwrap();
     let ctx = ctx_for(agent, None);
     let focused = ctx.agent.project_root_for(None).await.unwrap();
     let mut hits = vec![member_hit("src/lib.rs")];

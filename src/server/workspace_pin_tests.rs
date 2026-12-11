@@ -486,7 +486,6 @@ async fn a_workspace_value_that_is_not_a_string_is_refused() {
 /// read-only refuses every write; a write pinned at a missing path must still be told about
 /// the PIN, because the write gate's text would send the caller to the wrong remedy.
 #[tokio::test]
-#[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
 async fn a_bad_pin_is_refused_before_the_write_gate_speaks() {
     let (home, server) = make_server().await;
     let home_root = std::fs::canonicalize(home.path()).unwrap();
@@ -494,7 +493,7 @@ async fn a_bad_pin_is_refused_before_the_write_gate_speaks() {
         &server,
         "workspace",
         serde_json::json!({
-            "action": "activate", "path": home_root.to_string_lossy(), "read_only": true
+            "action": "activate", "path": home_root.to_string_lossy()
         }),
     )
     .await;
@@ -504,6 +503,7 @@ async fn a_bad_pin_is_refused_before_the_write_gate_speaks() {
         "precondition: {}",
         result_text(&armed)
     );
+    test_support::mark_default_read_only(&server).await;
     let control = dispatch_tool(
         &server,
         "memory",

@@ -142,7 +142,7 @@ async fn activate_refuses_a_missing_directory_and_changes_nothing() {
     let host_root = std::fs::canonicalize(host.path()).unwrap();
     let missing = host_root.join("does-not-exist");
 
-    let err = agent.activate(missing.clone(), None).await.unwrap_err();
+    let err = agent.activate(missing.clone()).await.unwrap_err();
     assert_refusal_names(&err, &missing, "project root");
     assert_eq!(tree_listing(&host_root), Vec::<String>::new());
     assert_eq!(
@@ -183,10 +183,7 @@ async fn activate_within_workspace_refuses_a_sub_project_deleted_after_discovery
     let agent = Agent::new(Some(home_root.clone())).await.unwrap();
     std::fs::remove_dir_all(&sub).unwrap();
 
-    let err = agent
-        .activate_within_workspace("api", None)
-        .await
-        .unwrap_err();
+    let err = agent.activate_within_workspace("api").await.unwrap_err();
     assert_refusal_names(&err, &sub, "sub-project root");
     assert!(
         !sub.exists(),

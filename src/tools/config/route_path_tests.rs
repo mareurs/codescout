@@ -68,10 +68,9 @@ mod unix_only {
 
     /// Activating another project from a home directory with an awkward name ends with the way back:
     /// a `workspace(action='activate', path=<home>)` call that reads back to the home. The
-    /// read-only browse and the read-write switch build it at two sites; neither depends on the
-    /// pin-notice gate, which changes the sentence around the call and not the call.
+    /// switch does not depend on the pin-notice gate, which changes the sentence around the call
+    /// and not the call.
     #[tokio::test]
-    #[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
     async fn the_way_back_to_an_awkward_home_reads_back_to_the_home() {
         for name in HOMES {
             let parent = tempfile::tempdir().unwrap();
@@ -95,18 +94,16 @@ mod unix_only {
                 workspace_override: None,
             };
 
-            for (read_only, opens) in [(true, "Browsing "), (false, "Switched project")] {
+            {
+                let opens = "Switched project";
                 let result = ActivateProject
-                    .call(
-                        json!({ "path": away.to_str().unwrap(), "read_only": read_only }),
-                        &ctx,
-                    )
+                    .call(json!({ "path": away.to_str().unwrap() }), &ctx)
                     .await
-                    .unwrap_or_else(|e| panic!("{name:?} read_only={read_only}: {e}"));
+                    .unwrap_or_else(|e| panic!("{name:?}: {e}"));
                 let hint = result["hint"].as_str().unwrap();
                 assert!(
                     hint.starts_with(opens),
-                    "read_only={read_only} must reach the {opens:?} hint, got: {hint}"
+                    "the switch must reach the {opens:?} hint, got: {hint}"
                 );
 
                 let (back, rest) =
@@ -114,12 +111,9 @@ mod unix_only {
                 assert_eq!(
                     back,
                     crate::util::fs::to_forward_slash(&home),
-                    "{name:?} read_only={read_only}: {hint}"
+                    "{name:?}: {hint}"
                 );
-                assert_eq!(
-                    rest, ") when done.",
-                    "{name:?} read_only={read_only}: {hint}"
-                );
+                assert_eq!(rest, ") when done.", "{name:?}: {hint}");
 
                 // Back home, so the next round starts from the same state.
                 ActivateProject

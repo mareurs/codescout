@@ -462,10 +462,7 @@ async fn bootstrap_has_index_with(name: &str, store_has_chunks: bool, legacy_mar
     // The store's answer, in the cache `build_activation_response` also reads.
     super::index_status_put(name, store_has_chunks);
     let agent = Agent::new(None).await.unwrap();
-    agent
-        .activate(dir.path().to_path_buf(), None)
-        .await
-        .unwrap();
+    agent.activate(dir.path().to_path_buf()).await.unwrap();
     agent.project_status().await.unwrap().has_index
 }
 
@@ -1445,54 +1442,6 @@ async fn reactivating_the_home_project_carries_no_hint() {
         .unwrap();
     assert!(result.get("hint").is_none(), "{result:#}");
     assert_eq!(result["startup_project"], true, "{result:#}");
-}
-
-/// Re-activating the home project with another `read_only` changes the access mode, so the hint
-/// must not say "nothing changed". The same mode a second time still moves nothing.
-#[tokio::test]
-#[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
-async fn activate_hint_names_a_mode_change_on_the_home_project() {
-    let dir1 = tempdir().unwrap();
-    std::fs::create_dir_all(dir1.path().join(".codescout")).unwrap();
-    let root1 = std::fs::canonicalize(dir1.path()).unwrap();
-    let agent = Agent::new(Some(root1.clone())).await.unwrap();
-    let ctx = ToolContext {
-        agent,
-        lsp: lsp(),
-        output_buffer: Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
-        progress: None,
-        peer: None,
-        section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
-            crate::tools::section_coverage::SectionCoverage::new(),
-        )),
-        guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
-        workspace_override: None,
-    };
-    let path = root1.to_str().unwrap();
-    let hint_of = |result: Value| result["hint"].as_str().unwrap().to_string();
-
-    let to_ro = ActivateProject
-        .call(json!({ "path": path, "read_only": true }), &ctx)
-        .await
-        .unwrap();
-    let hint = hint_of(to_ro);
-    assert!(!hint.contains("nothing changed"), "hint: {hint}");
-    assert!(hint.contains("read-only"), "hint: {hint}");
-
-    let to_rw = ActivateProject
-        .call(json!({ "path": path, "read_only": false }), &ctx)
-        .await
-        .unwrap();
-    let hint = hint_of(to_rw);
-    assert!(!hint.contains("nothing changed"), "hint: {hint}");
-    assert!(hint.contains("read-write"), "hint: {hint}");
-
-    let same = ActivateProject
-        .call(json!({ "path": path, "read_only": false }), &ctx)
-        .await
-        .unwrap();
-    let hint = hint_of(same);
-    assert!(hint.contains("nothing changed"), "hint: {hint}");
 }
 
 #[tokio::test]
@@ -2816,53 +2765,6 @@ async fn activate_project_workspace_includes_depends_on() {
     }
 }
 
-#[tokio::test]
-#[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
-async fn activate_project_ro_hint_warns_switch_back() {
-    let home = tempdir().unwrap();
-    let other = tempdir().unwrap();
-    std::fs::create_dir_all(home.path().join(".codescout")).unwrap();
-    std::fs::create_dir_all(other.path().join(".codescout")).unwrap();
-
-    let ctx = ToolContext {
-        agent: Agent::new(None).await.unwrap(),
-        lsp: lsp(),
-        output_buffer: std::sync::Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
-        progress: None,
-        peer: None,
-        section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
-            crate::tools::section_coverage::SectionCoverage::new(),
-        )),
-        guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
-        workspace_override: None,
-    };
-
-    // Activate home first
-    ActivateProject
-        .call(json!({"path": home.path().to_str().unwrap()}), &ctx)
-        .await
-        .unwrap();
-
-    // Activate other as RO
-    let result = ActivateProject
-        .call(
-            json!({"path": other.path().to_str().unwrap(), "read_only": true}),
-            &ctx,
-        )
-        .await
-        .unwrap();
-
-    let hint = result["hint"].as_str().unwrap();
-    assert!(
-        hint.contains("remember to workspace"),
-        "RO hint should warn about switching back, got: {hint}"
-    );
-    assert!(
-        hint.contains("read-only"),
-        "RO hint should mention read-only, got: {hint}"
-    );
-}
-
 #[test]
 fn activate_project_auto_libs_is_summary_not_array() {
     let result = json!({
@@ -3495,7 +3397,6 @@ languages = ["typescript"]
 ///
 /// docs/issues/archive/2026-08-27-activate-by-path-bypasses-workspace-memory-resolution.md
 #[tokio::test]
-#[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
 async fn activating_a_sub_project_by_path_lists_the_same_memories() {
     let dir = tempdir().unwrap();
     let root = dir.path();
@@ -3565,13 +3466,6 @@ languages = ["typescript"]
         activated["workspace"].is_array(),
         "the response must now carry the parent topology — its absence was the tell \
          that a standalone workspace had been built: {activated:?}"
-    );
-    assert_eq!(
-        activated["read_only"],
-        json!(true),
-        "read_only must NOT move: both paths derive it with the same \
-         `explicit > home > read-only` match, and the deferral claimed otherwise. \
-         Got: {activated:?}"
     );
 }
 
@@ -4224,53 +4118,6 @@ async fn activation_omits_the_note_after_a_decline() {
 }
 
 #[tokio::test]
-#[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
-async fn a_read_only_activation_carries_no_repo_name_note() {
-    // `Onboarding::is_write` is always true, so a read-only activation refuses the call: the
-    // activation carries no note that leads to it.
-    assert!(crate::tools::Tool::is_write(
-        &crate::tools::onboarding::Onboarding,
-        &json!({"repo_name": "my-repo"})
-    ));
-    // Control: the same project, read-write, is noted.
-    let (_dir_rw, rw_root) = repo_named_my_repo();
-    let rw = activate_json(&rw_root, false).await;
-    assert!(rw["repo_name_unconfirmed"].is_object(), "control: {rw}");
-
-    let (_dir, root) = repo_named_my_repo();
-    let result = activate_json(&root, true).await;
-    assert_eq!(result["read_only"], true, "{result}");
-    assert!(
-        result.get("repo_name_unconfirmed").is_none(),
-        "a read-only activation browses the repo and is not asked to name it: {result}"
-    );
-    assert!(result.get("repo_name_error").is_none(), "{result}");
-    let compact = format_activate_project(&result);
-    assert!(!compact.contains("REPO NAME"), "{compact}");
-    assert!(
-        !compact.contains("codescout onboard --repo-name"),
-        "{compact}"
-    );
-    assert!(
-        !root.join(".codescout/repo.toml").exists(),
-        "activation must not write a name"
-    );
-
-    // An unreadable name file is still reported when the activation is read-only.
-    let (_dir_bad, bad) = repo_named_my_repo();
-    std::fs::write(bad.join(".codescout/repo.toml"), "name = \n[[[").unwrap();
-    let result = activate_json(&bad, true).await;
-    assert!(result.get("repo_name_unconfirmed").is_none(), "{result}");
-    let error = result["repo_name_error"]
-        .as_str()
-        .unwrap_or_else(|| panic!("no repo_name_error in a read-only activation: {result}"));
-    assert!(error.contains("repo.toml"), "{error}");
-    let compact = format_activate_project(&result);
-    assert!(compact.contains("REPO NAME UNREADABLE"), "{compact}");
-}
-
-#[tokio::test]
-#[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
 async fn the_compact_form_carries_the_note() {
     let (_dir, root) = repo_named_my_repo();
     let result = activate_json(&root, false).await;
@@ -4291,11 +4138,6 @@ async fn the_compact_form_carries_the_note() {
         compact.contains("activated · my-repo (rw)"),
         "the summary line stays: {compact}"
     );
-
-    // Read-only: no banner, the activation does not ask to name a repo it only browses.
-    let ro = format_activate_project(&activate_json(&root, true).await);
-    assert!(!ro.contains("REPO NAME"), "{ro}");
-    assert!(!ro.contains("codescout onboard --repo-name"), "{ro}");
 
     // Without the block there is no banner.
     let plain = format_activate_project(&json!({

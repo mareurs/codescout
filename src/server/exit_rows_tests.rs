@@ -14,7 +14,7 @@
 //! docs/issues/archive/2026-11-08-access-gate-refusals-leave-no-usage-row.md
 
 use super::config_reload_tests::call;
-use super::test_support::{make_server, make_server_with_project_toml};
+use super::test_support::{make_server, make_server_with_project_toml, mark_default_read_only};
 use serde_json::json;
 use std::path::Path;
 use std::time::Duration;
@@ -149,7 +149,6 @@ fn assert_one_row(
 }
 
 #[tokio::test]
-#[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
 async fn a_read_only_gate_refusal_leaves_one_row() {
     let (_home, server) = make_server().await;
     let dir = tempfile::tempdir().unwrap();
@@ -158,10 +157,11 @@ async fn a_read_only_gate_refusal_leaves_one_row() {
     let (err, text) = call(
         &server,
         "workspace",
-        json!({ "action": "activate", "path": root.to_string_lossy(), "read_only": true }),
+        json!({ "action": "activate", "path": root.to_string_lossy() }),
     )
     .await;
     assert!(!err, "precondition: {text}");
+    mark_default_read_only(&server).await;
 
     let (refused, text) = call(
         &server,

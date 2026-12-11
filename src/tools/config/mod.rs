@@ -1,6 +1,6 @@
 //! Configuration and project management tools.
 
-use super::{optional_bool_param, parse_bool_param, Tool, ToolContext};
+use super::{parse_bool_param, Tool, ToolContext};
 use crate::tools::library::{ListLibraries, RegisterLibrary};
 use crate::util::fs::to_forward_slash;
 use serde_json::{json, Value};
@@ -252,7 +252,6 @@ impl Tool for ActivateProject {
              workspace(action=\"list_projects\") shows valid project ids, including \
              auto-discovered sub-projects.",
         )?;
-        let read_only = optional_bool_param(&input, "read_only");
 
         // A subagent moves only itself: it never reaches the server-wide activation below.
         if let Some(caller) = crate::session_key::current_agent_caller().filter(|c| c.is_subagent) {
@@ -281,12 +280,7 @@ impl Tool for ActivateProject {
         //     which is a far commoner call than this bug. The bare-id form still
         //     accepts it, exactly as before.
         //   * A FOREIGN repo cannot match, being no member of the loaded workspace,
-        //     so the browse-an-excursion semantics the read-only hint assumes are
-        //     untouched.
-        //   * `read_only` does not move: `Agent::activate` and
-        //     `activate_within_workspace` both derive it from the one rule in
-        //     `AgentInner::resolve_read_only` — an explicit request wins at
-        //     either root, otherwise home is rw and a foreign root is ro.
+        //     so the switch-away semantics the hint assumes are untouched.
         //
         // docs/issues/archive/2026-08-27-activate-by-path-bypasses-workspace-memory-resolution.md
         let focus_target: Option<String> = {
@@ -313,9 +307,7 @@ impl Tool for ActivateProject {
             })
         };
         if let Some(project_id) = focus_target {
-            ctx.agent
-                .activate_within_workspace(&project_id, read_only)
-                .await?;
+            ctx.agent.activate_within_workspace(&project_id).await?;
             let scenario = if ctx.agent.is_home().await {
                 HintScenario::ReturnToHome
             } else {
@@ -417,7 +409,7 @@ impl Tool for ActivateProject {
             .ok();
         let mut timer = crate::perf::PhaseTimer::start("activate_project");
 
-        ctx.agent.activate(root.clone(), read_only).await?;
+        ctx.agent.activate(root.clone()).await?;
         timer.lap("agent_activate");
 
         let prewarm_langs = ctx

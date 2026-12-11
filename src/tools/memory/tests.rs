@@ -3334,7 +3334,7 @@ async fn a_memory_filed_for_a_dormant_member_is_found_once_the_member_is_focused
         .unwrap();
 
     ctx.agent
-        .activate_within_workspace("mcp-server", None)
+        .activate_within_workspace("mcp-server")
         .await
         .unwrap();
     ctx.agent.switch_focus("mcp-server").await.unwrap();
@@ -3364,7 +3364,7 @@ async fn a_project_id_naming_the_root_files_under_the_roots_own_key() {
         .expect("the workspace lists its root project")
         .id;
     ctx.agent
-        .activate_within_workspace("mcp-server", None)
+        .activate_within_workspace("mcp-server")
         .await
         .unwrap();
     ctx.agent.switch_focus("mcp-server").await.unwrap();

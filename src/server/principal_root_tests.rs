@@ -149,7 +149,7 @@ async fn a_root_survives_the_parents_activate() {
     // Resident before the activation, which clears the registry.
     read_marker(&server, Some(AGENT_A)).await;
 
-    server.agent.activate(next, None).await.unwrap();
+    server.agent.activate(next).await.unwrap();
 
     let child = read_marker(&server, Some(AGENT_A)).await;
     assert!(child.contains("root-marker"), "{child}");
@@ -438,7 +438,7 @@ async fn a_subagent_activate_of_a_workspace_member_is_refused() {
     member(&root, "rmember");
     server
         .agent
-        .activate(dir.path().to_path_buf(), None)
+        .activate(dir.path().to_path_buf())
         .await
         .unwrap();
 
@@ -530,7 +530,7 @@ async fn every_path_tool_honours_the_callers_root() {
     // Discovery runs at activation, so the default is activated again to find its member.
     server
         .agent
-        .activate(dir.path().to_path_buf(), None)
+        .activate(dir.path().to_path_buf())
         .await
         .unwrap();
     server.agent.ensure_resident(root.clone()).await.unwrap();

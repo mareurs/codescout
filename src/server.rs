@@ -11378,11 +11378,7 @@ mod tests {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
 
         // Control: the same shape UNPINNED, session chosen, annotates the checkout.
-        server
-            .agent
-            .activate(main_root.clone(), None)
-            .await
-            .unwrap();
+        server.agent.activate(main_root.clone()).await.unwrap();
         let (text, is_error) = run(
             &server,
             serde_json::json!({
@@ -11674,7 +11670,6 @@ mod tests {
     /// the two outcomes would be indistinguishable; with valid params, a gate that
     /// fails to refuse actually writes, so the assertion has something to catch.
     #[tokio::test]
-    #[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
     async fn a_read_only_activation_refuses_an_unpinned_write_end_to_end() {
         let (_home, server) = make_server().await;
         let browsed = tempdir().unwrap();
@@ -11686,7 +11681,6 @@ mod tests {
             serde_json::from_value(serde_json::json!({
                 "action": "activate",
                 "path": root.to_string_lossy(),
-                "read_only": true,
             }))
             .unwrap(),
         );
@@ -11704,6 +11698,7 @@ mod tests {
             Some(true),
             "the activation itself must succeed, or step 2 proves nothing"
         );
+        crate::server::test_support::mark_default_read_only(&server).await;
 
         // 2. An UNPINNED write, through the same dispatch every real call takes.
         let write = CallToolRequestParams::new("memory").with_arguments(
@@ -11771,7 +11766,6 @@ mod tests {
     /// `memory` rather than `doc` for the writes, for the same lean-lane reason as
     /// `a_read_only_activation_refuses_an_unpinned_write_end_to_end`.
     #[tokio::test]
-    #[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
     async fn a_read_only_activation_can_be_lifted_by_an_unpinned_activate_end_to_end() {
         let (_home, server) = make_server().await;
         let browsed = tempdir().unwrap();
@@ -11802,11 +11796,12 @@ mod tests {
             &server,
             "workspace",
             serde_json::json!({
-                "action": "activate", "path": root.to_string_lossy(), "read_only": true
+                "action": "activate", "path": root.to_string_lossy()
             }),
         )
         .await;
         assert_ne!(armed.is_error, Some(true), "precondition: {}", text(&armed));
+        crate::server::test_support::mark_default_read_only(&server).await;
 
         // Control: the block is armed.
         let blocked = call(&server, "memory", write("lift-probe-before")).await;
@@ -11822,7 +11817,7 @@ mod tests {
             &server,
             "workspace",
             serde_json::json!({
-                "action": "activate", "path": root.to_string_lossy(), "read_only": false
+                "action": "activate", "path": root.to_string_lossy()
             }),
         )
         .await;
@@ -11929,7 +11924,6 @@ mod tests {
     /// `memory` for the writes, for the lean-lane reason given on
     /// `a_read_only_activation_refuses_an_unpinned_write_end_to_end`.
     #[tokio::test]
-    #[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
     async fn a_pinned_write_does_not_lift_an_explicit_read_only_for_unpinned_callers() {
         let (_home, server) = make_server().await;
         let browsed = tempdir().unwrap();
@@ -11949,7 +11943,7 @@ mod tests {
         let armed = dispatch_tool(
             &server,
             "workspace",
-            serde_json::json!({ "action": "activate", "path": pin, "read_only": true }),
+            serde_json::json!({ "action": "activate", "path": pin }),
         )
         .await;
         assert_ne!(
@@ -11958,6 +11952,7 @@ mod tests {
             "precondition: {}",
             result_text(&armed)
         );
+        crate::server::test_support::mark_default_read_only(&server).await;
 
         let control = dispatch_tool(&server, "memory", write("pin-control", false)).await;
         assert_eq!(
@@ -12026,7 +12021,6 @@ mod tests {
     /// whose `path` is a handle rather than a file, so a gate that read `path` could misjudge it.
     #[cfg(unix)]
     #[tokio::test]
-    #[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
     async fn a_pinned_ack_replay_under_read_only_lifts_nothing_for_unpinned_callers() {
         let (_home, server) = make_server().await;
         let browsed = tempdir().unwrap();
@@ -12041,7 +12035,7 @@ mod tests {
         let armed = dispatch_tool(
             &server,
             "workspace",
-            serde_json::json!({ "action": "activate", "path": pin, "read_only": true }),
+            serde_json::json!({ "action": "activate", "path": pin }),
         )
         .await;
         assert_ne!(
@@ -12050,6 +12044,7 @@ mod tests {
             "precondition: {}",
             result_text(&armed)
         );
+        crate::server::test_support::mark_default_read_only(&server).await;
 
         // NOT `is_error`: a refusal through a `RecoverableError` comes back with
         // `is_error == false` so sibling calls survive. Asserting `is_error != Some(true)` is
@@ -12093,7 +12088,6 @@ mod tests {
     /// difference.
     #[cfg(unix)]
     #[tokio::test]
-    #[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
     async fn an_approved_root_cannot_widen_a_write_past_a_read_only_guard() {
         let (_home, server) = make_server().await;
         let browsed = tempdir().unwrap();
@@ -12108,7 +12102,7 @@ mod tests {
         let armed = dispatch_tool(
             &server,
             "workspace",
-            serde_json::json!({ "action": "activate", "path": pin, "read_only": true }),
+            serde_json::json!({ "action": "activate", "path": pin }),
         )
         .await;
         assert_ne!(
@@ -12117,6 +12111,7 @@ mod tests {
             "precondition: {}",
             result_text(&armed)
         );
+        crate::server::test_support::mark_default_read_only(&server).await;
 
         let replay_text = pinned_ack_replay(&server, &pin, &outside_dir).await;
         assert!(
@@ -13717,6 +13712,20 @@ pub(crate) mod test_support {
         }
     }
 
+    /// Mark the default project read-only, the way `peer-serve --read-only` does
+    /// (`peer::server::build_server_for_with_env`). That is the one production path that still
+    /// sets `ActiveProject.read_only`: `workspace(activate)` always activates read-write.
+    pub(crate) async fn mark_default_read_only(server: &CodeScoutServer) {
+        server
+            .agent
+            .with_project_at_mut(None, |p| -> anyhow::Result<()> {
+                p.read_only = true;
+                Ok(())
+            })
+            .await
+            .expect("mark the default project read-only");
+    }
+
     pub(crate) async fn make_server() -> (tempfile::TempDir, CodeScoutServer) {
         make_server_with_project_toml(None).await
     }
@@ -15135,7 +15144,6 @@ mod guide_hint_tests {
     /// read-only activation is now the default must name that subagent.
     /// docs/issues/archive/2026-10-16-a-write-refused-by-the-gate-carries-no-displaced-default-notice.md
     #[tokio::test]
-    #[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
     async fn a_write_refused_by_the_gate_names_the_principal_that_moved_the_default() {
         let (_home, server) = make_server().await;
         let foreign = tempfile::tempdir().unwrap();
@@ -15145,9 +15153,10 @@ mod guide_hint_tests {
             &server,
             "workspace",
             json!({"action": "activate", "path": foreign.path()}),
-            Some("sess-1/agent-a"),
+            Some("sess-2"),
         )
         .await;
+        crate::server::test_support::mark_default_read_only(&server).await;
 
         // POSITIVE CONTROL for the whole test: the call IS refused by the gate.
         let out = dispatch_text(
@@ -15162,20 +15171,20 @@ mod guide_hint_tests {
             "the unpinned write must be refused by the gate: {out}"
         );
         assert!(
-            out.contains("sess-1/agent-a") && out.contains("workspace=<absolute path>"),
+            out.contains("sess-2") && out.contains("workspace=<absolute path>"),
             "the refusal must name who moved the default and the pin that fixes it: {out}"
         );
 
         // Spent: the next unpinned call does not repeat it.
         let out = dispatch_text(&server, "run_command", json!({"command": "echo hi"}), None).await;
-        assert!(!out.contains("sess-1/agent-a"), "told once: {out}");
+        assert!(!out.contains("sess-2"), "told once: {out}");
 
         // The mover's own refused write is not told it moved the default.
         let out = dispatch_text(
             &server,
             "create_file",
             json!({"path": "y.txt", "content": "hi"}),
-            Some("sess-1/agent-a"),
+            Some("sess-2"),
         )
         .await;
         assert!(!out.contains("workspace=<absolute path>"), "{out}");
@@ -15186,7 +15195,6 @@ mod guide_hint_tests {
     /// seam of its own. `dispatch_text` joins with "\n" and cannot see it.
     /// docs/issues/archive/2026-10-17-injected-guide-block-is-joined-to-the-tool-text-with-no-newline.md
     #[tokio::test]
-    #[ignore = "read-only activation is off until the 2026-12-12 review: re-enable when AgentInner::resolve_read_only is restored"]
     async fn the_displaced_notice_on_a_refused_write_starts_on_its_own_line() {
         let (_home, server) = make_server().await;
         let foreign = tempfile::tempdir().unwrap();
@@ -15194,9 +15202,10 @@ mod guide_hint_tests {
             &server,
             "workspace",
             json!({"action": "activate", "path": foreign.path()}),
-            Some("sess-1/agent-a"),
+            Some("sess-2"),
         )
         .await;
+        crate::server::test_support::mark_default_read_only(&server).await;
 
         let blocks = dispatch_blocks(
             &server,
@@ -15211,7 +15220,7 @@ mod guide_hint_tests {
             .collect();
         // Premise: the notice is its OWN block behind the refusal text.
         assert!(
-            texts.len() >= 2 && texts[1..].iter().any(|t| t.contains("sess-1/agent-a")),
+            texts.len() >= 2 && texts[1..].iter().any(|t| t.contains("sess-2")),
             "premise: the notice must ride a block of its own: {texts:?}"
         );
         assert!(
