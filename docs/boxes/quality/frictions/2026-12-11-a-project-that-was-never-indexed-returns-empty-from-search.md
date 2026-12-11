@@ -25,4 +25,6 @@ Scope: 21 of 30 projects that have a `.codescout/project.toml` had no chunks. Ac
 
 Done: `codescout index` on overseer (8748 chunks, 151 s), a conceptual query then returned the right files. claude-plugins 6a584b88 adds one `INDEX: none` line at SessionStart for a project without `index-state.json` (not pushed, not released to the profiles).
 
-Open: the concept-grep detector still refuses on `scope_file` (805), `scope_glob` (323) and `regex_syntax` (321) of about 1900 greps; measure again once overseer has days of use with an index. One call (id 14452, 2026-12-04 12:08) returned results with no index; not explained.
+Detector refusals are not part of this friction. The concept-grep detector refused `scope_file` (805), `scope_glob` (323) and `regex_syntax` (321) of about 1900 greps in overseer. The two overseer greps that prompted this were lookups of names the agent already held, which the open bug `2026-12-08-concept-search-detector-the-regex-syntax-veto-fires-on-any` also counts as lookups. That bug measured the veto on codescout data and concluded not to relax it; precision on overseer was not recomputed.
+
+Open: one call (id 14452, 2026-12-04 12:08) returned results with no index; not explained. eduplanner-mobile and researcher were the two other active projects without an index; both were indexed the same day.
