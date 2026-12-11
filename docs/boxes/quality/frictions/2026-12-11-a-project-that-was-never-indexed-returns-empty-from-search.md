@@ -1,0 +1,28 @@
+---
+kind: entry
+status: inbox
+title: A project that was never indexed returns empty from search_by_description and nothing says why
+tags:
+- index
+created: 2026-12-11
+entry_kind: friction
+friction_kind: other
+log:
+- '2026-12-11 inbox created codescout:9bc9a030-9ee0-45b0-b9d1-9848f413bdb5'
+session: 9bc9a030-9ee0-45b0-b9d1-9848f413bdb5
+severity: low
+status_since: 2026-12-11
+tool: search_by_description
+---
+
+Found 2026-12-11 while asking why an overseer session never used semantic search.
+
+Measured (overseer `.codescout/usage.db`, 2026-11-29 to 2026-12-11): 31 `search_by_description` calls against 3590 `grep` and 1593 `symbols`. 28 of the 31 returned an empty result (233 or 241 bytes) with the hint "No chunks are indexed under project id `overseer`". The concept-grep detector fired 14 times in about 1900 greps, always `no_hits` or `off`.
+
+Cause: `code_chunks` in Qdrant held 0 points for `overseer` (42 other projects had them). `auto_index` in project.toml covers libraries only (`src/agent/mod.rs`). The companion SessionStart hook reindexed only when `index-state.json` existed, so a never-indexed project got no first index and no warning. The `index: not_indexed` line appears only in `workspace(activate)` output.
+
+Scope: 21 of 30 projects that have a `.codescout/project.toml` had no chunks. Active in the last 14 days and not indexed: eduplanner-mobile (327 calls), researcher (57), codex (48), claude-code (8).
+
+Done: `codescout index` on overseer (8748 chunks, 151 s), a conceptual query then returned the right files. claude-plugins 6a584b88 adds one `INDEX: none` line at SessionStart for a project without `index-state.json` (not pushed, not released to the profiles).
+
+Open: the concept-grep detector still refuses on `scope_file` (805), `scope_glob` (323) and `regex_syntax` (321) of about 1900 greps; measure again once overseer has days of use with an index. One call (id 14452, 2026-12-04 12:08) returned results with no index; not explained.
