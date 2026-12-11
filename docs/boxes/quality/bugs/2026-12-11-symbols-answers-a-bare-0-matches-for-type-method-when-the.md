@@ -36,3 +36,11 @@ status_since: 2026-12-11
 **Tests added:** none.
 
 **Resume:** get the decision, then write the failing test from the table first.
+
+## Now
+
+Fix committed on branch `symbol-generic-impl` (worktree `.worktrees/symbol-generic-impl`), `939d52d2a`, not merged into `experiments`: the operator has not asked for the merge. The operator chose the lenient matcher (2026-12-11).
+
+Verified on that branch: `./scripts/gate.sh --check` exit 0 (FMT, CLIPPY, LEAN, DEFAULT); over MCP with the real rust-analyzer, `BuildProvenance/current` and `Scratch/promote` answer `0 matches` on the installed binary and find the method on the built one, and `Shelf/promote` stays `0 matches` on both.
+
+After the merge: `provenance` with the SHA on `experiments`, then close. The third call of the table (an unqualified trait name against `impl crate::tools::Tool for X`) is not fixed.
