@@ -20,3 +20,19 @@ status_since: 2026-12-11
 **Blind spots.** `usage.db` does not record why an agent chose a read over `symbols`. The baseline sessions of 2026-11-10 .. 2026-11-17 are very long (up to 471 calls per session) and may be a different working pattern, not a different tool.
 
 **Revisit when:** the per-session comparison is run, or `symbols` per session stays below 10 for another 14 days with calls per session unchanged.
+
+**Result of the per-session comparison, 2026-12-11** (`il1_per_session.py` in the T-36 folder; session = `session_id` as in `il1_baseline.py`; regime per session by `git merge-base --is-ancestor f4d04ddac <codescout_sha>`; old = 455 sessions 2026-11-11 .. 11-26, new = 545 sessions 2026-11-26 .. 12-11; `client_name = 'claude-code'` only).
+- **The halving is mostly a change in the mix of sessions.** Median calls per session fell from 84 to 7, because the new window holds 338 sessions of under 20 calls (197 started on 2026-12-01), against 131 in the old one. Median `symbols` per session fell from 3.0 to 1.0 with it.
+- **A second confound, removed by the filter.** The client `timing` (106 sessions, 1,929 calls, 75% `symbols`) exists only after the change, and `codex-mcp-client` has a different symbols share (18.2 per 100 calls before, 10.6 after). Over all clients the share looks flat (8.09 to 7.84 per 100 calls); for `claude-code` it is 7.28 to 5.53.
+- **Within comparable length, `symbols` per 100 calls is lower by 22 to 44% in sessions of 50 or more calls**, and source range reads per 100 calls are higher in sessions of 100 or more calls (7.52 to 8.31, 7.33 to 11.45, 12.80 to 15.15):
+
+| calls per session | sessions old / new | `symbols` per 100 calls old / new | range reads per 100 calls old / new |
+|---|---|---|---|
+| 50-99 | 60 / 44 | 4.75 / 3.12 | 5.77 / 5.10 |
+| 100-199 | 73 / 42 | 6.97 / 3.88 | 7.52 / 8.31 |
+| 200-399 | 59 / 21 | 6.62 / 5.18 | 7.33 / 11.45 |
+| 400 or more | 74 / 40 | 7.64 / 5.59 | 12.80 / 15.15 |
+
+**Reading.** The threshold "symbols per session fall by half" is crossed by the day-level median but not by the per-call share; the real fall is about a quarter. The direction fits a part of the symbols calls being replaced by a range read, which IL-1 makes cheaper. The data cannot show that IL-1 is the cause: 3.5 weeks separate the windows, and the model, the task mix and other changes moved too. It cannot show whether the agent lost a symbol overview it needed. Limits: the 400-or-more bucket has 40 new sessions; `session_id` is one MCP connection, not one conversation; the "old" regime starts 2026-11-11.
+
+**Proposed closure (the operator decides):** no revert and no further change; close this decision as reviewed, close T-36 `recorded` with the verdict "IL-1 serves the range with no refusals and no byte regression; symbols per call fell about a quarter, range reads rose; the day-level threshold was a session-mix artefact".
