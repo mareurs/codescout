@@ -2203,6 +2203,72 @@ eq "AC8 the larger free slot was emptied" "$(state "$POOL/slot-2/f1")" "gone"
 eq "AC8 the smaller free slot was kept" "$(state "$POOL/slot-1/f1")" "kept"
 rm -rf "$POOL"
 
+# AE: the checkout's own `target/debug` is bounded too. Nothing else removes from it: cargo never does,
+# and the slot pool only tends its slots (146G on 2026-12-11).
+echo "AE. the checkout's own target/debug is emptied once it outgrows its cap"
+AE_REPO="$WORK/ae-repo"; git init -q "$AE_REPO"
+ae_fill() { # ae_fill <checkout> — about 3 MiB that no compression shrinks, with cargo's lock files
+    mkdir -p "$1/target/debug/incremental" "$1/target/release"
+    head -c 3000000 /dev/urandom > "$1/target/debug/incremental/blob"
+    : > "$1/target/debug/.cargo-lock"; : > "$1/target/debug/.cargo-build-lock"
+    : > "$1/target/release/bin"
+}
+ae_tend() { # ae_tend <tag> <checkout> <VAR=value>
+    ( export "$3"; . "$POOLDIR/slot-pool.sh"; checkout_target_tend gate.sh "$2" ) > "$WORK/out-$1" 2>&1
+}
+
+ae_fill "$AE_REPO"
+ae_tend ae1 "$AE_REPO" CODESCOUT_TARGET_CAP_MB=1; eq "AE1 over the cap exits 0" "$?" "0"
+eq "AE1 target/debug is gone" "$(state "$AE_REPO/target/debug")" "gone"
+eq "AE1 target/release is kept" "$(state "$AE_REPO/target/release/bin")" "kept"
+eq "AE1 nothing renamed is left behind" "$(ls -A "$AE_REPO/target")" "release"
+eq "AE1 one line names the setting" "$(grep -c 'CODESCOUT_TARGET_CAP_MB' "$WORK/out-ae1")" "1"
+
+ae_fill "$AE_REPO"
+ae_tend ae2 "$AE_REPO" CODESCOUT_TARGET_CAP_MB=100
+eq "AE2 under the cap is kept" "$(state "$AE_REPO/target/debug/incremental/blob")" "kept"
+eq "AE2 and nothing is said" "$(wc -c < "$WORK/out-ae2" | tr -d ' ')" "0"
+
+# A build holds these locks while it runs; each one alone must save the directory.
+for AE_LOCK in .cargo-lock .cargo-build-lock; do
+    if hold_lock "ae3$AE_LOCK" "$AE_REPO/target/debug/$AE_LOCK"; then
+        ae_tend ae3 "$AE_REPO" CODESCOUT_TARGET_CAP_MB=1; eq "AE3 a held $AE_LOCK exits 0" "$?" "0"
+        eq "AE3 and keeps the directory" "$(state "$AE_REPO/target/debug/incremental/blob")" "kept"
+        eq "AE3 and says it is in use" "$(grep -c 'in use' "$WORK/out-ae3")" "1"
+    else
+        no "the AE3 holder took $AE_LOCK" "it never did"
+    fi
+    rm -f "$WORK/hold-ae3$AE_LOCK"
+    wait "${PIDS[-1]}" 2>/dev/null
+done
+
+ae_tend ae4 "$AE_REPO" CODESCOUT_TARGET_CAP_MB=0
+eq "AE4 a cap of 0 turns the rule off" "$(state "$AE_REPO/target/debug/incremental/blob")" "kept"
+ae_tend ae5 "$AE_REPO" CODESCOUT_TARGET_CAP_MB=40G; eq "AE5 a cap that is not a number exits 2" "$?" "2"
+eq "AE5 and removes nothing" "$(state "$AE_REPO/target/debug/incremental/blob")" "kept"
+
+# From a linked worktree the tended directory is still the main checkout's.
+git -C "$AE_REPO" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m seed
+git -C "$AE_REPO" worktree add -q --detach "$WORK/ae-wt" 2>/dev/null
+ae_tend ae6 "$WORK/ae-wt" CODESCOUT_TARGET_CAP_MB=1
+eq "AE6 a linked worktree tends the main checkout" "$(state "$AE_REPO/target/debug")" "gone"
+
+# A target/debug that is a link points somewhere this rule knows nothing about.
+ae_fill "$WORK/ae-elsewhere"; ln -s "$WORK/ae-elsewhere/target/debug" "$AE_REPO/target/debug"
+ae_tend ae7 "$AE_REPO" CODESCOUT_TARGET_CAP_MB=1
+eq "AE7 a linked target/debug is left alone" "$(state "$WORK/ae-elsewhere/target/debug/incremental/blob")" "kept"
+rm -f "$AE_REPO/target/debug"
+
+# A removal that was killed half way leaves a renamed directory; the next run finishes it.
+mkdir -p "$AE_REPO/target/debug.reclaim.99999/deps"
+ae_tend ae9 "$AE_REPO" CODESCOUT_TARGET_CAP_MB=100
+eq "AE9 the leftover of an interrupted removal is removed" "$(state "$AE_REPO/target/debug.reclaim.99999")" "gone"
+
+POOL="$WORK/pool-ae"; ae_fill "$WORK/repo"
+run_gate ae sid-ae CODESCOUT_TARGET_CAP_MB=1
+eq "AE8 the gate itself tends the checkout it runs in" "$(state "$WORK/repo/target/debug")" "gone"
+rm -rf "$WORK/repo/target" "$POOL"
+
 # AD: a suite run leaves nothing of its temp dir behind, though a lease watcher still runs when `cleanup` starts
 # (bug 2026-11-25-tests-gate-slot-sh-leaves-its-temp-dir-behind-with-only-gate). The watcher's `end` line used to
 # recreate the removed directory, or its log file inside it, and `rm -rf` printed 'Directory not empty'.

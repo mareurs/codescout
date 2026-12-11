@@ -220,6 +220,52 @@ slot_tend() {
 
 slot_remove_dir() { rm -rf -- "$1"; }
 
+# checkout_target_tend <who> <checkout> — bound the `target/debug` of the MAIN checkout that <checkout>
+# belongs to. It is not a slot, so nothing above reaches it, and cargo never removes anything from a
+# target dir (146G on 2026-12-11, 81G of it incremental state). Over CODESCOUT_TARGET_CAP_MB (default
+# 40960, 0 = off) it is removed, and the next local build there starts cold. A directory whose cargo
+# locks are held is left for a later run. Returns 2 only for a cap that is not a whole number.
+checkout_target_tend() {
+    local who="$1" checkout="$2" cap="${CODESCOUT_TARGET_CAP_MB:-40960}"
+    local common target tree size lock fd busy=0 doomed
+    local -a fds=()
+    case "$cap" in ''|*[!0-9]*)
+        echo "$who: CODESCOUT_TARGET_CAP_MB must be a whole number of MiB (0 turns the rule off), got '$cap'" >&2
+        return 2 ;;
+    esac
+    [ "$((10#$cap))" -gt 0 ] || return 0
+    common=$(git -C "$checkout" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 0
+    case "$common" in */.git) target="${common%/.git}/target" ;; *) return 0 ;; esac
+    tree="$target/debug"
+    # A link points somewhere this rule knows nothing about.
+    if [ -L "$target" ] || [ -L "$tree" ]; then return 0; fi
+    # What an earlier run renamed and could not finish removing.
+    rm -rf -- "$tree".reclaim.* 2>/dev/null
+    [ -d "$tree" ] || return 0
+    size=$(du -sm "$tree" 2>/dev/null | cut -f1)
+    [ "${size:-0}" -gt "$((10#$cap))" ] || return 0
+
+    # A running cargo holds a flock on these. All of them must be free.
+    for lock in "$tree"/.cargo*-lock; do
+        [ -f "$lock" ] || continue
+        if ! { exec {fd}<"$lock"; } 2>/dev/null; then busy=1; break; fi
+        fds+=("$fd")
+        flock -n "$fd" || { busy=1; break; }
+    done
+    # Renamed while the locks are held, removed after: a build that starts meanwhile gets a fresh
+    # directory instead of one that is disappearing under it.
+    doomed="$tree.reclaim.$$"
+    if [ "$busy" -eq 0 ] && ! mv -- "$tree" "$doomed" 2>/dev/null; then busy=2; fi
+    for fd in "${fds[@]}"; do exec {fd}<&-; done
+    case "$busy" in
+        1) echo "$who: $tree is ${size}M, over the ${cap}M cap (CODESCOUT_TARGET_CAP_MB), but it is in use by a build; left for a later run" >&2 ;;
+        2) echo "$who: $tree is ${size}M, over the ${cap}M cap (CODESCOUT_TARGET_CAP_MB), but could not be renamed; left alone" >&2 ;;
+        0) echo "$who: $tree is ${size}M, over the ${cap}M cap (CODESCOUT_TARGET_CAP_MB, 0 = off); removing it, so the next local build there starts cold" >&2
+           rm -rf -- "$doomed" || echo "$who: could not remove all of $doomed; the next run tries again" >&2 ;;
+    esac
+    return 0
+}
+
 # ---------------------------------------------------------------------------------------
 # The RAM tier: an OPT-IN, machine-local pool of up to RAM_SLOTS build trees on a zram
 # filesystem, tried before the disk pool. Design: docs/superpowers/specs/2026-10-31-gate-ram-tier-design.md.
