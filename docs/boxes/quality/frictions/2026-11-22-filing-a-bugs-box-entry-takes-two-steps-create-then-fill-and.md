@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: 'Filing a bugs-box entry takes two steps, create then fill, and the fill step gives no working path: the new body has no headings and the text flag needs a JSON Pointer'
+closed: 2026-12-11
 created: 2026-11-22
 entry_kind: friction
 friction_kind: wrong-guidance
 log:
 - '2026-11-22 inbox created codescout:e15cfd75-25a3-45d1-a567-17b50775b833'
+- '2026-12-11 inbox -> fixed-verified codescout:2e44c4f3-0c75-4406-8595-2edd5c9accba'
 session: e15cfd75-25a3-45d1-a567-17b50775b833
 severity: med
-status_since: 2026-11-22
+status_since: 2026-12-11
 tool: doc
 ---
 
@@ -44,3 +46,7 @@ The bugs collection readme and the built-in `issues` template now show how to fi
 In temporary Git checkouts, the exact file example from the collection readme stored the body, severity, and anchor in one commit. The stdin example displayed by a collection made with `box new issues` stored the supplied report in one commit as well. The built-in template passed its 2,000-byte body limit, and `scripts/gate.sh --check` passed.
 
 Guidance update `ee99eed7d` (patch-id `8452aad0c8bdc0f3d1278aeb4c3baa5309dd5f88`). The friction status awaits a re-measurement under the box rules.
+
+## Closed
+
+Re-measured 2026-12-11 in a scratch repo with the installed binary: `box quality/bugs add --kind bug --title T --severity med --text body -` (stdin) and `--anchor src/parser.rs --text body bug-report.md` (file) each filed the bug with severity and body in one call and one commit. The guidance of ee99eed7d is in the repo readme (docs/boxes/quality/bugs/readme.md:73) and in the issues template (src/cli/boxes/templates/issues/readme.md:38). The installed binary is older than that commit: `box new issues` from it did not copy the `--text body` example, so run ./scripts/rb.sh to see it in a fresh collection.
