@@ -50,9 +50,10 @@ def _reaffirm_line(doc, moves, by_hand):
         )
     targets = [moves.get(target, target) for target, _digest in check.anchors(doc)]
     flags = " ".join(f"--anchor {shlex.quote(t)}" for t in targets)
+    collection = shlex.quote(codescout.box.key())
     return (
         f"not healed {key}: anchor {moved}; the door cannot rewrite anchors. "
-        f"After you judge the decision, run: codescout box adr reaffirm {shlex.quote(key)} {flags}"
+        f"After you judge the decision, run: codescout box {collection} reaffirm {shlex.quote(key)} {flags}"
     )
 
 

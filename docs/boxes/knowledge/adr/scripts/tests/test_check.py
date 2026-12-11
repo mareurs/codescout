@@ -237,6 +237,22 @@ def test_main_prints_codes_and_exits_1(verb, tmp_path, monkeypatch, capsys):
     assert sum(1 for line in lines if line.startswith("F5 2026-11-01-")) == 2
     assert sum(1 for line in lines if line.startswith("note: F10 ")) == 1
 
+def test_main_points_a_moved_anchor_to_the_collection_heal_command(verb, tmp_path, monkeypatch, capsys):
+    path = tmp_path / "new" / "moved.rs"
+    path.parent.mkdir()
+    content = "fn moved() {}\n"
+    path.write_text(content, encoding="utf-8")
+    write_index(tmp_path / ".git", build_index(2, [("new/moved.rs", False)]))
+    monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path))
+    monkeypatch.setattr(verb.fake.box, "key", lambda: "review/adr")
+    key = "2026-11-01-move"
+    verb.fake.docs[key] = doc(key, anchors=[f"old/moved.rs sha256:{sha(content.rstrip())}"])
+
+    assert verb.main([]) == 1
+    line = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("F6 "))
+    assert "moved to new/moved.rs" in line
+    assert "codescout box review/adr heal --dry-run" in line
+
 
 def test_a_note_alone_exits_0(verb, tmp_path, monkeypatch, capsys):
     write_index(tmp_path / ".git", build_index(2, [("src/s.rs", False)]))

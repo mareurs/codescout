@@ -43,6 +43,7 @@ import collections
 import hashlib
 import os
 import re
+import shlex
 import sys
 
 import codescout
@@ -367,12 +368,14 @@ def _anchor_findings(docs, tracked, read, root, limit):
             if len(moved) == 1:
                 found.append(_finding(
                     "F6", key,
-                    f"the anchor {path} is not tracked; moved to {moved[0]}: re-set the anchor with `reaffirm --anchor`",
+                    f"the anchor {path} is not tracked; moved to {moved[0]}",
                     repair={"from": path, "to": moved[0]},
                 ))
             else:
                 found.append(_finding(
-                    "F6", key, f"the anchor {target} is not tracked: re-anchor by hand with `reaffirm --anchor`",
+                    "F6", key,
+                    f"the anchor {target} is not tracked: re-anchor by hand and pass every target "
+                    "to keep with `--anchor` when running `reaffirm`.",
                     repair={"from": target, "to": None},
                 ))
     return found
@@ -500,7 +503,11 @@ def main(argv=None):
         print(f"{REFUSAL}codescout failed: {e}")
         return 2
     for f in found:
-        print(f"{'note: ' if f.note else ''}{f.code} {f.entry}: {f.text}")
+        detail = f.text
+        if f.code == "F6" and f.repair["to"]:
+            collection = shlex.quote(codescout.box.key())
+            detail += f". Run `codescout box {collection} heal --dry-run` to preview the repair."
+        print(f"{'note: ' if f.note else ''}{f.code} {f.entry}: {detail}")
     return 1 if any(not f.note for f in found) else 0
 
 

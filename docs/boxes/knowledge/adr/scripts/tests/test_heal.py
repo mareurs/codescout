@@ -193,7 +193,8 @@ def test_two_successors_write_nothing(verb, capsys):
     assert out.strip() == "nothing to heal"
 
 
-def test_a_moved_anchor_prints_the_reaffirm_command_and_writes_nothing(verb, capsys):
+def test_a_moved_anchor_prints_the_reaffirm_command_and_writes_nothing(verb, capsys, monkeypatch):
+    monkeypatch.setattr(verb.fake.box, "key", lambda: "review/adr")
     text = "fn a() {}\n"
     d = doc("pick", anchors=[f"old/a.rs sha256:{sha(text.rstrip())}", "src/keep.rs#f sha256:" + "0" * 64])
     plant(verb, d)
@@ -203,7 +204,7 @@ def test_a_moved_anchor_prints_the_reaffirm_command_and_writes_nothing(verb, cap
     assert code == 0
     assert verb.fake.updates == []
     assert out.startswith("not healed pick: anchor old/a.rs moved to new/a.rs;")
-    assert "codescout box adr reaffirm pick --anchor new/a.rs --anchor 'src/keep.rs#f'" in out
+    assert "codescout box review/adr reaffirm pick --anchor new/a.rs --anchor 'src/keep.rs#f'" in out
     assert "old/a.rs --anchor" not in out
 
 
