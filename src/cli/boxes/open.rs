@@ -1067,11 +1067,13 @@ fn collection_text(
     )
 }
 
-/// The lines of a box of several live collections in the root view: `{box} (box) {n} collections
-/// {summary}`, then one indented line per collection, as one item of the box list, and whether a
-/// line of it is a warning.
+/// The lines of a box of several live collections in the root view, or of one that has a summary:
+/// `{box} (box) {n} collections {summary}` (`1 collection` for one), then one indented line per
+/// collection, as one item of the box list, and whether a line of it is a warning.
 fn box_group(box_key: &str, summary: &str, group: &[&CollectionLine]) -> (String, bool) {
-    let mut line = format!("  {box_key} (box) {} collections", group.len());
+    let n = group.len();
+    let noun = if n == 1 { "collection" } else { "collections" };
+    let mut line = format!("  {box_key} (box) {n} {noun}");
     if !summary.is_empty() {
         let _ = write!(line, "  {}", one_line_bytes(summary, SUMMARY_BYTES));
     }
@@ -1103,9 +1105,10 @@ fn box_readme(root: &Path, box_key: &str) -> std::result::Result<BoxReadme, Stri
     parse_box_readme(key, &text).map_err(|e| format!("{rel}: {e}"))
 }
 
-/// The lines of the box list of the root view, in address order: a box of one collection is one
-/// line ([`box_line`]; the root ledger is left out, the head shows it), a box of several is a
-/// group ([`box_group`]).
+/// The lines of the box list of the root view, in address order: a box of several collections is a
+/// group ([`box_group`]); a box of one collection is one line ([`box_line`]; the root ledger is left
+/// out, the head shows it), unless its readme has a summary: that box is a group too, so that the
+/// filing rule of the box is not lost while the box holds one collection.
 fn box_list(root: &Path, cols: &[CollectionLine]) -> Vec<(String, bool)> {
     let ledger = root_ledger_address();
     let mut lines = Vec::new();
@@ -1118,16 +1121,14 @@ fn box_list(root: &Path, cols: &[CollectionLine]) -> Vec<(String, bool)> {
             .count();
         let group: Vec<&CollectionLine> = rest[..n].iter().collect();
         rest = &rest[n..];
+        let summary = box_readme(root, box_key.as_str())
+            .ok()
+            .and_then(|r| r.summary)
+            .unwrap_or_default();
         match group.as_slice() {
             [one] if one.address == ledger => {}
-            [one] => lines.push(box_line(one)),
-            many => {
-                let summary = box_readme(root, box_key.as_str())
-                    .ok()
-                    .and_then(|r| r.summary)
-                    .unwrap_or_default();
-                lines.push(box_group(box_key.as_str(), &summary, many));
-            }
+            [one] if summary.is_empty() => lines.push(box_line(one)),
+            many => lines.push(box_group(box_key.as_str(), &summary, many)),
         }
     }
     lines

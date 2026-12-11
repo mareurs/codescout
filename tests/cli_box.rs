@@ -12266,31 +12266,44 @@ fn the_root_view_groups_a_box_of_several_collections() {
     assert_eq!(residuals["box"], "runtime", "{v}");
 }
 
-// mutation: group every box with a readme, whatever its count of collections.
+// mutation: print a box of one collection as its bare collection line whatever the box readme says, as
+// the root view did: the filing rule of the box and its name are then lost.
 #[test]
-fn a_box_of_one_collection_prints_todays_line() {
+fn the_root_view_names_a_box_of_one_collection_when_the_box_has_a_summary() {
     let fx = fixture();
+    runtime_of(&fx, &[("runtime", BOX_LEDGER)]);
     for (rel, readme) in [
         (
-            "docs/boxes/notes/readme.md",
-            "---\nkind: box\ntitle: Notes\nsummary: Box summary.\n---\n",
+            "docs/boxes/quality/readme.md",
+            "---\nkind: box\ntitle: Quality\nsummary: A defect or a gap that someone found.\n---\n",
         ),
-        ("docs/boxes/notes/notes/readme.md", BOX_LEDGER),
+        ("docs/boxes/quality/bugs/readme.md", LEDGER),
+        (
+            "docs/boxes/notes/readme.md",
+            "---\nkind: box\ntitle: Notes\n---\n",
+        ),
+        ("docs/boxes/notes/jots/readme.md", LEDGER),
     ] {
         let path = fx.root.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, readme).unwrap();
     }
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "more boxes"]);
     let out = boxed(&fx, &[]);
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
-    assert!(
-        stdout
-            .lines()
-            .any(|l| l == "  notes (ledger) 0 hot  The notes of the box."),
-        "{stdout}"
-    );
-    assert!(!stdout.contains("(box)"), "{stdout}");
+    let lines: Vec<&str> = stdout.lines().collect();
+    let at = lines
+        .iter()
+        .position(|l| *l == "  quality (box) 1 collection  A defect or a gap that someone found.")
+        .unwrap_or_else(|| panic!("no box line for a box of one collection: {stdout}"));
+    assert_eq!(lines[at + 1], "    bugs (ledger) 0 hot", "{stdout}");
+    // A box with no summary has no filing rule to show: its collection stays one line.
+    assert!(!stdout.contains("notes (box)"), "{stdout}");
+    assert!(stdout.contains("\n  jots (ledger) 0 hot"), "{stdout}");
+    // The root ledger is shown by the head, not by the box list.
+    assert!(!stdout.contains("runtime (box)"), "{stdout}");
 }
 
 // mutation: move the stream's folder, or re-emit the frontmatter of the readme.

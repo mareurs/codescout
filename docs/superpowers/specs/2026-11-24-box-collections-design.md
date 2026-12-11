@@ -337,7 +337,7 @@ call refuses and names `codescout box <box>/<collection> <verb>` for each.
 
 ### The root view
 
-One line per box. A box of one collection keeps today's line. A box of several collections prints
+One line per box. A box of one collection keeps today's line (since 2026-12-11, unless its readme has a `summary:`: then it prints as a group of one, see `2026-12-09-box-default-layout-design.md`). A box of several collections prints
 its line, then one indented line per live collection:
 
 ```
