@@ -22,3 +22,17 @@ status_since: 2026-11-29
 **KNOWN, narrower:** the open issue `db0811b084ccb409` (docs/boxes/quality/bugs/2026-12-01-the-root-filesystem-is-96-full-again-and-no-component-owns.md, severity high) covers the reclaim lifecycle of all experiment artifacts, resident caches among them, and lists what a cleanup must not touch. This entry adds the 2026-11-29 measurement and the link to the scratch box expiry; fix both under one rule.
 
 **Found by:** a session-log mining session in claude-plugins (2026-11-29).
+
+## Now
+
+Measured 2026-12-11 (read-only), `~/.cache/codescout-resident/codescout`: 135 directories, 107.6 GiB of disk blocks. Classes, first match wins; "cited" = the directory name appears in a tracked file of codescout, claude-plugins, overseer, researcher or llm-proxy, or in a memory; "sealed" = a seal or manifest file in the top two levels.
+
+| class | dirs | GiB |
+|---|---|---|
+| written in the last 14 days | 4 | 6.3 |
+| cited and sealed | 26 | 71.3 |
+| cited, not sealed | 31 | 18.7 |
+| not cited, has seal or decision files | 34 | 7.5 |
+| not cited, no seal, no decision file | 40 | 3.8 |
+
+No process held any of them. So a retention rule that respects citations can free about 4 GiB here, at most about 11 GiB. This root is not where the disk goes: the same day `docker system df` reported 252 GB of reclaimable images, 160 GB of build cache (65 GB reclaimable) and 45 GB of reclaimable volumes, on a root filesystem at 93% (146 GB free). Nothing was removed.
