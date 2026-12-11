@@ -20,3 +20,14 @@ status_since: 2026-11-25
 **Operator decision (2026-11-25):** refuse, no bypass. The success tests of both features are deleted and one test per feature pins the refusal. The code, the CLI (`src/cli/audit_doc_refs.rs`) and the manual stay.
 
 **Open for E8:** each feature needs a new home for its state (a box) or its removal. Until then the manual must say they do not run.
+
+## Now
+
+Both public scans now return results without requiring an augmentation write. The audit ignores the retired `emit_tracker` and `tracker_id` keys and reports them in `ignored_params` (`aeaed7256`). The legibility scan ranks by default and refuses `write=true` (`6040215db`). The corresponding tests passed in both Rust configurations on 2026-12-11.
+
+The audit still told readers of capped results to read a full tracker at `<no tracker>`. The overflow regression reproduced that message. The response now points to the source document when all findings are in one file. For multiple files it gives a reusable `paths` value for the first omitted finding's file. The test reuses that value to select `docs/extra[1].md` with `docs/extra1.md` also present, and passed in both Rust configurations in `./scripts/gate.sh --check`.
+
+The old audit tracker writer is still unreachable. The state migration or removal described in this report remains open.
+
+- **SHA:** `82153d2b9d63159ff6087572612dd334aba40561` (`experiments`)
+- **patch-id:** `2dcdfae1cc8e162d0779bd0239f11dd9e84c9b40`
