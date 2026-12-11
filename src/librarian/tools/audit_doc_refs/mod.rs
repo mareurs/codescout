@@ -1506,16 +1506,23 @@ fn build_response(
         for f in findings {
             *by_file.entry(f.candidate.md_file.clone()).or_insert(0) += 1;
         }
+        let file = &ranked[cap].candidate.md_file;
+        let hint = if by_file.len() == 1 {
+            format!(
+                "All findings are in one file. Inspect its references with read_file(path={})",
+                json!(file)
+            )
+        } else {
+            format!(
+                "See overflow.by_file for counts. Focus on the first omitted finding's file with paths={}",
+                json!([literal_audit_glob(file)])
+            )
+        };
         json!({
             "shown": cap,
             "total": total,
             "by_file": by_file,
-            "hint": format!(
-                "shown findings are ordered most-severe-first, so any finding driving \
-                 the exit code appears above; narrow with paths=[...] or read full \
-                 tracker at {}",
-                tracker_path.unwrap_or("<no tracker>")
-            ),
+            "hint": hint,
         })
     } else {
         Value::Null
@@ -1585,6 +1592,24 @@ fn build_response(
         },
         "exit_code": exit_code,
     }))
+}
+
+/// Quote a file name for `paths`, whose values are globs.
+fn literal_audit_glob(path: &str) -> String {
+    let mut glob = String::with_capacity(path.len());
+    for character in path.chars() {
+        match character {
+            '[' | ']' | '{' | '}' | '*' | '?' => {
+                glob.push('[');
+                glob.push(character);
+                glob.push(']');
+            }
+            '\\' if std::path::is_separator(character) => glob.push('/'),
+            '\\' => glob.push_str(r"\\"),
+            _ => glob.push(character),
+        }
+    }
+    glob
 }
 
 fn finding_to_json(f: &Finding) -> Value {
@@ -2352,39 +2377,49 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         std::fs::create_dir_all(tmp.path().join("docs")).unwrap();
         let mut body = String::new();
-        for i in 0..51 {
+        for i in 0..50 {
             body.push_str(&format!("`src/gone{i}.py`\n"));
         }
-        std::fs::write(tmp.path().join("docs/spec.md"), body).unwrap();
+        let spec = tmp.path().join("docs/spec.md");
+        std::fs::write(&spec, format!("{body}`src/gone50.py`\n")).unwrap();
 
         let ctx = mk_smoke_ctx(tmp.path().to_path_buf());
-        let result = call(
-            &ctx,
-            serde_json::json!({
-                "emit_tracker": false,
-                "paths": ["docs/**/*.md"],
-            }),
-        )
-        .await
-        .unwrap();
+        let args = serde_json::json!({"paths": ["docs/**/*.md"]});
+        let result = call(&ctx, args.clone()).await.unwrap();
 
         assert_eq!(
             result["findings"].as_array().unwrap().len(),
             50,
             "findings should be capped at 50"
         );
-        assert_eq!(
-            result["overflow"]["total"], 51,
-            "overflow.total should reflect all 51 findings"
-        );
-        // by_file is a BTreeMap serialized as a JSON object: {<path>: <count>}
-        assert!(
-            result["overflow"]["by_file"]["docs/spec.md"]
-                .as_u64()
-                .is_some(),
-            "by_file should map docs/spec.md to a count; got overflow: {}",
-            result["overflow"]
-        );
+        assert_eq!(result["overflow"]["total"], 51);
+        assert_eq!(result["overflow"]["by_file"]["docs/spec.md"], 51);
+        let hint = result["overflow"]["hint"].as_str().unwrap();
+        assert!(hint.contains(r#"read_file(path="docs/spec.md")"#), "{hint}");
+        assert!(!hint.contains("tracker"), "{hint}");
+
+        // Move the 51st finding to a different file and resolve it so it sorts after
+        // the missing references regardless of the order in which the files are read.
+        std::fs::write(&spec, body).unwrap();
+        let other = "docs/extra[1].md";
+        std::fs::write(tmp.path().join("known.py"), "x = 1\n").unwrap();
+        std::fs::write(tmp.path().join(other), "`known.py`\n").unwrap();
+        std::fs::write(tmp.path().join("docs/extra1.md"), "No references.\n").unwrap();
+        let result = call(&ctx, args).await.unwrap();
+        assert_eq!(result["overflow"]["total"], 51);
+        assert_eq!(result["overflow"]["by_file"][other], 1);
+
+        let hint = result["overflow"]["hint"].as_str().unwrap();
+        assert!(!hint.contains("tracker"), "{hint}");
+        let (_, paths) = hint
+            .rsplit_once("paths=")
+            .expect("a reusable paths argument");
+        let paths: Vec<String> = serde_json::from_str(paths).unwrap();
+        let focused = call(&ctx, serde_json::json!({"paths": paths}))
+            .await
+            .unwrap();
+        assert_eq!(focused["n_files_scanned"], 1, "{focused}");
+        assert_eq!(focused["findings"][0]["md_file"], other, "{focused}");
     }
 
     #[test]

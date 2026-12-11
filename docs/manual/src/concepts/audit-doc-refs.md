@@ -39,7 +39,7 @@ Only inside code-spans (`` `…` ``), fenced blocks (` ``` `), and link targets
 | `line_oob` | cited line past EOF | med |
 | `anchor_missing` | `#section` link target does not exist in target md | med |
 | `unknown` | parser identified candidate but resolution ambiguous | low |
-| `external` | http/https link — informational, dropped from tracker | n/a |
+| `external` | http/https link, informational | n/a |
 
 ## Severity drops
 
@@ -71,8 +71,9 @@ writes it): `--fail-on` then trips only on a finding the file does not hold.
 - **Classifier overfires on absolute Unix paths** like `/mcp`, `/proc/...`,
   `/tmp/...` when they appear inside code spans. These show up as `missing`
   findings; suppress with `wontfix` if surfacing them is more noise than signal.
-- **OutputGuard cap of 50 findings inline.** The inline response is capped to keep the
-  LLM-visible payload sane.
+- **50 findings inline.** When findings span several files, use `overflow.by_file` to choose
+  files and `paths` to narrow the next audit. When all findings come from one file, the
+  response points to the source document for inspection.
 
 ## Example
 
