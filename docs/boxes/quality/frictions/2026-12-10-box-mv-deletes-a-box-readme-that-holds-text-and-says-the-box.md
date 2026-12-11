@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: box mv deletes a box readme that holds text and says the box holds nothing else
+closed: 2026-12-11
 created: 2026-12-10
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-10 inbox created codescout:97821387-518c-4fff-b9c7-a07bac4fa3ef'
+- '2026-12-11 inbox -> fixed-verified codescout:97821387-518c-4fff-b9c7-a07bac4fa3ef'
 session: 97821387-518c-4fff-b9c7-a07bac4fa3ef
 severity: low
-status_since: 2026-12-10
+status_since: 2026-12-11
 tool: codescout box mv
 ---
 
@@ -26,3 +28,7 @@ Reproduced on 2026-12-10 in a temporary Git repository. The installed CLI delete
 The rebuilt CLI keeps a source readme unless it matches a plain generated stub byte for byte. The dry run and apply report kept files as `kept` in text and `box_kept` in JSON. Replaying the move preserved the prose and summary examples byte for byte, and both were still readable through the old box. The plain stub and the default stub from `box new` for a hyphenated key were both removed.
 
 Commit `70dc0bc50aa3722143ccfe3bfa5cfd37e70d8273`, stable patch-id `a9e4a7aa80a45a554426420b4b177aab1166c02d`. `./scripts/gate.sh --check` passed. The replay used disposable repositories.
+
+## Closed
+
+Fixed by 70dc0bc50 and replayed twice. Second replay 2026-12-11 with the release binary built after the fix (target/release, 03:46): in a disposable repository `box mv oldbox/bugs quality/bugs --apply` printed `box docs/boxes/oldbox/readme.md: kept`, and the readme still held its added sentence on disk. Control: a box readme with no text of its own printed `generated stub removed` and went away, as before.
