@@ -84,11 +84,11 @@ or more entry headings of the shape `## F-3 — title`; a collection index has
 `kind: collection`. A box entry, a bug file and a spec are homes, and the `single_writer`
 flag is not read. A live `event create` refuses a document that code or
 a harness reads by its content: a file under a dot directory (`.codescout/`, `.github/`), a
-page of an mdBook, a root `CLAUDE.md` or `AGENTS.md`, a file that an `include_str!` of a
-Rust file of the checkout names. The
-kind must be `note`, `verdict`, `intent`, `reviewed` or `external_signal`; any other kind has
-no text and is refused. A verdict's `resolves_intent_event_id` names an `intent` of the same
-document. The default parent is the document's newest event.
+page of an mdBook, a root `CLAUDE.md` or `AGENTS.md`, or a file named by `include_str!` in a
+Git-tracked Rust source. The kind must be `note`, `verdict`, `intent`, `reviewed` or
+`external_signal`. Other kinds have no text and are refused. A verdict's
+`resolves_intent_event_id` names an `intent` of the same document. The default parent is the
+document's newest event.
 Each event is one section under a `## Events` heading at the end of the body:
 
 ```markdown

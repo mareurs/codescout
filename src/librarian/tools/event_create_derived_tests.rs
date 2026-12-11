@@ -561,6 +561,29 @@ async fn a_note_on_a_file_an_include_str_names_is_refused_and_writes_nothing() {
     }
 }
 
+#[tokio::test]
+async fn local_untracked_rust_sources_do_not_block_event_text() {
+    let (_tmp, root, ctx) = derived(&[
+        ("docs/ignored.md", "# Ignored source\n"),
+        ("docs/untracked.md", "# Untracked source\n"),
+    ]);
+    std::fs::write(root.join(".git/info/exclude"), "/ignored.rs\n").unwrap();
+    for key in ["ignored", "untracked"] {
+        let rust = format!(
+            "const TEXT: &str = include_str{}(\"docs/{key}.md\");\n",
+            '!'
+        );
+        std::fs::write(root.join(format!("{key}.rs")), rust).unwrap();
+    }
+    for key in ["ignored", "untracked"] {
+        let out = event(&ctx, key, note("a thought"))
+            .await
+            .unwrap_or_else(|err| panic!("{key}: {err}"));
+        assert_eq!(out["text_twin"], json!("written"), "{key}: {out}");
+        assert!(read(&root.join(format!("docs/{key}.md"))).contains("a thought"));
+    }
+}
+
 /// E7a R3: a verdict on a spec with no flag is a home: the section is written and the derived
 /// `event_list`, which reads the file's sections, lists it.
 #[tokio::test]

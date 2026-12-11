@@ -197,41 +197,76 @@ pub(crate) fn read_by_a_program(root: &std::path::Path, rel_path: &str) -> bool 
     in_book || is_markdown(&normal) && include_named_paths(root, &door).contains(&normal)
 }
 
-/// The repository paths that an `include_str!` of a `*.rs` file under `root` names. The walk reads
-/// every Rust source (about 60 ms on this repository), so the answer is kept per checkout and
-/// commit: a checkout whose `HEAD` cannot be read is walked each time. A call added since the last
-/// commit is seen after the next one.
+/// Markdown paths named by Rust sources in the Git index. Read the source text from the
+/// checkout and cache the result per checkout, HEAD and staged Rust sources. If no Git index
+/// is readable, inspect the local source tree.
 fn include_named_paths(
     root: &std::path::Path,
     door: &crate::librarian::read_door::ReadDoor,
 ) -> std::sync::Arc<HashSet<String>> {
-    type Kept = HashMap<std::path::PathBuf, (git2::Oid, std::sync::Arc<HashSet<String>>)>;
+    type Sources = Vec<(Vec<u8>, git2::Oid)>;
+    type Kept = HashMap<std::path::PathBuf, (git2::Oid, Sources, std::sync::Arc<HashSet<String>>)>;
     static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
-    let head = git2::Repository::open(root)
-        .ok()
-        .and_then(|repo| repo.head().ok()?.target());
+    let mut named = HashSet::new();
+    let repo = git2::Repository::open(root).ok();
+    let Some(index) = repo.as_ref().and_then(|repo| repo.index().ok()) else {
+        collect_include_str_paths(root, root, door, &mut named);
+        return std::sync::Arc::new(named);
+    };
+    let sources: Sources = index
+        .iter()
+        .filter(|entry| {
+            matches!(entry.mode, 0o100644 | 0o100755)
+                && entry.path.ends_with(b".rs")
+                && !entry
+                    .path
+                    .rsplit(|&byte| byte == b'/')
+                    .skip(1)
+                    .any(|dir| dir.starts_with(b".") || dir == b"target")
+        })
+        .map(|entry| (entry.path, entry.id))
+        .collect();
+    let head = repo.as_ref().and_then(|repo| repo.head().ok()?.target());
     if let Some(head) = head {
         let kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((oid, named)) = kept.as_ref().and_then(|k| k.get(root)) {
-            if *oid == head {
+        if let Some((oid, cached_sources, named)) = kept.as_ref().and_then(|k| k.get(root)) {
+            if *oid == head && cached_sources == &sources {
                 return named.clone();
             }
         }
     }
-    let mut named = HashSet::new();
-    collect_include_str_paths(root, root, door, &mut named);
+
+    for (bytes, _) in &sources {
+        #[cfg(unix)]
+        let rel = {
+            use std::os::unix::ffi::OsStrExt;
+            std::path::Path::new(std::ffi::OsStr::from_bytes(bytes))
+        };
+        #[cfg(not(unix))]
+        let Ok(rel) = std::str::from_utf8(bytes).map(std::path::Path::new) else {
+            continue;
+        };
+        let path = root.join(rel);
+        let mut parents = path
+            .ancestors()
+            .skip(1)
+            .take_while(|parent| *parent != root);
+        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
+            && parents.all(|parent| std::fs::symlink_metadata(parent).is_ok_and(|m| m.is_dir()))
+        {
+            note_include_str_paths(root, rel, door, &mut named);
+        }
+    }
     let named = std::sync::Arc::new(named);
     if let Some(head) = head {
         let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
         kept.get_or_insert_with(HashMap::new)
-            .insert(root.to_path_buf(), (head, named.clone()));
+            .insert(root.to_path_buf(), (head, sources, named.clone()));
     }
     named
 }
 
-/// Add to `named` the paths that the `include_str!` calls of the `*.rs` files under `dir` (a
-/// folder of the checkout at `root`) name. Dot directories and `target` hold no source of the
-/// checkout and are not entered; a link is not followed.
+/// Walk source files when there is no readable Git index.
 fn collect_include_str_paths(
     root: &std::path::Path,
     dir: &std::path::Path,
@@ -253,17 +288,25 @@ fn collect_include_str_paths(
                 collect_include_str_paths(root, &path, door, named);
             }
         } else if kind.is_file() && name.ends_with(".rs") {
-            let Ok(text) = door.text(&path) else {
-                continue;
-            };
-            let Ok(rel) = path.strip_prefix(root) else {
-                continue;
-            };
-            if text.contains(INCLUDE_STR) {
-                let rel = components(&rel.to_string_lossy()).join("/");
-                named.extend(include_str_paths(&rel, &text, &manifest_folder(root, &rel)));
+            if let Ok(rel) = path.strip_prefix(root) {
+                note_include_str_paths(root, rel, door, named);
             }
         }
+    }
+}
+
+fn note_include_str_paths(
+    root: &std::path::Path,
+    rel: &std::path::Path,
+    door: &crate::librarian::read_door::ReadDoor,
+    named: &mut HashSet<String>,
+) {
+    let Ok(text) = door.text(&root.join(rel)) else {
+        return;
+    };
+    if text.contains(INCLUDE_STR) {
+        let rel = components(&rel.to_string_lossy()).join("/");
+        named.extend(include_str_paths(&rel, &text, &manifest_folder(root, &rel)));
     }
 }
 
@@ -795,5 +838,33 @@ mod tests {
         ] {
             assert_eq!(read_by_a_program(root, rel), read, "{rel}");
         }
+    }
+
+    #[test]
+    fn the_live_include_scan_tracks_index_changes_without_a_new_commit() {
+        use crate::librarian::derived::testkit::committed_checkout;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        committed_checkout(&root, &[("note.md", "# Note\n")]);
+        let source = root.join("local.rs");
+        let body = format!("const TEXT: &str = include_str{}(\"note.md\");\n", '!');
+
+        std::fs::write(&source, &body).unwrap();
+        assert!(!read_by_a_program(&root, "note.md"));
+
+        std::fs::write(&source, "const TEXT: &str = \"\";\n").unwrap();
+        let repo = git2::Repository::open(&root).unwrap();
+        let mut index = repo.index().unwrap();
+        let rel = std::path::Path::new("local.rs");
+        index.add_path(rel).unwrap();
+        index.write().unwrap();
+        std::fs::write(&source, body).unwrap();
+        assert!(read_by_a_program(&root, "note.md"));
+
+        index.remove_path(rel).unwrap();
+        index.write().unwrap();
+        assert!(source.is_file());
+        assert!(!read_by_a_program(&root, "note.md"));
     }
 }
