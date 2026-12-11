@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed-verified
 title: '`symbols` answers "0 matches" as success when the language server failed'
+closed: 2026-12-11
 created: 2026-11-10
 entry_kind: friction
 fr: FR-5
 friction_kind: misleading-output
+log:
+- '2026-12-11 open -> fixed-verified codescout:97821387-518c-4fff-b9c7-a07bac4fa3ef'
 severity: med
-status_since: 2026-11-10
+status_since: 2026-12-11
 tool: symbols
 ---
 
@@ -66,3 +69,22 @@ Of 13,708 `symbols` rows, 325 answer `0 matches`: 96 carry the warning, 229 are 
 **Checked on real rows 2026-12-04:** after a server restart onto a build that holds the column, 9 rows of `symbols`, `references` and `grep` (rows 545349 to 545367) agree with the delivered text: the 2 warned rows carry a cause (`no_server`, `glob_starved`), the 7 unwarned rows carry none. A sample of 9 shows two of the causes working in a live server; the other causes have unit tests only.
 
 **Gate 2026-12-04, on `740d8fada`:** `./scripts/gate.sh` exit 0 on fmt, clippy, `--no-default-features` (14,394 tests) and default features (14,495 tests). Two earlier runs were red for reasons outside these commits: peer changes in `librarian::adapter` and `tools::onboarding`, and one line pin of `result_caps` that these commits did move and `571a17ce9` fixed.
+
+## Now
+
+Effect read 2026-12-11, `symbols` rows of `.codescout/usage.db` since 12-04 whose build holds `009e374ab`: 1,174 rows, 600 with stored text, 16 answers of `0 matches`.
+
+| kind of zero | n | next call within 180 s |
+|---|---|---|
+| bare | 12 | grep 5, symbols 2, run_command 2, other 3 |
+| warned (search budget cut, 1; server failed to start, 1) | 2 | grep 1, run_command 1 |
+| warned, no server for the language | 1 | run_command 1 |
+| pointer (`found_elsewhere`) | 1 | symbols 1 |
+
+No warned zero for a missing path: 6 such calls are now refused. So the missing-path fix works as designed; the pointer fired once, which is too few to read its effect. Several of the 12 bare zeros are deliberate probes for names that do not exist. Two are false zeros of another cause, filed as its own bug: a `Type/method` query does not reach `impl Type<'a>/method`.
+
+What this entry named is answered: a zero from a failed server carries its reason, and making it an error was left as a design choice on 2026-11-11.
+
+## Closed
+
+Verified 2026-12-11 on real rows (see Now). A missing path is refused, a language with no server is no longer told to retry, and a zero under a wrong path points to the file that holds the name. A failed server still answers success with a warning that says the zero proves nothing; that was left as designed. The other false zero found while checking is [[2026-12-11-symbols-answers-a-bare-0-matches-for-type-method-when-the]].
