@@ -11,7 +11,7 @@ status_since: 2026-12-09
 
 The default layout (five boxes: codescout, quality, knowledge, runtime, knowledge-log) is built and this repository is migrated. What is left (state 2026-12-11):
 
-- Done: the new binary is live; `box:` and `collection:` are in the local `adr` and `sprint` templates (`a72fc52f8`). Still open: the skill templates `recon-box`, `pika-box` and `prompt-hamsa` in claude-plugins need their own `box:` and `collection:` keys.
+- Done: the new binary is live; `box:` and `collection:` are in the local `adr` and `sprint` templates (`a72fc52f8`). The skill templates `recon-box`, `pika-box` and `prompt-hamsa` carry `box: codescout` and a `collection:` key too (claude-plugins `main`, `7981291e`); their `box new` calls take the template alone.
 - Done: the three groups of identical summaries have their own first sentence (`87bd69305`).
 - Done: layout moves in claude-plugins (11 collections) and MRV-poc (28, merged into local `dev` at `1500664e`). Overseer: `recon/recon` moved to `codescout/recon` and the shared summaries are made unique (overseer `main` `817c8ad`). The full move of the other 22 overseer collections is a separate idea: [[2026-12-11-overseer-move-its-22-collections-into-the-five-default-boxes]].
 - Done: `claude-plugins/tests/acceptance/scribe-fork/run.sh` names `quality/bugs`.
