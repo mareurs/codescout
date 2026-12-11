@@ -34,11 +34,16 @@ All four go away or change in E7c, when the old arm and its contained condition 
 
 ## Now
 
-Plan E7c-1 (branch `feat/e7b2-params-refusal-20261125`) removed the contained old arm of `event_create`. Checked against the code on that branch (2026-11-26).
+Plan E7c-1 removed the old `event_create` arm and its outdated comments. It also removed `a_document_that_is_not_single_writer_keeps_its_file_and_stays_fresh`, the old fixture with the trivial freshness assertion (items 2 and 4).
 
-Settled: item 2 (neither comment exists: `event_create_derived.rs` and `event_create.rs` hold no `old arm` or `single_writer_target` text) and item 4 (`a_document_that_is_not_single_writer_keeps_its_file_and_stays_fresh` is deleted with the arm).
+On 2026-12-11, a dispatcher test reproduced `event_create` refusing a note because an ignored Rust file named the document in `include_str!`. The live scan now selects Rust sources from the checkout's Git index and reads their working-tree text. The cache includes the staged Rust source paths and blob IDs as well as `HEAD`. An unstaged edit alone does not invalidate a warm cache.
 
-Left: item 1 (`collect_include_str_paths`, `src/librarian/cutover/code_refs.rs:249`, still walks the disk, and its parser is still repeated in `tests/packaged_includes.rs`) and item 3 (the cold `include_str!` scan on each `codescout doc event create`; not re-measured).
+Both new regressions pass in both Rust configurations in `./scripts/gate.sh --check`. One checks that ignored and untracked sources leave `event_create` free to write the note. The other checks staging and unstaging without changing `HEAD` and checks that the scan reads the working-tree text. The existing test still verifies the refusal for an include in a tracked file.
+
+The packaging test has its separate parser. The cold scan cost in item 3 has not been remeasured.
+
+- **SHA:** `5938e6296cd600fcb893122a846bf2f8fa6c9423` (`experiments`)
+- **patch-id:** `18ef8f449f03b6317fa85e4d69958b3d0eb43d22`
 
 ## Reaffirmed
 
