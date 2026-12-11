@@ -14,7 +14,6 @@ const KNOWN: &[&str] = &[
     "status",
     "project",
     "project_root",
-    "read_only",
     "startup_project",
     "languages",
     "index",
@@ -42,13 +41,8 @@ const KNOWN: &[&str] = &[
 /// `key: <json>`, so a new field cannot disappear without a trace.
 pub(super) fn activation_text(result: &Value) -> String {
     let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
-    let mode = if result["read_only"].as_bool().unwrap_or(false) {
-        "ro"
-    } else {
-        "rw"
-    };
     let mut lines = vec![format!(
-        "{ACTIVATION_HEAD}{} ({mode}) at {} · moved: {}",
+        "{ACTIVATION_HEAD}{} at {} · moved: {}",
         text(&result["project"]),
         text(&result["project_root"]),
         text(&result["moved"]),
@@ -218,7 +212,6 @@ mod tests {
             "status": "ok",
             "project": "demo",
             "project_root": "/w/demo",
-            "read_only": false,
             "startup_project": true,
             "languages": ["python", "rust"],
             "index": {"status": "behind", "behind_commits": 6, "last_indexed_commit": "aaaa",
@@ -238,7 +231,7 @@ mod tests {
     fn the_startup_project_is_a_few_lines_without_the_memory_names() {
         assert_eq!(
             activation_text(&home()),
-            "activated demo (rw) at /w/demo · moved: every caller\n\
+            "activated demo at /w/demo · moved: every caller\n\
              index: behind by 6 commits — run codescout index\n\
              projects: demo (.), web (web, depends on demo)\n\
              languages: python, rust"

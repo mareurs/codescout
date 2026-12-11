@@ -59,7 +59,7 @@ impl Tool for Workspace {
 
     fn description(&self) -> &str {
         "Project workspace operations. Actions: \
-         `activate` (switch project; `path`, optional `read_only`), \
+         `activate` (switch project; `path`), \
          `status`, `list_projects`, `libraries` (registered libraries), \
          `register_library` (`path`, optional `name`/`language`)."
     }
@@ -84,10 +84,6 @@ impl Tool for Workspace {
                 "language": {
                     "type": "string",
                     "description": "register_library: override the auto-detected language."
-                },
-                "read_only": {
-                    "type": "boolean",
-                    "description": "For action='activate': ignored; every activation is read-write."
                 },
                 "post_compact": {
                     "type": "boolean",
@@ -236,8 +232,7 @@ impl Tool for ActivateProject {
             "type": "object",
             "required": ["path"],
             "properties": {
-                "path": { "type": "string", "description": "Absolute path to the project root" },
-                "read_only": { "type": "boolean", "description": "Ignored: every activation is read-write." }
+                "path": { "type": "string", "description": "Absolute path to the project root" }
             }
         })
     }
@@ -400,13 +395,6 @@ impl Tool for ActivateProject {
         }
 
         let had_home = ctx.agent.home_root().await.is_some();
-        // The access mode before `Agent::activate` may change it: re-activating the home project
-        // with another `read_only` moves no root, yet it is not "nothing changed".
-        let mode_before = ctx
-            .agent
-            .with_project_at(ctx.workspace_override.as_deref(), |p| Ok(p.read_only))
-            .await
-            .ok();
         let mut timer = crate::perf::PhaseTimer::start("activate_project");
 
         ctx.agent.activate(root.clone()).await?;
@@ -435,7 +423,6 @@ impl Tool for ActivateProject {
         } else {
             HintScenario::SwitchAway
         };
-        let already_home = matches!(scenario, HintScenario::AlreadyHome);
 
         let caller = crate::session_key::current_caller();
         let concurrent_warning = ctx.agent.note_activation(&root, caller.as_deref()).await;
@@ -444,14 +431,6 @@ impl Tool for ActivateProject {
         timer.lap("auto_register_deps");
         let mut resp = build_activation_response(ctx, scenario, &auto_registered).await?;
         timer.lap("build_response");
-        if already_home {
-            let now = resp["read_only"].as_bool();
-            if let (Some(before), Some(now)) = (mode_before, now) {
-                if before != now {
-                    resp["hint"] = json!(mode_change_hint(now));
-                }
-            }
-        }
         if let Some(w) = concurrent_warning {
             if let Some(obj) = resp.as_object_mut() {
                 obj.insert("concurrent_activation_warning".to_string(), json!(w));
@@ -859,19 +838,6 @@ enum HintScenario {
     Subagent,
 }
 
-/// The hint for re-activating the home project with another access mode: the root did not move,
-/// but the mode did, so "nothing changed" would be false.
-fn mode_change_hint(now_read_only: bool) -> String {
-    let (from, to) = if now_read_only {
-        ("read-write", "read-only")
-    } else {
-        ("read-only", "read-write")
-    };
-    format!(
-        "Already the active home project; the access mode changed from {from} to {to}. Run workspace(action='status') to check memory staleness."
-    )
-}
-
 /// Opt-in: append the per-call `workspace=` pin to the switch-away hint.
 ///
 /// Gated because it is the intervention under measurement in hamsa A-29, and the arms
@@ -1067,28 +1033,21 @@ pub(crate) async fn check_has_index_cached(
 /// What the activation says about the repo name: the one field to add to the response, if any.
 ///
 /// * `repo_name_unconfirmed: {suggested, action, instruction}` when no `.codescout/repo.toml`
-///   exists at the repo root, the user has not declined the dialog, and the activation is
-///   read-write. A read-only activation only browses the repo and `onboarding` refuses there
-///   (`Onboarding::is_write` is always true), so it carries no such note.
-/// * `repo_name_error: "<one line>"` when the file exists and cannot be read, in either mode: a
-///   name that cannot be read is not an unconfirmed one, so no write is suggested over it.
-/// * nothing when a name exists, the user declined, or the activation is read-only and no file
-///   is unreadable.
+///   exists at the repo root and the user has not declined the dialog.
+/// * `repo_name_error: "<one line>"` when the file exists and cannot be read: a name that cannot
+///   be read is not an unconfirmed one, so no write is suggested over it.
+/// * nothing when a name exists or the user declined.
 ///
 /// Two small reads (`repo.toml`, then `project.toml` only when no name exists) and the suggestion;
 /// no scan of other checkouts, no `elicit`, and a failure reports itself instead of failing the
 /// activation. The decline marker is read raw from disk, as `onboarding` reads it.
-fn repo_name_note(
-    project_root: &std::path::Path,
-    read_only: bool,
-) -> Option<(&'static str, Value)> {
+fn repo_name_note(project_root: &std::path::Path) -> Option<(&'static str, Value)> {
     use crate::librarian::identity::repo_name;
 
     // Keys are repo-relative paths: the name file lives at the repo root, not the project root.
     let repo_root = crate::tools::onboarding::repo_root_of(project_root);
     match repo_name::read(&repo_root) {
         Ok(Some(_)) => None,
-        Ok(None) if read_only => None,
         Ok(None) if crate::tools::onboarding::repo_name_declined_at(project_root) => None,
         Ok(None) => {
             let suggested = repo_name::suggest(&repo_root);
@@ -1217,36 +1176,23 @@ async fn build_activation_response(
     auto_registered: &[crate::library::auto_register::RegisteredDep],
 ) -> anyhow::Result<Value> {
     let mut timer = crate::perf::PhaseTimer::start("activation_response");
-    let (
-        project_name,
-        project_root_str,
-        project_root_path,
-        languages,
-        read_only,
-        memories,
-        security_profile,
-    ) = ctx
-        .agent
-        .with_project_at(ctx.workspace_override.as_deref(), |p| {
-            let memories = p.memory.list().unwrap_or_default();
-            // Only carry the security profile out of the project lock; it is
-            // surfaced later only when it departs from the sandboxed default.
-            let security_profile = if !p.read_only {
-                Some(p.config.security.profile)
-            } else {
-                None
-            };
-            Ok((
-                p.config.project.name.clone(),
-                to_forward_slash(&p.root),
-                p.root.clone(),
-                p.config.project.languages.clone(),
-                p.read_only,
-                memories,
-                security_profile,
-            ))
-        })
-        .await?;
+    let (project_name, project_root_str, project_root_path, languages, memories, security_profile) =
+        ctx.agent
+            .with_project_at(ctx.workspace_override.as_deref(), |p| {
+                let memories = p.memory.list().unwrap_or_default();
+                // Only carry the security profile out of the project lock; it is
+                // surfaced later only when it departs from the sandboxed default.
+                let security_profile = p.config.security.profile;
+                Ok((
+                    p.config.project.name.clone(),
+                    to_forward_slash(&p.root),
+                    p.root.clone(),
+                    p.config.project.languages.clone(),
+                    memories,
+                    security_profile,
+                ))
+            })
+            .await?;
 
     // `p.memory`'s directory depends on which activation path ran: the bare-id
     // focus-switch resolves it through `Workspace::memory_dir_for_project`
@@ -1308,25 +1254,6 @@ async fn build_activation_response(
              needed. The default project did not change."
                 .to_string(),
         ),
-        HintScenario::SwitchAway if read_only => Some({
-            let home_str = home_root
-                .as_ref()
-                .map(|p| to_forward_slash(p))
-                .unwrap_or_default();
-            if workspace_pin_notice_enabled() {
-                workspace_pin_contrast(
-                    &format!("Browsing {project_name} (read-only)"),
-                    &project_root_str,
-                    &home_str,
-                )
-            } else {
-                format!(
-                    "Browsing {} (read-only) — remember to {} when done.",
-                    project_name,
-                    crate::tools::guards::activate_call(&home_str),
-                )
-            }
-        }),
         HintScenario::SwitchAway => Some({
             let home_str = home_root
                 .as_ref()
@@ -1366,7 +1293,6 @@ async fn build_activation_response(
         "status": "ok",
         "project": project_name,
         "project_root": project_root_str,
-        "read_only": read_only,
         "languages": languages,
         "index": index,
         "memories": short.top,
@@ -1464,10 +1390,8 @@ async fn build_activation_response(
     // `default` — `root` disables every path/command gate, which is worth
     // flagging on activation. `shell_enabled` is intentionally omitted: it has
     // defaulted to true for all projects, so reporting it carried no signal.
-    if let Some(profile) = security_profile {
-        if profile != crate::util::path_security::SecurityProfile::Default {
-            result["security_profile"] = json!(profile);
-        }
+    if security_profile != crate::util::path_security::SecurityProfile::Default {
+        result["security_profile"] = json!(security_profile);
     }
 
     if !auto_registered.is_empty() {
@@ -1483,7 +1407,7 @@ async fn build_activation_response(
 
     // A repo whose name was never confirmed, or whose name file cannot be read. Named block, not
     // a second `hint`; see `repo_name_note` for what it reads and when it stays silent.
-    if let Some((key, note)) = repo_name_note(&project_root_path, read_only) {
+    if let Some((key, note)) = repo_name_note(&project_root_path) {
         result[key] = note;
     }
 
@@ -1493,8 +1417,6 @@ async fn build_activation_response(
 
 fn format_activate_project(result: &Value) -> String {
     let name = result["project"].as_str().unwrap_or("?");
-    let ro = result["read_only"].as_bool().unwrap_or(true);
-    let mode = if ro { "ro" } else { "rw" };
     let mem_count = result["memories"].as_array().map(|a| a.len()).unwrap_or(0)
         + result["memory_namespaces"]
             .as_object()
@@ -1503,7 +1425,7 @@ fn format_activate_project(result: &Value) -> String {
     let index_status = result["index"]["status"].as_str().unwrap_or("unknown");
 
     let mut parts = vec![format!(
-        "activated · {name} ({mode}) · {mem_count} memories · index: {index_status}"
+        "activated · {name} · {mem_count} memories · index: {index_status}"
     )];
 
     if let Some(moved) = result["moved"].as_str() {

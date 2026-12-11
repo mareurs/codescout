@@ -176,7 +176,7 @@ pub struct WriteBlock {
 }
 
 /// The two ways writes end up off. They need different remedies, which is the
-/// whole reason for distinguishing them: suggesting `read_only: false` to
+/// whole reason for distinguishing them: suggesting a re-activation to
 /// someone whose project config disables writes is wrong advice that costs a
 /// call and teaches the wrong lesson.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -184,8 +184,9 @@ pub enum WriteBlockCause {
     /// `security.file_write_enabled = false` in project config. Durable, and
     /// re-activating writable does NOT clear it.
     ConfiguredOff,
-    /// The workspace was activated read-only — the state `activate` assigns to
-    /// any non-home root that did not explicitly ask for writes.
+    /// The project was marked read-only. `peer-serve --read-only` does that
+    /// (`peer::server::build_server_for_with_env`); `activate` always makes a
+    /// project read-write, so a re-activation lifts it.
     ActivatedReadOnly,
 }
 
@@ -1346,14 +1347,12 @@ pub fn worktree_main_root(root: &Path) -> Option<PathBuf> {
 // Tool access controls
 // ---------------------------------------------------------------------------
 
-/// `workspace(action='activate', path=<root>, read_only=false)` as a call a caller can paste. `path` is
-/// written as a JSON string literal ([`crate::util::text::json_quote`]), not between two raw quotes, so a
-/// `"`, `'` or `\` in a directory name reads back as the path it names; `read_only` is an argument
-/// assignment with a JSON boolean, which is how the tool takes it. The refusals used to print
-/// `path='<root>', read_only: false`: single quotes JSON does not have, and a colon that is not a call.
+/// `workspace(action='activate', path=<root>)` as a call a caller can paste. `path` is written as a
+/// JSON string literal ([`crate::util::text::json_quote`]), not between two raw quotes, so a `"`, `'`
+/// or `\` in a directory name reads back as the path it names.
 fn activate_writable_call(root: &str) -> String {
     format!(
-        "workspace(action='activate', path={}, read_only=false)",
+        "workspace(action='activate', path={})",
         crate::util::text::json_quote(root)
     )
 }
@@ -1419,7 +1418,7 @@ pub fn check_tool_access(
                     "File writes are disabled for {}: security.file_write_enabled is false in \
                      its .codescout/project.toml or in the global config, or that project.toml \
                      failed to load (writes stay off until it does; the response then says so). \
-                     Re-activating with read_only=false will NOT clear this. Fix the file in an \
+                     Re-activating will NOT clear this. Fix the file in an \
                      editor — the write tools are off, and cannot edit [security] in any case. \
                      The next tool call picks the edit up; restarting the MCP server (`/mcp`) \
                      always does.",
@@ -1428,7 +1427,7 @@ pub fn check_tool_access(
                 // No project root was available to the config builder, so say
                 // only what is known rather than asserting a cause.
                 None => bail!(
-                    "File writes are disabled for this project. To write somewhere else without changing anything process-wide, pass workspace='<absolute path of the project you meant>' on this call — every mutating tool takes it. If this project was activated in read-only mode, call workspace(action='activate', path=<the project's path>, read_only=false) to enable writes — but from the main agent, or a caller the server could not identify, that is process-wide and affects every caller sharing this process. If you didn't expect this, another caller may have changed the active project — call workspace(action='status') to check."
+                    "File writes are disabled for this project. To write somewhere else without changing anything process-wide, pass workspace='<absolute path of the project you meant>' on this call — every mutating tool takes it. If this project was activated in read-only mode, call workspace(action='activate', path=<the project's path>) to enable writes — but from the main agent, or a caller the server could not identify, that is process-wide and affects every caller sharing this process. If you didn't expect this, another caller may have changed the active project — call workspace(action='status') to check."
                 ),
             }
         }
@@ -4253,7 +4252,7 @@ mod tests {
             "must name the project that actually answered: {err}"
         );
         assert!(
-            err.contains("read_only=false"),
+            err.contains("workspace(action='activate'"),
             "must carry the remedy that works for this cause: {err}"
         );
         assert!(
@@ -4290,7 +4289,7 @@ mod tests {
             .find("workspace=")
             .unwrap_or_else(|| panic!("must name the per-call pin parameter: {err}"));
         let reactivate = err
-            .find("read_only=false")
+            .find("workspace(action='activate'")
             .unwrap_or_else(|| panic!("must still carry the re-activation remedy: {err}"));
         assert!(
             pin < reactivate,
@@ -4304,9 +4303,8 @@ mod tests {
     }
 
     /// The remedy a read-only refusal prescribes is a call, so it must read back as one: `path` is a JSON
-    /// string literal that parses to the root for any directory name, and `read_only` is an argument
-    /// assignment, not the colon the text used to print. The root is read back with a real JSON parser,
-    /// not looked for as a substring (a raw root contains itself).
+    /// string literal that parses to the root for any directory name. The root is read back with a real
+    /// JSON parser, not looked for as a substring (a raw root contains itself).
     #[test]
     fn the_reactivation_call_of_a_read_only_refusal_reads_back_to_the_root() {
         for name in [
@@ -4340,10 +4338,10 @@ mod tests {
                 crate::util::text::json_string_after(&err, "workspace(action='activate', path=");
             assert_eq!(path, root, "{err}");
             assert!(
-                rest.starts_with(", read_only=false) — but that is process-wide"),
+                rest.starts_with(") — but that is process-wide"),
                 "{name:?}: {rest:.80}"
             );
-            assert!(!err.contains("read_only: false"), "{name:?}: {err}");
+            assert!(!err.contains("read_only"), "{name:?}: {err}");
         }
     }
 
@@ -4362,11 +4360,8 @@ mod tests {
         let err = check_tool_access("create_file", true, &configured_off)
             .expect_err("writes are off, this must refuse")
             .to_string();
-        assert!(
-            err.contains("Re-activating with read_only=false will NOT clear this"),
-            "{err}"
-        );
-        assert!(!err.contains("read_only: false"), "{err}");
+        assert!(err.contains("Re-activating will NOT clear this"), "{err}");
+        assert!(!err.contains("read_only"), "{err}");
 
         let unattributed = PathSecurityConfig {
             file_write_enabled: false,
@@ -4376,26 +4371,19 @@ mod tests {
             .expect_err("writes are off, this must refuse")
             .to_string();
         assert!(
-            err.contains(
-                "workspace(action='activate', path=<the project's path>, read_only=false)"
-            ),
+            err.contains("workspace(action='activate', path=<the project's path>)"),
             "{err}"
         );
-        assert!(!err.contains("read_only: false"), "{err}");
+        assert!(!err.contains("read_only"), "{err}");
     }
 
-    /// The call the refusal prescribes names `path` and `read_only`: they must be arguments the
-    /// `workspace` tool really takes, with the types the call gives them (a string literal and a
-    /// boolean).
+    /// The call the refusal prescribes names `path`: it must be an argument the `workspace` tool
+    /// really takes, with the type the call gives it (a string literal).
     #[test]
     fn the_arguments_the_reactivation_call_names_are_the_workspace_tools_own() {
         use crate::tools::Tool;
         let schema = crate::tools::config::Workspace.input_schema();
         assert_eq!(schema["properties"]["path"]["type"], "string", "{schema}");
-        assert_eq!(
-            schema["properties"]["read_only"]["type"], "boolean",
-            "{schema}"
-        );
     }
 
     /// The config-off refusal must NOT offer the read-only remedy, and must say
@@ -4574,8 +4562,7 @@ mod tests {
         // named. `activate` reaches the gate as a write and is let through by
         // `Tool::lifts_write_block`; that path is covered end to end by
         // `server::tests::a_read_only_activation_can_be_lifted_by_an_unpinned_activate_end_to_end`.
-        // If activate(read_only: false) — the documented escape from a read-only project —
-        // became unreachable from inside one, every refusal message above would prescribe a
+        // If `activate` — the documented escape from a read-only project — became unreachable from inside one, every refusal message above would prescribe a
         // call the gate refuses.
         for tool in &["read_file", "tree", "grep", "symbols", "workspace"] {
             assert!(

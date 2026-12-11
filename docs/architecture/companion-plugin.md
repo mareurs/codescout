@@ -100,9 +100,9 @@ The `PreToolUse` hook will **block** any attempt to use native `Read`, `Grep`, o
 The Bash branch of `pre-tool-guard.mjs` no longer allows a `cd`-escape. **All native `Bash` is hard-denied and redirected to `run_command`**, whose cwd is sandboxed to the active project. For a sibling repo's git, run from the project root via `run_command(command="git -C /abs/path <subcommand>")` — no `cd` needed. For non-git work in a sibling (or out-of-shape commands like `pushd` / `bash -c '...'`), switch the codescout workspace explicitly:
 
 ```
-workspace(action="activate", path="/path/to/sibling", read_only=false)
+workspace(action="activate", path="/path/to/sibling")
 # ...do the work...
-workspace(action="activate", path="<absolute path of THIS repo>", read_only=false)
+workspace(action="activate", path="<absolute path of THIS repo>")
 ```
 
 ## Concurrent multi-workspace: one server, a root per subagent

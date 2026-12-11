@@ -2235,7 +2235,6 @@ fn a_worktree_activation_says_the_memory_count_is_this_checkouts() {
         "status": "ok",
         "project": "codescout",
         "project_root": "/repo/.worktrees/feat",
-        "read_only": false,
         "memories": ["arch", "conventions"],
         "index": {"status": "indexed"},
         "worktree": {
@@ -2265,7 +2264,6 @@ fn a_worktree_without_workspace_toml_marks_its_topology_inferred() {
         "status": "ok",
         "project": "codescout",
         "project_root": "/repo/.worktrees/feat",
-        "read_only": false,
         "memories": [],
         "index": {"status": "indexed"},
         "worktree": {
@@ -2292,7 +2290,6 @@ fn a_worktree_inheriting_its_topology_says_so_on_the_compact_line() {
         "status": "ok",
         "project": "codescout",
         "project_root": "/repo/.worktrees/feat",
-        "read_only": false,
         "languages": ["rust"],
         "index": {"status": "indexed"},
         "worktree": {
@@ -2323,7 +2320,6 @@ fn a_plain_checkout_activation_says_nothing_about_worktrees() {
         "status": "ok",
         "project": "codescout",
         "project_root": "/repo",
-        "read_only": false,
         "memories": [],
         "index": {"status": "indexed"},
         "hint": "CWD: /repo"
@@ -2341,7 +2337,6 @@ fn format_activate_project_rw_compact() {
         "status": "ok",
         "project": "my-project",
         "project_root": "/home/user/my-project",
-        "read_only": false,
         "memories": ["arch", "conventions", "gotchas"],
         "index": {"status": "not_indexed"},
         "hint": "CWD: /home/user/my-project"
@@ -2349,7 +2344,7 @@ fn format_activate_project_rw_compact() {
     let compact = format_activate_project(&result);
     assert_eq!(
         compact,
-        "activated · my-project (rw) · 3 memories · index: not_indexed"
+        "activated · my-project · 3 memories · index: not_indexed"
     );
 }
 
@@ -2359,7 +2354,6 @@ fn format_activate_project_prepends_legacy_index_banner() {
         "status": "ok",
         "project": "my-project",
         "project_root": "/home/user/my-project",
-        "read_only": false,
         "memories": [],
         "index": {"status": "indexed"},
         "legacy_semantic_index": {
@@ -2373,7 +2367,7 @@ fn format_activate_project_prepends_legacy_index_banner() {
         compact.starts_with("⚠ LEGACY INDEX: run `codescout migrate-memories`"),
         "expected legacy-index banner prepended, got:\n{compact}"
     );
-    assert!(compact.contains("activated · my-project (rw)"));
+    assert!(compact.contains("activated · my-project"));
 }
 
 #[test]
@@ -2382,7 +2376,6 @@ fn format_activate_project_no_legacy_banner_when_absent() {
         "status": "ok",
         "project": "my-project",
         "project_root": "/home/user/my-project",
-        "read_only": false,
         "memories": [],
         "index": {"status": "indexed"},
         "hint": "CWD: /home/user/my-project"
@@ -2397,7 +2390,6 @@ fn format_activate_project_puts_the_legacy_banner_above_the_summary() {
         "status": "ok",
         "project": "my-project",
         "project_root": "/home/user/my-project",
-        "read_only": false,
         "memories": [],
         "index": {"status": "indexed"},
         "legacy_semantic_index": { "path": "/x/y", "hint": "..." },
@@ -2411,24 +2403,22 @@ fn format_activate_project_puts_the_legacy_banner_above_the_summary() {
 }
 
 #[test]
-fn format_activate_project_ro_with_workspace() {
+fn format_activate_project_with_workspace() {
     let result = json!({
         "status": "ok",
         "project": "sub-lib",
         "project_root": "/home/user/mono/sub-lib",
-        "read_only": true,
         "memories": [],
         "index": {"status": "indexed"},
         "workspace": [
             {"id": "main", "root": ".", "languages": ["rust"]},
             {"id": "sub-lib", "root": "libs/sub-lib", "languages": ["rust"]},
         ],
-        "hint": "Browsing sub-lib (read-only)."
     });
     let compact = format_activate_project(&result);
     assert_eq!(
         compact,
-        "activated · sub-lib (ro) · 0 memories · index: indexed · 2 workspace projects"
+        "activated · sub-lib · 0 memories · index: indexed · 2 workspace projects"
     );
 }
 
@@ -2438,14 +2428,13 @@ fn format_activate_project_with_auto_libs() {
         "status": "ok",
         "project": "web",
         "project_root": "/home/user/web",
-        "read_only": false,
         "memories": ["arch"],
         "index": {"status": "not_indexed"},
         "auto_registered_libs": {"count": 12, "without_source": 3},
         "hint": "CWD: ..."
     });
     let compact = format_activate_project(&result);
-    assert_eq!(compact, "activated · web (rw) · 1 memories · index: not_indexed · auto-registered 12 libs (3 without source)");
+    assert_eq!(compact, "activated · web · 1 memories · index: not_indexed · auto-registered 12 libs (3 without source)");
 }
 
 #[test]
@@ -2454,7 +2443,6 @@ fn format_activate_project_auto_libs_all_with_source() {
         "status": "ok",
         "project": "app",
         "project_root": "/home/user/app",
-        "read_only": false,
         "memories": [],
         "index": {"status": "indexed"},
         "auto_registered_libs": {"count": 5, "without_source": 0},
@@ -2463,7 +2451,7 @@ fn format_activate_project_auto_libs_all_with_source() {
     let compact = format_activate_project(&result);
     assert_eq!(
         compact,
-        "activated · app (rw) · 0 memories · index: indexed · auto-registered 5 libs"
+        "activated · app · 0 memories · index: indexed · auto-registered 5 libs"
     );
 }
 
@@ -2491,10 +2479,7 @@ async fn activate_project_rw_includes_security_fields() {
         workspace_override: None,
     };
     let result = ActivateProject
-        .call(
-            json!({"path": dir.path().to_str().unwrap(), "read_only": false}),
-            &ctx,
-        )
+        .call(json!({"path": dir.path().to_str().unwrap()}), &ctx)
         .await
         .unwrap();
     assert_eq!(result["status"], "ok");
@@ -2527,10 +2512,7 @@ async fn activate_project_rw_default_omits_security_profile() {
         workspace_override: None,
     };
     let result = ActivateProject
-        .call(
-            json!({"path": dir.path().to_str().unwrap(), "read_only": false}),
-            &ctx,
-        )
+        .call(json!({"path": dir.path().to_str().unwrap()}), &ctx)
         .await
         .unwrap();
     assert_eq!(result["status"], "ok");
@@ -2541,44 +2523,6 @@ async fn activate_project_rw_default_omits_security_profile() {
     assert!(
         result["shell_enabled"].is_null(),
         "shell_enabled is no longer reported"
-    );
-}
-
-#[tokio::test]
-async fn activate_project_ro_excludes_security_fields() {
-    let home = tempdir().unwrap();
-    let other = tempdir().unwrap();
-    std::fs::create_dir_all(home.path().join(".codescout")).unwrap();
-    std::fs::create_dir_all(other.path().join(".codescout")).unwrap();
-    // Start with a home project (always RW)
-    let ctx = ToolContext {
-        agent: Agent::new(Some(home.path().to_path_buf())).await.unwrap(),
-        lsp: lsp(),
-        output_buffer: std::sync::Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
-        progress: None,
-        peer: None,
-        section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
-            crate::tools::section_coverage::SectionCoverage::new(),
-        )),
-        guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
-        workspace_override: None,
-    };
-    // Now activate another project as RO
-    let result = ActivateProject
-        .call(
-            json!({"path": other.path().to_str().unwrap(), "read_only": true}),
-            &ctx,
-        )
-        .await
-        .unwrap();
-    assert_eq!(result["status"], "ok");
-    assert!(
-        result["security_profile"].is_null(),
-        "RO should not include security_profile"
-    );
-    assert!(
-        result["shell_enabled"].is_null(),
-        "RO should not include shell_enabled"
     );
 }
 
@@ -2714,7 +2658,6 @@ async fn activate_project_focus_switch_returns_full_response() {
     assert!(result["languages"].is_array(), "should have languages");
     assert!(result["memories"].is_array(), "should have memories");
     assert!(result["index"].is_object(), "should have index");
-    assert!(!result["read_only"].is_null(), "should have read_only");
 }
 
 #[tokio::test]
@@ -2771,7 +2714,6 @@ fn activate_project_auto_libs_is_summary_not_array() {
         "status": "ok",
         "project": "test",
         "project_root": "/tmp/test",
-        "read_only": false,
         "memories": [],
         "index": {"status": "not_indexed"},
         "auto_registered_libs": {"count": 5, "without_source": 2},
@@ -2829,7 +2771,6 @@ async fn workspace_action_activate_dispatches_to_activate_project() {
             json!({
                 "action": "activate",
                 "path": dir.path().to_str().unwrap(),
-                "read_only": false,
             }),
             &ctx,
         )
@@ -3130,7 +3071,6 @@ fn format_activate_project_no_warning_when_current() {
         "status": "ok",
         "project": "my-project",
         "project_root": "/home/user/my-project",
-        "read_only": false,
         "memories": ["arch"],
         "index": {"status": "not_indexed"},
         "hint": "CWD: /home/user/my-project"
@@ -3142,7 +3082,7 @@ fn format_activate_project_no_warning_when_current() {
     );
     assert_eq!(
         compact,
-        "activated · my-project (rw) · 1 memories · index: not_indexed"
+        "activated · my-project · 1 memories · index: not_indexed"
     );
 }
 
@@ -3388,9 +3328,7 @@ languages = ["typescript"]
 /// (`020ea69a`) does not reach here, and why this needed a dispatch change.
 ///
 /// The costs this fix was deferred on were re-measured before it landed, and one was
-/// wrong: `read_only` does NOT move — `Agent::activate` and
-/// `activate_within_workspace` derive it with the same `explicit > home > read-only`
-/// match. Nor does the "a path is how you browse a foreign repo" argument apply: a
+/// wrong: the "a path is how you browse a foreign repo" argument does not apply: a
 /// foreign repo is by definition not a member of the loaded workspace and cannot
 /// match this branch. What does move is residency and the response shape, both
 /// pinned by the assertions below.
@@ -3474,8 +3412,8 @@ languages = ["typescript"]
 ///
 /// Without this, a dispatch that routed EVERY path into `activate_within_workspace`
 /// would satisfy the sibling test while destroying the excursion semantics the
-/// read-only hint assumes — "Browsing X (read-only) … remember to activate the parent
-/// when done" reads as a trip out, not a focus switch. It is also the assertion behind
+/// switch-away hint assumes — "remember to activate the parent when done" reads as a
+/// trip out, not a focus switch. It is also the assertion behind
 /// the claim that this fix leaves foreign-repo browsing untouched.
 #[tokio::test]
 async fn activating_a_non_member_path_still_builds_a_standalone_workspace() {
@@ -4036,21 +3974,41 @@ fn repo_named_my_repo() -> (tempfile::TempDir, std::path::PathBuf) {
     (dir, root)
 }
 
-/// Activate `root` read-write or read-only and return the response JSON.
-async fn activate_json(root: &std::path::Path, read_only: bool) -> Value {
+/// Activate `root` and return the response JSON.
+async fn activate_json(root: &std::path::Path) -> Value {
     ActivateProject
-        .call(
-            json!({ "path": root.to_str().unwrap(), "read_only": read_only }),
-            &note_ctx().await,
-        )
+        .call(json!({ "path": root.to_str().unwrap() }), &note_ctx().await)
         .await
         .unwrap()
+}
+
+/// An agent that still sends `read_only` (an old prompt, a habit) is not refused, and the project
+/// it activates is writable: the schema no longer lists the argument, but a call that carries it
+/// must not fail on it.
+#[tokio::test]
+async fn a_leftover_read_only_argument_is_accepted_and_changes_nothing() {
+    let (_dir, root) = repo_named_my_repo();
+    let ctx = note_ctx().await;
+    let result = ActivateProject
+        .call(
+            json!({ "path": root.to_str().unwrap(), "read_only": true }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert_eq!(result["status"], "ok", "{result}");
+    assert!(result.get("read_only").is_none(), "{result}");
+    let config = ctx.agent.security_config_for_write(None).await;
+    assert!(
+        config.file_write_enabled && config.write_block.is_none(),
+        "the activated project must be writable whatever `read_only` was sent"
+    );
 }
 
 #[tokio::test]
 async fn activation_notes_an_unconfirmed_repo_name() {
     let (_dir, root) = repo_named_my_repo();
-    let result = activate_json(&root, false).await;
+    let result = activate_json(&root).await;
     let note = &result["repo_name_unconfirmed"];
     assert!(note.is_object(), "no repo_name_unconfirmed; got: {result}");
     assert_eq!(note["suggested"], "my-repo", "{result}");
@@ -4085,7 +4043,7 @@ async fn activation_omits_the_note_when_a_name_exists() {
         &crate::librarian::identity::repo_name::RepoName::parse("codescout").unwrap(),
     )
     .unwrap();
-    let result = activate_json(&root, false).await;
+    let result = activate_json(&root).await;
     assert!(
         result.get("repo_name_unconfirmed").is_none(),
         "a confirmed name needs no note; got: {result}"
@@ -4097,7 +4055,7 @@ async fn activation_omits_the_note_when_a_name_exists() {
 async fn activation_omits_the_note_after_a_decline() {
     // Control: the same shape of project without the marker is noted.
     let (_dir_a, undeclined) = repo_named_my_repo();
-    let control = activate_json(&undeclined, false).await;
+    let control = activate_json(&undeclined).await;
     assert!(
         control["repo_name_unconfirmed"].is_object(),
         "control must be noted: {control}"
@@ -4109,7 +4067,7 @@ async fn activation_omits_the_note_after_a_decline() {
         "[project]\nname = \"t\"\nrepo_name_declined = true\n",
     )
     .unwrap();
-    let result = activate_json(&declined, false).await;
+    let result = activate_json(&declined).await;
     assert!(
         result.get("repo_name_unconfirmed").is_none(),
         "a declined dialog is not nagged about again; got: {result}"
@@ -4120,7 +4078,7 @@ async fn activation_omits_the_note_after_a_decline() {
 #[tokio::test]
 async fn the_compact_form_carries_the_note() {
     let (_dir, root) = repo_named_my_repo();
-    let result = activate_json(&root, false).await;
+    let result = activate_json(&root).await;
     let compact = format_activate_project(&result);
     let banner: Vec<&str> = compact
         .lines()
@@ -4135,13 +4093,13 @@ async fn the_compact_form_carries_the_note() {
         banner[0]
     );
     assert!(
-        compact.contains("activated · my-repo (rw)"),
+        compact.contains("activated · my-repo"),
         "the summary line stays: {compact}"
     );
 
     // Without the block there is no banner.
     let plain = format_activate_project(&json!({
-        "project": "p", "read_only": false, "memories": [], "index": {"status": "indexed"}
+        "project": "p", "memories": [], "index": {"status": "indexed"}
     }));
     assert!(!plain.contains("repo_name"), "{plain}");
     assert!(!plain.contains("REPO NAME"), "{plain}");
@@ -4155,7 +4113,7 @@ async fn a_malformed_repo_toml_is_reported_not_treated_as_unconfirmed() {
     ] {
         let (_dir, root) = repo_named_my_repo();
         std::fs::write(root.join(".codescout/repo.toml"), text).unwrap();
-        let result = activate_json(&root, false).await;
+        let result = activate_json(&root).await;
         assert!(
             result.get("repo_name_unconfirmed").is_none(),
             "{label}: an unreadable name must not read as unconfirmed, nor suggest a write: {result}"
