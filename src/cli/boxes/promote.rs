@@ -1716,6 +1716,8 @@ mod tests {
 
     const SRC: &str = "docs/boxes/s/s/2026-11-05-cache-policy.md";
     const SRC_KEY: &str = "2026-11-05-cache-policy";
+    /// The entry of the box `n`: keys are repository-wide, and the fake door finds a file by key.
+    const N_KEY: &str = "2026-11-05-cache-policy-n";
 
     fn readme(r: &Repo, key: &str, kinds: &str, statuses: &str) {
         r.write(
@@ -1750,7 +1752,7 @@ mod tests {
         readme(&r, "m", "a, b", "open: open, done: terminal");
         readme(&r, "n", "finding", "open: open, done: terminal");
         entry(&r, "s", SRC_KEY, "Cache policy", "open");
-        entry(&r, "n", SRC_KEY, "Cache policy", "open");
+        entry(&r, "n", N_KEY, "Cache policy", "open");
         r
     }
 
@@ -2058,15 +2060,12 @@ mod tests {
     #[tokio::test]
     async fn promote_refuses_when_the_source_readme_does_not_declare_promoted_terminal() {
         let r = boxes();
-        let before = text_of(&r, "docs/boxes/n/n/2026-11-05-cache-policy.md");
+        let before = text_of(&r, &format!("docs/boxes/n/n/{N_KEY}.md"));
         let door = PromoteDoor::new(&r);
         let out = run(&door, "n", &["cache", "--to", "t"], "", false).await;
         assert_eq!(out.code, 2, "{out:?}");
         assert!(out.stdout.contains("promoted: terminal"), "{out:?}");
-        assert_eq!(
-            text_of(&r, "docs/boxes/n/n/2026-11-05-cache-policy.md"),
-            before
-        );
+        assert_eq!(text_of(&r, &format!("docs/boxes/n/n/{N_KEY}.md")), before);
         assert_eq!(files_of(&r, "t"), ["readme.md"], "no target was written");
         assert_eq!(door.actions(), Vec::<String>::new());
     }
