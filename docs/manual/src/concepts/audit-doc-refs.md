@@ -30,24 +30,31 @@ Only inside code-spans (`` `…` ``), fenced blocks (` ``` `), and link targets
 
 ## Verdicts
 
-| verdict | meaning | default severity |
+| Verdict | Meaning | Default severity |
 |---|---|---|
-| `resolved` | reference matches current code/filesystem | n/a |
-| `missing` | file path does not exist | high |
-| `symbol_missing` | LSP returned no match for symbol | high |
-| `file_missing` | file_symbol's path component is gone | high |
-| `line_oob` | cited line past EOF | med |
-| `anchor_missing` | `#section` link target does not exist in target md | med |
-| `unknown` | parser identified candidate but resolution ambiguous | low |
-| `external` | http/https link, informational | n/a |
+| `resolved` | Reference matches the cited path or symbol | low |
+| `resolved_basename` | A basename identifies a single matching file | low |
+| `missing` | File path does not exist | high |
+| `file_missing` | Path component of a symbol reference is missing | high |
+| `symbol_missing` | The language server answered and the cited symbol is absent | med |
+| `line_oob` | Cited line is past the end of the file | med |
+| `anchor_missing` | Cited heading is missing from the target document | med |
+| `ambiguous_basename` | More than one file matches the basename | med |
+| `unknown` | The audit could not resolve the reference conclusively | low |
+| `legacy_id` | A document citation uses a legacy artifact ID | low |
+| `external` | HTTP or HTTPS link | low |
+
+`--fail-on high` gates missing-file findings that stay at `high` after severity adjustments.
+Use `--fail-on med` to gate on `symbol_missing` findings at their default severity.
 
 ## Severity drops
 
 | Location | Drop | Why |
 |---|---|---|
-| `docs/archive/**` or `*.archive.md` | one level | archive is meant to rot |
-| Memory files | two levels | memory is temporally pinned by design |
-| `docs/issues/**` | one level | issue trackers document historical state |
+| An `archive` path segment or a filename ending in `.archive.md` | one level | Archives describe past states |
+| Memory files | two levels | Memories record what was known at the time |
+| `docs/issues/` in the path | one level | Issue trackers document historical state |
+| Dated records such as `docs/reviews/**` and `docs/review-*.md` | one level | The record describes the tree at the time of writing |
 
 Memory globs:
 - `.buddy/memory/**`
@@ -55,7 +62,7 @@ Memory globs:
 - `**/buddy/memory/**`
 - `**/projects/**/memory/**`
 
-Override via `severity_overrides.memory_globs`.
+Use each finding's `severity_reason` to see which adjustment applied.
 
 ## Suppression
 
@@ -64,13 +71,11 @@ writes it): `--fail-on` then trips only on a finding the file does not hold.
 
 ## v1 limitations
 
-- **LSP not yet plumbed through the librarian's ToolContext.** As a result,
-  `file_symbol` and `module_path` candidates resolve as `unknown` with
-  `scan_meta.degraded: true`. This is the v1 fallback — real LSP integration
-  is a Phase 2 candidate.
-- **Classifier overfires on absolute Unix paths** like `/mcp`, `/proc/...`,
-  `/tmp/...` when they appear inside code spans. These show up as `missing`
-  findings; suppress with `wontfix` if surfacing them is more noise than signal.
+- **Incomplete language-server coverage.** A symbol check can return `unknown` when the
+  server is unavailable, exceeds the time budget, or its index is behind the source.
+  Check `scan_meta.degraded_causes` for the reason.
+- **Absolute Unix paths in code spans.** Paths such as `/mcp`, `/proc/...`, and `/tmp/...`
+  can produce `missing` findings. Use a baseline for accepted findings.
 - **50 findings inline.** When findings span several files, use `overflow.by_file` to choose
   files and `paths` to narrow the next audit. When all findings come from one file, the
   response points to the source document for inspection.

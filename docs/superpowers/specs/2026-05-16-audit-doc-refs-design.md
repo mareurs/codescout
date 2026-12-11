@@ -1,6 +1,6 @@
 ---
 anchors:
-- src/librarian/tools/audit_doc_refs/severity.rs#default_severity sha256:41350a2bd10d7ee00e53e188518788080943c460d594c6c5703fadeebb2c7a9a
+- src/librarian/tools/audit_doc_refs/severity.rs#default_severity sha256:4807b552af5501c51271f4554eecc30c6034ab68447f271ae00576c7cb815eda
 - src/librarian/tools/audit_doc_refs/mod.rs#DEFAULT_AUDIT_GLOBS sha256:bb7588f4f4d27556a97f0810c7eaa0df9bd0a221bb5a315a5031de0852d091e7
 - src/librarian/tools/audit_doc_refs/severity.rs#DEFAULT_MEMORY_GLOBS sha256:d584cdff8eb097f7f09e8b1a0fb6f1f91e009c7cd14d3e55bb10e7d4190f2b87
 ---
@@ -321,6 +321,10 @@ severity `low`; never block a build on `unknown`.
 ## Severity policy
 
 ### Default map
+
+> The current audit assigns `med` to `symbol_missing`, so a missing symbol reported by
+> the language server stays below the `--fail-on high` threshold. The table records the
+> original design. [Current verdicts and severities](../../manual/src/concepts/audit-doc-refs.md#verdicts).
 
 | Verdict | Default severity | severity_reason |
 |---|---|---|
