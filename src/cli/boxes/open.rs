@@ -23,6 +23,7 @@ use super::read::{clipped_to, rows, UNREAD_PATH_CLIP};
 use super::readme;
 use super::root::{candidates, Candidate, ROOT_LEDGER};
 use super::scratch::{self, ScratchAction, ScratchLine};
+use super::script_index;
 use crate::cli::hot_view::{self, HotViewArgs, Outcome};
 use crate::librarian::identity::key::{is_folder_index, Key};
 use crate::librarian::identity::repo_name;
@@ -282,6 +283,7 @@ pub fn open_box(
     let schema = loaded.schema();
     let list = own_verbs(root, &loaded.address);
     let shadowed = shadowed(root, &loaded.address);
+    let index = script_index::summary(root, &loaded.address);
     // A box of one collection opens on this view, so the verbs of the whole box are listed here.
     let one_collection = collection_addresses(root)
         .iter()
@@ -348,6 +350,9 @@ pub fn open_box(
         if one_collection {
             value["box_verbs"] = json!(box_list.iter().map(verb_json).collect::<Vec<_>>());
             value["shadowed_box_scripts"] = json!(box_shadowed);
+        }
+        if let Some((path, count)) = &index {
+            value["scripts_index"] = json!({"path": path, "count": count});
         }
         if let Some((in_force, suspect)) = decisions {
             value["decisions"] = json!({"in_force": in_force, "suspect": suspect});
@@ -461,6 +466,9 @@ pub fn open_box(
         text.push_str(&verb_lines("own verbs", &lines));
         if !shadowed.is_empty() {
             let _ = writeln!(text, "shadowed scripts, never run: {}", shadowed.join(", "));
+        }
+        if let Some((path, count)) = &index {
+            let _ = writeln!(text, "scripts: {count} listed in {path}");
         }
         text.push_str(&box_script_lines(&box_list, &box_shadowed));
         text.push('\n');
@@ -3370,5 +3378,35 @@ mod tests {
             assert_eq!(out.contains("- fix: Fix it.\n"), !shadows, "{out}");
             assert!(out.contains("- note: Note.\n"), "{out}");
         }
+    }
+
+    #[test]
+    fn an_index_is_pointed_to_in_the_open_view() {
+        let d = carded(BUGS);
+        let scripts = d.path().join("docs/boxes/bugs/bugs/scripts");
+        std::fs::create_dir_all(&scripts).unwrap();
+        std::fs::write(
+            scripts.join("index.md"),
+            "- `a.ts`: a. Run: `node a.ts`.\n- `b.sh`: b. Run: `sh b.sh`.\n",
+        )
+        .unwrap();
+        let out = card_of(&d, false);
+        assert!(
+            out.contains("scripts: 2 listed in docs/boxes/bugs/bugs/scripts/index.md\n"),
+            "{out}"
+        );
+        let v: Value = serde_json::from_str(&card_of(&d, true)).unwrap();
+        assert_eq!(
+            v["scripts_index"],
+            json!({"path": "docs/boxes/bugs/bugs/scripts/index.md", "count": 2})
+        );
+    }
+
+    #[test]
+    fn a_collection_without_an_index_prints_no_scripts_line() {
+        let d = carded(BUGS);
+        let out = card_of(&d, false);
+        assert!(!out.contains("\nscripts: "), "{out}");
+        assert!(card_json(BUGS).get("scripts_index").is_none());
     }
 }
