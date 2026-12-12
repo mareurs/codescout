@@ -176,8 +176,9 @@ of trusting a stale cell.
 
 codescout errors are designed to name the remedy. Examples you will actually meet:
 
-- *"is a librarian-managed artifact — do not read or edit it directly"* → use
-  `doc(action="get", id=…)`; the error includes the id.
+- *"is a librarian-managed artifact (a ledger): read it with `codescout call doc get`, not directly"* → run
+  the `doc get` call the hint prints; the hint also holds the `find` that returns the key.
+  (A refused edit says *"do not read or edit it directly"*: use `append_entry` or `update`.)
 - *"IL3 violation — piped unbounded output"* → run the command bare, query the `@cmd_*` buffer.
 - *"entry_filter set but this artifact is not augmented"* → the tracker's structured rows live
   in a machine-local augmentation your catalog doesn't have — see the cross-machine resume page,

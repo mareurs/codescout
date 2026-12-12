@@ -79,14 +79,21 @@ pub fn guard_not_librarian_managed(
          \x20 Use the matching result's key as <key> below.\n\
          {read_step}{write_steps}"
     );
-    Err(RecoverableError::with_hint(
+    // The sentence leads with what the access may do. A read is allowed through `doc get`, so its
+    // refusal says how and bans nothing; the usage classifier keys on "is a librarian-managed
+    // artifact" (`src/usage/db.rs`), which both sentences keep.
+    let message = if access == Access::Read {
+        format!(
+            "'{path}' is a librarian-managed artifact (a ledger): read it with `codescout call doc get`, \
+             not directly"
+        )
+    } else {
         format!(
             "'{path}' is a librarian-managed artifact (a ledger — it declares an entry_prefix, \
              and its PREFIX-N ids are allocated by the server) — do not read or edit it directly"
-        ),
-        hint,
-    )
-    .into())
+        )
+    };
+    Err(RecoverableError::with_hint(message, hint).into())
 }
 
 /// The id namespaces a file's frontmatter declares via `entry_prefix`, or empty
@@ -251,17 +258,36 @@ mod tests {
         }
     }
 
-    /// Proposition: the ledger refusal covers every access, and its sentence says so.
+    /// Proposition: a declared ledger is refused on every access, and the sentence of each
+    /// access leads with what that access may do: a refused read says how to read, a refused
+    /// write says that a direct edit is not allowed. A read refusal never says "do not read".
     #[test]
     fn a_declared_ledger_is_refused_on_every_access() {
         let text = "---\nkind: tracker\nstatus: active\nentry_prefix: ZZ\nentry_high_water_ZZ: 3\n---\n\n## ZZ-3 — an entry\n";
-        for access in ALL_ACCESS {
-            let (msg, _) = refusal("docs/trackers/probe-ledger.md", text, access);
-            assert!(
-                msg.contains("do not read or edit it directly"),
-                "{access:?}: {msg}"
-            );
-        }
+        let path = "docs/trackers/probe-ledger.md";
+        let (msg, hint) = refusal(path, text, Access::Read);
+        assert!(
+            msg.contains("is a librarian-managed artifact"),
+            "the usage classifier keys on this phrase: {msg}"
+        );
+        assert!(
+            msg.contains("read it with"),
+            "read: leads with the route: {msg}"
+        );
+        assert!(
+            !msg.contains("do not read"),
+            "read: no ban on reading: {msg}"
+        );
+        assert!(
+            hint.contains(r#""action":"get""#),
+            "read: the hint holds the get call: {hint}"
+        );
+        let (msg, _) = refusal(path, text, Access::Write);
+        assert!(msg.contains("is a librarian-managed artifact"), "{msg}");
+        assert!(
+            msg.contains("do not read or edit it directly"),
+            "write: {msg}"
+        );
     }
 
     #[test]
