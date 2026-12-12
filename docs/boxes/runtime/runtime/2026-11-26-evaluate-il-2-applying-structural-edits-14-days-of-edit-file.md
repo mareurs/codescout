@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: blocked
+status: done
 title: 'Evaluate IL-2 applying structural edits: 14 days of edit_file after 8cd438132'
+closed: 2026-12-12
 created: 2026-11-26
 entry_kind: measurement
 log:
 - '2026-11-26 blocked created codescout:056cf764-1d6d-4f1f-96af-91404e71612b'
-revisit_by: 2026-12-12
-status_since: 2026-11-26
+- '2026-12-12 blocked -> done codescout:22d18c64-6c1b-4f9f-89ef-29efcb9a43bd'
+status_since: 2026-12-12
 topics:
 - tool-usage
 - edit_file
@@ -26,3 +27,7 @@ topics:
 - Blind spots: `usage.db` cannot show an edit that parses and lands in the wrong place ([[todo-tool-misbehaviors:BUG-050]]); `input_json` is empty for rows of a server without `--debug`; the scripts group by day, not by binary, so they mix regimes until adoption is near complete.
 
 **Done when:** the figures are written in T-40 (`codescout box codescout/tool-usage-patterns edit <T-40> ...`), T-40 is closed `recorded` with the verdict, and this entry is closed `done` with the figures. If a threshold is crossed, file a decision here that names the review.
+
+## Closed
+
+Evaluated 2026-12-12. Figures and verdict are in codescout/tool-usage-patterns T-40: il2 refusals 581 to 0, adoption 100% (76 shas), would-break-syntax about 0.4% of formerly refused edits (bar 5%), syntax-warning rate 0.52% (bar 1.7%). No threshold crossed. Open item stays in T-40: shell write routes after edit_file rose from 2.7% to 6.3%, cause not investigated.
