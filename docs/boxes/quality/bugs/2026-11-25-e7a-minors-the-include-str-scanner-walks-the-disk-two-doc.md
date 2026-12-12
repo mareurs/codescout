@@ -1,17 +1,19 @@
 ---
 kind: entry
-status: open
+status: mitigated
 title: 'E7a minors: the include_str! scanner walks the disk, two doc comments are stale, the cold scan costs 208 ms'
 anchors:
 - src/librarian/code_refs.rs#collect_include_str_paths sha256:a0da89495d45df86dad79c4653c47a947470357b38c3fbba7dadd1baf8e4ff57
+closed: 2026-12-12
 created: 2026-11-25
 entry_kind: bug
 log:
 - '2026-11-25 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
 - '2026-12-06 open confirmed codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
 - '2026-12-08 edited:severity codescout:7e1e8036-5985-4b9b-8ddd-1812f9cf971c'
+- '2026-12-12 open -> mitigated codescout:d7cca660-9861-4701-9bfc-0c2b4c86c600'
 severity: low
-status_since: 2026-12-06
+status_since: 2026-12-12
 ---
 
 ## Summary
@@ -48,3 +50,7 @@ The packaging test has its separate parser. The cold scan cost in item 3 has not
 ## Reaffirmed
 
 2026-12-06: Item 1 still holds: `code_refs.rs` moved to `src/librarian/code_refs.rs` on branch e8-6 (`79c3eb287`), and `collect_include_str_paths` still walks the disk with `std::fs::read_dir`. The anchor follows the move. Item 3 was not re-measured.
+
+## Closed
+
+Items 1, 2 and 4 fixed: 5938e6296 selects include sources from the Git index (collect_include_str_paths in src/librarian/code_refs.rs is now only the fallback when there is no readable index); E7c-1 removed the stale comments and the trivial-fixture test. Item 3 (cold include_str! scan, about 208 ms, measured 2026-11-25 in the E7a review) was not re-measured; the Fix section allows accepting that cost. The packaging test tests/packaged_includes.rs still keeps its own parser. Re-open if the cold scan is measured and found to matter.
