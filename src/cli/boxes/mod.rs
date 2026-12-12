@@ -1766,7 +1766,8 @@ mod tests {
         let r = Repo::new();
         let mut bad: Vec<String> = Vec::new();
         // (key, verb, rest, help): the argv shapes the parser can hand over.
-        let forms: &[(Option<&str>, Option<&str>, &[&str], bool)] = &[
+        type Form<'a> = (Option<&'a str>, Option<&'a str>, &'a [&'a str], bool);
+        let forms: &[Form] = &[
             (None, None, &[], true),
             (Some("help"), None, &[], false),
             (Some("help"), Some("show"), &[], false),
