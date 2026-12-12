@@ -25,7 +25,7 @@ A template is a folder with a `readme.md` and an optional `scripts/` folder. Put
 
 ## Adding a verb
 
-Write the verb as `<verb>.py` in a `scripts/` folder: `docs/boxes/<box>/<collection>/scripts/` for a collection, `docs/boxes/<box>/scripts/` for a box, `docs/boxes/scripts/` for the root. `scripts/` may hold any file the verbs read; only a `.py` file directly in it is a verb.
+Write the verb as `<verb>.py` in a `scripts/` folder: `docs/boxes/<box>/<collection>/scripts/` for a collection, `docs/boxes/<box>/scripts/` for a box, `docs/boxes/scripts/` for the root. `scripts/` may hold any file the verbs read; only a `.py` file directly in it is a verb. A `.ts` or `.sh` script that the collection keeps is listed in `scripts/index.md`.
 Write its test in the `tests` folder of that `scripts/` folder, named `test_<verb>.py`.
 A verb reads its address from `codescout.box.key()`.
 Do not give a verb the name of a core verb. `codescout box help` lists them.

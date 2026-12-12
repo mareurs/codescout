@@ -271,6 +271,11 @@ mod tests {
         assert!(!INDEX_TEXT.contains("tests/test_"));
     }
 
+    #[test]
+    fn the_index_text_teaches_the_scripts_index() {
+        assert!(INDEX_TEXT.contains("scripts/index.md"));
+    }
+
     /// The root view prints the first paragraph clipped at 600 bytes: the teaching must fit whole.
     #[test]
     fn the_first_paragraph_of_the_index_text_fits_the_root_view_whole() {

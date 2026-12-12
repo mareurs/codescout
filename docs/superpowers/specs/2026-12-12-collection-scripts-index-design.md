@@ -30,8 +30,10 @@ the collection readme names the index. A collection without scripts changes in n
 ## Constraints
 
 - `scripts/` already tolerates non-verb files: only a `.py` directly in it is a verb, and `place()`
-  skips `scripts/` (spec `2026-11-27-self-contained-box-design.md`). `check` is clean today on
-  `fury/measures`, which has `.ts` files there. Nothing may break for such a collection.
+  skips `scripts/` (spec `2026-11-27-self-contained-box-design.md`). Before this change `check` is
+  clean on `fury/measures`, which has `.ts` files there. After it, `check` reports that collection
+  until it has a `scripts/index.md`: the finding "scripts and no index" is part of the design, so a
+  collection that already holds non-verb scripts must add an index.
 - The ADR `2026-11-24-a-box-carries-helper-scripts-that-are-not-verbs-a-readme` (adopted) made a
   helper script a file of its entry, with the entry as the index card, and no separate index file.
   This design must not make a second way to do the same job; the separation rule below settles it.

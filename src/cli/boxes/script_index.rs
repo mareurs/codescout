@@ -228,10 +228,19 @@ mod tests {
             b"- `sub/run.sh`: runs. Run: `sh sub/run.sh`.\n",
         );
         assert!(problems(d.path(), &addr()).is_empty());
+        // A real file one level above scripts/: a `..` name must not reach it.
+        std::fs::write(d.path().join("docs/boxes/l/l/x.sh"), b"x").unwrap();
         put(&d, "index.md", b"- `../x.sh`: outside. Run: `sh x.sh`.\n");
         let p = problems(d.path(), &addr());
         assert_eq!(p.len(), 1, "{p:?}");
         assert!(p[0].contains("../x.sh"), "{p:?}");
+        // An absolute path to a real file must not pass either.
+        let abs = d.path().join(PATH).join("sub/run.sh");
+        let line = format!("- `{}`: absolute. Run: `sh run.sh`.\n", abs.display());
+        put(&d, "index.md", line.as_bytes());
+        let p = problems(d.path(), &addr());
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert!(p[0].contains("which is not in"), "{p:?}");
     }
 
     #[test]
