@@ -2028,6 +2028,22 @@ mod tests {
     }
 
     #[test]
+    fn a_bundle_scripts_index_is_copied_by_box_new_like_any_file_of_scripts() {
+        let (_dir, b) = bundle_with_verb("x");
+        put(
+            &b,
+            "scripts/index.md",
+            "- `run.sh`: runs. Run: `sh run.sh`.\n",
+        );
+        put(&b, "scripts/run.sh", "echo hi\n");
+        let t = read_bundle(&b, "notes", Origin::Repo).unwrap();
+        let r = rels(&t);
+        assert!(r.contains(&"scripts/index.md"), "{r:?}");
+        assert!(r.contains(&"scripts/run.sh"), "{r:?}");
+        assert_eq!(verbs(&t), ["x"], "the index and the .sh are no verbs");
+    }
+
+    #[test]
     fn a_verb_at_the_top_of_a_bundle_is_left_out_with_the_reason() {
         let (_dir, b) = bundle_with_verb("x");
         put(&b, "old.py", "");

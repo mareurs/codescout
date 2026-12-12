@@ -48,7 +48,7 @@ the collection readme names the index. A collection without scripts changes in n
 
 ## Design
 
-**Separation rule** (one sentence in the template readme and in the ADR entry):
+**Separation rule** (one sentence in `.codescout/harness.md` and in the ADR entry):
 a script the whole collection keeps and reruns lives in `scripts/` and in its index; a script made
 for one entry, as its evidence or as a one-off, lives in `files/<entry-key>/` and that entry is its
 card. A `.py` directly in `scripts/` is a verb, whatever the author meant.
@@ -71,7 +71,9 @@ data) are skipped, as are `index.md` and tool caches.
 
 **The open view** prints one line when an index exists, with its path and the number of scripts.
 
-**`box new`** copies an index stub when the template ships a `scripts/` folder.
+**`box new`** adds no stub. A template that ships non-verb scripts ships its own `scripts/index.md`,
+and `box new` copies it like any file of `scripts/` (`list_bundle` takes every file under `scripts/`).
+Built-in templates ship no scripts.
 
 ## Calls I made (the operator may change them)
 
@@ -85,7 +87,6 @@ data) are skipped, as are `index.md` and tool caches.
 ## Left to the builder
 
 - The exact grammar of the readme line that names the index.
-- Whether the index stub text lives in `templates.rs` or in a template file.
 - The wording of the three findings, and the prompt surfaces and `.codescout/harness.md` text that
   the change must update in the same commit (`src/prompts/README.md`).
 - After the build, a notice to the `overseer` session, so that it fills `scripts/index.md` for
