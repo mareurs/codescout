@@ -30,6 +30,7 @@ use super::new::RESERVED_KEYS;
 use super::read::{clipped, clipped_to, flattened, unread_json, UNREAD_PATH_CLIP};
 use super::readme::{self, README_BODY_BUDGET, README_NOTE_AT};
 use super::run_verb::{run_verb_with, NotDone};
+use super::script_index;
 use super::{not_done, Outcome};
 use crate::cli::hot_view::one_line;
 use crate::cli::tee::Sink;
@@ -73,6 +74,9 @@ pub struct Findings {
     /// The own verbs of the collection whose name a verb of the whole box also has: at the box key
     /// the box verb runs, so this one runs only at the address.
     pub hidden_by_box_verb: Vec<String>,
+    /// The drift between `scripts/index.md` and the non-verb scripts of the collection
+    /// ([`script_index::problems`]).
+    pub scripts_index: Vec<String>,
     /// The entry files the check could not read. The rest of the box is still checked; a box with
     /// an unread file is incomplete, so each is a finding. The text report says
     /// `<path>: not read: <reason>`; `--json` gives `{path, reason}`, as `list` does.
@@ -130,6 +134,7 @@ impl Findings {
             && self.shadowed.is_empty()
             && self.box_shadowed.is_empty()
             && self.hidden_by_box_verb.is_empty()
+            && self.scripts_index.is_empty()
             && self.unread.is_empty()
             && self.supersedes_target_live.is_empty()
             && self.suspect.is_empty()
@@ -469,6 +474,7 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
         shadowed: shadowed(root, &loaded.address),
         box_shadowed: box_shadowed(root, &loaded.address.box_key),
         hidden_by_box_verb: hidden_by_box_verb(root, &loaded.address),
+        scripts_index: script_index::problems(root, &loaded.address),
         unread: loaded.unread,
         supersedes_target_live,
         suspect,
@@ -689,6 +695,7 @@ fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
         ("shadowed scripts", &shadowed),
         ("shadowed box scripts", &box_shadowed),
         ("hidden by a box verb", &hidden),
+        ("scripts index", &f.scripts_index),
         ("readme over budget", &over_budget),
         ("reserved key", &reserved),
         ("tag drift", &f.tag_drift),
@@ -805,6 +812,7 @@ pub(super) fn check_with(
                 "shadowed": f.shadowed,
                 "box_shadowed": f.box_shadowed,
                 "hidden_by_box_verb": f.hidden_by_box_verb,
+                "scripts_index": f.scripts_index,
                 "unread": unread_json(&f.unread),
                 "supersedes_target_live": f.supersedes_target_live,
                 "suspect": f.suspect,
@@ -827,6 +835,7 @@ pub(super) fn check_with(
                     "shadowed": f.shadowed,
                     "box_shadowed": f.box_shadowed,
                     "hidden_by_box_verb": f.hidden_by_box_verb,
+                "scripts_index": f.scripts_index,
                     "unread": unread_json(&f.unread),
                     "supersedes_target_live": f.supersedes_target_live,
                     "suspect": f.suspect,
@@ -2381,6 +2390,53 @@ mod tests {
         assert_eq!(o.code, 2);
         assert_eq!(text, "", "nothing printed before the refusal");
         assert!(o.stdout.starts_with("NOT DONE — "), "{o:?}");
+    }
+
+    #[test]
+    fn a_script_without_an_index_line_is_a_finding() {
+        let r = Repo::new();
+        r.write("docs/boxes/l/l/scripts/a.ts", "x");
+        r.write("docs/boxes/l/l/scripts/index.md", "# Index\n");
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(f.scripts_index.len(), 1, "{:?}", f.scripts_index);
+        assert!(!f.is_empty(), "a scripts index finding alone is a finding");
+        let text = render_text(&f, None);
+        assert!(text.contains("scripts index (1):\n"), "{text}");
+        assert!(
+            text.contains("docs/boxes/l/l/scripts/a.ts: no line in"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_collection_without_scripts_has_no_scripts_index_finding() {
+        let r = Repo::new();
+        let f = findings(r.0.path(), "l").unwrap();
+        assert!(f.scripts_index.is_empty());
+        assert!(render_text(&f, None).contains("no findings.\n"));
+    }
+
+    #[test]
+    fn an_index_that_matches_the_folder_is_clean() {
+        let r = Repo::new();
+        r.write("docs/boxes/l/l/scripts/a.ts", "x");
+        r.write(
+            "docs/boxes/l/l/scripts/index.md",
+            "- `a.ts`: does a. Run: `node a.ts`.\n",
+        );
+        let f = findings(r.0.path(), "l").unwrap();
+        assert!(f.scripts_index.is_empty(), "{:?}", f.scripts_index);
+        assert!(render_text(&f, None).contains("no findings.\n"));
+    }
+
+    #[test]
+    fn the_scripts_index_finding_is_in_the_json_report() {
+        let r = Repo::new();
+        r.write("docs/boxes/l/l/scripts/a.ts", "x");
+        r.write("docs/boxes/l/l/scripts/index.md", "# Index\n");
+        let (text, o) = r.check(true);
+        let v: Value = serde_json::from_str(o.stdout.trim()).unwrap();
+        assert_eq!(v["scripts_index"].as_array().unwrap().len(), 1, "{text}{v}");
     }
 
     #[test]
