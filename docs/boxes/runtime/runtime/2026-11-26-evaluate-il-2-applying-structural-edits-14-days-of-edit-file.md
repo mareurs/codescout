@@ -30,4 +30,4 @@ topics:
 
 ## Closed
 
-Evaluated 2026-12-12. Figures and verdict are in codescout/tool-usage-patterns T-40: il2 refusals 581 to 0, adoption 100% (76 shas), would-break-syntax about 0.4% of formerly refused edits (bar 5%), syntax-warning rate 0.52% (bar 1.7%). No threshold crossed. Open item stays in T-40: shell write routes after edit_file rose from 2.7% to 6.3%, cause not investigated.
+Evaluated 2026-12-12. Figures and verdict are in codescout/tool-usage-patterns T-40: il2 refusals 581 to 0, adoption 100% (76 shas), would-break-syntax about 0.4% of formerly refused edits (bar 5%), syntax-warning rate 0.52% (bar 1.7%). No threshold crossed. The first reading of a rise in shell write routes was a rate artefact (absolute count steady, edit_file volume fell); see T-40.
