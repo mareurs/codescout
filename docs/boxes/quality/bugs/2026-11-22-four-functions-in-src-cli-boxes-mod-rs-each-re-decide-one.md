@@ -36,7 +36,7 @@ Peer notice of 2026-11-21 14:02 UTC: "four functions in src/cli/boxes/mod.rs eac
 Not started. Option: parse one `Call` value (key, verb, form, wants-json) once in `evaluate_run` and pass it to the four consumers; the peer also suggested moving `usage_input` and `record_box_run` to `src/cli/boxes/usage.rs`.
 
 ## Tests added
-N/A — not fixed.
+Agreement test `the_deciders_of_one_call_agree_on_help_and_json_for_every_typed_form` (9c2683033, 2026-12-12): 19 typed forms × `--json` in each place; no divergence found. Mutation: dropping the `mv` help arm of `usage_input` alone is caught; changing `asks_for_help` is not (all deciders share it). The refactor to one parsed `Call` is not done.
 
 ## Workarounds
 When a rule of one function changes, search the other three by name and read each.
