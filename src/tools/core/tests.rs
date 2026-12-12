@@ -4364,6 +4364,10 @@ fn teach_line(doc: &str) -> String {
 async fn teach_project() -> (tempfile::TempDir, ToolContext) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
+    // A checkout boundary: `boxes_root_of` walks up from the project root until a directory holds
+    // `docs/boxes` or `.git`. Without this marker a stray `docs/boxes` in a parent of `TMPDIR`
+    // becomes the anchor root, and the spec paths resolve against the wrong directory.
+    std::fs::create_dir_all(root.join(".git")).unwrap();
     let write = |rel: &str, text: &str| {
         let path = root.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
