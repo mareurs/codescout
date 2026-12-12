@@ -98,7 +98,7 @@ pub fn target_name(s: &str) -> Result<&str, String> {
 /// The folder that holds the verbs of the collection `address`, repo-relative:
 /// `docs/boxes/<box>/<collection>/scripts`; `None` is the root box ([`SCRIPTS_DIR`]). The root
 /// ledger's verbs are the root verbs ([`is_root_ledger`]), so it names the root folder too.
-fn scripts_rel(address: Option<&Address>) -> String {
+pub(super) fn scripts_rel(address: Option<&Address>) -> String {
     match address {
         Some(a) if !is_root_ledger(a) => format!("{}/{SCRIPTS_FOLDER}", a.dir()),
         _ => SCRIPTS_DIR.to_string(),

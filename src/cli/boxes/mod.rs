@@ -90,6 +90,7 @@ pub mod roles;
 pub mod root;
 pub mod run_verb;
 mod scratch;
+mod script_index;
 mod skeleton;
 pub mod templates;
 pub mod timeline;
