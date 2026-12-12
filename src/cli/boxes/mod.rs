@@ -1756,6 +1756,90 @@ mod tests {
         );
     }
 
+    /// The deciders of one call ([`asks_for_help`], [`new_asks_for_help`], [`wants_json`],
+    /// [`usage_input`], and the help rules of `mv`, `migrate` and the root views) each classify
+    /// the same `BoxArgs`. For every form a user can type for help, with `--json` in each place it
+    /// can stand, the call must print help exactly when its usage row says `help`, print JSON
+    /// exactly when it was asked for JSON, and never record the `--json` in the row.
+    #[test]
+    fn the_deciders_of_one_call_agree_on_help_and_json_for_every_typed_form() {
+        let r = Repo::new();
+        let mut bad: Vec<String> = Vec::new();
+        // (key, verb, rest, help): the argv shapes the parser can hand over.
+        let forms: &[(Option<&str>, Option<&str>, &[&str], bool)] = &[
+            (None, None, &[], true),
+            (Some("help"), None, &[], false),
+            (Some("help"), Some("show"), &[], false),
+            (Some("quality"), None, &[], true),
+            (Some("quality"), Some("show"), &[], true),
+            (Some("quality"), Some("show"), &["x", "--help"], false),
+            (Some("quality"), Some("show"), &["x", "-h"], false),
+            (Some("quality"), Some("help"), &["show"], false),
+            (Some("new"), None, &[], true),
+            (Some("new"), Some("--help"), &[], false),
+            (Some("new"), Some("worklog"), &["-h"], false),
+            (Some("mv"), None, &[], true),
+            (Some("mv"), Some("--help"), &[], false),
+            (Some("migrate"), Some("-h"), &[], false),
+            (Some("migrate"), None, &[], true),
+            (Some("decisions"), None, &[], true),
+            (Some("decisions"), Some("--help"), &[], false),
+            (Some("timeline"), Some("-h"), &[], false),
+            (Some("timeline"), None, &["--help"], false),
+        ];
+        for &(key, verb, rest, help) in forms {
+            for json_at in [None, Some(0usize), Some(usize::MAX)] {
+                let mut rest: Vec<&str> = rest.to_vec();
+                let mut json = false;
+                match json_at {
+                    None => {}
+                    Some(0) => json = true,
+                    // Without a verb the parser has no argument list to leave a `--json` in.
+                    Some(_) if verb.is_none() => continue,
+                    Some(_) => rest.push("--json"),
+                }
+                let args = BoxArgs {
+                    key: key.map(str::to_string),
+                    verb: verb.map(str::to_string),
+                    args: rest.iter().map(|s| s.to_string()).collect(),
+                    project: Some(r.path().to_path_buf()),
+                    json,
+                    help,
+                    root_form: false,
+                };
+                let label = format!("{key:?} {verb:?} {rest:?} help={help} json={json}");
+                let out = evaluate(&args, r.path(), today(), Err("no binary in a unit test"));
+                let row = usage_input(&args).unwrap_or_else(|| panic!("a row for {label}"));
+                let row_args = row["args"].as_array().unwrap();
+                let head: String = out.stdout.chars().take(60).collect();
+                if row_args.iter().any(|a| a == "--json") {
+                    bad.push(format!("the row records a --json: {label}: {row}"));
+                }
+                let json_out = serde_json::from_str::<Value>(&out.stdout).is_ok();
+                let asked_json = json || rest.contains(&"--json");
+                if json_out != asked_json {
+                    bad.push(format!(
+                        "JSON output {json_out} vs asked {asked_json}: {label}: {head:?}"
+                    ));
+                }
+                let printed_help = if json_out {
+                    parse(&out).get("help").is_some()
+                } else {
+                    // `box --help` alone is the parser's own help.
+                    ["codescout box", "Usage: box", "box core:"]
+                        .iter()
+                        .any(|p| out.stdout.starts_with(p))
+                };
+                if printed_help != (row["verb"] == "help") {
+                    bad.push(format!(
+                        "help printed {printed_help} vs row {row}: {label}: {head:?}"
+                    ));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "the deciders disagree:\n{}", bad.join("\n"));
+    }
+
     #[test]
     fn a_very_long_argument_is_cut_in_the_input_of_a_row() {
         let long = "x".repeat(5000);
