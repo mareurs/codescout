@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: Text another writer wrote reaches the agent inside a fence whose name is new in each answer
+closed: 2026-12-13
 created: 2026-12-13
 entry_kind: idea
 log:
 - '2026-12-13 open created codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
+- '2026-12-13 open -> promoted codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
 source: operator, 2026-12-13, from context-engineering/claude-patterns
 status_since: 2026-12-13
 when: next
@@ -42,3 +44,7 @@ Checked 2026-12-13 at `experiments` `b0afdaa2a`:
 ## What would show it wrong
 
 The A-5 eval with the fence shows no change in directive adoption or in fact use. Or the fence makes agents discard true facts from fenced text, the blanket-distrust failure of A-11.
+
+## Closed
+
+**Promoted to:** docs/trackers/capability-proposals.md, CAP-16

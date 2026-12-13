@@ -30,6 +30,7 @@ statuses:
   adopted: terminal
   dropped: terminal
   superseded: terminal
+  promoted: terminal
 ---
 
 # Horizon
@@ -51,7 +52,7 @@ The direction of the box and ledger system: ideas not started, the experiments t
 ## Fields and statuses
 
 - `when` (`now`, `next`, `later`) is an order of attention, not a date. `source` is where the entry came from. Both go inside `fields` of the `add` JSON.
-- `parked` needs a `revisit_by` date and returns to the hot view then. `adopted` names the spec, plan or rule it became.
+- `parked` needs a `revisit_by` date and returns to the hot view then. `adopted` names the spec, plan or rule it became. `promoted` (`codescout box knowledge/horizon promote <entry> --to-file docs/trackers/capability-proposals.md`) is an idea outside the scope below that moved to its CAP-N.
 
 ## Rules
 

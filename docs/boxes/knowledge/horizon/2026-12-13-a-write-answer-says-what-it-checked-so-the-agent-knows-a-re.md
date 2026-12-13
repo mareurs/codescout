@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: A write answer says what it checked, so the agent knows a re-read adds nothing
+closed: 2026-12-13
 created: 2026-12-13
 entry_kind: idea
 log:
 - '2026-12-13 open created codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
+- '2026-12-13 open -> promoted codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
 source: operator, 2026-12-13, from context-engineering/claude-patterns
 status_since: 2026-12-13
 when: next
@@ -39,3 +41,7 @@ Checked 2026-12-13 at `experiments`:
 ## What would show it wrong
 
 Agents re-read as often with the field as without it. Or a later read differs from a write whose field said checked.
+
+## Closed
+
+**Promoted to:** docs/trackers/capability-proposals.md, CAP-18

@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: A write takes its content from a file or a buffer, so bytes on disk never pass through the model
+closed: 2026-12-13
 created: 2026-12-13
 entry_kind: idea
 log:
 - '2026-12-13 open created codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
+- '2026-12-13 open -> promoted codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
 source: operator, 2026-12-13, from context-engineering/claude-patterns
 status_since: 2026-12-13
 when: later
@@ -39,3 +41,7 @@ Checked 2026-12-13 at `experiments`:
 ## What would show it wrong
 
 The usage count shows few such creates, or agents keep retyping the content when the source form exists.
+
+## Closed
+
+**Promoted to:** docs/trackers/capability-proposals.md, CAP-20

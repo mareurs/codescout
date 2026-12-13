@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: The person's yes for an action is asked by the tool through MCP elicitation, not given by the model
+closed: 2026-12-13
 created: 2026-12-13
 entry_kind: idea
 log:
 - '2026-12-13 open created codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
+- '2026-12-13 open -> promoted codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
 source: operator, 2026-12-13, from context-engineering/claude-patterns
 status_since: 2026-12-13
 when: later
@@ -40,3 +42,7 @@ Checked 2026-12-13 at `experiments`:
 ## What would show it wrong
 
 Persons approve every prompt without reading it, or most clients lack elicitation.
+
+## Closed
+
+**Promoted to:** docs/trackers/capability-proposals.md, CAP-21

@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: promoted
 title: A costly codescout tool states its cost next to its benefit, from measured numbers
+closed: 2026-12-13
 created: 2026-12-13
 entry_kind: idea
 log:
 - '2026-12-13 open created codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
+- '2026-12-13 open -> promoted codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
 source: operator, 2026-12-13, from context-engineering/claude-patterns
 status_since: 2026-12-13
 when: next
@@ -83,3 +85,7 @@ Read: the time cost sits in `librarian reindex` (14 rows), `references` and a `s
 ## What would show it wrong
 
 Agents avoid a costly call where it was the right one, or the stated cost drifts from the measurement.
+
+## Closed
+
+**Promoted to:** docs/trackers/capability-proposals.md, CAP-19

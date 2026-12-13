@@ -11,7 +11,7 @@ tags:
 - reflective
 - backlog
 topic: capability-proposals
-entry_high_water_CAP: 15
+entry_high_water_CAP: 21
 entry_prefix: CAP
 expects_augmentation: docs/augmentations/docs-trackers-capability-proposals.yaml
 ---
@@ -57,8 +57,14 @@ the reason kept. It is not a wishlist: an entry with no substrate check is not r
 | CAP-13 | 2026-10-04 | proposed | small (one call site) + 1 policy decision | Route LSP requests to the declared sub-project that owns the file — a root-level `.idea/` made Kotlin `references()` silently definition-only |
 | CAP-14 | 2026-11-19 | step 1 merged 2026-11-20, step 2 open | — | Memory topics: add, edit and delete one section without resending the topic, and a smaller `memory` surface |
 | CAP-15 | 2026-11-20 | proposed | small (decision) or small–medium (default to main) | The worktree write block refuses 166 writes in 14 days: default to the main checkout, cut the worktrees, or keep it |
+| CAP-16 | 2026-12-13 | proposed | — | Text another writer wrote reaches the agent inside a fence whose name is new in each answer |
+| CAP-17 | 2026-12-13 | proposed | — | Optimistic concurrency for codescout writes: reads return a version, writes may name it, a stale write is refused |
+| CAP-18 | 2026-12-13 | proposed | — | A write answer says what it checked, so the agent knows a re-read adds nothing |
+| CAP-19 | 2026-12-13 | proposed | — | A costly codescout tool states its cost next to its benefit, from measured numbers |
+| CAP-20 | 2026-12-13 | proposed | — | A write takes its content from a file or a buffer, so bytes on disk never pass through the model |
+| CAP-21 | 2026-12-13 | proposed | — | The person's yes for an action is asked by the tool through MCP elicitation, not given by the model |
 
-**Open: 12 of 15** — all but CAP-5, CAP-7 and CAP-12. CAP-15 was added 2026-11-20, CAP-14 2026-11-19 and CAP-13 2026-10-04, all three as open; the other twelve are as derived 2026-09-02 by reading each entry's
+**Open: 18 of 21** — all but CAP-5, CAP-7 and CAP-12. CAP-16 to CAP-21 were added 2026-12-13, moved from `knowledge/horizon`; CAP-15 was added 2026-11-20, CAP-14 2026-11-19 and CAP-13 2026-10-04, all three as open; the other twelve are as derived 2026-09-02 by reading each entry's
 own `**Status:**` line, not by counting rows above; the two counts agree, which is the check.
 ## CAP-1 — Session artifact-touch ledger
 
@@ -1529,6 +1535,165 @@ The worktree-aware box route is a feature gap, not a bug of the branch. The bran
 
 **Rests on:** `docs/issues/archive/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md`; related to CAP-11 (a doctor check that reconciles memory files with memory points).
 
+## CAP-16 — Text another writer wrote reaches the agent inside a fence whose name is new in each answer
+
+**Valid:** dated 2026-12-13
+
+**Status:** proposed, 2026-12-13. Moved from the horizon idea [[2026-12-13-text-another-writer-wrote-reaches-the-agent-inside-a-fence]] on the operator's call of 2026-12-13: an idea about codescout tools belongs here, and `knowledge/horizon` keeps the box and ledger system.
+
+**Ask.** A tool answer that holds text another session or person wrote carries it inside a fence whose name is new in each answer and is given in the answer's notice. The writer of the text cannot know that name, so the text cannot close the fence or forge a trusted block. claude-artifacts does this with `<untrusted-document-...>` and an authorship notice; the harness does it for pasted text with a random id.
+
+**Substrate check.** Read 2026-12-13 at `b0afdaa2a`; the cited lines re-read at `07fdac3c4`.
+
+- A data-versus-directive rule shipped as the guide topic `untrusted-content` (`893d9b0d5`, 2026-07-03; eval A-5 passed). It was pull-only, with no trigger, because "the candidate trigger is whichever surface first admits third-party text, which has not been identified" (A-30). It left the guide list in `8e6877a53` (2026-11-25); the test `untrusted_content_is_gone` (`src/tools/guide.rs:240`) keeps it out.
+- The threat-model brief `docs/research/2026-07-03-untrusted-content-rule-threat-model-brief.md`: the operator scoped the channel to reliability, not to closing injection; "the marker was never a boundary"; foreign-authored text (cloned repos, registered libraries) re-raises the severity.
+- On 2026-12-13 `codescout box … show --full` returned a body that another session wrote, with no mark. Responses also inject "box entries anchored at …" blocks.
+- A box entry records who wrote it: its `log` carries the session id of each change.
+- `PeerTool::call` returns the peer session's result as is (`src/tools/peer.rs:87`, `client.call_tool(tool, tool_args)`), with no mark that it is data and not an approval ([[2026-12-13-a-peer-s-answer-is-data-not-an-approval-and-a-denied-action]], marked by the operator on 2026-12-13).
+- Missing: the list of surfaces that return text of another writer (box entries, memories, markdown `read_file`, registered libraries, the peer tool), which A-30 asked for and which was never made; a fence on those answers with a name the text cannot predict (a static marker is forgeable, a name made per answer is not); an eval in the shape of A-5.
+
+**Open questions.**
+
+1. Which surfaces get the fence first: the peer tool, box entries, or all of them at once.
+2. The eval: forged-block adoption and blanket distrust, with the fence against without it, in the shape of A-5.
+
+**Costs.** IRON LAW 4, token economy: a notice and two tags on every fenced answer. `src/prompts/README.md` rule 11: an obligation in tool output is read and not acted on; a fence is a structure, not an obligation, but no eval shows yet that a model treats it differently.
+
+**What would show it wrong.** The A-5 eval with the fence shows no change in directive adoption or in fact use. Or the fence makes agents discard true facts from fenced text, the blanket-distrust failure of A-11.
+
+**Rests on:** [[2026-12-13-text-that-someone-else-wrote-comes-back-inside-a-tag-the]] (the Claude pattern, validated by the operator on 2026-12-13), [[2026-11-25-a-30-an-obligation-delivered-inside-tool-output-is]], [[2026-11-25-a-11-the-shipped-untrusted-content-rule-lacks-an]].
+
+## CAP-17 — Optimistic concurrency for codescout writes: reads return a version, writes may name it, a stale write is refused
+
+**Valid:** dated 2026-12-13
+
+**Status:** proposed, 2026-12-13. Moved from the horizon idea [[2026-12-13-optimistic-concurrency-for-codescout-writes-reads-return-a]] on the operator's call of 2026-12-13.
+
+**Ask.** A read returns the version of what it read. A write may name that version, or the target it believes it acts on. The server refuses a write whose version is no longer live, and the refusal names the live version, so the agent re-reads and redoes the change instead of resending it. This is optimistic concurrency, as in `base_version` of claude-artifacts and `ifVersion` of its `db_write`. A declared belief such as `artifact_title` of `delete_artifact` is the same contract at a coarser grain, so it is one capability, not two.
+
+**Substrate check.** Read 2026-12-13 at `b0afdaa2a`; the cited lines and the grep re-run at `07fdac3c4`.
+
+- A grep of `src/**/*.rs` for `if_version|expected_sha|base_sha|base_version|expect_hash|if_match` finds 0 matches.
+- `edit_file` and `codescout box <key> edit --old/--new` anchor on a text that must occur once, not on a version.
+- `codescout box` reports a conflict after it happens: "stuck: …: the working file changed after its last record".
+- The shared-index hook refuses a commit that carries another session's staged path. It guards the commit, not the write.
+- A session-local read tracker exists for markdown: `SectionCoverage` (`src/tools/section_coverage.rs`) records which sections a session read and the file's mtime, and every markdown write updates the mtime (`src/tools/edit_file/mod.rs:1160-1163`). `edit_markdown` returns an advisory hint for unread sections after the write (`src/tools/markdown/edit_markdown.rs:198`). It does not refuse, it sees one session only, and it covers markdown only. The same hint on `edit_file` was removed: "telemetry showed it never fired across ~1.7k edit_file calls" (`src/tools/edit_file/mod.rs:1332-1334`). The name grep above misses this; it was found by searching for the behaviour.
+- Missing: a version in the answer of the reads that precede a write (`box show`, `memory read`, `read_file`); an optional parameter on the writes (`edit_file`, `edit_code`, `box edit`, `memory edit`) that the server checks, with a refusal that names the live version.
+
+**Open questions.**
+
+1. What a version is: a content hash (no store needed) or a counter.
+2. Which writes take the parameter first.
+
+**Costs.** IRON LAW 4, token economy: every read that can precede a write carries a version. IRON LAW 1, simplicity: a new optional parameter on several writes. Absent, today's behaviour stays, so the IRON LAW 6 leniency holds.
+
+**What would show it wrong.** No measurement yet of how often two sessions write the same file or entry between one's read and its write. If that never happens on this checkout, the bytes are not worth it.
+
+**Rests on:** [[2026-12-13-a-write-names-the-version-it-read-and-a-stale-write-is]] and [[2026-12-13-a-parameter-that-states-what-the-agent-believes-the-state-is]] (the Claude patterns, validated by the operator on 2026-12-13), [[shared-checkout-commit-sequence]].
+
+## CAP-18 — A write answer says what it checked, so the agent knows a re-read adds nothing
+
+**Valid:** dated 2026-12-13
+
+**Status:** proposed, 2026-12-13. Moved from the horizon idea [[2026-12-13-a-write-answer-says-what-it-checked-so-the-agent-knows-a-re]] on the operator's call of 2026-12-13.
+
+**Ask.** Each codescout write answer names what it checked and what it did not, in one short field. When the field says the write was checked, a re-read gives the agent nothing new, and the answer can say so. The repository's law is ALWAYS VERIFY: the answer is the verification, stated, not a request for trust. Claude Code's `Read` says "Do NOT re-read a file you just edited to verify — Edit/Write would have errored if the change failed".
+
+**Substrate check.** Read 2026-12-13; the cited line re-read at `07fdac3c4`.
+
+- `edit_code` re-parses the file after a write, rolls back a replace that lost symbols or broke the syntax, and sets `corruption_check: "skipped"` when it could not check (`src/tools/symbol/edit_code.rs:452`).
+- `create_file` and `edit_file` answer `{"status":"ok","wrote_to":…,"rel_path":…}` (seen in the calls of 2026-12-13): nothing says what was checked.
+- Missing: one field, the same on every write, for what was checked (bytes on disk equal the bytes sent; the syntax parses; the symbols kept) and what was not; a guide line that a re-read after a write whose field says checked is not needed.
+
+**Open questions.**
+
+1. The field's name and its values, shared by every write tool.
+2. Whether the guide line ships with the field or after a measurement of re-reads.
+
+**Costs.** IRON LAW 4, token economy: a few bytes on every write answer. It must state facts, not reassurance: a field that says checked when nothing was checked would teach agents to skip a needed read.
+
+**What would show it wrong.** Agents re-read as often with the field as without it. Or a later read differs from a write whose field said checked.
+
+**Rests on:** [[2026-12-13-does-a-do-not-re-check-what-the-harness-guarantees-rule-fit]] (the Claude pattern, marked by the operator on 2026-12-13).
+
+## CAP-19 — A costly codescout tool states its cost next to its benefit, from measured numbers
+
+**Valid:** dated 2026-12-13
+
+**Status:** proposed, 2026-12-13. Moved from the horizon idea [[2026-12-13-a-costly-codescout-tool-states-its-cost-next-to-its-benefit]] on the operator's call of 2026-12-13. That entry keeps the full measurement tables, per tool and per mode.
+
+**Ask.** A codescout tool whose call is slow or large states that cost in its description, next to what the call buys, as a measured number. The agent then weighs the call; it is not told never to make it. Claude Code's `Agent`, `PushNotification` and `CronCreate` state a cost beside the benefit and leave the call to judgment.
+
+**Substrate check.** Read 2026-12-13.
+
+- One guide weighs cost against benefit with a threshold: `src/prompts/guides/scribe.md:3`.
+- No codescout tool schema read on 2026-12-13 states a cost.
+- Costs are measured but not told to the agent. The recipe [[2026-12-13-what-does-each-codescout-tool-cost-in-time-and-in-context]] (`system/recipes`, script attached) measures them from `.codescout/usage.db`. Its run of 2026-12-13 (client `claude-code`, 30 days, 193103 rows): by time, `references` p90 20024 ms with 24.6% of calls at 10 s or more, `librarian reindex` p90 84468 ms (14 rows), a `symbols` name search without a body p90 8448 ms against 2078 ms with a body; by context, the `get_guide` topics `librarian`, `iron-laws-detail`, `progressive-disclosure` and `tracker-conventions` send 16 to 28 KB at p50, `workspace status` 13575 bytes. `run_command` time is the command's own (builds, tests), not a cost the tool can state.
+- Missing: which axis each description names, time or context bytes; a one-line cost in the description of each costly tool, and a way to keep the number current. A cold and a warm language server are not told apart in usage.db, so that split needs another instrument.
+
+**Open questions.**
+
+1. Which tools and modes get a stated cost, and on which axis.
+2. How the number stays current: a fixed number re-measured by the recipe, or a number the server reads from usage.db.
+3. Why a `symbols` name search without a body is slower than one with a body; not measured.
+
+**Costs.** IRON LAW 4, token economy: a line in every `tools/list` for each costly tool. A stated number goes stale when the tool gets faster.
+
+**What would show it wrong.** Agents avoid a costly call where it was the right one, or the stated cost drifts from the measurement. Not measured: whether a stated cost changes what agents call.
+
+**Rests on:** [[2026-12-13-a-costly-tool-states-its-cost-next-to-its-benefit-and-leaves]] (the Claude pattern, marked by the operator on 2026-12-13), [[2026-12-08-references-119-of-469-claude-code-calls-in-30d-took-10-s-or]].
+
+## CAP-20 — A write takes its content from a file or a buffer, so bytes on disk never pass through the model
+
+**Valid:** dated 2026-12-13
+
+**Status:** proposed, 2026-12-13. Moved from the horizon idea [[2026-12-13-a-write-takes-its-content-from-a-file-or-a-buffer-so-bytes]] on the operator's call of 2026-12-13.
+
+**Ask.** A codescout write can take its content from a file path or an `@cmd_*` / `@file_*` buffer, so text that is already on disk or in a buffer reaches the file without the model retyping it. claude-artifacts' `publish_files` takes `path` for each file so "their bytes do not pass through you".
+
+**Substrate check.** Read 2026-12-13; the cited lines re-read at `07fdac3c4`.
+
+- Large results stay out of the context as `@cmd_*` and `@file_*` buffers, and `run_command` takes those handles in its command.
+- `create_file` requires `content` as an inline string (`src/tools/create_file.rs:78`, read at `:124`), so a copied or generated file passes through the model.
+- Missing: a content source on `create_file` (and on `edit_file` text) that names a path or a buffer; a count from usage.db of creates whose content was already on disk or in a buffer, to size the gain.
+
+**Open questions.**
+
+1. The input form: a second parameter beside `content`, or `content` that accepts a handle.
+2. Whether the count from usage.db comes first.
+
+**Costs.** IRON LAW 1, simplicity: a second input form beside inline `content`. A path source must keep the write door's checks: the key check, the audit and the commit step.
+
+**What would show it wrong.** The usage count shows few such creates, or agents keep retyping the content when the source form exists.
+
+**Rests on:** [[2026-12-13-bytes-on-disk-go-to-the-server-by-path-and-never-pass]] (the Claude pattern, marked by the operator on 2026-12-13).
+
+## CAP-21 — The person's yes for an action is asked by the tool through MCP elicitation, not given by the model
+
+**Valid:** dated 2026-12-13
+
+**Status:** proposed, 2026-12-13. Moved from the horizon idea [[2026-12-13-the-person-s-yes-for-an-action-is-asked-by-the-tool-through]] on the operator's call of 2026-12-13.
+
+**Ask.** An action that needs a person's yes asks the person through MCP elicitation. The model cannot give that yes for them. Claude Code's `PublishPlugin` and claude-artifacts' `delete_artifact` ask the person themselves, in every permission mode.
+
+**Substrate check.** Read 2026-12-13; the cited lines re-read at `07fdac3c4`.
+
+- `codescout index` asks `Index it? [y/N]` on a terminal and without one refuses: "Refusing to index without a confirmation. Re-run with `--yes`" (`src/cli/index.rs:92`). The agent can pass `--yes` itself.
+- MCP elicitation exists (`ToolContext::elicit`, `src/tools/core/types.rs:973`); only `run_command` interactive mode calls it, for stdin (`src/tools/run_command/interactive.rs:192`).
+- The `@ack_*` handle of a dangerous command is acknowledged by the model, not by a person.
+- Missing: the list of codescout actions that need a person, not a model; an elicitation for each, and a stated fallback for a client that has no elicitation.
+
+**Open questions.**
+
+1. Which actions need a person.
+2. The fallback for a client without elicitation, which must not be the model's yes.
+
+**Costs.** IRON LAW 5, few turns: the person answers before the call goes on.
+
+**What would show it wrong.** Persons approve every prompt without reading it, or most clients lack elicitation.
+
+**Rests on:** [[2026-12-13-the-person-s-yes-is-asked-by-the-tool-itself-in-every]] (the Claude pattern, marked by the operator on 2026-12-13).
+
 ## Anti-goals
 
 - Not a wishlist. An entry without a substrate check ("what exists today, what is missing") is not
@@ -1560,7 +1725,7 @@ the question assumed one, which is the entry's main content. Two corrections wor
   unmeasured with a specific experiment to settle it, rather than written up as 120s.
 ## Template for new entries
 
-<!-- Insert new CAP-N entries above the "## Anti-goals" heading. Also add an Index row.
+<!-- Insert new CAP-N entries above the "## Anti-goals" heading. Also add an Index row. -->
 
 ## CAP-4 — Cross-session collision hint: tell a session when another one just touched this file
 
@@ -1820,6 +1985,8 @@ an API commitment.
 3. **Keep everything as it is.** The refusal costs one retry, and the hint names the exact call.
 
 **Rests on:** the measurement above; the flexible-doors direction named in the Ask.
+
+<!--
 
 ## CAP-N — <title>
 
