@@ -256,6 +256,14 @@ enum Commands {
     /// parses as an object with `"shown": false` (`--json`). Used by session-start hooks.
     HotView(codescout::cli::hot_view::HotViewArgs),
 
+    /// Read-only: print one public guide, the text `get_guide(<topic>)` serves, such as
+    /// `codescout guide context-miner`. Exits 0 when it printed the guide; exits 2 and prints
+    /// `NOT SHOWN — <reason>` when it could not (an unknown or non-public topic, or `box`, whose
+    /// guide is built per project: run `codescout box help`). Exit 2 with EMPTY stdout is an
+    /// argument error (for example a binary that lacks this command): treat any non-zero exit as
+    /// "not shown", and read a reason only when stdout starts with `NOT SHOWN — `. Used by hooks.
+    Guide(codescout::cli::guide::GuideArgs),
+
     /// Open a box: the repository's root box, or the box of one collection. A view starts with the
     /// core line of the verbs every box has (the card, at the first call of a Claude Code session),
     /// then what the box declares, its own verbs (`docs/boxes/<box>/<collection>/scripts/<verb>.py`, a box's in `docs/boxes/<box>/scripts/`, listed from the file names and the first docstring line), the hot view and the readme. The root view is
@@ -774,6 +782,9 @@ async fn run_main() -> Result<()> {
         }
         Commands::HotView(args) => {
             codescout::cli::hot_view::run(args).await?;
+        }
+        Commands::Guide(args) => {
+            codescout::cli::guide::run(args)?;
         }
         Commands::Box(args) => {
             // `box` takes `--help` itself (it asks a verb's help), so the help of `box` is
