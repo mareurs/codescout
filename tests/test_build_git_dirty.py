@@ -38,6 +38,8 @@ class BuildGitDirtyTests(unittest.TestCase):
         self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         files = {path: "original\n" for path in SOURCE_PATHS}
         files["build.rs"] = BUILD_RS.read_text()
+        # build.rs compiles the shared marker parser by `#[path]`, so the fixture carries it.
+        files["src/markdown/prompt_markers.rs"] = (BUILD_RS.parent / "src/markdown/prompt_markers.rs").read_text()
         files["src/prompts/source.md"] = (
             "<!-- @surface server_instructions -->\nSERVER\n<!-- @end -->\n"
             "<!-- @surface onboarding_prompt -->\nONBOARD\n<!-- @end -->\n")

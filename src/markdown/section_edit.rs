@@ -8,6 +8,7 @@ use anyhow::Result;
 use serde_json::Value;
 
 use super::frontmatter::flat_edit as frontmatter;
+use super::prompt_markers;
 use crate::error::RecoverableError;
 
 // ── edit_markdown ────────────────────────────────────────────────────────────
@@ -16,34 +17,15 @@ use crate::error::RecoverableError;
 // Helper functions (moved from section_edit.rs)
 // ---------------------------------------------------------------------------
 
-/// Scan `text` for surface-marker HTML comments — lines that exactly match
-/// `<!-- @surface NAME -->` or `<!-- @end -->`. Returns the markers in
-/// document order; duplicates preserved. Used by the F-7 marker-preservation
-/// gate in `perform_section_edit_ext`'s replace arm: a replace whose new
-/// content omits markers present in the OLD body would silently drop them.
-///
-/// Pattern is strict (line-anchored, exact whitespace) to avoid false
-/// positives from prose that quotes the marker shape (e.g. F-5 in
-/// `docs/trackers/prompt-guide-refactor-session-log.md` documents the
-/// dual problem in `extract_surface`).
-fn extract_surface_markers(text: &str) -> Vec<String> {
-    text.lines()
-        .filter_map(|line| {
-            let trimmed = line.trim();
-            let is_marker = trimmed == "<!-- @end -->"
-                || (trimmed.starts_with("<!-- @surface ")
-                    && trimmed.ends_with(" -->")
-                    && !trimmed[14..trimmed.len() - 4].contains("<!--"));
-            is_marker.then(|| trimmed.to_string())
-        })
-        .collect()
-}
-
-/// Returns surface markers that appear in `old_body` but not in `new_content`.
-/// Used by the F-7 gate — see [`extract_surface_markers`].
+/// Returns prompt markers (`@surface`, `@end`, `@seg`) that appear in `old_body` but not in
+/// `new_content`. Used by the F-7 marker-preservation gate in `plan_section_edit`'s replace
+/// arm: a replace whose new content omits markers present in the OLD body would silently drop
+/// them. The marker shape is the one parser's, [`prompt_markers::marker_lines`]: line-anchored,
+/// so prose that quotes a marker does not trip the gate (F-5 in
+/// `docs/trackers/prompt-guide-refactor-session-log.md`).
 fn find_lost_surface_markers(old_body: &str, new_content: &str) -> Vec<String> {
-    let old = extract_surface_markers(old_body);
-    let new = extract_surface_markers(new_content);
+    let old = prompt_markers::marker_lines(old_body);
+    let new = prompt_markers::marker_lines(new_content);
     old.into_iter().filter(|m| !new.contains(m)).collect()
 }
 
@@ -422,6 +404,9 @@ pub fn perform_section_edit_ext<'q, Q: Into<crate::markdown::headings::HeadingQu
 /// Compute the exclusive-end index (into `split('\n')` lines) for a section
 /// that starts at `start_idx` (0-based) and has heading level `level`.
 /// Skips headings inside fenced code blocks (``` ... ```).
+///
+/// A run of `<!-- @seg NAME -->` lines directly before the heading where the section stops
+/// belongs to the NEXT section (it opens that section's segment), so the end backs off over it.
 fn compute_section_end(lines: &[&str], start_idx: usize, level: usize) -> usize {
     // The fence rule of parse_all_headings, read over the WHOLE document: when its fences do
     // not balance they are plain text. Reading only the part from the section onward would
@@ -434,11 +419,21 @@ fn compute_section_end(lines: &[&str], start_idx: usize, level: usize) -> usize 
         }
         if let Some(lvl) = crate::markdown::headings::heading_level(line) {
             if lvl <= level {
-                return i;
+                let mut end = i;
+                while end > start_idx && is_seg_marker_line(lines[end - 1]) {
+                    end -= 1;
+                }
+                return end;
             }
         }
     }
     lines.len()
+}
+
+/// `true` for a `<!-- @seg NAME -->` line (not `@surface` or `@end`).
+fn is_seg_marker_line(line: &str) -> bool {
+    let t = line.trim();
+    t.starts_with("<!-- @seg ") && prompt_markers::is_marker_line(t)
 }
 
 /// How many blank lines sit immediately before `boundary_idx` — the separation the

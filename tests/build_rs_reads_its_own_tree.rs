@@ -34,6 +34,13 @@ fn repo_root() -> PathBuf {
 /// A crate whose `build.rs` is `build_rs` and whose generated surface carries `sentinel`.
 fn write_probe_crate(dir: &Path, sentinel: &str, build_rs: &str) {
     std::fs::create_dir_all(dir.join("src/prompts")).unwrap();
+    std::fs::create_dir_all(dir.join("src/markdown")).unwrap();
+    // `build.rs` compiles the shared marker parser by `#[path]`, so the probe tree needs it.
+    std::fs::write(
+        dir.join("src/markdown/prompt_markers.rs"),
+        include_str!("../src/markdown/prompt_markers.rs"),
+    )
+    .unwrap();
     std::fs::write(
         dir.join("Cargo.toml"),
         "[package]\nname = \"probe\"\nversion = \"0.0.0\"\nedition = \"2021\"\nbuild = \"build.rs\"\n\n\

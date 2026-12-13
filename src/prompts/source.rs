@@ -25,66 +25,29 @@
 //! literally without stripping. Authoring rule: always end content with a
 //! single LF before `<!-- @end -->` so the slice preserves the conventional
 //! markdown trailing newline.
+//!
+//! The parser itself is [`crate::markdown::prompt_markers`], shared with `build.rs` and the
+//! markdown edit gate.
+
+/// The one marker parser lives in [`crate::markdown::prompt_markers`]; this path stays for
+/// callers.
+pub use crate::markdown::prompt_markers::extract_surface;
 
 /// Single-source-of-truth document. Parsed at compile time via `include_str!`
 /// so callers (and tests) work against the exact bytes shipped in the binary.
 pub const SOURCE: &str = include_str!("source.md");
 
-/// Extract one surface's bytes from `source.md` (or any source-formatted
-/// string). Returns `None` if the named surface marker is missing or the
-/// closing `<!-- @end -->` tag is absent.
-///
-/// **Line-anchored matching (F-5 fix):** marker lines must appear ALONE on
-/// their own line, modulo leading/trailing whitespace. Prose that quotes
-/// the marker shape inline (e.g. `"never put `<!-- @surface foo -->` in
-/// body text"`) does not match. Mirrors the editor-side gate in
-/// [`crate::markdown::section_edit::extract_surface_markers`] (F-7).
-/// Both stem from the same `source.md` structural pattern; both must use
-/// the same line-anchoring discipline to stay consistent. See F-5 in
-/// `docs/trackers/prompt-guide-refactor-session-log.md` for the bug-class
-/// history.
-pub fn extract_surface<'a>(source: &'a str, surface: &str) -> Option<&'a str> {
-    let open = format!("<!-- @surface {surface} -->");
-    let close = "<!-- @end -->";
-
-    let mut content_start: Option<usize> = None;
-    let mut cursor = 0usize;
-
-    for line in source.split_inclusive('\n') {
-        let line_start = cursor;
-        cursor += line.len();
-
-        // Trim trailing newline(s) THEN any surrounding whitespace.
-        // We compare the whole-line content to the marker — substring
-        // matches in prose are intentionally not allowed.
-        let trimmed = line.trim_end_matches('\n').trim_end_matches('\r').trim();
-
-        match content_start {
-            None => {
-                if trimmed == open {
-                    content_start = Some(cursor);
-                }
-            }
-            Some(_) => {
-                if trimmed == close {
-                    return Some(&source[content_start.unwrap()..line_start]);
-                }
-            }
-        }
-    }
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::markdown::prompt_markers::strip_segment_markers;
 
     #[test]
     fn extracts_server_instructions_byte_for_byte() {
         let extracted = extract_surface(SOURCE, "server_instructions")
             .expect("server_instructions surface present in source.md");
         assert_eq!(
-            extracted,
+            strip_segment_markers(extracted),
             crate::prompts::SERVER_INSTRUCTIONS,
             "source.md must reproduce server_instructions.md byte-for-byte; \
              diff between extract and constant means source.md drifted from the file"
@@ -96,7 +59,7 @@ mod tests {
         let extracted = extract_surface(SOURCE, "onboarding_prompt")
             .expect("onboarding_prompt surface present in source.md");
         assert_eq!(
-            extracted,
+            strip_segment_markers(extracted),
             crate::prompts::RAW_ONBOARDING_PROMPT,
             "source.md must reproduce onboarding_prompt.md byte-for-byte; \
              diff between extract and constant means source.md drifted from the file"

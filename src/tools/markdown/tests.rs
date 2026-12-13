@@ -2359,6 +2359,62 @@ fn replace_refuses_when_surface_markers_would_be_dropped() {
 }
 
 #[test]
+fn replace_keeps_the_next_sections_seg_marker() {
+    // A `@seg` line sits just before the heading it opens a segment for, so it belongs to
+    // the NEXT section: a replace of section A neither drops it nor needs it re-supplied.
+    let content = "# T\n\n## A\n\na\n<!-- @seg b -->\n## B\n\nb\n";
+    let result =
+        perform_section_edit_ext(content, "## A", "replace", Some("new\n"), None, false).unwrap();
+    assert!(
+        result.contains("<!-- @seg b -->\n## B"),
+        "the next section's @seg marker must survive, got:\n{result}"
+    );
+    assert!(result.contains("new"), "new body missing, got:\n{result}");
+}
+
+#[test]
+fn insert_after_lands_before_the_next_sections_seg_marker() {
+    let content = "# T\n\n## A\n\na\n<!-- @seg b -->\n## B\n\nb\n";
+    let result = perform_section_edit_ext(
+        content,
+        "## A",
+        "insert_after",
+        Some("## Z\n\nz\n"),
+        None,
+        false,
+    )
+    .unwrap();
+    let z = result.find("## Z").expect("inserted section present");
+    let marker = result.find("<!-- @seg b -->").expect("marker kept");
+    assert!(
+        z < marker,
+        "inserted text must come before the next section's marker, got:\n{result}"
+    );
+    assert!(
+        result.contains("<!-- @seg b -->\n## B"),
+        "marker must stay glued to its heading, got:\n{result}"
+    );
+}
+
+#[test]
+fn replace_refuses_when_a_seg_marker_would_be_dropped() {
+    let content = "# T\n\n## A\n\n<!-- @seg a1 -->\nx\n<!-- @seg a2 -->\ny\n";
+    let err =
+        perform_section_edit_ext(content, "## A", "replace", Some("z\n"), None, false).unwrap_err();
+    let msg = err.to_string();
+    assert!(
+        msg.contains("<!-- @seg a2 -->"),
+        "error should name the lost @seg marker, got: {msg}"
+    );
+    let forced =
+        perform_section_edit_ext(content, "## A", "replace", Some("z\n"), None, true).unwrap();
+    assert!(
+        !forced.contains("@seg"),
+        "force=true must apply the replace, got:\n{forced}"
+    );
+}
+
+#[test]
 fn replace_with_force_drops_markers_silently() {
     // F-7: force=true bypasses the marker-preservation gate. Used when the
     // structural change is intentional (e.g. removing a deprecated surface).

@@ -7,13 +7,18 @@
 //!    prompt surfaces) into one file per surface in `OUT_DIR`. `mod.rs` then
 //!    `include_str!`s those files into `pub const &str` constants — keeping
 //!    call-site semantics unchanged while moving the editable surface into a
-//!    single document. The slicing logic mirrors
-//!    `src/prompts/source.rs::extract_surface`; build scripts can't depend on
-//!    the crate they build, so the parser is duplicated. A Phase 1a unit test
-//!    pins byte-equality between the original .md files and source.md slices,
-//!    catching divergence between the two parser copies.
+//!    single document. The slicing and the `@seg` stripping use the one marker
+//!    parser, `src/markdown/prompt_markers.rs`: a build script can't depend on
+//!    the crate it builds, so this file compiles that std-only parser by
+//!    `#[path]` instead of keeping a copy. There is no second parser to
+//!    drift, so no test of "two copies agree" is needed.
 
 use std::path::PathBuf;
+
+// build.rs uses a few items of the shared parser; the rest serve the crate.
+#[allow(dead_code)]
+#[path = "src/markdown/prompt_markers.rs"]
+mod prompt_markers;
 
 const SURFACES: &[&str] = &["server_instructions", "onboarding_prompt"];
 
@@ -154,40 +159,20 @@ fn emit_prompt_surfaces() {
         .into();
 
     for surface in SURFACES {
-        let content = extract_surface(&source, surface).unwrap_or_else(|| {
+        let slice = prompt_markers::extract_surface(&source, surface).unwrap_or_else(|| {
             panic!(
                 "surface `{surface}` not found in {} — every entry in build.rs SURFACES \
                  must have a `<!-- @surface NAME -->` block in source.md",
                 source_path.display()
             )
         });
+        let content = prompt_markers::strip_segment_markers(slice);
         let dest = out_dir.join(format!("{surface}.md"));
-        std::fs::write(&dest, content).unwrap_or_else(|e| panic!("write {}: {e}", dest.display()));
+        std::fs::write(&dest, content.as_bytes())
+            .unwrap_or_else(|e| panic!("write {}: {e}", dest.display()));
     }
 
     println!("cargo:rerun-if-changed=src/prompts/source.md");
+    println!("cargo:rerun-if-changed=src/markdown/prompt_markers.rs");
     println!("cargo:rerun-if-changed=build.rs");
-}
-
-/// **Duplicate of `src/prompts/source.rs::extract_surface` — keep in sync.**
-///
-/// Build scripts compile as a separate unit and cannot `use` crate code, so
-/// this function is intentionally copy-pasted. Any change to surface-marker
-/// parsing (e.g. CRLF tolerance — see commits af64c737, c83b5544 of the
-/// CI rehab session) must be applied to both copies. F-12 in
-/// `docs/trackers/archive/bug-fix-session-log.md` captures the cost of missing this.
-fn extract_surface<'a>(source: &'a str, surface: &str) -> Option<&'a str> {
-    let open = format!("<!-- @surface {surface} -->");
-    let marker_end = source.find(&open)? + open.len();
-    let bytes = source.as_bytes();
-    let mut start = marker_end;
-    if bytes.get(start) == Some(&b'\r') {
-        start += 1;
-    }
-    if bytes.get(start) == Some(&b'\n') {
-        start += 1;
-    }
-    let rest = &source[start..];
-    let end_offset = rest.find("<!-- @end -->")?;
-    Some(&rest[..end_offset])
 }
