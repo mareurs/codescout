@@ -232,21 +232,22 @@ const EXPIRED_BUILD_HINT: &str = "The language server's own build has expired, s
 #[cfg(unix)]
 const EXPIRED_BUILD_MEMORY_SECS: u64 = 24 * 60 * 60;
 
-/// The recorded error of the newest failed start of a language, when that start found an expired
-/// build that is still installed: it failed less than [`EXPIRED_BUILD_MEMORY_SECS`] ago, and the
-/// server binary has not changed since (`binary_age_secs` greater than the failure's age). A
-/// binary that is not found (`None`) counts as unchanged: no start could succeed then either.
+/// The age and recorded error of the newest failed start of a language, since its last success,
+/// that found an expired build that is still installed: it failed less than
+/// [`EXPIRED_BUILD_MEMORY_SECS`] ago, and the server binary has not changed since
+/// (`binary_age_secs` greater than the failure's age). A binary that is not found (`None`)
+/// counts as unchanged: no start could succeed then either.
 #[cfg(unix)]
 fn remembered_expired_build(
     history: &crate::usage::db::LspStartHistory,
     binary_age_secs: Option<u64>,
-) -> Option<&str> {
-    let error = history.last_failure_error.as_deref()?;
-    let age = history.last_failure_age_secs?;
-    (mux_failure_is_expired_build(error)
-        && age < EXPIRED_BUILD_MEMORY_SECS
-        && binary_age_secs.is_none_or(|binary| binary > age))
-    .then_some(error)
+) -> Option<(u64, &str)> {
+    let (age, error) = history
+        .failures
+        .iter()
+        .find(|(_, error)| mux_failure_is_expired_build(error))?;
+    (*age < EXPIRED_BUILD_MEMORY_SECS && binary_age_secs.is_none_or(|binary| binary > *age))
+        .then_some((*age, error.as_str()))
 }
 
 /// Seconds since the server binary `command` last changed: the newest status-change time (ctime)
@@ -1641,13 +1642,12 @@ impl LspManager {
         #[cfg(test)]
         let project_root = self.project_root_for_test.clone().or(project_root);
         let history = super::start_history(&project_root?, language).await?;
-        let recorded = remembered_expired_build(&history, binary_age_secs(command))?;
+        let (age, recorded) = remembered_expired_build(&history, binary_age_secs(command))?;
         Some(
             crate::error::RecoverableError::with_hint(
                 format!(
-                    "{language} server not started: its newest start, {}s ago, found an expired \
-                 build, and `{command}` has not changed since. {recorded}",
-                    history.last_failure_age_secs.unwrap_or(0)
+                    "{language} server not started: a start {age}s ago found an expired build, \
+                     and `{command}` has not changed since. {recorded}"
                 ),
                 EXPIRED_BUILD_HINT,
             )
@@ -3097,49 +3097,57 @@ sys.exit(1)
         assert!(rows[0].1.contains("has expired"), "{rows:?}");
     }
 
-    /// A start whose newest failure found an expired build is not tried again while that build is
-    /// still installed: kotlin-lsp paid a ~3 s JVM start 74 times in ten days to print the same
-    /// expiry. A changed binary, an old memory, another cause or a success since lets it start.
+    /// A start that found an expired build is not tried again while that build is still installed:
+    /// kotlin-lsp paid a ~3 s JVM start 74 times in ten days to print the same expiry. A changed
+    /// binary, an old memory, another cause or a success since lets it start.
     #[cfg(unix)]
     #[test]
     fn an_expired_build_is_remembered_for_a_day_while_its_binary_is_unchanged() {
         use super::{remembered_expired_build as remembered, EXPIRED_BUILD_MEMORY_SECS as DAY};
         use crate::usage::db::LspStartHistory;
         let expired = "INFO mux::server_stderr: This build of kotlin-server has expired.";
-        let history = |age: u64, error: &str| LspStartHistory {
-            consecutive_failures: 1,
-            last_failure_age_secs: Some(age),
-            last_failure_error: Some(error.to_string()),
+        let history = |failures: &[(u64, &str)]| LspStartHistory {
+            consecutive_failures: failures.len(),
+            last_failure_age_secs: failures.first().map(|f| f.0),
+            failures: failures.iter().map(|(a, e)| (*a, e.to_string())).collect(),
         };
         // Failed 60 s ago, binary installed a month ago: not tried.
         assert_eq!(
-            remembered(&history(60, expired), Some(30 * DAY)),
-            Some(expired)
+            remembered(&history(&[(60, expired)]), Some(30 * DAY)),
+            Some((60, expired))
         );
         // No binary found: no start could succeed, so the memory holds.
-        assert_eq!(remembered(&history(60, expired), None), Some(expired));
-        // A build installed after the failure (10 s ago) is tried.
-        assert_eq!(remembered(&history(60, expired), Some(10)), None);
-        // Installed in the same second as the failure: tried.
-        assert_eq!(remembered(&history(60, expired), Some(60)), None);
-        // A memory a day old is tried again.
-        assert_eq!(remembered(&history(DAY, expired), Some(30 * DAY)), None);
         assert_eq!(
-            remembered(&history(DAY - 1, expired), Some(30 * DAY)),
-            Some(expired)
+            remembered(&history(&[(60, expired)]), None),
+            Some((60, expired))
+        );
+        // A build installed after the failure (10 s ago) is tried.
+        assert_eq!(remembered(&history(&[(60, expired)]), Some(10)), None);
+        // Installed in the same second as the failure: tried.
+        assert_eq!(remembered(&history(&[(60, expired)]), Some(60)), None);
+        // A memory a day old is tried again.
+        assert_eq!(
+            remembered(&history(&[(DAY, expired)]), Some(30 * DAY)),
+            None
+        );
+        assert_eq!(
+            remembered(&history(&[(DAY - 1, expired)]), Some(30 * DAY)),
+            Some((DAY - 1, expired))
         );
         // Another cause is not remembered.
         assert_eq!(
-            remembered(&history(60, "LSP server disconnected"), Some(30 * DAY)),
+            remembered(&history(&[(60, "LSP server disconnected")]), Some(30 * DAY)),
             None
         );
+        // Parallel starts: the newest row names a secondary cause, an older one the expiry
+        // (lsp_events, 2026-12-13 16:06:32). The expiry is remembered, with its own age.
+        let lock = "the mux lock for kotlin changed hands in each of 3 rounds";
+        assert_eq!(
+            remembered(&history(&[(30, lock), (32, expired)]), Some(30 * DAY)),
+            Some((32, expired))
+        );
         // A success since the failure: the history has no failure, so nothing is remembered.
-        let none = LspStartHistory {
-            consecutive_failures: 0,
-            last_failure_age_secs: None,
-            last_failure_error: None,
-        };
-        assert_eq!(remembered(&none, Some(30 * DAY)), None);
+        assert_eq!(remembered(&history(&[]), Some(30 * DAY)), None);
     }
 
     /// The second start of a language whose mux found an expired build spawns nothing: the refusal
