@@ -130,7 +130,17 @@ What it showed:
 - **Fidelity:** before the stubs were written, every non-heading line of each of the 31 topics was found in the entries (0 missing), and each stub's key was checked to exist.
 - **`box check`** lists four entries that cite a path outside the repository (scratchpads, `/tmp`); the text moved as it was.
 
-Left for Task 4: `*-state` (4), reference (18, of which `infra/` 2), stays (6), delete (1: `zz-probe-shared`).
+**Group 2 done 2026-12-14** (`10ea9932d` stubs; entries committed by `add`): the four `*-state` topics (92 KB) are `stream` entries in `runtime/work-streams`, all `open`, and their topics are stubs.
+
+What it showed:
+- **The destination was already there.** `runtime/work-streams` has `exit_when: no memory topic named *-state is left`, and `box-pattern-for-trackers` (24 KB) is the precedent. The plan's "each needs a live stream box" was answered by one shared collection; `knowledge/reference` would have cut a state at 8 KB. The collection has no `entry_cap`, so each topic is one entry, with no split.
+- **Anchors cannot follow.** `add --anchor` is refused for kind `stream` (only `decision` is anchored here). The entries carry a section `## Code it rests on` with the paths as text. `artifact-identity-state` lists 24 paths, `albert-feedback-state` 6; the other two had no sidecar.
+- **Fidelity:** every non-heading line of the four topics is in its entry (0 missing).
+- **Entry keys read `2026-12-13-…`** although the day is 2026-12-14 (the key date is UTC).
+- **`exit_when` does not hold yet:** the four stubs still carry `*-state` names. They go when the operator says to delete them.
+- **Whether a stream is still alive is not decided.** All four are `open`; the operator may set `done` per entry.
+
+Left for Task 4: reference (18, of which `infra/` 2), stays (6), delete (1: `zz-probe-shared`), and the delete of the stubs (43 now) when the operator says so.
 
 ## Task 5: Stop growth, keep the tool (S5 as far as it is safe)
 
