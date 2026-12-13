@@ -284,10 +284,18 @@ pub(crate) fn freshness_now(
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_millis() as i64);
+    let content_digest = crate::librarian::read_door::for_project(&fresh.root)
+        .text(&fresh.root.join(rel_path))
+        .ok()
+        .map(|text| crate::librarian::text::event_text::content_digest(&text));
     Ok(freshness::compute(FreshnessInputs {
         superseded,
         latest_reviewed_at: reviewed.first().map(|e| e.created_at_ms),
         file_updated_at: file_mtime,
+        reviewed_digest: reviewed
+            .first()
+            .and_then(|e| freshness::digest_in_payload(&e.payload)),
+        content_digest,
     }))
 }
 
@@ -410,11 +418,14 @@ pub(crate) fn state_from_parsed(
         .iter()
         .max_by_key(|e| (e.created_at_ms, e.heading_line))
         .copied();
-    let latest_reviewed_at = events
+    let newest_review = events
         .iter()
         .filter(|e| e.kind == "reviewed")
-        .map(|e| e.created_at_ms)
-        .max();
+        .max_by_key(|e| (e.created_at_ms, e.heading_line));
+    let latest_reviewed_at = newest_review.map(|e| e.created_at_ms);
+    // The digest the newest review recorded, and the digest of the text at the cutoff commit.
+    let reviewed_digest =
+        newest_review.and_then(|e| freshness::digest_in_payload_json(&e.payload_json));
     let latest_event_summary = latest.map(|e| {
         json!({
             "id": e.event_id,
@@ -437,6 +448,8 @@ pub(crate) fn state_from_parsed(
                     superseded: events.iter().any(|e| e.kind == "superseded_by"),
                     latest_reviewed_at,
                     file_updated_at: *file_updated_at_ms,
+                    reviewed_digest,
+                    content_digest: Some(parsed.content_digest.clone()),
                 }),
                 None,
             ),

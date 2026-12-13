@@ -333,6 +333,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         head: derived_head,
         latest_event,
         latest_reviewed_at,
+        reviewed_digest,
+        content_digest,
         reviewed_head_commit: refreshed_at_commit,
         augmentation: derived_aug,
         superseded,
@@ -364,6 +366,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             superseded,
             latest_reviewed_at,
             file_updated_at: row.file_mtime,
+            reviewed_digest,
+            content_digest,
         });
     out["freshness"] = serde_json::to_value(freshness)?;
     out["latest_event"] = match latest_event_row {

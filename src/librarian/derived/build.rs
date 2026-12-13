@@ -82,7 +82,9 @@ use crate::librarian::identity::repo_name::{self, RepoName, REPO_FILE_REL};
 use crate::librarian::lifecycle::entry::parse_entry;
 use crate::librarian::lifecycle::relations::{rel_of_label, relation_labels};
 use crate::librarian::statements::Validity;
-use crate::librarian::text::event_text::{parse_event_sections_spanned, EventSpan, EventText};
+use crate::librarian::text::event_text::{
+    content_digest, parse_event_sections_spanned, EventSpan, EventText,
+};
 use crate::librarian::tools::doctor::{parse_declaration, Declaration};
 use crate::librarian::tools::link_scan::extract::entry_sections;
 use crate::markdown::frontmatter::{self, Frontmatter};
@@ -760,7 +762,11 @@ pub struct ParsedDocument {
     /// What the frontmatter's `expects_augmentation:` declares (E2-R9). The sidecar a declaration
     /// names is not part of the parse: it is another blob, read from the commit by the build.
     pub augmentation: AugmentationDecl,
+    /// The digest of the text outside the event sections ([`content_digest`]): what a `reviewed`
+    /// event records and freshness compares.
+    pub content_digest: String,
 }
+
 /// What a document's `expects_augmentation:` frontmatter value says, as
 /// `tools::doctor::parse_declaration` reads it. `None` is no key, an explicit false, or a
 /// frontmatter that did not parse; `Unparseable` is a value that declares nothing readable, which
@@ -900,6 +906,7 @@ pub fn parse_document(rel_path: &str, text: &str, rules: &[CompiledRule]) -> Par
         .collect();
     let entry_doc = entry_doc_of(fm.as_ref());
     let augmentation = augmentation_decl_of(fm.as_ref());
+    let content_digest = content_digest(text);
     ParsedDocument {
         metadata,
         parse_note,
@@ -910,6 +917,7 @@ pub fn parse_document(rel_path: &str, text: &str, rules: &[CompiledRule]) -> Par
         relation_rels,
         entry_doc,
         augmentation,
+        content_digest,
     }
 }
 

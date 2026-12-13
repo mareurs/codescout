@@ -359,6 +359,34 @@ pub(crate) fn parse_event_sections(doc: &str) -> Vec<EventText> {
         .collect()
 }
 
+/// A digest (sha256, lowercase hex) of what `doc` says outside its event sections: the lines of the
+/// whole text, frontmatter included, except those inside an event section, the `## Events` home
+/// heading and blank lines. Writing an event into a document leaves the digest as it was, however
+/// many sections it holds, and any other edit changes it. A `reviewed` event records the digest of
+/// the text its reviewer saw, and freshness compares it with the digest of the text now. Trailing
+/// whitespace of a line does not count, so a line-ending difference does not change the digest.
+pub(crate) fn content_digest(doc: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let spans: Vec<EventSpan> = parse_event_sections_spanned(doc)
+        .into_iter()
+        .map(|(_, span)| span)
+        .collect();
+    let mut hasher = Sha256::new();
+    for (ix, line) in doc.lines().enumerate() {
+        let number = (ix + 1) as u32;
+        let text = line.trim_end();
+        let in_event = spans
+            .iter()
+            .any(|span| (span.heading_line..=span.end_line).contains(&number));
+        if in_event || text.is_empty() || text == EVENTS_HEADING {
+            continue;
+        }
+        hasher.update(text.as_bytes());
+        hasher.update(b"\n");
+    }
+    format!("{:x}", hasher.finalize())
+}
+
 /// The title of a level-2 home heading: `Events` for `## Events`.
 fn home_title(home: &str) -> &str {
     home.trim_start_matches('#').trim()
@@ -593,6 +621,53 @@ mod tests {
             mutates: Vec::new(),
             payload: json!({ "text": text }),
         }
+    }
+
+    // mutation: hash the whole document, so an event section (or the `## Events` heading the first
+    // one adds) changes the digest and a review reads stale right after its own twin is written.
+    #[test]
+    fn the_content_digest_ignores_event_sections_their_home_and_blank_lines() {
+        let base = "---\ntitle: T\n---\n\n# T\n\nbody line\n";
+        let before = content_digest(base);
+        let one = splice_event(base, &note("ev-1", "first")).unwrap();
+        let two = splice_event(&one, &note("ev-2", "second\n\nwith a blank line")).unwrap();
+        assert_eq!(
+            content_digest(&one),
+            before,
+            "the first event adds the home heading and a section"
+        );
+        assert_eq!(
+            content_digest(&two),
+            before,
+            "a second event adds a section"
+        );
+        // Text after the home is content, and an event in the home leaves it as it was.
+        let tailed = "# T\n\n## Events\n\n## After\n\nkept\n";
+        let with_event = splice_event(tailed, &note("ev-1", "x")).unwrap();
+        assert_eq!(content_digest(&with_event), content_digest(tailed));
+        assert_eq!(
+            content_digest(tailed),
+            content_digest("# T\n\n## After\n\nkept\n"),
+            "a home heading with no event is no content"
+        );
+    }
+
+    // mutation: skip the frontmatter lines or the body lines, or hash nothing at all.
+    #[test]
+    fn the_content_digest_changes_with_the_body_the_frontmatter_and_the_tail() {
+        let base = "---\ntitle: T\n---\n\n# T\n\nbody line\n";
+        let doc = splice_event(base, &note("ev-1", "x")).unwrap();
+        let digest = content_digest(&doc);
+        assert_ne!(
+            content_digest(&doc.replace("body line", "other line")),
+            digest
+        );
+        assert_ne!(content_digest(&doc.replace("title: T", "title: U")), digest);
+        assert_ne!(
+            content_digest(&format!("{doc}\n## Later\n\nmore\n")),
+            digest
+        );
+        assert_eq!(digest.len(), 64, "a sha256 in hex");
     }
 
     /// The author is caller text and lands in the section heading and in the comment JSON. The

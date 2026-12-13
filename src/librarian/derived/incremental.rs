@@ -107,6 +107,9 @@ struct FactsJson {
     /// [`ParsedDocument::augmentation`]. A plain field with no default: a row without it is a miss
     /// (E2-R3). The sidecar's shape is not here: it is read from the commit on every build.
     augmentation: AugmentationDeclJson,
+    /// [`ParsedDocument::content_digest`]. A plain field with no default: a row without it is a
+    /// miss, so a cache row written before the digest existed is parsed again.
+    content_digest: String,
 }
 
 /// [`EntryDoc`] as the cache holds it (externally tagged: `"NotAnEntry"`, `"Unparsed"`, or
@@ -362,6 +365,7 @@ pub(super) fn encode(products: &ParsedDocument) -> serde_json::Result<Stored> {
                 },
                 AugmentationDecl::Unparseable => AugmentationDeclJson::Unparseable,
             },
+            content_digest: products.content_digest.clone(),
         })?,
     })
 }
@@ -379,6 +383,7 @@ pub(super) fn decode(rel_path: &str, stored: &Stored) -> Option<ParsedDocument> 
         relation_rels,
         entry_doc,
         augmentation,
+        content_digest,
     } = serde_json::from_str(&stored.facts_json).ok()?;
     let repo_of = |repo: Option<String>| match repo {
         None => Some(None),
@@ -480,6 +485,7 @@ pub(super) fn decode(rel_path: &str, stored: &Stored) -> Option<ParsedDocument> 
             AugmentationDeclJson::Declared { sidecar } => AugmentationDecl::Declared { sidecar },
             AugmentationDeclJson::Unparseable => AugmentationDecl::Unparseable,
         },
+        content_digest,
     })
 }
 
@@ -2123,6 +2129,31 @@ mod tests {
         assert_eq!(entry_facts(&conn), whole, "the miss rewrote the row");
     }
 
+    /// A cache row written before the content digest was cached has no `content_digest` key: it
+    /// must be parsed again, because a reader that took the missing digest for an empty one would
+    /// read every review of such a document as stale (E2-R3: `PARSER_VERSION` is not bumped).
+    // mutation: `#[serde(default)]` on `FactsJson::content_digest`.
+    #[test]
+    fn a_cache_row_without_the_content_digest_fact_is_a_miss() {
+        let h = history(&[&[REPO_TOML, ("docs/e.md", "# E\n\nbody\n")]]);
+        let mut conn = open_in_memory().unwrap();
+        build_at(&mut conn, &h, 0);
+        let whole = entry_facts(&conn);
+        assert_eq!(
+            whole["content_digest"].as_str().map(str::len),
+            Some(64),
+            "the facts hold the digest of the text: {whole}"
+        );
+        let mut cut = whole.clone();
+        cut.as_object_mut().unwrap().remove("content_digest");
+        put_entry_facts(&conn, &cut);
+
+        let (_, parsed) = rebuild_recording(&mut conn, &h, 0, PARSER_VERSION);
+
+        assert_eq!(parsed, strings(&["docs/e.md"]));
+        assert_eq!(entry_facts(&conn), whole, "the miss rewrote the row");
+    }
+
     /// The `sidecar` key of a cached declaration is required, though it is nullable: a row with it
     /// removed is a miss, a row with an explicit `null` is a hit.
     // mutation: a plain `Option` for `sidecar` (no `deserialize_with = "required"`).
@@ -2560,7 +2591,7 @@ mod tests {
     /// or the shape the cache stores did. A parse change bumps `PARSER_VERSION`; a fact added to
     /// the cache with a required key does not (E2-R3: a row without it is a miss). Either way, set
     /// this to the new digest, after reading what changed.
-    const CORPUS_DIGEST: &str = "183cd7f5696cc7ecfd98fb338d19b113b17b053a690f03c9f00583043c33a596";
+    const CORPUS_DIGEST: &str = "6c942414bfeb57e6f8482686deb452181b26b683df725bc727103d3f87eaab13";
 
     #[test]
     fn the_parse_of_a_pinned_corpus_is_tied_to_parser_version() {

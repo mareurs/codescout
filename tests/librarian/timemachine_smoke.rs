@@ -1,5 +1,6 @@
-//! TimeMachine smoke integration test: a plain document that is reviewed, then written to, reads
-//! `stale` (the known-wrong answer pinned by `a_plain_document_reads_stale_after_its_review_known_wrong`).
+//! TimeMachine smoke integration test: a plain document that is reviewed reads `fresh` while its
+//! text outside the event sections is the text the review saw, however many events follow the
+//! review, and reads `stale` once that text changes.
 //!
 //! Mirrors the context-literal pattern used by the other out-of-crate integration tests
 //! (`checkout_ctx` in `tests/librarian/audit_doc_refs/checkout.rs`), inlined here because
@@ -119,15 +120,12 @@ async fn create_artifact(writer: &ToolContext, rel_path: &str, kind: &str, title
         .to_string()
 }
 
-// This test asserts a defect: the open bug
-// 2026-11-24-freshness-reads-a-reviewed-event-as-stale-when-the-event-is. It goes red when the bug
-// is fixed, and is flipped to `fresh` in the fix commit. If the entry closes `wontfix`, `stale` is
-// the intended answer and the test is renamed. A `note` after the review writes its text twin into
-// the document, which moves the file's mtime past the review; the sleep makes that so on every run
-// (a single `reviewed` event is stale only when its own twin lands in a later millisecond).
-// `latest_reviewed_at` reads only `reviewed` events, so the note is not a review.
+// A `note` after the review writes its text twin into the document, which moves the file's mtime
+// past the review; the sleep makes that so on every run. The review recorded the text it saw, and
+// the twin is no part of that text, so the document stays `fresh`. mutation: compare the file's
+// mtime with the review (the rule before the fix) and this reads `stale`.
 #[tokio::test]
-async fn a_plain_document_reads_stale_after_its_review_known_wrong() {
+async fn a_plain_document_stays_fresh_when_a_note_follows_its_review() {
     let tmp = TempDir::new().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
     let writer = opted_in_session(&root);
@@ -152,11 +150,36 @@ async fn a_plain_document_reads_stale_after_its_review_known_wrong() {
     let got = get::call(&writer, json!({"id": id}))
         .await
         .expect("artifact_get should succeed");
+    assert_eq!(got["freshness"].as_str().unwrap_or(""), "fresh", "{got}");
+}
+
+// mutation: judge by the digest of the whole file, or never compare it: an edit of the body after
+// the review must read `stale` whatever the mtime says.
+#[tokio::test]
+async fn a_plain_document_reads_stale_when_its_body_changes_after_its_review() {
+    let tmp = TempDir::new().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    let writer = opted_in_session(&root);
+    let id = create_artifact(&writer, "plain.md", "spec", "Plain Spec").await;
+
+    event_create::call(
+        &writer,
+        json!({"artifact_id": id, "kind": "reviewed", "payload": {}}),
+    )
+    .await
+    .expect("reviewed event should succeed");
+    let fresh = get::call(&writer, json!({"id": id})).await.unwrap();
     assert_eq!(
-        got["freshness"].as_str().unwrap_or(""),
-        "stale",
-        "KNOWN-WRONG for 2026-11-24-freshness-reads-a-reviewed-event-as-stale-when-the-event-is: \
-         asserts today's `stale`. `fresh` here means the bug is fixed: flip this assertion to \
-         `fresh` and close the entry. Any other value is unexplained. got: {got}"
+        fresh["freshness"].as_str().unwrap_or(""),
+        "fresh",
+        "{fresh}"
     );
+
+    let path = root.join("plain.md");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("smoke test body"), "{text}");
+    std::fs::write(&path, text.replace("smoke test body", "a changed body")).unwrap();
+
+    let got = get::call(&writer, json!({"id": id})).await.unwrap();
+    assert_eq!(got["freshness"].as_str().unwrap_or(""), "stale", "{got}");
 }

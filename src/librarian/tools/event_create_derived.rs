@@ -244,7 +244,8 @@ pub(super) fn preflight_twin(
 
 /// Splice the section `section` into the document `target`, whose text `text` [`preflight_twin`]
 /// read, and write it. A section that cannot be added or a write that fails is a refusal naming
-/// `rel_path`, with the document unchanged.
+/// `rel_path`, with the document unchanged. A `reviewed` section that carries no digest gets the
+/// digest of `text` (the text its reviewer saw) as `content_sha256`, which freshness compares.
 fn write_twin(
     ctx: &ToolContext,
     target: &WriteTarget,
@@ -253,6 +254,26 @@ fn write_twin(
 ) -> Result<()> {
     let shown = format!("`{}`", target.rel_path);
     let path = &target.abs_path;
+    let stamped;
+    let section = if section.kind == "reviewed"
+        && section
+            .payload
+            .get(crate::librarian::freshness::REVIEWED_DIGEST_KEY)
+            .is_none()
+        && section.payload.is_object()
+    {
+        let mut with_digest = section.clone();
+        if let Some(map) = with_digest.payload.as_object_mut() {
+            map.insert(
+                crate::librarian::freshness::REVIEWED_DIGEST_KEY.to_owned(),
+                serde_json::Value::String(crate::librarian::text::event_text::content_digest(text)),
+            );
+        }
+        stamped = with_digest;
+        &stamped
+    } else {
+        section
+    };
     let written = splice_event(text, section).map_err(splice_refusal)?;
     crate::librarian::util::write_catalogued_file(&super::managed_roots(ctx), path, &written)
         .map_err(|e| {

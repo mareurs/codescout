@@ -33,6 +33,12 @@ pub(super) struct Derived {
     /// The `created_at_ms` of the newest `reviewed` event section: the freshness input
     /// `latest_reviewed_at`.
     pub latest_reviewed_at: Option<i64>,
+    /// The `content_sha256` of the newest `reviewed` event section (`None` when it recorded none):
+    /// the freshness input `reviewed_digest`.
+    pub reviewed_digest: Option<String>,
+    /// The digest of the document's text outside its event sections as the file reads now (`None`
+    /// when the file cannot be read): the freshness input `content_digest`.
+    pub content_digest: Option<String>,
     /// The `head_commit` of the newest `reviewed` event section that carries one: the
     /// `refreshed_at_commit` of the provenance.
     pub reviewed_head_commit: Option<String>,
@@ -160,6 +166,10 @@ pub(super) async fn subject(
     };
 
     let abs_path = project.git_root.join(&target.rel_path);
+    let content_digest = crate::librarian::read_door::for_project(&project.git_root)
+        .text(&abs_path)
+        .ok()
+        .map(|text| crate::librarian::text::event_text::content_digest(&text));
     let file_mtime = std::fs::metadata(&abs_path)
         .and_then(|m| m.modified())
         .ok()
@@ -205,6 +215,9 @@ pub(super) async fn subject(
         usize::MAX,
     )?;
     let latest_reviewed_at = reviewed.first().map(|e| e.created_at_ms);
+    let reviewed_digest = reviewed
+        .first()
+        .and_then(|e| crate::librarian::freshness::digest_in_payload(&e.payload));
     let reviewed_head_commit = reviewed.into_iter().find_map(|e| e.head_commit);
     // The rule runs over the whole history: a `superseded_by` event section anywhere,
     // not only the newest one, so a later event does not hide it. The index has no such section
@@ -251,6 +264,8 @@ pub(super) async fn subject(
         head,
         latest_event,
         latest_reviewed_at,
+        reviewed_digest,
+        content_digest,
         reviewed_head_commit,
         augmentation,
         superseded,
