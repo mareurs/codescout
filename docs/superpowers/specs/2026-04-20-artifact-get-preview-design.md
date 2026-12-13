@@ -7,9 +7,9 @@ time_scope: 2026-04-20
 owners: [marius]
 tags: [librarian-mcp, progressive-discoverability, artifact-get]
 anchors:
-- src/librarian/preview/mod.rs#extract sha256:c54f7c024085704f46a99d57d19171e7e7886b63dc1f40c083b903aede8316d6
+- src/librarian/preview/mod.rs#extract sha256:a373f48e1c0950a4822d5da51782fd3d8c3c47feb5ac33b201d89d7264724297
 - src/librarian/preview/plan.rs#extract sha256:d92488d7db06fe017cca77c5edec834cb8897f431f1d56e86172ed73c7c3a733
-- src/librarian/preview/memory.rs#extract sha256:036909fd5f4df7b6964cb7b8522a93b59d134a48a4ca998c449ea257ff3b1162
+- src/librarian/preview/memory.rs#extract sha256:d667b695c2898d68c98403c4e81d57ffdf6a8804848081eb95931f9729888a9b
 - src/librarian/preview/summary.rs#extract sha256:3ec4cd4d79d86dc640f02d98a748bcdcb0557b6247108decbc936ce1b90f48f0
 - src/librarian/tools/get.rs#apply_soft_cap sha256:6cc1ad35af251aa05b86ae38350d5ec41818edf09a312b65f360abbabc72342f
 - src/librarian/tools/get.rs#SOFT_CAP_LINES sha256:c75f327a00c01e5561567ab465da10b80932cd3867351cceef241a433105d8bc
@@ -53,13 +53,15 @@ the caller only wants enough signal to decide whether an artifact is relevant.
 | Field                  | Type       | Default | Notes                                         |
 |------------------------|------------|---------|-----------------------------------------------|
 | `id`                   | string     | —       | Required.                                     |
-| `include_observations` | bool       | false   | Existing — unchanged.                         |
 | `include_links`        | bool       | false   | Existing — unchanged.                         |
 | `full`                 | bool       | false   | Include full body (subject to soft cap).      |
 | `heading`              | string     | —       | Fetch one section by heading match.           |
 | `headings`             | string[]   | —       | Fetch multiple sections.                      |
 | `start_line`           | int        | —       | 1-indexed start of line slice.                |
 | `end_line`             | int        | —       | 1-indexed inclusive end of line slice.        |
+
+`include_observations` left `get` on 2026-12-03 (K5): a call that passes it gets no
+`observations`, and the memory preview holds none.
 
 Body selectors (`full`, `heading`, `headings`, `start_line` / `end_line`) are
 mutually exclusive. Passing more than one returns a `RecoverableError` naming
@@ -97,8 +99,7 @@ explaining the rename.
   "preview": null,
   "body_error": "No such file or directory (os error 2)",
 
-  // Optional, driven by existing flags:
-  "observations": [ ... ],
+  // Optional, driven by `include_links`:
   "links": { "outgoing": [ ... ], "incoming": [ ... ] }
 }
 ```
@@ -138,16 +139,12 @@ other fields to expect.
 ```jsonc
 {
   "shape": "memory",
-  "observation_count": 7,
-  "latest_observations": [
-    {"text": "trimmed to 200 chars", "created_at": 1776691248753}, ...
-  ],
-  "summary": "First paragraph of body, trimmed to 200 chars."
+  "summary": "First paragraph of body, trimmed to 200 chars.",
+  "line_count": 12
 }
 ```
-- Observations pulled from the `observations` catalog table, ordered by
-  `created_at DESC`, top 3. Body parsing is not used for observations —
-  the catalog is the source of truth.
+- The extractor reads the body alone. The `observations` catalog table, which an
+  earlier version of this spec read, no longer feeds `get` (K5).
 
 **`default` (fallback for unknown kinds)**
 ```jsonc
@@ -178,11 +175,11 @@ want a full heading map can re-call with no body selector and read
 ## Module Layout
 
 ```
-crates/librarian-mcp/src/preview/
-├── mod.rs        // pub fn extract(kind, row, body, ctx) -> Value — dispatch
+src/librarian/preview/
+├── mod.rs        // pub fn extract(kind, row, body) -> Value — dispatch
 ├── plan.rs       // plan extractor + tests
 ├── spec.rs       // spec extractor + tests
-├── memory.rs     // memory extractor + tests (reads observations via ctx.catalog)
+├── memory.rs     // memory extractor + tests (reads the body alone)
 ├── default.rs    // fallback extractor + tests
 ├── headings.rs   // shared heading parser (#, ##, ###; respects fenced code)
 └── summary.rs    // shared first-paragraph extractor
@@ -194,14 +191,11 @@ pub fn extract(
     kind: &str,
     row: &ArtifactRow,
     body: &str,
-    ctx: &ToolContext,
 ) -> serde_json::Value
 ```
 
 - `kind` is matched against `"plan" | "spec" | "memory"`; anything else →
   `default::extract`.
-- `ctx` passed through so `memory::extract` can query the `observations`
-  table without additional plumbing.
 - Returned `Value` is flat-tagged (`"shape": "plan", ...fields`) so the
   shape-switch works at the JSON layer.
 
@@ -299,9 +293,8 @@ persisted. Don't build it preemptively.
   - `summary_trims_to_200_chars`
   - `summary_skips_empty_lines`
 - `preview/memory.rs`
-  - `latest_observations_ordered_desc_by_created_at`
-  - `observation_count_matches_catalog`
-  - `summary_falls_back_when_body_empty`
+  - `summary_falls_back_to_empty_when_body_empty`
+  - `summary_uses_body_when_present`
 - `preview/default.rs`
   - `line_count_matches_body`
   - `headings_empty_when_no_headings_in_body`

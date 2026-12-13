@@ -1,7 +1,7 @@
 ---
 anchors:
 - src/librarian/text/event_text.rs#twin_home_refusal sha256:d2bac9d29730e793d59b4d77945fa7ef092ddc7adce848367e853b792f19f9cc
-- src/util/librarian_guard.rs#guard_not_librarian_managed sha256:e2fdee457d31177617a7b5a28c3b3f47256312303590f7fa6632bafa066bc112
+- src/util/librarian_guard.rs#guard_not_librarian_managed sha256:1c735457f167a8c1d98867f008f1599e2574ea5709b56d0f39811f9ae89ffaa3
 ---
 
 # Typed state after D11: refusals on shared documents, the end of params ledgers (design)

@@ -18,6 +18,16 @@ anchors:
 **Status:** draft, awaiting review · **Opened:** 2026-09-01 · **Branch:** `experiments`
 · **HEAD at authoring:** `bb4688fd`
 
+> **Coordinates note, 2026-12-13.** The line numbers and code quoted below are as of the
+> commits named at each site, and they have moved. Two sites are known to differ from the
+> current code. The `"progressive-disclosure" =>` gate that Change 3 quotes is no longer in
+> `Tool::call_content` (`src/tools/core/types.rs`): guide delivery now serves sections by
+> shape (`GuideIndex` in `src/prompts/guide_index.rs`, `SECTION_WAIVERS` in
+> `src/prompts/mod.rs`). The `preview` and `body_selected` site of Change 1 is in
+> `get::call` at about `get.rs:532-541`, not `:535-540`. This note does not re-verify the
+> rest of the document: before you build on it, check each claim against the code, then
+> `codescout anchors <this spec> --reaffirm`.
+
 ## Problem
 
 Three of codescout's read surfaces — `read_file`, `read_markdown`, `artifact(get)` —
