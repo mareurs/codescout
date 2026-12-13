@@ -158,7 +158,8 @@ So the field converged on files, a small index with descriptions, and reads on d
 5. **Policy:** who consolidates and who forgets (the hygiene sweep, the overseer, the agent). Outside the binary; it reads the `--json` contract.
 
 The steps, ordered by gain against risk:
-- **P1. A described index, rendered once by the binary, with a byte budget.** Each record gets a `description` line. This is S4 of this entry. Pass: fewer bytes at session start than today, measured, and every line carries a description.
+- **P1. One index, with the description a record already has.** Corrected on 2026-12-13 after reconnaissance ([[2026-12-13-memory-architecture-the-2026-12-13-adr-amendment-proposed-as]]): the first text of P1 asked for an index rendered once by the binary with a byte budget, and that exists. `src/map/mod.rs` renders the project map (at most 8 rows and 500 characters) into the server instructions since 2026-12-01 (`docs/superpowers/specs/2026-12-01-onboarding-generated-map-design.md`). Two things are left. (a) A second list: the SessionStart hook line `codescout MEMORIES:` (`claude-plugins/codescout-companion/hooks/session-start.mjs:244`), built by the JS reader of F-2. (b) `memory(action="list")` prints bare names, although 69 of 73 topics start with an H1 title (4,646 characters in all). A box `list` already prints the title of each entry, so P2 gives (b) with no new code. Pass for (a): one list at session start, and the share of main sessions that read a memory (63.8% in F-3) does not fall.
+
 - **P2. A topic becomes an entry of a type `reference`.** It gains frontmatter, dates, a cap and `supersede`. Then `memory(topic=…)`, the `.anchors.toml` sidecars and `SemanticMemoryStore` go away. This is S3 and S5.
 - **P3. Forgetting by evidence, never automatic.** A hygiene step joins `stale_after` with the last read in `usage.db` and proposes a close. A person or an agent decides; git keeps the history.
 - **P4. Consolidation is `promote`, run by the host.** The staging collection of Box v2 is the episodic step: a draft goes to the ledger of its type or expires. The server stays passive.
@@ -170,14 +171,16 @@ The steps, ordered by gain against risk:
 
 **Change scenarios absorbed:** ten times the entries (the index has a fixed budget, and layer 3 rebuilds from files); a new harness (delivery is in the server and the CLI); a second repository (the types ship with the binary); memory outside git ([[2026-11-22-a-local-box-the-box-structure-outside-git-with-a-local-git]] uses the same record).
 
-**Confidence:** high for P1; medium for P2 and P3; low for the order of P5.
+**Confidence:** medium for what is left of P1, and for P2 and P3; low for the order of P5.
 
 **Open for the operator:**
 1. **Decouple or not.** This entry drops S3 to S5 if S2 fails. The review finds two separate bets: one store rests on the traffic (25 to 1), on two stacks and on topics that have dates but no status, no `supersede` and no review date; delivery at the edit is a bet on behaviour. The review recommends that S2 decides delivery only.
-2. **Start with P1.** It touches the least code, and bytes at session start measure it. Today S4 waits for S2.
+2. **What is left of P1.** The index is built (see P1). The choice is now smaller: remove the hook's second list (a), in another repository and in five profiles; or show H1 titles in `memory(action="list")` (b), on a surface that S5 removes; or neither, and let P2 bring the descriptions.
+
 
 **A limit of rule (e), for the ruling:** it counts a `show` after a delivered line. A title of `laws` or `adr` is written as a rule, so an agent can use the line without a `show`. Rule (e) can therefore fail while delivery helps; the script cannot see that case.
 
 **Not rechecked:** the three copies of the name list (F-4, 2026-11-23). The session that wrote this saw one list of bare names from the SessionStart hook, cut to the first topics.
 
-**2026-12-13, the operator's answer.** The session put the two open points to the operator with its recommendations, and the operator answered "go". The session reads this as: P1 starts now and does not wait for S2. It also reads it as agreement that S2 decides delivery only; the operator did not say that in words, so the **Decides when** text above stays until the operator confirms it at the S2 ruling (earliest 2026-12-22).
+**2026-12-13, the operator's answer.** The session put the two open points to the operator with its recommendations, and the operator answered "go". The session reads this as: P1 starts now and does not wait for S2. The answer was given to the first text of P1, which reconnaissance then showed to be built already, so it does not cover the smaller choice of point 2; the session put that choice to the operator again and wrote no code.
+ It also reads it as agreement that S2 decides delivery only; the operator did not say that in words, so the **Decides when** text above stays until the operator confirms it at the S2 ruling (earliest 2026-12-22).
