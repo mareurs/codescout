@@ -7,15 +7,16 @@ created: 2026-11-22
 entry_kind: recipe
 log:
 - '2026-11-22 current created codescout:8ad21061-c9f3-4a3a-8d6a-8f7d4017da16'
+- '2026-12-13 edited:run codescout:38ed83f7-5955-40ee-8f5d-796e0e9241e6'
 needs: a usage.db; the 30-day retention sweep makes every count a floor
 question: What does usage.db say about the mix, the errors and the latency of tool calls?
-run: sqlite3 -readonly .codescout/usage.db  with the queries of the body
+run: 'sqlite3 -readonly ./.codescout/usage.db  with the queries of the body (a path that starts with a dot is read as a dot-command by sqlite3 3.55: [[2026-12-13-sqlite3-3-55-reads-a-database-path-that-starts-with-a-dot-as]])'
 source: docs/trackers/frictions/statistics.md:587 (recipes), :55 and :58 (blind spots)
 status_since: 2026-11-22
 verified_at: 'not run: copied 2026-11-23; the source says its recipes ran on 2026-11-11'
 ---
 
-Copied from `docs/trackers/frictions/statistics.md`, section 13, which holds R1 to R13. Three are copied here; read the rest at the source. Run them read-only: `sqlite3 -readonly .codescout/usage.db`.
+Copied from `docs/trackers/frictions/statistics.md`, section 13, which holds R1 to R13. Three are copied here; read the rest at the source. Run them read-only: `sqlite3 -readonly ./.codescout/usage.db` (the `./` is needed with sqlite3 3.55).
 
 ```sql
 -- R1 corpus size and error rate (118278 rows, ids 180898-299175, 3928 errors)
