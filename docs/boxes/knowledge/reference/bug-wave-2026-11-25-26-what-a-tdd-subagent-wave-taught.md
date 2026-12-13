@@ -2,10 +2,13 @@
 kind: entry
 status: in-force
 title: 'Bug wave 2026-11-25/26: what a TDD subagent wave taught'
+anchors:
+- docs/conventions/parsers-over-a-namespace.md sha256:5b8b26b5f540cb2c4a841ba570926310e4f57820a04521c18697389d21963d00
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+- '2026-12-13 in-force confirmed codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 revisit_by: 2027-03-14
 status_since: 2026-12-13
 ---

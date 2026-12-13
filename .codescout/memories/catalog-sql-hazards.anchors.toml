@@ -3,7 +3,7 @@
 
 [[anchors]]
 path = "src/librarian/filter.rs"
-hash = "758b24dbc60fd691cb0eae747cad0c84e38b23ad0f9d31e954f5518e483a991a"
+hash = "86c3300eda3431d1ea51be2ca4fab7396e48570b21b299fbf612b1e500b89a5c"
 
 [[anchors]]
 path = "src/librarian/reindex_progress.rs"
@@ -15,8 +15,8 @@ hash = "9e7d057f2f6580b5fe0bedaf7ef0792eda72be0a2cd9a41a89f78b671f191962"
 
 [[anchors]]
 path = "src/librarian/util.rs"
-hash = "015f49346765574e531420f499dd8253939b8ffc54fe0b05d4a48a0b9641b196"
+hash = "76778f3246f02682f041853c46e5d92ec96805ec0f1fc628ad361cc011c2ec7f"
 
 [[anchors]]
 path = "src/librarian/derived/schema.rs"
-hash = "e0d7f6acf3c6bb83225ce61317828b9bf5f9ffd63eab89cbaec180906c556169"
+hash = "8343f218fb701e44b4c13f16d3007cc01cce283d02c897554d485a6efb5daed4"

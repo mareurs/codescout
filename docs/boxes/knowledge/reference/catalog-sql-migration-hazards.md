@@ -2,10 +2,17 @@
 kind: entry
 status: in-force
 title: Catalog SQL & Migration Hazards
+anchors:
+- src/librarian/filter.rs sha256:5bcf848b0b2a68fe1cceaac4e5e9b17e5a192a8450eb039c2c719867964a472b
+- src/librarian/reindex_progress.rs sha256:6ef4a4e4caca6950fc08b01243708556d69154dfd093771d7e2829904f60d9f9
+- docs/issues/archive/2026-07-17-like-escape-idiom-duplicated-no-shared-helper.md sha256:9a0f45bddaffbbc8f6769b811861d76d40d26f405392914068b2e6e4574198dd
+- src/librarian/util.rs sha256:2fe7fc71173b6b7b6eb6ed9b210ed1c5453c810632ff7c5617d90640f2b177eb
+- src/librarian/derived/schema.rs sha256:b0ec4c1dc22b4e1906d198fefce306203b4df6a21bb54f154939616f2af38a78
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+- '2026-12-13 in-force confirmed codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 revisit_by: 2027-03-14
 status_since: 2026-12-13
 ---

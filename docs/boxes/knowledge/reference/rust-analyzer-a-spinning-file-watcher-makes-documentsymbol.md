@@ -2,10 +2,15 @@
 kind: entry
 status: in-force
 title: 'rust-analyzer: a spinning file watcher makes documentSymbol answer null for good'
+anchors:
+- docs/issues/2026-10-31-rust-analyzer-watcher-walks-the-directory-symlinks-in-resident-private-without-end-so-documentsymbol-stays-null.md sha256:bfb56b5de21e8ffb00221918481718075a859c6e459bbf662fb6749ec58adc2a
+- docs/issues/archive/2026-10-23-documentsymbol-null-window-outlasts-the-5s-cold-budget-because-rust-analyzer-scans-the-nested-worktrees.md sha256:d1f98469fed3dea69604731706b14c91271b97f4c653b1ed4eec8f5e790f6b2b
+- src/lsp/init_options.rs sha256:f1cca72be524ef04f89f5c21ce7e9042f1a5e01ec69feddfac921726cfba40df
 created: 2026-12-13
 entry_kind: reference
 log:
 - '2026-12-13 in-force created codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
+- '2026-12-13 in-force confirmed codescout:fe51138d-4a63-442e-ae09-6ae7f64fed8d'
 revisit_by: 2027-03-14
 status_since: 2026-12-13
 ---
