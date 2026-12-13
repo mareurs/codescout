@@ -458,7 +458,7 @@ fn key_json(key: &Key) -> Value {
 fn reason_json(reason: &Reason) -> Value {
     let text = reason.to_string();
     match reason {
-        Reason::AnchorChanged { target } => {
+        Reason::AnchorChanged { target, .. } => {
             json!({"kind": "anchor_changed", "target": target, "text": text})
         }
         Reason::AnchorGone { target, why } => {
@@ -1688,7 +1688,10 @@ mod tests {
     fn every_reason_has_a_kind_and_its_text() {
         let key = |k: &str| Key::parse(k).unwrap();
         let reasons = [
-            Reason::AnchorChanged { target: "a".into() },
+            Reason::AnchorChanged {
+                target: "a".into(),
+                uncommitted: false,
+            },
             Reason::AnchorGone {
                 target: "a".into(),
                 why: "w".into(),

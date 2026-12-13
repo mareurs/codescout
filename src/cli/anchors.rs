@@ -153,8 +153,14 @@ fn show(root: &Path, rel: &str, text: &str, json: bool) -> Outcome {
     let mut rows: Vec<(String, &'static str, String)> = Vec::new();
     for a in &doc.anchors {
         let (state, why) = match hasher.hash(&a.target) {
-            AnchorState::Hash(h) if h == a.hash => ("fresh", String::new()),
+            AnchorState::Hash(h) | AnchorState::Edited(h) if h == a.hash => {
+                ("fresh", String::new())
+            }
             AnchorState::Hash(_) => ("changed", "its text differs from the anchored hash".into()),
+            AnchorState::Edited(_) => (
+                "changed",
+                "its text differs from the anchored hash; the file has uncommitted edits".into(),
+            ),
             AnchorState::Gone(why) => ("gone", why),
         };
         rows.push((a.target.to_string(), state, why));

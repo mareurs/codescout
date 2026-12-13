@@ -93,8 +93,9 @@ pub enum Ended {
 /// One reason a decision is suspect.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reason {
-    /// The anchor's target text hashes to another value.
-    AnchorChanged { target: String },
+    /// The anchor's target text hashes to another value. `uncommitted`: the file also differs
+    /// from `HEAD`, so the change may be work in progress that a commit has not yet published.
+    AnchorChanged { target: String, uncommitted: bool },
     /// The anchor's target cannot be hashed: the file is missing, or no symbol or heading matches.
     AnchorGone { target: String, why: String },
     /// A forward citation names a document that ended after this decision's `status_since`.
@@ -112,7 +113,17 @@ pub enum Reason {
 impl fmt::Display for Reason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Reason::AnchorChanged { target } => write!(f, "anchor {target} changed"),
+            Reason::AnchorChanged {
+                target,
+                uncommitted: false,
+            } => write!(f, "anchor {target} changed"),
+            Reason::AnchorChanged {
+                target,
+                uncommitted: true,
+            } => write!(
+                f,
+                "anchor {target} changed (the file has uncommitted edits)"
+            ),
             Reason::AnchorGone { target, why } => write!(f, "anchor {target} is gone: {why}"),
             Reason::RestsOnEnded { key, how } => {
                 write!(f, "rests on [[{key}]], which ")?;
@@ -214,9 +225,14 @@ pub fn anchor_list_reasons(
     let mut reasons = Vec::new();
     for anchor in anchors {
         match hash(&anchor.target) {
-            AnchorState::Hash(now) if now == anchor.hash => {}
+            AnchorState::Hash(now) | AnchorState::Edited(now) if now == anchor.hash => {}
             AnchorState::Hash(_) => reasons.push(Reason::AnchorChanged {
                 target: anchor.target.to_string(),
+                uncommitted: false,
+            }),
+            AnchorState::Edited(_) => reasons.push(Reason::AnchorChanged {
+                target: anchor.target.to_string(),
+                uncommitted: true,
             }),
             AnchorState::Gone(why) => reasons.push(Reason::AnchorGone {
                 target: anchor.target.to_string(),

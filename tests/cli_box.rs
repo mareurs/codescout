@@ -6184,7 +6184,8 @@ fn a_decision_whose_key_is_also_a_plan_file_stem_is_still_judged_suspect() {
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
     assert!(
         shown.contains("- [[2026-11-02-moved]] open since 2026-11-02, suspect: Moved one\n")
-            && shown.contains("    anchor src/lib.rs#beta changed\n"),
+            && shown
+                .contains("    anchor src/lib.rs#beta changed (the file has uncommitted edits)\n"),
         "{shown}"
     );
 }
@@ -6201,7 +6202,7 @@ fn decisions_lists_the_decisions_in_force_with_their_state() {
         shown,
         "decisions: l (docs/boxes/l/l): 2 in force, 1 suspect, 1 hidden (superseded, dropped or promoted)\n\
          - [[2026-11-02-moved]] open since 2026-11-02, suspect: Moved one\n\
-         \x20   anchor src/lib.rs#beta changed\n\
+         \x20   anchor src/lib.rs#beta changed (the file has uncommitted edits)\n\
          - [[2026-11-01-fresh]] open since 2026-11-01, fresh: Fresh one\n\
          next, for a changed anchor: commit the file, then refresh existing anchors with codescout box <box> reaffirm <entry>\n"
     );
@@ -9021,11 +9022,11 @@ fn the_open_view_flags_a_suspect_decision_and_lists_a_suspect_done_decision() {
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
     assert!(
-        shown.contains("- [[2026-11-01-live]] Live: open since 2026-11-01, SUSPECT: anchor src/lib.rs#alpha changed\n"),
+        shown.contains("- [[2026-11-01-live]] Live: open since 2026-11-01, SUSPECT: anchor src/lib.rs#alpha changed (the file has uncommitted edits)\n"),
         "{shown}"
     );
     assert!(
-        shown.contains("- [[2026-11-02-carried]] Carried: done since 2026-11-02, SUSPECT: anchor src/lib.rs#beta changed\n"),
+        shown.contains("- [[2026-11-02-carried]] Carried: done since 2026-11-02, SUSPECT: anchor src/lib.rs#beta changed (the file has uncommitted edits)\n"),
         "a suspect done decision is hot: {shown}"
     );
     assert!(

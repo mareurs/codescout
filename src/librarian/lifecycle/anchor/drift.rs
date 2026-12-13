@@ -56,7 +56,7 @@ pub fn doc_drift(root: &Path, rel_path: &str) -> Option<DocDrift> {
         .iter()
         .map(|r| {
             let (kind, target) = match r {
-                Reason::AnchorChanged { target } => ("changed", target),
+                Reason::AnchorChanged { target, .. } => ("changed", target),
                 Reason::AnchorGone { target, .. } => ("gone", target),
                 _ => ("other", &String::new()),
             };
@@ -142,7 +142,8 @@ mod tests {
         assert_eq!(
             d.reasons,
             vec![Reason::AnchorChanged {
-                target: "src/a.rs#f".into()
+                target: "src/a.rs#f".into(),
+                uncommitted: false,
             }]
         );
     }
@@ -164,7 +165,8 @@ mod tests {
         assert_eq!(
             d.reasons,
             vec![Reason::AnchorChanged {
-                target: "src/a.rs#f".into()
+                target: "src/a.rs#f".into(),
+                uncommitted: false,
             }],
             "one reason for the one changed target"
         );

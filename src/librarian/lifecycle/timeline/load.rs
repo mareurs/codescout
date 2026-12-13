@@ -15,7 +15,7 @@
 //!
 //! Every file read goes through the read door (`read_door`).
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
@@ -474,7 +474,11 @@ pub fn load_all_decision_boxes(root: &Path) -> anyhow::Result<DocSet> {
 /// What an anchor's target hashes to in the working tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AnchorState {
+    /// The hash of the target, in a file that equals `HEAD` (or when git cannot say).
     Hash(String),
+    /// The hash of the target, in a file that differs from `HEAD` (staged or unstaged edits). The
+    /// edit may lie outside the target, so this hash can equal the written one.
+    Edited(String),
     /// The target cannot be hashed; the text says why and names no machine path.
     Gone(String),
 }
@@ -484,6 +488,23 @@ pub fn hash_in_worktree(root: &Path, t: &AnchorTarget) -> AnchorState {
     WorktreeHasher::new(root).hash(t)
 }
 
+/// The files, relative to `root`, that differ from `HEAD` in the working tree or the index (one
+/// `git diff HEAD` covers both). An empty set when git cannot answer.
+fn uncommitted_files(root: &Path) -> BTreeSet<String> {
+    let out = git(root)
+        .args(["diff", "--name-only", "--no-renames", "--no-ext-diff", "-z"])
+        .args(["--relative", "HEAD", "--"])
+        .output();
+    match out {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
+            .split('\0')
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .collect(),
+        _ => BTreeSet::new(),
+    }
+}
+
 /// [`hash_in_worktree`] for many targets of one judgement: the read door is opened once, and each
 /// file is read and parsed once however many targets cut text out of it. The files are read as
 /// they are on disk when first asked for; a hasher is for one judgement, not a long-lived cache.
@@ -491,6 +512,8 @@ pub struct WorktreeHasher<'r> {
     root: &'r Path,
     loader: Loader<'r>,
     files: RefCell<BTreeMap<String, Result<Rc<Source>, AnchorState>>>,
+    /// The files that differ from `HEAD`, asked of git once, at the first hash.
+    uncommitted: OnceCell<BTreeSet<String>>,
 }
 
 impl<'r> WorktreeHasher<'r> {
@@ -499,6 +522,7 @@ impl<'r> WorktreeHasher<'r> {
             root,
             loader: Loader::new(root),
             files: RefCell::new(BTreeMap::new()),
+            uncommitted: OnceCell::new(),
         }
     }
 
@@ -511,11 +535,20 @@ impl<'r> WorktreeHasher<'r> {
             .clone();
         match file {
             Ok(source) => match source.cut(t) {
+                Ok(cut) if self.differs_from_head(t.path()) => AnchorState::Edited(hash_text(&cut)),
                 Ok(cut) => AnchorState::Hash(hash_text(&cut)),
                 Err(e) => AnchorState::Gone(e.to_string()),
             },
             Err(gone) => gone,
         }
+    }
+
+    /// Whether the file differs from `HEAD`, in the working tree or the index. When git cannot
+    /// answer (no commit yet, not a checkout, `git` missing), no file is said to differ.
+    fn differs_from_head(&self, path: &str) -> bool {
+        self.uncommitted
+            .get_or_init(|| uncommitted_files(self.root))
+            .contains(path)
     }
 
     fn read(&self, path: &str) -> Result<Rc<Source>, AnchorState> {
@@ -1058,11 +1091,39 @@ mod tests {
         );
         r.write("src/f.txt", "one\nthree\n");
         let edited = hash_in_worktree(r.root(), &t);
+        // The file now differs from HEAD, so the state says the hash is of an uncommitted text.
         assert_eq!(
             edited,
-            AnchorState::Hash(hash_text(&target_text("one\nthree\n", &t).unwrap()))
+            AnchorState::Edited(hash_text(&target_text("one\nthree\n", &t).unwrap()))
         );
         assert_ne!(edited, AnchorState::Hash(committed));
+    }
+
+    #[test]
+    fn hash_in_worktree_marks_a_file_that_differs_from_head_in_the_index_or_the_worktree() {
+        let r = Repo::new();
+        r.track("src/f.txt", "one\n");
+        r.track("src/g.txt", "one\n");
+        r.track("src/h.txt", "one\n");
+        r.git(&["commit", "-q", "-m", "c"]);
+        let target = |p: &str| AnchorTarget::File {
+            path: p.to_string(),
+        };
+        // f: edited in the working tree. g: edited and staged. h: untouched.
+        r.write("src/f.txt", "two\n");
+        r.track("src/g.txt", "two\n");
+        assert!(matches!(
+            hash_in_worktree(r.root(), &target("src/f.txt")),
+            AnchorState::Edited(_)
+        ));
+        assert!(matches!(
+            hash_in_worktree(r.root(), &target("src/g.txt")),
+            AnchorState::Edited(_)
+        ));
+        assert!(matches!(
+            hash_in_worktree(r.root(), &target("src/h.txt")),
+            AnchorState::Hash(_)
+        ));
     }
 
     #[test]

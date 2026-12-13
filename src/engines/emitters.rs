@@ -470,7 +470,9 @@ fn stale_block_text(drift: &DocDrift) -> String {
         .reasons
         .iter()
         .filter_map(|r| match r {
-            Reason::AnchorChanged { target } => Some(format!("{} changed", inline_text(target))),
+            Reason::AnchorChanged { target, .. } => {
+                Some(format!("{} changed", inline_text(target)))
+            }
             Reason::AnchorGone { target, why } => Some(format!(
                 "{} gone ({})",
                 inline_text(target),
@@ -1432,6 +1434,7 @@ mod tests {
     fn changed(t: &str) -> Reason {
         Reason::AnchorChanged {
             target: t.to_string(),
+            uncommitted: false,
         }
     }
 
@@ -1446,7 +1449,7 @@ mod tests {
         let mut targets: Vec<&str> = reasons
             .iter()
             .filter_map(|r| match r {
-                Reason::AnchorChanged { target } | Reason::AnchorGone { target, .. } => {
+                Reason::AnchorChanged { target, .. } | Reason::AnchorGone { target, .. } => {
                     Some(target.as_str())
                 }
                 _ => None,

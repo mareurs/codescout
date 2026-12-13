@@ -405,7 +405,8 @@ fn an_anchor_change_and_a_gone_anchor_are_reasons_and_a_match_is_fresh() {
         reasons,
         vec![
             Reason::AnchorChanged {
-                target: "src/b.rs#g".into()
+                target: "src/b.rs#g".into(),
+                uncommitted: false,
             },
             Reason::AnchorGone {
                 target: "src/c.rs".into(),
@@ -441,7 +442,8 @@ fn suspicion_goes_one_level() {
     assert_eq!(
         assess(&docs, doc_of(&docs, "2026-11-01-b"), &t),
         State::Suspect(vec![Reason::AnchorChanged {
-            target: "src/b.rs#g".into()
+            target: "src/b.rs#g".into(),
+            uncommitted: false,
         }])
     );
     let State::Suspect(reasons) = assess(&docs, doc_of(&docs, "2026-11-02-a"), &t) else {
@@ -612,7 +614,8 @@ fn a_supersession_cycle_and_a_self_citation_terminate() {
     assert_eq!(
         assess(&docs, doc_of(&docs, "2026-11-03-s"), &t),
         State::Suspect(vec![Reason::AnchorChanged {
-            target: "src/s.rs#f".into()
+            target: "src/s.rs#f".into(),
+            uncommitted: false,
         }])
     );
     // X is suspect through Y. Y is not suspect through X: X has no reason of its own.
@@ -625,7 +628,8 @@ fn a_supersession_cycle_and_a_self_citation_terminate() {
     assert_eq!(
         assess(&docs, doc_of(&docs, "2026-11-05-y"), &t),
         State::Suspect(vec![Reason::AnchorChanged {
-            target: "src/y.rs#f".into()
+            target: "src/y.rs#f".into(),
+            uncommitted: false,
         }])
     );
 }
@@ -1071,7 +1075,8 @@ fn a_decision_whose_key_is_also_another_files_stem_is_still_judged() {
     assert_eq!(
         assess(&docs, doc, &tree(&[("src/a.rs#f", hash_of('z'))])),
         State::Suspect(vec![Reason::AnchorChanged {
-            target: "src/a.rs#f".into()
+            target: "src/a.rs#f".into(),
+            uncommitted: false,
         }])
     );
 
@@ -1267,6 +1272,52 @@ fn a_log_with_no_creation_item_still_gives_the_created_item_first() {
 }
 
 #[test]
+fn a_changed_anchor_in_a_file_with_uncommitted_edits_says_so_and_an_unchanged_one_stays_fresh() {
+    let a = p("a");
+    let docs = set(&[(
+        a.as_str(),
+        &dec(
+            "accepted",
+            "2026-11-01",
+            &anchors(&[("src/a.rs", '1'), ("src/b.rs", '2'), ("src/c.rs", '3')]),
+            "body",
+        ),
+    )]);
+    let edited = |digit| match hash_of(digit) {
+        AnchorState::Hash(h) => AnchorState::Edited(h),
+        other => other,
+    };
+    // a.rs: the file has uncommitted edits, but the anchored text is as written: fresh.
+    // b.rs: the anchored text changed, and the file has uncommitted edits.
+    // c.rs: the anchored text changed, and the file equals HEAD.
+    let hash = tree(&[
+        ("src/a.rs", edited('1')),
+        ("src/b.rs", edited('9')),
+        ("src/c.rs", hash_of('8')),
+    ]);
+
+    let reasons = anchor_reasons(meta_of(&docs, "a"), &hash);
+    assert_eq!(
+        reasons,
+        vec![
+            Reason::AnchorChanged {
+                target: "src/b.rs".to_string(),
+                uncommitted: true
+            },
+            Reason::AnchorChanged {
+                target: "src/c.rs".to_string(),
+                uncommitted: false
+            },
+        ]
+    );
+    assert_eq!(
+        reasons[0].to_string(),
+        "anchor src/b.rs changed (the file has uncommitted edits)"
+    );
+    assert_eq!(reasons[1].to_string(), "anchor src/c.rs changed");
+}
+
+#[test]
 fn anchor_reasons_names_a_changed_and_a_gone_anchor_and_nothing_for_a_fresh_one() {
     let a = p("a");
     let docs = set(&[(
@@ -1288,7 +1339,8 @@ fn anchor_reasons_names_a_changed_and_a_gone_anchor_and_nothing_for_a_fresh_one(
         anchor_reasons(meta_of(&docs, "a"), &hash),
         vec![
             Reason::AnchorChanged {
-                target: "src/b.rs".to_string()
+                target: "src/b.rs".to_string(),
+                uncommitted: false,
             },
             Reason::AnchorGone {
                 target: "src/c.rs".to_string(),
@@ -1341,7 +1393,8 @@ fn assess_anchors_is_suspect_for_a_stale_anchor_fresh_for_a_match_and_unanchored
     assert_eq!(
         assess_anchors(meta_of(&docs, "a"), &stale),
         State::Suspect(vec![Reason::AnchorChanged {
-            target: "src/b.rs".to_string()
+            target: "src/b.rs".to_string(),
+            uncommitted: false,
         }])
     );
     let matching = tree(&[("src/a.rs", hash_of('1')), ("src/b.rs", hash_of('2'))]);
