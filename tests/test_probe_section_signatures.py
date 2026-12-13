@@ -70,6 +70,54 @@ class SignaturesAreKeyedByTopic(unittest.TestCase):
             self.assertEqual([], stale, f"{topic}: rule keys with no heading in the guide")
 
 
+class SectionBytesIgnoreSegMarkers(unittest.TestCase):
+    """`@seg` lines are for the author and never ship, so they add no byte to a section."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self._saved = probe.GUIDE_DIR
+        probe.GUIDE_DIR = Path(self._tmp.name)
+        self.addCleanup(setattr, probe, "GUIDE_DIR", self._saved)
+
+    def _sizes(self, text):
+        (probe.GUIDE_DIR / "t.md").write_text(text, encoding="utf-8")
+        return probe.current_section_bytes("t")
+
+    PLAIN = "intro\n\n## One\nalpha\n\n## Two\nbeta\n"
+    MARKED = (
+        "<!-- @seg intro -->\nintro\n\n"
+        "<!-- @seg one-head -->\n## One\nalpha\n\n"
+        "<!-- @seg two-head -->\n  <!-- @seg two-body -->\r\n## Two\nbeta\n"
+        "```\n<!-- @seg in-fence -->\n```\n"
+    )
+
+    def test_a_marker_line_adds_no_byte_and_does_not_shift_a_section(self):
+        plain = self._sizes(self.PLAIN)
+        marked = self._sizes(self.MARKED)
+        # `Two` also holds the three-line fence added to the marked text: 4 + 4 bytes.
+        self.assertEqual(plain["(preamble)"], marked["(preamble)"])
+        self.assertEqual(plain["One"], marked["One"])
+        self.assertEqual(plain["Two"] + len("```\n```\n"), marked["Two"])
+        self.assertEqual(sum(plain.values()) + len("```\n```\n"), sum(marked.values()))
+
+    def test_a_line_that_only_looks_like_a_marker_still_counts(self):
+        for line in ("<!-- @seg -->", "<!--@seg a -->", "see <!-- @seg a --> here"):
+            text = f"## One\n{line}\n"
+            self.assertEqual({"(preamble)": 0, "One": len(f"{line}\n".encode())}, self._sizes(text), line)
+
+    def test_the_live_guides_measure_as_their_stripped_text_does(self):
+        for path in sorted(self._saved.glob("*.md")):
+            raw = path.read_text(encoding="utf-8")
+            kept = "".join(
+                l for l in raw.splitlines(keepends=True) if not probe.is_seg_marker(l)
+            )
+            probe.GUIDE_DIR = self._saved
+            measured = probe.current_section_bytes(path.stem)
+            probe.GUIDE_DIR = Path(self._tmp.name)
+            self.assertEqual(self._sizes(kept), measured, path.name)
+
+
 class EveryRegisteredTopicIsAccountedFor(unittest.TestCase):
     def test_every_topic_is_ruled_or_has_a_recorded_reason(self):
         self.assertEqual([], probe.topics_unaccounted_for())

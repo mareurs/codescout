@@ -509,8 +509,33 @@ UNMEASURABLE_TOPICS: dict[str, str] = {
 }
 
 
+# A `<!-- @seg NAME -->` line is an authoring marker that `stripped!` removes before the guide is
+# served, so it is not a byte an agent reads. A local copy of `is_seg_marker` in
+# `scripts/marker-only-diff.py` (the file name has a dash, so it is not importable): the rule of
+# `classify` in `src/markdown/prompt_markers.rs`, with `NAME` not validated. Keep the three alike.
+_SEG_PREFIX = "<!-- @seg "
+_SEG_SUFFIX = " -->"
+# Rust's `str::trim` strips Unicode White_Space and nothing else; Python's `str.strip()` also
+# strips \x1c-\x1f, so the set is spelled out.
+_RUST_WHITESPACE = (
+    "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007"
+    "\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+)
+
+
+def is_seg_marker(line: str) -> bool:
+    """True when the trimmed `line` is `<!-- @seg ... -->` with no other `<!--` inside."""
+    trimmed = line.strip(_RUST_WHITESPACE)
+    if not trimmed.startswith(_SEG_PREFIX):
+        return False
+    rest = trimmed[len(_SEG_PREFIX):]
+    if not rest.endswith(_SEG_SUFFIX):
+        return False
+    return "<!--" not in rest[: -len(_SEG_SUFFIX)]
+
+
 def current_section_bytes(topic: str) -> dict[str, int]:
-    """Section byte sizes of the guide AS IT IS ON DISK NOW.
+    """Section byte sizes of the guide AS IT IS ON DISK NOW, `@seg` marker lines left out.
 
     Deliberately recomputed rather than read from the 2026-08-27 `guide_sections.json`:
     that snapshot has `tracker-conventions` at 34,333 B and the live topic measured
@@ -541,6 +566,8 @@ def current_section_bytes(topic: str) -> dict[str, int]:
     buf: list[str] = []
     in_fence = False
     for line in path.read_text(encoding="utf-8").splitlines(keepends=True):
+        if is_seg_marker(line):
+            continue  # not a served byte, and not a section boundary (a marker sits above its `## `)
         stripped = line.lstrip()
         if stripped.startswith("```") or stripped.startswith("~~~"):
             in_fence = not in_fence
