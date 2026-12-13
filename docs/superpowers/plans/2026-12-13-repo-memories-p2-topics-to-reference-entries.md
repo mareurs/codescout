@@ -60,20 +60,23 @@
 - Over the cap, an add makes an index entry (90 B for three sections) with a `## Parts` list and one child entry per section. A child key is the heading alone (`alpha`), not prefixed by its parent.
 - A second add whose heading equals the title of a live entry is refused whole (`the section Alpha would become a child entry with the title of the live entry Alpha`). Task 2 must rename a colliding heading, for example with the topic's H1 as prefix, before it adds. A dropped entry is not live, but it keeps its file name.
 
-## Task 2: The migration script (dry run first)
+## Task 2: The migration verb (dry run first)
 
-**Files:** Create the script; Test: a fixture topic under `tests/fixtures/`.
+**Done 2026-12-14.** The migration is the box verb `codescout box knowledge/reference import '{"topic": "<name>", "apply": true}'`, as `bugs import` is for legacy bug files. A verb writes only through the door of the box and runs no `git`, so it files the entry and prints the rest as lines to run. Changes from the first text of this task:
+- **No repoint.** The stub keeps every citation of a topic resolving (S3's pass rule), and `box repoint` would rewrite a bare key such as `architecture` in every document. Citations are repointed later, if at all.
+- **No created date.** The core `add` sets `created` to today and takes no other value. The entry body starts with `**Moved from the topic ... on <today>.**` and, when the topic has a `.metadata.toml`, `The topic was last updated <date>.`
+- **Anchors are a printed line,** `codescout anchors <entry path> --anchor <p1> --anchor <p2> …`: the JSON of `add` has no anchors key, and that verb replaces the whole list, so one call names every path. Not yet run on a real entry: Task 3 checks it.
+- **The stub is a printed `memory(action="write", …)` line.** A topic with 0 reads in 30 days and no citer is deleted with `git rm` instead.
 
-**Interfaces:**
-- Produces: `migrate(topic: str, target: str, dry_run: bool = True) -> Plan`, where `Plan` lists the entries to add, the anchors carried, the citations to repoint and the stub to write.
+**Files:** Create `docs/boxes/knowledge/reference/scripts/import.py`; Test: `docs/boxes/knowledge/reference/scripts/tests/test_import.py` (13 tests, fake `codescout` module; the verb-policy tests `tests/test_box_verbs_*` pass).
 
-- [ ] **Step 1:** Test `test_no_body_byte_is_lost`: the concatenated bodies of the index entry and its children equal the topic body, minus the H1 line used as title.
-- [ ] **Step 2:** Test `test_anchors_are_carried`: each path in the sidecar `.anchors.toml` becomes `--anchor <path>` on the entry, or the plan names it as dropped.
-- [ ] **Step 2b:** Test `test_colliding_heading_is_renamed`: two topics that both have `## Why` are added one after the other; both adds succeed and the child keys differ.
-- [ ] **Step 3:** Test `test_created_date_comes_from_metadata`: the date from `.metadata.toml` (4 exist) or from git (`src/memory/metadata.rs`).
-- [ ] **Step 4:** Implement through `codescout box <target> add` and `codescout box repoint`. Title: the H1 when there is one (70 of 73 have one); else the file name.
-- [ ] **Step 5:** Write the stub: a one-line H1 and a pointer to the entry, as `gotchas` does. A topic with 0 reads and 0 citers in the inventory is deleted, not stubbed.
-- [ ] **Step 6:** Run the dry run on `research/setup-ab-fresh-v2-screen-20261109` (1.3 KB, 0 reads, 0 citers). Expected: a plan, no write.
+- [x] **Step 1:** `test_apply_files_the_topic_whole_and_prints_the_key`: the body after the H1 is in the entry whole, behind one added line. (The cut at `## ` headings is the core `add`, tested in Task 1.)
+- [x] **Step 2:** `test_the_anchors_of_the_sidecar_become_one_command_line` and `test_a_topic_without_a_sidecar_prints_no_anchor_line`.
+- [x] **Step 2b:** `test_colliding_heading_is_renamed`, `test_a_heading_repeated_inside_the_topic_is_renamed_once`, `test_two_topics_with_the_same_headings_both_file`. A clashing `## X` becomes `## <title>: X`; a heading in a code fence is untouched.
+- [x] **Step 3:** `test_the_updated_date_of_the_metadata_sidecar_is_named`.
+- [x] **Step 4:** Implemented through `codescout.box.add`. Title: the H1, else the last name (`test_a_topic_without_a_title_line_takes_its_last_name`). Refusals: a missing topic or a bad name, a stub, a live title, a refusal of the core.
+- [x] **Step 5:** The stub text is printed (`next, stub:`). The delete or the stub is run by the person or agent that applies the plan, after the inventory is re-run.
+- [x] **Step 6:** Dry run on `research/setup-ab-fresh-v2-screen-20261109`: a plan of 1,366 bytes, nothing written.
 
 ## Task 3: Pilot with one topic
 
