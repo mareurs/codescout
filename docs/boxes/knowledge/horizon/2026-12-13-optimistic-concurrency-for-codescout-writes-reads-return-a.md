@@ -27,6 +27,7 @@ Checked 2026-12-13 at `experiments` `b0afdaa2a`:
 - `edit_file` and `codescout box <key> edit --old/--new` anchor on a text that must occur once, not on a version.
 - `codescout box` reports a conflict after it happens: "stuck: …: the working file changed after its last record".
 - The shared-index hook refuses a commit that carries another session's staged path. It guards the commit, not the write.
+- A session-local read tracker exists for markdown: `SectionCoverage` (`src/tools/section_coverage.rs`) records which sections a session read and the file's mtime, and every markdown write updates the mtime (`src/tools/edit_file/mod.rs:1160-1163`). `edit_markdown` returns an advisory hint for unread sections after the write (`src/tools/markdown/edit_markdown.rs:198-206`). It does not refuse, it sees one session only, and it covers markdown only. The same hint on `edit_file` was removed: "telemetry showed it never fired across ~1.7k edit_file calls" (`src/tools/edit_file/mod.rs:1332-1334`). The name grep above missed this; it was found by searching for the behaviour.
 
 ## What is missing
 
