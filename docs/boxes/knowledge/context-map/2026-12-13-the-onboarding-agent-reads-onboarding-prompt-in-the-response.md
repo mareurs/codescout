@@ -4,12 +4,13 @@ status: current
 title: The onboarding agent reads onboarding_prompt, in the response of a one-project onboarding
 anchors:
 - src/prompts/mod.rs#build_onboarding_prompt sha256:d6795a3d95aa20789308084b10414d828705ebbad2b2baa46489407ce50b9bd0
-- src/prompts/source.md sha256:c6263baf712ec0729589b6af48afb5c2222a7bbb2e3d479cba91a627288e02b8
+- src/prompts/source.md sha256:5c96d11932b671eda2127c273254ffa8e40c926b398611f86b847a9be83962ac
 created: 2026-12-13
 entry_kind: surface
 log:
 - '2026-12-13 current created codescout:7b72cbf1-39c2-4d0c-844c-d4d81f0705a3'
 - '2026-12-13 current confirmed codescout:7b72cbf1-39c2-4d0c-844c-d4d81f0705a3'
+- '2026-12-13 current confirmed codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
 reader: an agent that onboards a project
 status_since: 2026-12-13
 ---
@@ -21,3 +22,5 @@ status_since: 2026-12-13
 ## Reaffirmed
 
 2026-12-13: 2026-12-13: Anchored at the whole `src/prompts/source.md`, because the onboarding preamble and `## Gathered Project Data` sit under no heading that an anchor names, and `RAW_ONBOARDING_PROMPT` is an `include_str!` const.
+
+2026-12-13: re-hashed: @seg markers added, text unchanged

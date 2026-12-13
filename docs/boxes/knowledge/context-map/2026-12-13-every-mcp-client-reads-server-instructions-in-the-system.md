@@ -5,12 +5,13 @@ title: Every MCP client reads server_instructions, in the system prompt of every
 anchors:
 - src/prompts/mod.rs#SERVER_INSTRUCTIONS sha256:b6d4df8f485b5abe75cffc355a8aaa08416a7142618b716fe1c1db10c6e90af2
 - src/prompts/mod.rs#build_server_instructions sha256:1bb76e6dd88c493909e32dac0ff48ec8eb40eb5606093621517ae8b710c2af5c
-- src/prompts/source.md sha256:c6263baf712ec0729589b6af48afb5c2222a7bbb2e3d479cba91a627288e02b8
+- src/prompts/source.md sha256:5c96d11932b671eda2127c273254ffa8e40c926b398611f86b847a9be83962ac
 created: 2026-12-13
 entry_kind: surface
 log:
 - '2026-12-13 current created codescout:7b72cbf1-39c2-4d0c-844c-d4d81f0705a3'
 - '2026-12-13 current confirmed codescout:7b72cbf1-39c2-4d0c-844c-d4d81f0705a3'
+- '2026-12-13 current confirmed codescout:475155e2-5664-42bc-ae5e-c201e7800a13'
 reader: every MCP client
 status_since: 2026-12-13
 ---
@@ -22,3 +23,5 @@ status_since: 2026-12-13
 ## Reaffirmed
 
 2026-12-13: 2026-12-13: Anchored at the whole `src/prompts/source.md`, because `SERVER_INSTRUCTIONS` is an `include_str!` const whose anchor hashes only the macro call, and the slice preamble sits under no heading.
+
+2026-12-13: re-hashed: @seg markers added, text unchanged
