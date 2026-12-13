@@ -18,3 +18,7 @@ tool: doc
 **Why it waits:** Inputs are empty, so the intent is unknown. The gate protects the shared catalog.
 
 Source: the Watchlist of the frictions ledger, moved on 2026-11-21.
+
+## Now
+
+2026-12-13, read on HEAD: `CODESCOUT_ALLOW_TEMP_WORKSPACE` appears nowhere in `src/`, `scripts/` or `bundled/`, and no code produces the refusal text "refusing to write an artifact rooted under the system temp dir ... shared persistent catalog": only the usage classifier (`src/usage/db.rs`, `artifact_rooted_in_temp`) and a test fixture still carry it. So the hint this entry complains about is gone. Not tested live (a temp-rooted `doc create` would write to the shared catalog). Next: run one `doc create` from a temp-rooted workspace against an isolated catalog; if it succeeds or refuses with a new text, close this entry fixed-verified and drop the dead classifier branch.
