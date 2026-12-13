@@ -1,0 +1,70 @@
+---
+box: knowledge
+collection: prompt-engineering
+lifetime: ledger
+singleton: false
+summary: "the graph of prompt pieces: fragments, the features they give, and what needs or excludes what"
+version: 1
+entry_kinds:
+- fragment
+- feature
+anchored_kinds:
+- fragment
+judged_kinds:
+- fragment
+shared_anchor_kinds:
+- fragment
+statuses:
+  current: open
+  superseded: terminal
+  dropped: terminal
+initial_status: current
+commit: new-entries
+key_style: dated
+hot_cap: 60
+---
+
+# {title}
+
+The graph of the prompts of this repository: which piece of which prompt does which job, and which pieces need or exclude each other. Read it to compose a new prompt from pieces that already work. The text of a piece stays at its anchor; an entry here describes it and links it.
+
+## Nodes
+
+- `fragment`: one piece of a prompt file that is copied or dropped as a unit. It is a `<!-- @seg name -->` segment, or a Rust const. Anchor it: `--anchor path.md#@segment` or `--anchor path#CONST`. Body: `**Holds:**` one line on what the piece says.
+- `feature`: a capability that a prompt can have, for example "verifies at the bytes". The title names it. The body says in one line how a reader can tell that a prompt has it. A feature has no anchor.
+
+## Edges
+
+One relation line each, at column 0, with `[[key]]` targets. A target may continue on the next lines until a blank line.
+
+- `**Part of:**` the `knowledge/context-map` surface entry that holds the piece (a fragment).
+- `**Provides:**` the feature that the piece gives (a fragment).
+- `**Requires:**` a fragment or a feature that must come with it.
+- `**Conflicts with:**` a fragment that must not appear with it.
+
+A fragment with no `**Provides:**` line is not reachable from a feature: `check` names it.
+
+## Anchors
+
+- Anchor a segment as `path.md#@segment`; the hash covers the text of that segment alone.
+- Two fragments may share an anchor (`shared_anchor_kinds`).
+- When `check` names a fragment, re-read its text. Then `reaffirm` the entry if it is still true, or `supersede` it with a new one.
+
+## Verbs
+
+- `graph [<key or word>] [--rel R]...`: the edges around one entry, or the out-edges of every live entry.
+- `neighbors <key> [--in|--out|--both] [--rel R]... [--depth N]`: the entries within N hops.
+- `path <from> <to> [--rel R]... [--depth N]`: the shortest chain of edges between two entries.
+- `compose <feature>...`: the fragments that give those features, with their text, in order.
+- `check`: the graph's own findings. `--rel any` walks every edge, citations included.
+
+## Not here
+
+- The text of a prompt: it stays in its file.
+- A decision with its alternatives: `knowledge/adr`.
+- A tool description: it is outside this graph.
+
+## How an entry ends
+
+- `superseded`: a newer entry replaces it. The body names it.
+- `dropped`: the piece no longer exists. The body says why in one line.

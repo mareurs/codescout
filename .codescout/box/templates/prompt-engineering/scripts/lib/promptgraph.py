@@ -1,0 +1,178 @@
+"""Shared helpers of the prompt-engineering verbs: read the graph from the derived index, resolve a word, render edges.
+
+A verb reads the graph with depth-1 `doc.get(include_links=True)` calls, one per node, and caches each answer.
+Nothing here writes: a verb that needs a write has no place in this collection.
+"""
+import argparse
+import os
+from dataclasses import dataclass
+
+import codescout
+
+REFUSAL = "NOT DONE — "
+DEFAULT_RELS = ("part_of", "provides", "requires", "conflicts_with")
+ENTRY_BUDGET = 200
+CITES = "cites"
+
+
+class Refused(Exception):
+    """A reason a verb cannot answer; the verb prints `REFUSAL + str(e)` and returns 2."""
+
+
+class NoSuchKey(Refused):
+    """The key names no document of this checkout."""
+
+
+@dataclass(frozen=True)
+class Edge:
+    src: str
+    rel: str
+    dst: str
+
+    def line(self):
+        return f"{self.src} --{self.rel}--> {self.dst}"
+
+
+@dataclass
+class Node:
+    key: str
+    title: str
+    kind: str
+    status: str
+    anchors: list
+    out: list
+    inc: list
+
+
+def _read(key):
+    return codescout.doc.get(id=key, include_links=True, links_direction="both")
+
+
+class Graph:
+    """The nodes read so far. `reads` counts the `doc.get` calls, for the entry budget."""
+
+    def __init__(self, get=None):
+        self._get = get or _read
+        self._nodes = {}
+        self.reads = 0
+
+    def node(self, key):
+        if key in self._nodes:
+            return self._nodes[key]
+        self.reads += 1
+        try:
+            answer = self._get(key)
+        except codescout.CodescoutError as e:
+            if "no committed or working-tree document" in str(e):
+                raise NoSuchKey(f"no document has the key `{key}`") from e
+            raise Refused(f"codescout failed on `{key}`: {e}") from e
+        links = answer.get("links") or {}
+        extra = answer.get("extra") or {}
+        node = Node(
+            key=key,
+            title=str(answer.get("title") or ""),
+            kind=str(extra.get("entry_kind") or ""),
+            status=str(answer.get("status") or ""),
+            anchors=list(extra.get("anchors") or []),
+            out=[Edge(key, l.get("rel") or CITES, l["key"]) for l in links.get("outgoing") or [] if l.get("key")],
+            inc=[Edge(l["key"], l.get("rel") or CITES, key) for l in links.get("incoming") or [] if l.get("key")],
+        )
+        self._nodes[key] = node
+        return node
+
+    def edges(self, key, direction, rels):
+        """The edges of `key` in `direction` (`out`, `in` or `both`), kept when their rel is in `rels` (`None`: any)."""
+        node = self.node(key)
+        found = []
+        if direction in ("out", "both"):
+            found += node.out
+        if direction in ("in", "both"):
+            found += node.inc
+        seen, kept = set(), []
+        for edge in found:
+            if (rels is None or edge.rel in rels) and edge not in seen:
+                seen.add(edge)
+                kept.append(edge)
+        return kept
+
+
+def _project_args():
+    root = os.environ.get("CODESCOUT_PROJECT")
+    return ["--project", root] if root else []
+
+
+def live_entries(box_key):
+    """The entries of `box_key` whose status is `current`, as `box list --json` prints them."""
+    try:
+        answer = codescout.run("box", *_project_args(), box_key, "list", "--json")
+    except codescout.CodescoutError as e:
+        raise Refused(f"codescout failed: {e}") from e
+    entries = answer.get("entries") if isinstance(answer, dict) else None
+    if not isinstance(entries, list):
+        raise Refused(f"`codescout box {box_key} list --json` returned no `entries` list")
+    return [e for e in entries if e.get("status") == "current"]
+
+
+def resolve(word, box_key, graph):
+    """The key that `word` names: an exact key, else the one live entry whose key or title holds `word`."""
+    try:
+        graph.node(word)
+        return word
+    except NoSuchKey:
+        pass
+    needle = word.lower()
+    hits = [e for e in live_entries(box_key) if needle in str(e.get("key", "")).lower() or needle in str(e.get("title", "")).lower()]
+    if not hits:
+        raise Refused(f"`{word}` is no key, and no live entry of {box_key} has it in its key or title")
+    if len(hits) > 1:
+        shown = ", ".join(f"`{e['key']}`" for e in hits[:5])
+        more = f" and {len(hits) - 5} more" if len(hits) > 5 else ""
+        raise Refused(f"`{word}` matches {len(hits)} entries: {shown}{more}; give one key")
+    return hits[0]["key"]
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Refused(message)
+
+
+def parse(args, spec):
+    """Parse `args`. `spec` is a list of `(names, kwargs)` pairs for `add_argument`; a bad argument raises `Refused`."""
+    parser = _Parser(add_help=False, allow_abbrev=False)
+    for names, kwargs in spec:
+        parser.add_argument(*names, **kwargs)
+    return parser.parse_args(args)
+
+
+def rels_of(values):
+    """The rels to walk: `None` for `any`, the values given, or the four default rels."""
+    if "any" in values:
+        return None
+    return set(values) if values else set(DEFAULT_RELS)
+
+
+def describe_rels(rels):
+    return "any" if rels is None else ",".join(sorted(rels))
+
+
+def none_found(start, direction, rels, depth):
+    """The negative line: it names what was searched."""
+    return f"no edges of {start} (direction {direction}, rels {describe_rels(rels)}, depth {depth})"
+
+
+def render(edges, graph):
+    """The edge lines, a blank line, then `<key>: <title>` once per node in order of first appearance."""
+    lines = [e.line() for e in edges]
+    order = []
+    for e in edges:
+        for key in (e.src, e.dst):
+            if key not in order:
+                order.append(key)
+    lines.append("")
+    for key in order:
+        try:
+            title = graph.node(key).title
+        except NoSuchKey:
+            title = "(not in the index)"
+        lines.append(f"{key}: {title}")
+    return lines
