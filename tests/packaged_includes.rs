@@ -616,3 +616,24 @@ fn every_bundled_file_is_embedded_and_every_escaping_script_embed_is_bundled() {
     let got = membership_violations(&embedded_targets(), &tracked("bundled/"), &exceptions);
     assert!(got.is_empty(), "{}", got.join("\n"));
 }
+
+/// The assembly reads the sources and the box texts from the package folder; a build from the
+/// published package fails if one is missing. `cargo package --list` is the oracle.
+#[test]
+fn every_file_the_build_assembles_is_packaged() {
+    use codescout::markdown::prompt_assembly::{BOX_TEXT_DIR, PROMPT_SOURCES};
+    let shipped = packaged_files("codescout").expect("`cargo package --list` must answer");
+    let mut wanted: Vec<String> = PROMPT_SOURCES.iter().map(|s| s.to_string()).collect();
+    wanted.extend(tracked(&format!("{BOX_TEXT_DIR}/")));
+    let missing: Vec<&String> = wanted.iter().filter(|p| !shipped.contains(*p)).collect();
+    assert!(
+        missing.is_empty(),
+        "`build.rs` assembles these files but `cargo package` does not ship them:\n  {}\n\nThe box \
+         text folder is re-included by the `!{BOX_TEXT_DIR}/` entry of `Cargo.toml`'s `exclude`.",
+        missing
+            .iter()
+            .map(|s| s.as_str())
+            .collect::<Vec<_>>()
+            .join("\n  ")
+    );
+}
