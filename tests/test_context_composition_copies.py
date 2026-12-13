@@ -1,4 +1,4 @@
-"""The scripts of the `context-engineering/architecture` collection are copies of the repo-local template's scripts.
+"""The scripts of the `context-engineering/composition` collection are copies of the repo-local template's scripts.
 
 `codescout box new` copies the template's `scripts/` folder once. A later change to the template does not reach the
 collection by itself, so this test fails when the two folders differ in any file, in either direction.
@@ -6,8 +6,8 @@ collection by itself, so this test fails when the two folders differ in any file
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TEMPLATE = ROOT / ".codescout" / "box" / "templates" / "context-architecture" / "scripts"
-COLLECTION = ROOT / "docs" / "boxes" / "context-engineering" / "architecture" / "scripts"
+TEMPLATE = ROOT / ".codescout" / "box" / "templates" / "context-composition" / "scripts"
+COLLECTION = ROOT / "docs" / "boxes" / "context-engineering" / "composition" / "scripts"
 
 
 def files_of(folder):

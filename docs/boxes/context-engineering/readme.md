@@ -19,7 +19,7 @@ A learning sphere: one unit that learns how a harness builds the context of its 
 
 - `claude-patterns`: how Claude Code and the tools it carries build context: a tool description, a server instruction, a response shape, a system reminder. One pattern per entry, with codescout's status.
 - `context-map`: each text that a codescout agent reads, one anchored entry per surface, with its reader.
-- `architecture`: the pieces of those texts (fragments), the features they give, and what needs or excludes what; its verbs walk the graph and compose a new text from it.
+- `composition`: the pieces of those texts (fragments), the features they give, and what needs or excludes what; its verbs walk the graph and compose a new text from it.
 
 ## Not here
 

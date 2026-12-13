@@ -86,4 +86,4 @@ def test_check_writes_nothing(fake, capsys):
     feature(fake, "F")
     fake.list_entries("F")
     fake.load("check").main([])
-    assert set(fake.runs) <= {("box", "context-engineering/architecture", "list", "--json")}
+    assert set(fake.runs) <= {("box", "context-engineering/composition", "list", "--json")}

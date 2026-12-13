@@ -13,8 +13,8 @@ Date: 2026-12-13. Status: draft, for the operator's approval. Project 2 of 2: it
 segments and adds the anchor form `path.md#@<segment>`. A fragment is one segment.
 
 **Later changes (2026-12-13, operator):** the collection moved from `knowledge/prompt-engineering` to
-`context-engineering/architecture`, and the template `prompt-engineering` is now `context-architecture`
-(`.codescout/box/templates/context-architecture/`). The copy test is `tests/test_context_architecture_copies.py`.
+`context-engineering/composition`, and the template `prompt-engineering` is now `context-composition`
+(`.codescout/box/templates/context-composition/`). The copy test is `tests/test_context_composition_copies.py`.
 The paths of the template below keep their old name.
 
 ## Intent
@@ -40,7 +40,7 @@ the trigger for moving them into Rust (see Approaches).
 
 ## Goals
 
-- A collection `context-engineering/architecture` holds two kinds of node: `fragment` (a piece of
+- A collection `context-engineering/composition` holds two kinds of node: `fragment` (a piece of
   prompt text, anchored at the code that holds it) and `feature` (a capability a prompt can have,
   such as "untrusted data is fenced" or "routes navigation to codescout tools").
 - A prompt node is the existing `context-engineering/context-map` surface entry of that prompt. The new
@@ -50,7 +50,7 @@ the trigger for moving them into Rust (see Approaches).
   - `**Provides:** [[<feature key>]]` — the fragment gives that feature (rel `provides`).
   - `**Requires:** [[<fragment key>]]` — the fragment makes sense only with that one (rel `requires`).
   - `**Conflicts with:** [[<fragment key>]]` — the two must not be in one prompt (rel `conflicts_with`).
-- Four verbs, run as `codescout box context-engineering/architecture <verb>`:
+- Four verbs, run as `codescout box context-engineering/composition <verb>`:
   - `graph [<key>]` — every edge of the collection, or the edges within one hop of `<key>`, one line
     each: `<src> --<rel>--> <dst>`.
   - `neighbors <key> [--in|--out|--both] [--rel <rel>]... [--depth N]` — a breadth-first walk in either
@@ -188,7 +188,7 @@ helper module beside the verb files is importable and is not listed as a verb).
   A feature that no live fragment provides is an error line naming the feature; the rest still
   composes, and the exit code is 1.
   A fragment whose anchor has drifted (the stored hash no longer matches the code, which
-  `codescout box context-engineering/architecture check --json` reports) is still printed, marked
+  `codescout box context-engineering/composition check --json` reports) is still printed, marked
   `DRIFTED — re-read and reaffirm`, and the exit code is 1. *(Author's call: the text is what the
   code holds now; hiding it would make `compose` disagree with the code.)*
 - **Exit codes** follow the box verbs: 0 answered, 1 findings (conflict, missing feature), 2

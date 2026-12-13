@@ -1,4 +1,4 @@
-"""Report the findings of the context-architecture graph itself, one line each: `<key>: <what is wrong>`.
+"""Report the findings of the context-composition graph itself, one line each: `<key>: <what is wrong>`.
 
     codescout box <address> check
 

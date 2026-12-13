@@ -1,6 +1,6 @@
 ---
 kind: collection
-title: Context architecture
+title: Context composition
 anchored_kinds:
 - fragment
 commit: new-entries
@@ -19,10 +19,10 @@ statuses:
   current: open
   superseded: terminal
   dropped: terminal
-template: context-architecture
+template: context-composition
 template_version: 1
 ---
 
-# Context architecture
+# Context composition
 
 The graph of the prompts of this repository: which piece of which prompt does which job, and which pieces need or exclude each other. Read it to compose a new prompt from pieces that already work. The text of a piece stays at its anchor; an entry here describes it and links it.
