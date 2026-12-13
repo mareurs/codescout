@@ -78,3 +78,11 @@ def test_graph_writes_nothing(fake, capsys):
     fake.load("graph").main(["a"])
     assert set(fake.runs) <= {("box", "knowledge/prompt-engineering", "list", "--json")}
     assert all(set(g) <= {"id", "include_links", "links_direction"} for g in fake.gets)
+
+
+def test_a_phrase_that_is_no_key_syntax_still_resolves_by_title(fake, capsys):
+    fake.add("one-key", "Verify at the bytes", out=[("provides", "x")])
+    fake.add("x", "X", kind="feature")
+    fake.list_entries("one-key")
+    assert fake.load("graph").main(["verify at"]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == 'graph of one-key (matched "verify at")'

@@ -14,6 +14,8 @@ REFUSAL = "NOT DONE — "
 DEFAULT_RELS = ("part_of", "provides", "requires", "conflicts_with")
 ENTRY_BUDGET = 200
 CITES = "cites"
+# What `doc.get` says when the id names no document: a key that no file holds, or a word that is no key at all.
+NO_DOCUMENT_TEXTS = ("no committed or working-tree document", "which is not a document key")
 
 
 class Refused(Exception):
@@ -68,7 +70,7 @@ class Graph:
         try:
             answer = self._get(key)
         except codescout.CodescoutError as e:
-            if "no committed or working-tree document" in str(e):
+            if any(text in str(e) for text in NO_DOCUMENT_TEXTS):
                 self._missing.add(key)
                 raise NoSuchKey(f"no document has the key `{key}`") from e
             raise Refused(f"codescout failed on `{key}`: {e}") from e

@@ -27,6 +27,8 @@ class FakeDoc:
     def get(self, **kw):
         self.owner.gets.append(kw)
         key = kw["id"]
+        if " " in key:
+            raise CodescoutError(f'`id` is "{key}", which is not a document key. doc(action="find") lists the keys')
         if key not in self.owner.nodes:
             raise CodescoutError(f"`id`: no committed or working-tree document of this checkout has the key `{key}`")
         return self.owner.nodes[key]
