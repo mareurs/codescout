@@ -28,3 +28,7 @@ By ten-day period the share fell: 47% (2026-11-11..20, n 375), 41% (..30, n 401)
 **Blind spots:** a session is not a process (a codescout restart inside a session empties the memory and is counted as "within 300 s"); the [7900, 9500) window is a proxy for a budget timeout, not its log line.
 
 **Next:** (1) put the language in the `request_with_timeout` span, so a slow leg names its server; (2) with that, decide whether the memory should outlive 300 s or the process (the servers are shared per workspace, the memory is not); (3) stop asking `workspace/symbol` of a server that answered `-32601` once.
+
+## Now
+
+Step 1 done in c20edbc9c (gate green): each `workspace/symbol` leg of a project-wide search logs, at debug, `workspace/symbol leg` with `language`, `elapsed_ms`, `budget_ms` and `outcome`. Next: after a release and `/mcp`, run a few no-path `symbols` searches, read the leg lines in the instance's `.codescout/debug.log*` and name the slow server; then decide steps 2 and 3.
