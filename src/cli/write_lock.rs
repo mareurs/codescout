@@ -57,6 +57,27 @@ pub(crate) async fn take(
     ctx: &crate::librarian::tools::ToolContext,
     command: &str,
 ) -> Result<WriteGuard> {
+    let (root, timeout) = lock_target(ctx)?;
+    // The writers that take this lock read the derived index. A cold one is built here, before the
+    // wait, because a build inside the lock outlasts the wait of the next writer.
+    if let Some(cp) = ctx.current_project.as_deref() {
+        crate::librarian::derived::reader::warm(&cp.git_root).await;
+    }
+    take_at(&root, timeout, command).await
+}
+
+/// [`take`] for a write that reads no derived index (`audit-doc-refs --write-baseline`): the same
+/// lock and wait, and no index is built before it.
+pub(crate) async fn take_unindexed(
+    ctx: &crate::librarian::tools::ToolContext,
+    command: &str,
+) -> Result<WriteGuard> {
+    let (root, timeout) = lock_target(ctx)?;
+    take_at(&root, timeout, command).await
+}
+
+/// The directory whose lock a CLI write of `ctx` takes, and how long it waits for it.
+fn lock_target(ctx: &crate::librarian::tools::ToolContext) -> Result<(PathBuf, Duration)> {
     let cp = ctx.current_project.as_deref().ok_or_else(|| {
         anyhow!(
             "no project to lock for this write; run it inside a project or pass `--project <dir>`"
@@ -65,12 +86,10 @@ pub(crate) async fn take(
     let root = lock_root(cp);
     let config = crate::config::project::ProjectConfig::load_or_default(&root)
         .context("reading the project's write-lock timeout")?;
-    take_at(
-        &root,
+    Ok((
+        root,
         Duration::from_secs(config.security.write_lock_timeout_secs),
-        command,
-    )
-    .await
+    ))
 }
 
 /// [`take`] below the project lookup: lock `<root>/.codescout/write.lock` within `timeout`.
@@ -291,5 +310,73 @@ mod tests {
             .await
             .unwrap();
         assert!(free.is_some(), "the lock is taken once it is free");
+    }
+
+    /// An opted-in project whose derived index is cold, with a 1 s write-lock wait, and its context.
+    fn cold_project() -> (
+        tempfile::TempDir,
+        PathBuf,
+        crate::librarian::tools::ToolContext,
+    ) {
+        let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[("docs/a.md", "x\n")]);
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        std::fs::write(
+            root.join(".codescout/project.toml"),
+            "[project]\nname = \"t\"\n[security]\nwrite_lock_timeout_secs = 1\n",
+        )
+        .unwrap();
+        let ctx = crate::librarian::tools::testfixture::derived_ctx(
+            crate::librarian::tools::testfixture::plain(&root),
+        );
+        assert!(
+            !root.join(".codescout/derived.db").exists(),
+            "the fixture starts cold"
+        );
+        (tmp, root, ctx)
+    }
+
+    /// A writer that finds the derived index cold builds it before it waits for the project lock,
+    /// so a build never runs inside the lock: here the lock is held by another, the wait is refused,
+    /// and the index is built all the same.
+    // mutation: take the lock first, or leave the warm-up out of `take`.
+    #[tokio::test]
+    async fn take_builds_a_cold_index_before_it_waits_for_the_lock() {
+        let (_tmp, root, ctx) = cold_project();
+        let held = take_at(
+            &root,
+            Duration::from_secs(1),
+            "codescout:sid-beta append_entry",
+        )
+        .await
+        .unwrap();
+        let err = take(&ctx, "doc update")
+            .await
+            .err()
+            .expect("a held lock refuses the second writer");
+        assert!(
+            format!("{err:#}").contains("codescout:sid-beta append_entry"),
+            "the refusal names the holder, got: {err:#}"
+        );
+        assert!(
+            root.join(".codescout/derived.db").exists(),
+            "the index was built before the wait, not inside a lock"
+        );
+        drop(held);
+    }
+
+    /// The baseline write reads no index, so its lock builds none.
+    // mutation: warm inside `take_unindexed`, or in `lock_for`.
+    #[tokio::test]
+    async fn a_baseline_write_builds_no_derived_index() {
+        let (_tmp, root, ctx) = cold_project();
+        let write_args = audit(&["--baseline", "b.txt", "--write-baseline"]);
+        let guard = crate::cli::audit_doc_refs::lock_for(&ctx, &write_args)
+            .await
+            .unwrap();
+        assert!(guard.is_some(), "the baseline write takes the lock");
+        assert!(
+            !root.join(".codescout/derived.db").exists(),
+            "and builds no index it does not read"
+        );
     }
 }

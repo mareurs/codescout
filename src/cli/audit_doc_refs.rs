@@ -88,7 +88,7 @@ pub(crate) async fn lock_for(
         return Ok(None);
     }
     Ok(Some(
-        crate::cli::write_lock::take(ctx, "audit-doc-refs --write-baseline").await?,
+        crate::cli::write_lock::take_unindexed(ctx, "audit-doc-refs --write-baseline").await?,
     ))
 }
 

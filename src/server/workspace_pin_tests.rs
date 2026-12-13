@@ -620,6 +620,91 @@ async fn a_pin_that_vanishes_before_the_write_lock_is_a_recoverable_refusal() {
     assert_eq!(tree_listing(&host_root), Vec::<String>::new());
 }
 
+/// A box write of `memory` (`doc` is no MCP tool; the box route calls its writers in-process) builds
+/// a cold derived index BEFORE it waits for the project write lock, so a build never runs inside the
+/// lock: a second writer waits only `write_lock_timeout_secs` for it and was refused after 5 s while
+/// the first built the index for 12 s. Driven at the lock acquisition, as the vanished-pin test is,
+/// on a checkout that has opted in and has no index yet. Another writer holds the lock, so the call
+/// is refused, and the index is built all the same: that order is the point.
+// mutation: leave the warm-up out of `acquire_write_guard_if_writing`, or take it after the lock.
+#[tokio::test]
+async fn a_box_write_builds_a_cold_derived_index_before_it_waits_for_the_write_lock() {
+    let (_home, server) = make_server().await;
+    let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("docs/a.md", "x\n")]);
+    std::fs::create_dir_all(root.join(".codescout")).unwrap();
+    std::fs::write(
+        root.join(".codescout/project.toml"),
+        "[project]\nname = \"t\"\n\n[security]\nwrite_lock_timeout_secs = 1\n",
+    )
+    .unwrap();
+    let index = root.join(".codescout/derived.db");
+    assert!(!index.exists(), "the fixture starts cold");
+    let _held = server
+        .acquire_write_guard_if_writing(
+            "memory",
+            &serde_json::from_str(WRITE_TOPIC).unwrap(),
+            Some(&root),
+        )
+        .await
+        .expect("no protocol error")
+        .expect("the first writer takes the lock")
+        .expect("a memory write is a write");
+    assert!(!index.exists(), "a memory write builds no index");
+
+    let box_write = serde_json::json!({"action": "add", "box": "quality/bugs", "title": "t"});
+    assert!(
+        server.is_write_call("memory", &box_write),
+        "precondition: this box call is a write"
+    );
+    let refusal = match server
+        .acquire_write_guard_if_writing("memory", &box_write, Some(&root))
+        .await
+    {
+        Ok(Err(refusal)) => refusal,
+        Ok(Ok(_)) => panic!("a held lock must refuse the second writer"),
+        Err(e) => panic!("must not be a protocol error: {e:?}"),
+    };
+    let body = recoverable_body("write lock", &refusal);
+    assert!(
+        body["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("waiting for in-process write lock")),
+        "the wait was refused; got: {body}"
+    );
+    assert!(
+        index.exists(),
+        "and the index was built before the wait, not inside a lock"
+    );
+}
+
+/// Only a box write warms the index: a box read takes no lock and builds nothing here (its own
+/// read builds it), and a write of a memory topic or of another tool reads no derived index.
+// mutation: warm for every memory write, or for every write.
+#[tokio::test]
+async fn only_a_box_write_builds_the_derived_index_before_the_lock() {
+    let (_home, server) = make_server().await;
+    let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("docs/a.md", "x\n")]);
+    let index = root.join(".codescout/derived.db");
+    for (name, input) in [
+        (
+            "memory",
+            serde_json::json!({"action": "list", "box": "quality/bugs"}),
+        ),
+        ("memory", serde_json::from_str(WRITE_TOPIC).unwrap()),
+        (
+            "create_file",
+            serde_json::json!({"path": "x.txt", "content": "c"}),
+        ),
+    ] {
+        let _guard = server
+            .acquire_write_guard_if_writing(name, &input, Some(&root))
+            .await
+            .expect("no protocol error")
+            .expect("no refusal");
+        assert!(!index.exists(), "{name} {input} must build no index");
+    }
+}
+
 /// F2 (route 3), the case the existing project.toml hint is FOR: an unparseable config. The
 /// write was a protocol error here (`write gate: parsing .../project.toml`); both calls must
 /// be recoverable and both must point at project.toml.

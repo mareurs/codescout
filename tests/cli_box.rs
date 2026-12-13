@@ -12751,8 +12751,13 @@ fn the_json_skeleton_view_carries_the_lines_in_one_object() {
     let v: serde_json::Value = serde_json::from_str(&shown).expect("one JSON object");
     let lines = v["skeleton"].as_array().expect("a skeleton array");
     assert_eq!(lines[0], SKELETON_MADE, "{shown}");
-    assert!(text(&out.stderr).is_empty(), "{}", text(&out.stderr));
-    // A call that made nothing adds no key.
+    // The skeleton lines are on stdout only. A first call builds the derived index before its write
+    // lock (`derived::reader::warm`) and `open_fresh` logs that at INFO: stderr carries nothing else.
+    let err = text(&out.stderr);
+    assert!(
+        err.lines().all(|l| l.contains("derived index refreshed")),
+        "{err}"
+    );
     let again = boxed(&fx, &["--json"]);
     let v: serde_json::Value = serde_json::from_str(&text(&again.stdout)).unwrap();
     assert!(v.get("skeleton").is_none(), "{v}");

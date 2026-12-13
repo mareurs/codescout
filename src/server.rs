@@ -1297,7 +1297,7 @@ impl CodeScoutServer {
         // input, so it is the same recoverable refusal the tool bodies give
         // (`agent::pin_resolution_refusal`), never a protocol error. Only the session's own
         // default project, which no caller chose, keeps the protocol error.
-        let (mutex, fd_lock, holder_path, timeout_secs) = match self
+        let (mutex, fd_lock, holder_path, timeout_secs, project_root) = match self
             .agent
             .with_project_at(override_root, |p| {
                 Ok((
@@ -1305,6 +1305,7 @@ impl CodeScoutServer {
                     p.file_lock.clone(),
                     crate::agent::holder_record_path(&p.root),
                     p.config.security.write_lock_timeout_secs,
+                    p.root.clone(),
                 ))
             })
             .await
@@ -1326,6 +1327,15 @@ impl CodeScoutServer {
                 .filter_map(|v| std::env::var(v).ok().map(|val| (*v, val))),
         );
         let holder = format!("codescout:{} {name}", session.id().unwrap_or("anonymous"));
+        // `doc` is no MCP tool: a `memory` write that names a `box` reaches the `doc` writers
+        // in-process, under this lock, and they read the derived index. A cold one is built
+        // here, before the lock: a build inside it outlasts the wait of the next writer, which
+        // is refused at `timeout_secs`.
+        if name == "memory" && input.get("box").is_some_and(serde_json::Value::is_string) {
+            let abs = std::fs::canonicalize(&project_root).unwrap_or(project_root);
+            let git_root = crate::librarian::current_project::lookup_git_root(&abs).unwrap_or(abs);
+            crate::librarian::derived::reader::warm(&git_root).await;
+        }
         match crate::agent::acquire_write_guard(
             mutex,
             fd_lock,

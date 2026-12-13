@@ -10,6 +10,8 @@ Two lock layers protect each write:
 
 The lock is held for the full duration of the tool call and released on drop (`WriteGuard` RAII).
 
+A write that reads the derived index builds a cold one before it waits for the lock, so a build does not run inside it. A build takes 12 to 26 s on a repository of 9,000 files, and a second writer waits only `write_lock_timeout_secs`. This covers a `memory` write that names a `box` and the `codescout` CLI writers; `audit-doc-refs --write-baseline` reads no index and builds none. A checkout that has not opted in has no index, and nothing is built for it.
+
 ## Behavior on Contention
 
 If a write-tool call cannot acquire the cross-process lock within the timeout, it returns a `RecoverableError` (MCP `isError: false`). The agent receives a message:

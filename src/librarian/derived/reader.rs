@@ -83,6 +83,36 @@ pub(crate) fn open_fresh(git_root: &Path) -> anyhow::Result<Fresh> {
     open_fresh_body(git_root, true)
 }
 
+/// Bring the derived index of the checkout at `git_root` up to date, for a caller that is about to
+/// take a write lock. A write that finds the index cold builds it inside the call, and so inside
+/// the locks it holds: a build takes 12 to 26 s on a repository of 9,000 files, and a second writer
+/// waits only `write_lock_timeout_secs` (5 s by default) before it is refused. The caller builds
+/// first, takes the locks, and the write finds the index current, or one commit behind at about
+/// 0.4 s.
+///
+/// Best effort, and it never fails the call: a checkout that has not opted in has no index to
+/// build, and any refusal of [`open_fresh`] is left for the write's own read, which names it to
+/// its caller. Two builders are safe: the build lock serializes them, and the second finds the
+/// index built. A write that lands between this build and the caller's lock costs the next reader
+/// an incremental refresh, nothing more. Runs [`open_fresh`] on a blocking thread, holding no
+/// catalog lock.
+pub(crate) async fn warm(git_root: &Path) {
+    let root = git_root.to_path_buf();
+    let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        if !super::guard::opted_in(&root)? {
+            return Ok(());
+        }
+        open_fresh(&root).map(|_| ())
+    })
+    .await;
+    match outcome {
+        Ok(Ok(())) => {}
+        // The write's own read meets the same refusal and names it to its caller.
+        Ok(Err(e)) => tracing::debug!("derived index warm-up refused: {e:#}"),
+        Err(e) => tracing::warn!("derived index warm-up did not finish: {e}"),
+    }
+}
+
 /// [`open_fresh`] with the seeding of a new linked worktree's index switched on or off: a test
 /// builds the oracle of a worktree with it off.
 #[cfg(test)]
@@ -404,6 +434,59 @@ mod tests {
     /// Whether anything exists at `path`, a link included.
     fn exists(path: &Path) -> bool {
         std::fs::symlink_metadata(path).is_ok()
+    }
+
+    /// The index file of the checkout at `root`.
+    fn index_file(root: &Path) -> PathBuf {
+        root.join(".codescout").join("derived.db")
+    }
+
+    // mutation: make `warm` do nothing, or build only when the index is already there.
+    #[tokio::test]
+    async fn warm_builds_the_index_of_an_opted_in_checkout_so_the_next_open_is_current() {
+        let fx = checkout_of(&two_commits());
+        assert!(!exists(&index_file(&fx.root)), "the fixture starts cold");
+        warm(&fx.root).await;
+        assert!(exists(&index_file(&fx.root)), "warm built the index");
+        assert_eq!(refresh_of(&fx.root), Refresh::Current);
+    }
+
+    // mutation: drop the opt-in check in `warm`.
+    #[tokio::test]
+    async fn warm_leaves_a_checkout_that_has_not_opted_in_alone() {
+        let fx = checkout_of(&[vec![("docs/a.md", A_V1)]]);
+        // The catalog path is ignored here, but not by a committed `.gitignore` line, so the
+        // checkout has not opted in and `open_fresh` alone would build the index.
+        write(&fx.root, ".git/info/exclude", "/.codescout/derived.db*\n");
+        warm(&fx.root).await;
+        assert!(!exists(&index_file(&fx.root)), "no opt-in, no index");
+        assert!(
+            !exists(&fx.root.join(".codescout")),
+            "and nothing else is created either"
+        );
+    }
+
+    // mutation: let `warm` panic on the refusal of the open, or of the opt-in check.
+    #[tokio::test]
+    async fn warm_never_fails_on_a_refusal_or_on_a_directory_that_is_no_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = std::fs::canonicalize(dir.path()).unwrap();
+        warm(&plain).await;
+        warm(&plain.join("no-such-directory")).await;
+        assert_eq!(
+            std::fs::read_dir(&plain).unwrap().count(),
+            0,
+            "nothing is created"
+        );
+        // An opted-in checkout whose index file is not a database: `open_fresh` refuses it.
+        let fx = checkout_of(&two_commits());
+        write(&fx.root, ".codescout/derived.db", "not a database");
+        warm(&fx.root).await;
+        assert_eq!(
+            std::fs::read_to_string(index_file(&fx.root)).unwrap(),
+            "not a database",
+            "the refusal is the write's to report; warm leaves the file as it was"
+        );
     }
 
     // mutation: report `Current` without checking, or always rebuild.
