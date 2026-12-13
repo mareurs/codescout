@@ -1,0 +1,37 @@
+# SDD ledger — plan: /home/marius/work/claude/codescout/docs/superpowers/plans/2026-12-13-context-map-box.md
+Spec: docs/superpowers/specs/2026-12-13-context-map-box-design.md (reachable)
+Operator go: Broca (code e4d4ba71) chose Native execution on 2026-12-13.
+Pre-flight: Task 1 produces the template and the Rust-const rule; Task 2 consumes the template; Tasks 3-5 consume the collection and the rule. No conflicts.
+Ruling: run in the shared checkout on branch `experiments` (not a worktree) — `box add` commits to the current branch and attachments are not committed in a linked worktree; CLAUDE.md prescribes path-only commits here — cost if wrong: commits sit among peers' commits.
+Ruling: no Rust production code in this plan, so the plan's scratch-repo commands and `codescout box ... check` runs are the tests; each is run for RED (refusal or flag) and GREEN — cost if wrong: none for code, a weaker proof for entries.
+Task 1: Ruling: the mechanism tests ran in the scratch repo (scratchpad/cm-test.sh and a follow-up): Rust const anchor `src/a.rs#A` filed; check clean before the change, names the entry after A changed; a change of the sibling const B leaves it clean; a second entry with the same anchor is filed with a `related:` line; without `shared_anchor_kinds` it is refused; `reaffirm` clears the flag (it prints a git commit line the executor must run) — the plan's fallback for a refused const anchor is not needed — cost if wrong: none.
+Task 1: complete (commits 9bebdcd..e3b34bf, tests: bash -c 'codescout box new | grep -q "context-map .*one entry for each text"' → exit 0 (no output), log: task-1-tests.log)
+Task 2: complete (commits 8335998..1394fd5; checks: `codescout box knowledge/context-map` shows the collection; `cargo test --lib prompts::tests` 100 passed; `server::tests::prompt_surfaces_reference_only_real_tools` 1 passed, via scripts/with-slot.sh, log @bg_00000008).
+Task 3: Ruling: `iron-laws-detail.md`, `librarian-runtime.md` and `scripting.md` are left out — `src/tools/guide.rs:222` lists them as "previously pull-only" and `get_guide` refuses them; no code path delivers them (grep of src, scripts, the companion hooks) — cost if wrong: three guide files with no map entry; reported to the operator as a finding.
+Task 3: Ruling: guides grouped 5 (opening files), 6 (progressive-disclosure, workspace-state, symbol-navigation), 7 (librarian, tracker-conventions, scribe) — the plan's grouping assumed all 12 are delivered — cost if wrong: none.
+Task 3: Ruling: `build_system_prompt_draft` (workspace flow) is not in the first batch: its delivery was not read — cost if wrong: one surface missing from the map.
+Task 3: Ruling: `src/engines/emitters.rs` is dirty (a peer's edit), so it is cited by `HEAD` line numbers and never anchored — cost if wrong: a change there is not flagged.
+Task 3: Lesson: `box edit` leaves no write attribution, so the commit guard calls the file another session's; fix: edit with `edit_file`, stage by exact file names with `git add --`, then commit. File an entry right the first time.
+Task 3: entries 1-7 filed; `check`: no findings.
+Task 4: Ruling: entry 10 (refusal) holds the shape only (`src/error.rs`); the words live at each refusing call site and no entry names them — cost if wrong: a refusal text can change unflagged.
+Task 4: Ruling: entry 11 anchors only `advertised_mcp_tools`; the per-tool descriptions are in many files — cost if wrong: a description change is not flagged.
+Task 5: Ruling: `AGENTS.md` is anchored with `CLAUDE.md` in entry 13 (it routes other harnesses to CLAUDE.md) — cost if wrong: none.
+Task 5: Ruling: `.codescout/system-prompt.md` entry holds the file only; `src/agent/mod.rs` cites are by line, not anchored — cost if wrong: a change of the reading code is not flagged.
+Final-pending: the gate (`./scripts/gate.sh`) and the Opus whole-branch review.
+Task 3: complete (commits 7102cf5..7102cf5, tests: bash -c 'codescout box knowledge/context-map check | grep -q "no findings"' → exit 0 (no output), log: task-3-tests.log)
+Task 4: complete (commits 7102cf5..7102cf5, tests: bash -c 'codescout box knowledge/context-map check | grep -q "no findings"' → exit 0 (no output), log: task-4-tests.log)
+Task 5: complete (commits 7102cf5..7102cf5, tests: bash -c 'codescout box knowledge/context-map check | grep -q "no findings"' → exit 0 (no output), log: task-5-tests.log)
+Final: review by an Opus subagent (general-purpose, model opus) returned 12 findings; each was re-checked at the bytes before acting.
+Final: confirmed Critical — the librarian/box-guides entry said `doc` guides arrive through `LibrarianAdapter::relevant_guide_topic`; `doc` and `librarian` are not MCP tools (`src/server.rs:481-494`), the door sends a `_guide` string (`src/cli/call.rs:622-664`, `overflowing: false`).
+Final: confirmed Important — `progressive-disclosure` ships only when the response overflowed (`emit_guide_sections`, `ctx.overflowing`); `run_command`, `tree`, `search_by_description` are triggers too; `workspace-state.md` is 3,585 B and `iron-laws-detail.md` 14,766 B on 2026-12-13, the code comment is stale.
+Final: confirmed Important — missing surfaces: the post-phase engines (operator-rules, anchored-entries, stale-anchors, anchor-teach), the door `_guide` and teach, `get_guide("box")`; `emitters.rs` is clean now, so the engines are anchored in a new entry.
+Final: confirmed Important — `include_str!` consts hash the macro call; fix: entries 1 and 2 re-anchored at the whole `src/prompts/source.md` by `reaffirm --anchor`; the template rule says so.
+Final: confirmed Important — system-prompt entry misses the `project.toml` `system_prompt` fallback; the instructions rebuild reaches the client at `initialize` (`get_info`, `src/server.rs:3139`).
+Final: confirmed Minor, fixed — line drift (project status `:1477`, opening guide `:764-765`, onboarding channel `codescout onboard` stdout), `hot_cap` 12 hid the 13th entry (raised to 40), tools/list entry now names deferred loading.
+Final: minor (deferred): template § Not here sends byte budgets to `src/prompts/README.md` while entries name limits their text must respect — wording kept, one clause added.
+Final: minor (deferred): "a box readme as the reader sees it" (in the spec's first-batch table) was dropped by the plan without a ruling; still not filed. Also not filed: the `[codescout] paths are relative to` note and build notice (`src/server.rs:1457-1461`), refusal-predicate notices (`src/prompts/mod.rs`), `build_system_prompt_draft`.
+Final: fixed Critical (door guides) — rewrote the librarian/box-guides entry and the guide-and-hint entry; new entry "A caller of codescout call reads a guide and a teach line in the _guide string" — verified against src/server.rs:481-494 and src/cli/call.rs:622-664; `codescout box knowledge/context-map check` no findings, 16 of 16 hot.
+Final: fixed Important (overflow gate, sizes, triggers) — tool-use-guide entry rewritten; sizes re-measured with wc -c on 2026-12-13.
+Final: fixed Important (missing surfaces) — new entries for the post-phase engines (six `emit_*` anchored) and `get_guide("box")`.
+Final: fixed Important (include_str!, system-prompt fallback, instructions rebuild) — entries 1 and 2 re-anchored by `reaffirm --anchor` at the whole `src/prompts/source.md`; template § Anchors says so.
+Final: commit 78262e9ed (12 files). Method note: no RED test exists for text claims; the evidence is the cited code read again and `check` clean.
