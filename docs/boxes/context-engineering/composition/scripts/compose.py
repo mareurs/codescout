@@ -6,16 +6,18 @@ Read-only. For each feature it takes the live fragments that provide it and choo
 most surfaces (then the shorter segment text, then the lower key), and names the others on the same line:
 `<feature>: <fragment> (also: <fragment>, ...)`. It adds every fragment reachable by `requires`, then prints one
 block per fragment, a required fragment before the one that needs it: `== <key> — <anchor target>`, then the text
-that the anchor holds. A segment anchor (`path.md#@seg`) prints the segment text; any other anchor prints the call
-that reads it. The first line is `compose: <n> features -> <m> fragments`.
+that the anchor holds. A segment anchor (`path.md#@seg`) prints the segment text, and so does the anchor of a text
+file (a path `*/files/<key>/<name>.md` with no `#` fragment) which prints the bytes of that file; any other anchor
+prints the call that reads it. The first line is `compose: <n> features -> <m> fragments`.
 Findings, exit 1: a feature that no live fragment provides (`missing: ...`; the rest still composes), a fragment
-whose anchor changed (`DRIFTED — re-read and reaffirm`; still printed), a segment that is gone (`segment not found`),
+whose anchor changed (`DRIFTED — re-read and reaffirm`; still printed), a segment that is gone (`segment not found`, or `file not readable` for a text file),
 a `requires` that names no live fragment. A `requires` cycle or a `conflicts_with` pair among the chosen fragments
 is printed and nothing is composed.
 A refusal (`NOT DONE — <reason>`, exit 2): no feature given, an unknown key, a word that is no feature or that
 matches several.
 """
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -26,6 +28,7 @@ import promptgraph as pg  # noqa: E402
 
 SPEC = [(("features",), {"nargs": "+"})]
 DRIFT_MARK = "  DRIFTED — re-read and reaffirm"
+TEXT_FILE = re.compile(r"(?:^|/)files/[^/]+/[^/]+\.md$")
 
 
 def _read(path):
@@ -38,7 +41,12 @@ def body_of(anchor):
     """`(target, body, bad)` of an anchor: the text it holds or the call that reads it; `bad` for a finding."""
     path, fragment = pg.split_anchor(anchor)
     if fragment is None:
-        return path, f'read it with read_file(path="{path}")', False
+        if not TEXT_FILE.search(path):
+            return path, f'read it with read_file(path="{path}")', False
+        try:
+            return path, _read(path), False
+        except OSError as e:
+            return path, f"file not readable: {e}", True
     target = f"{path}#{fragment}"
     if not fragment.startswith("@"):
         if path.endswith(".md"):
@@ -57,8 +65,13 @@ def body_of(anchor):
 
 
 def text_length(node):
-    """The length of the segment text of `node`; a fragment with no segment text counts as the longest."""
-    if not node.anchors or not pg.split_anchor(node.anchors[0])[1] or not pg.split_anchor(node.anchors[0])[1].startswith("@"):
+    """The length of the segment text or text file of `node`; a fragment with neither counts as the longest."""
+    if not node.anchors:
+        return float("inf")
+    path, fragment = pg.split_anchor(node.anchors[0])
+    is_segment = fragment is not None and fragment.startswith("@")
+    is_text_file = fragment is None and TEXT_FILE.search(path) is not None
+    if not (is_segment or is_text_file):
         return float("inf")
     _, body, bad = body_of(node.anchors[0])
     return float("inf") if bad else len(body)

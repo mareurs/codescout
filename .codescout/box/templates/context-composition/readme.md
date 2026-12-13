@@ -42,13 +42,15 @@ One relation line each, at column 0, with `[[key]]` targets. A target may contin
 - `**Requires:**` a fragment that must come with it.
 - `**Conflicts with:**` a fragment that must not appear with it.
 
-A fragment with no `**Provides:**` line is not reachable from a feature: `check` names it.
+`**Provides:**` is optional: a fragment without it is reachable by `requires` only.
 
 ## Anchors
 
 - Anchor a segment as `path.md#@segment`; the hash covers the text of that segment alone.
 - Two fragments may share an anchor (`shared_anchor_kinds`).
-- When `check` names a fragment, re-read its text. Then `reaffirm` the entry if it is still true, or `supersede` it with a new one.
+- A migrated fragment's text is its file `files/<entry-key>/<segment>.md`, and the fragment anchors that file (no `#`). To change the text, edit that file.
+- `supersede` moves the text file to the new entry's folder (`git mv`, same commit); `drop` removes the segment from its source file, and the text file with it.
+- When `check` names a drifted fragment, re-read its text and the surfaces it is part of. Then `reaffirm` the entry if it is still true, or `supersede` it with a new one.
 
 ## Verbs
 
@@ -62,7 +64,7 @@ A fragment with no `**Provides:**` line is not reachable from a feature: `check`
 
 ## Not here
 
-- The text of a prompt: it stays in its file.
+- The text of a prompt not yet migrated: it stays in its source file.
 - A decision with its alternatives: `knowledge/adr`.
 - A tool description: it is outside this graph.
 

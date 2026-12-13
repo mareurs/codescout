@@ -2,8 +2,9 @@
 
     codescout box <address> check
 
-Read-only; the core runs it after its own check. Findings, exit 1: a fragment with no `**Provides:**` line; a feature
-that no live fragment provides; a `requires` cycle (once, at the lowest key of the cycle); a `requires` or
+Read-only; the core runs it after its own check. Findings, exit 1: a live fragment whose anchor changed or is gone
+(`<key>: drifted; re-read it and the surfaces it is part of: <surface key>, ...`); a feature that no live fragment
+provides; a `requires` cycle (once, at the lowest key of the cycle); a `requires` or
 `conflicts_with` line whose target is not a live fragment. Nothing printed and exit 0 when the graph is clean.
 A refusal (`NOT DONE — <reason>`, exit 2): the verb was given an argument, or the core could not list the box.
 """
@@ -51,12 +52,14 @@ def main(argv=None):
     try:
         graph = pg.Graph()
         live = [e["key"] for e in pg.live_entries(codescout.box.key())]
+        drifted = pg.drifted(codescout.box.key())
         findings, requires = [], {}
         for key in live:
             node = graph.node(key)
             if node.kind == "fragment":
-                if not any(e.rel == "provides" for e in node.out):
-                    findings.append(f"{key}: provides no feature; add a **Provides:** line")
+                if key in drifted:
+                    surfaces = sorted({e.dst for e in graph.edges(key, "out", {"part_of"})})
+                    findings.append(f"{key}: drifted; re-read it" + (f" and the surfaces it is part of: {', '.join(surfaces)}" if surfaces else ""))
                 for edge in node.out:
                     if edge.rel not in LABELS:
                         continue

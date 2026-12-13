@@ -11,11 +11,38 @@ def run(fake, capsys, *keys):
     return code, capsys.readouterr().out.splitlines()
 
 
-def test_a_fragment_with_no_provides_is_a_finding(fake, capsys):
+def test_a_fragment_without_provides_is_no_finding(fake, capsys):
     fake.add("f", "F")
     code, lines = run(fake, capsys, "f")
+    assert code == 0
+    assert lines == []
+
+
+def test_a_drifted_fragment_names_its_surfaces(fake, capsys):
+    fake.add("k", "K")
+    fake.link("k", "part_of", "s2")
+    fake.link("k", "part_of", "s1")
+    fake.drift("k")
+    code, lines = run(fake, capsys, "k")
     assert code == 1
-    assert lines == ["f: provides no feature; add a **Provides:** line"]
+    assert lines == ["k: drifted; re-read it and the surfaces it is part of: s1, s2"]
+
+
+def test_a_drifted_fragment_with_no_surface_is_still_a_finding(fake, capsys):
+    fake.add("k", "K")
+    fake.drift("k", kind="anchor_gone")
+    code, lines = run(fake, capsys, "k")
+    assert code == 1
+    assert lines == ["k: drifted; re-read it"]
+
+
+def test_a_drifted_entry_that_is_not_live_is_no_finding(fake, capsys):
+    fake.add("k", "K")
+    fake.add("d", "D", status="dropped")
+    fake.drift("d")
+    code, lines = run(fake, capsys, "k")
+    assert code == 0
+    assert lines == []
 
 
 def test_a_feature_no_live_fragment_provides_is_a_finding(fake, capsys):
@@ -86,4 +113,7 @@ def test_check_writes_nothing(fake, capsys):
     feature(fake, "F")
     fake.list_entries("F")
     fake.load("check").main([])
-    assert set(fake.runs) <= {("box", "context-engineering/composition", "list", "--json")}
+    assert set(fake.runs) <= {
+        ("box", "context-engineering/composition", "list", "--json"),
+        ("box", "context-engineering/composition", "decisions", "--json"),
+    }

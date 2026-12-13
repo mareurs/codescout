@@ -204,6 +204,50 @@ def test_a_symbol_anchor_prints_where_to_read_it(fake, proj, capsys):
     assert 'read it with symbols(name="CONST", path="src/x.rs", include_body=true)' in capsys.readouterr().out
 
 
+TEXT_FILE = "docs/boxes/context-engineering/composition/files/k/a.md"
+
+
+def test_a_text_file_anchor_prints_the_text(fake, proj, capsys):
+    feature(fake, "F")
+    (proj / "docs/boxes/context-engineering/composition/files/k").mkdir(parents=True)
+    (proj / TEXT_FILE).write_text("A text\n", encoding="utf-8")
+    frag(fake, "k", TEXT_FILE, provides=["F"])
+    assert fake.load("compose").main(["F"]) == 0
+    assert f"== k — {TEXT_FILE}\nA text\n\n" in capsys.readouterr().out
+
+
+def test_a_text_file_is_counted_by_its_length_and_a_whole_file_anchor_is_not(fake, proj):
+    (proj / "docs/boxes/context-engineering/composition/files/k").mkdir(parents=True)
+    (proj / TEXT_FILE).write_text("A text\n", encoding="utf-8")
+    frag(fake, "k", TEXT_FILE)
+    frag(fake, "w", "src/p.md")
+    frag(fake, "g", "docs/boxes/context-engineering/composition/files/k/gone.md")
+    graph = fake.load("compose")
+    pg = graph.pg
+    g = pg.Graph()
+    assert graph.text_length(g.node("k")) == len("A text\n")
+    assert graph.text_length(g.node("w")) == float("inf")
+    assert graph.text_length(g.node("g")) == float("inf")
+
+
+def test_a_gone_text_file_is_named(fake, proj, capsys):
+    feature(fake, "F")
+    frag(fake, "k", TEXT_FILE, provides=["F"])
+    assert fake.load("compose").main(["F"]) == 1
+    assert f"== k — {TEXT_FILE}\nfile not readable: " in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["docs/other/k/a.md", "docs/xfiles/k/a.md", "docs/files/a.md", "docs/files/k/sub/a.md", "docs/files/k/a.txt", "docs/files/k/.md"],
+)
+def test_a_file_anchor_that_is_not_a_text_file_prints_where_to_read_it(fake, proj, capsys, path):
+    feature(fake, "F")
+    frag(fake, "a", path, provides=["F"])
+    assert fake.load("compose").main(["F"]) == 0
+    assert f'read it with read_file(path="{path}")' in capsys.readouterr().out
+
+
 def test_a_non_live_fragment_is_not_chosen(fake, proj, capsys):
     feature(fake, "F")
     frag(fake, "a", "src/p.md#@sa", provides=["F"], status="dropped")
