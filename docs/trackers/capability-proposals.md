@@ -59,7 +59,7 @@ the reason kept. It is not a wishlist: an entry with no substrate check is not r
 | CAP-15 | 2026-11-20 | proposed | small (decision) or small–medium (default to main) | The worktree write block refuses 166 writes in 14 days: default to the main checkout, cut the worktrees, or keep it |
 | CAP-16 | 2026-12-13 | proposed | — | Text another writer wrote reaches the agent inside a fence whose name is new in each answer |
 | CAP-17 | 2026-12-13 | proposed | — | Optimistic concurrency for codescout writes: reads return a version, writes may name it, a stale write is refused |
-| CAP-18 | 2026-12-13 | proposed | — | A write answer says what it checked, so the agent knows a re-read adds nothing |
+| CAP-18 | 2026-12-13 | shipped, 2026-12-14 | — | A write answer says what it checked, so the agent knows a re-read adds nothing |
 | CAP-19 | 2026-12-13 | proposed | — | A costly codescout tool states its cost next to its benefit, from measured numbers |
 | CAP-20 | 2026-12-13 | proposed | — | A write takes its content from a file or a buffer, so bytes on disk never pass through the model |
 | CAP-21 | 2026-12-13 | proposed | — | The person's yes for an action is asked by the tool through MCP elicitation, not given by the model |
@@ -1595,7 +1595,7 @@ The worktree-aware box route is a feature gap, not a bug of the branch. The bran
 
 **Valid:** dated 2026-12-13
 
-**Status:** proposed, 2026-12-13. Moved from the horizon idea [[2026-12-13-a-write-answer-says-what-it-checked-so-the-agent-knows-a-re]] on the operator's call of 2026-12-13.
+**Status:** shipped, 2026-12-14 (`ad8c94843`, `80521d08a`, `009171c8b`, `29e1e85f7`, `744fa5de8`). The answers of `create_file`, `edit_file` and `edit_code` carry `lines` and `checked`; the guide section is `What a write answer says`. Open: the 30-day re-read falsifier of the spec. Moved from the horizon idea [[2026-12-13-a-write-answer-says-what-it-checked-so-the-agent-knows-a-re]] on the operator's call of 2026-12-13.
 
 **Ask.** Each codescout write answer names what it checked and what it did not, in one short field. When the field says the write was checked, a re-read gives the agent nothing new, and the answer can say so. The repository's law is ALWAYS VERIFY: the answer is the verification, stated, not a request for trust. Claude Code's `Read` says "Do NOT re-read a file you just edited to verify — Edit/Write would have errored if the change failed".
 
