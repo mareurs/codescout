@@ -120,7 +120,8 @@ pub struct Segment<'a> {
 /// Why a text fails the segment coverage check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SegmentError {
-    /// The text does not open with a `@seg` marker on this line.
+    /// This line is not covered by a segment: line 1 is not a `@seg` marker, or an `@end` or
+    /// `@surface` marker sits mid-text and closes the open segment.
     Uncovered { line: usize },
     /// The name breaks `^[a-z0-9]+(-[a-z0-9]+)*$`.
     BadName { name: String, line: usize },
@@ -197,12 +198,20 @@ fn scan(text: &str) -> Vec<Segment<'_>> {
     found
 }
 
-/// The segments of `text`, after the coverage check: line 1 is a `@seg` marker, every name
-/// is valid and no name repeats.
+/// The segments of `text`, after the coverage check: line 1 is a `@seg` marker, no `@end` or
+/// `@surface` line sits in the text (it would close a segment and leave the lines after it in
+/// none: `Uncovered` at that line), every name is valid and no name repeats. For one slice or
+/// one guide; use [`segment_text`] over a whole `source.md`.
 pub fn segments(text: &str) -> Result<Vec<Segment<'_>>, SegmentError> {
     let found = scan(text);
     if found.first().map(|s| s.line) != Some(1) {
         return Err(SegmentError::Uncovered { line: 1 });
+    }
+    let closer = text
+        .split_inclusive('\n')
+        .position(|line| matches!(classify(line), Some(Marker::Surface | Marker::End)));
+    if let Some(idx) = closer {
+        return Err(SegmentError::Uncovered { line: idx + 1 });
     }
     if let Some(bad) = found.iter().find(|s| !is_segment_name(s.name)) {
         return Err(SegmentError::BadName {
@@ -297,6 +306,30 @@ mod tests {
         // A segment also ends at a following `@surface` line with no `@end`.
         let src = "<!-- @seg a -->\nA\n<!-- @surface t -->\nX\n";
         assert_eq!(segment_text(src, "a"), Ok("A\n"));
+    }
+
+    #[test]
+    fn segments_refuse_a_mid_text_end_or_surface_marker() {
+        assert_eq!(
+            segments("<!-- @seg a -->\nA\n<!-- @end -->\nB\n<!-- @seg b -->\nC\n"),
+            Err(SegmentError::Uncovered { line: 3 })
+        );
+        assert_eq!(
+            segments("<!-- @seg a -->\nA\n<!-- @surface t -->\nB\n"),
+            Err(SegmentError::Uncovered { line: 3 })
+        );
+        assert_eq!(
+            segments("<!-- @surface s -->\n<!-- @seg a -->\nA\n"),
+            Err(SegmentError::Uncovered { line: 1 })
+        );
+    }
+
+    #[test]
+    fn segment_text_resolves_over_a_two_surface_file() {
+        let src = "<!-- @surface s -->\n<!-- @seg a -->\nA\n<!-- @end -->\n\
+                   <!-- @surface t -->\n<!-- @seg b -->\nB\n<!-- @end -->\n";
+        assert_eq!(segment_text(src, "a"), Ok("A\n"));
+        assert_eq!(segment_text(src, "b"), Ok("B\n"));
     }
 
     #[test]
