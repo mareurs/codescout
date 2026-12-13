@@ -113,6 +113,69 @@ class MarkerOnlyDiffTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("other.md", result.stdout)
 
+    # A changed word must exit 1 whatever the user's git configuration says.
+    def changed_word(self):
+        self.write("guide.md", BASE.replace("First paragraph.", "First sentence."))
+
+    def test_forced_colour_ui_does_not_hide_a_changed_word(self):
+        self.git("config", "color.ui", "always")
+        self.changed_word()
+        result = self.check("guide.md")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+    def test_forced_colour_diff_does_not_hide_a_changed_word(self):
+        self.git("config", "color.diff", "always")
+        self.changed_word()
+        result = self.check("guide.md")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+    def test_a_textconv_driver_does_not_hide_a_changed_word(self):
+        self.write(".gitattributes", "*.md diff=blank\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "attributes")
+        self.git("config", "diff.blank.textconv", "tr a-z x")
+        self.changed_word()
+        result = self.check("guide.md")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+    def test_no_prefix_config_does_not_hide_a_changed_word(self):
+        self.git("config", "diff.noprefix", "true")
+        self.changed_word()
+        result = self.check("guide.md")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("guide.md", result.stdout)
+
+    def test_a_seg_marker_without_a_name_fails(self):
+        self.write("guide.md", "<!-- @seg -->\n" + BASE)
+        result = self.check("guide.md")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+    def test_a_seg_marker_with_a_bad_name_is_still_a_marker(self):
+        # Rust `classify` calls `<!-- @seg a b -->` a marker (its name fails the name rule,
+        # which `segments()` reports); the diff check mirrors that.
+        self.write("guide.md", "<!-- @seg a b -->\n" + BASE)
+        result = self.check("guide.md")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_line_separator_inside_a_line_does_not_split_it(self):
+        for sep in (" ", "\x0b", "\x0c", "\x1c", "\x85"):
+            with self.subTest(sep=repr(sep)):
+                self.write("guide.md", f"<!-- @seg a -->{sep}injected\n" + BASE)
+                result = self.check("guide.md")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+    def test_a_control_character_beside_a_marker_is_not_trimmed(self):
+        # Rust `trim` strips Unicode White_Space only; \x1c is not one.
+        self.write("guide.md", "\x1c<!-- @seg a -->\n" + BASE)
+        self.assertEqual(self.check("guide.md").returncode, 1)
+
+    def test_a_binary_change_fails(self):
+        with open(self.root / "guide.md", "ab") as f:
+            f.write(b"\x00")
+        result = self.check("guide.md")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("guide.md", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
