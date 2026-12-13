@@ -4,7 +4,10 @@
 //! running language server. Supports Rust, Python, TypeScript/TSX, Go, Java, Kotlin.
 
 use anyhow::{anyhow, Result};
+use regex::Regex;
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use tree_sitter::{Node, Parser};
 
 use crate::symbol_model::{SymbolInfo, SymbolKind};
@@ -88,6 +91,30 @@ pub fn extract_anchorable_symbols_from_source(
     extract_symbols_inner(source, language, path, true)
 }
 
+/// Rewrites `companion object` as a plain nested `object` of the same byte length, with every
+/// line end where it was.
+///
+/// tree-sitter-kotlin-ng 1.1.0 returns a whole file as one `ERROR` node when a class holds a
+/// `companion object`, so the class and its members were lost. A named companion
+/// (`companion object Named`) loses its `companion ` modifier; an unnamed one becomes
+/// `object Companion`, the name the Kotlin language server gives it.
+fn kotlin_companions_as_objects(source: &str) -> Cow<'_, str> {
+    static COMPANION: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\bcompanion([ \t]+)object\b(\s*)(\w)?").unwrap());
+    COMPANION.replace_all(source, |caps: &regex::Captures| {
+        let gap = &caps[1];
+        let after = &caps[2];
+        match caps.get(3) {
+            Some(next) => format!(
+                "{}object{after}{}",
+                " ".repeat(9 + gap.len()),
+                next.as_str()
+            ),
+            None => format!("object Companion{}{after}", " ".repeat(gap.len() - 1)),
+        }
+    })
+}
+
 fn extract_symbols_inner(
     source: &str,
     language: Option<&'static str>,
@@ -95,6 +122,11 @@ fn extract_symbols_inner(
     data_consts: bool,
 ) -> Result<Vec<SymbolInfo>> {
     let lang = language.ok_or_else(|| anyhow!("Unknown language for {:?}", path))?;
+    let rewritten = match lang {
+        "kotlin" => kotlin_companions_as_objects(source),
+        _ => Cow::Borrowed(source),
+    };
+    let source = rewritten.as_ref();
     let ts_lang = crate::ast::get_ts_language(lang)
         .ok_or_else(|| anyhow!("No tree-sitter grammar for '{}'", lang))?;
 
@@ -2577,6 +2609,37 @@ impl S {
             .map(|s| (s.name.as_str(), s.start_line))
             .collect();
         assert_eq!(named, [("f", 2), ("g", 4)]);
+    }
+
+    #[test]
+    fn a_kotlin_companion_object_does_not_lose_its_class() {
+        // tree-sitter-kotlin-ng turns a file with `companion object` into one ERROR node;
+        // the text is rewritten before parsing, with every offset kept.
+        let src = "class K(val a: Int) {\n    companion object {\n        const val C = 1\n        fun c() {}\n    }\n    fun m() {}\n}\n\nclass N {\n    private companion object Named {\n        val X = 1\n    }\n    fun n() {}\n}\n";
+        let syms = extract_symbols_from_source(src, Some("kotlin"), Path::new("K.kt")).unwrap();
+        let mut got = Vec::new();
+        fn paths(s: &[SymbolInfo], out: &mut Vec<(String, u32)>) {
+            for x in s {
+                out.push((x.name_path.clone(), x.start_line));
+                paths(&x.children, out);
+            }
+        }
+        paths(&syms, &mut got);
+        let got: Vec<_> = got.iter().map(|(n, l)| (n.as_str(), *l)).collect();
+        assert_eq!(
+            got,
+            [
+                ("K", 0),
+                ("K/Companion", 1),
+                ("K/Companion/C", 2),
+                ("K/Companion/c", 3),
+                ("K/m", 5),
+                ("N", 8),
+                ("N/Named", 9),
+                ("N/Named/X", 10),
+                ("N/n", 12),
+            ]
+        );
     }
 
     #[test]
