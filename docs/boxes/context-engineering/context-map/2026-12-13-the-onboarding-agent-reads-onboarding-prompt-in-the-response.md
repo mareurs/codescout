@@ -4,7 +4,7 @@ status: current
 title: The onboarding agent reads onboarding_prompt, in the response of a one-project onboarding
 anchors:
 - src/prompts/mod.rs#build_onboarding_prompt sha256:d6795a3d95aa20789308084b10414d828705ebbad2b2baa46489407ce50b9bd0
-- src/prompts/source.md sha256:5c96d11932b671eda2127c273254ffa8e40c926b398611f86b847a9be83962ac
+- src/prompts/source.md sha256:a4e7b267c9faac094d000d393e83f766f024a04457a442b414f1089461c4a6d2
 created: 2026-12-13
 entry_kind: surface
 log:
@@ -24,3 +24,5 @@ status_since: 2026-12-13
 2026-12-13: 2026-12-13: Anchored at the whole `src/prompts/source.md`, because the onboarding preamble and `## Gathered Project Data` sit under no heading that an anchor names, and `RAW_ONBOARDING_PROMPT` is an `include_str!` const.
 
 2026-12-13: re-hashed: @seg markers added, text unchanged
+
+2026-12-13: Re-read after 16 server_instructions segments of source.md moved into the box (Task 8, byte-neutral): no segment of the onboarding_prompt slice moved, so its text and this entry are unchanged; only the whole-file hash changed.

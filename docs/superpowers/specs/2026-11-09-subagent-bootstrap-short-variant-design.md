@@ -2,7 +2,7 @@
 anchors:
 - src/engines/emitters.rs#emit_session_opener sha256:eae97e80ee6921b68bced8ea67d42c6d70c9a76a28d4508740876c9b7a83ad80
 - src/tools/guide_ledger.rs#GuideLedger/set_caller_is_subagent sha256:56d0d04365151b69919b2d1abee95d37c946cb21f31206dac70be8287564a286
-- src/prompts/guides/project-activation-bootstrap-subagent.md sha256:bae11dfc70ecb43fdb5731a77975cff51de22359f2b45a94c713b5009f9fbaa2
+- src/prompts/guides/project-activation-bootstrap-subagent.md sha256:351f89beff28e52c561b0311e3210980abee037b05963151fde19d38e7edfe69
 ---
 
 # Subagent bootstrap — short variant (design)
