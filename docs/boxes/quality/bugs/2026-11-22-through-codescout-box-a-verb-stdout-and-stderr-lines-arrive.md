@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: through codescout box, a verb stdout and stderr lines arrive in a different order than the verb wrote them
+closed: 2026-12-13
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-12-13 open -> fixed codescout:e6dfda01-f5d2-404f-97ef-a5fa26fb08c3'
 severity: low
-status_since: 2026-11-22
+status_since: 2026-12-13
 ---
 
 ## Summary
@@ -61,3 +63,7 @@ Decide whether order across the two streams is a property of the box contract. I
 
 ## References
 `src/cli/tee.rs`, `src/cli/boxes/run_verb.rs`; plan `docs/superpowers/plans/2026-11-21-frictions-box-usage-rows.md` (Task 2, Task 3 "Known costs").
+
+## Closed
+
+Fixed by option 1 of the entry (operator's choice, 2026-12-13), in 38ba63b8d (patch-id 3f88dd083bce). When the two sinks are one file, `launch` gives the verb one pipe for both streams and one tee: the sink is `Sink::Stderr`, or this process's stdout and stderr have the same device and inode (`stdout_and_stderr_are_one_file`, `src/cli/tee.rs`). `codescout py` (`run_script`) had its own stderr tee, a second reordering point, so it merges the same way unless its stdout is a terminal. Tests: `a_verb_that_alternates_its_streams_reaches_a_shared_pipe_in_the_order_it_wrote` (`tests/cli_box.rs`, red before: `out0, err0, err1, err2, ...`; 30 of 30 stress runs green) and the same for `py` in `tests/cli_py.rs` (red with the `py` fix disabled). Not covered: a terminal caller of `box` keeps two pipes (not measured, no pty); non-Unix keeps one pipe per stream. In the merged case `stdout_tail` and `stderr_tail` hold the same text; only `reason_of` reads them.
